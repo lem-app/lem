@@ -22,6 +22,7 @@
 // Based on the P1-A spike's claims/claim_{a,b,d}.py.
 
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { SECURE, expect, test } from '../lib/fixtures.ts';
 import { SignalingSocket, isType, requestOffer, turnCredentials } from '../lib/signaling.ts';
 import { TURN_SECRET, listener, listenerLog, sleep } from '../lib/topology.ts';
@@ -36,7 +37,7 @@ const MAX_TURN_TTL_S = 600;
 test.describe('ADR-0001 #1 signaling TLS', () => {
   test('an agent that does not trust the signaling certificate never registers', async () => {
     // agent-untrusted runs the same image as the other agents, without
-    // SSL_CERT_FILE: its trust store is Debian's, which lacks this run's CA.
+    // LEM_CA_FILE: its trust store is Debian's, which lacks this run's CA.
     // The agent prints "Ready" only once the server has acknowledged its
     // registration. The trusted agents are registered by now (global setup),
     // so 10 s more is ample for this one to have tried.
@@ -49,7 +50,42 @@ test.describe('ADR-0001 #1 signaling TLS', () => {
     const { offer } = await requestOffer(l.uid);
     expect(offer, `${SECURE} the agent registered over TLS it could not verify (it answered an offer)`).toBeNull();
   });
+
+  // The connector path. The connector container (e2e/config/connector.sh)
+  // runs `lem connect <agent-a-shell URL> -- echo ...` twice: with
+  // LEM_CA_FILE naming the run's CA, and without it.
+  test('a connector that trusts the CA runs a command over lem connect', async () => {
+    const log = await connectorLog('trusted');
+    expect(log, 'the trusted connector did not run its command').toContain(CONNECTOR_MARK);
+    expect(log, 'the trusted connector did not exit 0').toMatch(/^exit=0$/m);
+  });
+
+  test('a connector that does not trust the signaling certificate refuses to connect', async () => {
+    // The trusted attempt ran first and proves the listener was reachable.
+    expect(await connectorLog('trusted'), 'the trusted connector did not get through').toContain(CONNECTOR_MARK);
+    const log = await connectorLog('untrusted');
+    expect(
+      { ranCommand: log.includes(CONNECTOR_MARK), refusedCertificate: /x509|certificate/i.test(log) },
+      `${SECURE} lem connect went through over TLS it could not verify:\n${log}`,
+    ).toEqual({ ranCommand: false, refusedCertificate: true });
+    expect(log, 'the untrusted connector exited 0').not.toMatch(/^exit=0$/m);
+  });
 });
+
+const CONNECTOR_MARK = 'connector-ran-on-agent-a';
+
+/** A finished connector attempt's log; each attempt takes at most ~20 s. */
+async function connectorLog(name: 'trusted' | 'untrusted'): Promise<string> {
+  const deadline = Date.now() + 75_000; // inside the 90 s test timeout
+  for (;;) {
+    try {
+      return readFileSync(`/logs/connector-${name}.log`, 'utf8');
+    } catch {
+      if (Date.now() > deadline) throw new Error(`/logs/connector-${name}.log never appeared`);
+      await sleep(1000);
+    }
+  }
+}
 
 test.describe('ADR-0001 #2 listener registration', () => {
   test('an unauthenticated connector cannot evict a registered listener', async () => {

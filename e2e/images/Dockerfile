@@ -30,13 +30,16 @@ USER 10001:10001
 WORKDIR /web
 CMD ["lem-control"]
 
-# --- agent: the host agent. Trusts only what SSL_CERT_FILE names ------------
+# --- agent: the host agent, and the `lem connect` connector ------------------
+# Verifies TLS against Debian's store plus LEM_CA_FILE, which compose.yaml
+# points at the run's CA for every agent but agent-untrusted.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS agent
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ca-certificates bash >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --home-dir /data lem
 COPY --from=go-build /out/lem /usr/local/bin/lem
+COPY e2e/config/connector.sh /usr/local/bin/connector.sh
 USER lem
 WORKDIR /data
 CMD ["lem", "--help"]

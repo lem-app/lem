@@ -59,7 +59,7 @@ func TestShellHelperProcess(t *testing.T) {
 func shellSession(t *testing.T) *Session {
 	t.Helper()
 	id := ephemeralID(t)
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	startListener(relay.host(), id, streamtype.NewShell(nil, false))
 	waitRegistered(t, relay)

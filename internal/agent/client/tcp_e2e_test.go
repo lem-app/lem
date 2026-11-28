@@ -117,7 +117,7 @@ func TestSession_TCPForwardingEndToEnd(t *testing.T) {
 	echoPort := echo.Addr().(*net.TCPAddr).Port
 
 	id := ephemeralID(t)
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	tcpHandler := streamtype.NewTCP(false, nil)
 	startListener(relay.host(), id, streamtype.NewShell([]string{"sh"}, false), tcpHandler)
@@ -219,7 +219,7 @@ func TestSession_TCPFlowControlIsolatesStalledStream(t *testing.T) {
 	}
 
 	id := ephemeralID(t)
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	startListener(relay.host(), id, streamtype.NewShell(nil, false), tcpHandler)
 	waitRegistered(t, relay)
@@ -372,7 +372,7 @@ func TestSession_TCPForwardSetupFailureClosesClientDirection(t *testing.T) {
 		t.Skip("e2e: spins up real pion peer connections and a TCP listener")
 	}
 	id := ephemeralID(t)
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	handler := &rejectingTCPHandler{fin: make(chan uint32, 1)}
 	startListener(relay.host(), id, handler)
@@ -434,7 +434,7 @@ func TestSession_TCPForwardAnnouncesEachConnection(t *testing.T) {
 	echoPort := echo.Addr().(*net.TCPAddr).Port
 
 	id := ephemeralID(t)
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	startListener(relay.host(), id, streamtype.NewShell(nil, false), streamtype.NewTCP(false, nil))
 	waitRegistered(t, relay)

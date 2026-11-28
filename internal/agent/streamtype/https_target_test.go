@@ -31,9 +31,6 @@ func TestOnConnect_PlaintextTargetStaysHTTP(t *testing.T) {
 	if got := h.Scheme(); got != "http" {
 		t.Errorf("scheme = %q, want http", got)
 	}
-	if h.SkipVerify() {
-		t.Error("SkipVerify = true for a plaintext target")
-	}
 }
 
 // The case the whole change exists for: a target that speaks ONLY TLS, with
@@ -55,11 +52,8 @@ func TestOnConnect_SelfSignedHTTPSTargetIsDetected(t *testing.T) {
 	if got := h.Scheme(); got != "https" {
 		t.Fatalf("scheme = %q, want https", got)
 	}
-	// Loopback is local, so verification must be skipped -- otherwise the
-	// self-signed cert would fail and the target stays unreachable.
-	if !h.SkipVerify() {
-		t.Error("SkipVerify = false for a loopback HTTPS target; self-signed certs would fail")
-	}
+	// Detected, but not trusted: requests to it fail verification unless
+	// LEM_CA_FILE names its certificate (tls_verify_test.go).
 }
 
 // An unreachable target must fail Connect with a clear message rather than
@@ -131,32 +125,6 @@ func TestOnConnect_HTTPSRedirectSwitchesScheme(t *testing.T) {
 	}
 	if got := h.Scheme(); got != "https" {
 		t.Errorf("scheme = %q, want https after an http->https redirect", got)
-	}
-}
-
-func TestIsLocalHost(t *testing.T) {
-	local := []string{
-		"localhost", "localhost:8971", "127.0.0.1:8971", "[::1]:8971",
-		"192.168.1.50", "10.0.0.5:443", "172.16.4.4:8123",
-		"nas.local", "frigate.local:8971",
-		"169.254.10.1",    // link-local
-		"100.100.1.1:443", // CGNAT / Tailscale
-		"octopi",          // bare LAN hostname
-	}
-	for _, tc := range local {
-		if !isLocalHost(tc) {
-			t.Errorf("isLocalHost(%q) = false, want true", tc)
-		}
-	}
-
-	public := []string{
-		"bitba.ng", "bitba.ng:443", "example.com",
-		"8.8.8.8:443", "93.184.216.34",
-	}
-	for _, tc := range public {
-		if isLocalHost(tc) {
-			t.Errorf("isLocalHost(%q) = true, want false (public hosts must verify certs)", tc)
-		}
 	}
 }
 

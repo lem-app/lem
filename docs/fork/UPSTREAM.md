@@ -98,6 +98,23 @@ tests then fail on an upstream bug (see "Known upstream bugs").
 |---|---|
 | `cmd/lem/share_test.go` | One line, `skipIfTmuxMangesTabs(...)`, after the tmux server starts in `TestEveryCommandTakesTheTargetLock`, `TestSweepLeavesWhatItCannotAccountFor`, `TestSweepReadsLivenessAfterTakingEachLock`, `TestSweepReapsRetainedHusk` and `TestSweepLeavesALiveShareOnTheSameServer`. The helper (new Lem file `cmd/lem/tmux_tabs_test.go`) skips only when this tmux turns a tab in format output into `_`. |
 
+### `fix(agent): verify every outbound TLS connection (ADR-0001 #1)`
+
+Reason: ADR-0001 defect 1. Every `InsecureSkipVerify` in the module is
+gone; the new Lem package `internal/agent/tlstrust` is the one trust
+decision (system store plus `LEM_CA_FILE`, see "Agent TLS trust").
+
+| Files | Change |
+|---|---|
+| `internal/agent/signaling/client.go` | The listener's signaling dialer uses `tlstrust.ClientConfig()` instead of `InsecureSkipVerify: true`; an unusable `LEM_CA_FILE` fails the dial. |
+| `internal/agent/client/signaling.go` | The same for the connector's dialer (`lem connect`, `lem cp`, the pair flow); the comment defending the skip is replaced. |
+| `internal/agent/streamtype/http.go` | HTTPS proxy targets are verified whatever their address: `transport()` always returns `localdns.Transport()`; `skipVerify`, `SkipVerify` and `isLocalHost` (used only by them) removed; the verbose connect log no longer mentions skipping. |
+| `internal/agent/streamtype/websocket.go` | `wsDialerSecure`/`wsDialerInsecure` replaced by a copy of `wsDialer` with `tlstrust.ClientConfig()` for `wss://`; the `SkipVerify` interface is no longer consulted. |
+| `internal/agent/localdns/localdns.go` | `InsecureTransport` removed; `Transport()` sets `tlstrust.ClientConfig()` (or, if `LEM_CA_FILE` is unusable, a `DialTLSContext` that fails with that error). `ProbeTLS` verifies too and counts a certificate verification error as "speaks TLS", so scheme detection is unchanged. |
+| `internal/agent/streamtype/https_target_test.go` | The two `SkipVerify` assertions and `TestIsLocalHost` removed with the code they tested; the self-signed-target test now says the target is detected but not trusted. |
+| `internal/agent/client/e2e_harness_test.go` | `newFakeSignaling(t)` writes the relay's certificate to a temp file and sets `LEM_CA_FILE` to it, so listener and connector verify it; the comments that described the skip are updated. |
+| `internal/agent/client/{cp,dial,reject,shell,tcp}_e2e_test.go` | `newFakeSignaling()` → `newFakeSignaling(t)` (8 call sites). |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -152,6 +169,22 @@ gate therefore fails until it exempts them. That needs a change to the
 script, which this import did not make; an explicit list of those 29 paths
 (not a directory exemption, so new Lem files there still need the header)
 keeps the gate meaningful.
+
+## Agent TLS trust
+
+Every outbound TLS connection the agent makes (signaling as listener or
+connector, HTTPS/WSS proxy targets) verifies the peer's chain and host
+name. There is no option that turns this off. Trust is the system store
+plus, when set, `LEM_CA_FILE`: a PEM file of extra CA certificates, for a
+self-hosted control plane with a private CA or a home device with a
+self-signed certificate (`internal/agent/tlstrust`). If `LEM_CA_FILE` is
+set but unreadable or holds no certificate, connections fail with that
+error instead of falling back to the system store. The signaling dialers
+read it on every dial; the proxy's shared transport reads it once per
+process. Go's own `SSL_CERT_FILE`/`SSL_CERT_DIR` still work, but replace
+the system store rather than add to it. The e2e harness gives its agents
+the run's CA through `LEM_CA_FILE` and leaves `agent-untrusted` and the
+connector's second attempt without it.
 
 ## Known upstream bugs (found here, not fixed)
 

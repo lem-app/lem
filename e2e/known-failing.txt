@@ -8,7 +8,6 @@
 #
 # Format: D<defect number> <project> › <describe> › <title>
 
-D1 protocol › ADR-0001 #1 signaling TLS › an agent that does not trust the signaling certificate never registers
 D2 protocol › ADR-0001 #2 listener registration › an unauthenticated connector cannot evict a registered listener
 D3 protocol › ADR-0001 #3 TURN credentials › TURN credentials live at most 600 s
 D3 protocol › ADR-0001 #3 TURN credentials › an unauthenticated connector is given no TURN credential
