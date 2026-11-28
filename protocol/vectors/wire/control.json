@@ -1436,6 +1436,13 @@
       "note": "lone surrogate escapes are refused"
     },
     {
+      "id": "label-lone-low-surrogate",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"a\\udc00b\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "lone surrogate escapes are refused"
+    },
+    {
       "id": "ref-kind-id-mismatch",
       "name": "operation.result",
       "json": "{\"type\":\"operation.result\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"key\":\"k\",\"state\":\"running\",\"target\":{\"kind\":\"terminal\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}}",

@@ -71,9 +71,16 @@ test('validateFrameMessage refuses what structured clone can carry but the schem
     for (const [what, v] of bad) assert.throws(() => validateFrameMessage(v), WireError, what);
 });
 
+test('a hostile, deeply nested frame message is refused without walking it', () => {
+    let deep = {};
+    for (let i = 0; i < 200000; i++) deep = { x: deep };
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'prepare', x: deep }), WireError);
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'ice', cid: deep, candidate: '' }), WireError);
+});
+
 test('parseStrictJSON refuses what the Go decoder refuses', () => {
     for (const s of ['{"a":1,"a":2}', '{"a":1,"A":2}', '{"a":1,"\\u0061":2}', '{"a":1.0}', '{"a":1e3}', '{"a":-1}',
-        '{"a":01}', '{"a":"\\ud800"}', '{"a":"\ud800"}', '{"a":{"b":{"c":{"d":{}}}}}', '[]', '{} {}', '{"a":1}x', '',
+        '{"a":01}', '{"a":"\\ud800"}', '{"a":"\\udc00"}', '{"a":"\\ud800\\u0041"}', '{"a":"\ud800"}', '{"a":{"b":{"c":{"d":{}}}}}', '[]', '{} {}', '{"a":1}x', '',
         '{"a":9007199254740992}', '{"a":"\u0001"}', '{"a" 1}', '{"a":tru}']) {
         assert.throws(() => parseStrictJSON(s), WireError, s);
     }

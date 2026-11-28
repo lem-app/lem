@@ -369,19 +369,14 @@ export function validateText(contract, channel, name, text) {
     return got;
 }
 
-function depthOf(v) {
-    if (Array.isArray(v)) return 1 + Math.max(0, ...v.map(depthOf));
-    if (isPlainObject(v)) return 1 + Math.max(0, ...Object.values(v).map(depthOf));
-    return 0;
-}
-
 /**
  * The ADR-0003 §5 allowlist for one postMessage value: the frame contract,
- * the depth cap, and the message cap measured on its JSON form. Returns
- * the message type (t). Throws WireError otherwise.
+ * then the message cap measured on its JSON form. Validation follows only
+ * the schema's own shapes, so a hostile, deeply nested value is refused at
+ * its first unexpected member without being walked. Returns the message
+ * type (t). Throws WireError otherwise.
  */
 export function validateFrameMessage(value) {
-    if (depthOf(value) > FRAME_CONTRACT.max_depth) fail('frame', 'too deep');
     const t = validate(FRAME_CONTRACT, 'frame', null, value);
     if (utf8Length(JSON.stringify(value)) > FRAME_CONTRACT.channels.frame.max_bytes) fail('frame', 'message over the cap');
     return t;
