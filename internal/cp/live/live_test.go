@@ -183,7 +183,7 @@ func TestEndToEnd(t *testing.T) {
 			break
 		}
 	}
-	if code := sig.CloseCode(wait); code != wire.CloseReauth {
+	if code := sig.CloseCode(wait); code != wire.SignalingSessionEnded {
 		t.Fatalf("signaling close %d", code)
 	}
 	// And the host closes; the CP relays nothing more for that cid.
@@ -319,7 +319,7 @@ func TestSessionExpiryRevokes(t *testing.T) {
 		_, ok := w.ctl.Recv(100 * time.Millisecond).(*wire.PolicyRevoke)
 		return ok
 	})
-	if code := sig.CloseCode(wait); code != wire.CloseReauth {
+	if code := sig.CloseCode(wait); code != wire.SignalingSessionEnded {
 		t.Fatalf("signaling close %d", code)
 	}
 }

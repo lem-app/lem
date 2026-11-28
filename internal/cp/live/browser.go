@@ -70,16 +70,16 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 			v, err := b.p.read(h.t.Idle)
 			if err != nil {
 				if errors.Is(err, errOversize) || errors.Is(err, errRefused) {
-					b.p.close(wire.CloseProtocol, "message refused")
+					b.p.close(wire.SignalingProtocol, "message refused")
 				}
 				return
 			}
 			if !b.msgs.Allow("", time.Now()) {
-				b.p.close(wire.CloseProtocol, "message rate")
+				b.p.close(wire.SignalingProtocol, "message rate")
 				return
 			}
 			if !h.browserMessage(ctx, b, v) {
-				b.p.close(wire.CloseProtocol, "unexpected message")
+				b.p.close(wire.SignalingProtocol, "unexpected message")
 				return
 			}
 		}
@@ -89,7 +89,7 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 // browserGone forgets a closed socket. Its connections are not extended
 // again, so their hosts end them within the lease (ADR-0002 §10, N-28).
 func (h *Hub) browserGone(b *browserSession) {
-	b.p.close(wire.CloseReauth, "signaling closed")
+	b.p.close(wire.SignalingReconnect, "signaling closed")
 	b.p.drain()
 	h.mu.Lock()
 	delete(h.browsers, b)

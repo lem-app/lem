@@ -368,7 +368,7 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 		h.revokePermits(ctx, m, ids)
 	}
 	for _, b := range socks {
-		b.p.close(wire.CloseReauth, "session ended")
+		b.p.close(wire.SignalingSessionEnded, "session ended")
 	}
 }
 

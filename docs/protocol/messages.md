@@ -187,6 +187,17 @@ Envelope: `kind` (the message name), beside the message's own members.
 | 4009 | Superseded by a newer session of the same machine |
 | 4010 | Machine revoked: the agent stops retrying |
 
+## Signaling close codes
+
+The CP closes `/v1/signaling` with only these. Before the upgrade it answers with a `problem`
+instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8 sockets per session).
+
+| Code | Meaning | The dashboard |
+|---|---|---|
+| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10) |
+| 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; signs in again |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug |
+
 ## Versions and upgrades (control channel)
 
 The control channel is the one hop across which the two ends upgrade independently: self-hosted

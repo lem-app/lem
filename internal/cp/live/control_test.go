@@ -302,12 +302,12 @@ func TestSignalingSocketRules(t *testing.T) {
 	}
 	sig := w.b.Signal()
 	sig.SendRaw([]byte(`{"v":1,"type":"heartbeat","id":"` + cptest.Env().ID + `","ts":1,"pad":"` + strings.Repeat("x", 100<<10) + `"}`))
-	if code := sig.CloseCode(wait); code != wire.CloseProtocol {
+	if code := sig.CloseCode(wait); code != wire.SignalingProtocol {
 		t.Fatalf("oversized signaling message: %d", code)
 	}
 	sig = w.b.Signal()
 	sig.SendRaw([]byte(`{"v":1,"type":"connection.request","id":"` + cptest.Env().ID + `","cid":"AAAAAAAAAAAAAAAAAAAAAA","permit":"a.b.c","ice_servers":[]}`))
-	if code := sig.CloseCode(wait); code != wire.CloseProtocol {
+	if code := sig.CloseCode(wait); code != wire.SignalingProtocol {
 		t.Fatalf("an agent message on signaling: %d", code)
 	}
 }

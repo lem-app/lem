@@ -48,7 +48,9 @@ const (
 // message with any other v is refused (control: close 4002).
 const Version = 1
 
-// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B).
+// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
+// signaling channel uses three of them, with the meanings in its own table
+// of the catalogue: 4000 reconnect, 4001 the session ended, 4002 protocol.
 const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
@@ -56,6 +58,13 @@ const (
 	CloseVersion    = 4003 // no common version: the agent retries on its normal backoff, never resetting it
 	CloseSuperseded = 4009 // a newer session of the same machine
 	CloseRevoked    = 4010 // the machine is revoked: stop retrying
+)
+
+// Close codes of the signaling channel (catalogue, "Signaling close codes").
+const (
+	SignalingReconnect    = 4000 // the CP is restarting, or the socket fell behind
+	SignalingSessionEnded = 4001 // sign-out, expiry, revocation: sign in again
+	SignalingProtocol     = 4002 // a contract violation or the message rate
 )
 
 type key struct{ channel, name string }

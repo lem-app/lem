@@ -131,6 +131,13 @@ func Catalogue() []byte {
 	w("| 4003 | No common version. The agent retries on its normal backoff (1 s doubling to 60 s, ±20 %%) and a 4003 session never resets that backoff, so it settles at one attempt a minute |\n")
 	w("| 4009 | Superseded by a newer session of the same machine |\n")
 	w("| 4010 | Machine revoked: the agent stops retrying |\n")
+	w("\n## Signaling close codes\n\n")
+	w("The CP closes `/v1/signaling` with only these. Before the upgrade it answers with a `problem`\n")
+	w("instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8 sockets per session).\n\n")
+	w("| Code | Meaning | The dashboard |\n|---|---|---|\n")
+	w("| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10) |\n")
+	w("| 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; signs in again |\n")
+	w("| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug |\n")
 
 	w("\n## Versions and upgrades (control channel)\n\n")
 	w("The control channel is the one hop across which the two ends upgrade independently: self-hosted\n")
