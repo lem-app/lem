@@ -85,7 +85,8 @@ The fork's browser runtime works as follows.
    - the suffix layout;
    - the Host regex.
 
-   They are chosen so that the LATER runtime/content split (§12) changes no app's storage key.
+   They are chosen so that the LATER runtime/content split (§12) changes no app's storage key, as
+   long as the split keeps the same suffix and the same PSL status.
 3. **Upstream's top↔frame channel, hardened.**
    - Exact source and origin checks on every listener.
    - A per-boundary schema allowlist.
@@ -345,11 +346,23 @@ What it **cannot** do:
 - open another stream type, or a stream to another resource (frame-built SYNs, host admission);
 - request a permit by message, or change a label;
 - install its own worker;
-- render the app at top level with cookies (§6.1);
+- get the app rendered at top level with cookies **by navigation** (§6.1);
 - send cookies to the user's other apps (§6.2).
 
 The deletions of `__bitbang.pc` and of the magic path remove invitations, not capabilities: the
 PC stays reachable through the shared realm.
+
+**A top-level realm on its own origin.** App script can call `window.open('')`. That gives it an
+`about:blank` popup with the app's origin, at top level and outside every `D` tab, where it can run
+code. §6.1 governs navigations only, and does not stop this.
+
+- **Same-site layout (the alpha):** that window shares the embedded app's storage partition. It can
+  therefore write the jar, IndexedDB and `localStorage` back after sign-out clears them.
+- **Cross-site layout:** it lands in an empty first-party partition.
+- **Impact:** only that app's own data, and only for the same user.
+
+**Pastejack.** An app's `copy` handler can put text on the clipboard that the user then pastes into
+a terminal on another machine. Multi-line paste confirmation is LATER.
 
 **A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no
 access to `D` or to other machines.
@@ -392,7 +405,10 @@ included. Mitigations by layout:
 | Second registrable domain | Labels only; `D` is out of reach | The same label-host rules |
 | Domain on the PSL | Nobody, across labels | — |
 
-`__Host-lem_session` cannot be shadowed through `Domain` in any layout.
+`__Host-lem_session` cannot be shadowed through `Domain` in any layout. **It can be evicted,
+though.** Browsers cap cookies per registrable domain, so about 180 cookies planted on `lem.gg` can
+push the session cookie out. That logs the user out: a sign-out denial of service in the same-site
+layout. A second registrable domain is the only fix.
 
 ### 8.2 What a second registrable domain adds (recommended, not decided)
 
@@ -506,10 +522,26 @@ The owner has decided that sign-out clears all app data in that browser profile.
 **Bookkeeping.** `D` records `{user_id, core}` in its own `localStorage` (`lem.origins.v1`) for each
 app origin it frames. `R_t` stores nothing.
 
-**Tear down every tab first:**
+**Revoke the session first.** On "Sign out", before anything else:
+
+1. `D` writes a durable `lem.signout-pending.v1` marker to its `localStorage`.
+2. It sends `POST /auth/logout` with `fetch(..., {keepalive: true})`, under ADR-0002's `Origin`
+   check. Revocation follows ADR-0002 §10.
+3. Only then does it tear down tabs and clear. Clearing does not need the session.
+
+If the tab is closed or crashes at any point after step 2, the session is already revoked. Any
+later `D` load, or a `pageshow`, `resume` or `visibilitychange` event in a surviving tab, that finds
+the marker does two things:
+
+- it re-sends the logout, which is idempotent;
+- it finishes the teardown and clearing below.
+
+The marker is removed when no entries remain pending.
+
+**Then tear down every tab:**
 
 1. Every `D` tab holds a shared Web Lock, `lem-frames`, while it has frames.
-2. Sign-out in any tab broadcasts `signout` on `BroadcastChannel('lem-session')`.
+2. The signing-out tab broadcasts `signout` on `BroadcastChannel('lem-session')`.
 3. Every tab then removes all its frames, which closes their PCs and stops app script, and releases
    the lock.
 4. The signing-out tab waits up to 3 s for the exclusive lock.
@@ -524,9 +556,9 @@ app origin it frames. `R_t` stores nothing.
    native cookies that script can see.
 5. It replies `cleared`.
 
-**Order.** `D` then calls `POST /auth/logout`; revocation is ADR-0002 §10's. Entries that did not
-clear, including those behind a tab that did not release in time, stay pending and are retried on
-the next `D` load.
+Entries that did not clear stay pending, including those behind a tab that did not release in
+time, and are finished by the marker rule above. App data can also come back after clearing, through
+an app's `about:blank` popup (§7).
 
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.
@@ -576,6 +608,7 @@ the other check must fail.
 | O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged, no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
 | O-14 | Egress blocked, CSP reports collected, the full alpha flow → zero violations and zero external requests. A hook-injected inline script in `D` does not run | Vendoring; `D`'s CSP |
 | O-15 | Tabs T1 and T2 both show A1; T2 keeps writing to its jar and IndexedDB in a loop; sign out in T1 → T2's frames are gone first; within 5 s A1 has no jar, Cache, IndexedDB, `localStorage` or worker; T2's PC is closed | Cross-tab teardown (BroadcastChannel and lock); `clear` |
+| O-15b | The tab is closed 100 ms after "Sign out" → the session is revoked server-side (the old cookie gets 401 on `D`'s API). The next `D` load finds the marker and finishes clearing | Logout sent first, with `keepalive`; the pending marker |
 | O-16 | U1 plants canaries and closes the browser without signing out; U2 signs in on the same profile → U1's origins are cleared before U2's inventory renders | Cleanup on a change of user |
 | O-17 | Through a hook, a CP-relayed close arrives for a `cid` ten times in a minute → at most 3 reconnects per 5 minutes; a `state:closed` from the frame alone → none | `D`'s reconnect cap; no frame-caused reconnects |
 | O-18 | A 10-minute SSE stream and a 2 GB download, on Firefox and Chromium → complete | Keepalive (§6.3) |
@@ -622,11 +655,15 @@ and WebSocket traffic.
     same for `D > A > A` and for `D > R > A`.
   - `r<core>` is stateless.
   - The change is code only, delivered by the build-stamped worker update.
+  - **This holds only if** the split keeps the same `origin_suffix` and the suffix's PSL status
+    does not change.
 
 **Other LATER items:**
 
 - an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps;
-- PSL listing of the suffix (after the alpha, by owner decision);
+- PSL listing of the suffix (after the alpha, by owner decision). In the same-site layout, listing
+  makes every app cross-site to `D`. That flips the cross-site-ancestor bit and **resets every app's
+  stored data**;
 - per-app permissions;
 - tagging requests by tab;
 - navigation tokens for no-referrer apps;
@@ -701,3 +738,53 @@ One remains:
 **One partial disagreement.** The review suggests that `R` also check `location.ancestorOrigins`. It
 is not added. A frame acts only on an `init` from `window.parent` with origin `D`, and is inert at
 top level (§5). `ancestorOrigins` is absent in Firefox and would add nothing those checks lack.
+
+## Appendix B. Implementation notes and browser-test tasks (from review 2)
+
+These bind the implementation. They are not merge holds for this ADR.
+
+**Worker:**
+
+- **Reserved paths.** The worker reserves `/__bb/*` and `/__bitbang__/*`. They are answered from the
+  network and never proxied upstream.
+  - Without that, `D`'s framed `/__bb/clear` would be an unattributed GET answered by the app, which
+    could reply `cleared` without clearing.
+  - Apps that use those paths are shadowed.
+  - Add the reservation to O-10.
+- **Session-cookie sweep.** It runs only after a valid `init`, never on the navigation fetch to
+  `/__bb/start` [V `label-sw.js:557-562`]. Otherwise one app can navigate a frame to another app's
+  start page and drop that app's session cookies.
+
+**Frames:**
+
+- **`ws-shim.js`** adds `event.origin === location.origin` to its listener, which checks the source
+  only [V `ws-shim.js:62`].
+- **WebSocket `origin`.** The connection frame sets the WebSocket SYN's `origin` itself, to the
+  literal upstream authority. It never takes a value from the shim. Cookies come from the worker's
+  jar.
+- **`init` check.** It compares the **full host**, `prefix(kind) ‖ core`, and checks that `kind`
+  agrees with the prefix of `resource_id`.
+- **Terminal paste.** xterm strips ESC from pasted text in bracketed-paste mode (test with the
+  pinned xterm version).
+
+**Dashboard:**
+
+- **Cookie recovery.** The cookie-recovery endpoint (§8.1) is a confirm page. Its button POSTs
+  under the `Origin` check, and only that POST returns `Clear-Site-Data: "cookies"`. Otherwise a
+  cross-site navigation would be a logout CSRF.
+- **Sign-out marker.** `D` acts on the sign-out marker at `pageshow`, `resume` and
+  `visibilitychange`, as well as at load (§9.4).
+
+**ADR-0004:**
+
+- **Header tests.** Add a T-row for forwarding WebSocket headers (`cookie`, `origin`,
+  `sec-websocket-protocol`, and the returned subprotocol) when the code lands.
+- **`X-Forwarded-Host`.** The fork's header [V `http.go:501`] is deleted, per T21.
+
+**Browser-test tasks:**
+
+- B-4, B-6, B-7, B-8 and B-12 (§11.2);
+- whether Chrome freezes background tabs that hold Web Locks or an RTCPeerConnection, and so stalls
+  the sign-out teardown;
+- iOS tab suspension during sign-out: the logout must already have been sent, and the marker must
+  finish the cleanup on resume.
