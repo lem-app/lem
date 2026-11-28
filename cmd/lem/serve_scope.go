@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/richlegrand/bitbang-cli/internal/capbar"
+	"github.com/lem-app/lem/internal/agent/capbar"
 
 	"fmt"
 	"html"
@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/shellweb"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/shellweb"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // sessionHandlers is the stream-handler set for one peer, plus the two

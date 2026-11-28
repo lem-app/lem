@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/identity"
+	"github.com/lem-app/lem/internal/agent/identity"
 )
 
 func testClient(t *testing.T) *Client {

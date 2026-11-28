@@ -41,7 +41,7 @@
 // linked in through plugins_gen.go, which this regenerates; run it after
 // adding or removing one, and before a build (the upload scripts do).
 //
-//go:generate go run ../plugingen -dir ../../web/plugins -import bitbang-server-go/web/plugins -out plugins_gen.go
+//go:generate go run ../plugingen -dir ../../internal/control/web/plugins -import github.com/lem-app/lem/internal/control/web/plugins -out plugins_gen.go
 package main
 
 import (
@@ -58,14 +58,14 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"bitbang-server-go/internal/handler"
-	"bitbang-server-go/internal/metrics"
-	"bitbang-server-go/internal/pairing"
-	"bitbang-server-go/internal/plugin"
-	"bitbang-server-go/internal/ratelimit"
-	"bitbang-server-go/internal/registry"
-	"bitbang-server-go/internal/releases"
-	"bitbang-server-go/internal/turn"
+	"github.com/lem-app/lem/internal/control/handler"
+	"github.com/lem-app/lem/internal/control/metrics"
+	"github.com/lem-app/lem/internal/control/pairing"
+	"github.com/lem-app/lem/internal/control/plugin"
+	"github.com/lem-app/lem/internal/control/ratelimit"
+	"github.com/lem-app/lem/internal/control/registry"
+	"github.com/lem-app/lem/internal/control/releases"
+	"github.com/lem-app/lem/internal/control/turn"
 )
 
 func main() {

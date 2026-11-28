@@ -18,7 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/richlegrand/bitbang-cli/internal/allowlist"
+	"github.com/lem-app/lem/internal/agent/allowlist"
 )
 
 // The scope vocabulary. These names are permanent in a way flags are not:

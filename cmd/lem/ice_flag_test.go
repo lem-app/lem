@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
+	"github.com/lem-app/lem/internal/agent/icehelper"
+	"github.com/lem-app/lem/internal/agent/signaling"
 )
 
 // resolveFSPath is what --ice-servers runs on the operator's path. It

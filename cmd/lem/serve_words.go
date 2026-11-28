@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/richlegrand/bitbang-cli/internal/allowlist"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
+	"github.com/lem-app/lem/internal/agent/allowlist"
+	"github.com/lem-app/lem/internal/agent/grant"
 )
 
 // The `serve` grammar lives in internal/grant, because a link's grant is

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bytestream"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/bytestream"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // HTTPLocalHandler implements StreamHandler for type="http" by dispatching

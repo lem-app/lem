@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // Every error the server sends carries a code to match on, and keeps the

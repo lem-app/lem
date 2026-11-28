@@ -14,9 +14,9 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
-	"github.com/richlegrand/bitbang-cli/internal/sdp"
-	"github.com/richlegrand/bitbang-cli/internal/turnlog"
+	"github.com/lem-app/lem/internal/agent/icehelper"
+	"github.com/lem-app/lem/internal/agent/sdp"
+	"github.com/lem-app/lem/internal/agent/turnlog"
 )
 
 // Mode is the verification posture this Peer takes for the offer it

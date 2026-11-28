@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // The known-hosts table lives at ~/.bitbang/devices.json and remembers every

@@ -11,15 +11,15 @@ import (
 	"github.com/pion/webrtc/v4"
 	qrcode "github.com/skip2/go-qrcode"
 
-	"github.com/richlegrand/bitbang-cli/internal/auth"
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/peerset"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
-	"github.com/richlegrand/bitbang-cli/internal/videohelper"
+	"github.com/lem-app/lem/internal/agent/auth"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/icehelper"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/peerset"
+	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/videohelper"
 )
 
 // defaultServer is the signaling host every command defaults to.

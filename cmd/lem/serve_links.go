@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // linkPoll is how often live sessions are re-checked against the link

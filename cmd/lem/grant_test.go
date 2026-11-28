@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // scriptedAsker answers questions from a list, so the flow can be

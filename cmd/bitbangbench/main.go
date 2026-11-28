@@ -17,10 +17,10 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/peer"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/peer"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/signaling"
 )
 
 type benchHandler struct {

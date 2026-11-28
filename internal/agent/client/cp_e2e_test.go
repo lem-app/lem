@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // fileSession wires a file-stream listener over shareDir and returns a connected

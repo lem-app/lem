@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
+	"github.com/lem-app/lem/internal/agent/grant"
 )
 
 // offered is what a full `bitbang serve` supports.

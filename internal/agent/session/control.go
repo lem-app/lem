@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // pinFailDelay is the artificial pause before responding to a wrong

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // The directory is always named, default or not -- a first-time user has the

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // A browser's service worker cannot read Content-Length, so a POST from a

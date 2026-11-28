@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"bitbang-server-go/internal/plugin"
+	"github.com/lem-app/lem/internal/control/plugin"
 )
 
 // loadPlugins discovers the plugins in dir/plugins the way main.go does, and
@@ -214,7 +214,7 @@ func TestStampedAssetsAreNotCacheable(t *testing.T) {
 // Reads the real web/ rather than a fixture, because a fixture would agree
 // with whatever the test itself wrote.
 func TestInjectedScriptsAreServable(t *testing.T) {
-	web := filepath.Join("..", "..", "web")
+	web := filepath.Join("..", "web")
 	re := regexp.MustCompile(`<script src=\\?"/__bitbang__/([^"\\]+)`)
 	for _, injector := range []string{"label-sw.js", "label-start.html"} {
 		src, err := os.ReadFile(filepath.Join(web, injector))

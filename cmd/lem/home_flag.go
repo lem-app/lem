@@ -4,7 +4,7 @@ import (
 	"errors"
 	"flag"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // homeFlag registers -home on a command's flags.

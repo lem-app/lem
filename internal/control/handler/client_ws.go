@@ -11,8 +11,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"bitbang-server-go/internal/registry"
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/registry"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // ClientWS handles /ws/client/<uid>.

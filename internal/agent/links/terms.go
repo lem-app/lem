@@ -13,7 +13,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
+	"github.com/lem-app/lem/internal/agent/grant"
 )
 
 // Terms is one link's grant. The field set is deliberately also the

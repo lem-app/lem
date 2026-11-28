@@ -15,9 +15,9 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"github.com/richlegrand/bitbang-cli/internal/auth"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/auth"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // Session owns a single peer's data channel and routes SWSP frames to the

@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"bitbang-server-go/internal/metrics"
-	"bitbang-server-go/internal/registry"
+	"github.com/lem-app/lem/internal/control/metrics"
+	"github.com/lem-app/lem/internal/control/registry"
 )
 
 func statusDeps(token string) *Deps {

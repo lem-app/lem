@@ -28,13 +28,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lem-app/lem/internal/agent/icehelper"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/pairing"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/turnlog"
 	"github.com/pion/webrtc/v4"
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/pairing"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
-	"github.com/richlegrand/bitbang-cli/internal/turnlog"
 )
 
 // relayAcceptanceMinWait is how long the device's (ICE-controlling) pion agent

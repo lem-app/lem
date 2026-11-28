@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // A command named after `shell` is the command that runs. There is no flag

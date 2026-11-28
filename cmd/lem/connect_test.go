@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/tcpforward"
+	"github.com/lem-app/lem/internal/agent/tcpforward"
 )
 
 func TestParseConnectOptionsRepeatedForwardsAndReorderedFlags(t *testing.T) {

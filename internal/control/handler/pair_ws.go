@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"bitbang-server-go/internal/registry"
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/registry"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // pairInflight is a per-IP semaphore on active /ws/pair connections.

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // State is the on-disk record of a running share. The worker writes it

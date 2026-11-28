@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"bitbang-server-go/internal/metrics"
+	"github.com/lem-app/lem/internal/control/metrics"
 )
 
 // countStub is a fixed metrics.Counter, enough to construct a Recorder so

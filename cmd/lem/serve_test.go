@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // testCtx builds the context the capability table works from: a listener

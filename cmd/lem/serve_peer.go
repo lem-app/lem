@@ -4,13 +4,13 @@ import (
 	"log"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/framequeue"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/peer"
-	"github.com/richlegrand/bitbang-cli/internal/peerset"
-	"github.com/richlegrand/bitbang-cli/internal/session"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
-	"github.com/richlegrand/bitbang-cli/internal/videohelper"
+	"github.com/lem-app/lem/internal/agent/framequeue"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/peer"
+	"github.com/lem-app/lem/internal/agent/peerset"
+	"github.com/lem-app/lem/internal/agent/session"
+	"github.com/lem-app/lem/internal/agent/streamtype"
+	"github.com/lem-app/lem/internal/agent/videohelper"
 )
 
 // servePeer is one connector's lifecycle on a `serve` listener.

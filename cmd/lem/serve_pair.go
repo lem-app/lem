@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // grantForPairing asks what a completed pairing should hand over, mints a

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/identity"
+	"github.com/lem-app/lem/internal/agent/identity"
 )
 
 // TestDial_WrongAccessCode_FailsFast is a regression test for a hang:

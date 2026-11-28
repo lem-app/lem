@@ -18,13 +18,13 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"bitbang-server-go/internal/identity"
-	"bitbang-server-go/internal/metrics"
-	"bitbang-server-go/internal/pairing"
-	"bitbang-server-go/internal/ratelimit"
-	"bitbang-server-go/internal/registry"
-	"bitbang-server-go/internal/turn"
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/identity"
+	"github.com/lem-app/lem/internal/control/metrics"
+	"github.com/lem-app/lem/internal/control/pairing"
+	"github.com/lem-app/lem/internal/control/ratelimit"
+	"github.com/lem-app/lem/internal/control/registry"
+	"github.com/lem-app/lem/internal/control/turn"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // testServer spins up an httptest.Server with the full handler mux

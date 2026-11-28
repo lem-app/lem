@@ -16,15 +16,15 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"bitbang-server-go/internal/identity"
-	"bitbang-server-go/internal/metrics"
-	"bitbang-server-go/internal/pairing"
-	"bitbang-server-go/internal/plugin"
-	"bitbang-server-go/internal/ratelimit"
-	"bitbang-server-go/internal/registry"
-	"bitbang-server-go/internal/releases"
-	"bitbang-server-go/internal/turn"
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/identity"
+	"github.com/lem-app/lem/internal/control/metrics"
+	"github.com/lem-app/lem/internal/control/pairing"
+	"github.com/lem-app/lem/internal/control/plugin"
+	"github.com/lem-app/lem/internal/control/ratelimit"
+	"github.com/lem-app/lem/internal/control/registry"
+	"github.com/lem-app/lem/internal/control/releases"
+	"github.com/lem-app/lem/internal/control/turn"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // Deps bundles the dependencies the handlers need. main.go constructs this

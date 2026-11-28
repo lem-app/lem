@@ -1,7 +1,7 @@
 package streamtype
 
 import (
-	"github.com/richlegrand/bitbang-cli/internal/allowlist"
+	"github.com/lem-app/lem/internal/agent/allowlist"
 	"net"
 	"net/http"
 	"net/http/httptest"

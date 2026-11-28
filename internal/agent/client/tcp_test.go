@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/tcpforward"
+	"github.com/lem-app/lem/internal/agent/tcpforward"
 )
 
 func TestStartLocalForwardingDuplicateBindIsAtomic(t *testing.T) {

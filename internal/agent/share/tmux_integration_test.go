@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // requireTmux skips local runs without a supported tmux. Linux CI installs

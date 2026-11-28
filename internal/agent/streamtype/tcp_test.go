@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 type tcpTestStream struct {

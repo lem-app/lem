@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/share"
+	"github.com/lem-app/lem/internal/agent/share"
 )
 
 func TestParseTTL(t *testing.T) {

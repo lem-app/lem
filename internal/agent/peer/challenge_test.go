@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/identity"
+	"github.com/lem-app/lem/internal/agent/identity"
 )
 
 // The device challenge (bitbang-docs/device-origins.md, "The device

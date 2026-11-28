@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // commands is what the console accepts, in the order help lists them.

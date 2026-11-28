@@ -6,10 +6,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/client"
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
-	"github.com/richlegrand/bitbang-cli/internal/pairing"
-	"github.com/richlegrand/bitbang-cli/internal/sdp"
+	"github.com/lem-app/lem/internal/agent/client"
+	"github.com/lem-app/lem/internal/agent/icehelper"
+	"github.com/lem-app/lem/internal/agent/pairing"
+	"github.com/lem-app/lem/internal/agent/sdp"
 )
 
 // pairCodePattern matches a 6-digit decimal code. runConnect uses it to

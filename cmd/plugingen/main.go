@@ -2,7 +2,7 @@
 // code into the signaling server. Run through `go generate ./cmd/signaling`;
 // see the directive in cmd/signaling/main.go.
 //
-//	plugingen -dir ../../web/plugins -import bitbang-server-go/web/plugins -out plugins_gen.go
+//	plugingen -dir ../../internal/control/web/plugins -import github.com/lem-app/lem/internal/control/web/plugins -out plugins_gen.go
 package main
 
 import (
@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 
-	"bitbang-server-go/internal/plugin"
+	"github.com/lem-app/lem/internal/control/plugin"
 )
 
 func main() {

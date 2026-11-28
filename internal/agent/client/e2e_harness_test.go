@@ -26,12 +26,12 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/pion/turn/v4"
 
-	"github.com/richlegrand/bitbang-cli/internal/auth"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/peer"
-	"github.com/richlegrand/bitbang-cli/internal/session"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/auth"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/peer"
+	"github.com/lem-app/lem/internal/agent/session"
+	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // fakeSignaling is a minimal one-device/one-connector relay that mirrors what

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/icehelper"
+	"github.com/lem-app/lem/internal/agent/icehelper"
 )
 
 // DialOptions configures a Dial call.

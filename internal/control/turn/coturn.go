@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // TURNProvider is the interface the signaling handlers use to obtain

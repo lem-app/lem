@@ -13,9 +13,9 @@ import (
 	"sync"
 
 	"github.com/gorilla/websocket"
-	"github.com/richlegrand/bitbang-cli/internal/bytestream"
-	"github.com/richlegrand/bitbang-cli/internal/localdns"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/bytestream"
+	"github.com/lem-app/lem/internal/agent/localdns"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // wsDialer mirrors websocket.DefaultDialer but resolves .local targets over

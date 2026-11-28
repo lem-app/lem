@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bytestream"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/bytestream"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // FileInfo is the metadata the listener returns at the head of a `get`.

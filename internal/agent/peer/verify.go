@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/sdp"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/sdp"
 )
 
 // ChallengeLen is the size of the challenge an offer carries: 16 random

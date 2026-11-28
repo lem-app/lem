@@ -18,7 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
+	"github.com/lem-app/lem/internal/agent/signaling"
 )
 
 // Message is the wire-level JSON envelope used by the signaling server.

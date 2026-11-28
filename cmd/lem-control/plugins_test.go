@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bitbang-server-go/internal/handler"
-	"bitbang-server-go/internal/plugin"
+	"github.com/lem-app/lem/internal/control/handler"
+	"github.com/lem-app/lem/internal/control/plugin"
 )
 
-const webDir = "../../web"
+const webDir = "../../internal/control/web"
 
 // plugins_gen.go is generated, and a build uses whatever is committed. A plugin
 // with code added without regenerating would be missing from the binary -- the
@@ -19,7 +19,7 @@ const webDir = "../../web"
 // deploy instead.
 func TestGeneratedPluginImportsAreCurrent(t *testing.T) {
 	want, err := plugin.GenerateImports(filepath.Join(webDir, "plugins"),
-		"bitbang-server-go/web/plugins")
+		"github.com/lem-app/lem/internal/control/web/plugins")
 	if err != nil {
 		t.Fatal(err)
 	}

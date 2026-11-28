@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bytestream"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
-	"github.com/richlegrand/bitbang-cli/internal/tcpforward"
+	"github.com/lem-app/lem/internal/agent/bytestream"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/streamtype"
+	"github.com/lem-app/lem/internal/agent/tcpforward"
 )
 
 type rejectingTCPHandler struct {

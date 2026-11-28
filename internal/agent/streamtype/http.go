@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/allowlist"
-	"github.com/richlegrand/bitbang-cli/internal/bytestream"
-	"github.com/richlegrand/bitbang-cli/internal/localdns"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/allowlist"
+	"github.com/lem-app/lem/internal/agent/bytestream"
+	"github.com/lem-app/lem/internal/agent/localdns"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // HTTPHandler implements StreamHandler for type="http". It dispatches each

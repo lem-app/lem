@@ -32,7 +32,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"bitbang-server-go/internal/metrics"
+	"github.com/lem-app/lem/internal/control/metrics"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, registers as "sqlite"
 )

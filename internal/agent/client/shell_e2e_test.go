@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 	"golang.org/x/term"
 )
 

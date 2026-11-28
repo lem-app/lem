@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
-	"github.com/richlegrand/bitbang-cli/internal/share"
+	"github.com/lem-app/lem/internal/agent/bbhome"
+	"github.com/lem-app/lem/internal/agent/share"
 )
 
 // workerSubcommand is the hidden `bitbang share __worker` entry the

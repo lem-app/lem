@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/session"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/session"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 func TestNewWorkerValidatesLimits(t *testing.T) {

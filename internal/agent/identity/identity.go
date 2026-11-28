@@ -29,7 +29,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // AuthDomain is the domain separation tag prepended to challenge nonces before

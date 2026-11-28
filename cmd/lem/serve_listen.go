@@ -8,17 +8,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/auth"
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/pairing"
-	"github.com/richlegrand/bitbang-cli/internal/peer"
-	"github.com/richlegrand/bitbang-cli/internal/peerset"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/session"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
-	"github.com/richlegrand/bitbang-cli/internal/videohelper"
+	"github.com/lem-app/lem/internal/agent/auth"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/pairing"
+	"github.com/lem-app/lem/internal/agent/peer"
+	"github.com/lem-app/lem/internal/agent/peerset"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/session"
+	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/videohelper"
 )
 
 // listener accepts peers for one `serve` process: everything the signaling

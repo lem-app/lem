@@ -6,9 +6,9 @@ import (
 	"net"
 	"net/http"
 
-	"bitbang-server-go/internal/metrics"
-	"bitbang-server-go/internal/plugin"
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/metrics"
+	"github.com/lem-app/lem/internal/control/plugin"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // Status payload. Field names and shape are inherited from the original

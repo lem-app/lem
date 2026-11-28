@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
+	"github.com/lem-app/lem/internal/agent/bbhome"
 )
 
 // display is the listener's startup presentation: the logo, the QR code,

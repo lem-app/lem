@@ -16,7 +16,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/richlegrand/bitbang-cli/internal/capbar"
+	"github.com/lem-app/lem/internal/agent/capbar"
 
 	"embed"
 	"net/http"

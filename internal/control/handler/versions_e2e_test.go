@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"bitbang-server-go/internal/releases"
+	"github.com/lem-app/lem/internal/control/releases"
 )
 
 // A device registers and is told the latest release of every BitBang

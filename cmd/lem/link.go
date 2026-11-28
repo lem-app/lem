@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/bbhome"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/bbhome"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // dispatchLink routes `bitbang link <cmd>`, the editor-side of the link

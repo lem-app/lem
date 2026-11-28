@@ -12,7 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"bitbang-server-go/internal/wire"
+	"github.com/lem-app/lem/internal/control/wire"
 )
 
 // DeviceConn wraps a device WebSocket with the per-connection state the

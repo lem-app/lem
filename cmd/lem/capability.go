@@ -1,21 +1,21 @@
 package main
 
 import (
-	"github.com/richlegrand/bitbang-cli/internal/capbar"
+	"github.com/lem-app/lem/internal/agent/capbar"
 	"strings"
 
 	"fmt"
 	"io"
 	"net/http"
 
-	"github.com/richlegrand/bitbang-cli/internal/allowlist"
-	"github.com/richlegrand/bitbang-cli/internal/fileshare"
-	"github.com/richlegrand/bitbang-cli/internal/grant"
-	"github.com/richlegrand/bitbang-cli/internal/identity"
-	"github.com/richlegrand/bitbang-cli/internal/links"
-	"github.com/richlegrand/bitbang-cli/internal/proxyweb"
-	"github.com/richlegrand/bitbang-cli/internal/shellweb"
-	"github.com/richlegrand/bitbang-cli/internal/streamtype"
+	"github.com/lem-app/lem/internal/agent/allowlist"
+	"github.com/lem-app/lem/internal/agent/fileshare"
+	"github.com/lem-app/lem/internal/agent/grant"
+	"github.com/lem-app/lem/internal/agent/identity"
+	"github.com/lem-app/lem/internal/agent/links"
+	"github.com/lem-app/lem/internal/agent/proxyweb"
+	"github.com/lem-app/lem/internal/agent/shellweb"
+	"github.com/lem-app/lem/internal/agent/streamtype"
 )
 
 // capSet is what a listener offers, named in the scope vocabulary.

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/richlegrand/bitbang-cli/internal/links"
+	"github.com/lem-app/lem/internal/agent/links"
 )
 
 // `link ls` renders a link's grant as written in the file, arguments and

@@ -18,10 +18,10 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/richlegrand/bitbang-cli/internal/client"
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
-	"github.com/richlegrand/bitbang-cli/internal/signaling"
-	"github.com/richlegrand/bitbang-cli/internal/tcpforward"
+	"github.com/lem-app/lem/internal/agent/client"
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/tcpforward"
 )
 
 type connectOptions struct {

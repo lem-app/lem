@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/richlegrand/bitbang-cli/internal/protocol"
+	"github.com/lem-app/lem/internal/agent/protocol"
 )
 
 // captureStream is a no-op Stream — proxyRequest writes the response back
