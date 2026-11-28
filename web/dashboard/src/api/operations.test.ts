@@ -16,7 +16,14 @@
 import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import type { Api } from './client';
-import { appCreate, listenerApproval, runOperation, terminalCreate } from './operations';
+import {
+  appCreate,
+  appDelete,
+  awaitInventory,
+  listenerApproval,
+  runOperation,
+  terminalCreate,
+} from './operations';
 import type { OperationResult, Signaling } from './signaling';
 import type { OperationDoc } from './types';
 
@@ -102,5 +109,39 @@ describe('runOperation', () => {
       new Promise((r) => setTimeout(() => r('waiting'), 30)),
     ]);
     expect(raced).toBe('waiting');
+  });
+});
+
+describe('awaitInventory', () => {
+  const list = (ids: string[]) => ({
+    machine_id: 'm_1',
+    state_id: 'AAAAAAAAAAAAAAAAAAAAAA',
+    seq: 0,
+    resources: ids.map((id) => ({ ref: { kind: 'terminal', id }, label: 'x', state: 'running' })),
+    unknown: [],
+  });
+  const api = (views: string[][]) => {
+    let n = 0;
+    return {
+      reads: () => n,
+      resources: async () => list(views[Math.min(n++, views.length - 1)] ?? []) as never,
+    };
+  };
+  const trm = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA';
+
+  it('a created resource: waits past the stale lists until it is listed', async () => {
+    const a = api([[], [], [trm]]);
+    await awaitInventory(a, 'm_1', terminalCreate('m_1', 'x'), { kind: 'terminal', id: trm }, { delayMs: 1 });
+    expect(a.reads()).toBe(3);
+  });
+
+  it('a deleted app: waits until it is gone, and gives up after its tries', async () => {
+    const app = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1';
+    const gone = api([[app], []]);
+    await awaitInventory(gone, 'm_1', appDelete(app), undefined, { delayMs: 1 });
+    expect(gone.reads()).toBe(2);
+    const stuck = api([[app]]);
+    await awaitInventory(stuck, 'm_1', appDelete(app), undefined, { tries: 3, delayMs: 1 });
+    expect(stuck.reads()).toBe(3);
   });
 });

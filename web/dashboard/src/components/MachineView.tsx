@@ -18,6 +18,7 @@ import { useLem, useLoad } from '@/app-context';
 import {
   appCreate,
   appDelete,
+  awaitInventory,
   listenerApproval,
   runOperation,
   terminalCreate,
@@ -80,6 +81,7 @@ export function MachineView({ machineId }: { machineId: string }) {
     try {
       const out = await runOperation(api, signaling, machineId, doc);
       if (out.ok) {
+        await awaitInventory(api, machineId, doc, out.target);
         reload();
         return true;
       }

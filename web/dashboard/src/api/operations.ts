@@ -72,6 +72,39 @@ export async function runOperation(
   return result;
 }
 
+/**
+ * Waits until the machine's inventory, as the CP has it, reflects a
+ * finished operation: the agent sends its snapshot after the result
+ * (debounced, about a second), so a list read at once is stale. A created
+ * resource must be listed; a deleted app gone; a stopped terminal no
+ * longer running. Gives up quietly after `tries` reads.
+ */
+export async function awaitInventory(
+  api: Pick<Api, 'resources'>,
+  machineId: string,
+  doc: OperationDoc,
+  target: Target | undefined,
+  { tries = 20, delayMs = 250 } = {},
+): Promise<void> {
+  const id = doc.kind === 'terminal.create' || doc.kind === 'app.create' ? target?.id : doc.target.id;
+  if (id === undefined) return;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = (await api.resources(machineId)).resources.find((x) => x.ref.id === id);
+      const done =
+        doc.kind === 'app.delete'
+          ? r === undefined
+          : doc.kind === 'terminal.stop'
+            ? r === undefined || ('state' in r && r.state !== 'running')
+            : r !== undefined;
+      if (done) return;
+    } catch {
+      // Not reported yet, or a blip: read again.
+    }
+    await new Promise((res) => setTimeout(res, delayMs));
+  }
+}
+
 export function terminalCreate(machineId: string, label: string, cols = 80, rows = 24): OperationDoc {
   return {
     kind: 'terminal.create',
