@@ -350,3 +350,100 @@ Go CI job (N3); `RejectError.Error()` carries the reason only, with `Detail` kep
 resource-ID claim with no list, and review 1 (A1) agreed with the code. The code keeps `res`/`act`,
 and the §8 commit replaces the erratum's text accordingly. Revert that commit if the one-entry list
 is wanted instead; the code would then need its claim parser changed.
+
+## H. Control plane (`internal/cp`)
+
+Readings taken by the control core (sign-in, sessions, tenants, enrollment, signing keys; date
+2026-11-28). Not yet ruled on. **Flagged** items depart from, or add to, the ADR text.
+
+**Configuration (ADR-0002 §4, ADR-0003 §8.4).**
+
+- **H1. Off unless configured (flagged).** `cmd/lem-control` mounts the core only when `LEM_CONFIG`
+  or any `LEM_*` setting is present. With none, the binary is the upstream signaling server, which
+  keeps the end-to-end baseline unchanged. With any, every setting must validate or the server
+  exits: there is no partial start.
+- **H2. No default email-authoritative issuer (flagged).** §6 says Google is authoritative for email
+  "by default". The task rules out hard-coded domains and silent dependence on a hosted service, so
+  no issuer is trusted for email unless the operator sets `email_verified_trusted: true`. A Google
+  deployment must set it. Amend §6.
+- **H3.** A value given in both the file and the environment must be identical; otherwise startup is
+  refused rather than one silently winning. Issuer URLs must be `https`. The client secret comes
+  from exactly one of `client_secret`, `client_secret_file`, `LEM_OIDC_<SLUG>_CLIENT_SECRET`.
+- **H4.** The origin suffix must be a lower-case name of two or more labels that is not itself on the
+  PSL (`golang.org/x/net/publicsuffix`, private section included), and the dashboard host must not
+  match the label regex. The core answers only on the configured public host (404 otherwise).
+
+**Sign-in and sessions (§4).**
+
+- **H5.** `Identity(iss, sub)` and `User` are one table (`users`, unique on `(issuer, subject)`):
+  the alpha has one identity per user and no linking.
+- **H6.** "Capped per IP" is 20 live sign-in attempts per IPv4 address or IPv6 /64. The preauth
+  cookie, `state` and `nonce` are stored as SHA-256; the PKCE verifier is stored in clear for the
+  attempt's 10 minutes because it must be sent to the token endpoint. The row is deleted at the
+  callback whatever the outcome.
+- **H7.** Lem's claim checks go slightly beyond the six listed: `azp` must equal `client_id` whenever
+  it is present (not only with several audiences); `exp` must be in the future and `iat` no more
+  than 60 s ahead; NumericDates must be JSON numbers. Display email and name are stripped of C0/C1
+  and bidi controls and length-capped before storage.
+- **H8. Step-up keeps the session (flagged).** A successful step-up updates `auth_time` on the same
+  session row and does not rotate the cookie or `sid`: rotating `sid` would end the connections
+  whose leases are tied to that session (§10). The step-up is bound to the session that asked for
+  it, must return the same `(iss, sub)`, and its `auth_time` must itself be within 10 minutes (a
+  provider that ignores `max_age=0` fails). A session whose provider never sent `auth_time` is
+  never fresh (Q6).
+- **H9.** A sign-in always issues a new cookie (N-03) and revokes any session the browser still
+  presented, since it is being replaced.
+- **H10.** `Sec-Fetch-Site: same-site|cross-site` is refused on every cookie-authenticated route,
+  GET included (ADR-0003 §8.1). The document routes (`/auth/login`, `/auth/callback/*`,
+  `/auth/step-up`) are exempt: they are top-level navigations. Logout checks `Origin` but needs no
+  live session, so a repeated logout (ADR-0003 §9.4's marker) succeeds.
+
+**Enrollment (§6, §11).**
+
+- **H11.** The global limits the ADR names without numbers are 1000 starts per hour and 1000 wrong
+  user codes per 10 minutes. Every start attempt counts toward the 10/h per address, including
+  malformed ones. The counters are in memory: a restart resets them.
+- **H12.** The approval page needs a lookup before it can show hints, fingerprint and start network:
+  `POST /v1/enrollments/lookup` (session, `Origin`), which counts wrong codes like approval does. A
+  wrong code is `404 not_found`; a locked session gets `429 locked` even for a correct code.
+- **H13. A confirm with a bad signature ends the enrollment (flagged).** Only the holder of the
+  device code can send one, and that holder cannot sign with the bound key, so the enrollment is
+  marked denied (`enrollment.confirm_refused`) rather than left open for retries.
+- **H14.** Exchange answers follow RFC 8628 (`400` with `authorization_pending`, `slow_down` plus the
+  new `interval`, `expired_token`, `access_denied`, `invalid_grant`). The enrollment's whole life,
+  confirmation included, is the 600 s from start.
+- **H15.** Approval requires an explicit `tenant_id`; there is no default tenant. The alias follows
+  ADR-0004's label rule and defaults to the hostname hint. The personal tenant is named `Personal`.
+- **H16.** The approver's `email_verified` reaches the agent as true only if the issuer is marked
+  authoritative **and** the id_token said true. `--expect-issuer`/`--expect-account` matching is in
+  the dependency-free `internal/cp/enroll/expect`, for the agent to import.
+- **H17.** Replacement (§11) only targets an active machine in the approver's tenant. The confirm
+  transaction also sets the machine's owner to the approver, and the new continuity token becomes
+  `cur` (pending cleared).
+- **H18. Wire shapes (not in the ADR).** Confirm returns `{machine_id, key_version, cp_origin,
+  owner{issuer, subject, tenant}, continuity_token, permit_anchors{kid: base64url pub}}`; the
+  continuity token is base64url of 32 random bytes and is stored as SHA-256 of those bytes (the
+  `M_auth` hash input, D6). `verification_uri` is `<cp_origin>/enroll`. The parallel wire package
+  may supersede these.
+
+**Permit-signing keys (§11, Q5).**
+
+- **H19.** `kid` is base64url of the first 16 bytes of SHA-256 of the raw public key. The anchor set
+  is the one active key. The key file must be a regular file (not a symlink) owned by the process
+  user, mode 0600 or 0400, holding one PKCS#8 PEM block.
+- **H20.** The key file is generated only on a database that has never recorded a signing key; a
+  missing file on a used database refuses to start.
+- **H21. A different key in the file withdraws the old one (flagged).** At startup, any other key
+  still active is marked withdrawn and every machine's epoch is raised in the same transaction,
+  which is §11's withdrawal. A withdrawn `kid` can never be loaded again. There is no rotation API.
+
+**Storage and audit.**
+
+- **H22.** SQLite through `modernc.org/sqlite` (pure Go, BSD-3-Clause, already linked by the fork).
+  Migrations are forward-only and checksummed: a database newer than the binary, or one whose
+  applied history differs from the code, is refused. The database file is created 0600.
+- **H23.** ADR-0002 §3's `Connection` record is left to the next task, with the signaling it serves.
+  No sharing tables, no resource payloads, no provider tokens are stored.
+- **H24.** Audit events are a closed set of types with identifier fields and a fixed reason code,
+  validated on write. Events that accompany a state change are written in its transaction;
+  sign-in failures are written on their own, and a write failure is logged.
