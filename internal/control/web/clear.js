@@ -47,9 +47,11 @@ async function wipe() {
         await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
     } catch (e) { /* none */ }
     // 3. Cache and IndexedDB (indexedDB.databases(), B-7).
-    try {
-        for (const name of await caches.keys()) await caches.delete(name);
-    } catch (e) { /* none */ }
+    // Bounded as a whole: an app can create caches without end.
+    await settle((async () => {
+        const names = await caches.keys();
+        await Promise.all(names.map((n) => caches.delete(n)));
+    })(), 2000);
     try {
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
         await Promise.all(dbs.map((db) => settle(new Promise((resolve) => {

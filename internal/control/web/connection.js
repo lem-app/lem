@@ -584,8 +584,12 @@ export class ProxyRequests {
         // GET carries none, as a browser's would; an unattributed request
         // (GET only, no cookies) carries none either, since its true origin
         // is unknown and nothing is synthesised.
+        // Unsafe as the agent's rule counts it (ADR-0003 §6.2): any method but
+        // GET, HEAD and OPTIONS, or any request with a method-override header.
         const synHeaders = filterRequestHeaders(headers);
-        if (attributed && method !== 'GET' && method !== 'HEAD') synHeaders.origin = location.origin;
+        const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+            || ['x-http-method-override', 'x-method-override', 'x-http-method'].some((h) => h in synHeaders);
+        if (attributed && unsafe) synHeaders.origin = location.origin;
         const requestMeta = { type: 'http', resource: this.hooks.resource(), method, pathname: fullPath, headers: synHeaders };
         if (hasBody) requestMeta.contentLength = contentLength;
 

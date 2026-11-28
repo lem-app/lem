@@ -111,6 +111,18 @@ test('inert at top level: no ready, no listener', () => {
     assert.equal(s.posted.length, 0);
 });
 
+test('inert below anything but the top: parent must be top', () => {
+    FakePC.instances = [];
+    const posted = [];
+    const top = { postMessage: () => {} };
+    const parent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+    const win = { location: { hostname: byId('terminal').host, port: '', protocol: 'https:' }, addEventListener() {}, parent, top };
+    const frame = new ResourceFrame({ kind: 'terminal', win, rtc: { RTCPeerConnection: FakePC }, config: CONFIG });
+    assert.equal(frame.start(), false);
+    assert.equal(frame.state, 'inert');
+    assert.equal(posted.length, 0);
+});
+
 test('ready names the build and the exact dashboard origin', () => {
     const s = setup();
     assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }]);
@@ -265,6 +277,18 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
     assert.equal(ice.length, 1);
     assert.match(ice[0].msg.candidate, /typ relay/);
+});
+
+test('an offer is applied once: a second one, for any cid, makes no second connection', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    s.send(offer());
+    s.send(offer({ cid: encodeBase64Url(new Uint8Array(16).fill(9)) }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'the throwaway PC and one real PC');
+    assert.equal(FakePC.instances[1].srd.length, 1);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
 });
 
 test('O-06: a never-ending ICE stream stops at the cap, on the single m-line', async () => {
