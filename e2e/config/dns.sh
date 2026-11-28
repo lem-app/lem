@@ -20,6 +20,8 @@
 # EDGE_IP is the TLS terminator lem.test and every *.lem.test name resolve
 # to: the browsers' edge for dns, the agents' own edge for dns-agent (so
 # the agents' control channel can blip without touching signaling).
+# upstream.test names a machine's own loopback, which a page must not be
+# able to make the agent's proxy dial (TestProxyTargetCannotBeChosen).
 set -eu
 umask 022 # the probe reads the query logs
 : "${NET:?}" "${EDGE_IP:?}" "${DNS_LOG:?}"
@@ -31,6 +33,7 @@ log-facility=/logs/${DNS_LOG}
 address=/lem.test/${EDGE_IP}
 address=/evil.test/${NET}.10
 host-record=turn.test,${NET}.12
+host-record=upstream.test,127.0.0.1
 EOF
 # Readable by the suites (dnsmasq would create it 0640).
 touch "/logs/${DNS_LOG}"

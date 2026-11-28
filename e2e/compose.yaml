@@ -2,9 +2,10 @@
 # Copyright (c) 2025 Lem
 #
 # The end-to-end topology (e2e/README.md). Run it through scripts/e2e.sh,
-# which picks a project name and a free /24 for the run (E2E_PROJECT,
-# E2E_NET), builds the images from this checkout, brings this up, runs the
-# suites and tears everything down (containers, network, volumes).
+# which picks a project name and a free /24 for each topology (E2E_PROJECT,
+# E2E_NET), builds the images from this checkout once (tagged E2E_IMAGES,
+# shared by the parallel lanes), brings this up, runs the suites and tears
+# everything down (containers, network, volumes).
 #
 # Containment: one `internal` network (no route out), no published ports,
 # no bind mounts, no Docker socket, no --privileged, no host networking.
@@ -49,7 +50,7 @@ x-net: &net
 x-machine-tmux: &machine-tmux
   <<: *common
   build: { <<: *image, target: machine }
-  image: ${E2E_PROJECT:?}-machine:local
+  image: ${E2E_IMAGES:?}-machine:local
   # The machine's containers share this one's /etc/resolv.conf.
   dns: [ "${E2E_NET}.3" ]
   command: [ "lem-e2e-userd", "lem-tmux.service" ]
@@ -58,14 +59,14 @@ x-machine-tmux: &machine-tmux
     dns-agent: { condition: service_started }
 
 x-machine-side: &machine-side
-  image: ${E2E_PROJECT}-machine:local
+  image: ${E2E_IMAGES}-machine:local
   init: true
   security_opt: [ "no-new-privileges:true" ]
 
 services:
   certs:
     build: { <<: *image, target: certs }
-    image: ${E2E_PROJECT}-certs:local
+    image: ${E2E_IMAGES}-certs:local
     network_mode: none
     volumes: [ "certs:/certs", "logs:/logs" ]
 
@@ -73,7 +74,7 @@ services:
   dns:
     <<: *common
     build: { <<: *image, target: dns }
-    image: ${E2E_PROJECT}-dns:local
+    image: ${E2E_IMAGES}-dns:local
     environment: { <<: *net, EDGE_IP: "${E2E_NET}.10", DNS_LOG: dnsmasq.log }
     volumes: [ "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -83,7 +84,7 @@ services:
   # the agents' control channel alone (restart edge-agent).
   dns-agent:
     <<: *common
-    image: ${E2E_PROJECT}-dns:local
+    image: ${E2E_IMAGES}-dns:local
     environment: { <<: *net, EDGE_IP: "${E2E_NET}.9", DNS_LOG: dnsmasq-agent.log }
     volumes: [ "logs:/logs" ]
     depends_on: { dns: { condition: service_started } }
@@ -92,7 +93,7 @@ services:
   edge:
     <<: *common
     build: { <<: *image, target: nginx }
-    image: ${E2E_PROJECT}-nginx:local
+    image: ${E2E_IMAGES}-nginx:local
     environment: *net
     volumes: [ "certs:/certs:ro" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -100,7 +101,7 @@ services:
 
   edge-agent:
     <<: *common
-    image: ${E2E_PROJECT}-nginx:local
+    image: ${E2E_IMAGES}-nginx:local
     environment: *net
     volumes: [ "certs:/certs:ro" ]
     depends_on: { edge: { condition: service_started } }
@@ -109,7 +110,7 @@ services:
   control:
     <<: *common
     build: { <<: *image, target: control }
-    image: ${E2E_PROJECT}-control:local
+    image: ${E2E_IMAGES}-control:local
     environment:
       LEM_CONFIG: /etc/lem-control/${E2E_CONTROL_CONFIG:-control.json}
     volumes: [ "certs:/certs:ro" ]
@@ -119,7 +120,7 @@ services:
   coturn:
     <<: *common
     build: { <<: *image, target: coturn }
-    image: ${E2E_PROJECT}-coturn:local
+    image: ${E2E_IMAGES}-coturn:local
     environment: { <<: *net, TURN_SECRET: e2e-turn-secret-not-a-real-one-0123456789 }
     volumes: [ "certs:/certs:ro" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -128,7 +129,7 @@ services:
   idp:
     <<: *common
     build: { <<: *image, target: fakeoidc }
-    image: ${E2E_PROJECT}-fakeoidc:local
+    image: ${E2E_IMAGES}-fakeoidc:local
     environment:
       FAKE_OIDC_ISSUER: https://idp.lem.test
       FAKE_OIDC_CLIENT_ID: lem-e2e
@@ -157,7 +158,8 @@ services:
     network_mode: service:a-tmux
     pid: service:a-tmux
     command: [ "testapp" ]
-    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    # 8081: another loopback service, which no page may choose as a target.
+    environment: { PORTS: "8080,8081", LISTEN_HOST: "127.0.0.1" }
     depends_on: { a-tmux: { condition: service_started } }
 
   # ---- machine b: enrolled unattended ----------------------------------------
@@ -191,7 +193,7 @@ services:
   playwright:
     <<: *common
     build: { <<: *image, target: playwright }
-    image: ${E2E_PROJECT}-playwright:local
+    image: ${E2E_IMAGES}-playwright:local
     profiles: [ "run" ]
     shm_size: 1gb
     environment:
@@ -208,7 +210,7 @@ services:
   probe:
     <<: *common
     build: { <<: *image, target: probe }
-    image: ${E2E_PROJECT}-probe:local
+    image: ${E2E_IMAGES}-probe:local
     profiles: [ "run" ]
     environment:
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),

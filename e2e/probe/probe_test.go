@@ -61,8 +61,10 @@ var (
 const (
 	alice = "alice"
 	bob   = "bob"
-	// The test app listens on 8080 on every machine's loopback.
-	appPort = 8080
+	// The test app listens on 8080 on every machine's loopback; machine a's
+	// also on 8081, a service no page may choose (TestProxyTargetCannotBeChosen).
+	appPort  = 8080
+	sidePort = 8081
 )
 
 // setup signs alice in and enrolls both machines through the real flow,
@@ -364,7 +366,13 @@ func ownOrigin(t *testing.T, machine, app string) string {
 
 func publish(t *testing.T, sig *Signal, machine string) string {
 	t.Helper()
-	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp", appPort))
+	return publishPort(t, sig, machine, appPort)
+}
+
+// publishPort publishes the test app's listener on port.
+func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
+	t.Helper()
+	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp", port))
 	if r == nil || r.State != "succeeded" || r.Target == nil || r.Target.Kind != "app" {
 		t.Fatalf("app.create: %+v (%d %s)", r, st, code)
 	}
@@ -557,30 +565,60 @@ func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
 }
 
 // ADR-0001 #4, re-expressed: a stream can reach only its route's fixed
-// upstream. Paths that name another host, a Host header and a SYN for
-// another app under this permit reach nothing else.
+// upstream. Machine a's test app also listens on 127.0.0.1:8081 (another
+// loopback service a page must not choose), and the agents' resolver names
+// it upstream.test. Every way the old proxy took a target from the request
+// (a host:port first path segment, with or without a scheme, a Host
+// header) and the obvious URL forms are tried under an app published on
+// 8080; /whoami reports which listener answered, and it must always be
+// 8080. A SYN for another app under this permit gets not_found.
 func TestProxyTargetCannotBeChosen(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	app := publish(t, sig, m)
 	other := publish(t, sig, m)
+	side := publishPort(t, sig, m, sidePort)
 	defer sig.Operation(m, AppDelete(app))
 	defer sig.Operation(m, AppDelete(other))
+	defer sig.Operation(m, AppDelete(side))
+	// Precondition: the other listener is there and answers the agent, so a
+	// bypass would reach it rather than fail to connect.
+	cs := connect(t, sig, m, side, "auto")
+	if _, body, err := cs.Get(side, "/whoami", nil); err != nil || !bytes.Contains(body, []byte(`"port":"8081"`)) {
+		t.Fatalf("precondition: the 8081 listener did not answer: %s %v", body, err)
+	}
+	cs.Close()
 	c := connect(t, sig, m, app, "auto")
 	defer c.Close()
-	for _, p := range []string{"//evil.test/x", "http://evil.test/x", "evil.test:80/x", "/%2F%2Fevil.test", "@evil.test/"} {
+	targets := []string{"127.0.0.1:8081", "localhost:8081", "[::1]:8081", "upstream.test:8081"}
+	var paths []string
+	for _, h := range targets {
+		paths = append(paths, "/"+h+"/whoami", h+"/whoami", "//"+h+"/whoami", "http://"+h+"/whoami", "/http://"+h+"/whoami",
+			"/https://"+h+"/whoami", "/%2F%2F"+h+"/whoami", "@"+h+"/whoami")
+	}
+	answered := 0
+	for _, p := range paths {
 		r, err := c.HTTP(app, "GET", p, nil, nil, 0)
-		if err == nil {
-			b, _ := r.ReadAll()
-			if r.Status == 200 && !bytes.Contains(b, []byte("lem e2e testapp")) && !strings.HasPrefix(p, "/%2F") {
-				t.Fatalf("SECURE: path %q reached something: %d %q", p, r.Status, b)
-			}
+		if err != nil {
+			continue // refused before the upstream: fine
+		}
+		b, _ := r.ReadAll()
+		if bytes.Contains(b, []byte(`"port":"8081"`)) {
+			t.Errorf("SECURE: path %q reached the 8081 listener: %d %s", p, r.Status, b)
+		}
+		if bytes.Contains(b, []byte(`"port":"8080"`)) || bytes.Contains(b, []byte("lem e2e testapp")) || r.Status == 404 {
+			answered++
 		}
 	}
-	_, body, err := c.Get(app, "/whoami", map[string]string{"host": "evil.test", "x-forwarded-host": "evil.test"})
-	if err != nil || !bytes.Contains(body, []byte(`"host":"127.0.0.1:8080"`)) {
-		t.Fatalf("SECURE: the upstream saw another Host: %s %v", body, err)
+	for _, h := range append(targets, "evil.test") {
+		_, body, err := c.Get(app, "/whoami", map[string]string{"host": h, "x-forwarded-host": h, "x-forwarded-port": "8081", "forwarded": "host=" + h})
+		if err != nil || bytes.Contains(body, []byte(`"port":"8081"`)) || !bytes.Contains(body, []byte(`"host":"127.0.0.1:8080"`)) {
+			t.Errorf("SECURE: Host %s: the request reached another listener or the upstream saw another Host: %s %v", h, body, err)
+		}
+	}
+	if answered == 0 {
+		t.Fatal("precondition: no path reached the app's own listener either")
 	}
 	st := c.Open(map[string]any{"type": "http", "resource": other, "method": "GET", "pathname": "/"}, true)
 	if _, err := st.Next(10 * time.Second); err == nil {
@@ -688,6 +726,10 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Machine a's agent logs "control: <why>" whenever its control session
+	// ends (superseded 4009, closed, dropped); nothing new may appear while
+	// the forged sessions come and go.
+	agentLog := len(top.Log("a-agent.log"))
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
 	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/agent/control"
 	if ws, resp, err := d.Dial(u, http.Header{"Origin": {top.CP}}); err == nil {
@@ -727,6 +769,14 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 		ws.Close()
 		if code != wire.CloseAuthFailed {
 			t.Fatalf("SECURE: a forged auth.response ended with %d, want 4001", code)
+		}
+	}
+	// A session superseded before the signature was checked shows here as a
+	// close and a reconnect, whatever Online says by the time it is read.
+	time.Sleep(3 * time.Second)
+	for _, line := range strings.Split(top.Log("a-agent.log")[agentLog:], "\n") {
+		if strings.Contains(line, " control: ") {
+			t.Errorf("SECURE: machine a's control session ended during the forged logins: %s", line)
 		}
 	}
 	for _, x := range aliceFor(t).Machines() {
@@ -913,7 +963,7 @@ func TestZZEgress(t *testing.T) {
 			t.Fatalf("SECURE: %s is reachable from the topology", addr)
 		}
 	}
-	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|turn\.test|evil\.test)$`)
+	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
 	for _, log := range []string{"dnsmasq.log", "dnsmasq-agent.log"} {
 		ms := query.FindAllStringSubmatch(top.Log(log), -1)
