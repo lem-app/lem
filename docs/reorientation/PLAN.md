@@ -1,0 +1,79 @@
+# Lem reorientation plan
+
+**Status:** active · **Started:** 2026-11-27 · **Trunk:** `refactor/platform` (pre-reorientation state tagged `pre-reorientation`)
+
+Lem is being rebuilt into an identity-centric, multi-machine, browser-native platform:
+install one agent per machine, sign in from any browser, and reach terminals, apps and
+workspaces over WebRTC (direct first, TURN fallback). The product requirements are the
+research brief `lem-refactoring-research-v2.md` (R1–R15); this file records what was
+decided after checking that brief against the code.
+
+## What discovery (P0) found
+
+Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
+`~/dev/lem-upstream/p0-reports/`.
+
+- All existing suites are green, but no test opens a real WebRTC connection and remote
+  viewing has never been observed working against a real app.
+- Absent today and new build under any plan: terminals, execution, workspaces, CLI/local
+  socket API, sharing, tenants, TURN, scoped connection permits.
+- Replace: cloud identity (password accounts; the user's 24 h JWT doubles as the machine
+  credential), the plaintext WebSocket relay, same-origin app framing.
+- Keep as assets: tunnel v3 golden vectors and limits discipline, the Ed25519
+  challenge/rotation flow, the strict port resolver, local bind-posture logic.
+- BitBang (MIT, Go, Pion) is forkable; its access-code check has a clean seam for a signed
+  permit. It is a one-person pre-1.0 project with security gaps the fork must close
+  (TLS verification disabled, unauthenticated device registration, 24 h TURN credentials,
+  no-op rate limiter, a message listener without an origin check, routing poisoning).
+- p2claw (MIT, Rust) contributes patterns only: Unix-socket local API, durable route
+  registry. Its wire and identity protocols are weaker than Lem's own.
+
+## Decisions (2026-11-27)
+
+1. **Agent:** Go, forked from a vertical slice of BitBang (transport, PTY/tmux, proxy,
+   browser runtime). Conditional on the P1 spike confirming the permit adapter is
+   contained. Not Rust: the reusable code is Go/Pion, and a Rust agent would mean
+   rewriting it or shipping two languages.
+2. **Control plane:** new, in Go, one static binary: OIDC sign-in against external
+   providers, tenants, device-code enrollment, permit signing, authenticated signaling,
+   short-lived TURN credentials. Replaces `cloud/signaling`; `cloud/relay` is deleted.
+3. **One data plane:** the fork's protocol. Tunnel v3 and the current Service Worker are
+   retired as shipped code; their vectors and limits become hardening tests.
+4. **Dashboard:** stays React/TypeScript, rebuilt around a machine/resource inventory.
+5. **Harbor:** one provider over generic Compose execution, not the execution model.
+6. **Branching:** long-lived trunk `refactor/platform`; parallel workstreams in worktrees
+   merge into it. New code goes in new top-level directories; old components are deleted
+   when their replacement passes its gate.
+7. **Old backlog:** PR #53, Dependabot PRs and pre-reorientation issues are parked; close
+   what is moot once the transport ADR is accepted.
+
+## Working rules
+
+- **End-to-end harness is the merge gate.** Docker topology: control plane, coturn, two
+  agent containers, Playwright. Per-service green suites are not evidence the system works.
+- **Every security control has a test that fails without it.** Plant the attack, watch the
+  gate fail, then land the control.
+- **ADRs before code** for: transport (001), identity/enrollment/permit protocol (002),
+  origin and domain layout (003), execution/workspace/local-API contracts (004).
+- **Thin vertical slice before breadth.** Alpha slice: enrol two machines, sign in, open a
+  persistent terminal on each, view one app, over both direct and forced-relay paths.
+- **Review protocol:** implementer → adversarial reviewer → same reviewer verifies the fix.
+  Revert-the-fix on sampled tests.
+- **Containment:** upstream code and any installer run only in containers, never against
+  this machine's HOME.
+- **Provenance:** every imported upstream file is recorded with its SHA and licence in
+  `THIRD_PARTY_NOTICES.md`; MIT notices are retained.
+- YAGNI: no scheduler, plugin system, public edge, native QUIC, or own IdP.
+
+## Phases
+
+| Phase | Work | Exit gate |
+|---|---|---|
+| P0 | Discovery, upstream pins, licence check | Done 2026-11-27 |
+| P1 | Spike: upstream BitBang in containers, permit adapter, per-resource origins, hostile-app tests; ADRs 001–004 | ADR-001 accepted |
+| P2 | Control plane, OIDC, enrollment, signed agent release | Two machines enrolled; cross-tenant access refused |
+| P3 | Dashboard and persistent terminals | Shell survives browser disconnect; read-only share cannot type |
+| P4 | App publishing on isolated origins | Real app works direct and via TURN; hostile-app tests pass |
+| P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |
+| P6 | Harbor provider, custom Compose, sharing, revocation, audit | Two catalog apps and one custom; revocation bounded |
+| P7 | Self-host and AWS deployment, backups, signed releases | Clean self-host with upstream domains blocked |
