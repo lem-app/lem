@@ -39,6 +39,16 @@ type PolicyState interface {
 // verifier.
 type ResourceExists func(ref Ref) bool
 
+// OperationReplay reports whether an operation permit is an exact replay
+// of an operation the agent has already finished: the same principal, the
+// same operation key, the same RequestHash and the same target (ADR-0004
+// §3.4: a resend returns the existing operation). It is consulted only for
+// an operation permit whose resource ResourceExists denies, such as the
+// resend of a terminal.stop or app.delete that already succeeded, so for
+// anything other than such a replay the item-8 refusal is unchanged. It
+// must not call back into the verifier.
+type OperationReplay func(p Principal, opKey string, reqHash [32]byte, res Ref) bool
+
 // VerifierConfig is what enrollment pinned plus the agent's live state.
 type VerifierConfig struct {
 	CPOrigin   string    // enrollment.json cp_origin
@@ -47,6 +57,7 @@ type VerifierConfig struct {
 	Owner      Principal // {cp_origin, user_id, tenant_id}, pinned at enrollment
 	Policy     PolicyState
 	Resources  ResourceExists
+	Replay     OperationReplay // optional; nil means no replay is recognised
 	Clock      Clock
 }
 
@@ -406,7 +417,8 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	if rerr != nil {
 		return Grant{}, "", rerr
 	}
-	if scope.Resource.Kind != KindMachine && !v.cfg.Resources(scope.Resource) {
+	if scope.Resource.Kind != KindMachine && !v.cfg.Resources(scope.Resource) &&
+		(v.cfg.Replay == nil || !v.cfg.Replay(Principal{c.Issuer, c.Subject, c.Tenant}, c.OpKey, reqHash, scope.Resource)) {
 		return Grant{}, "", reject(ReasonResource, "no such resource")
 	}
 	if rerr := v.checkPrincipal(c.PermitClaims); rerr != nil {
