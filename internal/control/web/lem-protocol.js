@@ -202,18 +202,41 @@ function parseFingerprintValue(s) {
     return fp;
 }
 
+const FP_LIKE = 'a=fingerprint';
+
+// Rule 2: with every code unit outside 0x21-0x7e dropped and A-Z folded,
+// does the line start with "a=fingerprint"? Go drops bytes instead; in both
+// only ASCII survives, so the two agree.
+function fingerprintLike(line) {
+    let n = 0;
+    for (let i = 0; i < line.length && n < FP_LIKE.length; i++) {
+        let c = line.charCodeAt(i);
+        if (c < 0x21 || c > 0x7e) continue;
+        if (c >= 0x41 && c <= 0x5a) c += 32;
+        if (c !== FP_LIKE.charCodeAt(n)) return false;
+        n++;
+    }
+    return n === FP_LIKE.length;
+}
+
 /**
  * Applies the §5 grammar to a whole SDP and returns the 32-byte sha-256
- * fingerprint. Throws ProtocolError unless there is at least one
- * fingerprint line, every one is exactly "a=fingerprint:sha-256 HH(:HH){31}",
- * and all carry the same value.
+ * fingerprint. Throws ProtocolError if any line holds a CR other than its
+ * last character, or any fingerprint-like line (" a=fingerprint:",
+ * "a =fingerprint:", "A=FINGERPRINT :" and the like) is not exactly
+ * "a=fingerprint:sha-256 HH(:HH){31}", or there is none, or they carry
+ * different values.
  */
 export function parseSdpFingerprint(sdp) {
     if (typeof sdp !== 'string') fail('SDP fingerprint rejected');
     let found = null;
     for (let line of sdp.split('\n')) {
         if (line.endsWith('\r')) line = line.slice(0, -1);
-        if (line.length < FP_PREFIX.length || asciiLower(line.slice(0, FP_PREFIX.length)) !== FP_PREFIX) continue;
+        if (line.includes('\r')) fail('SDP fingerprint rejected');
+        if (!fingerprintLike(line)) continue;
+        if (line.length < FP_PREFIX.length || asciiLower(line.slice(0, FP_PREFIX.length)) !== FP_PREFIX) {
+            fail('SDP fingerprint rejected');
+        }
         const v = parseFingerprintValue(line.slice(FP_PREFIX.length));
         if (v === null || (found !== null && !bytesEqual(found, v))) fail('SDP fingerprint rejected');
         found = v;
@@ -319,17 +342,46 @@ function lessThanLE(a, b) {
     return false;
 }
 
+// Field arithmetic mod p, only to decide whether y is on the curve.
+const P_BIG = (1n << 255n) - 19n;
+const modP = (a) => ((a % P_BIG) + P_BIG) % P_BIG;
+function powP(b, e) {
+    let r = 1n;
+    b = modP(b);
+    while (e > 0n) {
+        if (e & 1n) r = (r * b) % P_BIG;
+        b = (b * b) % P_BIG;
+        e >>= 1n;
+    }
+    return r;
+}
+// d = -121665 / 121666 mod p (RFC 8032 §5.1).
+const CURVE_D = modP(-121665n * powP(121666n, P_BIG - 2n));
+
+// The curve -x^2 + y^2 = 1 + d x^2 y^2 has a point with this y iff
+// x^2 = (y^2 - 1) / (d y^2 + 1) is a square mod p (0 included).
+function yOnCurve(y) {
+    let n = 0n;
+    for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(y[i]);
+    const yy = (n * n) % P_BIG;
+    const x2 = modP((yy - 1n) * powP(CURVE_D * yy + 1n, P_BIG - 2n));
+    return x2 === 0n || powP(x2, (P_BIG - 1n) / 2n) === 1n;
+}
+
 /**
- * True when b is a 32-byte point encoding with a canonical y (y < p) whose
- * y is not that of a small-order point. Whether y is on the curve at all is
- * left to WebCrypto, which then fails to verify.
+ * True when b canonically encodes a curve point (y < p and on the curve)
+ * that is not of small order: the same decision as Go's strictPoint. The
+ * points with x = 0 are both of small order, so the sign bit never needs
+ * checking separately. (Admitting a key additionally needs prime order;
+ * that is done where keys are admitted, in Go.)
  */
 export function isStrictPoint(b) {
     if (!(b instanceof Uint8Array) || b.length !== 32) return false;
     const y = Uint8Array.from(b);
     y[31] &= 0x7f;
     if (!lessThanLE(y, FIELD_P)) return false;
-    return !SMALL_ORDER_Y.some((s) => bytesEqual(s, y));
+    if (SMALL_ORDER_Y.some((s) => bytesEqual(s, y))) return false;
+    return yOnCurve(y);
 }
 
 /**

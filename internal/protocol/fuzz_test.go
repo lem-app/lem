@@ -40,16 +40,20 @@ import (
 // expressions, used to cross-check the hand-written parser.
 var (
 	sdpLineOracle = regexp.MustCompile(`^(?i:a=fingerprint:)(?i:sha-256) ((?:[0-9A-F]{2}:){31}[0-9A-F]{2}|(?:[0-9a-f]{2}:){31}[0-9a-f]{2})$`)
-	sdpPrefix     = regexp.MustCompile(`^(?i:a=fingerprint:)`)
+	sdpNotGraphic = regexp.MustCompile(`[^\x21-\x7e]`)
 )
 
 func sdpOracle(sdp string) (string, bool) {
 	val := ""
 	for _, line := range strings.Split(sdp, "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		// (?i) in Go regexp folds Unicode too (U+017F, U+212A); restrict to ASCII input
-		// for the prefix decision, as the grammar does.
-		if len(line) < 14 || !isASCII(line[:14]) || !sdpPrefix.MatchString(line[:14]) {
+		if strings.Contains(line, "\r") {
+			return "", false
+		}
+		// Rule 2 on bytes: drop everything outside 0x21-0x7e (invalid UTF-8
+		// too, hence the byte-wise replacement), then ASCII-lower.
+		graphic := string(sdpNotGraphic.ReplaceAll([]byte(line), nil))
+		if !strings.HasPrefix(strings.ToLower(graphic), "a=fingerprint") {
 			continue
 		}
 		if !isASCII(line) {

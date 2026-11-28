@@ -17,6 +17,7 @@ package protocol
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,7 @@ type permitFile struct {
 		Kind  string       `json:"kind"`
 		Steps []permitCase `json:"steps"`
 	} `json:"replay"`
+	OpRequest []permitCase `json:"operation_request"`
 }
 
 type permitCase struct {
@@ -68,7 +70,13 @@ type permitCase struct {
 	Grant      map[string]any `json:"grant"`
 	PermitHash string         `json:"permit_hash_hex"`
 	SignedByGo bool           `json:"signed_by_go"`
+	AdvanceS   int64          `json:"advance_s"`
+	RequestHex string         `json:"request_hex"`
 }
+
+// testBrowserCert stands in for the browser's DTLS certificate (DER); the
+// vectors' cnf is its SHA-256.
+var testBrowserCert = []byte("browser certificate DER (test)")
 
 func loadPermits(t testing.TB) *permitFile {
 	var f permitFile
@@ -177,6 +185,18 @@ func runConnection(t *testing.T, h *testHost, c permitCase) {
 		t.Errorf("%s: rejected: %v", c.ID, err)
 		return
 	}
+	// A lease grants nothing until the handshake is complete: the answer
+	// carries cnf, and the peer presented the certificate it names. Every
+	// accepted vector is bound to the same test certificate.
+	if _, live := l.Grant(); live {
+		t.Errorf("%s: lease grants before the handshake", c.ID)
+	}
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert))); err != nil {
+		t.Errorf("%s: answer: %v", c.ID, err)
+	}
+	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
+		t.Errorf("%s: certificate: %v", c.ID, err)
+	}
 	g, live := l.Grant()
 	if !live {
 		t.Errorf("%s: lease not live", c.ID)
@@ -242,6 +262,7 @@ func TestPermitVectorsReplay(t *testing.T) {
 		h := newTestHost(t, f)
 		for _, s := range r.Steps {
 			s.ID = r.ID + "/" + s.ID
+			h.clock.Advance(time.Duration(s.AdvanceS) * time.Second)
 			switch r.Kind {
 			case "connection":
 				runConnection(t, h, s)
@@ -250,6 +271,38 @@ func TestPermitVectorsReplay(t *testing.T) {
 			default:
 				t.Fatalf("%s: unknown kind %q", r.ID, r.Kind)
 			}
+		}
+	}
+}
+
+func TestPermitVectorsOperationRequest(t *testing.T) {
+	f := loadPermits(t)
+	if len(f.OpRequest) == 0 {
+		t.Fatal("no operation_request vectors")
+	}
+	for _, c := range f.OpRequest {
+		h := newTestHost(t, f)
+		g, doc, err := h.v.ForOperationRequest([]byte(c.Token), unhex(t, c.RequestHex))
+		if !c.OK {
+			if err == nil {
+				t.Errorf("%s: accepted, want reason %q", c.ID, c.Reason)
+			} else if got := reasonOf(err); got != c.Reason {
+				t.Errorf("%s: reason %q, want %q (%v)", c.ID, got, c.Reason, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: rejected: %v", c.ID, err)
+			continue
+		}
+		var want map[string]any
+		b, _ := json.Marshal(c.Grant)
+		_ = json.Unmarshal(b, &want)
+		if got := grantJSON(g, ""); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: grant\n got %v\nwant %v", c.ID, got, want)
+		}
+		if _, ok := doc["args"]; !ok {
+			t.Errorf("%s: document members not returned", c.ID)
 		}
 	}
 }
@@ -271,13 +324,13 @@ func TestSignerReproducesVectors(t *testing.T) {
 			if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
 				t.Fatal(err)
 			}
-			tok, err = SignConnectionPermit(claims, f.Keys.Anchor.Kid, key)
+			tok, err = SignConnectionPermit(claims, time.Unix(claims.IssuedAt, 0), f.Keys.Anchor.Kid, key)
 		} else {
 			var claims OperationClaims
 			if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
 				t.Fatal(err)
 			}
-			tok, err = SignOperationPermit(claims, f.Keys.Anchor.Kid, key)
+			tok, err = SignOperationPermit(claims, time.Unix(claims.IssuedAt, 0), f.Keys.Anchor.Kid, key)
 		}
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)

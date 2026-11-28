@@ -66,6 +66,9 @@ func TestGoAndJSAgree(t *testing.T) {
 	for _, c := range pf.Operation {
 		addPermit(c.ID, c.Token)
 	}
+	for _, c := range pf.OpRequest {
+		addPermit(c.ID, c.Token)
+	}
 	for _, r := range pf.Replay {
 		for _, s := range r.Steps {
 			addPermit(r.ID+"/"+s.ID, s.Token)

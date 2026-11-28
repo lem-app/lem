@@ -31,16 +31,38 @@ import (
 // enrollment refuse.
 var ErrPublicKey = errors.New("protocol: Ed25519 public key rejected")
 
-// ValidatePublicKey accepts a 32-byte Ed25519 public key only if it is the
-// canonical encoding of a curve point that is not of small order. ADR-0002
-// §5 requires small-order keys to be refused at enrollment; with one, a
-// fixed (R, S) verifies for every message under crypto/ed25519.
+// ValidatePublicKey is the check for admitting a key: a device key at
+// enrollment, a permit anchor in NewAnchorSet. It accepts a 32-byte Ed25519
+// public key only if it canonically encodes a curve point of prime order L.
+// ADR-0002 §5 requires small-order keys to be refused: with one, a fixed
+// (R, S) verifies for every message under crypto/ed25519. Requiring prime
+// order also refuses mixed-order keys (a prime-order point plus a torsion
+// component), on which cofactored and cofactorless verifiers, such as a
+// WebCrypto engine and Go, could disagree.
 func ValidatePublicKey(pub []byte) error {
 	if len(pub) != ed25519.PublicKeySize || !strictPoint(pub) {
 		return ErrPublicKey
 	}
+	p, _ := new(edwards25519.Point).SetBytes(pub) // strictPoint decoded it
+	q := new(edwards25519.Point).ScalarMult(scalarMinusOne, p)
+	if q.Add(q, p).Equal(edwards25519.NewIdentityPoint()) != 1 {
+		return ErrPublicKey
+	}
 	return nil
 }
+
+// scalarMinusOne is L - 1. ScalarMult multiplies by the canonical integer
+// value, so [L-1]P + P = [L]P, the identity exactly when P has order L
+// (for a point that is not of small order).
+var scalarMinusOne = func() *edwards25519.Scalar {
+	one := make([]byte, 32)
+	one[0] = 1
+	s, err := edwards25519.NewScalar().SetCanonicalBytes(one)
+	if err != nil {
+		panic(err)
+	}
+	return edwards25519.NewScalar().Subtract(edwards25519.NewScalar(), s)
+}()
 
 // VerifyEd25519 is the strict verification ADR-0002 §5 asks for. Beyond
 // RFC 8032 cofactorless verification (crypto/ed25519.Verify) it refuses:

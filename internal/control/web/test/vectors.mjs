@@ -64,6 +64,8 @@ export const IDENTITY_SECTIONS = [
     '$comment', 'version', 'roles', 'keys', 'normalization',
     'domain', 'str16', 'base64url', 'origin', 'messages', 'ed25519',
     'sdp_fingerprint', 'human_fingerprint', 'permit_hash', 'x5t_s256', 'offer',
+    // Agent and CP only (key admission, operation request hash): Go.
+    'enrollment_key', 'request_hash',
 ];
 
 export async function computeOutputs({ identity: f, permits: p }) {
@@ -73,9 +75,11 @@ export async function computeOutputs({ identity: f, permits: p }) {
     for (const c of f.domain) put('domain', c.id, await attempt(() => hex(lp.encodeDomain(c.tag))));
     for (const c of f.str16) put('str16', c.id, await attempt(() => hex(lp.encodeStr16(c.input))));
     for (const c of f.base64url) {
+        // The decoder alone decides. The encoder is checked on accepted
+        // inputs only, as a hard failure, so it cannot mask a lax decoder.
         put('base64url', c.id, await attempt(() => {
             const b = lp.decodeBase64Url(c.input);
-            if (lp.encodeBase64Url(b) !== c.input) throw new lp.ProtocolError('does not round-trip');
+            if (lp.encodeBase64Url(b) !== c.input) throw new Error(`encoder does not reproduce ${c.id}`);
             return hex(b);
         }));
     }
@@ -115,7 +119,8 @@ export async function computeOutputs({ identity: f, permits: p }) {
     }
 
     // The browser hashes every permit it is handed.
-    const permitCases = [...p.connection, ...p.operation, ...p.replay.flatMap((r) => r.steps.map((s) => ({ ...s, id: `${r.id}/${s.id}` })))];
+    const permitCases = [...p.connection, ...p.operation, ...p.operation_request,
+        ...p.replay.flatMap((r) => r.steps.map((s) => ({ ...s, id: `${r.id}/${s.id}` })))];
     for (const c of permitCases) put('permit', c.id, await attempt(async () => hex(await lp.permitHash(c.token))));
     return out;
 }
@@ -136,7 +141,7 @@ export function expectedOutputs({ identity: f, permits: p }) {
     for (const c of f.permit_hash) put('permit_hash', c.id, true, c.hash_hex);
     for (const c of f.x5t_s256) put('x5t', c.id, true, c['x5t#S256']);
     for (const c of f.offer) put('offer', c.id, c.ok, c.fingerprint_hex);
-    for (const c of [...p.connection, ...p.operation]) put('permit', c.id, true, c.permit_hash_hex);
+    for (const c of [...p.connection, ...p.operation, ...p.operation_request]) put('permit', c.id, true, c.permit_hash_hex);
     for (const r of p.replay) for (const s of r.steps) put('permit', `${r.id}/${s.id}`, true, s.permit_hash_hex);
     return out;
 }

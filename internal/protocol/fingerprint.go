@@ -48,12 +48,16 @@ const (
 
 // ParseSDPFingerprint applies the ADR-0002 §5 grammar to a whole SDP:
 //
-//  1. split on LF and strip one trailing CR from each line;
-//  2. a line is a fingerprint line if it starts with "a=fingerprint:",
-//     compared case-insensitively, at session or media level alike;
+//  1. split on LF and strip one trailing CR from each line; any other CR
+//     rejects the SDP;
+//  2. a line is a fingerprint line if, with every byte outside 0x21-0x7e
+//     removed and A-Z folded to a-z, it starts with "a=fingerprint", at
+//     session or media level alike. This catches the lookalikes some SDP
+//     parsers honour (" a=fingerprint:", "a =...", "a=fingerprint :", a
+//     no-break space in front), so they reject instead of being ignored;
 //  3. every fingerprint line must be exactly "a=fingerprint:sha-256 <hex>",
-//     with "sha-256" in any case and <hex> HH(:HH){31}, and no other
-//     whitespace;
+//     with the prefix and "sha-256" in any case, <hex> HH(:HH){31}, and no
+//     other whitespace;
 //  4. there must be at least one, and all must carry the same value.
 //
 // Case folding is ASCII-only on purpose: Unicode folding (strings.EqualFold)
@@ -65,8 +69,14 @@ func ParseSDPFingerprint(sdp string) (Fingerprint, error) {
 	found := false
 	for _, line := range strings.Split(sdp, "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		if len(line) < len(sdpFPPrefix) || !asciiEqualFold(line[:len(sdpFPPrefix)], sdpFPPrefix) {
+		if strings.IndexByte(line, '\r') >= 0 {
+			return Fingerprint{}, ErrSDPFingerprint
+		}
+		if !fingerprintLike(line) {
 			continue
+		}
+		if len(line) < len(sdpFPPrefix) || !asciiEqualFold(line[:len(sdpFPPrefix)], sdpFPPrefix) {
+			return Fingerprint{}, ErrSDPFingerprint
 		}
 		v, ok := parseFingerprintValue(line[len(sdpFPPrefix):])
 		if !ok {
@@ -81,6 +91,28 @@ func ParseSDPFingerprint(sdp string) (Fingerprint, error) {
 		return Fingerprint{}, ErrSDPFingerprint
 	}
 	return fp, nil
+}
+
+// sdpFPLike is what rule 2 looks for after normalisation.
+const sdpFPLike = "a=fingerprint"
+
+// fingerprintLike reports whether line, with every byte outside 0x21-0x7e
+// dropped and A-Z folded, starts with "a=fingerprint". Dropping bytes (not
+// characters) is what the browser module does with UTF-16 code units: in
+// both, only ASCII survives, so the two agree.
+func fingerprintLike(line string) bool {
+	n := 0
+	for i := 0; i < len(line) && n < len(sdpFPLike); i++ {
+		c := line[i]
+		if c < 0x21 || c > 0x7e {
+			continue
+		}
+		if asciiLower(c) != sdpFPLike[n] {
+			return false
+		}
+		n++
+	}
+	return n == len(sdpFPLike)
 }
 
 // parseFingerprintValue parses "<hash> <hex>". The hex digits must be all

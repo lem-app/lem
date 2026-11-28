@@ -18,6 +18,8 @@ package protocol
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -70,6 +72,18 @@ func (fx *fixture) connect(t *testing.T) *ConnectionLease {
 		t.Fatal(err)
 	}
 	return l
+}
+
+// establish completes the handshake: the answer with cnf, then the
+// certificate cnf names.
+func (fx *fixture) establish(t *testing.T, l *ConnectionLease) {
+	t.Helper()
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func isClosed(ch <-chan struct{}) bool {
@@ -142,9 +156,7 @@ func TestAnchorSetRefusesSmallOrderKey(t *testing.T) {
 func TestLeaseExpiryAndExtension(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
-	if err := l.AcceptAnswer(fx.sdpB); err != nil {
-		t.Fatal(err)
-	}
+	fx.establish(t, l)
 	fx.h.clock.Advance(200 * time.Second)
 	if !fx.h.v.ExtendLease(fx.cid) {
 		t.Fatal("extend refused")
@@ -184,6 +196,18 @@ func TestHandshakeDeadline(t *testing.T) {
 	if err := l.AcceptAnswer(fx.sdpB); err == nil {
 		t.Fatal("late answer accepted")
 	}
+
+	// Answered in time, but the certificate check never happened: the
+	// deadline still closes it (S3).
+	fx2 := newFixture(t)
+	l2 := fx2.connect(t)
+	if err := l2.AcceptAnswer(fx2.sdpB); err != nil {
+		t.Fatal(err)
+	}
+	fx2.h.clock.Advance(HandshakeDeadline)
+	if !isClosed(l2.Done()) {
+		t.Fatal("answered but unestablished lease survived the handshake deadline")
+	}
 }
 
 // N-20: an answer whose fp_B is not the permit's cnf is refused before
@@ -220,8 +244,7 @@ func TestAnswerAcceptedOnce(t *testing.T) {
 func TestRevokeBetweenRequestAndAnswer(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
-	g, _ := l.Grant()
-	fx.h.policy.revoke(0, g.PermitID)
+	fx.h.policy.revoke(0, l.grant.PermitID)
 	if err := l.AcceptAnswer(fx.sdpB); err == nil {
 		t.Fatal("answer accepted after revocation")
 	}
@@ -240,9 +263,7 @@ func TestPolicyChangedClosesLeases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFixture(t)
 			l := fx.connect(t)
-			if err := l.AcceptAnswer(fx.sdpB); err != nil {
-				t.Fatal(err)
-			}
+			fx.establish(t, l)
 			g, _ := l.Grant()
 			tc.apply(fx.h.policy, g.PermitID)
 			fx.h.v.PolicyChanged()
@@ -337,7 +358,8 @@ func TestReplayCacheHorizon(t *testing.T) {
 		t.Fatalf("%d cache entries, want jti and cid", n)
 	}
 	fx.h.clock.Advance(5 * time.Minute)
-	fx.h.v.isUsed(fx.h.clock.Now(), nil)
+	now, _ := fx.h.v.CPNow()
+	fx.h.v.isUsed(fx.h.clock.Now(), now, nil)
 	fx.h.v.mu.Lock()
 	n = len(fx.h.v.used)
 	fx.h.v.mu.Unlock()
@@ -440,7 +462,8 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 		SessionID: EncodeBase64URL(make([]byte, 16)), CID: EncodeBase64URL(make([]byte, 16)),
 		Transport: TransportRelay, Confirmation: Confirmation{X5tS256: EncodeBase64URL(make([]byte, 32))},
 	}
-	if _, err := SignConnectionPermit(base, "k", key); err != nil {
+	now := time.Unix(1795800000, 0)
+	if _, err := SignConnectionPermit(base, now, "k", key); err != nil {
 		t.Fatalf("valid claims refused: %v", err)
 	}
 	for name, mut := range map[string]func(*ConnectionClaims){
@@ -448,7 +471,6 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 		"prefix":        func(c *ConnectionClaims) { c.Resource = "trm_01JDX" },
 		"machine scope": func(c *ConnectionClaims) { c.Resource, c.Action = "m_1", ActTerminalCreate },
 		"kind mismatch": func(c *ConnectionClaims) { c.Action = ActAppOpen },
-		"lifetime":      func(c *ConnectionClaims) { c.Expires = 221 },
 		"transport":     func(c *ConnectionClaims) { c.Transport = "direct" },
 		"cnf":           func(c *ConnectionClaims) { c.Confirmation.X5tS256 = "" },
 		"pv":            func(c *ConnectionClaims) { c.Version = 2 },
@@ -457,21 +479,62 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 	} {
 		c := base
 		mut(&c)
-		if _, err := SignConnectionPermit(c, "k", key); err == nil {
+		if _, err := SignConnectionPermit(c, now, "k", key); err == nil {
 			t.Errorf("%s: minted", name)
 		}
 	}
-	if _, err := SignConnectionPermit(base, "bad kid", key); err == nil {
+	if _, err := SignConnectionPermit(base, now, "bad kid", key); err == nil {
 		t.Error("bad kid minted")
 	}
 	op := OperationClaims{PermitClaims: base.PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
 	op.Resource, op.Action = "m_1", ActTerminalCreate
-	if _, err := SignOperationPermit(op, "k", key); err != nil {
+	if _, err := SignOperationPermit(op, now, "k", key); err != nil {
 		t.Fatalf("valid op refused: %v", err)
 	}
-	op.Expires = op.IssuedAt + 61
-	if _, err := SignOperationPermit(op, "k", key); err == nil {
-		t.Error("op lifetime 61 s minted")
+}
+
+// S5: the signer sets iat = nbf = now and exp = now + the ADR lifetime,
+// whatever the caller put in the claims (review T5 minted iat=1, exp=121).
+func TestSignerSetsTimes(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	fx := newFixture(t)
+	var claims ConnectionClaims
+	for _, c := range fx.f.Connection {
+		if c.ID == "conn-ok" {
+			if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	claims.IssuedAt, claims.NotBefore, claims.Expires = 1, 1, 121
+	now := time.Unix(1795800000, 0)
+	for _, tc := range []struct {
+		name string
+		sign func() (string, error)
+		life int64
+	}{
+		{"connection", func() (string, error) { return SignConnectionPermit(claims, now, "k", key) }, 60},
+		{"operation", func() (string, error) {
+			op := OperationClaims{PermitClaims: claims.PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
+			op.Resource, op.Action = claims.MachineID(), ActTerminalCreate
+			return SignOperationPermit(op, now, "k", key)
+		}, 60},
+	} {
+		tok, err := tc.sign()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		payload, err := DecodeBase64URL(strings.Split(tok, ".")[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got PermitClaims
+		if err := json.Unmarshal(payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.IssuedAt != now.Unix() || got.NotBefore != now.Unix() || got.Expires != now.Unix()+tc.life {
+			t.Errorf("%s: iat %d nbf %d exp %d", tc.name, got.IssuedAt, got.NotBefore, got.Expires)
+		}
 	}
 }
 
@@ -553,28 +616,50 @@ func TestSessionChangeDuringVerification(t *testing.T) {
 	}
 }
 
-// Review finding: a new session whose server_time is behind the previous
-// estimate must not reopen a used permit's window after the replay cache
-// dropped it.
-func TestCPTimeNeverStepsBack(t *testing.T) {
+// S4: a session whose server_time steps CP time back must not reopen a
+// used permit's window: the replay entry stays until CP time too says
+// exp + 30 has passed, even though its monotonic deadline has.
+func TestBackwardStepKeepsReplayEntry(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)
-	// conn-ok: exp = cp_now + 50, so the cache drops it at cp_now + 80.
+	// conn-ok: exp = cp_now + 50, so exp + 30 = cp_now + 80.
 	fx.h.clock.Advance(100 * time.Second)
 	sess := *fx.h.v.session
 	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+60, 0), fx.h.clock.Now()) // 40 s behind
 	fx.h.v.SetSession(sess)
-	if now, _ := fx.h.v.CPNow(); now.Before(time.Unix(fx.f.Context.CPNow+100, 0)) {
-		t.Fatalf("CP time stepped back to %v", now)
+	if now, _ := fx.h.v.CPNow(); !now.Equal(time.Unix(fx.f.Context.CPNow+60, 0)) {
+		t.Fatalf("CP time did not re-anchor backwards: %v", now)
 	}
-	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); err == nil {
-		t.Fatal("used permit accepted again after CP time stepped back")
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonReplay) {
+		t.Fatalf("used permit after a backward step: %v", err)
 	}
-	// A forward step is taken as is.
-	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+1000, 0), fx.h.clock.Now())
+	// Once both clocks agree, the entry goes.
+	fx.h.clock.Advance(21 * time.Second)
+	fx.h.v.mu.Lock()
+	n := len(fx.h.v.used)
+	fx.h.v.mu.Unlock()
+	now, _ := fx.h.v.CPNow()
+	fx.h.v.isUsed(fx.h.clock.Now(), now, nil)
+	fx.h.v.mu.Lock()
+	m := len(fx.h.v.used)
+	fx.h.v.mu.Unlock()
+	if n != 2 || m != 0 {
+		t.Fatalf("cache entries %d before, %d after both clocks passed exp + 30", n, m)
+	}
+}
+
+// S4, the reviewer's case: one session with server_time an hour ahead,
+// then a correct one. CP time follows the correct session and a fresh
+// permit is accepted.
+func TestCPTimeReanchorsAfterBadServerTime(t *testing.T) {
+	fx := newFixture(t)
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+3600, 0), 0)
 	fx.h.v.SetSession(sess)
-	if now, _ := fx.h.v.CPNow(); !now.Equal(time.Unix(fx.f.Context.CPNow+1000, 0)) {
-		t.Fatalf("forward step not taken: %v", now)
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow, 0), 0)
+	fx.h.v.SetSession(sess)
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); err != nil {
+		t.Fatalf("fresh permit after a corrected server_time: %v", err)
 	}
 }
 
@@ -582,10 +667,121 @@ func TestCPTimeNeverStepsBack(t *testing.T) {
 func TestGrantIsACopy(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
+	fx.establish(t, l)
 	g, _ := l.Grant()
 	g.Scopes[0].Actions[0] = ActTerminalCreate
 	g2, _ := l.Grant()
 	if g2.Scopes[0].Actions[0] != ActTerminalAttach {
 		t.Fatal("grant shares the lease's actions")
+	}
+}
+
+// S3: a lease grants nothing until the post-DTLS certificate check has
+// passed, so a caller holding only the Lease interface cannot skip it.
+func TestGrantRequiresCertificateCheck(t *testing.T) {
+	fx := newFixture(t)
+	var v Verifier = fx.h.v
+	lease, err := v.ForConnection(fx.tok, ConnBinding{CID: fx.cid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lease.Grant(); ok {
+		t.Fatal("grants while pending")
+	}
+	l := lease.(*ConnectionLease)
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
+		t.Fatal(err)
+	}
+	fx.h.clock.Advance(10 * time.Second)
+	if _, ok := lease.Grant(); ok {
+		t.Fatal("grants after the answer, before the certificate check (review T6)")
+	}
+	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lease.Grant(); !ok {
+		t.Fatal("no grant after the certificate check")
+	}
+	// Established, the lease outlives the handshake deadline.
+	fx.h.clock.Advance(HandshakeDeadline)
+	if _, ok := lease.Grant(); !ok {
+		t.Fatal("established lease closed at the handshake deadline")
+	}
+}
+
+// S2 (review M12): the certificate check fails on a revoked lease.
+func TestCheckPeerCertificateOnRevokedLease(t *testing.T) {
+	fx := newFixture(t)
+	l := fx.connect(t)
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
+		t.Fatal(err)
+	}
+	fx.h.policy.revoke(0, l.grant.PermitID)
+	if err := l.CheckPeerCertificate(testBrowserCert); err == nil {
+		t.Fatal("certificate check passed on a revoked lease")
+	}
+	if _, ok := l.Grant(); ok {
+		t.Fatal("revoked lease grants")
+	}
+}
+
+// S2 (review M11): a session replaced while an operation permit is being
+// verified rejects it, as for connections.
+func TestForOperationSessionChange(t *testing.T) {
+	f := loadPermits(t)
+	var c permitCase
+	for _, x := range f.Operation {
+		if x.ID == "op-ok-terminal-stop" {
+			c = x
+		}
+	}
+	other := ed25519.NewKeyFromSeed(make([]byte, 32))
+	set, err := NewAnchorSet(map[string][]byte{"cp-next": other.Public().(ed25519.PublicKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHost(t, f)
+	cfg := h.v.cfg
+	var v *PermitVerifier
+	cfg.Resources = func(Ref) bool {
+		v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(f.Context.CPNow, 0), 0)})
+		return true
+	}
+	if v, err = NewPermitVerifier(cfg); err != nil {
+		t.Fatal(err)
+	}
+	v.SetSession(*h.v.session)
+	var rh [32]byte
+	copy(rh[:], unhex(t, c.ReqHash))
+	if _, err := v.ForOperation([]byte(c.Token), c.OpKey, rh); reasonOf(err) != string(ReasonHeader) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// N1: admitting a key needs prime order; a mixed-order anchor is refused.
+func TestAnchorSetRefusesMixedOrderKey(t *testing.T) {
+	f := loadIdentity(t)
+	for _, c := range f.EnrollmentKey {
+		if c.ID != "enroll-mixed-order" {
+			continue
+		}
+		if _, err := NewAnchorSet(map[string][]byte{"k": unhex(t, c.Pub)}); err == nil {
+			t.Fatal("mixed-order anchor accepted")
+		}
+		return
+	}
+	t.Fatal("no enroll-mixed-order vector")
+}
+
+// N6: Error() names the reason only; Detail stays for the local journal.
+func TestRejectErrorHidesDetail(t *testing.T) {
+	fx := newFixture(t)
+	_, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: "other"})
+	var re *RejectError
+	if !errors.As(err, &re) || re.Detail == "" {
+		t.Fatalf("got %v", err)
+	}
+	if err.Error() != "permit rejected: binding" || strings.Contains(err.Error(), re.Detail) {
+		t.Fatalf("Error() leaks detail: %q", err.Error())
 	}
 }

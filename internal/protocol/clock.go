@@ -29,10 +29,15 @@ const (
 	LeaseExtendInterval = 120 * time.Second
 	// HandshakeDeadline bounds connection.request to a valid answer.
 	HandshakeDeadline = 30 * time.Second
-	// MaxConnPermitLifetime bounds exp - iat for a connection permit (§8.3.6).
+	// ConnPermitLifetime is exp - iat as the CP mints a connection permit.
+	ConnPermitLifetime = 60 * time.Second
+	// MaxConnPermitLifetime bounds exp - iat for a connection permit on the
+	// host (§8.3.6).
 	MaxConnPermitLifetime = 120 * time.Second
+	// OpPermitLifetime is exp - iat as the CP mints an operation permit.
+	OpPermitLifetime = 60 * time.Second
 	// MaxOpPermitLifetime bounds exp - iat for an operation permit (§8.2).
-	MaxOpPermitLifetime = 60 * time.Second
+	MaxOpPermitLifetime = OpPermitLifetime
 	// RevocationRetention is how long, in CP time from receipt, a revoked
 	// permit ID must stay on the persisted list to outlive any permit that
 	// could carry it. A permit minted before the revoke has iat <= t_r (the

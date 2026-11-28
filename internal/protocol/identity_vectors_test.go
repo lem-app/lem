@@ -76,8 +76,18 @@ type identityFile struct {
 		Fingerprint string `json:"fingerprint_hex"`
 		X5t         string `json:"x5t#S256"`
 	} `json:"x5t_s256"`
-	Offer []offerCase `json:"offer"`
-	Keys  struct {
+	Offer         []offerCase `json:"offer"`
+	EnrollmentKey []struct {
+		ID  string `json:"id"`
+		Pub string `json:"pub_hex"`
+		OK  bool   `json:"ok"`
+	} `json:"enrollment_key"`
+	RequestHash []struct {
+		ID   string `json:"id"`
+		Hex  string `json:"request_hex"`
+		Hash string `json:"hash_hex"`
+	} `json:"request_hash"`
+	Keys struct {
 		Device struct {
 			Seed string `json:"seed_hex"`
 		} `json:"device"`
@@ -121,6 +131,7 @@ var identitySections = []string{
 	"$comment", "version", "roles", "keys", "normalization",
 	"domain", "str16", "base64url", "origin", "messages", "ed25519",
 	"sdp_fingerprint", "human_fingerprint", "permit_hash", "x5t_s256", "offer",
+	"enrollment_key", "request_hash",
 }
 
 func TestIdentityVectorSections(t *testing.T) {
@@ -186,6 +197,12 @@ func expectedIdentity(f *identityFile) map[string]outcome {
 	for _, c := range f.Offer {
 		put("offer", c.ID, c.OK, c.Fingerprint)
 	}
+	for _, c := range f.EnrollmentKey {
+		put("enrollment_key", c.ID, c.OK, "")
+	}
+	for _, c := range f.RequestHash {
+		put("request_hash", c.ID, true, c.Hash)
+	}
 	return m
 }
 
@@ -208,9 +225,11 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 		res("str16", c.ID, hex.EncodeToString(b), err)
 	}
 	for _, c := range f.Base64URL {
+		// The decoder alone decides. The encoder is checked separately, on
+		// accepted inputs only, so it cannot mask a lax decoder.
 		b, err := DecodeBase64URL(c.Input)
 		if err == nil && EncodeBase64URL(b) != c.Input {
-			err = fmt.Errorf("encode does not round-trip")
+			t.Errorf("base64url/%s: encoder does not reproduce %q", c.ID, c.Input)
 		}
 		res("base64url", c.ID, hex.EncodeToString(b), err)
 	}
@@ -225,7 +244,11 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 		res("messages", c.ID, hex.EncodeToString(b), err)
 	}
 	for _, c := range f.Ed25519.PublicKey {
-		res("public_key", c.ID, "", ValidatePublicKey(unhex(t, c.Pub)))
+		var err error
+		if b := unhex(t, c.Pub); len(b) != 32 || !strictPoint(b) {
+			err = ErrPublicKey
+		}
+		res("public_key", c.ID, "", err)
 	}
 	for _, c := range f.Ed25519.Verify {
 		var err error
@@ -263,6 +286,16 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 			})
 		}
 		res("offer", c.ID, hex.EncodeToString(fp[:]), err)
+	}
+	if browserOnly {
+		return m
+	}
+	for _, c := range f.EnrollmentKey {
+		res("enrollment_key", c.ID, "", ValidatePublicKey(unhex(t, c.Pub)))
+	}
+	for _, c := range f.RequestHash {
+		h := RequestHash(unhex(t, c.Hex))
+		res("request_hash", c.ID, hex.EncodeToString(h[:]), nil)
 	}
 	return m
 }

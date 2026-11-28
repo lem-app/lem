@@ -107,7 +107,9 @@ type RejectError struct {
 	Detail string // for the local journal; never sent to the browser
 }
 
-func (e *RejectError) Error() string { return "permit rejected: " + string(e.Reason) + ": " + e.Detail }
+// Error names the reason only, so an error forwarded as is (for example in
+// connection.error) leaks nothing more; Detail is for the local journal.
+func (e *RejectError) Error() string { return "permit rejected: " + string(e.Reason) }
 
 func reject(r Reason, detail string) *RejectError { return &RejectError{Reason: r, Detail: detail} }
 
@@ -380,20 +382,31 @@ type jwsHeader struct {
 	Kid string `json:"kid"`
 }
 
-// SignConnectionPermit validates c and signs it with key under kid (CP).
-func SignConnectionPermit(c ConnectionClaims, kid string, key ed25519.PrivateKey) (string, error) {
+// SignConnectionPermit is the CP's signer. It sets iat = nbf = now and
+// exp = now + ConnPermitLifetime itself, overwriting whatever c holds, then
+// validates c and signs it with key under kid.
+func SignConnectionPermit(c ConnectionClaims, now time.Time, kid string, key ed25519.PrivateKey) (string, error) {
+	c.PermitClaims.setTimes(now, ConnPermitLifetime)
 	if err := c.Validate(); err != nil {
 		return "", err
 	}
 	return signJWS(TypConnection, kid, key, c)
 }
 
-// SignOperationPermit validates c and signs it with key under kid (CP).
-func SignOperationPermit(c OperationClaims, kid string, key ed25519.PrivateKey) (string, error) {
+// SignOperationPermit is SignConnectionPermit for operation permits, with
+// exp = now + OpPermitLifetime.
+func SignOperationPermit(c OperationClaims, now time.Time, kid string, key ed25519.PrivateKey) (string, error) {
+	c.PermitClaims.setTimes(now, OpPermitLifetime)
 	if err := c.Validate(); err != nil {
 		return "", err
 	}
 	return signJWS(TypOperation, kid, key, c)
+}
+
+func (c *PermitClaims) setTimes(now time.Time, lifetime time.Duration) {
+	c.IssuedAt = now.Unix()
+	c.NotBefore = c.IssuedAt
+	c.Expires = c.IssuedAt + int64(lifetime/time.Second)
 }
 
 func signJWS(typ, kid string, key ed25519.PrivateKey, claims any) (string, error) {

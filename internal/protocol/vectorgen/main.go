@@ -211,6 +211,8 @@ type identityFile struct {
 	PermitHash    []casePermitHash  `json:"permit_hash"`
 	X5t           []caseX5t         `json:"x5t_s256"`
 	Offer         []caseOffer       `json:"offer"`
+	EnrollmentKey []caseKey         `json:"enrollment_key"`
+	RequestHash   []caseRequestHash `json:"request_hash"`
 	Normalization string            `json:"normalization"`
 }
 
@@ -419,7 +421,38 @@ func identityVectors() (*identityFile, error) {
 		{ID: "x5t-host", Fingerprint: hx(fpH[:]), X5t: b64(fpH[:])},
 	}
 	offerVectors(f, conn)
+	requestHashVectors(f)
 	return f, nil
+}
+
+type caseRequestHash struct {
+	ID      string   `json:"id"`
+	Roles   []string `json:"roles"`
+	Request string   `json:"request"`
+	Hex     string   `json:"request_hex"`
+	Hash    string   `json:"hash_hex"`
+	Note    string   `json:"note,omitempty"`
+}
+
+// requestHashVectors: rqh = SHA-256(D("lem-op-request-v1") ‖ raw bytes).
+// No canonical form: whitespace, member order and escapes all change it.
+func requestHashVectors(f *identityFile) {
+	rh := func(id, doc, note string) caseRequestHash {
+		h := sha256.Sum256(cat(dTag("lem-op-request-v1"), []byte(doc)))
+		return caseRequestHash{ID: id, Roles: []string{"agent", "cp"}, Request: doc, Hex: hx([]byte(doc)), Hash: hx(h[:]), Note: note}
+	}
+	base := `{"key":"opkey-terminal.create","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
+	f.RequestHash = []caseRequestHash{
+		rh("rqh-terminal-create", base, ""),
+		rh("rqh-whitespace", strings.Replace(base, `"kind":"terminal.create",`, `"kind": "terminal.create",`, 1),
+			"one space more than rqh-terminal-create: a different hash"),
+		rh("rqh-member-order", `{"kind":"terminal.create","key":"opkey-terminal.create","target":{"kind":"machine","id":"`+machineID+`"},"args":{"label":"build","cols":80,"rows":24}}`,
+			"same members, other order: a different hash"),
+		rh("rqh-non-ascii-label", strings.Replace(base, `"build"`, "\"caf\u00e9 \u2603\"", 1), "UTF-8 label, hashed as its bytes"),
+		rh("rqh-escaped-label", strings.Replace(base, `"build"`, `"caf\u00e9 \u2603"`, 1),
+			"the same label written with JSON escapes: a different hash"),
+		rh("rqh-empty", "", "the empty document still hashes (and the agent refuses it as too short)"),
+	}
 }
 
 func sha(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
@@ -614,7 +647,39 @@ func ed25519Vectors(f *identityFile) error {
 		keys = append(keys, caseKey{ID: fmt.Sprintf("key-non-canonical-y-%d-plus-p", y), Pub: hx(nc), OK: false,
 			Note: fmt.Sprintf("non-canonical encoding (y = %d + p), small order: %v", y, small)})
 	}
+	// A y that is not on the curve.
+	var offCurve []byte
+	for y := 2; y < 1000; y++ {
+		yb := make([]byte, 32)
+		binary.LittleEndian.PutUint16(yb, uint16(y))
+		if _, err := new(edwards25519.Point).SetBytes(yb); err != nil {
+			offCurve = yb
+			break
+		}
+	}
+	// A mixed-order point: the device key plus an order-8 torsion point. It
+	// is a strict point (not of small order), but not of prime order.
+	devPt, err := new(edwards25519.Point).SetBytes(deviceKey.pub())
+	if err != nil {
+		return err
+	}
+	mixed := new(edwards25519.Point).Add(devPt, pts[1]).Bytes()
+	keys = append(keys,
+		caseKey{ID: "key-off-curve", Pub: hx(offCurve), OK: false, Note: "y has no x on the curve"},
+		caseKey{ID: "key-mixed-order", Pub: hx(mixed), OK: true,
+			Note: "a strict point; admitting it as a key is refused (enrollment_key) because its order is not L"})
 	f.Ed25519.PublicKey = keys
+
+	// Admission of a key (enrollment, anchors): strict point and prime order.
+	f.EnrollmentKey = []caseKey{
+		{ID: "enroll-device", Pub: deviceKey.Pub, OK: true},
+		{ID: "enroll-anchor", Pub: anchorKey.Pub, OK: true},
+		{ID: "enroll-mixed-order", Pub: hx(mixed), OK: false, Note: "order 8L: refused at enrollment and as an anchor"},
+		{ID: "enroll-small-order", Pub: hx(pts[1].Bytes()), OK: false, Note: "order 8"},
+		{ID: "enroll-identity", Pub: hx(edwards25519.NewIdentityPoint().Bytes()), OK: false},
+		{ID: "enroll-off-curve", Pub: hx(offCurve), OK: false},
+		{ID: "enroll-short", Pub: deviceKey.Pub[:62], OK: false, Note: "31 bytes"},
+	}
 
 	// Verification cases.
 	msg := mustHex(f.Messages[5].Hex) // m-host
@@ -649,17 +714,6 @@ func ed25519Vectors(f *identityFile) error {
 	smallR := cat(identity, edwards25519.NewScalar().Multiply(k, a).Bytes())
 	if !ed25519.Verify(deviceKey.pub(), msg, smallR) || !ed25519.Verify(identity, msg, forgery) {
 		return fmt.Errorf("constructed signatures do not pass cofactorless verification")
-	}
-
-	// A y that is not on the curve.
-	var offCurve []byte
-	for y := 2; y < 1000; y++ {
-		yb := make([]byte, 32)
-		binary.LittleEndian.PutUint16(yb, uint16(y))
-		if _, err := new(edwards25519.Point).SetBytes(yb); err != nil {
-			offCurve = yb
-			break
-		}
 	}
 
 	v := func(id string, pub, m, s []byte, ok bool, note string) caseVerify {
@@ -723,8 +777,20 @@ func sdpVectors(f *identityFile) {
 		okC("sdp-hash-upper", sess("a=fingerprint:SHA-256 "+up), "hash name case-insensitive"),
 		okC("sdp-prefix-upper", sess("A=FINGERPRINT:sha-256 "+up), "prefix case-insensitive"),
 		okC("sdp-no-final-newline", strings.TrimSuffix(sess(line), "\n"), ""),
-		okC("sdp-leading-space-line-ignored", sess(line, " a=fingerprint:sha-256 "+other),
-			"a line starting with a space is not a fingerprint line under rule 2 (implementation notes)"),
+		okC("sdp-fingerprint-text-in-other-attribute", sess(line, "a=x-note:a=fingerprint:sha-256 "+other),
+			"only a line that normalises to a=fingerprint... is fingerprint-like"),
+		okC("sdp-space-elsewhere-in-other-lines", sess(line, "a=ice-options: trickle"), "whitespace in other attributes is not our concern"),
+		badC("sdp-lookalike-leading-space", sess(line, " a=fingerprint:sha-256 "+other), "S1: some parsers trim the line"),
+		badC("sdp-lookalike-leading-tab", sess(line, "\ta=fingerprint:sha-256 "+other), "S1"),
+		badC("sdp-lookalike-space-before-equals", sess(line, "a =fingerprint:sha-256 "+other), "S1"),
+		badC("sdp-lookalike-space-after-equals", sess(line, "a= fingerprint:sha-256 "+other), "S1"),
+		badC("sdp-lookalike-space-before-colon", sess(line, "a=fingerprint :sha-256 "+other), "S1"),
+		badC("sdp-lookalike-upper-space", sess(line, "A=FINGERPRINT :sha-256 "+other), "S1"),
+		badC("sdp-lookalike-nbsp", sess(line, "\u00a0a=fingerprint:sha-256 "+other), "S1: Unicode whitespace in front"),
+		badC("sdp-lookalike-vt", sess(line, "\u000ba=fingerprint:sha-256 "+other), "S1: vertical tab in front"),
+		badC("sdp-lookalike-same-value", sess(line, " a=fingerprint:sha-256 "+up), "a lookalike rejects even with the genuine value"),
+		badC("sdp-bare-cr-in-line", sess(line, "a=setup:actpass\ra=fingerprint:sha-256 "+other), "S1: a CR inside a line"),
+		badC("sdp-bare-cr-other-line", sess(line, "a=mid:0\rx"), "any CR that does not end a line"),
 		badC("sdp-two-values", sess(line, "a=fingerprint:sha-256 "+other), "two distinct values"),
 		badC("sdp-two-values-session-media", sess(line)+"a=fingerprint:sha-256 "+other+"\n", "session vs media"),
 		badC("sdp-mixed-algorithm", sess(line, "a=fingerprint:sha-384 "+strings.Repeat("AB:", 47)+"AB"), "extra sha-384 line"),
@@ -807,6 +873,20 @@ func offerVectors(f *identityFile, permit string) {
 		}),
 		mk("offer-permit-not-compact", false, "", func(c *caseOffer) { c.Permit = "not a permit" }),
 		mk("offer-bad-origin", false, "trailing slash", func(c *caseOffer) { c.CPOrigin = cpOrigin + "/" }),
+	}
+	// S1 (review 1, T1): a lookalike line carrying an attacker's fingerprint
+	// rides along with a genuine HP. Every one must reject.
+	evil := sdpFP(fpOther, true)
+	for _, l := range []struct{ id, line string }{
+		{"leading-space", " a=fingerprint:sha-256 " + evil},
+		{"leading-tab", "\ta=fingerprint:sha-256 " + evil},
+		{"space-before-colon", "a=fingerprint :sha-256 " + evil},
+		{"space-before-equals", "a =fingerprint:sha-256 " + evil},
+		{"bare-cr", "a=setup:actpass\ra=fingerprint:sha-256 " + evil},
+	} {
+		l := l
+		f.Offer = append(f.Offer, mk("offer-lookalike-"+l.id, false, "S1: genuine HP, lookalike fingerprint line added",
+			func(c *caseOffer) { c.OfferSDP = strings.Replace(c.OfferSDP, "a=setup:actpass\n", l.line+"\n", 1) }))
 	}
 }
 
@@ -921,6 +1001,7 @@ type permitFile struct {
 	Connection []casePermit   `json:"connection"`
 	Operation  []casePermit   `json:"operation"`
 	Replay     []caseReplay   `json:"replay"`
+	OpRequest  []casePermit   `json:"operation_request"`
 }
 
 type permitContext struct {
@@ -950,6 +1031,8 @@ type casePermit struct {
 	Grant      map[string]any `json:"grant,omitempty"`
 	PermitHash string         `json:"permit_hash_hex"`
 	SignedByGo bool           `json:"signed_by_go,omitempty"`
+	AdvanceS   int64          `json:"advance_s,omitempty"`
+	RequestHex string         `json:"request_hex,omitempty"`
 	Note       string         `json:"note,omitempty"`
 }
 
@@ -977,8 +1060,11 @@ func permitVectors() (*permitFile, error) {
 			},
 			CPNow:   cpNow,
 			Anchors: []map[string]string{{"kid": anchorKid, "pub_hex": anchorKey.Pub}},
-			Note: "CP time is cp_now at the moment of verification (session anchored at monotonic 0, clock at 0). " +
-				"A connection grant's not_after is cp_now + 300 (the lease); an operation grant's is exp + 30.",
+			Note: "CP time is cp_now at the moment of verification (session anchored at monotonic 0, clock at 0); " +
+				"a replay step's advance_s moves the monotonic clock forward before that step. A connection grant is " +
+				"read after the full handshake (answer with cnf, then the certificate whose SHA-256 is cnf); its " +
+				"not_after is cp_now + 300 (the lease). An operation grant's is exp + 30. operation_request cases go " +
+				"through ForOperationRequest with request_hex as the received bytes.",
 		},
 		Keys: map[string]any{
 			"anchor":          map[string]string{"kid": anchorKid, "seed_hex": anchorKey.Seed, "pub_hex": anchorKey.Pub},
@@ -989,6 +1075,7 @@ func permitVectors() (*permitFile, error) {
 	pf.Connection = connectionCases()
 	pf.Operation = operationCases()
 	pf.Replay = replayCases()
+	pf.OpRequest = operationRequestCases()
 	return pf, nil
 }
 
@@ -1397,6 +1484,11 @@ func replayCases() []caseReplay {
 		return c
 	}
 	replay := func(c casePermit, id string) casePermit { c.ID, c.Reason = id, "replay"; return c }
+	timeRej := func(c casePermit, id string) casePermit {
+		c.ID, c.OK, c.Grant, c.Reason = id, false, nil, "time"
+		return c
+	}
+	at := func(c casePermit, advance int64) casePermit { c.AdvanceS = advance; return c }
 	cid2 := randomID("cid 2")
 	jti2 := randomID("jti 2")
 	base := conn(connClaims(), cid)
@@ -1423,9 +1515,55 @@ func replayCases() []caseReplay {
 	okOther.Grant = g2
 	return []caseReplay{
 		{ID: "replay-same-token", Kind: "connection", Steps: []casePermit{ok(base, "first"), replay(base, "again")}},
+		{ID: "replay-until-exp-plus-30", Kind: "connection", Steps: []casePermit{
+			ok(base, "first"),
+			at(replay(base, "at-exp-plus-29"), 79),
+			at(timeRej(base, "at-exp-plus-31"), 2),
+		}},
 		{ID: "replay-same-jti-other-cid", Kind: "connection", Steps: []casePermit{ok(base, "first"), replay(sameJTIOtherCID, "same-jti")}},
 		{ID: "replay-same-cid-other-jti", Kind: "connection", Steps: []casePermit{ok(base, "first"), replay(otherJTISameCID, "same-cid")}},
 		{ID: "replay-distinct-permits", Kind: "connection", Steps: []casePermit{ok(base, "first"), okOther}},
 		{ID: "replay-operation", Kind: "operation", Steps: []casePermit{opCase("first", true), opCase("again", false)}},
+		{ID: "replay-operation-until-exp-plus-30", Kind: "operation", Steps: []casePermit{
+			opCase("first", true),
+			at(opCase("at-exp-plus-29", false), 79),
+			at(timeRej(opCase("at-exp-plus-31", false), "at-exp-plus-31"), 2),
+		}},
+	}
+}
+
+// operationRequestCases: ForOperationRequest, where the agent hashes the
+// received request bytes, verifies the permit against that hash, and only
+// then parses the document strictly.
+func operationRequestCases() []casePermit {
+	hdr := header("lem-op+jwt", anchorKid)
+	doc := `{"key":"opkey-terminal.create","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
+	rqhOf := func(raw string) string {
+		h := sha256.Sum256(cat(dTag("lem-op-request-v1"), []byte(raw)))
+		return b64(h[:])
+	}
+	mk := func(id, signedFor, sent string, ok bool, reason, note string) casePermit {
+		p := opClaims("terminal.create", machineID).set("jti", q(randomID("op request "+id))).set("rqh", q(rqhOf(signedFor)))
+		c := permitCase(id, signRaw(anchorKey.priv, hdr.String(), p.String()), hdr.String(), p.String())
+		c.RequestHex, c.OK, c.Reason, c.Note = hx([]byte(sent)), ok, reason, note
+		if ok {
+			c.Grant = opGrant("terminal.create", "machine", machineID, p)
+		}
+		return c
+	}
+	spaced := strings.Replace(doc, `"kind":"terminal.create",`, `"kind": "terminal.create",`, 1)
+	dup := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"terminal.create","kind":"app.create",`, 1)
+	otherKey := strings.Replace(doc, `"opkey-terminal.create"`, `"opkey-other"`, 1)
+	badUTF8 := strings.Replace(doc, `"build"`, "\"b\xffd\"", 1)
+	big := strings.Replace(doc, `"build"`, q(strings.Repeat("x", 16<<10)), 1)
+	return []casePermit{
+		mk("opreq-ok", doc, doc, true, "", ""),
+		mk("opreq-whitespace-changed", doc, spaced, false, "operation", "the relayed bytes differ by one space"),
+		mk("opreq-duplicate-member", dup, dup, false, "operation", "hash matches, strict parse refuses the duplicate"),
+		mk("opreq-key-not-opk", otherKey, otherKey, false, "operation", "the document's key differs from opk"),
+		mk("opreq-not-object", `["`+doc+`"]`, `["`+doc+`"]`, false, "operation", ""),
+		mk("opreq-invalid-utf8", badUTF8, badUTF8, false, "operation", ""),
+		mk("opreq-oversize", big, big, false, "size", "over 16 KiB"),
+		mk("opreq-empty", "", "", false, "size", ""),
 	}
 }

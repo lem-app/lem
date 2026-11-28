@@ -156,3 +156,28 @@ func (m HostProof) Encode() ([]byte, error) {
 
 // PermitHash is SHA-256 over the compact JWS exactly as received (§5).
 func PermitHash(compact []byte) [32]byte { return sha256.Sum256(compact) }
+
+// DomainOpRequest tags the operation request hash.
+const DomainOpRequest = "lem-op-request-v1"
+
+// MaxOperationRequestBytes caps the operation request document. Its
+// members are a key, a kind, a target and small args (a label of at most
+// 64 bytes, a path), so 16 KiB is generous.
+const MaxOperationRequestBytes = 16 << 10
+
+// RequestHash is rqh (ADR-0002 §8.2, ADR-0004 §9): the operation request is
+// one JSON document, treated as opaque bytes by the CP, and
+//
+//	rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)
+//
+// There is no canonical form: the CP relays exactly the bytes it hashed,
+// and the agent hashes exactly the bytes it received, so two documents that
+// differ only in whitespace hash differently, as they must.
+func RequestHash(request []byte) [32]byte {
+	h := sha256.New()
+	h.Write(appendDomain(nil, DomainOpRequest))
+	h.Write(request)
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}

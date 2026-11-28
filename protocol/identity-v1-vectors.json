@@ -997,6 +997,18 @@
         "pub_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
         "ok": false,
         "note": "non-canonical encoding (y = 18 + p), small order: false"
+      },
+      {
+        "id": "key-off-curve",
+        "pub_hex": "0200000000000000000000000000000000000000000000000000000000000000",
+        "ok": false,
+        "note": "y has no x on the curve"
+      },
+      {
+        "id": "key-mixed-order",
+        "pub_hex": "b2a4b8a3b47d22ea8d86603ab90b393fc1b87399ab55b3806ba4cb815cd509f2",
+        "ok": true,
+        "note": "a strict point; admitting it as a key is refused (enrollment_key) because its order is not L"
       }
     ],
     "verify": [
@@ -1145,11 +1157,84 @@
       "fingerprint_hex": "b4a801051d312caa8f950d2f37270c27209109c7e7437d6cd16c5ea65ed64a69"
     },
     {
-      "id": "sdp-leading-space-line-ignored",
-      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "id": "sdp-fingerprint-text-in-other-attribute",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na=x-note:a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
       "ok": true,
       "fingerprint_hex": "b4a801051d312caa8f950d2f37270c27209109c7e7437d6cd16c5ea65ed64a69",
-      "note": "a line starting with a space is not a fingerprint line under rule 2 (implementation notes)"
+      "note": "only a line that normalises to a=fingerprint... is fingerprint-like"
+    },
+    {
+      "id": "sdp-space-elsewhere-in-other-lines",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na=ice-options: trickle\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": true,
+      "fingerprint_hex": "b4a801051d312caa8f950d2f37270c27209109c7e7437d6cd16c5ea65ed64a69",
+      "note": "whitespace in other attributes is not our concern"
+    },
+    {
+      "id": "sdp-lookalike-leading-space",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1: some parsers trim the line"
+    },
+    {
+      "id": "sdp-lookalike-leading-tab",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n\ta=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1"
+    },
+    {
+      "id": "sdp-lookalike-space-before-equals",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na =fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1"
+    },
+    {
+      "id": "sdp-lookalike-space-after-equals",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na= fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1"
+    },
+    {
+      "id": "sdp-lookalike-space-before-colon",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na=fingerprint :sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1"
+    },
+    {
+      "id": "sdp-lookalike-upper-space",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\nA=FINGERPRINT :sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1"
+    },
+    {
+      "id": "sdp-lookalike-nbsp",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1: Unicode whitespace in front"
+    },
+    {
+      "id": "sdp-lookalike-vt",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n\u000ba=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1: vertical tab in front"
+    },
+    {
+      "id": "sdp-lookalike-same-value",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\n a=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "a lookalike rejects even with the genuine value"
+    },
+    {
+      "id": "sdp-bare-cr-in-line",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na=setup:actpass\ra=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "S1: a CR inside a line"
+    },
+    {
+      "id": "sdp-bare-cr-other-line",
+      "sdp": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0\na=fingerprint:sha-256 B4:A8:01:05:1D:31:2C:AA:8F:95:0D:2F:37:27:0C:27:20:91:09:C7:E7:43:7D:6C:D1:6C:5E:A6:5E:D6:4A:69\na=mid:0\rx\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=setup:actpass\na=sctp-port:5000\n",
+      "ok": false,
+      "note": "any CR that does not end a line"
     },
     {
       "id": "sdp-two-values",
@@ -1505,6 +1590,178 @@
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
       "ok": false,
       "note": "trailing slash"
+    },
+    {
+      "id": "offer-lookalike-leading-space",
+      "cp_origin": "https://app.lem.example",
+      "cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+      "key_version": 1,
+      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
+      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
+      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\n a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
+      "ok": false,
+      "note": "S1: genuine HP, lookalike fingerprint line added"
+    },
+    {
+      "id": "offer-lookalike-leading-tab",
+      "cp_origin": "https://app.lem.example",
+      "cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+      "key_version": 1,
+      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
+      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
+      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\n\ta=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
+      "ok": false,
+      "note": "S1: genuine HP, lookalike fingerprint line added"
+    },
+    {
+      "id": "offer-lookalike-space-before-colon",
+      "cp_origin": "https://app.lem.example",
+      "cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+      "key_version": 1,
+      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
+      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
+      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=fingerprint :sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
+      "ok": false,
+      "note": "S1: genuine HP, lookalike fingerprint line added"
+    },
+    {
+      "id": "offer-lookalike-space-before-equals",
+      "cp_origin": "https://app.lem.example",
+      "cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+      "key_version": 1,
+      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
+      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
+      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na =fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
+      "ok": false,
+      "note": "S1: genuine HP, lookalike fingerprint line added"
+    },
+    {
+      "id": "offer-lookalike-bare-cr",
+      "cp_origin": "https://app.lem.example",
+      "cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+      "key_version": 1,
+      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
+      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
+      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\ra=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
+      "ok": false,
+      "note": "S1: genuine HP, lookalike fingerprint line added"
+    }
+  ],
+  "enrollment_key": [
+    {
+      "id": "enroll-device",
+      "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "ok": true
+    },
+    {
+      "id": "enroll-anchor",
+      "pub_hex": "159023b61db715168fb2ba0c79bf9138753dade463441a778aa4f7a6405761a6",
+      "ok": true
+    },
+    {
+      "id": "enroll-mixed-order",
+      "pub_hex": "b2a4b8a3b47d22ea8d86603ab90b393fc1b87399ab55b3806ba4cb815cd509f2",
+      "ok": false,
+      "note": "order 8L: refused at enrollment and as an anchor"
+    },
+    {
+      "id": "enroll-small-order",
+      "pub_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+      "ok": false,
+      "note": "order 8"
+    },
+    {
+      "id": "enroll-identity",
+      "pub_hex": "0100000000000000000000000000000000000000000000000000000000000000",
+      "ok": false
+    },
+    {
+      "id": "enroll-off-curve",
+      "pub_hex": "0200000000000000000000000000000000000000000000000000000000000000",
+      "ok": false
+    },
+    {
+      "id": "enroll-short",
+      "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f70751",
+      "ok": false,
+      "note": "31 bytes"
+    }
+  ],
+  "request_hash": [
+    {
+      "id": "rqh-terminal-create",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "{\"key\":\"opkey-terminal.create\",\"kind\":\"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"build\",\"cols\":80,\"rows\":24}}",
+      "request_hex": "7b226b6579223a226f706b65792d7465726d696e616c2e637265617465222c226b696e64223a227465726d696e616c2e637265617465222c22746172676574223a7b226b696e64223a226d616368696e65222c226964223a226d5f30314a44583551305a384b334d344e3550365237533854394d43227d2c2261726773223a7b226c6162656c223a226275696c64222c22636f6c73223a38302c22726f7773223a32347d7d",
+      "hash_hex": "36f74772f5dbce2820ae9bb7f641def2118b8c44c947bb9169384ebbb5dc7a72"
+    },
+    {
+      "id": "rqh-whitespace",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "{\"key\":\"opkey-terminal.create\",\"kind\": \"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"build\",\"cols\":80,\"rows\":24}}",
+      "request_hex": "7b226b6579223a226f706b65792d7465726d696e616c2e637265617465222c226b696e64223a20227465726d696e616c2e637265617465222c22746172676574223a7b226b696e64223a226d616368696e65222c226964223a226d5f30314a44583551305a384b334d344e3550365237533854394d43227d2c2261726773223a7b226c6162656c223a226275696c64222c22636f6c73223a38302c22726f7773223a32347d7d",
+      "hash_hex": "5f1860e5b7c01b8efe236fb61b65352942191b1939883f58ab1edbe1abb8e8a6",
+      "note": "one space more than rqh-terminal-create: a different hash"
+    },
+    {
+      "id": "rqh-member-order",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "{\"kind\":\"terminal.create\",\"key\":\"opkey-terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"build\",\"cols\":80,\"rows\":24}}",
+      "request_hex": "7b226b696e64223a227465726d696e616c2e637265617465222c226b6579223a226f706b65792d7465726d696e616c2e637265617465222c22746172676574223a7b226b696e64223a226d616368696e65222c226964223a226d5f30314a44583551305a384b334d344e3550365237533854394d43227d2c2261726773223a7b226c6162656c223a226275696c64222c22636f6c73223a38302c22726f7773223a32347d7d",
+      "hash_hex": "b549371276af3d35b8cf43a26cf8710abb3dd02e3736154d3a96ae6c28ee5c08",
+      "note": "same members, other order: a different hash"
+    },
+    {
+      "id": "rqh-non-ascii-label",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "{\"key\":\"opkey-terminal.create\",\"kind\":\"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"café ☃\",\"cols\":80,\"rows\":24}}",
+      "request_hex": "7b226b6579223a226f706b65792d7465726d696e616c2e637265617465222c226b696e64223a227465726d696e616c2e637265617465222c22746172676574223a7b226b696e64223a226d616368696e65222c226964223a226d5f30314a44583551305a384b334d344e3550365237533854394d43227d2c2261726773223a7b226c6162656c223a22636166c3a920e29883222c22636f6c73223a38302c22726f7773223a32347d7d",
+      "hash_hex": "5c0a10fbb4bb9a49c960276df74e34a4e58689fec6810e7c858b0acf1b60d683",
+      "note": "UTF-8 label, hashed as its bytes"
+    },
+    {
+      "id": "rqh-escaped-label",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "{\"key\":\"opkey-terminal.create\",\"kind\":\"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"caf\\u00e9 \\u2603\",\"cols\":80,\"rows\":24}}",
+      "request_hex": "7b226b6579223a226f706b65792d7465726d696e616c2e637265617465222c226b696e64223a227465726d696e616c2e637265617465222c22746172676574223a7b226b696e64223a226d616368696e65222c226964223a226d5f30314a44583551305a384b334d344e3550365237533854394d43227d2c2261726773223a7b226c6162656c223a226361665c7530306539205c7532363033222c22636f6c73223a38302c22726f7773223a32347d7d",
+      "hash_hex": "11fa67592ea7fc480a849cc107f53bb166de1ef1129a1eaf04cc49ce740fbd7f",
+      "note": "the same label written with JSON escapes: a different hash"
+    },
+    {
+      "id": "rqh-empty",
+      "roles": [
+        "agent",
+        "cp"
+      ],
+      "request": "",
+      "request_hex": "",
+      "hash_hex": "a9e3c6b6fc19d4aa40eb048737fe6ab8834e4c82f74a13a4d1bb227472682b2c",
+      "note": "the empty document still hashes (and the agent refuses it as too short)"
     }
   ],
   "normalization": "Byte fields are lower-case hex. Strings are UTF-8 JSON strings; a case whose input is not ASCII must be rejected by every implementation."

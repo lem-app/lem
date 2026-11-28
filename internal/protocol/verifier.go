@@ -17,6 +17,7 @@ package protocol
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"sync"
 	"time"
 )
@@ -64,8 +65,18 @@ type PermitVerifier struct {
 
 	mu      sync.Mutex
 	session *Session
-	used    map[string]time.Duration    // "jti:"/"cid:" key -> drop at (monotonic)
+	used    map[string]usedEntry        // "jti:"/"cid:" key
 	leases  map[string]*ConnectionLease // by cid
+}
+
+// usedEntry is a replay-cache entry. It is dropped only when both clocks
+// agree the permit can no longer be accepted (§8.3.7: exp + 30 s): the
+// monotonic deadline taken at insertion, and CP time as it now stands.
+// Either alone would do while CP time is right; together, re-anchoring CP
+// time in either direction (§7.3) never reopens a used permit's window.
+type usedEntry struct {
+	monoAt time.Duration // monotonic reading at which exp + 30 s falls
+	cpAt   time.Time     // exp + 30 s
 }
 
 var _ Verifier = (*PermitVerifier)(nil)
@@ -87,29 +98,18 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 	}
 	return &PermitVerifier{
 		cfg:    cfg,
-		used:   map[string]time.Duration{},
+		used:   map[string]usedEntry{},
 		leases: map[string]*ConnectionLease{},
 	}, nil
 }
 
 // SetSession installs a new control session's anchors and CP time. Only
-// kids from the latest session are accepted (§11).
-//
-// CP time never steps backwards across sessions: if the new session's
-// server_time puts CP time behind the previous estimate, the previous
-// estimate is kept. Otherwise a permit already used and dropped from the
-// replay cache at exp + 30 s could fall back inside its validity window.
-// A CP clock that really went back more than the tolerance then fails
-// closed until it catches up.
+// kids from the latest session are accepted (§11). CP time re-anchors on
+// every session, forwards or backwards (§7.3); the replay cache does not
+// depend on it alone (see usedEntry).
 func (v *PermitVerifier) SetSession(s Session) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.session != nil {
-		mono := v.cfg.Clock.Now()
-		if prev := v.session.CPTime.Now(mono); s.CPTime.Now(mono).Before(prev) {
-			s.CPTime = NewCPTime(prev, mono)
-		}
-	}
 	v.session = &s
 }
 
@@ -128,8 +128,10 @@ func (v *PermitVerifier) CPNow() (time.Time, bool) {
 	return s.CPTime.Now(v.cfg.Clock.Now()), true
 }
 
-// ForConnection implements Verifier. Use VerifyConnection to reach the
-// handshake steps of the returned lease.
+// ForConnection implements Verifier. The returned Lease grants nothing
+// until the agent has completed the handshake through VerifyConnection's
+// *ConnectionLease (AcceptAnswer, then CheckPeerCertificate), so a router
+// that sees only the Lease cannot skip either step.
 func (v *PermitVerifier) ForConnection(evidence []byte, b ConnBinding) (Lease, error) {
 	l, err := v.VerifyConnection(evidence, b)
 	if err != nil {
@@ -140,8 +142,7 @@ func (v *PermitVerifier) ForConnection(evidence []byte, b ConnBinding) (Lease, e
 
 // VerifyConnection runs every §8.3 check on a connection permit when the
 // connection.request arrives, before any PeerConnection exists, and on
-// success returns a lease that is pending its answer. Errors are
-// *RejectError.
+// success returns a pending lease. Errors are *RejectError.
 func (v *PermitVerifier) VerifyConnection(evidence []byte, b ConnBinding) (*ConnectionLease, error) {
 	l, rerr := v.verifyConnection(evidence, b)
 	if rerr != nil {
@@ -181,7 +182,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 		return nil, rerr
 	}
 	keys := []string{"jti:" + c.PermitID, "cid:" + c.CID}
-	if v.isUsed(mono, keys) {
+	if v.isUsed(mono, now, keys) {
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
 	scope, rerr := c.scope(TypConnection) // 8
@@ -218,13 +219,13 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 		v.mu.Unlock()
 		return nil, reject(ReasonHeader, "control session changed during verification")
 	}
-	if v.usedLocked(mono, keys) { // a concurrent verification won the race
+	if v.usedLocked(mono, now, keys) { // a concurrent verification won the race
 		v.mu.Unlock()
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
-	dropAt := dropDeadline(mono, now, c.Expires)
+	e := newUsedEntry(mono, now, c.Expires)
 	for _, k := range keys {
-		v.used[k] = dropAt
+		v.used[k] = e
 	}
 	v.leases[c.CID] = l
 	v.mu.Unlock()
@@ -245,68 +246,102 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 // ForOperation implements Verifier: §8.3 for an operation permit, then the
 // §8.2 binding to exactly this operation key and RequestHash (ADR-0004
 // T25). Errors are *RejectError.
+//
+// It does not re-read the revoked list after committing the jti, unlike
+// VerifyConnection: ADR-0004 AdmitOp step 1 re-reads PolicyState anyway,
+// immediately before the operation runs.
 func (v *PermitVerifier) ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error) {
-	g, rerr := v.forOperation(evidence, opKey, reqHash)
+	g, opk, rerr := v.forOperation(evidence, reqHash)
 	if rerr != nil {
 		return Grant{}, rerr
+	}
+	if opk != opKey {
+		return Grant{}, reject(ReasonOperation, "permit binds another operation key")
 	}
 	return g, nil
 }
 
-func (v *PermitVerifier) forOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, *RejectError) {
+// ForOperationRequest is the operation path ADR-0004 §9 describes: request
+// is the operation request document exactly as received. It is hashed with
+// RequestHash, the permit is verified against that hash, and only then is
+// the document parsed (strictly: one JSON object, no duplicate members, at
+// most MaxOperationRequestBytes). Its "key" member must be the permit's opk.
+// The agent decodes the remaining members itself.
+func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, map[string]json.RawMessage, error) {
+	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
+		return Grant{}, nil, reject(ReasonSize, "operation request length out of range")
+	}
+	g, opk, rerr := v.forOperation(evidence, RequestHash(request))
+	if rerr != nil {
+		return Grant{}, nil, rerr
+	}
+	doc, err := strictObject(request)
+	if err != nil {
+		return Grant{}, nil, rejectErr(ReasonOperation, err)
+	}
+	var key string
+	if raw, ok := doc["key"]; !ok || len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &key) != nil || key != opk {
+		return Grant{}, nil, reject(ReasonOperation, "request key is not the permit's opk")
+	}
+	return g, doc, nil
+}
+
+// forOperation verifies an operation permit bound to reqHash and returns
+// the grant and the permit's opk for the caller to compare.
+func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant, string, *RejectError) {
 	sess, rerr := v.currentSession()
 	if rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	jws, rerr := verifyJWS(evidence, TypOperation, sess.Anchors)
 	if rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	c, rerr := parseOperationClaims(jws.payload)
 	if rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	if rerr := v.checkBindings(c.PermitClaims); rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	mono := v.cfg.Clock.Now()
 	now := sess.CPTime.Now(mono)
 	if rerr := checkTime(c.PermitClaims, MaxOpPermitLifetime, now); rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	if rerr := v.checkPolicy(c.PermitID, c.PolicyEpoch); rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	keys := []string{"jti:" + c.PermitID}
-	if v.isUsed(mono, keys) {
-		return Grant{}, reject(ReasonReplay, "jti already used")
+	if v.isUsed(mono, now, keys) {
+		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
 	scope, rerr := c.scope(TypOperation)
 	if rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	if scope.Resource.Kind != KindMachine && !v.cfg.Resources(scope.Resource) {
-		return Grant{}, reject(ReasonResource, "no such resource")
+		return Grant{}, "", reject(ReasonResource, "no such resource")
 	}
 	if rerr := v.checkPrincipal(c.PermitClaims); rerr != nil {
-		return Grant{}, rerr
+		return Grant{}, "", rerr
 	}
 	rqh, _ := decodeBase64URLN(c.RequestHash, 32)
-	if c.OpKey != opKey || subtle.ConstantTimeCompare(rqh, reqHash[:]) != 1 {
-		return Grant{}, reject(ReasonOperation, "permit binds another operation key or request hash")
+	if subtle.ConstantTimeCompare(rqh, reqHash[:]) != 1 {
+		return Grant{}, "", reject(ReasonOperation, "permit binds another request hash")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.session != sess {
-		return Grant{}, reject(ReasonHeader, "control session changed during verification")
+		return Grant{}, "", reject(ReasonHeader, "control session changed during verification")
 	}
-	if v.usedLocked(mono, keys) {
-		return Grant{}, reject(ReasonReplay, "jti already used")
+	if v.usedLocked(mono, now, keys) {
+		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
-	v.used[keys[0]] = dropDeadline(mono, now, c.Expires)
+	v.used[keys[0]] = newUsedEntry(mono, now, c.Expires)
 	g := grantFrom(c.PermitClaims, scope)
 	g.NotAfter = time.Unix(c.Expires, 0).Add(ClockTolerance)
-	return g, nil
+	return g, c.OpKey, nil
 }
 
 // ExtendLease handles lease.extend{cid}: it reports whether a live lease
@@ -318,9 +353,10 @@ func (v *PermitVerifier) ExtendLease(cid string) bool {
 	return l != nil && l.Extend()
 }
 
-// PolicyChanged re-checks every live lease against the persisted epoch and
-// revoked list and closes those they now refuse (§10). Call it after
-// persisting policy.revoke or a raised hello_ack epoch.
+// PolicyChanged re-checks every lease against the persisted epoch and
+// revoked list and closes those they now refuse, pending handshakes
+// included (§10). Call it after persisting policy.revoke or a raised
+// hello_ack epoch.
 func (v *PermitVerifier) PolicyChanged() {
 	v.mu.Lock()
 	ls := make([]*ConnectionLease, 0, len(v.leases))
@@ -329,7 +365,9 @@ func (v *PermitVerifier) PolicyChanged() {
 	}
 	v.mu.Unlock()
 	for _, l := range ls {
-		l.Grant()
+		l.mu.Lock()
+		l.liveLocked()
+		l.mu.Unlock()
 	}
 }
 
@@ -391,26 +429,24 @@ func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	return nil
 }
 
-func (v *PermitVerifier) isUsed(mono time.Duration, keys []string) bool {
+func (v *PermitVerifier) isUsed(mono time.Duration, now time.Time, keys []string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.usedLocked(mono, keys)
+	return v.usedLocked(mono, now, keys)
 }
 
-// dropDeadline converts the §8.3.7 horizon, exp + 30 s in CP time, into a
-// monotonic deadline at insertion. Pruning on it, rather than on the CP
-// time of whatever session is current, means a later session whose
-// server_time is behind the previous estimate cannot drop an entry early
-// and make a used permit acceptable again.
-func dropDeadline(mono time.Duration, now time.Time, exp int64) time.Duration {
-	return mono + time.Unix(exp, 0).Add(ClockTolerance).Sub(now)
+// newUsedEntry records the §8.3.7 horizon, exp + 30 s, on both clocks.
+func newUsedEntry(mono time.Duration, now time.Time, exp int64) usedEntry {
+	cpAt := time.Unix(exp, 0).Add(ClockTolerance)
+	return usedEntry{monoAt: mono + cpAt.Sub(now), cpAt: cpAt}
 }
 
-// usedLocked prunes expired entries and reports whether any key is in the
-// cache. The cache keys both jti and cid (Appendix B).
-func (v *PermitVerifier) usedLocked(mono time.Duration, keys []string) bool {
-	for k, at := range v.used {
-		if mono >= at {
+// usedLocked prunes entries both clocks consider expired and reports
+// whether any key is in the cache. The cache keys both jti and cid
+// (Appendix B).
+func (v *PermitVerifier) usedLocked(mono time.Duration, now time.Time, keys []string) bool {
+	for k, e := range v.used {
+		if mono >= e.monoAt && !now.Before(e.cpAt) {
 			delete(v.used, k)
 		}
 	}
@@ -444,9 +480,11 @@ func grantFrom(c PermitClaims, s Scope) Grant {
 // until the connection ends. It implements Lease and carries the
 // handshake steps of ADR-0002 §9 that need the permit.
 //
-// The lease runs on the monotonic clock only: it ends LeaseDuration after
-// the request or after the last Extend, and HandshakeDeadline after the
-// request if no valid answer has been accepted by then.
+// It moves pending -> answered (AcceptAnswer) -> established
+// (CheckPeerCertificate), and grants nothing before established. The lease
+// runs on the monotonic clock only: it ends LeaseDuration after the request
+// or after the last Extend, and HandshakeDeadline after the request if it
+// is not established by then.
 type ConnectionLease struct {
 	v          *PermitVerifier
 	grant      Grant
@@ -456,24 +494,26 @@ type ConnectionLease struct {
 	localFP    Fingerprint
 	transport  Transport
 
-	mu       sync.Mutex
-	until    time.Duration
-	deadline time.Duration
-	answered bool
-	closed   bool
-	done     chan struct{}
-	stop     func() bool
+	mu          sync.Mutex
+	until       time.Duration
+	deadline    time.Duration
+	answered    bool
+	established bool
+	closed      bool
+	done        chan struct{}
+	stop        func() bool
 }
 
 var _ Lease = (*ConnectionLease)(nil)
 
-// Grant returns the grant and whether the lease is still live: not closed,
-// not past its end or handshake deadline, pev not below policy_epoch_max
-// and jti not revoked. A lease found dead here is closed.
+// Grant returns the grant and whether the lease grants anything now:
+// established (the post-DTLS certificate check passed), not closed, not
+// past its end, pev not below policy_epoch_max and jti not revoked. A
+// lease found dead here is closed.
 func (l *ConnectionLease) Grant() (Grant, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.liveLocked() {
+	if !l.liveLocked() || !l.established {
 		return Grant{}, false
 	}
 	g := l.grant
@@ -527,14 +567,13 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 		return reject(ReasonLease, "answer fingerprint is not the permit's cnf")
 	}
 	l.answered = true
-	l.armLocked()
 	return nil
 }
 
-// CheckPeerCertificate is the post-handshake check (§9 step 5): the DER
-// certificate the peer actually presented hashes to cnf. It does not rely
-// on the DTLS stack's own fingerprint enforcement. A mismatch closes the
-// lease.
+// CheckPeerCertificate is the mandatory post-handshake check (§9 step 5):
+// the DER certificate the peer actually presented hashes to cnf. It does
+// not rely on the DTLS stack's own fingerprint enforcement. Only after it
+// passes does the lease grant anything; a mismatch closes the lease.
 func (l *ConnectionLease) CheckPeerCertificate(der []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -545,6 +584,8 @@ func (l *ConnectionLease) CheckPeerCertificate(der []byte) error {
 		l.closeLocked()
 		return reject(ReasonLease, "peer certificate is not the permit's cnf")
 	}
+	l.established = true
+	l.armLocked()
 	return nil
 }
 
@@ -574,7 +615,7 @@ func (l *ConnectionLease) liveLocked() bool {
 	now := l.v.cfg.Clock.Now()
 	switch {
 	case now >= l.until,
-		!l.answered && now >= l.deadline,
+		!l.established && now >= l.deadline,
 		l.grant.PolicyEpoch < l.v.cfg.Policy.PolicyEpochMax(),
 		l.v.cfg.Policy.Revoked(l.grant.PermitID):
 		l.closeLocked()
@@ -604,7 +645,7 @@ func (l *ConnectionLease) armLocked() {
 		l.stop()
 	}
 	next := l.until
-	if !l.answered && l.deadline < next {
+	if !l.established && l.deadline < next {
 		next = l.deadline
 	}
 	l.stop = l.v.cfg.Clock.AfterFunc(next-l.v.cfg.Clock.Now(), l.onTimer)
