@@ -30,8 +30,12 @@
 # The container gets no bind mounts, no Docker socket, no --privileged and no
 # host network.
 #
+# The image also carries a Node binary (no npm packages): the browser module
+# internal/control/web/lem-protocol.js is tested with `node --test` against
+# the same protocol/ vector files as the Go code.
+#
 # Usage:
-#   scripts/go-test.sh              # go build, go vet, go test -count=1
+#   scripts/go-test.sh              # go build, go vet, node --test, go test -count=1
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -61,5 +65,7 @@ docker run --rm \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
+    echo "==> node --test (lem-protocol.js)"
+    node --test internal/control/web/test/lem-protocol.test.mjs
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"
