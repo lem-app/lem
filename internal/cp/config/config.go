@@ -15,7 +15,14 @@
 
 // Package config is the control plane's one configuration struct
 // (ADR-0002 §4, ADR-0003 §8.4), loaded from a JSON file named by
-// LEM_CONFIG plus LEM_* environment variables.
+// LEM_CONFIG plus LEM_* environment variables. example.json beside this
+// file is a complete example (Google, marked authoritative for email).
+//
+// public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
+// signed layout, and internal/protocol refuses anything else). ADR-0003
+// §8.4's development profile, http://lem.localhost, therefore cannot run
+// the core; use https://lem.localhost with a local CA instead, as the
+// end-to-end harness does with lem.test.
 //
 // Nothing has a hard-coded domain or a default URL: every origin, issuer and
 // path comes from the operator, so a self-hoster never silently depends on a
@@ -147,6 +154,26 @@ func Enabled(env Env) bool {
 		}
 	}
 	return false
+}
+
+var secretEnvRE = regexp.MustCompile(`^LEM_OIDC_[A-Z0-9_]+_CLIENT_SECRET$`)
+
+// Unrecognised returns the LEM_* names in environ (KEY=value entries)
+// that are not control-plane settings, so that a misspelt setting is
+// reported rather than silently leaving the core off or a default in use.
+func Unrecognised(environ []string) []string {
+	known := map[string]bool{}
+	for _, n := range scalarEnv {
+		known[n] = true
+	}
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "LEM_") && !known[name] && !secretEnvRE.MatchString(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // FromOS loads the configuration from the process environment.

@@ -45,6 +45,8 @@ const (
 	EnrollmentApproved   Type = "enrollment.approved"
 	EnrollmentDenied     Type = "enrollment.denied" // the agent's reject: notifies the approver (§6)
 	EnrollmentCodeLocked Type = "enrollment.user_code_locked"
+	EnrollmentCodeFlood  Type = "enrollment.user_code_flood" // global wrong-code limit passed: alert, slowdown
+	EnrollmentStartFlood Type = "enrollment.start_flood"     // global start limit passed: alert, slowdown
 	EnrollmentBadConfirm Type = "enrollment.confirm_refused"
 	MachineEnrolled      Type = "machine.enrolled"
 	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key" (§11)
@@ -53,15 +55,16 @@ const (
 	MachineDuplicate     Type = "machine.duplicate_session" // §7.2
 	MachineAuthFailed    Type = "machine.auth_failed"       // §7.1
 	SigningKeyActivated  Type = "signing_key.activated"
-	SigningKeyWithdrawn  Type = "signing_key.withdrawn" // §11: epoch raised on every machine
-	PermitRejectedByHost Type = "permit.rejected_by_host"   // §8.3 reason codes
-	ConnectionClientErr  Type = "connection.client_error"   // §9
+	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // §11: epoch raised on every machine
+	PermitRejectedByHost Type = "permit.rejected_by_host" // §8.3 reason codes
+	ConnectionClientErr  Type = "connection.client_error" // §9
 )
 
 var known = map[Type]bool{
 	UserCreated: true, SignInSucceeded: true, SignInFailed: true, StepUpSucceeded: true,
 	StepUpFailed: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
 	EnrollmentDenied: true, EnrollmentCodeLocked: true, EnrollmentBadConfirm: true,
+	EnrollmentCodeFlood: true, EnrollmentStartFlood: true,
 	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineCloneAlert: true,
 	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,

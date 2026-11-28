@@ -71,7 +71,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	authURL := b.StartLogin("idp", "")
-	pre := h.Do(cptest.Request{Method: http.MethodGet, Path: "/auth/login?issuer=idp"}).Header.Get("Set-Cookie")
+	pre := h.Do(cptest.Request{Method: http.MethodGet, Path: "/auth/login?issuer=idp", Header: http.Header{"Sec-Fetch-Site": {"none"}}}).Header.Get("Set-Cookie")
 	for _, want := range []string{"__Host-lem_preauth=", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"} {
 		if !strings.Contains(pre, want) {
 			t.Errorf("preauth cookie %q lacks %q", pre, want)
@@ -121,11 +121,14 @@ func TestN01LemClaimChecksWithPermissiveVerifier(t *testing.T) {
 			c["aud"] = []string{cptest.ClientID, "other"}
 			c["azp"] = "other"
 		},
-		"wrong nonce": func(_, c map[string]any) { c["nonce"] = "not-the-nonce" },
-		"no nonce":    func(_, c map[string]any) { delete(c, "nonce") },
-		"wrong iss":   func(_, c map[string]any) { c["iss"] = "https://evil.test" },
-		"alg HS256":   func(h, _ map[string]any) { h["alg"] = "HS256" },
-		"alg none":    func(h, _ map[string]any) { h["alg"] = "none" },
+		"single aud, wrong azp": func(_, c map[string]any) { c["azp"] = "other" },
+		"azp not a string":      func(_, c map[string]any) { c["azp"] = 7 },
+		"iat in the future":     func(_, c map[string]any) { c["iat"] = int64(1_800_000_000 + 300) },
+		"wrong nonce":           func(_, c map[string]any) { c["nonce"] = "not-the-nonce" },
+		"no nonce":              func(_, c map[string]any) { delete(c, "nonce") },
+		"wrong iss":             func(_, c map[string]any) { c["iss"] = "https://evil.test" },
+		"alg HS256":             func(h, _ map[string]any) { h["alg"] = "HS256" },
+		"alg none":              func(h, _ map[string]any) { h["alg"] = "none" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -235,6 +238,12 @@ func TestN02StateBindingAndIssParameter(t *testing.T) {
 		b := h.NewBrowser()
 		cb := b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject)
 		refused(t, b, b.Callback(strings.Replace(cb, "/auth/callback/idp", "/auth/callback/other", 1)))
+		// Refused by the path check itself, before any exchange at the
+		// other issuer could fail for its own reasons.
+		evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.SignInFailed)
+		if len(evs) != 1 || evs[0].Reason != "issuer.path" {
+			t.Fatalf("audit %+v", evs)
+		}
 	})
 }
 
@@ -255,10 +264,68 @@ func TestN03FreshSessionOnLogin(t *testing.T) {
 	if second == first {
 		t.Fatal("session cookie after the second login equals the one before")
 	}
+	// The same user's earlier session is not revoked (R5: a sign-in any
+	// site can trigger must not end the user's connections)...
 	old := h.NewBrowser()
 	old.Jar[auth.SessionCookie] = first
-	if st, _, _ := old.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("replaced session still works: %d", st)
+	if st, _, _ := old.Me(); st != http.StatusOK {
+		t.Fatalf("same user's earlier session revoked: %d", st)
+	}
+	// ...but another user's sign-in on this browser revokes the session
+	// it replaces.
+	b.Login("idp", cptest.Bob.Subject)
+	if b.Jar[auth.SessionCookie] == second {
+		t.Fatal("cookie not replaced")
+	}
+	alice := h.NewBrowser()
+	alice.Jar[auth.SessionCookie] = second
+	if st, _, _ := alice.Me(); st != http.StatusUnauthorized {
+		t.Fatalf("another user's replaced session still works: %d", st)
+	}
+}
+
+// R5: a sign-in or step-up starts only from this origin's own navigation.
+func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	session := b.Jar[auth.SessionCookie]
+	for name, hdr := range map[string]http.Header{
+		"cross-site":            {"Sec-Fetch-Site": {"cross-site"}},
+		"same-site":             {"Sec-Fetch-Site": {"same-site"}},
+		"no metadata, no ref":   {},
+		"no metadata, foreign":  {"Referer": {"https://evil.test/page"}},
+		"no metadata, app ref":  {"Referer": {cptest.AppOrigin + "/x"}},
+		"no metadata, bad orig": {"Origin": {"https://evil.test"}},
+	} {
+		for _, path := range []string{"/auth/login?issuer=idp", "/auth/step-up"} {
+			resp := b.DoHeader(http.MethodGet, path, nil, hdr)
+			if resp.Status != http.StatusForbidden || resp.Location != "" || resp.Header.Get("Set-Cookie") != "" {
+				t.Errorf("%s %s: %d %q", name, path, resp.Status, resp.Location)
+			}
+			if !strings.Contains(string(resp.Body), `href="`+strings.SplitN(path, "?", 2)[0]) {
+				t.Errorf("%s %s: no same-origin link in %s", name, path, resp.Body)
+			}
+		}
+	}
+	// Same-origin navigation, a typed URL, or (without metadata) a referer
+	// from this origin start it.
+	for name, hdr := range map[string]http.Header{
+		"same-origin":       {"Sec-Fetch-Site": {"same-origin"}},
+		"none":              {"Sec-Fetch-Site": {"none"}},
+		"no metadata, ref":  {"Referer": {cptest.Origin + "/machines"}},
+		"no metadata, orig": {"Origin": {cptest.Origin}},
+	} {
+		if resp := b.DoHeader(http.MethodGet, "/auth/login?issuer=idp", nil, hdr); resp.Status != http.StatusFound {
+			t.Errorf("%s: %d", name, resp.Status)
+		}
+	}
+	// None of it touched the live session.
+	if b.Jar[auth.SessionCookie] != session {
+		t.Fatal("session cookie changed")
+	}
+	if st, _, _ := b.Me(); st != http.StatusOK {
+		t.Fatalf("session after refused starts: %d", st)
 	}
 }
 

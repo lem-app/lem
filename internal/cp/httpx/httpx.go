@@ -94,10 +94,31 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// Network returns the network an address is shown as: the IPv4 /24 or the
+// IPv6 /48 (the approval page's start_network). "" if ip does not parse.
+func Network(ip string, v4Bits, v6Bits int) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	bits := v6Bits
+	if a.Is4() {
+		bits = v4Bits
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
+}
+
 // ClientAddr returns the request's client address and its rate-limit key:
 // the IPv4 address, or the IPv6 /64 (ADR-0002 §6). With trustProxy, the
 // X-Real-IP header (as upstream's handler.clientIP) wins; enable it only
-// behind a proxy that overwrites the header.
+// behind a proxy that overwrites the header (nginx:
+// `proxy_set_header X-Real-IP $remote_addr`; Caddy's reverse_proxy passes a
+// client-supplied X-Real-IP through unless told otherwise). Without it,
+// every client behind a proxy shares the proxy's bucket.
 func ClientAddr(r *http.Request, trustProxy bool) (ip, key string) {
 	raw := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(raw); err == nil {

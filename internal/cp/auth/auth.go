@@ -465,12 +465,22 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		fail(audit.SignInFailed, "user.disabled", u.ID, "")
 		return
 	}
-	// A sign-in always gets a new session (N-03). A session the browser
-	// still presents is revoked: it is being replaced.
+	// A sign-in always gets a new session cookie (N-03). A live session
+	// the browser still presents is revoked only if it belongs to someone
+	// else: revoking the same user's would let any site that can send the
+	// browser through the provider end that user's connections (R5).
 	if old, ok := cookieValue(r, SessionCookie); ok {
-		if err := s.revoke(ctx, token.HashString(old), now, ip, "replaced"); err != nil {
+		prev, err := s.db.LiveSession(ctx, token.HashString(old), now)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
 			httpx.Internal(w, r, err)
 			return
+		case prev.UserID != u.ID:
+			if err := s.revoke(ctx, token.HashString(old), now, ip, "replaced"); err != nil {
+				httpx.Internal(w, r, err)
+				return
+			}
 		}
 	}
 	value := token.Secret()
@@ -514,12 +524,16 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		fail(audit.StepUpFailed, "auth_time.stale", p.User.ID, a.StepUpSID)
 		return
 	}
-	if err := s.db.SetSessionAuthTime(ctx, a.StepUpSID, *c.AuthTime, now, audit.Event{
+	// The session keeps its sid (leases are tied to it) but gets a new
+	// cookie value: a privilege change rotates the bearer.
+	value := token.Secret()
+	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), *c.AuthTime, now, audit.Event{
 		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip,
 	}); err != nil {
 		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
 		return
 	}
+	setCookie(w, SessionCookie, value, p.Session.AbsoluteExpireAt.Sub(now))
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
@@ -552,6 +566,22 @@ func (s *Service) revoke(ctx context.Context, tokenHash []byte, now time.Time, i
 		s.onRevoked(ctx, sess)
 	}
 	return nil
+}
+
+// SweepSessions ends the sessions that have expired or whose user is
+// disabled, and tells the revocation listener of each (ADR-0002 §10's
+// "session expiry" and "user disabled" rows). It returns how many ended.
+func (s *Service) SweepSessions(ctx context.Context) (int, error) {
+	ended, err := s.db.EndStaleSessions(ctx, s.now())
+	if err != nil {
+		return 0, err
+	}
+	if s.onRevoked != nil {
+		for _, sess := range ended {
+			s.onRevoked(ctx, sess)
+		}
+	}
+	return len(ended), nil
 }
 
 // Me handles GET /v1/me.

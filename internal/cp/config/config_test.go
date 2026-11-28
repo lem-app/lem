@@ -18,6 +18,7 @@ package config_test
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,33 @@ func TestEnvOnlyAndDefaults(t *testing.T) {
 	}
 }
 
+// The example configuration stays valid. It is the one place Google is
+// marked authoritative for email: the binary marks no issuer by default.
+func TestExampleConfiguration(t *testing.T) {
+	raw, err := os.ReadFile("example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := load(map[string]string{config.EnvConfig: "/etc/lem/cp.json"},
+		map[string]string{"/etc/lem/cp.json": string(raw), "/run/secrets/lem-google-client-secret": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Issuers) != 1 || !c.Issuers[0].EmailVerifiedTrusted || c.Issuers[0].URL != "https://accounts.google.com" {
+		t.Fatalf("%+v", c.Issuers)
+	}
+}
+
+func TestUnrecognisedVariables(t *testing.T) {
+	got := config.Unrecognised([]string{
+		"LEM_PUBLIC_ORIGN=https://x", "LEM_PUBLIC_ORIGIN=https://y", "LEM_OIDC_CORP_CLIENT_SECRET=s",
+		"PATH=/bin", "LEMON=1", "LEM_DATABASE_PATH=/d",
+	})
+	if len(got) != 1 || got[0] != "LEM_PUBLIC_ORIGN" {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestDisabledWithoutSettings(t *testing.T) {
 	if _, err := load(map[string]string{"COTURN_HOST": "turn"}, nil); !errors.Is(err, config.ErrDisabled) {
 		t.Fatalf("%v", err)
@@ -108,18 +136,18 @@ func TestRefused(t *testing.T) {
 		file string
 		want string
 	}{
-		"http origin":          {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
-		"origin with path":     {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
-		"origin upper case":    {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
+		"http origin":           {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
+		"origin with path":      {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
+		"origin upper case":     {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
 		"suffix is a PSL entry": {file: edit(`"u.example.org"`, `"github.io"`), want: "public suffix"},
-		"suffix is a TLD":      {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
-		"single-label suffix":  {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
-		"dashboard is a label": {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},
-		"relative db path":     {file: edit(`"/var/lib/lem/cp.db"`, `"cp.db"`), want: "absolute"},
-		"key equals db":        {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
-		"idle above absolute":  {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
-		"zero idle":            {file: edit(`"24h"`, `"0s"`), want: "positive"},
-		"no issuers":           {file: goodFile[:strings.Index(goodFile, `,
+		"suffix is a TLD":       {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
+		"single-label suffix":   {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
+		"dashboard is a label":  {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},
+		"relative db path":      {file: edit(`"/var/lib/lem/cp.db"`, `"cp.db"`), want: "absolute"},
+		"key equals db":         {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
+		"idle above absolute":   {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
+		"zero idle":             {file: edit(`"24h"`, `"0s"`), want: "positive"},
+		"no issuers": {file: goodFile[:strings.Index(goodFile, `,
   "issuers"`)] + "}", want: "at least one OIDC issuer"},
 		"http issuer":          {file: edit(`"https://idp.example.org"`, `"http://idp.example.org"`), want: "https"},
 		"issuer with query":    {file: edit(`"https://idp.example.org"`, `"https://idp.example.org?x=1"`), want: "https"},

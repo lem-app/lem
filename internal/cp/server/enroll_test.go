@@ -67,7 +67,7 @@ func TestEnrollmentHappyPath(t *testing.T) {
 	var lk enroll.LookupResponse
 	resp.JSON(t, &lk)
 	fp, _ := protocol.HumanFingerprint(a.Pub)
-	if resp.Status != http.StatusOK || lk.KeyFingerprint != fp || lk.StartIP != "192.0.2.1" ||
+	if resp.Status != http.StatusOK || lk.KeyFingerprint != fp || lk.StartNetwork != "192.0.2.0/24" ||
 		lk.Hostname != "box" || lk.Warning != enroll.ApproveWarning {
 		t.Fatalf("lookup: %d %+v", resp.Status, lk)
 	}
@@ -181,7 +181,7 @@ func TestPhishingDirections(t *testing.T) {
 		// fingerprint and the network the request came from.
 		var lk enroll.LookupResponse
 		victim.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}).JSON(t, &lk)
-		if lk.Warning != enroll.ApproveWarning || lk.StartIP != "198.51.100.7" || lk.KeyFingerprint == "" {
+		if lk.Warning != enroll.ApproveWarning || lk.StartNetwork != "198.51.100.0/24" || lk.KeyFingerprint == "" {
 			t.Fatalf("lookup %+v", lk)
 		}
 	})
@@ -408,10 +408,15 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		if evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.EnrollmentCodeLocked); len(evs) != 1 {
 			t.Fatalf("lock not audited: %+v", evs)
 		}
-		// Another session is not locked; the window ends.
-		other, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		// The same user in a new session is still locked (the count is per
+		// user, R1); another user is not; the window ends.
+		again, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		if resp := again.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusTooManyRequests {
+			t.Fatalf("same user, new session: %d", resp.Status)
+		}
+		other, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 		if resp := other.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusOK {
-			t.Fatalf("other session: %d", resp.Status)
+			t.Fatalf("other user: %d", resp.Status)
 		}
 		h.Clock.Advance(enroll.CodeFailureWindow + time.Second)
 		b.StepUp(cptest.Alice.Subject) // same session, fresh auth_time

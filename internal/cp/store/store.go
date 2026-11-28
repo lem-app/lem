@@ -52,8 +52,12 @@ var (
 
 // DB is the control plane's database.
 type DB struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time
 }
+
+// SetClock sets the clock Record stamps events with. Call it before use.
+func (d *DB) SetClock(now func() time.Time) { d.now = now }
 
 // Open opens (creating it, mode 0600, if absent) and migrates the database
 // at path, which must be absolute.
@@ -74,7 +78,10 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Set("_txlock", "immediate") // writers queue at BEGIN instead of failing on upgrade
-	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	// The path goes in as a URI path, escaped: a '?' or '#' in it cannot
+	// add DSN parameters.
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
@@ -82,7 +89,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, now: time.Now}, nil
 }
 
 // Close closes the database.
@@ -142,7 +149,7 @@ func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: 
 
 // Record implements audit.Recorder.
 func (d *DB) Record(ctx context.Context, e audit.Event) error {
-	return insertAudit(ctx, d.db, time.Now(), e)
+	return insertAudit(ctx, d.db, d.now(), e)
 }
 
 func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) error {
@@ -477,11 +484,12 @@ func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle t
 	return err
 }
 
-// SetSessionAuthTime records a successful step-up on a live session.
-func (d *DB) SetSessionAuthTime(ctx context.Context, sid string, authTime, now time.Time, e audit.Event) error {
+// StepUpSession records a successful step-up on a live session: the new
+// auth_time, and a new cookie hash (the sid is kept).
+func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime, now time.Time, e audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET auth_time = ? WHERE sid = ? AND revoked_at IS NULL`,
-			unix(authTime), sid)
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET auth_time = ?, token_hash = ?
+			WHERE sid = ? AND revoked_at IS NULL`, unix(authTime), newTokenHash, sid)
 		if err != nil {
 			return err
 		}
@@ -490,6 +498,50 @@ func (d *DB) SetSessionAuthTime(ctx context.Context, sid string, authTime, now t
 		}
 		return insertAudit(ctx, tx, now, e)
 	})
+}
+
+// EndStaleSessions marks revoked every session past either expiry, or
+// whose user is disabled, and returns them, each with an audit record.
+func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, error) {
+	var out []Session
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE sessions SET revoked_at = ?
+			WHERE revoked_at IS NULL AND (idle_expires_at <= ? OR absolute_expires_at <= ?
+				OR user_id IN (SELECT id FROM users WHERE status != 'active'))
+			RETURNING `+sessionCols, unix(now), unix(now), unix(now))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var s Session
+			var authTime sql.NullInt64
+			var created, seen, idle, abs int64
+			if err := rows.Scan(&s.SID, &s.UserID, &authTime, &created, &seen, &idle, &abs); err != nil {
+				rows.Close()
+				return err
+			}
+			s.AuthTime = nullUnix(authTime)
+			s.CreatedAt, s.LastSeenAt = fromUnix(created), fromUnix(seen)
+			s.IdleExpiresAt, s.AbsoluteExpireAt = fromUnix(idle), fromUnix(abs)
+			out = append(out, s)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, s := range out {
+			reason := "expired"
+			if s.IdleExpiresAt.After(now) && s.AbsoluteExpireAt.After(now) {
+				reason = "user_disabled"
+			}
+			if err := insertAudit(ctx, tx, now, audit.Event{
+				Type: audit.SessionRevoked, ActorID: s.UserID, SessionSID: s.SID, Reason: reason,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // RevokeSession revokes the session for this cookie hash and returns it.

@@ -31,6 +31,7 @@ package enroll
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"log/slog"
@@ -61,7 +62,7 @@ const (
 	StartsPerNetPerHour = 10
 	StartsGlobalPerHour = 1000
 	MaxPendingPerNet    = 3
-	CodeFailuresPerSess = 10
+	CodeFailuresPerUser = 10
 	CodeFailureWindow   = 10 * time.Minute
 	CodeFailuresGlobal  = 1000
 	UserCodeAlphabet    = "BCDFGHJKLMNPQRSTVWXZ" // RFC 8628 §6.1
@@ -78,24 +79,36 @@ type Handlers struct {
 	auth   *auth.Service
 	signer signing.Service
 	now    func() time.Time
+	limits Limits
+	sleep  func(context.Context, time.Duration)
 
-	startsPerNet  *ratelimit.Window
-	startsGlobal  *ratelimit.Window
-	codeFailSess  *ratelimit.Window
-	codeFailTotal *ratelimit.Window
+	startsPerNet     *ratelimit.Window
+	startsPerWideNet *ratelimit.Window
+	startsGlobal     *flood
+	codeFailUser     *ratelimit.Window
+	codeFailTotal    *flood
 }
 
 // New returns the handlers.
-func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service, signer signing.Service, now func() time.Time) *Handlers {
+func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service, signer signing.Service, now func() time.Time, o Options) *Handlers {
 	if now == nil {
 		now = time.Now
 	}
+	l := DefaultLimits
+	if o.Limits != nil {
+		l = *o.Limits
+	}
+	sleep := o.Sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
 	return &Handlers{
-		cfg: cfg, db: db, authz: az, auth: a, signer: signer, now: now,
-		startsPerNet:  ratelimit.New(StartsPerNetPerHour, time.Hour),
-		startsGlobal:  ratelimit.New(StartsGlobalPerHour, time.Hour),
-		codeFailSess:  ratelimit.New(CodeFailuresPerSess, CodeFailureWindow),
-		codeFailTotal: ratelimit.New(CodeFailuresGlobal, CodeFailureWindow),
+		cfg: cfg, db: db, authz: az, auth: a, signer: signer, now: now, limits: l, sleep: sleep,
+		startsPerNet:     ratelimit.New(l.StartsPerNet, time.Hour),
+		startsPerWideNet: ratelimit.New(l.StartsPerWideNet, time.Hour),
+		startsGlobal:     newFlood(l.StartsGlobal, time.Hour, audit.EnrollmentStartFlood),
+		codeFailUser:     ratelimit.New(l.CodeFailuresPerUser, CodeFailureWindow),
+		codeFailTotal:    newFlood(l.CodeFailuresGlobal, CodeFailureWindow, audit.EnrollmentCodeFlood),
 	}
 }
 
@@ -127,8 +140,13 @@ type StartResponse struct {
 func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	// Every attempt counts, valid or not, so the limit also bounds probing.
-	if !h.startsPerNet.Allow(netKey, now) || !h.startsGlobal.Allow("all", now) {
+	// Every attempt counts against its own source, valid or not, so the
+	// limit also bounds probing. Only these per-source limits refuse.
+	if !h.startsPerNet.Allow(netKey, now) {
+		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if wide := httpx.Network(ip, 32, 48); strings.Contains(wide, ":") && !h.startsPerWideNet.Allow(wide, now) {
 		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
@@ -145,6 +163,12 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	// The global count takes well-formed starts only, and never refuses:
+	// past it, alert once and slow every start down.
+	if h.startsGlobal.over(now) {
+		h.sleep(r.Context(), h.limits.Slowdown)
+	}
+	h.startsGlobal.add(r.Context(), h.db, now)
 	deviceCode := token.Secret()
 	challenge := token.Random(32)
 	id := token.NewID("e", now)
@@ -163,7 +187,7 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 			PollInterval:    PollInterval,
 			CreatedAt:       now,
 			ExpiresAt:       now.Add(Lifetime),
-		}, MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
+		}, h.limits.MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
 		switch {
 		case err == nil:
 			httpx.JSON(w, http.StatusCreated, StartResponse{
@@ -524,7 +548,7 @@ type LookupResponse struct {
 	Hostname       string    `json:"hostname"`
 	Platform       string    `json:"platform"`
 	KeyFingerprint string    `json:"key_fingerprint"`
-	StartIP        string    `json:"start_ip"`
+	StartNetwork   string    `json:"start_network"` // the IPv4 /24 or IPv6 /48, not the address
 	ExpiresAt      time.Time `json:"expires_at"`
 	Warning        string    `json:"warning"`
 }
@@ -538,14 +562,17 @@ type ApproveRequest struct {
 	ReplacesMachineID string `json:"replaces_machine_id"`
 }
 
-// lockedOut reports whether user_code lookups are locked for this session.
+// lockedOut reports whether user_code lookups are locked for this user.
+// Only the per-user count locks (review R1: a per-session count is reset
+// by signing in again, and a global lock let one user close approval for
+// everyone).
 func (h *Handlers) lockedOut(p auth.Principal, now time.Time) bool {
-	return h.codeFailSess.Exceeded(p.Session.SID, now) || h.codeFailTotal.Exceeded("all", now)
+	return h.codeFailUser.Exceeded(p.User.ID, now)
 }
 
 func (h *Handlers) codeFailed(r *http.Request, p auth.Principal, now time.Time) {
-	h.codeFailTotal.Add("all", now)
-	if h.codeFailSess.Add(p.Session.SID, now) == CodeFailuresPerSess {
+	h.codeFailTotal.add(r.Context(), h.db, now)
+	if h.codeFailUser.Add(p.User.ID, now) == h.limits.CodeFailuresPerUser {
 		ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 		if err := h.db.Record(r.Context(), audit.Event{
 			Type: audit.EnrollmentCodeLocked, ActorID: p.User.ID, SessionSID: p.Session.SID, ClientIP: ip,
@@ -562,6 +589,11 @@ func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if h.lockedOut(p, now) {
 		httpx.Fail(w, http.StatusTooManyRequests, "locked")
 		return store.Enrollment{}, false
+	}
+	// Past the global wrong-code count, every lookup is slowed, correct
+	// codes included; none is refused for it.
+	if h.codeFailTotal.over(now) {
+		h.sleep(r.Context(), h.limits.Slowdown)
 	}
 	norm, ok := NormalizeUserCode(code)
 	if !ok {
@@ -599,7 +631,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Princip
 	}
 	httpx.JSON(w, http.StatusOK, LookupResponse{
 		EnrollmentID: e.ID, Hostname: e.HintHostname, Platform: e.HintPlatform,
-		KeyFingerprint: fp, StartIP: e.StartIP, ExpiresAt: e.ExpiresAt, Warning: ApproveWarning,
+		KeyFingerprint: fp, StartNetwork: httpx.Network(e.StartIP, 24, 48), ExpiresAt: e.ExpiresAt, Warning: ApproveWarning,
 	})
 }
 
@@ -628,6 +660,11 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Internal(w, r, err)
 		return
 	}
+	alias := req.Alias
+	if alias != "" && !validLabel(alias) {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_alias")
+		return
+	}
 	if req.ReplacesMachineID != "" {
 		mt, err := h.authz.Authorize(ctx, p.User, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
 		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
@@ -638,17 +675,15 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 			httpx.Internal(w, r, err)
 			return
 		}
+		// A replacement keeps the machine's alias (§11), so that is what
+		// the agent is shown.
+		alias = mt.Machine.Alias
 	}
-	alias := req.Alias
-	if alias == "" {
+	if alias == "" && validLabel(e.HintHostname) {
 		alias = e.HintHostname
 	}
 	if alias == "" {
 		alias = "machine"
-	}
-	if !validLabel(alias) {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_alias")
-		return
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	err = h.db.ApproveEnrollment(ctx, store.Approval{

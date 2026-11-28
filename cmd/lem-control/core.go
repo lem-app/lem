@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	cpconfig "github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/server"
@@ -33,9 +34,14 @@ import (
 // binary is the upstream signaling server unchanged; with any of them set,
 // every setting must be valid or the server does not start.
 func mountControlCore(mux *http.ServeMux, logger *slog.Logger) (closeCore func(), err error) {
+	for _, name := range cpconfig.Unrecognised(os.Environ()) {
+		logger.Warn("control core: unrecognised LEM_ variable ignored; misspelt?", "name", name)
+	}
 	cfg, err := cpconfig.FromOS()
 	if errors.Is(err, cpconfig.ErrDisabled) {
-		logger.Info("control core: disabled (no LEM_* settings)")
+		// Warn, not Info: in this mode the upstream server runs alone,
+		// with its unauthenticated endpoints (review: transitional).
+		logger.Warn("control core: disabled (no LEM_* settings); serving the upstream signaling server only")
 		return func() {}, nil
 	}
 	if err != nil {
@@ -48,7 +54,10 @@ func mountControlCore(mux *http.ServeMux, logger *slog.Logger) (closeCore func()
 	for _, p := range server.Prefixes {
 		mux.Handle(p, core)
 	}
+	ctx, stop := context.WithCancel(context.Background())
+	go core.Run(ctx) // ends expired sessions and reports them
 	return func() {
+		stop()
 		if err := core.Close(); err != nil {
 			logger.Warn("control core: close", "err", err)
 		}

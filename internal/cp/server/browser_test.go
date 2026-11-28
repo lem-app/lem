@@ -27,7 +27,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
-	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
@@ -191,12 +190,43 @@ func TestN05StepUp(t *testing.T) {
 		other := h.NewBrowser()
 		other.Login("idp", cptest.Alice.Subject)
 		other.Jar[auth.PreauthCookie] = b.Jar[auth.PreauthCookie]
-		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
+		// No further clock step: the attempt is live, so only the binding
+		// to b's session can refuse it (review R3).
 		if resp := other.Callback(other.Authorize(authURL, cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
 			t.Fatalf("step-up delivered to another session: %d", resp.Status)
 		}
+		evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpFailed)
+		if len(evs) != 1 || evs[0].Reason != "session" {
+			t.Fatalf("audit %+v", evs)
+		}
 		stepUpRequired(t, b.Approve(code, tenant, nil))
-		stepUpRequired(t, other.Approve(code, tenant, nil))
+	})
+	t.Run("step-up rotates the cookie and keeps the session", func(t *testing.T) {
+		h, b, _, _ := setup(t)
+		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
+		before := b.Jar[auth.SessionCookie]
+		var sid string
+		if err := h.Core.DB.SQL().QueryRow(`SELECT sid FROM sessions WHERE revoked_at IS NULL`).Scan(&sid); err != nil {
+			t.Fatal(err)
+		}
+		b.StepUp(cptest.Alice.Subject)
+		if b.Jar[auth.SessionCookie] == before || b.Jar[auth.SessionCookie] == "" {
+			t.Fatal("cookie value not rotated")
+		}
+		var after string
+		if err := h.Core.DB.SQL().QueryRow(`SELECT sid FROM sessions WHERE revoked_at IS NULL`).Scan(&after); err != nil || after != sid {
+			t.Fatalf("sid %q → %q (%v)", sid, after, err)
+		}
+		old := h.NewBrowser()
+		old.Jar[auth.SessionCookie] = before
+		if st, _, _ := old.Me(); st != http.StatusUnauthorized {
+			t.Fatalf("pre-step-up cookie still works: %d", st)
+		}
+		code := h.NewAgent("192.0.2.23").Start().UserCode
+		_, tenant, _ := b.Me()
+		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusOK {
+			t.Fatalf("approve after step-up: %d %s", resp.Status, resp.Body)
+		}
 	})
 }
 
@@ -206,8 +236,8 @@ func TestN05StepUp(t *testing.T) {
 func TestSignOut(t *testing.T) {
 	var mu sync.Mutex
 	var revoked []string
-	h := cptest.New(t, func(o *server.Options) {
-		o.OnSessionRevoked = func(_ context.Context, s store.Session) {
+	h := cptest.New(t, func(su *cptest.Setup) {
+		su.Server.OnSessionRevoked = func(_ context.Context, s store.Session) {
 			mu.Lock()
 			defer mu.Unlock()
 			revoked = append(revoked, s.SID)

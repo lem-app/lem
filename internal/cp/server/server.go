@@ -32,8 +32,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -75,6 +77,8 @@ type Options struct {
 	Now func() time.Time
 	// OnSessionRevoked is passed to auth (ADR-0002 §10 fan-out).
 	OnSessionRevoked auth.RevocationListener
+	// Enroll tunes the enrollment limits (tests).
+	Enroll enroll.Options
 }
 
 // Open opens the database (running migrations) and the signing key, and
@@ -92,6 +96,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.SetClock(now)
 	signer, withdrawn, err := signing.Load(ctx, cfg.PermitKeyFile, cfg.PublicOrigin, db, now())
 	if err != nil {
 		db.Close()
@@ -106,7 +111,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	az := authz.Owner{DB: db}
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll: enroll.New(cfg, db, az, a, signer, now),
+		Enroll: enroll.New(cfg, db, az, a, signer, now, o.Enroll),
 		now:    now,
 		mux:    http.NewServeMux(),
 	}
@@ -119,14 +124,43 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 // Close closes the database.
 func (c *Core) Close() error { return c.DB.Close() }
 
+// SweepInterval is how often Run ends expired sessions.
+const SweepInterval = time.Minute
+
+// Run ends expired and disabled users' sessions every SweepInterval, so
+// that OnSessionRevoked hears of expiry too (ADR-0002 §10), until ctx ends.
+func (c *Core) Run(ctx context.Context) {
+	t := time.NewTicker(SweepInterval)
+	defer t.Stop()
+	for {
+		if _, err := c.Auth.SweepSessions(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("cp: session sweep", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (c *Core) routes() {
-	c.mux.HandleFunc("GET /auth/login", c.Auth.Login)
+	// Starting a sign-in or a step-up is a navigation this origin must have
+	// made itself (review R5): a foreign page must not be able to send the
+	// browser through the provider.
+	c.mux.HandleFunc("GET /auth/login", func(w http.ResponseWriter, r *http.Request) {
+		if c.ownNavigation(w, r) {
+			c.Auth.Login(w, r)
+		}
+	})
+	// The provider's redirect is cross-site by nature; state, the preauth
+	// cookie and PKCE bind it instead.
 	c.mux.HandleFunc("GET /auth/callback/{slug}", c.Auth.Callback)
-	// A top-level navigation (a document), so no Sec-Fetch-Site rule; it
-	// needs the session it re-authenticates.
 	c.mux.HandleFunc("GET /auth/step-up", func(w http.ResponseWriter, r *http.Request) {
-		p, ok := c.session(w, r)
-		if ok {
+		if !c.ownNavigation(w, r) {
+			return
+		}
+		if p, ok := c.session(w, r); ok {
 			c.Auth.StepUp(w, r, p)
 		}
 	})
@@ -164,7 +198,8 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleCookie registers a cookie-authenticated route. The next task's
-// POST /v1/connections and signaling upgrade go through it too.
+// POST /v1/connections and signaling upgrade go through it too: a request
+// carrying Upgrade: websocket needs the exact Origin whatever its method.
 func (c *Core) HandleCookie(pattern string, h CookieHandler) {
 	c.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if !c.browserChecks(w, r) {
@@ -189,11 +224,70 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 		httpx.Fail(w, http.StatusForbidden, "cross_site")
 		return false
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && !c.OriginAllowed(r) {
+	// ADR-0002 §4: every cookie-authenticated non-GET request and every
+	// WebSocket upgrade carries the exact Origin. An upgrade is a GET, and
+	// a missing Sec-Fetch-Site must not be what lets one through (R4).
+	if (isUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
 		httpx.Fail(w, http.StatusForbidden, "origin")
 		return false
 	}
 	return true
+}
+
+// isUpgrade reports a WebSocket handshake (or an attempt at one).
+func isUpgrade(r *http.Request) bool {
+	for _, v := range r.Header.Values("Upgrade") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "websocket") {
+				return true
+			}
+		}
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ownNavigation lets a sign-in or step-up start only from a navigation the
+// user made on this origin: Sec-Fetch-Site same-origin or none (typed,
+// bookmarked). Without Fetch Metadata it needs an Origin or Referer of this
+// origin, and fails closed otherwise. Anything else gets a page whose one
+// link restarts the flow from this origin, so a user who followed a
+// foreign link loses nothing but a click.
+func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
+	ok := false
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		ok = true
+	case "":
+		if o := r.Header.Get("Origin"); o != "" {
+			ok = o == c.Config.PublicOrigin
+		} else if ref, err := url.Parse(r.Header.Get("Referer")); err == nil && ref.Host != "" {
+			ok = ref.Scheme+"://"+ref.Host == c.Config.PublicOrigin
+		}
+	}
+	if ok {
+		return true
+	}
+	q := url.Values{"return_to": {auth.SafeReturnTo(r.URL.Query().Get("return_to"))}}
+	if iss := r.URL.Query().Get("issuer"); iss != "" {
+		if _, known := c.Config.Issuer(iss); known {
+			q.Set("issuer", iss)
+		}
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Sign in</title>`+
+		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+"\n",
+		html.EscapeString(r.URL.Path+"?"+q.Encode()))
+	return false
 }
 
 // OriginAllowed is the exact-Origin rule: one Origin header, equal to the

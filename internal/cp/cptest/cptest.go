@@ -88,9 +88,16 @@ type Harness struct {
 	Dir        string
 }
 
-// New starts a harness. Its database and key live in t.TempDir(); opts
-// adjust the core's options.
-func New(t testing.TB, opts ...func(*server.Options)) *Harness {
+// Setup is what an option may adjust before the core starts.
+type Setup struct {
+	Config *config.Config
+	Server *server.Options
+}
+
+// New starts a harness. Its database and key live in t.TempDir(). By
+// default the core trusts X-Real-IP, which is how agents here choose their
+// address; an option can turn that off (as production defaults it).
+func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	t.Helper()
 	clock := &Clock{t: time.Unix(1_800_000_000, 0)}
 	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
@@ -123,7 +130,7 @@ func New(t testing.TB, opts ...func(*server.Options)) *Harness {
 	client := idp.Client()
 	o := server.Options{HTTPClient: client, Now: clock.Now}
 	for _, f := range opts {
-		f(&o)
+		f(&Setup{Config: cfg, Server: &o})
 	}
 	core, err := server.Open(context.Background(), cfg, o)
 	if err != nil {
@@ -270,7 +277,8 @@ func (b *Browser) StartLogin(issuer, returnTo string) string {
 	if returnTo != "" {
 		q.Set("return_to", returnTo)
 	}
-	resp := b.Do(http.MethodGet, "/auth/login?"+q.Encode(), nil)
+	// A navigation the user made: typed, or a link on this origin.
+	resp := b.DoHeader(http.MethodGet, "/auth/login?"+q.Encode(), nil, http.Header{"Sec-Fetch-Site": {"none"}})
 	if resp.Status != http.StatusFound {
 		b.H.T.Fatalf("login: %d %s", resp.Status, resp.Body)
 	}
@@ -280,7 +288,7 @@ func (b *Browser) StartLogin(issuer, returnTo string) string {
 // StartStepUp follows GET /auth/step-up.
 func (b *Browser) StartStepUp() string {
 	b.H.T.Helper()
-	resp := b.Do(http.MethodGet, "/auth/step-up?return_to=/enroll", nil)
+	resp := b.DoHeader(http.MethodGet, "/auth/step-up?return_to=/enroll", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
 	if resp.Status != http.StatusFound {
 		b.H.T.Fatalf("step-up: %d %s", resp.Status, resp.Body)
 	}

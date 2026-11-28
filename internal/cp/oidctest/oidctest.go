@@ -189,17 +189,17 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	issParam := p.settings.AdvertiseIssParam
 	p.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                p.issuer,
-		"authorization_endpoint":                p.issuer + "/authorize",
-		"token_endpoint":                        p.issuer + "/token",
-		"jwks_uri":                              p.issuer + "/jwks",
-		"response_types_supported":              []string{"code"},
-		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": []string{"ES256"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
-		"scopes_supported":                      []string{"openid", "email", "profile"},
-		"claims_supported":                      []string{"sub", "email", "email_verified", "name", "auth_time"},
+		"issuer":                                         p.issuer,
+		"authorization_endpoint":                         p.issuer + "/authorize",
+		"token_endpoint":                                 p.issuer + "/token",
+		"jwks_uri":                                       p.issuer + "/jwks",
+		"response_types_supported":                       []string{"code"},
+		"subject_types_supported":                        []string{"public"},
+		"id_token_signing_alg_values_supported":          []string{"ES256"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post"},
+		"scopes_supported":                               []string{"openid", "email", "profile"},
+		"claims_supported":                               []string{"sub", "email", "email_verified", "name", "auth_time"},
 		"authorization_response_iss_parameter_supported": issParam,
 	})
 }
