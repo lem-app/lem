@@ -63,20 +63,26 @@ type Session struct {
 type PermitVerifier struct {
 	cfg VerifierConfig
 
-	mu      sync.Mutex
-	session *Session
-	used    map[string]usedEntry        // "jti:"/"cid:" key
-	leases  map[string]*ConnectionLease // by cid
+	mu        sync.Mutex
+	session   *Session
+	used      map[string]usedEntry        // "jti:"/"cid:" key
+	leases    map[string]*ConnectionLease // by cid
+	pruneMark time.Time                   // the largest exp + 30 s of any pruned entry
 }
 
-// usedEntry is a replay-cache entry. It is dropped only when both clocks
-// agree the permit can no longer be accepted (§8.3.7: exp + 30 s): the
-// monotonic deadline taken at insertion, and CP time as it now stands.
-// Either alone would do while CP time is right; together, re-anchoring CP
-// time in either direction (§7.3) never reopens a used permit's window.
+// usedEntry is a replay-cache entry, kept until its monotonic deadline:
+// the moment exp + 30 s (§8.3.7) fell in CP time as estimated at insertion.
+//
+// That estimate can be wrong, and CP time re-anchors in either direction
+// (§7.3), so an entry may be pruned while its permit is still acceptable
+// under a later session's CP time. Pruning therefore raises pruneMark to
+// the entry's horizon, and a permit whose exp + 30 s is at or below
+// pruneMark is refused as a replay. pruneMark comes from the claims, not
+// from a clock, so no clock reading can lower it: a used permit is refused
+// whether its entry is still cached or was pruned.
 type usedEntry struct {
-	monoAt time.Duration // monotonic reading at which exp + 30 s falls
-	cpAt   time.Time     // exp + 30 s
+	monoAt  time.Duration // monotonic reading at which exp + 30 s was estimated to fall
+	horizon time.Time     // exp + 30 s, from the claims
 }
 
 var _ Verifier = (*PermitVerifier)(nil)
@@ -105,8 +111,8 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 
 // SetSession installs a new control session's anchors and CP time. Only
 // kids from the latest session are accepted (§11). CP time re-anchors on
-// every session, forwards or backwards (§7.3); the replay cache does not
-// depend on it alone (see usedEntry).
+// every session, forwards or backwards (§7.3); replay protection does not
+// depend on it (see usedEntry).
 func (v *PermitVerifier) SetSession(s Session) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -182,7 +188,8 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 		return nil, rerr
 	}
 	keys := []string{"jti:" + c.PermitID, "cid:" + c.CID}
-	if v.isUsed(mono, now, keys) {
+	horizon := time.Unix(c.Expires, 0).Add(ClockTolerance)
+	if v.isUsed(mono, horizon, keys) {
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
 	scope, rerr := c.scope(TypConnection) // 8
@@ -219,7 +226,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 		v.mu.Unlock()
 		return nil, reject(ReasonHeader, "control session changed during verification")
 	}
-	if v.usedLocked(mono, now, keys) { // a concurrent verification won the race
+	if v.usedLocked(mono, horizon, keys) { // a concurrent verification won the race
 		v.mu.Unlock()
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
@@ -261,29 +268,74 @@ func (v *PermitVerifier) ForOperation(evidence []byte, opKey string, reqHash [32
 	return g, nil
 }
 
-// ForOperationRequest is the operation path ADR-0004 §9 describes: request
-// is the operation request document exactly as received. It is hashed with
-// RequestHash, the permit is verified against that hash, and only then is
-// the document parsed (strictly: one JSON object, no duplicate members, at
-// most MaxOperationRequestBytes). Its "key" member must be the permit's opk.
-// The agent decodes the remaining members itself.
-func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, map[string]json.RawMessage, error) {
+// OperationRequest is the operation request document (ADR-0004 §9):
+// exactly the members key, kind, target and args. Args is left undecoded
+// for the kind's own strict decoder (internal/protocol/wire), and is always
+// a JSON object.
+type OperationRequest struct {
+	Key    string
+	Kind   Action
+	Target Ref
+	Args   json.RawMessage
+}
+
+// ForOperationRequest is the operation path ADR-0004 §9 describes, and the
+// one the agent should use: request is the operation request document
+// exactly as received. It is hashed with RequestHash, the permit is
+// verified against that hash, and only then is the document parsed:
+// strictly (one JSON object, no member duplicated even under ASCII case
+// folding, at most MaxOperationRequestBytes), with exactly the members key,
+// kind, target and args. The document must agree with the permit: key ==
+// opk, kind == act, and target == res, which is {machine, this machine}
+// for the two *.create kinds. The agent must act only on the returned
+// value, never on its own decoding of the bytes.
+func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, OperationRequest, error) {
 	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
-		return Grant{}, nil, reject(ReasonSize, "operation request length out of range")
+		return Grant{}, OperationRequest{}, reject(ReasonSize, "operation request length out of range")
 	}
 	g, opk, rerr := v.forOperation(evidence, RequestHash(request))
 	if rerr != nil {
-		return Grant{}, nil, rerr
+		return Grant{}, OperationRequest{}, rerr
 	}
-	doc, err := strictObject(request)
-	if err != nil {
-		return Grant{}, nil, rejectErr(ReasonOperation, err)
+	doc, rerr := parseOperationRequest(request)
+	if rerr != nil {
+		return Grant{}, OperationRequest{}, rerr
 	}
-	var key string
-	if raw, ok := doc["key"]; !ok || len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &key) != nil || key != opk {
-		return Grant{}, nil, reject(ReasonOperation, "request key is not the permit's opk")
+	s := g.Scopes[0]
+	switch {
+	case doc.Key != opk:
+		return Grant{}, OperationRequest{}, reject(ReasonOperation, "request key is not the permit's opk")
+	case len(s.Actions) != 1 || doc.Kind != s.Actions[0]:
+		return Grant{}, OperationRequest{}, reject(ReasonOperation, "request kind is not the permit's act")
+	case doc.Target != s.Resource:
+		return Grant{}, OperationRequest{}, reject(ReasonOperation, "request target is not the permit's res")
 	}
 	return g, doc, nil
+}
+
+// parseOperationRequest reads the document's members by exact name; any
+// other member, or a target other than exactly {kind, id}, rejects.
+func parseOperationRequest(request []byte) (OperationRequest, *RejectError) {
+	m, err := strictObject(request)
+	if err != nil {
+		return OperationRequest{}, rejectErr(ReasonOperation, err)
+	}
+	cs := newClaimSet(m)
+	doc := OperationRequest{Key: cs.str("key"), Kind: Action(cs.str("kind"))}
+	target := cs.object("target")
+	doc.Target = Ref{Kind: Kind(target.str("kind")), ID: target.str("id")}
+	args, ok := cs.raw("args")
+	if ok && (len(args) == 0 || args[0] != '{') {
+		cs.fail("args", "not an object")
+	}
+	doc.Args = args
+	if err := cs.done(); err != nil {
+		return OperationRequest{}, rejectErr(ReasonOperation, err)
+	}
+	if err := target.done(); err != nil {
+		return OperationRequest{}, rejectErr(ReasonOperation, err)
+	}
+	return doc, nil
 }
 
 // forOperation verifies an operation permit bound to reqHash and returns
@@ -313,7 +365,8 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 		return Grant{}, "", rerr
 	}
 	keys := []string{"jti:" + c.PermitID}
-	if v.isUsed(mono, now, keys) {
+	horizon := time.Unix(c.Expires, 0).Add(ClockTolerance)
+	if v.isUsed(mono, horizon, keys) {
 		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
 	scope, rerr := c.scope(TypOperation)
@@ -335,7 +388,7 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	if v.session != sess {
 		return Grant{}, "", reject(ReasonHeader, "control session changed during verification")
 	}
-	if v.usedLocked(mono, now, keys) {
+	if v.usedLocked(mono, horizon, keys) {
 		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
 	v.used[keys[0]] = newUsedEntry(mono, now, c.Expires)
@@ -429,26 +482,34 @@ func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	return nil
 }
 
-func (v *PermitVerifier) isUsed(mono time.Duration, now time.Time, keys []string) bool {
+func (v *PermitVerifier) isUsed(mono time.Duration, horizon time.Time, keys []string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.usedLocked(mono, now, keys)
+	return v.usedLocked(mono, horizon, keys)
 }
 
-// newUsedEntry records the §8.3.7 horizon, exp + 30 s, on both clocks.
+// newUsedEntry records a used permit's horizon, exp + 30 s, and the
+// monotonic reading at which it falls by the current CP-time estimate.
 func newUsedEntry(mono time.Duration, now time.Time, exp int64) usedEntry {
-	cpAt := time.Unix(exp, 0).Add(ClockTolerance)
-	return usedEntry{monoAt: mono + cpAt.Sub(now), cpAt: cpAt}
+	horizon := time.Unix(exp, 0).Add(ClockTolerance)
+	return usedEntry{monoAt: mono + horizon.Sub(now), horizon: horizon}
 }
 
-// usedLocked prunes entries both clocks consider expired and reports
-// whether any key is in the cache. The cache keys both jti and cid
-// (Appendix B).
-func (v *PermitVerifier) usedLocked(mono time.Duration, now time.Time, keys []string) bool {
+// usedLocked prunes entries past their monotonic deadline, raising
+// pruneMark, and reports whether a permit with this horizon must be
+// refused as a replay: one of its keys is cached, or its horizon is at or
+// below pruneMark. The cache keys both jti and cid (Appendix B).
+func (v *PermitVerifier) usedLocked(mono time.Duration, horizon time.Time, keys []string) bool {
 	for k, e := range v.used {
-		if mono >= e.monoAt && !now.Before(e.cpAt) {
+		if mono >= e.monoAt {
+			if e.horizon.After(v.pruneMark) {
+				v.pruneMark = e.horizon
+			}
 			delete(v.used, k)
 		}
+	}
+	if !horizon.After(v.pruneMark) {
+		return true
 	}
 	for _, k := range keys {
 		if _, ok := v.used[k]; ok {
