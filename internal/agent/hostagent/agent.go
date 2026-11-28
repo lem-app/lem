@@ -26,7 +26,6 @@ package hostagent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"math/rand/v2"
 	"os"
@@ -268,5 +267,5 @@ func (a *Agent) send(msg any) {
 // control plane or a peer (close reasons, member names, permit header
 // names, SDP fragments, resource IDs from a SYN).
 func (a *Agent) logf(format string, args ...any) {
-	_ = a.log.Output(2, fmt.Sprintf(format, display.Args(args)...))
+	_ = a.log.Output(2, display.Sprintf(format, args...))
 }

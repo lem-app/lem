@@ -109,6 +109,55 @@ type cleaned struct {
 func (c *cleaned) Error() string { return c.text }
 func (c *cleaned) Unwrap() error { return c.err }
 
+// Sprintf is fmt.Sprintf with Args applied, except that an argument
+// formatted with %T keeps its type: the verb becomes %s and the argument
+// its type's name, which is the program's own text (Args alone would turn
+// it into a string first, and every %T into "string"). Explicit argument
+// indexes (%[1]d) are left to Args as they are.
+func Sprintf(format string, args ...any) string {
+	types := map[int]bool{}
+	var out strings.Builder
+	n := 0
+	for i := 0; i < len(format); i++ {
+		c := format[i]
+		out.WriteByte(c)
+		if c != '%' {
+			continue
+		}
+		j := i + 1
+		for j < len(format) && strings.IndexByte("+-# 0123456789.*", format[j]) >= 0 {
+			j++
+		}
+		if j >= len(format) {
+			break
+		}
+		if format[j] == '[' {
+			return fmt.Sprintf(format, Args(args)...)
+		}
+		out.WriteString(format[i+1 : j])
+		n += strings.Count(format[i+1:j], "*") // a * width or precision takes an argument
+		switch format[j] {
+		case '%':
+			out.WriteByte('%')
+		case 'T':
+			types[n] = true
+			out.WriteByte('s')
+			n++
+		default:
+			out.WriteByte(format[j])
+			n++
+		}
+		i = j
+	}
+	clean := Args(args)
+	for k := range types {
+		if k < len(args) {
+			clean[k] = fmt.Sprintf("%T", args[k])
+		}
+	}
+	return fmt.Sprintf(out.String(), clean...)
+}
+
 // Args sanitises every log argument that is not a number or a boolean:
 // errors through Error, everything else as the text fmt would print for
 // it (fmt.Sprint) through Line. Named string types (protocol.Reason,

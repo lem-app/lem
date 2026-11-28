@@ -86,3 +86,15 @@ func TestArgsSanitisesEveryNonNumericArgument(t *testing.T) {
 		}
 	}
 }
+
+// %T keeps the argument's type (review integration-go-1, N3); everything
+// else is sanitised as Args does, widths and %% included.
+func TestSprintfKeepsTypes(t *testing.T) {
+	got := Sprintf("send %T: %v %5d%% %s", &cleaned{}, errors.New("e\x1b[2Jf"), 7, reason("r\x07s"))
+	if want := "send *display.cleaned: ef     7% rs"; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if got := Sprintf("%*d|%T", 3, 1, 2); got != "  1|int" {
+		t.Fatalf("%q", got)
+	}
+}

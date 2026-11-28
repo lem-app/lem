@@ -78,10 +78,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // echo control-plane text (member names, close reasons), and status.json
 // is read back from disk.
 func sayTo(w io.Writer, format string, args ...any) {
-	fmt.Fprintf(w, format, display.Args(args)...)
+	_, _ = io.WriteString(w, display.Sprintf(format, args...))
 }
 
 // say is sayTo for the agent's logger.
 func say(l *log.Logger, format string, args ...any) {
-	l.Printf(format, display.Args(args)...)
+	l.Print(display.Sprintf(format, args...))
 }
