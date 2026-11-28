@@ -574,7 +574,9 @@ and reports `connection.client_error`.
 4. `SetRemoteDescription`.
 5. After DTLS completes, the host recomputes the peer certificate's hash and compares it with
    `P.cnf` [A: pion exposes the remote certificate]. This check does not depend on pion's own
-   fingerprint enforcement.
+   fingerprint enforcement, and it is **mandatory**. The connection's lease moves from pending to
+   answered (step 2) to established (this step), and it grants nothing, so no SYN is admitted,
+   until it is established. The 30 s handshake deadline runs until then.
 6. The first stream-0 frame is `session.hello`. The browser rejects any other first frame.
 
 **The only connection entry is `connection.request` with a permit.** The fork deletes:
@@ -622,7 +624,11 @@ from a host only for `cid`s it assigned to that machine.
 **Lease:**
 
 - One value, 300 s, on the agent's monotonic clock.
-- At establishment, `lease_until = mono_now + 300 s`.
+- When the permit is verified at `connection.request`, `lease_until = mono_now + 300 s`. A connection
+  that is not established (§9, host step 5) within the 30 s handshake deadline closes at the
+  deadline.
+- The monotonic clock stops while the machine is suspended, so the 300 s is awake time, not wall
+  time.
 - The CP sends `lease.extend{cid}` (unsigned, on the control channel) every 120 s while **all** of
   these hold for the Connection's **own** principal:
   - the user is active and still owns the tenant;
@@ -637,7 +643,10 @@ from a host only for `cid`s it assigned to that machine.
 
 - The CP stops extending and issuing the moment the DB changes.
 - **Targeted**: `permit_ids` lists the affected connections' and operations' `jti`s. The host closes
-  them, including pending handshakes, and persists the IDs until their `not_after`.
+  them, including pending handshakes, and persists each ID for **180 s of CP time from receipt**. A
+  permit minted before the revoke is accepted only while `t < exp + 30 ≤ iat + 150`. The extra 30 s
+  covers the host's CP-time lag, which §7.3 bounds at 30 s. An ID may name a permit the host has not
+  seen yet, so the retention cannot depend on that permit's `exp`.
 - **Everything on a machine**: raising `epoch` invalidates every grant with a lower `pev`. It is used
   for machine replacement and for withdrawing a permit-signing key.
 
