@@ -77,7 +77,8 @@ export async function runOperation(
  * finished operation: the agent sends its snapshot after the result
  * (debounced, about a second), so a list read at once is stale. A created
  * resource must be listed; a deleted app gone; a stopped terminal no
- * longer running. Gives up quietly after `tries` reads.
+ * longer running. Resolves true once it does, false after `tries` reads
+ * without it: the caller must then not present the list as current.
  */
 export async function awaitInventory(
   api: Pick<Api, 'resources'>,
@@ -85,9 +86,9 @@ export async function awaitInventory(
   doc: OperationDoc,
   target: Target | undefined,
   { tries = 20, delayMs = 250 } = {},
-): Promise<void> {
+): Promise<boolean> {
   const id = doc.kind === 'terminal.create' || doc.kind === 'app.create' ? target?.id : doc.target.id;
-  if (id === undefined) return;
+  if (id === undefined) return false;
   for (let i = 0; i < tries; i++) {
     try {
       const r = (await api.resources(machineId)).resources.find((x) => x.ref.id === id);
@@ -97,12 +98,13 @@ export async function awaitInventory(
           : doc.kind === 'terminal.stop'
             ? r === undefined || ('state' in r && r.state !== 'running')
             : r !== undefined;
-      if (done) return;
+      if (done) return true;
     } catch {
       // Not reported yet, or a blip: read again.
     }
     await new Promise((res) => setTimeout(res, delayMs));
   }
+  return false;
 }
 
 export function terminalCreate(machineId: string, label: string, cols = 80, rows = 24): OperationDoc {

@@ -131,17 +131,28 @@ describe('awaitInventory', () => {
 
   it('a created resource: waits past the stale lists until it is listed', async () => {
     const a = api([[], [], [trm]]);
-    await awaitInventory(a, 'm_1', terminalCreate('m_1', 'x'), { kind: 'terminal', id: trm }, { delayMs: 1 });
+    expect(
+      await awaitInventory(
+        a,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        { kind: 'terminal', id: trm },
+        { delayMs: 1 },
+      ),
+    ).toBe(true);
     expect(a.reads()).toBe(3);
   });
 
   it('a deleted app: waits until it is gone, and gives up after its tries', async () => {
     const app = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1';
     const gone = api([[app], []]);
-    await awaitInventory(gone, 'm_1', appDelete(app), undefined, { delayMs: 1 });
+    expect(await awaitInventory(gone, 'm_1', appDelete(app), undefined, { delayMs: 1 })).toBe(true);
     expect(gone.reads()).toBe(2);
     const stuck = api([[app]]);
-    await awaitInventory(stuck, 'm_1', appDelete(app), undefined, { tries: 3, delayMs: 1 });
+    expect(
+      await awaitInventory(stuck, 'm_1', appDelete(app), undefined, { tries: 3, delayMs: 1 }),
+      'a list that never caught up is reported stale',
+    ).toBe(false);
     expect(stuck.reads()).toBe(3);
   });
 });

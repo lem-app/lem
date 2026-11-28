@@ -40,6 +40,9 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [machines] = useLoad(() => api.machines(), 'machines');
   const [res, reload] = useLoad(() => api.resources(machineId), `res:${machineId}`);
   const [busy, setBusy] = useState<string | null>(null);
+  // After an operation: the list is being re-read until it shows the
+  // change ('refreshing'), or it never did ('stale'), and says so.
+  const [listState, setListState] = useState<'refreshing' | 'stale' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [approval, setApproval] = useState<{
     label: string;
@@ -81,7 +84,9 @@ export function MachineView({ machineId }: { machineId: string }) {
     try {
       const out = await runOperation(api, signaling, machineId, doc);
       if (out.ok) {
-        await awaitInventory(api, machineId, doc, out.target);
+        setListState('refreshing');
+        const fresh = await awaitInventory(api, machineId, doc, out.target);
+        setListState(fresh ? null : 'stale');
         reload();
         return true;
       }
@@ -128,7 +133,14 @@ export function MachineView({ machineId }: { machineId: string }) {
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{alias}</h1>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={reload}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setListState(null);
+              reload();
+            }}
+          >
             Refresh
           </Button>
           {!revoked && removing === null && (
@@ -173,6 +185,17 @@ export function MachineView({ machineId }: { machineId: string }) {
         </Alert>
       )}
       {error !== null && <Alert variant="destructive">{error}</Alert>}
+      {listState === 'refreshing' && (
+        <p role="status" className="text-sm text-neutral-600">
+          Refreshing the list…
+        </p>
+      )}
+      {listState === 'stale' && (
+        <Alert role="status">
+          The machine has not reported this change yet, so the list below may be out of date. Refresh to check
+          again.
+        </Alert>
+      )}
       {res.state === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}
       {res.state === 'error' && <Alert variant="destructive">{res.message}</Alert>}
       {res.state === 'ok' && (
