@@ -418,13 +418,17 @@ raises nothing.
     ahead when a permit was used, and is then corrected, the watermark sits in the corrected future
     and would refuse every fresh permit as a replay for as long as the error.
   - **Clock regression.** A re-anchor backwards by more than the 30 s tolerance is a CP clock
-    regression. The host then:
+    regression. The host then, in this order:
+    - drops the entries already due (otherwise the next check would drop them and raise the
+      watermark again);
     - lowers the watermark to the new `cp_now`;
-    - keeps every entry not yet dropped, so those used permits stay refused;
+    - keeps every other entry, so those used permits stay refused while their entries last, and
+      caps each kept entry's horizon at the corrected time at which it will be dropped, so that
+      dropping it later does not raise the watermark beyond corrected time;
     - logs the regression and reports it to the CP (wire `agent.notice`, code
       `cp_clock_regression`).
-  - **What this trades:** a permit used and dropped before the regression can be accepted again
-    until its `exp + 30 s` in the corrected time. That needs the permit delivered again over the
+  - **What this trades:** a permit used under the wrong clock can be accepted again, once its entry
+    is dropped, until its `exp + 30 s` in the corrected time. That needs the permit delivered again over the
     control channel, which only a party already treated as a compromised CP can do (§3). A
     connection permit is also useless without the browser's certificate key, and an operation
     permit meets the ADR-0004 idempotency key.
