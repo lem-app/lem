@@ -70,7 +70,7 @@ connection. The host must verify a key-bound permit itself.
 2. **Enrollment:** RFC 8628-style codes with the device key bound at start.
    - A signed-in human approves.
    - The **agent then displays who approved and into which tenant, and requires local confirmation**
-     (interactive `yes`, or `--expect-account`) before anything is created. Enrollment never
+     (interactive `yes`, or `--expect-issuer` + `--expect-account`) before anything is created. Enrollment never
      completes automatically.
    - No pre-filled verification link.
 3. **Machine credential:** the enrolled Ed25519 public key. Every control connection is authenticated
@@ -269,7 +269,7 @@ sequenceDiagram
         A->>U: Approved by NAME EMAIL (verified, ISSUER) into tenant T. Type yes to give this account control
         U->>A: yes (anything else rejects)
     else Non-interactive
-        A->>A: compare with --expect-account (and optional --expect-tenant), mismatch rejects
+        A->>A: compare with --expect-issuer and --expect-account (and optional --expect-tenant), mismatch rejects
     end
     A->>C: POST confirm {device_code, decision, sig over M_confirm}
     C->>C: verify sig with key bound at start, consume once, create Machine
@@ -300,8 +300,12 @@ sequenceDiagram
     One row must change, in the same transaction that inserts the `Machine`. A unique index on
     `Machine.pub` is the second guard.
   - `decision: reject` marks the enrollment denied and notifies the approver.
-- **Non-interactive** enrollment without `--expect-account` is refused.
-  - `--expect-account` matches only a **verified** email, compared case-insensitively.
+- **Non-interactive** enrollment without `--expect-issuer` and `--expect-account` is refused.
+  - Non-interactive matching takes **both** `--expect-issuer <issuer URL>` (exact match) and
+    `--expect-account <email>` (verified email, compared case-insensitively). This follows the
+    `(iss, sub)` identity rule used everywhere else.
+  - The CP reports `email_verified: true` only for issuers that the operator marks as authoritative
+    for email (Google by default). Otherwise the email is unverified and never matches.
   - The approver identity shown comes from the CP, so confirmation protects against code theft. It
     does not protect against a compromised CP (§3).
 - The confirmed approver becomes ADR-0004's `Verifier.Owner()`:
@@ -378,9 +382,13 @@ raises nothing.
 
 ### 7.3 Clock
 
-- The agent keeps `offset = hello_ack.server_time − local wall clock at receipt`, measured on every
-  authentication, and evaluates permit `nbf`/`exp`/`iat` in **CP time** (`local + offset`), with
-  ±30 s tolerance.
+- On every authentication the agent records `server_time` from `hello_ack` and its **monotonic**
+  clock reading at receipt (`mono_at_receipt`).
+- It evaluates permit `nbf`/`exp`/`iat` in **CP time**, with ±30 s tolerance:
+  `cp_now = server_time + (mono_now − mono_at_receipt)`.
+- A step in the wall clock therefore cannot fail permits: for example an NTP correction after boot
+  on a device with no hardware clock, or a WSL or VM resume.
+- The revoked list and the `jti` cache are pruned on the same `cp_now`.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
 - **Leases use only the agent's monotonic clock** (§10). This is consistent with ADR-0004 §6.2: CP
   time is used for permit checks, never for leases.
@@ -672,7 +680,7 @@ get the new key from the next `POST /v1/connections`.
 | TLS terminator, or anything that rewrites the control channel | **None in v1**: treated as a CP compromise (§3) | Full owner authority | — (stated) |
 | Compromised CP | Audit, short permits, epoch withdrawal. Seam: owner-signed grants (§14) | Full owner authority, browser MITM | — (stated) |
 | Compromised bootstrap delivery | Management origin holds no private key. CSP, no third-party JS, self-hosting (ADR-0003) | Full user authority | — (stated) |
-| Stolen `user_code` (attacker approves into its own tenant) | Agent shows the approver, needs `yes` or `--expect-account`, confirm signed over tenant and approver | A user who confirms blindly | N-06, N-07, N-08 |
+| Stolen `user_code` (attacker approves into its own tenant) | Agent shows the approver, needs `yes` or `--expect-issuer` + `--expect-account`, confirm signed over tenant and approver | A user who confirms blindly | N-06, N-07, N-08 |
 | Rogue enrolled machine (victim typed an attacker's code) | No pre-fill. Warning text. Machines hold no authority. CP routes a machine only its own `cid`s. ADR-0003 origin and Origin isolation | Captures what the victim types into it. Serves script on a same-site resource origin. Sees permit metadata | N-04, N-25 |
 | Malicious upstream app | Single-app permit, registry-fixed target (ADR-0004), permit kept outside the frame, socket-bound lease | Relay while open, all browsers (above) | N-18, N-30 |
 | Stolen device key or cloned disk | Continuity and duplicate-session alerts; re-enrollment; removal | Undetected while the original is offline. Impersonation until the owner acts | N-11, N-12 |
@@ -697,14 +705,14 @@ overlap, the row says how each is tested alone.
 | N-03 | The session cookie value after login equals the one before → test fails | Fresh session ID |
 | N-04 | Cookie-authenticated `POST /v1/connections`, approve, logout and signaling WSS upgrade, each with `Origin` set to an app origin and with no `Origin` → 403. Agent endpoints with no Origin → still work | Origin rule and its scope |
 | N-05 | Approve with `auth_time` older than 10 min, or step-up returning a different `(iss, sub)` → refused | Step-up |
-| N-06 | B approves an agent started with `--expect-account A` → no machine, agent exits non-zero | Expectation check |
-| N-07 | Interactive confirmation answered `y`, empty or `no` → denied. Non-interactive without `--expect-account` → refuses to start | Explicit `yes`; no auto-complete |
+| N-06 | B approves an agent started with `--expect-account A`, or with A's email at a different issuer (that issuer asserts `email_verified`), or with an issuer not marked authoritative → no machine, agent exits non-zero | Expectation check (issuer and email) |
+| N-07 | Interactive confirmation answered `y`, empty or `no` → denied. Non-interactive without `--expect-issuer`/`--expect-account` → refuses to start. A display name or tenant name containing ESC/CSI sequences, C0/C1 controls or bidi overrides prints with them stripped, and with the issuer and email shown before the name | Explicit `yes`; no auto-complete; sanitising |
 | N-08 | Confirm signed by another key, or naming another tenant or approver → refused | `M_confirm` binding |
 | N-09 | Two concurrent confirms → one machine. Run once with the unique index dropped (conditional update alone) and once with an unconditional update (index alone) | Atomic consume; unique key |
-| N-10 | Start with a key ever recorded (active, revoked or replaced) → 409; small-order key → 400; 11th wrong `user_code` in 10 min → locked; replacement without owner membership or step-up, or with `replaces_machine_id` in the URL → refused or ignored | Enrollment hygiene |
+| N-10 | Start with a key ever recorded (active, revoked or replaced) → 409; small-order key → 400; 11th start from one IPv4 address or IPv6 /64 in an hour, or a 4th pending start → 429; 11th wrong `user_code` in 10 min → locked; replacement without owner membership or step-up, or with `replaces_machine_id` in the URL → refused or ignored | Enrollment hygiene |
 | N-11 | Clone acks, then the original returns → alert. Clone never acks → no routed request, closed at 10 s. Agent persists the token, its ack is lost, it reconnects → **no** alert | Continuity rule; ack gating; `pending` acceptance (the misfire test) |
 | N-12 | Two live agents with one key both answering pings → `duplicate_session` alert. A half-open old socket → none | Ping before alert |
-| N-13 | Host clock +10 min and −10 min: permits accepted via the offset, skew shown. Lease still 300 s ± 2 s | CP-time permit checks; monotonic lease |
+| N-13 | Host clock +10 min and −10 min: permits accepted, skew shown. The wall clock **steps** by +1 h after authentication: permits still accepted with no re-authentication. Lease still 300 s ± 2 s | Monotonic-anchored CP time; monotonic lease |
 | N-14 | `identity.key` 0644 → agent refuses to start. CP with an untrusted certificate → agent refuses. Reused or stale challenge → 4001. Revoked machine → 4010, no retry. Agent offline 30 days → reconnects with no human | Key permissions; TLS; challenge; status; no expiry |
 | N-15 | `connection.request` with any invalid permit → no PC, **no candidates gathered** | Verify before PC |
 | N-16 | Validly signed permits, one defect each: each missing claim (`exp` with `WithExpirationRequired` disabled); swapped `typ` between conn and op permits; `jku`/`jwk`/`x5c`/`crit`; `kid` from a previous session's set; `aud` as an array or for another machine; other `ten`; stale `mkv`; `cid` mismatch; `exp−iat > 120`; `nbf` 60 s ahead; `pev < max`; revoked `jti` → all rejected | §8.3 items 2–7 |
@@ -719,9 +727,10 @@ overlap, the row says how each is tested alone.
 | N-25 | `POST /v1/connections` for another tenant's machine and for a nonexistent one → identical status, body and timing class | Uniform 404 |
 | N-26 | `trn=relay` while the request says `auto` → no host or srflx candidates leave the host | Signed transport |
 | N-27 | Control channel cut during a session → closed at 300 s. Logout → closed within 5 s, and after an agent restart the same permit is refused (ADR-0004 T31). Revoke arriving between request and answer → never established | Lease; revoke; handshake re-check |
-| N-28 | Connection's own session revoked while the same user has another live session → that connection is closed | Lease tied to its own principal |
+| N-28 | Connection's own session revoked while the same user has another live session → that connection is closed. The opening signaling WSS is closed while the DataChannel stays up → the host closes the connection within 300 s | Lease tied to its own principal and its opening socket |
 | N-29 | First stream-0 frame is not `session.hello` → browser closes. Answer after 30 s → rejected. A 17 KiB `connection.request` → dropped | Framing discipline, deadline, size |
-| N-30 | Frame script posts `fp_B` from a window other than the frame, or from another origin → ignored. It requests a second permit with no user action → refused | postMessage source and origin; user-initiated permits (tested separately) |
+| N-30 | Frame script posts `fp_B` from a window other than the frame, or from another origin → ignored. No frame message type causes a permit request; permits come only from top-page decisions. Reconnects are rate limited | postMessage source and origin; top-page-only permit requests; reconnect limit (each tested separately) |
+| N-31 | `return_to` values `//evil`, `/\evil`, `https://evil`, and their percent-encoded forms → redirect goes to `/` | `return_to` validation |
 | V | `protocol/identity-v1-vectors.json` passes in Go and TS (§5) | Encodings |
 
 **Browser tests** (Playwright chromium, firefox and webkit, plus a manual iOS check):
@@ -774,18 +783,18 @@ overlap, the row says how each is tested alone.
 | JCS-canonical JSON signatures | Cross-runtime number and Unicode agreement. Length-prefixed binary avoids it |
 | Pre-filled `verification_uri_complete` | Makes victim-side phishing one click (§6) |
 
-## 16. Open questions for the owner (provisional defaults in force)
+## 16. Owner questions: provisional defaults, decided unless the owner says otherwise
 
-1. **Q1 Providers.** Google plus generic OIDC. GitHub is not OIDC and is excluded. Which self-hosted
-   IdP do we document?
-2. **Q2 Lease 300 s, tied to the tab's socket.** Terminals end ≤ 5 min after an iOS tab is
-   backgrounded or during a CP outage. Accept?
+1. **Q1 Providers.** Google plus generic OIDC. GitHub is not OIDC and is excluded. Documentation for
+   a self-hosted IdP is deferred to the self-host phase (P7).
+2. **Q2 Lease.** 300 s, tied to the opening socket, accepted for the alpha. Terminals end ≤ 5 min
+   after an iOS tab is backgrounded, a signaling blip drops the socket (R2-5), or the CP is down.
 3. **Q3 Sessions.** 7 d idle / 30 d absolute, step-up after 10 min for approvals.
-4. **Q4 Ed25519 floor.** Browser-native only, with no JS fallback. Accept pending B-1?
-5. **Q5 Signing key custody.** A file now; KMS later?
-6. **Q6 IdPs that omit `auth_time` on `max_age`.** Fail step-up closed (proposed), or accept
-   `prompt=login` with the callback time (weaker)?
-7. **Q7 External review.** Who reviews §5 and §8–§9, and does that review gate P2?
+4. **Q4 Ed25519.** Browser-native only, no JS fallback, pending browser test B-1.
+5. **Q5 Signing key.** Kept in a file.
+6. **Q6 Missing `auth_time`.** Step-up fails closed when the provider omits `auth_time` on
+   `max_age`.
+7. **Q7 External review** of §5 and §8–§9 gates inviting outside users, not P2.
 
 ---
 
@@ -820,3 +829,43 @@ This ADR uses it only for permit times, never for leases, so the two agree.
 **Disagreement:** none on substance. One addition beyond the ruling: lease extension also requires
 the originating signaling socket. Without that, a hostile frame's relay would last for the whole
 30-day session instead of ≤ 5 min after the tab closes (§10).
+
+## Appendix B. Implementation notes (from `adr-0002-review-2.md`)
+
+**Enrollment:**
+
+- **R2-2 Sanitising approver details.** Before printing them, the agent strips ESC/CSI sequences,
+  C0/C1 controls and Unicode bidi controls from the approver's details, and prints the issuer and
+  email before the display name. The CP restricts tenant names to printable characters.
+- **Pinning the owner.** Before pinning `Owner()`, the agent checks that the owner principal in the
+  confirm response equals the one it displayed and signed.
+- **Replacement.** The agent shows "this replaces machine X", and the owner is notified on every
+  replacement.
+
+**Connections:**
+
+- **Browser certificate.** A fresh RTCCertificate per connection, never stored in IndexedDB.
+- **`jti` cache.** The `jti` used-cache is also keyed on `cid`, and the CP sends each permit once.
+- **R2-5 Signaling blips.** A signaling WSS blip ends the connections it opened within 300 s.
+  Possible follow-up: let a reconnected dashboard-origin WSS of the same session re-claim its
+  `cid`s. Until then this is documented in Q2.
+
+**Control channel:**
+
+- **Continuity persistence.** The agent acks only after the full ADR-0004 §8 write sequence,
+  including the directory `fsync`. The CP persists `pending` before sending it, and the
+  `t == pending` path also issues a fresh `continuity_next`.
+- **R2-7 Pre-ack messages.** Until `continuity.ack` arrives, the CP drops every agent→CP message
+  (e.g. `inventory.snapshot`) except the ack itself.
+- **Redialing.** The agent closes its old socket before it redials, which the duplicate-session ping
+  relies on.
+- **Close codes.** Add 4000 (`reauth`) to ADR-0004 §9's close-code list. 4001 means any
+  authentication failure, unknown machine included.
+
+**Spikes before code:**
+
+- **Browser tests B-1 to B-3.** B-3 includes WebKit
+  `generateCertificate({name:'ECDSA', namedCurve:'P-256'})`, with one certificate used for both the
+  throwaway PC and the real PC.
+- **pion APIs for N-22.** Confirm that pion exposes the remote certificate DER, and that
+  `SettingEngine.DisableCertificateFingerprintVerification` (the test hook) exists.
