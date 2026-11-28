@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package audit defines the control plane's audit events: a closed set of
+// event types, each recorded with identifiers and a fixed reason code only.
+// An event has no field that can carry a payload, a secret or user-typed
+// text, and Validate refuses anything outside the identifier grammar, so a
+// token or a display name cannot reach the log by mistake.
+//
+// The store implements Recorder; the next task's control channel records
+// the machine events listed here through the same interface.
+package audit
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+)
+
+// Type is an audit event type.
+type Type string
+
+// The events ADR-0002 and ADR-0003 call for. Types the next task emits
+// (control channel, connections) are listed so the set stays closed.
+const (
+	UserCreated          Type = "user.created"
+	SignInSucceeded      Type = "session.created"
+	SignInFailed         Type = "session.sign_in_failed"
+	StepUpSucceeded      Type = "session.step_up"
+	StepUpFailed         Type = "session.step_up_failed"
+	SessionRevoked       Type = "session.revoked" // sign-out (ADR-0002 §10)
+	EnrollmentStarted    Type = "enrollment.started"
+	EnrollmentApproved   Type = "enrollment.approved"
+	EnrollmentDenied     Type = "enrollment.denied" // the agent's reject: notifies the approver (§6)
+	EnrollmentCodeLocked Type = "enrollment.user_code_locked"
+	EnrollmentCodeFlood  Type = "enrollment.user_code_flood" // global wrong-code limit passed: alert, slowdown
+	EnrollmentStartFlood Type = "enrollment.start_flood"     // global start limit passed: alert, slowdown
+	EnrollmentBadConfirm Type = "enrollment.confirm_refused"
+	MachineEnrolled      Type = "machine.enrolled"
+	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key" (§11)
+	MachineRevoked       Type = "machine.revoked"
+	MachineCloneAlert    Type = "machine.clone_or_rollback" // §7.2
+	MachineDuplicate     Type = "machine.duplicate_session" // §7.2
+	MachineAuthFailed    Type = "machine.auth_failed"       // §7.1
+	SigningKeyActivated  Type = "signing_key.activated"
+	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // §11: epoch raised on every machine
+	PermitRejectedByHost Type = "permit.rejected_by_host" // §8.3 reason codes
+	ConnectionClientErr  Type = "connection.client_error" // §9
+)
+
+var known = map[Type]bool{
+	UserCreated: true, SignInSucceeded: true, SignInFailed: true, StepUpSucceeded: true,
+	StepUpFailed: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
+	EnrollmentDenied: true, EnrollmentCodeLocked: true, EnrollmentBadConfirm: true,
+	EnrollmentCodeFlood: true, EnrollmentStartFlood: true,
+	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineCloneAlert: true,
+	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
+	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
+}
+
+// Event is one audit record. Every field but Type is optional. IDs are the
+// CP's own identifiers; Reason is a fixed code chosen by the caller, never
+// text from a request; ClientIP is the request's address.
+type Event struct {
+	Type       Type
+	ActorID    string // the user who acted (or approved)
+	TenantID   string
+	MachineID  string
+	Enrollment string
+	SessionSID string // the session's sid, never its cookie
+	KID        string // a permit-signing key id
+	ClientIP   string
+	Reason     string
+}
+
+var (
+	idRE     = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+	reasonRE = regexp.MustCompile(`^[a-z0-9_.]{1,64}$`)
+	ipRE     = regexp.MustCompile(`^[0-9a-fA-F:.]{1,45}(/[0-9]{1,3})?$`)
+)
+
+// Validate refuses unknown types and any field outside its grammar.
+func (e Event) Validate() error {
+	if !known[e.Type] {
+		return fmt.Errorf("audit: unknown event type %q", e.Type)
+	}
+	for name, v := range map[string]string{
+		"actor": e.ActorID, "tenant": e.TenantID, "machine": e.MachineID,
+		"enrollment": e.Enrollment, "sid": e.SessionSID, "kid": e.KID,
+	} {
+		if v != "" && !idRE.MatchString(v) {
+			return fmt.Errorf("audit: %s is not an identifier", name)
+		}
+	}
+	if e.Reason != "" && !reasonRE.MatchString(e.Reason) {
+		return fmt.Errorf("audit: reason %q is not a fixed code", e.Reason)
+	}
+	if e.ClientIP != "" && !ipRE.MatchString(e.ClientIP) {
+		return fmt.Errorf("audit: client IP is not an address")
+	}
+	return nil
+}
+
+// Recorder records audit events.
+type Recorder interface {
+	Record(ctx context.Context, e Event) error
+}

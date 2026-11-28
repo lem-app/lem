@@ -1,0 +1,484 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package config is the control plane's one configuration struct
+// (ADR-0002 §4, ADR-0003 §8.4), loaded from a JSON file named by
+// LEM_CONFIG plus LEM_* environment variables. example.json beside this
+// file is a complete example (Google, marked authoritative for email).
+//
+// public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
+// signed layout, and internal/protocol refuses anything else). ADR-0003
+// §8.4's development profile, http://lem.localhost, therefore cannot run
+// the core; use https://lem.localhost with a local CA instead, as the
+// end-to-end harness does with lem.test.
+//
+// Nothing has a hard-coded domain or a default URL: every origin, issuer and
+// path comes from the operator, so a self-hoster never silently depends on a
+// Lem-hosted service. Loading fails closed: a missing required value, a
+// malformed one, or one given in both the file and the environment with
+// different values is an error, never a fallback.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+// Default session lifetimes, ADR-0002 §4 and Q3 (provisional there).
+const (
+	DefaultSessionIdle     = 7 * 24 * time.Hour
+	DefaultSessionAbsolute = 30 * 24 * time.Hour
+)
+
+// Environment variable names. EnvConfig names the JSON file; the others
+// set one field each.
+const (
+	EnvConfig            = "LEM_CONFIG"
+	EnvPublicOrigin      = "LEM_PUBLIC_ORIGIN"
+	EnvOriginSuffix      = "LEM_ORIGIN_SUFFIX"
+	EnvOriginPort        = "LEM_ORIGIN_PORT"
+	EnvDatabasePath      = "LEM_DATABASE_PATH"
+	EnvPermitKeyFile     = "LEM_PERMIT_KEY_FILE"
+	EnvSessionIdle       = "LEM_SESSION_IDLE"
+	EnvSessionAbsolute   = "LEM_SESSION_ABSOLUTE"
+	EnvTrustProxyHeaders = "LEM_TRUST_PROXY_HEADERS"
+)
+
+// scalarEnv lists the variables that, when any is set, switch the control
+// plane on (Enabled).
+var scalarEnv = []string{
+	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvDatabasePath,
+	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
+}
+
+// Config is everything ADR-0002 and ADR-0003 make configurable.
+type Config struct {
+	// PublicOrigin is cp_origin: the dashboard origin, the origin every
+	// cookie-authenticated request's Origin header must equal, the permit
+	// iss and the cp_origin of every signed layout (ADR-0002 §5).
+	PublicOrigin string
+	// OriginSuffix is the parent of the resource origins
+	// (a<core>.<suffix>, r<core>.<suffix>; ADR-0003 §3).
+	OriginSuffix string
+	// OriginPort is the resource origins' explicit port, 0 for none.
+	OriginPort int
+	// DatabasePath is the SQLite file.
+	DatabasePath string
+	// PermitKeyFile holds the permit-signing private key (PKCS#8 PEM,
+	// mode 0600), outside the database (ADR-0002 §3, Q5).
+	PermitKeyFile string
+	// SessionIdle and SessionAbsolute bound a sign-in session.
+	SessionIdle     time.Duration
+	SessionAbsolute time.Duration
+	// TrustProxyHeaders makes X-Real-IP the client address for rate limits.
+	// Enable only behind a proxy that overwrites it.
+	TrustProxyHeaders bool
+	// Issuers are the OIDC providers users can sign in with.
+	Issuers []Issuer
+}
+
+// Issuer is one OIDC provider.
+type Issuer struct {
+	// Slug names the issuer in its own redirect path,
+	// /auth/callback/<slug> (ADR-0002 §4: one redirect_uri per issuer).
+	Slug string
+	// URL is the issuer identifier, compared exactly with iss.
+	URL          string
+	ClientID     string
+	ClientSecret string
+	// EmailVerifiedTrusted marks the issuer as authoritative for email:
+	// only then does the CP report an approver's email as verified to an
+	// enrolling agent (ADR-0002 §6). There is no default, for any issuer.
+	EmailVerifiedTrusted bool
+	// DisplayName is shown on the sign-in choice; defaults to the slug.
+	DisplayName string
+}
+
+// RedirectURI is this issuer's callback URL.
+func (c *Config) RedirectURI(slug string) string {
+	return c.PublicOrigin + "/auth/callback/" + slug
+}
+
+// Issuer returns the issuer with this slug.
+func (c *Config) Issuer(slug string) (Issuer, bool) {
+	for _, iss := range c.Issuers {
+		if iss.Slug == slug {
+			return iss, true
+		}
+	}
+	return Issuer{}, false
+}
+
+// PublicHost is the host[:port] of PublicOrigin.
+func (c *Config) PublicHost() string {
+	return strings.TrimPrefix(c.PublicOrigin, "https://")
+}
+
+// ErrDisabled is returned by Load when no control-plane setting is present
+// at all, so the binary runs the upstream signaling server alone.
+var ErrDisabled = errors.New("config: no LEM_* control-plane setting present")
+
+// Env reads one environment variable; os.LookupEnv in production.
+type Env func(name string) (string, bool)
+
+// Enabled reports whether any control-plane variable is set.
+func Enabled(env Env) bool {
+	for _, n := range scalarEnv {
+		if _, ok := env(n); ok {
+			return true
+		}
+	}
+	return false
+}
+
+var secretEnvRE = regexp.MustCompile(`^LEM_OIDC_[A-Z0-9_]+_CLIENT_SECRET$`)
+
+// Unrecognised returns the LEM_* names in environ (KEY=value entries)
+// that are not control-plane settings, so that a misspelt setting is
+// reported rather than silently leaving the core off or a default in use.
+func Unrecognised(environ []string) []string {
+	known := map[string]bool{}
+	for _, n := range scalarEnv {
+		known[n] = true
+	}
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "LEM_") && !known[name] && !secretEnvRE.MatchString(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// FromOS loads the configuration from the process environment.
+func FromOS() (*Config, error) { return Load(os.LookupEnv, os.ReadFile) }
+
+// fileConfig is the JSON file's shape. Unknown fields are refused.
+type fileConfig struct {
+	PublicOrigin      *string `json:"public_origin"`
+	OriginSuffix      *string `json:"origin_suffix"`
+	OriginPort        *int    `json:"origin_port"`
+	DatabasePath      *string `json:"database_path"`
+	PermitKeyFile     *string `json:"permit_key_file"`
+	TrustProxyHeaders *bool   `json:"trust_proxy_headers"`
+	Session           *struct {
+		Idle     *string `json:"idle"`
+		Absolute *string `json:"absolute"`
+	} `json:"session"`
+	Issuers []fileIssuer `json:"issuers"`
+}
+
+type fileIssuer struct {
+	Slug                 string `json:"slug"`
+	Issuer               string `json:"issuer"`
+	ClientID             string `json:"client_id"`
+	ClientSecret         string `json:"client_secret"`
+	ClientSecretFile     string `json:"client_secret_file"`
+	EmailVerifiedTrusted bool   `json:"email_verified_trusted"`
+	DisplayName          string `json:"display_name"`
+}
+
+// Load builds and validates the configuration. It returns ErrDisabled when
+// no control-plane variable is set; any other error means the operator
+// asked for the control plane and its settings are unusable.
+func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
+	if !Enabled(env) {
+		return nil, ErrDisabled
+	}
+	var f fileConfig
+	if path, ok := env(EnvConfig); ok {
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("config: %s must be an absolute path", EnvConfig)
+		}
+		raw, err := readFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&f); err != nil {
+			return nil, fmt.Errorf("config: parse %s: %w", path, err)
+		}
+		if dec.More() {
+			return nil, fmt.Errorf("config: parse %s: trailing data", path)
+		}
+	}
+
+	c := &Config{}
+	var errs []error
+	pick := func(name string, file *string) string {
+		v, err := merge(env, name, file)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return v
+	}
+	c.PublicOrigin = pick(EnvPublicOrigin, f.PublicOrigin)
+	c.OriginSuffix = pick(EnvOriginSuffix, f.OriginSuffix)
+	c.DatabasePath = pick(EnvDatabasePath, f.DatabasePath)
+	c.PermitKeyFile = pick(EnvPermitKeyFile, f.PermitKeyFile)
+
+	if s := pick(EnvOriginPort, intPtrString(f.OriginPort)); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: origin port %q is not an integer", s))
+		}
+		c.OriginPort = n
+	}
+	if s := pick(EnvTrustProxyHeaders, boolPtrString(f.TrustProxyHeaders)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: trust_proxy_headers %q is not a boolean", s))
+		}
+		c.TrustProxyHeaders = b
+	}
+	var idleFile, absFile *string
+	if f.Session != nil {
+		idleFile, absFile = f.Session.Idle, f.Session.Absolute
+	}
+	c.SessionIdle = DefaultSessionIdle
+	if s := pick(EnvSessionIdle, idleFile); s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: session idle %q: %w", s, err))
+		}
+		c.SessionIdle = d
+	}
+	c.SessionAbsolute = DefaultSessionAbsolute
+	if s := pick(EnvSessionAbsolute, absFile); s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: session absolute %q: %w", s, err))
+		}
+		c.SessionAbsolute = d
+	}
+
+	for _, fi := range f.Issuers {
+		iss, err := loadIssuer(env, readFile, fi)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		c.Issuers = append(c.Issuers, iss)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// merge returns the one value given by the file or the environment. Both
+// present and different is contradictory and refused.
+func merge(env Env, name string, file *string) (string, error) {
+	ev, inEnv := env(name)
+	switch {
+	case inEnv && file != nil && ev != *file:
+		return "", fmt.Errorf("config: %s and the config file disagree", name)
+	case inEnv:
+		return ev, nil
+	case file != nil:
+		return *file, nil
+	}
+	return "", nil
+}
+
+func intPtrString(p *int) *string {
+	if p == nil {
+		return nil
+	}
+	s := strconv.Itoa(*p)
+	return &s
+}
+
+func boolPtrString(p *bool) *string {
+	if p == nil {
+		return nil
+	}
+	s := strconv.FormatBool(*p)
+	return &s
+}
+
+// secretEnvName is the variable that may carry an issuer's client secret.
+func secretEnvName(slug string) string {
+	return "LEM_OIDC_" + strings.ToUpper(strings.ReplaceAll(slug, "-", "_")) + "_CLIENT_SECRET"
+}
+
+func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (Issuer, error) {
+	iss := Issuer{
+		Slug:                 fi.Slug,
+		URL:                  fi.Issuer,
+		ClientID:             fi.ClientID,
+		EmailVerifiedTrusted: fi.EmailVerifiedTrusted,
+		DisplayName:          fi.DisplayName,
+	}
+	sources := 0
+	if fi.ClientSecret != "" {
+		sources++
+		iss.ClientSecret = fi.ClientSecret
+	}
+	if fi.ClientSecretFile != "" {
+		sources++
+		if !filepath.IsAbs(fi.ClientSecretFile) {
+			return iss, fmt.Errorf("config: issuer %q: client_secret_file must be absolute", fi.Slug)
+		}
+		raw, err := readFile(fi.ClientSecretFile)
+		if err != nil {
+			return iss, fmt.Errorf("config: issuer %q: read client_secret_file: %w", fi.Slug, err)
+		}
+		iss.ClientSecret = strings.TrimRight(string(raw), "\r\n")
+	}
+	if v, ok := env(secretEnvName(fi.Slug)); ok {
+		sources++
+		iss.ClientSecret = v
+	}
+	if sources > 1 {
+		return iss, fmt.Errorf("config: issuer %q: client secret given more than once", fi.Slug)
+	}
+	if iss.DisplayName == "" {
+		iss.DisplayName = iss.Slug
+	}
+	return iss, nil
+}
+
+var (
+	slugRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	ldhHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	// printable is display text the CP itself accepts from configuration.
+	printable = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
+)
+
+// LabelHostPattern returns ADR-0003 §3's Host regex for suffix.
+func LabelHostPattern(suffix string) *regexp.Regexp {
+	return regexp.MustCompile(`^[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
+}
+
+// Validate checks every field, including the cross-field rules.
+func (c *Config) Validate() error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("config: "+format, args...)) }
+
+	if c.PublicOrigin == "" {
+		bad("public origin (%s) is required", EnvPublicOrigin)
+	} else if err := protocol.ValidateOrigin(c.PublicOrigin); err != nil {
+		bad("public origin %q is not a serialized https origin (lower case, no path, no :443)", c.PublicOrigin)
+	}
+
+	switch {
+	case c.OriginSuffix == "":
+		bad("origin suffix (%s) is required", EnvOriginSuffix)
+	case len(c.OriginSuffix) > 200 || !ldhHost.MatchString(c.OriginSuffix):
+		bad("origin suffix %q is not a lower-case DNS name of two or more labels", c.OriginSuffix)
+	default:
+		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix.
+		if ps, _ := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix {
+			bad("origin suffix %q is a public suffix", c.OriginSuffix)
+		}
+		host := c.PublicHost()
+		if i := strings.LastIndexByte(host, ':'); i >= 0 {
+			host = host[:i]
+		}
+		if c.PublicOrigin != "" && LabelHostPattern(c.OriginSuffix).MatchString(host) {
+			bad("public origin host %q matches the resource-origin pattern", host)
+		}
+	}
+	if c.OriginPort != 0 && (c.OriginPort < 1 || c.OriginPort > 65535 || c.OriginPort == 443) {
+		bad("origin port %d must be 1-65535 and not 443 (leave it unset for 443)", c.OriginPort)
+	}
+
+	if c.DatabasePath == "" {
+		bad("database path (%s) is required", EnvDatabasePath)
+	} else if !filepath.IsAbs(c.DatabasePath) {
+		bad("database path %q must be absolute", c.DatabasePath)
+	}
+	if c.PermitKeyFile == "" {
+		bad("permit key file (%s) is required", EnvPermitKeyFile)
+	} else if !filepath.IsAbs(c.PermitKeyFile) {
+		bad("permit key file %q must be absolute", c.PermitKeyFile)
+	}
+	if c.DatabasePath != "" && c.DatabasePath == c.PermitKeyFile {
+		bad("permit key file and database path are the same file")
+	}
+
+	if c.SessionIdle <= 0 || c.SessionAbsolute <= 0 {
+		bad("session lifetimes must be positive")
+	} else if c.SessionIdle > c.SessionAbsolute {
+		bad("session idle lifetime %s exceeds the absolute lifetime %s", c.SessionIdle, c.SessionAbsolute)
+	}
+
+	if len(c.Issuers) == 0 {
+		bad("at least one OIDC issuer is required")
+	}
+	slugs := map[string]bool{}
+	urls := map[string]bool{}
+	for _, iss := range c.Issuers {
+		if !slugRE.MatchString(iss.Slug) {
+			bad("issuer slug %q must match %s", iss.Slug, slugRE)
+		}
+		if slugs[iss.Slug] {
+			bad("issuer slug %q is listed twice", iss.Slug)
+		}
+		slugs[iss.Slug] = true
+		if err := validIssuerURL(iss.URL); err != nil {
+			bad("issuer %q: %v", iss.Slug, err)
+		}
+		if urls[iss.URL] {
+			bad("issuer URL %q is listed twice", iss.URL)
+		}
+		urls[iss.URL] = true
+		if iss.ClientID == "" {
+			bad("issuer %q: client_id is required", iss.Slug)
+		}
+		if iss.ClientSecret == "" {
+			bad("issuer %q: a client secret is required (client_secret, client_secret_file or %s)",
+				iss.Slug, secretEnvName(iss.Slug))
+		}
+		if !printable.MatchString(iss.DisplayName) {
+			bad("issuer %q: display_name must be 1-64 printable ASCII characters", iss.Slug)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// validIssuerURL accepts an https URL with a host and no query, fragment or
+// user info. OIDC Discovery §3 compares the issuer exactly, so the value is
+// kept as written; a trailing slash is the operator's business.
+func validIssuerURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil {
+		return fmt.Errorf("issuer URL %q does not parse", s)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" ||
+		u.Fragment != "" || strings.ContainsAny(s, "?#") {
+		return fmt.Errorf("issuer URL %q must be https with a host and no query or fragment", s)
+	}
+	return nil
+}
