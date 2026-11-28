@@ -34,8 +34,28 @@ LEM_BUILD_CACHE_MAX="${LEM_BUILD_CACHE_MAX:-12884901888}" # 12 GiB
 LEM_LABEL=org.lem.harness
 
 # lem_builder creates Lem's builder if it does not exist yet.
+# The mark a builder created here carries (an environment variable of its
+# BuildKit container): LEM_BUILDER comes from the environment, so nothing
+# prunes or removes a builder without it.
+LEM_BUILDER_MARK=LEM_HARNESS_BUILDER=1
+
+# lem_builder_is_ours succeeds if $1 (default LEM_BUILDER) is a
+# docker-container builder these scripts created.
+lem_builder_is_ours() {
+  local name="${1:-$LEM_BUILDER}"
+  [ "$(docker buildx inspect "$name" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker-container ] || return 1
+  docker inspect "buildx_buildkit_${name}0" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
+    grep -qx "$LEM_BUILDER_MARK"
+}
+
+# lem_builder creates Lem's builder if it does not exist yet, and refuses a
+# builder of that name that is not Lem's.
 lem_builder() {
-  docker buildx inspect "$LEM_BUILDER" >/dev/null 2>&1 && return 0
+  if docker buildx inspect "$LEM_BUILDER" >/dev/null 2>&1; then
+    lem_builder_is_ours && return 0
+    echo "lem: builder $LEM_BUILDER exists and is not one these scripts created; set LEM_BUILDER to another name" >&2
+    return 1
+  fi
   local conf
   conf="$(mktemp)"
   cat >"$conf" <<EOF
@@ -46,7 +66,7 @@ lem_builder() {
     keepBytes = $LEM_BUILD_CACHE_MAX
 EOF
   docker buildx create --name "$LEM_BUILDER" --driver docker-container \
-    --buildkitd-config "$conf" --bootstrap >/dev/null
+    --driver-opt "env.$LEM_BUILDER_MARK" --buildkitd-config "$conf" --bootstrap >/dev/null
   local rc=$?
   rm -f "$conf"
   return "$rc"
@@ -56,6 +76,7 @@ EOF
 # only) and prunes Lem's builder to its bound.
 lem_after_build() {
   docker image prune --force --filter "label=$LEM_LABEL" >/dev/null 2>&1 || true
+  lem_builder_is_ours || return 0
   docker buildx prune --builder "$LEM_BUILDER" --force --max-used-space "$LEM_BUILD_CACHE_MAX" >/dev/null 2>&1 ||
     docker buildx prune --builder "$LEM_BUILDER" --force --keep-storage "$LEM_BUILD_CACHE_MAX" >/dev/null 2>&1 || true
 }
