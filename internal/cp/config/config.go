@@ -67,6 +67,11 @@ const (
 	EnvSessionIdle       = "LEM_SESSION_IDLE"
 	EnvSessionAbsolute   = "LEM_SESSION_ABSOLUTE"
 	EnvTrustProxyHeaders = "LEM_TRUST_PROXY_HEADERS"
+	EnvListen            = "LEM_LISTEN"
+	EnvLogLevel          = "LEM_LOG_LEVEL"
+	EnvDashboardDir      = "LEM_DASHBOARD_DIR"
+	EnvRuntimeDir        = "LEM_RUNTIME_DIR"
+	EnvTURNSecret        = "LEM_TURN_SECRET"
 )
 
 // scalarEnv lists the variables that, when any is set, switch the control
@@ -74,6 +79,7 @@ const (
 var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
+	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret,
 }
 
 // Config is everything ADR-0002 and ADR-0003 make configurable.
@@ -98,9 +104,37 @@ type Config struct {
 	// TrustProxyHeaders makes X-Real-IP the client address for rate limits.
 	// Enable only behind a proxy that overwrites it.
 	TrustProxyHeaders bool
+	// Listen is the address the HTTP server binds (behind the TLS
+	// terminator). Default ":8082".
+	Listen string
+	// LogLevel is debug, info, warn or error. Default info.
+	LogLevel string
+	// DashboardDir is the dashboard's static build (web/dashboard), served
+	// at the public origin; RuntimeDir is the resource-frame runtime
+	// (internal/control/web), served on label hosts. Either may be empty:
+	// that part is then not served.
+	DashboardDir string
+	RuntimeDir   string
+	// TURN is the relay the control plane mints credentials for.
+	TURN TURN
 	// Issuers are the OIDC providers users can sign in with.
 	Issuers []Issuer
 }
+
+// TURN configures coturn's REST credentials (docs/operations: coturn runs
+// with use-auth-secret and static-auth-secret set to Secret).
+type TURN struct {
+	URLs   []string      // stun:, turn: and turns: URLs handed to both ends
+	Secret string        // shared with coturn; empty means no relay
+	TTL    time.Duration // credential lifetime
+}
+
+// TURN credential lifetimes: ADR-0001 makes 24 h a defect; the harness
+// caps it at 600 s.
+const (
+	DefaultTURNTTL = 10 * time.Minute
+	MaxTURNTTL     = time.Hour
+)
 
 // Issuer is one OIDC provider.
 type Issuer struct {
@@ -191,7 +225,17 @@ type fileConfig struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
 	} `json:"session"`
-	Issuers []fileIssuer `json:"issuers"`
+	Issuers      []fileIssuer `json:"issuers"`
+	Listen       *string      `json:"listen"`
+	LogLevel     *string      `json:"log_level"`
+	DashboardDir *string      `json:"dashboard_dir"`
+	RuntimeDir   *string      `json:"runtime_dir"`
+	TURN         *struct {
+		URLs       []string `json:"urls"`
+		Secret     string   `json:"secret"`
+		SecretFile string   `json:"secret_file"`
+		TTL        string   `json:"ttl"`
+	} `json:"turn"`
 }
 
 type fileIssuer struct {
@@ -279,6 +323,47 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		c.SessionAbsolute = d
 	}
 
+	c.Listen = pick(EnvListen, f.Listen)
+	if c.Listen == "" {
+		c.Listen = ":8082"
+	}
+	c.LogLevel = pick(EnvLogLevel, f.LogLevel)
+	if c.LogLevel == "" {
+		c.LogLevel = "info"
+	}
+	c.DashboardDir = pick(EnvDashboardDir, f.DashboardDir)
+	c.RuntimeDir = pick(EnvRuntimeDir, f.RuntimeDir)
+	c.TURN.TTL = DefaultTURNTTL
+	sources := 0
+	if f.TURN != nil {
+		c.TURN.URLs = f.TURN.URLs
+		if f.TURN.TTL != "" {
+			d, err := time.ParseDuration(f.TURN.TTL)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("config: turn ttl %q: %w", f.TURN.TTL, err))
+			}
+			c.TURN.TTL = d
+		}
+		if f.TURN.Secret != "" {
+			sources++
+			c.TURN.Secret = f.TURN.Secret
+		}
+		if f.TURN.SecretFile != "" {
+			sources++
+			raw, err := readFile(f.TURN.SecretFile)
+			if err != nil || !filepath.IsAbs(f.TURN.SecretFile) {
+				errs = append(errs, fmt.Errorf("config: turn secret_file must be a readable absolute path"))
+			}
+			c.TURN.Secret = strings.TrimRight(string(raw), "\r\n")
+		}
+	}
+	if v, ok := env(EnvTURNSecret); ok {
+		sources++
+		c.TURN.Secret = v
+	}
+	if sources > 1 {
+		errs = append(errs, fmt.Errorf("config: turn secret given more than once"))
+	}
 	for _, fi := range f.Issuers {
 		iss, err := loadIssuer(env, readFile, fi)
 		if err != nil {
@@ -370,6 +455,7 @@ func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (
 }
 
 var (
+	iceURL  = regexp.MustCompile(`^(stun|turn|turns):[\x21-\x7e]{1,250}$`)
 	slugRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	ldhHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	// printable is display text the CP itself accepts from configuration.
@@ -434,6 +520,34 @@ func (c *Config) Validate() error {
 		bad("session idle lifetime %s exceeds the absolute lifetime %s", c.SessionIdle, c.SessionAbsolute)
 	}
 
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		bad("log level %q must be debug, info, warn or error", c.LogLevel)
+	}
+	for name, dir := range map[string]string{"dashboard_dir": c.DashboardDir, "runtime_dir": c.RuntimeDir} {
+		if dir != "" && !filepath.IsAbs(dir) {
+			bad("%s %q must be absolute", name, dir)
+		}
+	}
+	for _, u := range c.TURN.URLs {
+		if !iceURL.MatchString(u) {
+			bad("turn url %q must be stun:, turn: or turns: followed by 1-250 printable characters", u)
+		}
+	}
+	if len(c.TURN.URLs) > 4 {
+		bad("at most 4 turn urls (the wire contract's ice_server cap)")
+	}
+	if c.TURN.TTL < time.Minute || c.TURN.TTL > MaxTURNTTL {
+		bad("turn ttl %s must be between 1m and %s", c.TURN.TTL, MaxTURNTTL)
+	}
+	hasRelay := false
+	for _, u := range c.TURN.URLs {
+		hasRelay = hasRelay || strings.HasPrefix(u, "turn:") || strings.HasPrefix(u, "turns:")
+	}
+	if hasRelay != (c.TURN.Secret != "") {
+		bad("turn: urls and a turn secret go together")
+	}
 	if len(c.Issuers) == 0 {
 		bad("at least one OIDC issuer is required")
 	}

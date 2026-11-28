@@ -95,7 +95,7 @@ func TestExampleConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := load(map[string]string{config.EnvConfig: "/etc/lem/cp.json"},
-		map[string]string{"/etc/lem/cp.json": string(raw), "/run/secrets/lem-google-client-secret": "x"})
+		map[string]string{"/etc/lem/cp.json": string(raw), "/run/secrets/lem-google-client-secret": "x", "/run/secrets/lem-turn-secret": "t"})
 	if err != nil {
 		t.Fatal(err)
 	}
