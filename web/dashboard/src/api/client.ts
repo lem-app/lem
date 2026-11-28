@@ -55,6 +55,7 @@ export interface Api {
   createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
   lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
   approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
+  revokeMachine(machineId: string): Promise<void>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -159,6 +160,11 @@ export class HttpApi implements Api {
       name: 'enrollment.approve.request',
       value: req,
     });
+  }
+
+  /** Removes a machine for good (ADR-0002 §11): an empty body, 204. */
+  async revokeMachine(machineId: string): Promise<void> {
+    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
   }
 }
 

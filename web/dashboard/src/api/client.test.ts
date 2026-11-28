@@ -87,6 +87,18 @@ describe('HttpApi', () => {
     expect(seen.length).toBe(1);
   });
 
+  it('removing a machine posts an empty body to its path, and asks for a step-up when the CP does', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    await new HttpApi(fake(204, '', seen)).revokeMachine('m_1/x');
+    expect(seen[0]?.url).toBe('/v1/machines/m_1%2Fx/revoke');
+    expect(seen[0]?.init?.method).toBe('POST');
+    expect(seen[0]?.init?.body).toBeUndefined();
+    const err = await new HttpApi(fake(401, problem(401, 'reauth_required')))
+      .revokeMachine('m_1')
+      .catch((e: unknown) => e);
+    expect((err as ProblemError).problem.code).toBe('reauth_required');
+  });
+
   it('a resource list for another machine is refused', async () => {
     const body =
       '{"machine_id":"m_2","state_id":"AAAAAAAAAAAAAAAAAAAAAA","seq":0,"resources":[],"unknown":[]}';

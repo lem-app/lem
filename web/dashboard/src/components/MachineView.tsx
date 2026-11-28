@@ -25,6 +25,7 @@ import {
   type ListenerApproval,
 } from '@/api/operations';
 import type { AppItem, InventoryItem, OperationDoc, TerminalItem } from '@/api/types';
+import { ProblemError, stepUpUrl } from '@/api/client';
 import { WireError } from '@/api/wire';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, CardContent, CardHeader, CardTitle, Input, Label } from '@/components/ui/card';
@@ -47,10 +48,31 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [termLabel, setTermLabel] = useState('shell');
   const [appLabel, setAppLabel] = useState('');
   const [appPort, setAppPort] = useState('');
+  const [removing, setRemoving] = useState<'ask' | 'step-up' | 'busy' | null>(null);
 
   const machine =
     machines.state === 'ok' ? machines.value.machines.find((m) => m.machine_id === machineId) : undefined;
   const alias = machine?.alias ?? machineId;
+  const revoked = machine?.status === 'revoked';
+
+  // Removing a machine is final (ADR-0002 §11): the confirmation names it,
+  // and the CP wants a recent sign-in, else the step-up comes first.
+  async function remove(): Promise<void> {
+    setRemoving('busy');
+    setError(null);
+    try {
+      await api.revokeMachine(machineId);
+      setRemoving(null);
+      navigate('/');
+    } catch (e) {
+      if (e instanceof ProblemError && e.problem.code === 'reauth_required') {
+        setRemoving('step-up');
+        return;
+      }
+      setRemoving(null);
+      setError(e instanceof Error ? e.message : 'Failed.');
+    }
+  }
 
   async function run(what: string, doc: OperationDoc): Promise<boolean> {
     setBusy(what);
@@ -103,10 +125,51 @@ export function MachineView({ machineId }: { machineId: string }) {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{alias}</h1>
-        <Button variant="outline" size="sm" onClick={reload}>
-          Refresh
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={reload}>
+            Refresh
+          </Button>
+          {!revoked && removing === null && (
+            <Button variant="outline" size="sm" onClick={() => setRemoving('ask')}>
+              Remove machine
+            </Button>
+          )}
+        </div>
       </div>
+      {revoked && (
+        <Alert>
+          This machine was removed. Its agent stopped, and it can only come back by enrolling again.
+        </Alert>
+      )}
+      {(removing === 'ask' || removing === 'busy') && (
+        <Alert variant="destructive" role="alertdialog" aria-label={`Remove ${alias}`}>
+          <p>
+            Remove <strong>{alias}</strong>? Its open terminals and apps close now, its agent stops, and this
+            cannot be undone: to use it again it must enroll as a new machine.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" disabled={removing === 'busy'} onClick={() => void remove()}>
+              {removing === 'busy' ? 'Removing…' : `Remove ${alias}`}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={removing === 'busy'}
+              onClick={() => setRemoving(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {removing === 'step-up' && (
+        <Alert>
+          <p>Removing a machine needs a recent sign-in.</p>
+          <Button asChild size="sm" className="mt-2">
+            <a href={stepUpUrl(`/machines/${encodeURIComponent(machineId)}`)}>Confirm it is you</a>
+          </Button>
+        </Alert>
+      )}
       {error !== null && <Alert variant="destructive">{error}</Alert>}
       {res.state === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}
       {res.state === 'error' && <Alert variant="destructive">{res.message}</Alert>}
