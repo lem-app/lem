@@ -38,6 +38,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/display"
+	"github.com/lem-app/lem/internal/agent/session"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -99,7 +100,8 @@ type Agent struct {
 
 	policyGen atomic.Uint64 // bumped on every persisted policy change
 	opsCtx    context.Context
-	opSlots   chan struct{} // bounds operation goroutines
+	opSlots   chan struct{}   // bounds operation goroutines
+	streams   *session.Budget // every connection's streams together (ADR-0004 §6.5)
 }
 
 // maxOperations bounds operations in flight on the agent.
@@ -163,6 +165,7 @@ func New(cfg Config) (*Agent, error) {
 		verifier: v,
 		enr:      *e,
 		conns:    map[string]*hostConn{},
+		streams:  session.NewAgentBudget(),
 		opSlots:  make(chan struct{}, ops),
 	}, nil
 }

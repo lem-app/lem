@@ -415,6 +415,7 @@ func (hc *hostConn) attach() {
 	}
 	s := session.New(hc.dc, auth.New(""), false)
 	s.Admit = hc.admit
+	s.Agent = hc.a.streams
 	hc.sess = s
 	hc.mu.Unlock()
 	hello, _ := json.Marshal(struct {

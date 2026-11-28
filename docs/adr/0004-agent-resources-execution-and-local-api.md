@@ -739,6 +739,24 @@ Facts that bind that design, from review 1:
 - **A read-only tmux client can still run `switch-client` key bindings** (`man tmux`, attach-session). Only the transport's `ViewOnly` confines a viewer to the granted session, so view mode needs `ViewOnly` plus a key table for view clients with no bindings.
 - **A shared `control` attachment is owner authority on that machine.** The shell runs as the owner's UID and can reach the tmux and agent sockets.
 
+### 6.5 Stream limits (ALPHA; added at integration)
+
+Admission bounds *what* a connection may reach, not *how much* of it at once. A connection's peer
+can be hostile script in the app's own origin (ADR-0003 §7), so the host bounds what it holds:
+
+| Limit | Value | Why |
+|---|---|---|
+| Open streams per connection | 64 | Each stream runs a goroutine and, for an app, holds an upstream connection; a browser needs far fewer at once. |
+| Open streams per host agent, all connections | 512 | Eight full connections. Each stream holds an upstream descriptor; this keeps the agent at half of the usual 1024 (`RLIMIT_NOFILE`'s default soft limit), the rest for its control channel, peers, tmux and state. |
+| Received, not yet taken, per stream | 1 MiB | The SWSP v4 window (unchanged). |
+| … per connection | 16 MiB | Sixteen full windows, so 64 windows cannot all be filled at once. |
+| … per host agent | 64 MiB | Bounds the agent's buffered input whatever the number of connections. |
+
+A SYN over a stream limit is reset with `{code: "busy", message: "busy"}` before admission, so it
+costs no provider work and no upstream connection. A frame over a byte limit resets its own stream
+with the same `busy`. The reset names no limit and reveals nothing of other connections. Slots and
+bytes are given back when the stream ends, however it ends.
+
 ## 7. Error taxonomy (ALPHA)
 
 ```go

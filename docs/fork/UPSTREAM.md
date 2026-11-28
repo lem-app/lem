@@ -193,6 +193,22 @@ return any other error.
 
 Tests: `TestHandlerRefusalIsTheResetItNames`, `TestStreamResetFromTheHandler`
 in the Lem file `internal/agent/session/admit_test.go`.
+
+### `session: stream and queued-byte limits`
+
+Reason: one connection could open streams without end, each admitted and
+each dialling its upstream, each queueing up to its 1 MiB window (review
+integration-go-1, S1). ADR-0004 §6.5 sets the limits.
+
+| Files | Change |
+|---|---|
+| `internal/agent/session/session.go` | Each session has a budget (`MaxStreams` 64, `MaxQueuedBytes` 16 MiB) and may share an agent's (`Session.Agent`, `AgentMaxStreams` 512, `AgentMaxQueuedBytes` 64 MiB). A SYN over a stream limit is reset `busy` before `Admit`/dispatch. |
+| `internal/agent/session/flow.go` | `enqueue` takes a frame's bytes from both budgets (over them: the stream is reset `busy`); `dequeued` and `stopNow` give them back, and `stopNow` the stream's slot. |
+
+New Lem files: `internal/agent/session/limits.go`, `limits_test.go`
+(`TestSixHundredStuckStreamsAreCapped`, `TestAgentStreamBudgetSpansSessions`,
+`TestQueuedBytesAreBoundedPerSession`). Unset budgets (a `Session` built
+without `New`) are unlimited, as upstream.
 ### `feat(runtime): ADR-0003 resource frames on the browser side`
 
 Reason: ADR-0003 (one origin per resource, the hardened dashboard↔frame

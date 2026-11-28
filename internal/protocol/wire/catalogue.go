@@ -199,7 +199,12 @@ func Catalogue() []byte {
 	w("`cid`, and closes the connection if the first frame is anything else. A peer that speaks first\n")
 	w("gets one stream-0 frame, `{\"type\":\"error\",\"message\":\"protocol: frame before session.hello\"}`,\n")
 	w("and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9\n")
-	w("step 6).\n")
+	w("step 6).\n\n")
+	w("Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams, and every connection of\n")
+	w("one host at most 512 together; a SYN beyond either is reset `{code: \"busy\", message: \"busy\"}`\n")
+	w("before admission. Received data not yet taken by the host is bounded per stream by its 1 MiB\n")
+	w("window, per connection at 16 MiB and per host at 64 MiB; a frame beyond those resets its stream\n")
+	w("with the same `busy`. The reset names no limit and nothing of other connections.\n")
 
 	w("\n## Decoding\n\n")
 	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")

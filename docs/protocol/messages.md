@@ -272,6 +272,12 @@ gets one stream-0 frame, `{"type":"error","message":"protocol: frame before sess
 and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9
 step 6).
 
+Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams, and every connection of
+one host at most 512 together; a SYN beyond either is reset `{code: "busy", message: "busy"}`
+before admission. Received data not yet taken by the host is bounded per stream by its 1 MiB
+window, per connection at 16 MiB and per host at 64 MiB; a frame beyond those resets its stream
+with the same `busy`. The reset names no limit and nothing of other connections.
+
 ## Decoding
 
 - Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,

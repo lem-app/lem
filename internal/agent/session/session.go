@@ -54,6 +54,12 @@ type Session struct {
 	// so it must not block.
 	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
 
+	// Agent, if set, is the budget every session of one agent shares
+	// (Lem: AgentMaxStreams, AgentMaxQueuedBytes). Set before the data
+	// channel opens. Each session has its own as well (budget).
+	Agent  *Budget
+	budget *Budget
+
 	// State set during the stream-0 connect handshake.
 	mu            sync.Mutex
 	connectPath   string
@@ -102,6 +108,7 @@ func New(dc *webrtc.DataChannel, pin *auth.PINAuth, verbose bool, handlers ...st
 		handlers: make(map[string]streamtype.StreamHandler, len(handlers)),
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),
+		budget:   NewBudget(MaxStreams, MaxQueuedBytes),
 	}
 	s.sendFrame = s.dcSend
 	for _, h := range handlers {
@@ -177,17 +184,28 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 
+	// Lem: the stream limits come before admission, so a SYN over them
+	// costs no provider work and no upstream connection (ADR-0004 §6.5).
+	// The slots are the stream's until stopNow.
+	slots := budgets{session: s.budget, agent: s.Agent}
+	if !slots.takeStream() {
+		s.rejectStream(frame.StreamID, BusyCode, BusyMessage)
+		return
+	}
 	handler, ok := s.dispatch(frame)
 	if !ok {
+		slots.giveStream()
 		return
 	}
 
 	s.mu.Lock()
 	if s.closed || s.streams[frame.StreamID] != nil {
 		s.mu.Unlock()
+		slots.giveStream()
 		return
 	}
 	st = newStreamState(frame.StreamID, handler, s.negotiatedVersion >= 4)
+	st.budgets = slots
 	s.streams[frame.StreamID] = st
 	s.mu.Unlock()
 	if err := st.enqueue(frame); err != nil {
