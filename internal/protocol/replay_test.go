@@ -80,6 +80,39 @@ const stopped = "trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 var stopReq = []byte(`{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":"` + stopped + `"},"args":{}}`)
 
+// The values a consumer can require are made only by the verifier: a
+// zero VerifiedOperation is not valid, and a nil or zero ConnectionLease
+// grants nothing and is already done.
+func TestSealedValues(t *testing.T) {
+	if (VerifiedOperation{}).Valid() {
+		t.Fatal("zero VerifiedOperation is valid")
+	}
+	for _, l := range []*ConnectionLease{nil, {}} {
+		if _, ok := l.Grant(); ok {
+			t.Fatal("a lease the verifier did not make grants")
+		}
+		select {
+		case <-l.Done():
+		default:
+			t.Fatal("a lease the verifier did not make is not done")
+		}
+	}
+	h := newOpHost(t, nil)
+	h.exists[Ref{Kind: KindTerminal, ID: stopped}] = true
+	op, err := h.v.VerifyOperationRequest(h.permit(t, "K", stopped, ActTerminalStop, stopReq), stopReq)
+	if err != nil || !op.Valid() || string(op.Request()) != string(stopReq) || op.Document().Key != "K" || op.Grant().Principal != h.owner {
+		t.Fatalf("verified operation: %+v %v", op, err)
+	}
+	op.Request()[0] = 'x'
+	op.Grant().Scopes[0].Actions[0] = "app.delete"
+	if op.Request()[0] != '{' || op.Grant().Scopes[0].Actions[0] != ActTerminalStop {
+		t.Fatal("VerifiedOperation is mutable through its accessors")
+	}
+	if _, err := h.v.VerifyOperationRequest(h.permit(t, "K", stopped, ActTerminalStop, stopReq), []byte(`{}`)); err == nil {
+		t.Fatal("mismatched bytes verified")
+	}
+}
+
 // A resend of a finished terminal.stop on a resource that no longer
 // exists passes item 8 only through Replay, and only as an exact replay.
 func TestOperationReplay(t *testing.T) {

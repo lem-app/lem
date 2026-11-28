@@ -357,6 +357,51 @@ func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, O
 	return g, doc, nil
 }
 
+// VerifiedOperation is an operation request that passed
+// ForOperationRequest: the grant, the exact request bytes and the parsed
+// document, bound together. Its fields are unexported, so only the
+// verifier can make one, and a consumer (the agent's resource manager)
+// can require one instead of trusting a Grant built by its caller. The
+// zero value is not valid.
+type VerifiedOperation struct {
+	grant   Grant
+	request []byte
+	doc     OperationRequest
+}
+
+// Valid reports whether o came from VerifyOperationRequest.
+func (o VerifiedOperation) Valid() bool { return o.request != nil }
+
+// Grant is the operation's grant.
+func (o VerifiedOperation) Grant() Grant {
+	g := o.grant
+	g.Scopes = make([]Scope, len(o.grant.Scopes))
+	for i, s := range o.grant.Scopes {
+		g.Scopes[i] = Scope{Resource: s.Resource, Actions: append([]Action(nil), s.Actions...)}
+	}
+	return g
+}
+
+// Request is a copy of the exact request bytes the permit was verified for.
+func (o VerifiedOperation) Request() []byte { return append([]byte(nil), o.request...) }
+
+// Document is the request document as ForOperationRequest parsed it.
+func (o VerifiedOperation) Document() OperationRequest {
+	d := o.doc
+	d.Args = append([]byte(nil), o.doc.Args...)
+	return d
+}
+
+// VerifyOperationRequest is ForOperationRequest returning the sealed
+// VerifiedOperation.
+func (v *PermitVerifier) VerifyOperationRequest(evidence, request []byte) (VerifiedOperation, error) {
+	g, d, err := v.ForOperationRequest(evidence, request)
+	if err != nil {
+		return VerifiedOperation{}, err
+	}
+	return VerifiedOperation{grant: g, request: append([]byte{}, request...), doc: d}, nil
+}
+
 // parseOperationRequest reads the document's members by exact name; any
 // other member, or a target other than exactly {kind, id}, rejects.
 func parseOperationRequest(request []byte) (OperationRequest, *RejectError) {
@@ -615,8 +660,13 @@ var _ Lease = (*ConnectionLease)(nil)
 // Grant returns the grant and whether the lease grants anything now:
 // established (the post-DTLS certificate check passed), not closed, not
 // past its end, pev not below policy_epoch_max and jti not revoked. A
-// lease found dead here is closed.
+// lease found dead here is closed. A ConnectionLease the verifier did not
+// make (nil, or a zero value) grants nothing, so a consumer that takes a
+// *ConnectionLease accepts only the verifier's leases.
 func (l *ConnectionLease) Grant() (Grant, bool) {
+	if l == nil || l.v == nil {
+		return Grant{}, false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() || !l.established {
@@ -633,8 +683,16 @@ func (l *ConnectionLease) Grant() (Grant, bool) {
 	return g, true
 }
 
-// Done is closed when the lease ends for any reason.
-func (l *ConnectionLease) Done() <-chan struct{} { return l.done }
+// Done is closed when the lease ends for any reason. For a lease the
+// verifier did not make it is already closed.
+func (l *ConnectionLease) Done() <-chan struct{} {
+	if l == nil || l.done == nil {
+		return closedChan
+	}
+	return l.done
+}
+
+var closedChan = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
 // Transport is the effective transport: relay when the permit's trn or the
 // request says relay (§8.1: the host then gathers only relay candidates).
