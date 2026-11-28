@@ -243,6 +243,19 @@ A receiver adds it with `sdpMid: "0"` and `sdpMLineIndex: 0` (`wire.ICEMid`, `wi
 `iceCandidateInit` in `lem-wire.js`). `candidate` is the attribute value without `a=`; an empty one
 marks the end of candidates. Receivers accept at most 100 per `cid`.
 
+## Data-plane frames (not seen by the control plane)
+
+These travel inside the DTLS data channel between the host and the resource frame, so no
+contract channel above carries them and the control plane never sees or relays them.
+
+| Name | Direction | When | Fields |
+|---|---|---|---|
+| `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `"session.hello"`; `cid` `id16` |
+
+The browser sends nothing on the data channel before it has received `session.hello` with its own
+`cid`, and closes the connection if the first frame is anything else. The host closes a
+connection whose peer speaks first (ADR-0002 §9 step 6).
+
 ## Decoding
 
 - Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,

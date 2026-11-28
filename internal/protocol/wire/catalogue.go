@@ -181,6 +181,15 @@ func Catalogue() []byte {
 	w("`iceCandidateInit` in `lem-wire.js`). `candidate` is the attribute value without `a=`; an empty one\n")
 	w("marks the end of candidates. Receivers accept at most 100 per `cid`.\n")
 
+	w("\n## Data-plane frames (not seen by the control plane)\n\n")
+	w("These travel inside the DTLS data channel between the host and the resource frame, so no\n")
+	w("contract channel above carries them and the control plane never sees or relays them.\n\n")
+	w("| Name | Direction | When | Fields |\n|---|---|---|---|\n")
+	w("| `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `\"session.hello\"`; `cid` `id16` |\n\n")
+	w("The browser sends nothing on the data channel before it has received `session.hello` with its own\n")
+	w("`cid`, and closes the connection if the first frame is anything else. The host closes a\n")
+	w("connection whose peer speaks first (ADR-0002 §9 step 6).\n")
+
 	w("\n## Decoding\n\n")
 	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")
 	w("  because it matches members case-insensitively and ignores unknown ones and the version.\n")
