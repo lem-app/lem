@@ -78,7 +78,7 @@ connection. The host must verify a key-bound permit itself.
    expiry. Clone detection raises alerts only and never suspends.
    - **No planned key rotation in v1:** a machine that needs a new key re-enrols.
 4. **Permits:** EdDSA JWTs.
-   - A *connection permit* names one machine and 1–16 exact resource IDs and is valid for 60 s. It is
+   - A *connection permit* names one machine and exactly one resource ID and is valid for 60 s. It is
      bound to the browser's DTLS certificate (`cnf.x5t#S256`, the RFC 8705 pattern) and carries the
      transport mode.
    - An *operation permit* binds one ADR-0004 operation key and request hash.
@@ -412,10 +412,10 @@ The header is `{"alg":"EdDSA","typ":"lem-conn+jwt","kid":…}`. Any other header
 
 **Scope grammar:**
 
-- `scp` has 1–16 entries. Each `id` is an exact ADR-0004 ID (`trm_`/`app_` followed by a ULID);
-  prefixes and wildcards cannot be expressed.
+- `scp` has exactly one entry: each resource origin holds its own connection (ADR-0003). The `id` is
+  an exact ADR-0004 ID (`trm_`/`app_` followed by a ULID); prefixes and wildcards cannot be
+  expressed.
 - `terminal` scopes take `act: ["terminal.attach"]`. `app` scopes take `["app.open"]`.
-- An `app` scope must be the only entry, which keeps per-app origins meaningful.
 - No `machine` scope is allowed in a connection permit, so there is no machine-wide attach.
   Creation is an operation (§8.2).
 
@@ -489,7 +489,7 @@ sequenceDiagram
     F->>F: cert = RTCPeerConnection.generateCertificate(ECDSA P-256)
     F->>F: fp_B = strict parse of a throwaway createOffer() with that cert
     F->>T: postMessage fp_B (exact source and origin checks)
-    T->>C: POST /v1/connections {machine, resources, fp_B, transport}
+    T->>C: POST /v1/connections {machine, resource, fp_B, transport}
     C->>C: authorize owner, mint permit P (cnf = fp_B, trn, 60 s)
     C-->>T: cid, P, host_key {pub, key_version}, ice_servers
     T->>C: signaling WSS connection.open {cid}
@@ -567,6 +567,8 @@ from a host only for `cid`s it assigned to that machine.
 - **Better seam:** where the browser lets the top page generate the certificate and hand it to the
   frame (Chromium and Firefox; WebKit refuses), the top page knows `fp_B` independently, and the relay
   residual closes. That is ADR-0003's step.
+  *Erratum (ADR-0003 revision 2): pinning is LATER in ADR-0003, not in the alpha. The v1 residual
+  in §12 stands as written, on every engine.*
 - **Cost:** the frame must exist and generate a certificate before the permit request, a few
   milliseconds. Fingerprint extraction from a throwaway `createOffer()` is used because
   `RTCCertificate.getFingerprints()` support varies by engine [A]. Browser test B-3.
@@ -669,8 +671,11 @@ get the new key from the next `POST /v1/connections`.
 - **Hostile script in a resource origin.** It holds no permit or cookie. It can use its own
   connection within the permit's exact scope. **In v1, on every browser,** it can report an external
   machine's `fp_B` to the top page and so relay its connection outside while the tab is open, plus
-  ≤ 300 s. Each "reconnect" it triggers gets a new permit with the same scope. Once ADR-0003's
-  pinning lands, this stays open only on WebKit.
+  ≤ 300 s. Each "reconnect" it triggers gets a new permit with the same scope, at most 3 per
+  resource per 5 minutes (N-30). Once ADR-0003's pinning lands, this stays open only on WebKit.
+  *Erratum (ADR-0003 revision 2): in the alpha, app script shares its origin with the connection,
+  and pinning is LATER, so this residual is open on every engine in v1. Script can also proxy its
+  own resource for an outsider with plain `fetch` while the tab is open.*
 
 | Adversary | Control | Residual | Tests |
 |---|---|---|---|
@@ -716,7 +721,7 @@ overlap, the row says how each is tested alone.
 | N-14 | `identity.key` 0644 → agent refuses to start. CP with an untrusted certificate → agent refuses. Reused or stale challenge → 4001. Revoked machine → 4010, no retry. Agent offline 30 days → reconnects with no human | Key permissions; TLS; challenge; status; no expiry |
 | N-15 | `connection.request` with any invalid permit → no PC, **no candidates gathered** | Verify before PC |
 | N-16 | Validly signed permits, one defect each: each missing claim (`exp` with `WithExpirationRequired` disabled); swapped `typ` between conn and op permits; `jku`/`jwk`/`x5c`/`crit`; `kid` from a previous session's set; `aud` as an array or for another machine; other `ten`; stale `mkv`; `cid` mismatch; `exp−iat > 120`; `nbf` 60 s ahead; `pev < max`; revoked `jti` → all rejected | §8.3 items 2–7 |
-| N-17 | 17 scopes; a prefix or wildcard ID; a `machine` scope in a conn permit; an app plus another resource; a nonexistent ID → host rejects. CP refuses to mint each (separate test) | Scope grammar, host and CP |
+| N-17 | 2 scopes; a prefix or wildcard ID; a `machine` scope in a conn permit; an app plus another resource; a nonexistent ID → host rejects. CP refuses to mint each (separate test) | Scope grammar, host and CP |
 | N-18 | SYN for a resource outside `scp`, and for `app_B` under an `app_A` permit → `not_found` | ADR-0004 admission against the exact scope |
 | N-19 | Signaling replaces `fp_H` → browser aborts before answering | `M_host` check |
 | N-20 | Signaling replaces `fp_B` in the answer → host rejects before `SetRemoteDescription` | Certificate binding |
@@ -729,7 +734,7 @@ overlap, the row says how each is tested alone.
 | N-27 | Control channel cut during a session → closed at 300 s. Logout → closed within 5 s, and after an agent restart the same permit is refused (ADR-0004 T31). Revoke arriving between request and answer → never established | Lease; revoke; handshake re-check |
 | N-28 | Connection's own session revoked while the same user has another live session → that connection is closed. The opening signaling WSS is closed while the DataChannel stays up → the host closes the connection within 300 s | Lease tied to its own principal and its opening socket |
 | N-29 | First stream-0 frame is not `session.hello` → browser closes. Answer after 30 s → rejected. A 17 KiB `connection.request` → dropped | Framing discipline, deadline, size |
-| N-30 | Frame script posts `fp_B` from a window other than the frame, or from another origin → ignored. No frame message type causes a permit request; permits come only from top-page decisions. Reconnects are rate limited | postMessage source and origin; top-page-only permit requests; reconnect limit (each tested separately) |
+| N-30 | Frame script posts `fp_B` from a window other than the frame, or from another origin → ignored. No frame message type causes a permit request; permits come only from top-page decisions. Reconnects are limited to 3 per resource per 5 minutes, enforced by the top page | postMessage source and origin; top-page-only permit requests; reconnect limit (each tested separately) |
 | N-31 | `return_to` values `//evil`, `/\evil`, `https://evil`, and their percent-encoded forms → redirect goes to `/` | `return_to` validation |
 | V | `protocol/identity-v1-vectors.json` passes in Go and TS (§5) | Encodings |
 
