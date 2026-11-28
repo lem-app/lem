@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package wire
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+)
+
+// The Go side of schema.json. Every type here is registered for its
+// channel and message name in registry.go, and TestTypesMatchSchema checks
+// member names, optionality and nesting against the schema. Binary values
+// are base64url strings, IDs are strings in the ratified formats, and
+// times are Unix milliseconds.
+//
+// Optional members are pointers, or strings with omitempty whose schema
+// minimum length is at least 1, so "absent" and "present" never blur.
+
+// Envelope opens every control and signaling message.
+type Envelope struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+// FrameEnvelope opens every postMessage between the dashboard and a frame.
+type FrameEnvelope struct {
+	V int    `json:"v"`
+	T string `json:"t"`
+}
+
+// ---- shared shapes ----
+
+// Ref names a resource, or the machine itself for *.create.
+type Ref struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// ICEServer is one STUN/TURN server. TURN credentials are minted by the
+// CP for one connection (ADR-0001).
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+// Anchor is one permit-signing key of a control session.
+type Anchor struct {
+	Kid string `json:"kid"`
+	Pub string `json:"pub"`
+}
+
+// Principal is {iss, sub, ten}.
+type Principal struct {
+	Iss string `json:"iss"`
+	Sub string `json:"sub"`
+	Ten string `json:"ten"`
+}
+
+// OpError is ADR-0004 §7 Error as it may leave the agent: Detail never does.
+type OpError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+
+// Upstream is an app's upstream as inventory shows it.
+type Upstream struct {
+	Kind   string `json:"kind"`
+	Port   int    `json:"port"`
+	Family string `json:"family"`
+}
+
+// InventoryItem is the ADR-0004 §9 allowlist. The schema admits a terminal
+// item or an app item, never a mixture; the terminal-only and app-only
+// members are therefore optional here.
+type InventoryItem struct {
+	Ref            Ref       `json:"ref"`
+	Label          string    `json:"label"`
+	Recovered      *bool     `json:"recovered,omitempty"`
+	CreatedAt      int64     `json:"created_at"`
+	UpdatedAt      int64     `json:"updated_at"`
+	State          string    `json:"state,omitempty"`
+	ExitCode       *int      `json:"exit_code,omitempty"`
+	Attached       *int      `json:"attached,omitempty"`
+	LastAttachedAt *int64    `json:"last_attached_at,omitempty"`
+	Unavailable    *bool     `json:"unavailable,omitempty"`
+	Upstream       *Upstream `json:"upstream,omitempty"`
+	Published      *bool     `json:"published,omitempty"`
+	Reachability   string    `json:"reachability,omitempty"`
+}
+
+// Capability is one provider's capabilities in hello.
+type Capability struct {
+	Provider  string   `json:"provider"`
+	Available bool     `json:"available"`
+	Reason    string   `json:"reason,omitempty"`
+	Version   string   `json:"version,omitempty"`
+	Has       []string `json:"has"`
+}
+
+// Hints are the agent's self-description at enrollment start, display only.
+type Hints struct {
+	Hostname     string `json:"hostname,omitempty"`
+	OS           string `json:"os,omitempty"`
+	AgentVersion string `json:"agent_version,omitempty"`
+}
+
+// ---- control channel (agent <-> CP) ----
+
+type AuthChallenge struct {
+	Envelope
+	Challenge string `json:"challenge"`
+}
+
+type AuthResponse struct {
+	Envelope
+	MachineID       string `json:"machine_id"`
+	KeyVersion      uint32 `json:"key_version"`
+	ContinuityToken string `json:"continuity_token,omitempty"`
+	AgentTime       int64  `json:"agent_time"`
+	Sig             string `json:"sig"`
+}
+
+type AuthOK struct {
+	Envelope
+	ContinuityNext string   `json:"continuity_next"`
+	PermitAnchors  []Anchor `json:"permit_anchors"`
+}
+
+type Hello struct {
+	Envelope
+	AgentVersion string       `json:"agent_version"`
+	Proto        []int        `json:"proto"`
+	MachineID    string       `json:"machine_id"`
+	StateID      string       `json:"state_id"`
+	InventorySeq uint64       `json:"inventory_seq"`
+	Degraded     string       `json:"degraded,omitempty"`
+	Capabilities []Capability `json:"capabilities"`
+}
+
+type HelloAck struct {
+	Envelope
+	ServerTime  int64  `json:"server_time"`
+	PolicyEpoch uint64 `json:"policy_epoch"`
+}
+
+type ContinuityAck struct {
+	Envelope
+}
+
+type Heartbeat struct {
+	Envelope
+	TS int64 `json:"ts"`
+}
+
+type InventorySnapshot struct {
+	Envelope
+	StateID   string          `json:"state_id"`
+	Seq       uint64          `json:"seq"`
+	Resources []InventoryItem `json:"resources"`
+}
+
+type InventoryAck struct {
+	Envelope
+	Seq uint64 `json:"seq"`
+}
+
+// OperationRequestMsg carries the operation document's exact bytes
+// (base64url) and its permit. Decode the bytes only through
+// protocol.PermitVerifier.ForOperationRequest.
+type OperationRequestMsg struct {
+	Envelope
+	Request string `json:"request"`
+	Permit  string `json:"permit"`
+}
+
+type OperationResult struct {
+	Envelope
+	Key    string   `json:"key"`
+	OpID   string   `json:"op_id,omitempty"`
+	State  string   `json:"state"`
+	Target *Ref     `json:"target,omitempty"`
+	Error  *OpError `json:"error,omitempty"`
+}
+
+type PolicyRevoke struct {
+	Envelope
+	Epoch     uint64   `json:"epoch"`
+	PermitIDs []string `json:"permit_ids"`
+}
+
+type LeaseExtend struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
+type ConnectionRequest struct {
+	Envelope
+	CID        string      `json:"cid"`
+	Permit     string      `json:"permit"`
+	Transport  string      `json:"transport,omitempty"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
+// ConnectionOffer is the host's offer; the same shape on both channels.
+type ConnectionOffer struct {
+	Envelope
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
+	HP  string `json:"hp"`
+}
+
+// ConnectionAnswer is the browser's answer; the same shape on both channels.
+type ConnectionAnswer struct {
+	Envelope
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
+}
+
+// ConnectionICE is a trickled candidate; the same shape on both channels.
+type ConnectionICE struct {
+	Envelope
+	CID       string `json:"cid"`
+	Candidate string `json:"candidate"`
+}
+
+// AgentConnectionError is the host's refusal, with its audit reason.
+type AgentConnectionError struct {
+	Envelope
+	CID    string `json:"cid"`
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// ConnectionEstablished is the same shape on both channels.
+type ConnectionEstablished struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
+// ConnectionClosed is the same shape on both channels.
+type ConnectionClosed struct {
+	Envelope
+	CID    string `json:"cid"`
+	Reason string `json:"reason"`
+}
+
+type Disconnect struct {
+	Envelope
+	Code   int    `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// ---- signaling channel (browser <-> CP) ----
+
+type ConnectionOpen struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
+// BrowserConnectionError is what the browser sees: no reason.
+type BrowserConnectionError struct {
+	Envelope
+	CID  string `json:"cid"`
+	Code string `json:"code"`
+}
+
+type ConnectionClientError struct {
+	Envelope
+	CID  string `json:"cid"`
+	Code string `json:"code"`
+}
+
+// BrowserOperationResult is the agent's result as relayed to the session.
+type BrowserOperationResult struct {
+	Envelope
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	OpID      string   `json:"op_id,omitempty"`
+	State     string   `json:"state"`
+	Target    *Ref     `json:"target,omitempty"`
+	Error     *OpError `json:"error,omitempty"`
+}
+
+// ---- HTTP bodies ----
+
+type EnrollmentStartRequest struct {
+	DevicePub string `json:"device_pub"`
+	Hints     Hints  `json:"hints"`
+}
+
+type EnrollmentStartResponse struct {
+	EnrollmentID    string `json:"enrollment_id"`
+	DeviceCode      string `json:"device_code"`
+	UserCode        string `json:"user_code"`
+	VerificationURI string `json:"verification_uri"`
+	EnrollChallenge string `json:"enroll_challenge"`
+	ExpiresIn       int    `json:"expires_in"`
+	Interval        int    `json:"interval"`
+}
+
+type EnrollmentExchangeRequest struct {
+	DeviceCode string `json:"device_code"`
+}
+
+type Approver struct {
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Issuer        string `json:"issuer"`
+}
+
+type Tenant struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type EnrollmentExchangeResponse struct {
+	EnrollmentID      string   `json:"enrollment_id"`
+	Approver          Approver `json:"approver"`
+	Tenant            Tenant   `json:"tenant"`
+	OwnerUserID       string   `json:"owner_user_id"`
+	ReplacesMachineID string   `json:"replaces_machine_id,omitempty"`
+}
+
+type EnrollmentConfirmRequest struct {
+	DeviceCode string `json:"device_code"`
+	Decision   string `json:"decision"`
+	Sig        string `json:"sig"`
+}
+
+type EnrollmentConfirmResponse struct {
+	MachineID       string    `json:"machine_id"`
+	KeyVersion      uint32    `json:"key_version"`
+	Owner           Principal `json:"owner"`
+	ContinuityToken string    `json:"continuity_token"`
+	PermitAnchors   []Anchor  `json:"permit_anchors"`
+}
+
+type EnrollmentLookupRequest struct {
+	UserCode string `json:"user_code"`
+}
+
+type EnrollmentLookupResponse struct {
+	EnrollmentID   string `json:"enrollment_id"`
+	Hints          Hints  `json:"hints"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	StartNetwork   string `json:"start_network"`
+	ExpiresAt      int64  `json:"expires_at"`
+}
+
+type EnrollmentApproveRequest struct {
+	UserCode          string `json:"user_code"`
+	TenantID          string `json:"tenant_id"`
+	Alias             string `json:"alias"`
+	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+}
+
+type ConnectionCreateRequest struct {
+	MachineID string `json:"machine_id"`
+	Resource  string `json:"resource"`
+	FPB       string `json:"fp_b"`
+	Transport string `json:"transport"`
+}
+
+type HostKey struct {
+	Pub        string `json:"pub"`
+	KeyVersion uint32 `json:"key_version"`
+}
+
+type ConnectionCreateResponse struct {
+	CID        string      `json:"cid"`
+	Permit     string      `json:"permit"`
+	HostKey    HostKey     `json:"host_key"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
+type OperationCreateRequest struct {
+	MachineID string `json:"machine_id"`
+	Request   string `json:"request"`
+}
+
+type OperationCreateResponse struct {
+	Key string `json:"key"`
+}
+
+type MachineSummary struct {
+	MachineID  string `json:"machine_id"`
+	Alias      string `json:"alias"`
+	Status     string `json:"status"`
+	Online     bool   `json:"online"`
+	KeyVersion uint32 `json:"key_version"`
+	LastSeen   *int64 `json:"last_seen,omitempty"`
+}
+
+type MachineListResponse struct {
+	Machines []MachineSummary `json:"machines"`
+}
+
+type ResourceListResponse struct {
+	MachineID string          `json:"machine_id"`
+	StateID   string          `json:"state_id"`
+	Seq       uint64          `json:"seq"`
+	Resources []InventoryItem `json:"resources"`
+	Unknown   []Ref           `json:"unknown"`
+}
+
+// LogoutRequest is the empty body of POST /auth/logout.
+type LogoutRequest struct{}
+
+// Problem is the RFC 9457 error body. Use NewProblem: it fixes title and
+// status by code, so two refusals with the same code are byte-identical.
+type Problem struct {
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Code   string `json:"code"`
+}
+
+// ---- frame postMessage (dashboard <-> resource frame) ----
+
+type FrameUpstream struct {
+	Port   int    `json:"port"`
+	Family string `json:"family"`
+}
+
+type FrameInit struct {
+	FrameEnvelope
+	Kind       string         `json:"kind"`
+	UserID     string         `json:"user_id"`
+	MachineID  string         `json:"machine_id"`
+	ResourceID string         `json:"resource_id"`
+	Upstream   *FrameUpstream `json:"upstream,omitempty"`
+}
+
+type FramePrepare struct{ FrameEnvelope }
+
+type FrameOffer struct {
+	FrameEnvelope
+	CID        string      `json:"cid"`
+	SDP        string      `json:"sdp"`
+	ICEServers []ICEServer `json:"ice_servers"`
+	Transport  string      `json:"transport"`
+}
+
+type FrameICE struct {
+	FrameEnvelope
+	CID       string `json:"cid"`
+	Candidate string `json:"candidate"`
+}
+
+type FrameClose struct {
+	FrameEnvelope
+	CID    string `json:"cid"`
+	Reason string `json:"reason"`
+}
+
+type FrameReady struct {
+	FrameEnvelope
+	Build string `json:"build"`
+}
+
+type FrameFP struct {
+	FrameEnvelope
+	FPB string `json:"fp_b"`
+}
+
+type FrameAnswer struct {
+	FrameEnvelope
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
+}
+
+type FrameState struct {
+	FrameEnvelope
+	CID string `json:"cid"`
+	S   string `json:"s"`
+}
+
+type FrameClear struct{ FrameEnvelope }
+
+type FrameCleared struct{ FrameEnvelope }
+
+// ---- operation documents ----
+
+// TerminalCreateArgs etc. are the args member per kind (ADR-0004 §9).
+type TerminalCreateArgs struct {
+	Label string `json:"label"`
+	Cols  int    `json:"cols"`
+	Rows  int    `json:"rows"`
+	Cwd   string `json:"cwd,omitempty"`
+}
+
+type AppCreateArgs struct {
+	Label       string       `json:"label"`
+	Port        int          `json:"port"`
+	Addr        string       `json:"addr,omitempty"`
+	ListenerUID *ListenerUID `json:"listener_uid,omitempty"`
+}
+
+// EmptyArgs is the args of terminal.stop and app.delete.
+type EmptyArgs struct{}
+
+// ListenerUID is a UID, or "none": no listener row may exist (ADR-0004 §4.2).
+type ListenerUID struct {
+	None bool
+	UID  uint32
+}
+
+func (u ListenerUID) MarshalJSON() ([]byte, error) {
+	if u.None {
+		return []byte(`"none"`), nil
+	}
+	return []byte(strconv.FormatUint(uint64(u.UID), 10)), nil
+}
+
+func (u *ListenerUID) UnmarshalJSON(b []byte) error {
+	if string(b) == `"none"` {
+		*u = ListenerUID{None: true}
+		return nil
+	}
+	n, err := strconv.ParseUint(string(b), 10, 32)
+	if err != nil {
+		return fmt.Errorf("listener_uid: %w", err)
+	}
+	*u = ListenerUID{UID: uint32(n)}
+	return nil
+}
+
+type TerminalCreate struct {
+	Key    string             `json:"key"`
+	Kind   string             `json:"kind"`
+	Target Ref                `json:"target"`
+	Args   TerminalCreateArgs `json:"args"`
+}
+
+type TerminalStop struct {
+	Key    string    `json:"key"`
+	Kind   string    `json:"kind"`
+	Target Ref       `json:"target"`
+	Args   EmptyArgs `json:"args"`
+}
+
+type AppCreate struct {
+	Key    string        `json:"key"`
+	Kind   string        `json:"kind"`
+	Target Ref           `json:"target"`
+	Args   AppCreateArgs `json:"args"`
+}
+
+type AppDelete struct {
+	Key    string    `json:"key"`
+	Kind   string    `json:"kind"`
+	Target Ref       `json:"target"`
+	Args   EmptyArgs `json:"args"`
+}
+
+var _ json.Marshaler = ListenerUID{}

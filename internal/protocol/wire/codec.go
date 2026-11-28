@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package wire is the message contract between the control plane, the host
+// agent, the dashboard and the resource frames: Go types with explicit
+// JSON encodings, strict decoders and size caps for every message that
+// crosses a boundary under ADR-0002, ADR-0003 and ADR-0004. The contract
+// itself is schema.json; docs/protocol/messages.md is generated from it.
+//
+// Decoding is strict everywhere: one JSON object, valid UTF-8, at most four
+// levels deep, no member duplicated even under ASCII case folding, no
+// unknown member, no unknown message type, canonical non-negative integers,
+// and every value within its caps. It has no network code.
+package wire
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+// Channel names.
+const (
+	ChanControl   = "control"
+	ChanSignaling = "signaling"
+	ChanHTTP      = "http"
+	ChanFrame     = "frame"
+	ChanOperation = "operation"
+)
+
+// Version is the one negotiated version of every enveloped channel; a
+// message with any other v is refused (control: close 4002).
+const Version = 1
+
+// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B).
+const (
+	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
+	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
+	CloseProtocol   = 4002 // oversize, malformed, unknown type or member, other v
+	CloseSuperseded = 4009 // a newer session of the same machine
+	CloseRevoked    = 4010 // the machine is revoked: stop retrying
+)
+
+type key struct{ channel, name string }
+
+// registry maps every schema message to its Go type.
+var registry = map[key]reflect.Type{}
+var names = map[key]string{} // channel + Go type name -> message name
+
+func reg(channel, name string, v any) {
+	t := reflect.TypeOf(v)
+	registry[key{channel, name}] = t
+	names[key{channel, t.Name()}] = name
+}
+
+func init() {
+	for _, r := range []struct {
+		name string
+		v    any
+	}{
+		{"auth.challenge", AuthChallenge{}}, {"auth.response", AuthResponse{}}, {"auth.ok", AuthOK{}},
+		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"continuity.ack", ContinuityAck{}},
+		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
+		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
+		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
+		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
+		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.error", AgentConnectionError{}}, {"connection.established", ConnectionEstablished{}},
+		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
+	} {
+		reg(ChanControl, r.name, r.v)
+	}
+	for _, r := range []struct {
+		name string
+		v    any
+	}{
+		{"connection.open", ConnectionOpen{}}, {"connection.offer", ConnectionOffer{}},
+		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
+		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
+		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
+	} {
+		reg(ChanSignaling, r.name, r.v)
+	}
+	for _, r := range []struct {
+		name string
+		v    any
+	}{
+		{"enrollment.start.request", EnrollmentStartRequest{}}, {"enrollment.start.response", EnrollmentStartResponse{}},
+		{"enrollment.exchange.request", EnrollmentExchangeRequest{}}, {"enrollment.exchange.response", EnrollmentExchangeResponse{}},
+		{"enrollment.confirm.request", EnrollmentConfirmRequest{}}, {"enrollment.confirm.response", EnrollmentConfirmResponse{}},
+		{"enrollment.lookup.request", EnrollmentLookupRequest{}}, {"enrollment.lookup.response", EnrollmentLookupResponse{}},
+		{"enrollment.approve.request", EnrollmentApproveRequest{}},
+		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
+		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
+		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
+		{"auth.logout.request", LogoutRequest{}}, {"problem", Problem{}},
+	} {
+		reg(ChanHTTP, r.name, r.v)
+	}
+	for _, r := range []struct {
+		name string
+		v    any
+	}{
+		{"init", FrameInit{}}, {"prepare", FramePrepare{}}, {"offer", FrameOffer{}}, {"ice", FrameICE{}},
+		{"close", FrameClose{}}, {"ready", FrameReady{}}, {"fp", FrameFP{}}, {"answer", FrameAnswer{}},
+		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
+	} {
+		reg(ChanFrame, r.name, r.v)
+	}
+	for _, r := range []struct {
+		name string
+		v    any
+	}{
+		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
+		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}},
+	} {
+		reg(ChanOperation, r.name, r.v)
+	}
+}
+
+// Validate checks raw against the contract and returns the message name.
+// For the http channel the caller names the body it expects (name); for
+// enveloped channels the discriminator names it and name must be "".
+func Validate(channel, name string, raw []byte) (string, error) {
+	c, ok := theSchema.Channel(channel)
+	if !ok {
+		return "", errAt(channel, "unknown channel")
+	}
+	if len(raw) > c.MaxBytes {
+		return "", errAt(channel, "message of %d bytes over the %d cap", len(raw), c.MaxBytes)
+	}
+	if c.Discriminator == "" {
+		m, ok := c.Message(name)
+		if !ok {
+			return "", errAt(channel, "unknown body %q", name)
+		}
+		if m.Empty {
+			if len(raw) != 0 {
+				return "", errAt(name, "body must be empty")
+			}
+			return name, nil
+		}
+		if m.MaxBytes > 0 && len(raw) > m.MaxBytes {
+			return "", errAt(name, "body of %d bytes over the %d cap", len(raw), m.MaxBytes)
+		}
+		doc, err := protocol.ParseStrictObject(raw)
+		if err != nil {
+			return "", errAt(name, "%v", err)
+		}
+		return name, theSchema.checkMembers(m.Fields, m.Optional, doc, name)
+	}
+	if name != "" {
+		return "", errAt(channel, "enveloped channel: the message names itself")
+	}
+	doc, err := protocol.ParseStrictObject(raw)
+	if err != nil {
+		return "", errAt(channel, "%v", err)
+	}
+	var disc string
+	if d, ok := doc[c.Discriminator]; ok {
+		disc, err = decodeString(d)
+	}
+	if err != nil || disc == "" {
+		return "", errAt(channel+"."+c.Discriminator, "missing or not a string")
+	}
+	m, ok := c.Message(disc)
+	if !ok {
+		return "", errAt(channel+"."+c.Discriminator, "unknown message type %q", disc)
+	}
+	if m.MaxBytes > 0 && len(raw) > m.MaxBytes {
+		return "", errAt(disc, "message of %d bytes over the %d cap", len(raw), m.MaxBytes)
+	}
+	fields := append(append([]Field{{Name: c.Discriminator, Spec: &Spec{Type: "string", MinLen: 1}}}, c.Envelope...), m.Fields...)
+	return disc, theSchema.checkMembers(fields, m.Optional, doc, disc)
+}
+
+// Decode validates raw and decodes it into the message's Go type, returned
+// as a pointer (for example *AuthChallenge). See Validate for name.
+func Decode(channel, name string, raw []byte) (any, error) {
+	n, err := Validate(channel, name, raw)
+	if err != nil {
+		return nil, err
+	}
+	t, ok := registry[key{channel, n}]
+	if !ok {
+		return nil, errAt(n, "no Go type")
+	}
+	v := reflect.New(t)
+	if len(raw) == 0 {
+		return v.Interface(), nil
+	}
+	if err := json.Unmarshal(raw, v.Interface()); err != nil {
+		return nil, errAt(n, "%v", err)
+	}
+	return v.Interface(), nil
+}
+
+// Encode fills the envelope (v and the discriminator) of msg, a message
+// value or pointer of a registered type, marshals it and validates the
+// result: a sender cannot emit what a receiver would refuse.
+func Encode(channel string, msg any) ([]byte, error) {
+	rv := reflect.ValueOf(msg)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	name, ok := names[key{channel, rv.Type().Name()}]
+	if !ok {
+		return nil, fmt.Errorf("wire: %s is not a %s message", rv.Type().Name(), channel)
+	}
+	cp := reflect.New(rv.Type()).Elem()
+	cp.Set(rv)
+	switch e := cp.Addr().Interface().(type) {
+	case envelopeSetter:
+		e.setEnvelope(name)
+	}
+	if c, _ := theSchema.Channel(channel); c.Discriminator == "" {
+		if m, _ := c.Message(name); m.Empty {
+			return []byte{}, nil
+		}
+	}
+	b, err := json.Marshal(cp.Interface())
+	if err != nil {
+		return nil, err
+	}
+	vname := ""
+	if channel == ChanHTTP {
+		vname = name
+	}
+	if _, err := Validate(channel, vname, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+type envelopeSetter interface{ setEnvelope(name string) }
+
+func (e *Envelope) setEnvelope(name string)      { e.V, e.Type = Version, name }
+func (e *FrameEnvelope) setEnvelope(name string) { e.V, e.T = Version, name }
+
+func (d *TerminalCreate) setEnvelope(string) { d.Kind = "terminal.create" }
+func (d *TerminalStop) setEnvelope(string)   { d.Kind = "terminal.stop" }
+func (d *AppCreate) setEnvelope(string)      { d.Kind = "app.create" }
+func (d *AppDelete) setEnvelope(string)      { d.Kind = "app.delete" }
+
+// NewProblem returns the problem body for a code. Title and status are
+// fixed by code, so an unknown resource and one the caller may not see get
+// identical bytes (ADR-0002 §4): there is no "forbidden" for resources.
+func NewProblem(code string) (Problem, error) {
+	p, ok := problems[code]
+	if !ok {
+		return Problem{}, fmt.Errorf("wire: unknown problem code %q", code)
+	}
+	return p, nil
+}
+
+var problems = map[string]Problem{}
+
+func init() {
+	for _, p := range []struct {
+		code, title string
+		status      int
+	}{
+		{"bad_request", "Bad request", 400},
+		{"unauthenticated", "Sign-in required", 401},
+		{"reauth_required", "Recent sign-in required", 401},
+		{"forbidden_origin", "Origin not allowed", 403},
+		{"not_found", "Not found", 404},
+		{"conflict", "Conflict", 409},
+		{"too_large", "Request too large", 413},
+		{"rate_limited", "Too many requests", 429},
+		{"unavailable", "Unavailable", 503},
+		{"authorization_pending", "Authorization pending", 400},
+		{"slow_down", "Slow down", 400},
+		{"expired_token", "Expired", 400},
+		{"access_denied", "Denied", 400},
+	} {
+		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
+	}
+}

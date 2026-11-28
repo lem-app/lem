@@ -38,6 +38,11 @@ var errStrictJSON = errors.New("protocol: JSON rejected by strict parser")
 
 const maxJSONDepth = 4
 
+// ParseStrictObject is strictObject for other Lem packages (the wire
+// contract): one JSON object, valid UTF-8, at most four levels deep, no
+// member duplicated even under ASCII case folding, at any level.
+func ParseStrictObject(b []byte) (map[string]json.RawMessage, error) { return strictObject(b) }
+
 // strictObject parses b as one JSON object under the rules above and
 // returns its members, undecoded.
 func strictObject(b []byte) (map[string]json.RawMessage, error) {

@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package wire
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const root = "../../.."
+
+type vcase struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	JSON string `json:"json"`
+	OK   bool   `json:"ok"`
+}
+
+func loadCases(t testing.TB, channel string) []vcase {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", channel+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Channel string  `json:"channel"`
+		Cases   []vcase `json:"cases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Channel != channel || len(f.Cases) == 0 {
+		t.Fatalf("%s: bad vector file", channel)
+	}
+	return f.Cases
+}
+
+// validateCase is what an implementation decides for a vector.
+func validateCase(channel string, c vcase) (string, error) {
+	name := ""
+	if channel == ChanHTTP {
+		name = c.Name
+	}
+	return Validate(channel, name, []byte(c.JSON))
+}
+
+// TestVectors: every golden example is accepted or refused as it says,
+// and every accepted one decodes into its Go type and encodes back to the
+// same bytes.
+func TestVectors(t *testing.T) {
+	for _, ch := range Contract().Channels {
+		seen := map[string]bool{}
+		for _, c := range loadCases(t, ch.Name) {
+			got, err := validateCase(ch.Name, c)
+			if c.OK != (err == nil) {
+				t.Errorf("%s/%s: ok=%v, Validate: %v", ch.Name, c.ID, c.OK, err)
+				continue
+			}
+			if !c.OK {
+				continue
+			}
+			if got != c.Name {
+				t.Errorf("%s/%s: decoded as %q, want %q", ch.Name, c.ID, got, c.Name)
+			}
+			seen[c.Name] = true
+			name := ""
+			if ch.Name == ChanHTTP {
+				name = c.Name
+			}
+			v, err := Decode(ch.Name, name, []byte(c.JSON))
+			if err != nil {
+				t.Errorf("%s/%s: Decode: %v", ch.Name, c.ID, err)
+				continue
+			}
+			b, err := Encode(ch.Name, v)
+			if err != nil {
+				t.Errorf("%s/%s: Encode: %v", ch.Name, c.ID, err)
+				continue
+			}
+			if !bytes.Equal(b, []byte(c.JSON)) {
+				t.Errorf("%s/%s: round trip\n got %s\nwant %s", ch.Name, c.ID, b, c.JSON)
+			}
+		}
+		for _, m := range ch.Messages {
+			if !seen[m.Name] {
+				t.Errorf("%s/%s: no accepted example", ch.Name, m.Name)
+			}
+		}
+	}
+}
+
+// TestTypesMatchSchema: every schema message has a Go type and vice
+// versa, and member names, optionality and nested objects agree.
+func TestTypesMatchSchema(t *testing.T) {
+	n := 0
+	for _, ch := range Contract().Channels {
+		for _, m := range ch.Messages {
+			typ, ok := registry[key{ch.Name, m.Name}]
+			if !ok {
+				t.Errorf("%s/%s: no Go type", ch.Name, m.Name)
+				continue
+			}
+			n++
+			fields := append([]Field(nil), m.Fields...)
+			if ch.Discriminator != "" {
+				fields = append(append([]Field{{Name: ch.Discriminator, Spec: &Spec{Type: "string"}}}, ch.Envelope...), fields...)
+			}
+			checkStruct(t, ch.Name+"/"+m.Name, typ, fields, m.Optional)
+		}
+	}
+	if n != len(registry) {
+		t.Errorf("%d registered types, %d schema messages", len(registry), n)
+	}
+}
+
+type goField struct {
+	name      string
+	omitempty bool
+	typ       reflect.Type
+}
+
+func jsonFields(t reflect.Type) []goField {
+	var out []goField
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Anonymous {
+			out = append(out, jsonFields(f.Type)...)
+			continue
+		}
+		tag := f.Tag.Get("json")
+		name, opts, _ := strings.Cut(tag, ",")
+		out = append(out, goField{name: name, omitempty: strings.Contains(opts, "omitempty"), typ: f.Type})
+	}
+	return out
+}
+
+func checkStruct(t *testing.T, where string, typ reflect.Type, fields []Field, optional map[string]bool) {
+	t.Helper()
+	gf := jsonFields(typ)
+	byName := map[string]goField{}
+	for _, f := range gf {
+		byName[f.name] = f
+	}
+	if len(gf) != len(fields) {
+		t.Errorf("%s: Go has %d members, schema %d", where, len(gf), len(fields))
+	}
+	for _, f := range fields {
+		g, ok := byName[f.Name]
+		if !ok {
+			t.Errorf("%s: schema member %q missing in Go", where, f.Name)
+			continue
+		}
+		if optional[f.Name] && !g.omitempty && g.typ.Kind() != reflect.Pointer {
+			t.Errorf("%s.%s: optional in the schema, always sent by Go", where, f.Name)
+		}
+		if !optional[f.Name] && g.omitempty {
+			t.Errorf("%s.%s: required in the schema, omitempty in Go", where, f.Name)
+		}
+		sp := Contract().Resolve(f.Spec)
+		gt := g.typ
+		for gt.Kind() == reflect.Pointer {
+			gt = gt.Elem()
+		}
+		if sp.Type == "object" && len(sp.OneOf) == 0 && gt.Kind() == reflect.Struct && gt != reflect.TypeOf(ListenerUID{}) {
+			checkStruct(t, where+"."+f.Name, gt, sp.Fields, sp.Optional)
+		}
+		if sp.Type == "array" && gt.Kind() == reflect.Slice {
+			it := Contract().Resolve(sp.Items)
+			if it.Type == "object" && len(it.OneOf) == 0 && gt.Elem().Kind() == reflect.Struct {
+				checkStruct(t, where+"."+f.Name+"[]", gt.Elem(), it.Fields, it.Optional)
+			}
+		}
+	}
+}
+
+func TestCatalogueIsCurrent(t *testing.T) {
+	got, err := os.ReadFile(filepath.Join(root, "docs", "protocol", "messages.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, Catalogue()) {
+		t.Fatal("docs/protocol/messages.md differs from the schema; run go run ./internal/protocol/wire/gen -root .")
+	}
+}
+
+// The not_found body is one fixed byte string: an unknown resource and an
+// unauthorised one cannot be told apart, and there is no forbidden code.
+func TestProblemNotFoundIsFixed(t *testing.T) {
+	p, err := NewProblem("not_found")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Encode(ChanHTTP, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"type":"about:blank","title":"Not found","status":404,"code":"not_found"}` {
+		t.Fatalf("not_found body %s", b)
+	}
+	if _, err := NewProblem("forbidden"); err == nil {
+		t.Fatal("a forbidden problem exists")
+	}
+	for code, p := range problems {
+		if _, err := Encode(ChanHTTP, p); err != nil {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+}
+
+func TestEncodeRefusesInvalid(t *testing.T) {
+	if _, err := Encode(ChanControl, LeaseExtend{CID: "short"}); err == nil {
+		t.Fatal("encoded an invalid cid")
+	}
+	if _, err := Encode(ChanControl, FrameReady{}); err == nil {
+		t.Fatal("encoded a frame message on the control channel")
+	}
+	if _, err := Encode(ChanControl, PolicyRevoke{Envelope: Envelope{ID: "01JDX5Q0Z8K3M4N5P6R7S8T9AA"}}); err == nil {
+		t.Fatal("encoded a nil permit_ids as null")
+	}
+}
+
+func TestUserCode(t *testing.T) {
+	for in, want := range map[string]string{"bcdf-ghjk": "BCDFGHJK", " BCDF GHJK ": "BCDFGHJK", "bcdfghjk": "BCDFGHJK"} {
+		if got, err := NormalizeUserCode(in); err != nil || got != want {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"BCDFGHJ", "BCDFGHJKL", "BCDFGHJA", "BCDF\tGHJK", "BCDFGHJK", "BCDFGHJ1"} {
+		if _, err := NormalizeUserCode(in); err == nil {
+			t.Errorf("%q accepted", in)
+		}
+	}
+	if FormatUserCode("BCDFGHJK") != "BCDF-GHJK" {
+		t.Fatal("format")
+	}
+}
