@@ -298,7 +298,9 @@ What follows from attribution:
    origin, or that origin followed by `/`. Only exact matches are rewritten.
 3. **Refusals.** For unsafe methods (anything other than GET, HEAD and OPTIONS) and for WebSocket
    upgrades, a request whose `Origin` is present and different is **refused** before it reaches the
-   upstream. That includes `null` and another Lem app's origin. The browser gets a 403.
+   upstream. That includes `null` and another Lem app's origin. The browser gets a 403. A request
+   carrying `X-HTTP-Method-Override`, `X-Method-Override` or `X-HTTP-Method` is unsafe whatever its
+   method, because Express, Rails and Laravel act on those headers (review 2).
 4. **Pass-through.**
    - A GET, HEAD or OPTIONS request with a foreign `Origin` (for example an unattributed
      `Origin: null` GET) is forwarded with `Origin` unchanged.

@@ -691,7 +691,9 @@ browser. For `http` and `websocket`, the agent sends the route's literal upstrea
 - **Rewrite.** An exactly matching `Origin`, and the origin part of a same-origin `Referer`, become
   the upstream's own origin, `http://<Target.Addr>`.
 - **Refuse.** An unsafe method or WebSocket upgrade with any other `Origin` present (`null`
-  included) is refused before the dial, with `permission_denied` (a 403 for the browser).
+  included) is refused before the dial, with `permission_denied` (a 403 for the browser). A
+  method-override header (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`) makes
+  any method unsafe.
 - **Pass.** A safe method with a foreign `Origin`, and any request without one, are forwarded
   unchanged.
 
