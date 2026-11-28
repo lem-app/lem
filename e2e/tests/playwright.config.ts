@@ -28,6 +28,15 @@ const chromiumArgs = [
 const firefoxPrefs = {
   'dom.serviceWorkers.testing.enabled': true,
   'media.peerconnection.ice.obfuscate_host_addresses': false,
+  // Firefox's own error pages link to support.mozilla.org, and Firefox
+  // resolves such links ahead of a click: the probe's egress check saw the
+  // lookups. Nothing in Lem asked for them; the browser's speculation goes.
+  'network.dns.disablePrefetch': true,
+  'network.dns.disablePrefetchFromHTTPS': true,
+  'network.predictor.enabled': false,
+  'network.prefetch-next': false,
+  'network.http.speculative-parallel-limit': 0,
+  'browser.places.speculativeConnect.enabled': false,
 };
 
 export default defineConfig({
