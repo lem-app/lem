@@ -36,3 +36,16 @@ names the spec that must fail with it.
 **Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
 every established connection.
+
+## Skips
+
+`RT_ALL_ENGINES=1 scripts/runtime-e2e.sh` on the alpha-slice integration tree: 126 tests, 121
+passed, 5 skipped, none failed. Each skip, and why it is not a failure:
+
+| Engine | Spec | Why |
+|---|---|---|
+| Firefox | `hostile-app` › O-12: only Lem worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real agent in `e2e/` (`hostile.spec.ts`, passes) |
+| Firefox | `hostile-app` › reload: D reloaded, the app reopens through its registered worker | the same `fixme`; runs and passes on Firefox in `e2e/` |
+| Firefox | `signout` › O-15: sign out in T1 tears T2 down first, then A1 holds nothing | the same `fixme` (T2 is a second connection); runs on Firefox in `e2e/` (`signout.spec.ts`) |
+| Firefox | `terminal` › pasted text loses its escapes, inside the bracket the shell asked for | Firefox ignores `clipboardData` on a synthetic `paste` event, so the test cannot paste; the escape filtering is the same code on every engine and runs on Chromium and WebKit |
+| WebKit | `signout` › a clear that could not delete everything reports failure, and stays pending | WebKit keeps a top-level page and a framed page of one origin in separate IndexedDB partitions (measured), so the test cannot hold the frame's database open from outside; `clear_failed` is exercised on Chromium and Firefox |

@@ -156,6 +156,7 @@ for (const transport of ['direct', 'relay'] as const) {
     await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
     const f = await contentFrame(page, app);
     const size = MB * 1024 * 1024;
+    let t0 = Date.now();
     const up = await f.evaluate(
       async ({ size, seed }) => {
         const buf = new Uint8Array(size);
@@ -170,14 +171,19 @@ for (const transport of ['direct', 'relay'] as const) {
           view.setUint32(i, x, true);
         }
         const r = await fetch(`/upload?seed=${seed}`, { method: 'POST', body: new Blob([buf]) });
-        return (await r.json()) as { bytes: number; sha256: string; first_bad: number };
+        const text = await r.text();
+        if (r.status !== 200) throw new Error(`upload answered ${r.status}: ${text.slice(0, 200)}`);
+        return JSON.parse(text) as { bytes: number; sha256: string; first_bad: number };
       },
       { size, seed: SEED },
     );
+    console.log(`${transport}: ${MB} MB up in ${Math.round((Date.now() - t0) / 1000)} s`);
     expect(up.bytes).toBe(size);
     expect(up.first_bad, 'the app saw a byte that differs from what was sent').toBe(-1);
     expect(up.sha256).toBe(xorshiftSha256(SEED, size));
+    t0 = Date.now();
     const down = await download(f, MB, SEED);
+    console.log(`${transport}: ${MB} MB down in ${Math.round((Date.now() - t0) / 1000)} s`);
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
     // Delete it from the machine page: it leaves the list and its tab ends.

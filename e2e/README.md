@@ -5,15 +5,18 @@ real control plane and agents, built from this checkout, on a self-contained
 Docker network, with machines enrolled through the real flow.
 
 ```bash
-scripts/e2e.sh                               # everything; non-zero on any failure
-scripts/e2e.sh -test.run 'TestTerminals'     # extra arguments go to the probe's test binary
-E2E_CONTROL_CONFIG=control-ttl1m.json scripts/e2e.sh -test.run TestTURNExpiry   # 1-minute TURN credentials
+scripts/e2e.sh                                          # everything; non-zero on any failure
+E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # some phases, one browser
+PW_ARGS="-g O-12" E2E_PHASES="enroll browsers" scripts/e2e.sh       # extra Playwright arguments
+E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'  # extra arguments go to the probe
+E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=1 E2E_PHASES="enroll probe" \
+  scripts/e2e.sh -test.run TestTURNExpiry                           # 1-minute TURN credentials
 ```
 
 The script picks a project name (`lem-e2e-<random>`) and a free `172.30.x.0/24`
 for the run, so two checkouts can run it at once; builds the images (the only
 step with network access); starts the topology; checks containment; runs the
-suite; copies logs to `e2e/out/` (or `$E2E_OUT`) and tears down containers,
+phases below in order; copies logs to `e2e/out/` (or `$E2E_OUT`) and tears down containers,
 network and volumes, whatever happened. CI runs the same script
 (`.github/workflows/e2e.yml`) and uploads `e2e/out/` when it fails.
 
@@ -35,6 +38,7 @@ run's /24.
 | `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice` and `bob` | .14 |
 | `a-tmux`, `a-agent`, `a-app` | machine a (below), enrolled **interactively** | .21 |
 | `b-tmux`, `b-agent`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
+| `playwright` | the browser suite ([`tests/`](tests)): Chromium, Firefox, WebKit | .30 |
 | `probe` | the protocol suite ([`probe/`](probe)) | .31 |
 
 ### Machines
@@ -62,12 +66,13 @@ container, restarting a machine's agent container leaves its shells running
 
 **Enrolment.** Machine a runs `lem enroll` under `script(1)`, so it has a
 terminal and prompts; its output goes to `/logs/a-enroll.log` and its input
-comes from the FIFO `/logs/a-enroll.answer`. The probe reads the user code and
-key fingerprint from the log, approves as the dashboard does (sign-in,
-step-up, `POST /v1/enrollments/lookup` and `/approve` with the Origin check),
-checks that the lookup shows the machine's hostname and the same
-fingerprint, reads the approver shown on the machine, and types `yes`.
-Machine b matches `--expect-issuer`/`--expect-account` and confirms alone.
+comes from the FIFO `/logs/a-enroll.answer`. The Playwright `enroll` phase
+reads the user code and key fingerprint from the log, signs in to the real
+dashboard, types the code on its Enroll page, checks that the page shows the
+machine's hostname and the same fingerprint, approves, reads the approver
+shown on the machine, and types `yes`. Machine b matches
+`--expect-issuer`/`--expect-account` and confirms alone. (Run without that
+phase, the probe enrols the same way through the API.)
 
 **Containment.** One `internal` network: no route out. No published ports, no
 bind mounts, no Docker socket, no `--privileged`, no host networking; the
@@ -77,10 +82,20 @@ Docker actually created. The probe's `TestZZEgress` then checks that nothing
 got out and that no container asked either resolver for a name outside the
 topology.
 
-**Acting on the topology.** The probe has no Docker socket. To restart a
-container it writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
+**Acting on the topology.** The suites have no Docker socket. To restart a
+container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
 only `restart|stop|start` of `a-agent`, `b-agent`, `edge-agent` and
-`control`, and answers.
+`control`, and `reenrol b-agent` (machine b's state directory moved aside, as
+the agent's removal message says, and its container restarted, so it runs
+`lem enroll` again), and answers.
+
+**Phases.** One runner container at a time, on one topology:
+
+1. `enroll` (Playwright): both machines enrol through the dashboard;
+2. `browsers` (Playwright `chromium`, `firefox`, `webkit`): the browser suite;
+3. `probe`: the protocol suite;
+4. `revoke` (Playwright): machine b is removed and enrols again; last,
+   because it ends machine b.
 
 ## The suites
 
@@ -109,17 +124,54 @@ message starts with `SECURE:`.
 | `TestSignOutClosesLiveTerminals` | sign-out: the live terminal closes within seconds, the signaling socket gets 4001, the cookie is dead |
 | `TestZZEgress` | no route out; no out-of-topology DNS lookup |
 
-**Browser (Playwright).** Waits for the browser runtime branch; see the
-integration report.
+**Browser (`e2e/tests`, Playwright 1.65, `--project` chromium, firefox,
+webkit).** The real dashboard (`web/dashboard`, built into the control
+image), the real worker and frames (`internal/control/web`), the real
+agents. Every security assertion's message starts with `[secure]`. Evaluating
+in an app's content frame is acting as that app's own script; what reached
+the app is the test app's own record (`/_seen`), and what an agent admitted
+is its log. Chromium is required; Firefox and WebKit run every spec except
+those listed under *Skips*.
+
+| Spec | What |
+|---|---|
+| `enroll` | both machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
+| `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted |
+| `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
+| `signout` | the host closes the live terminal within seconds; O-15, O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
+| `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
+| `revoke` | the owner removes machine b with a terminal open: the terminal closes within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+
+### Skips
+
+Three, each by scope, none for a limit of an engine or of this harness:
+
+| Engine | Spec | Why |
+|---|---|---|
+| Firefox | `baseline` › the agent restarts: the terminal reattaches to the same shell | one agent restart per run is enough: it tests the host, not the browser; Chromium runs it (and the probe's `TestTerminalSurvivesAgentRestart`) |
+| WebKit | the same | the same |
+| WebKit | `long` › O-18 | O-18 is a Chromium and Firefox row (ADR-0003 §11.1) |
+
+The three specs the fakes-based suite (`web/tests-runtime`) cannot run on
+Firefox (O-12, the reload spec, O-15: a second connection in one origin
+gathers no candidates against its fake host) run and pass on Firefox here.
 
 ## The ratchet
 
 [`known-failing.txt`](known-failing.txt) is the Playwright suite's list of
-tests expected to fail; the protocol suite has none: every test must pass.
+tests expected to fail, each on a `[secure]` assertion; the reporter fails the
+run on any other failure and on a listed test that passes. It is empty: the
+eight ADR-0001 entries it held (D2 listener eviction, D3 TURN credential
+lifetime, minting and rate limit, D4 proxy target bypass, D5 frame messages
+and routing, D6 peer-connection exposure) are re-expressed for the new flow
+(`hostile` above, and the probe's `TestProxyTargetCannotBeChosen`,
+`TestPeerConnectionReachesOnlyItsOwnApp`, `TestTURNCredentials`) and pass.
+The protocol suite has no list: every test must pass.
 
 ## Debugging a failure
 
-- `e2e/out/probe.log`: the suite's verbose output.
+- `e2e/out/<phase>.log`: each phase's output; `e2e/out/playwright-<phase>/`:
+  Playwright's traces, screenshots and the HTML report of failed tests.
 - `e2e/out/logs/`: the enrolment transcripts, each agent's log (`*-agent.log`),
   the DNS query logs.
 - `e2e/out/compose.log`: control plane (debug), edges, coturn, tmux, apps.
@@ -129,7 +181,9 @@ tests expected to fail; the protocol suite has none: every test must pass.
   export E2E_PROJECT=lem-e2e-dbg E2E_NET=172.30.199
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run build
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT up -d
-  docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm probe -test.v -test.run 'TestSignIn|TestEnrollment|TestTerminals'
+  docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm playwright pnpm exec playwright test --project=enroll
+  docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm playwright pnpm exec playwright test --project=chromium -g O-12
+  docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm probe -test.v -test.run 'TestSignIn|TestTerminals'
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run down -v   # always, afterwards
   ```
 

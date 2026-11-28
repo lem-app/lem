@@ -26,7 +26,7 @@ const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1']
 const empty = { local: [], idb: [], caches: [], workers: [] };
 
 test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({ context, browserName }) => {
-  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (known, e2e/README.md)');
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   const t1 = await context.newPage();
   await signIn(t1);
   await open(t1, RES.a1);

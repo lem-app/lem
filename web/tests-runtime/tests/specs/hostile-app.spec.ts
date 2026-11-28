@@ -180,7 +180,7 @@ test('O-11: the content frame stays on its origin; an external redirect becomes 
 });
 
 test('O-12: only Lem worker, at /, whatever the app registers or caches', async ({ page, browserName }) => {
-  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (known, e2e/README.md)');
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -313,7 +313,7 @@ test('the SYN carries none of the proxy or Lem headers app script sets', async (
 });
 
 test('reload: D reloaded, the app reopens through its registered worker', async ({ page, browserName }) => {
-  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (known, e2e/README.md)');
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await signIn(page);
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
