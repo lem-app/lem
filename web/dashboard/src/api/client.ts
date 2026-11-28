@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * The control plane's HTTP API, as the dashboard uses it. Cookie
+ * authenticated (the HttpOnly session cookie is the only credential the
+ * dashboard has, and it never sees it); every non-GET carries the browser's
+ * Origin, which the CP checks (ADR-0002 N-04). Bodies are validated both ways
+ * against the wire schema (api/wire.ts).
+ */
+
+import { decodeHttp, encodeHttp } from './wire';
+import type {
+  ConnectionCreateRequest,
+  ConnectionCreateResponse,
+  EnrollmentApproveRequest,
+  EnrollmentLookupResponse,
+  HttpBodies,
+  MachineListResponse,
+  OperationCreateResponse,
+  Problem,
+  ResourceListResponse,
+  MeResponse,
+} from './types';
+
+/** A refusal from the CP, with its problem body. */
+export class ProblemError extends Error {
+  readonly problem: Problem;
+  constructor(problem: Problem) {
+    super(problem.title);
+    this.name = 'ProblemError';
+    this.problem = problem;
+  }
+}
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface Api {
+  me(): Promise<MeResponse | null>;
+  machines(): Promise<MachineListResponse>;
+  resources(machineId: string): Promise<ResourceListResponse>;
+  createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
+  createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
+  lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
+  approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
+}
+
+const MAX_BODY = 256 * 1024;
+
+export class HttpApi implements Api {
+  private readonly fetch: Fetch;
+  constructor(fetchImpl: Fetch = (i, init) => fetch(i, init)) {
+    this.fetch = fetchImpl;
+  }
+
+  private async call<K extends keyof HttpBodies>(
+    method: 'GET' | 'POST',
+    path: string,
+    expect: K | null,
+    okStatus: number,
+    body?: { name: string; value: object },
+  ): Promise<HttpBodies[K] | null> {
+    const init: RequestInit = {
+      method,
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: body
+        ? { 'Content-Type': 'application/json', Accept: 'application/json' }
+        : { Accept: 'application/json' },
+    };
+    if (body) init.body = encodeHttp(body.name, body.value);
+    const res = await this.fetch(path, init);
+    const text = await res.text();
+    if (text.length > MAX_BODY) throw new Error('response too large');
+    if (res.status !== okStatus) {
+      let problem: Problem;
+      try {
+        problem = decodeHttp('problem', text);
+      } catch {
+        throw new Error(`unexpected ${res.status} from ${path}`);
+      }
+      if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
+      throw new ProblemError(problem);
+    }
+    if (expect === null) {
+      if (text !== '') throw new Error(`unexpected body from ${path}`);
+      return null;
+    }
+    return decodeHttp(expect, text);
+  }
+
+  async me(): Promise<MeResponse | null> {
+    try {
+      return await this.call('GET', '/v1/me', 'me.response', 200);
+    } catch (e) {
+      if (e instanceof ProblemError && e.problem.code === 'unauthenticated') return null;
+      throw e;
+    }
+  }
+
+  async machines(): Promise<MachineListResponse> {
+    return must(await this.call('GET', '/v1/machines', 'machine.list.response', 200));
+  }
+
+  async resources(machineId: string): Promise<ResourceListResponse> {
+    const r = must(
+      await this.call(
+        'GET',
+        `/v1/machines/${encodeURIComponent(machineId)}/resources`,
+        'resource.list.response',
+        200,
+      ),
+    );
+    if (r.machine_id !== machineId) throw new Error('resource list for another machine');
+    return r;
+  }
+
+  async createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/connections', 'connection.create.response', 201, {
+        name: 'connection.create.request',
+        value: req,
+      }),
+    );
+  }
+
+  async createOperation(machineId: string, request: string): Promise<OperationCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/operations', 'operation.create.response', 202, {
+        name: 'operation.create.request',
+        value: { machine_id: machineId, request },
+      }),
+    );
+  }
+
+  async lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse> {
+    return must(
+      await this.call('POST', '/v1/enrollments/lookup', 'enrollment.lookup.response', 200, {
+        name: 'enrollment.lookup.request',
+        value: { user_code: userCode },
+      }),
+    );
+  }
+
+  async approveEnrollment(req: EnrollmentApproveRequest): Promise<void> {
+    await this.call('POST', '/v1/enrollments/approve', null, 204, {
+      name: 'enrollment.approve.request',
+      value: req,
+    });
+  }
+}
+
+function must<T>(v: T | null): T {
+  if (v === null) throw new Error('empty response');
+  return v;
+}
+
+const localPath = (p: string): string => (/^\/(?![/\\])/.test(p) ? p : '/');
+
+/** Where sign-in starts; return_to is a path on this origin. */
+export function signInUrl(returnTo: string): string {
+  return `/auth/login?return_to=${encodeURIComponent(localPath(returnTo))}`;
+}
+
+/** Re-authentication for approvals (ADR-0002 §4 step-up). */
+export function stepUpUrl(returnTo: string): string {
+  return `/auth/step-up?return_to=${encodeURIComponent(localPath(returnTo))}`;
+}
+
+/** Normalises a typed user code: upper case, dashes and spaces removed. */
+export function normaliseUserCode(input: string): string | null {
+  const s = input.toUpperCase().replace(/[-\s]/g, '');
+  return /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/.test(s) ? s : null;
+}

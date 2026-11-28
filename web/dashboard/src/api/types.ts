@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * TypeScript shapes of the wire messages the dashboard sends and receives
+ * (internal/protocol/wire/schema.json, docs/protocol/messages.md). A value
+ * gets one of these types only after lem-wire.js has validated it against
+ * the schema (api/wire.ts), which refuses unknown members; wire.test.ts
+ * checks every golden vector of these messages decodes.
+ */
+
+export type Transport = 'auto' | 'relay';
+export type Family = 'v4' | 'v6';
+export type OpState = 'queued' | 'running' | 'succeeded' | 'failed';
+
+export interface IceServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface Hints {
+  hostname?: string;
+  os?: string;
+  agent_version?: string;
+}
+
+export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
+export type Target = ResourceRef | { kind: 'machine'; id: string };
+
+export interface TerminalItem {
+  ref: { kind: 'terminal'; id: string };
+  label: string;
+  recovered?: boolean;
+  created_at: number;
+  updated_at: number;
+  state: 'starting' | 'running' | 'stopping' | 'stopped' | 'exited' | 'lost' | 'failed';
+  exit_code?: number;
+  attached: number;
+  last_attached_at?: number;
+  unavailable?: boolean;
+}
+
+export interface AppItem {
+  ref: { kind: 'app'; id: string };
+  label: string;
+  recovered?: boolean;
+  created_at: number;
+  updated_at: number;
+  upstream: { kind: 'loopback'; port: number; family: Family };
+  published: boolean;
+  reachability: 'reachable' | 'unreachable' | 'foreign_listener';
+}
+
+export type InventoryItem = TerminalItem | AppItem;
+
+export interface OpError {
+  code:
+    | 'not_found'
+    | 'permission_denied'
+    | 'invalid_argument'
+    | 'unsupported'
+    | 'unavailable'
+    | 'not_resolvable'
+    | 'foreign_listener'
+    | 'busy'
+    | 'idempotency_mismatch'
+    | 'interrupted'
+    | 'state_unavailable'
+    | 'too_large'
+    | 'internal';
+  message: string;
+  retryable: boolean;
+  listener?: { uid: number; user?: string } | 'none';
+}
+
+// ---- HTTP bodies ----
+
+export interface MeResponse {
+  user: { id: string; issuer: string; email?: string; name: string };
+  tenant: { id: string; name: string };
+  step_up_fresh: boolean;
+  cp_origin: string;
+}
+
+export interface MachineSummary {
+  machine_id: string;
+  alias: string;
+  status: 'active' | 'revoked';
+  online: boolean;
+  key_version: number;
+  last_seen?: number;
+}
+
+export interface MachineListResponse {
+  machines: MachineSummary[];
+}
+
+export interface ResourceListResponse {
+  machine_id: string;
+  state_id: string;
+  seq: number;
+  resources: InventoryItem[];
+  unknown: ResourceRef[];
+}
+
+export interface ConnectionCreateRequest {
+  machine_id: string;
+  resource: string;
+  fp_b: string;
+  transport: Transport;
+}
+
+export interface ConnectionCreateResponse {
+  cid: string;
+  permit: string;
+  host_key: { pub: string; key_version: number };
+  ice_servers: IceServer[];
+}
+
+export interface OperationCreateRequest {
+  machine_id: string;
+  request: string;
+}
+
+export interface OperationCreateResponse {
+  key: string;
+}
+
+export interface EnrollmentLookupRequest {
+  user_code: string;
+}
+
+export interface EnrollmentLookupResponse {
+  enrollment_id: string;
+  hints: Hints;
+  key_fingerprint: string;
+  start_network: string;
+  expires_at: number;
+}
+
+export interface EnrollmentApproveRequest {
+  user_code: string;
+  enrollment_id: string;
+  tenant_id: string;
+  alias?: string;
+  replaces_machine_id?: string;
+}
+
+export type ProblemCode =
+  | 'bad_request'
+  | 'unauthenticated'
+  | 'reauth_required'
+  | 'forbidden_origin'
+  | 'not_found'
+  | 'conflict'
+  | 'too_large'
+  | 'rate_limited'
+  | 'internal'
+  | 'unavailable'
+  | 'authorization_pending'
+  | 'slow_down'
+  | 'expired_token'
+  | 'access_denied';
+
+export interface Problem {
+  type: 'about:blank';
+  title: string;
+  status: number;
+  code: ProblemCode;
+}
+
+/** The http messages api/client.ts decodes, by schema name. */
+export interface HttpBodies {
+  'me.response': MeResponse;
+  'machine.list.response': MachineListResponse;
+  'resource.list.response': ResourceListResponse;
+  'connection.create.response': ConnectionCreateResponse;
+  'operation.create.response': OperationCreateResponse;
+  'enrollment.lookup.response': EnrollmentLookupResponse;
+  problem: Problem;
+}
+
+// ---- signaling ----
+
+interface Envelope {
+  v: 1;
+  id: string;
+}
+
+export type SignalingIn = Envelope &
+  (
+    | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
+    | { type: 'connection.ice'; cid: string; candidate: string }
+    | { type: 'connection.error'; cid: string; code: 'rejected' }
+    | { type: 'connection.established'; cid: string }
+    | { type: 'connection.closed'; cid: string; reason: 'lease' | 'revoked' | 'peer' | 'failed' }
+    | {
+        type: 'operation.result';
+        machine_id: string;
+        key: string;
+        op_id?: string;
+        state: OpState;
+        target?: Target;
+        error?: OpError;
+      }
+    | { type: 'heartbeat'; ts: number }
+  );
+
+export type SignalingOut =
+  | { type: 'connection.open'; cid: string }
+  | { type: 'connection.answer'; cid: string; sdp: string }
+  | { type: 'connection.ice'; cid: string; candidate: string }
+  | {
+      type: 'connection.client_error';
+      cid: string;
+      code: 'host_identity_check_failed' | 'answer_fingerprint_mismatch';
+    }
+  | { type: 'heartbeat'; ts: number };
+
+// ---- frame channel ----
+
+export type FrameIn =
+  | { v: 1; t: 'ready'; build: string }
+  | { v: 1; t: 'fp'; fp_b: string }
+  | { v: 1; t: 'answer'; cid: string; sdp: string }
+  | { v: 1; t: 'ice'; cid: string; candidate: string }
+  | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
+  | { v: 1; t: 'cleared' };
+
+export type FrameInit =
+  | { v: 1; t: 'init'; kind: 'terminal'; user_id: string; machine_id: string; resource_id: string }
+  | {
+      v: 1;
+      t: 'init';
+      kind: 'app';
+      user_id: string;
+      machine_id: string;
+      resource_id: string;
+      upstream: { port: number; family: Family };
+    };
+
+export type FrameOut =
+  | FrameInit
+  | { v: 1; t: 'prepare' }
+  | { v: 1; t: 'offer'; cid: string; sdp: string; ice_servers: IceServer[]; transport: Transport }
+  | { v: 1; t: 'ice'; cid: string; candidate: string }
+  | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
+  | { v: 1; t: 'clear' };
+
+// ---- operation documents ----
+
+export type OperationDoc =
+  | {
+      kind: 'terminal.create';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { label: string; cols: number; rows: number; cwd?: string };
+    }
+  | {
+      kind: 'terminal.stop';
+      key: string;
+      target: { kind: 'terminal'; id: string };
+      args: Record<string, never>;
+    }
+  | {
+      kind: 'app.create';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' };
+    }
+  | { kind: 'app.delete'; key: string; target: { kind: 'app'; id: string }; args: Record<string, never> };

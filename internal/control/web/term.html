@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+
+  This file is part of Lem.
+
+  Lem is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Lem is distributed in the hope that it will be useful, but WITHOUT
+  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+  or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+  Public License for more details.
+-->
+<!-- term __BB_BUILD__ -->
+<!--
+    A terminal: https://r<core>.<suffix>/__bb/term, framed by the dashboard
+    (ADR-0003 §4). Lem code and the vendored xterm.js only; no worker, no
+    storage. See term.js.
+
+    Served with: Content-Security-Policy: default-src 'none'; script-src
+    'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src
+    'none'; worker-src 'none'; frame-ancestors <dashboard origin>;
+    Origin-Agent-Cluster: ?1; Cache-Control: no-cache.
+-->
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Lem terminal</title>
+    <link rel="stylesheet" href="/__bitbang__/vendor/xterm-5.5.0/css/xterm.css">
+    <link rel="stylesheet" href="/__bitbang__/term.css">
+</head>
+<body>
+    <div id="terminal"></div>
+    <script src="/__bitbang__/vendor/xterm-5.5.0/lib/xterm.js"></script>
+    <script src="/__bitbang__/vendor/addon-fit-0.10.0/lib/addon-fit.js"></script>
+    <script type="module" src="/__bitbang__/term.js"></script>
+</body>
+</html>

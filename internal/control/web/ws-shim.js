@@ -7,15 +7,21 @@
  *
  * Communication with the parent -- the connection frame, same origin as this
  * page -- uses postMessage. The whole vocabulary, with connection.js's
- * handleWSShimMessage as the other end:
+ * SocketBridge as the other end:
  *
- *   iframe -> parent  ws_open    { openId, pathname, protocols, cookies }
+ *   iframe -> parent  ws_open    { openId, pathname, protocols }
  *                     ws_send    { streamId, data, isText }
  *                     ws_close   { streamId, code, reason }
  *   parent -> iframe  ws_assign  { openId, streamId }
- *                     ws_opened  { streamId }
+ *                     ws_opened  { streamId, protocol }
  *                     ws_message { streamId, data }
  *                     ws_closed  { streamId, code, reason }
+ *
+ * Lem: the shim no longer sends cookies; the connection frame takes them
+ * from the worker's jar itself and sets the WebSocket's Origin to the
+ * upstream's own, never a value from here (ADR-0003 App. B). It forwards
+ * the requested subprotocols and reports the selected one. Its listener
+ * checks the origin as well as the source (ADR-0003 App. B).
  */
 
 (function() {
@@ -41,27 +47,11 @@
     // from here its writes went through the setter that forwards to the jar,
     // and came back without their expiry.
 
-    // Ask the worker for the current cookie header for a given path. Its jar
-    // is the source of truth; document.cookie is a best-effort mirror. The
-    // worker serves this origin's one device, so the path is all it needs.
-    function getCookiesFromSW(path) {
-        const sw = navigator.serviceWorker?.controller;
-        if (!sw) return Promise.resolve('');
-        return new Promise((resolve) => {
-            const channel = new MessageChannel();
-            const timeout = setTimeout(() => resolve(''), 1000);
-            channel.port1.onmessage = (e) => {
-                clearTimeout(timeout);
-                resolve(e.data?.cookies || '');
-            };
-            sw.postMessage({ type: 'get_cookies', path }, [channel.port2]);
-        });
-    }
-
-    // Listen for messages from the bootstrap parent
+    // Listen for messages from the connection frame: exactly the parent
+    // window, from exactly this origin.
     window.addEventListener('message', (event) => {
-        if (event.source !== parent) return;
-        const { type, openId, streamId, data, code, reason } = event.data || {};
+        if (event.source !== parent || event.origin !== ORIGIN) return;
+        const { type, openId, streamId, data, code, reason, protocol } = event.data || {};
 
         if (type === 'ws_assign') {
             const ws = opening.get(openId);
@@ -84,6 +74,7 @@
 
         if (type === 'ws_opened') {
             log('ws_opened, streamId=' + streamId);
+            ws._protocol = typeof protocol === 'string' ? protocol : '';
             ws._readyState = NativeWebSocket.OPEN;
             fire(ws, new Event('open'));
         } else if (type === 'ws_message') {
@@ -147,19 +138,16 @@
             }
 
             this.url = url;
-            this._protocols = protocols;
+            this._protocols = protocols === undefined ? [] : (Array.isArray(protocols) ? protocols.map(String) : [String(protocols)]);
+            this._protocol = '';
+            this._sending = Promise.resolve();
 
-            // Ask the bootstrap for a stream; ws_assign answers with its id.
-            // Cookies come from the SW jar (canonical) instead of document.cookie,
-            // which can be stale after AJAX Set-Cookie responses. A socket
-            // closed during that wait never asks at all.
+            // Ask the connection frame for a stream; ws_assign answers with
+            // its id.
             const openId = nextOpenId++;
-            getCookiesFromSW(pathname).then((cookies) => {
-                if (this._readyState === NativeWebSocket.CLOSED) return;
-                opening.set(openId, this);
-                log('ws_open posted', pathname, 'cookies.len=' + cookies.length);
-                parent.postMessage({ type: 'ws_open', openId, pathname, protocols, cookies }, ORIGIN);
-            });
+            opening.set(openId, this);
+            log('ws_open posted', pathname);
+            parent.postMessage({ type: 'ws_open', openId, pathname, protocols: this._protocols }, ORIGIN);
         }
 
         get readyState() { return this._readyState; }
@@ -169,12 +157,12 @@
                 throw new DOMException('WebSocket is not open', 'InvalidStateError');
             }
             const isText = typeof data === 'string';
-            parent.postMessage({
-                type: 'ws_send',
-                streamId: this._streamId,
-                data,
-                isText
-            }, ORIGIN);
+            const streamId = this._streamId;
+            // A Blob is read first; sends stay in order behind it.
+            this._sending = this._sending.then(async () => {
+                const payload = data instanceof Blob ? await data.arrayBuffer() : data;
+                parent.postMessage({ type: 'ws_send', streamId, data: payload, isText }, ORIGIN);
+            });
         }
 
         close(code, reason) {
@@ -202,11 +190,11 @@
             }, ORIGIN);
         }
 
-        // Sends are posted to the bootstrap, not queued here, so nothing is
-        // ever buffered. No subprotocol or extension is negotiated with the
-        // device, and '' is what a real WebSocket reports when none is.
+        // Sends are posted to the connection frame, not queued here, so
+        // nothing is ever buffered. The subprotocol is the one the upstream
+        // selected; no extension is negotiated.
         get bufferedAmount() { return 0; }
-        get protocol() { return ''; }
+        get protocol() { return this._protocol; }
         get extensions() { return ''; }
 
         // Standard WebSocket constants

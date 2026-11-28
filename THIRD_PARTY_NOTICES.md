@@ -235,6 +235,13 @@ licence-header gate holds the files to them.
 | `addon-fit-0.10.0/lib/addon-fit.js` | `lib/addon-fit.js` | `bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089` |
 | `addon-fit-0.10.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
 
+The same five files, byte for byte (the same hashes), are also vendored at
+`internal/control/web/vendor/<package>-<version>/` for the resource-origin
+terminal page (`internal/control/web/term.html`, ADR-0003 §9.1), which the
+control plane serves on each terminal origin. Both copies are listed in
+`third_party/vendored.sha256`; the agent's copy goes with `shellweb` when that
+is pruned.
+
 The `LICENSE` files are kept beside the code they cover (and served with
 it). Their texts:
 

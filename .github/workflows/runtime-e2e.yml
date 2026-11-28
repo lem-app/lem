@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Browser runtime harness (web/tests-runtime): the resource-frame runtime and
+# the dashboard against a fake control plane and a fake host, in Docker,
+# driven by Playwright. Runs scripts/runtime-e2e.sh, the same command
+# contributors run locally; images are built with network access, the run
+# has none. Scoped to the reorientation trunk, like e2e.yml.
+
+name: Runtime E2E
+
+on:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-e2e:
+    name: runtime-e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the runtime harness (scripts/runtime-e2e.sh)
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+        run: ./scripts/runtime-e2e.sh
+
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out
+          retention-days: 14
+          if-no-files-found: warn

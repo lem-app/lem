@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+
+  This file is part of Lem.
+
+  Lem is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Lem is distributed in the hope that it will be useful, but WITHOUT
+  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+  or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+  Public License for more details.
+-->
+<!--
+    https://a<core>.<suffix>/__bb/clear: sign-out cleanup (ADR-0003 §9.4).
+    See clear.js. Served with: Content-Security-Policy: script-src 'self';
+    frame-ancestors <dashboard origin>; Cache-Control: no-cache.
+-->
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Lem</title>
+</head>
+<body>
+    <script type="module" src="/__bitbang__/clear.js"></script>
+</body>
+</html>

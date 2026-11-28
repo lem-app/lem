@@ -1,32 +1,32 @@
 /**
- * BitBang label worker
+ * BitBang label worker -- in Lem, the app origin's worker (ADR-0003 §6)
  *
- * The service worker of one device origin, https://<label>.<host>/. See
- * bitbang-docs/device-origins.md.
+ * The service worker of one app origin, https://a<core>.<suffix>/. It serves
+ * exactly one app -- whichever this origin is -- so there is no session to
+ * find: every request from an app document goes to a connection frame of this
+ * origin (app-frame.js, at /__bb/start), which carries it over the data
+ * channel. Paths are the app's own, unprefixed.
  *
- * It serves exactly one device -- whichever this origin is -- so there is no
- * session to find: every request from a device page goes to a connection
- * frame of this origin (connection.js, at /__bb/start), which carries it over
- * the data channel. Paths are the device's own, unprefixed.
+ * Rules (ADR-0003 §6, each tested in web/tests-runtime):
+ *   - §6.1 a navigation whose destination is document always goes to the
+ *     network, which answers with the refusal page;
+ *   - App. B: /__bb/* and /__bitbang__/* are reserved: answered from the
+ *     network, never proxied to the app, never from Cache;
+ *   - §6.2 (as amended) an unattributed frame navigation is GET only, with
+ *     no cookies and no Origin, and its Set-Cookie is not kept; an
+ *     attributed unsafe request carries the page's real origin (set by the
+ *     connection frame), which the agent rewrites to the upstream's;
+ *   - §6.3 the keepalive is carried;
+ *   - §6.4 a cross-origin Location becomes an "open in a new tab" page, and a
+ *     Location naming the upstream's literal address becomes a path;
+ *   - §6.5 on activation the worker unregisters itself unless its scope is
+ *     the origin's root; it serves no runtime code from Cache;
+ *   - §9.4 wipe: on sign-out the jar is dropped and the worker stops
+ *     answering.
  *
- * What it serves itself, it fetches from the network, never from storage
- * (device-origins.md, property 6): every script in this origin can write the
- * Cache API, and anything of ours served from there would be theirs on every
- * later visit. Storage holds data only -- the cookie jar -- and the device's
- * own UI files, which are the device's and not ours (deviceUIFile).
- *
- * What is ours is the transport runtime (RUNTIME). The rest of /__bitbang__/
- * -- bitbang.js, the panels, the renderers -- and the meta-pages (/*settings)
- * are the device's, served by its firmware, so a page only ever uses code
- * built with the firmware it talks to (local_access.md, "Where the device's UI
- * comes from"). The server has no copies of them.
- *
- * What it refuses:
- *   - a top-level document: this origin is only ever framed. The network
- *     answers it with a page saying to open the device from its link.
- *   - a navigation it can't attribute to its own frames (attributable): a
- *     page that knows this origin's label could otherwise make the browser
- *     send the device requests over this tab's connection.
+ * Lem deleted from upstream: the device's UI files cached per firmware build
+ * (deviceUIFile), and config/debug taken from any client. See
+ * docs/fork/UPSTREAM.md.
  */
 
 // BUILD is spliced in by the server as this file is served (see
@@ -41,15 +41,36 @@ console.log('[label-sw] booted', BUILD);
 // runs.
 importScripts('/__bitbang__/runtime-common.js');
 
+// The dashboard origin, spliced in by the control plane as it serves this
+// file (ADR-0003 §8.4), as it stamps BUILD. The only origin that may frame
+// anything here, with this one between. Never derived from the first dot.
+const CP_ORIGIN = '__LEM_PUBLIC_ORIGIN__';
+
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+// §6.5: a worker registered at any scope but the origin's root (an app
+// registering /__bitbang__/label-sw.js at /x/) removes itself.
+self.addEventListener('activate', (event) => event.waitUntil((async () => {
+    if (self.registration.scope !== self.location.origin + '/') {
+        await self.registration.unregister();
+        return;
+    }
+    await self.clients.claim();
+})()));
 
-// bitba.ng's host: this one without the label. The only origin that may frame
-// anything here (with this one between).
-const PARENT_HOST = self.location.host.slice(self.location.host.indexOf('.') + 1);
-
-// The connection frame's document. Never a device path.
+// The connection frame's document. Never an app path.
 const START_PATH = '/__bb/start';
+
+// Reserved for Lem (ADR-0003 App. B): answered from the network, never
+// proxied to the app. Without it, the dashboard's framed /__bb/clear would
+// be an unattributed GET the app could answer with a forged "cleared".
+// Apps that use these paths are shadowed.
+function isReserved(pathname) {
+    return pathname === '/__bb' || pathname.startsWith('/__bb/') || pathname.startsWith('/__bitbang__/');
+}
+
+// Set by wipe (sign-out, ADR-0003 §9.4): the jar is gone and nothing more
+// is answered from the app.
+let wiped = false;
 
 // -- Persisted maps ----------------------------------------------------------
 //
@@ -120,12 +141,14 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
 // one device.
 //
 //   get_build         page -> worker   reply on port: build { build }
-//   config            connection.js    { debug, noCookieJar }
-//   alive             connection.js    {}, every minute (sweepSessionCookies)
-//   get_cookies       ws-shim.js       { path }; reply on port: { cookies }
+//   started           app-frame.js     {}, after a valid init: sweep session
+//                                      cookies if this is the only frame
+//   alive             app-frame.js     {}, every minute (sweepSessionCookies)
+//   get_cookies       app-frame.js     { path }; reply on port: { cookies }
 //                                      (no type)
 //   cookie_write      device-shim.js   { value }
 //   keepalive         connection.js    {}, while a proxied request is open
+//   wipe              clear.js         {}, sign-out; reply on port: { wiped }
 //
 // And the other direction, worker -> connection.js: connection_state, asked
 // on a port before choosing a connection frame (pickConnection), and for each
@@ -140,10 +163,9 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
 // under Chrome's 5-minute cap on any single event.
 const KEEPALIVE_HOLD_MS = 25000;
 
-// Settings from the connection frame, for the tab's flags. In memory: a
-// worker that restarts forgets them, which costs a debug log or the
-// !nocookiejar flag until the next page load, nothing more.
-let config = { debug: false, noCookieJar: false };
+// Lem: upstream took { debug, noCookieJar } from any client (a config
+// message); a page of this origin could turn the jar off. Fixed here.
+const config = { debug: false, noCookieJar: false };
 
 // The cookie jar's one partition. The jar used to be keyed by uid:target,
 // one partition per device, because every device shared bitba.ng's origin;
@@ -170,8 +192,29 @@ self.addEventListener('message', async (event) => {
         event.ports[0]?.postMessage({ type: 'build', build: BUILD });
         return;
     }
-    if (type === 'config') {
-        config = { debug: !!event.data.debug, noCookieJar: !!event.data.noCookieJar };
+    if (type === 'wipe') {
+        // ADR-0003 §9.4 step 3. Any page of this origin can send it, which
+        // only signs this app out of itself.
+        wiped = true;
+        cookieJar.clear();
+        sandboxed.clear();
+        keepAlive(event, (async () => {
+            for (const name of await caches.keys()) await caches.delete(name);
+        })().catch(() => {}).then(() => event.ports?.[0]?.postMessage({ wiped: true })));
+        return;
+    }
+    if (wiped) return;
+    if (type === 'claim') {
+        // The connection frame, left uncontrolled by Firefox when this
+        // worker declined its navigation, asks to be claimed.
+        event.waitUntil(self.clients.claim());
+        return;
+    }
+    if (type === 'started') {
+        // Only after the connection frame accepted an init (ADR-0003 App. B),
+        // never on the navigation to /__bb/start.
+        const id = event.source?.id;
+        if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
         return;
     }
     if (type === 'alive') {
@@ -518,25 +561,6 @@ function getCookieHeader(requestPath) {
 
 // -- Fetch handler -----------------------------------------------------------
 
-// Ours, from the network: the start page and the transport runtime -- the code
-// that carries a device's pages, which has to match this worker and the
-// server, never the firmware. Everything else on this origin is the device's.
-const RUNTIME = new Set([
-    'label-sw.js', 'runtime-common.js', 'connection.js', 'device-shim.js', 'ws-shim.js',
-]);
-const ASSET_PREFIX = '/__bitbang__/';
-
-function isOurs(pathname) {
-    return pathname === START_PATH
-        || (pathname.startsWith(ASSET_PREFIX) && RUNTIME.has(pathname.slice(ASSET_PREFIX.length)));
-}
-
-// One of the device's UI files: /__bitbang__/<name>, flat, not the runtime.
-const UI_FILE = /^\/__bitbang__\/([A-Za-z0-9._-]+)$/;
-
-// A meta-page (/*settings, /*console, /*ota) needs nothing here: it is a
-// device page like any other, at that path, with the shims in front.
-
 // The destinations a frame navigation can have.
 const FRAME_DESTINATIONS = new Set(['iframe', 'frame', 'object', 'embed']);
 
@@ -545,54 +569,47 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Top level: a link opened in a new tab, a page busting out of its frame,
-    // or another site sending someone here. This origin is only ever framed,
-    // and has nothing to show on its own. The network's answer says so
-    // (label.go), whatever the path.
-    if (req.mode === 'navigate' && req.destination === 'document') {
-        event.respondWith(fetch(req).catch(() => new Response(
-            'Open this device from its BitBang link.', { status: 404 })));
-        return;
-    }
+    // §6.1. Top level: a link opened in a new tab, a page busting out of its
+    // frame, another site or another app opening this origin. This origin is
+    // only ever framed: the network answers with the refusal page, whatever
+    // the path, and never with the app rendered with this jar's cookies.
+    // Lem: left to the browser's own network fetch rather than answered with
+    // fetch(req), as upstream did. Chromium sends a worker's re-fetch of a
+    // navigation with Sec-Fetch-Dest: empty (measured in web/tests-runtime),
+    // so the control plane could not tell it from a frame navigation and
+    // answered with the start page instead of the refusal page.
+    if (req.mode === 'navigate' && req.destination === 'document') return;
 
-    if (isOurs(url.pathname)) {
-        // A connection frame starting with no other open: the last tab on this
-        // device closed since the one before, so its session cookies go, as a
-        // browser's do when its last window closes.
-        if (url.pathname === START_PATH && req.mode === 'navigate') {
-            event.waitUntil(sweepSessionCookies(event));
-        }
-        // A navigation is answered, from the network, rather than left to
-        // fall through: Firefox leaves a page this worker declined to answer
-        // uncontrolled, and a connection frame that isn't controlled waits
-        // for a controller that never comes, then reloads itself for nothing.
-        // Measured Nov 9; Chromium and WebKit control it either way.
-        if (req.mode === 'navigate') event.respondWith(fetch(req));
-        return;      // a subresource: the network, untouched
+    // Lem's own paths, from the network, never proxied and never from Cache.
+    // Not answered at all, navigations included: the browser's own fetch
+    // carries Sec-Fetch-Dest: iframe, which the control plane requires of an
+    // entry page; a worker's fetch(req) would carry `empty` and be refused
+    // (internal/cp/serve page()). Upstream answered navigations because
+    // Firefox leaves a page this worker declined uncontrolled; the start page
+    // asks for a claim instead (the `claim` message).
+    if (isReserved(url.pathname)) return;
+
+    if (wiped) {
+        event.respondWith(new Response('Lem: signed out', { status: 503 }));
+        return;
     }
 
     if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {
         event.respondWith(attributable(event).then((ok) => {
-            if (!ok) {
-                console.warn('[label-sw] refused a navigation from outside this origin:', url.pathname);
-                return new Response('BitBang: this page can only be opened from its own device page.',
-                    { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-            }
-            return proxyToDevice(event);
+            if (ok) return proxyToDevice(event, true);
+            // §6.2: unattributed is GET only, with no cookies and no Origin.
+            if (req.method === 'GET') return proxyToDevice(event, false);
+            console.warn('[label-sw] refused a navigation from outside this origin:', url.pathname);
+            return new Response('Lem: this page can only be opened from its own app.',
+                { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
         }));
-        return;
-    }
-
-    const file = url.pathname.match(UI_FILE);
-    if (file && req.method === 'GET') {
-        event.respondWith(deviceUIFile(event, file[1]));
         return;
     }
 
     // A subresource. Its client is a page of this origin, or it would not be
     // ours to handle: a fetch is handled by the requesting page's worker, so
     // another site's request for a URL here never reaches this one.
-    event.respondWith(proxyToDevice(event));
+    event.respondWith(proxyToDevice(event, true));
 });
 
 // attributable says whether a frame navigation came from this origin's own
@@ -610,22 +627,78 @@ self.addEventListener('fetch', (event) => {
 //     same-origin, and so do device pages (proxyToDevice sets it), so this
 //     origin's own navigations name it. Another site's carry that site, or
 //     nothing.
+//   - Lem: a clientId the browser gave that is not a client of this worker
+//     (another origin, or an opaque-origin document: CSP sandbox) means
+//     the initiator is known and foreign: the referrer is not consulted.
+//   - Lem: a referrer is evidence only if it names a window this worker
+//     controls right now, and never a document this worker served with a
+//     CSP `sandbox` lacking allow-same-origin (an app's isolated untrusted
+//     HTML: its origin is opaque, its Origin would be null, and on Firefox,
+//     with no clientId, it could otherwise set an unsafe-url referrer and be
+//     attributed, cookies and all). RESIDUAL: such a document that trims its
+//     referrer to the origin while a page of the app at `/` is open is still
+//     attributed on Firefox, which trims it so (measured, O-21): such a
+//     document gets `form-action 'none'` added, so that is a GET only;
+//     navigation tokens (LATER) close it.
 //   - neither: a navigation that suppressed its referrer (rel=noreferrer,
-//     a no-referrer policy) and has no client. Allowed only as a GET, so
-//     nothing is submitted; the response still renders only under the
-//     parent (frame-ancestors). A GET that changes state on a device is
-//     left as the residual risk, and the label being hard to guess as its
-//     mitigation.
+//     a no-referrer policy) and has no client. Lem (ADR-0003 §6.2): not
+//     attributed. The caller then allows it only as a GET, with no cookies
+//     and no Origin, and keeps none of its Set-Cookie. (Upstream sent the
+//     jar's cookies on it.) Firefox gives navigations an empty clientId, so
+//     an app that suppresses same-origin referrers appears logged out there
+//     (ADR-0003 §10, B-12).
 async function attributable(event) {
     const req = event.request;
     if (event.clientId) {
         const c = await self.clients.get(event.clientId);
-        if (c) return true;
+        return !!c;
     }
-    if (req.referrer) {
-        try { return new URL(req.referrer).origin === self.location.origin; } catch { return false; }
+    if (!req.referrer) return false;
+    let ref;
+    try { ref = new URL(req.referrer); } catch { return false; }
+    if (ref.origin !== self.location.origin) return false;
+    ref.hash = '';
+    await sandboxedReady;
+    if (sandboxed.has(ref.href)) return false;
+    const windows = await self.clients.matchAll({ type: 'window' });
+    return windows.some((c) => {
+        try {
+            const u = new URL(c.url);
+            u.hash = '';
+            return u.href === ref.href;
+        } catch { return false; }
+    });
+}
+
+// Documents this worker served with a CSP sandbox that lacks
+// allow-same-origin: never attributed by a referrer naming them. Kept with
+// the jar, so a worker restart between serving and the request keeps it.
+const {
+    map: sandboxed, ready: sandboxedReady, save: saveSandboxed,
+} = persistedMap('bitbang-cookies', '/__bitbang__/sandboxed');
+const MAX_SANDBOXED = 500;
+
+function opaqueSandbox(headers) {
+    for (const k of Object.keys(headers || {})) {
+        if (k.toLowerCase() !== 'content-security-policy') continue;
+        const value = Array.isArray(headers[k]) ? headers[k].join(', ') : String(headers[k]);
+        for (const policy of value.split(',')) {
+            for (const d of policy.split(';')) {
+                const parts = d.trim().toLowerCase().split(/\s+/);
+                if (parts[0] === 'sandbox' && !parts.includes('allow-same-origin')) return true;
+            }
+        }
     }
-    return req.method === 'GET';
+    return false;
+}
+
+function rememberSandboxed(event, url) {
+    const u = new URL(url);
+    u.hash = '';
+    sandboxed.delete(u.href);
+    sandboxed.set(u.href, Date.now());
+    while (sandboxed.size > MAX_SANDBOXED) sandboxed.delete(sandboxed.keys().next().value);
+    keepAlive(event, saveSandboxed());
 }
 
 // Session cookies end with the device's last tab -- but a reload is a tab
@@ -654,9 +727,9 @@ async function lastAlive() {
     }
 }
 
-async function sweepSessionCookies(event) {
+async function sweepSessionCookies(clientId) {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const others = all.filter(c => c.id !== event.resultingClientId
+    const others = all.filter(c => c.id !== clientId
         && new URL(c.url).pathname === START_PATH);
     if (others.length === 0 && Date.now() - await lastAlive() > SESSION_GAP_MS) {
         await cookieJarReady;
@@ -689,19 +762,17 @@ async function pickConnection() {
     return best;
 }
 
-// What a connection frame says of itself: whether it is connected, and the
-// device's UI build from 'ready' (null if the device reported none). A frame
+// What a connection frame says of itself: whether it is connected. A frame
 // that doesn't answer -- a content frame that loaded the start page and did
-// not start, or one mid-reload -- counts as neither.
+// not start, or one mid-reload -- counts as not.
 function askState(client) {
     return new Promise((resolve) => {
-        const none = { connected: false, ui: null };
+        const none = { connected: false };
         const ch = new MessageChannel();
         const timer = setTimeout(() => resolve(none), 300);
         ch.port1.onmessage = (e) => {
             clearTimeout(timer);
-            const ui = e.data?.ui;
-            resolve({ connected: !!e.data?.connected, ui: typeof ui === 'string' && ui ? ui : null });
+            resolve({ connected: !!e.data?.connected });
         };
         try {
             client.postMessage({ type: 'connection_state' }, [ch.port2]);
@@ -712,78 +783,126 @@ function askState(client) {
     });
 }
 
-// The connection to use and its device's UI build. Asked per request, not
-// remembered: this worker can be stopped at any time, and after an update the
-// next connection reports a new build.
-async function deviceUI() {
-    const connection = await pickConnection();
-    if (!connection) return { connection: null, ui: null };
-    return { connection, ui: (await askState(connection)).ui };
-}
-
-// -- The device's UI files ---------------------------------------------------
-//
-// /__bitbang__/<name> other than the runtime: from the device, which serves
-// the copy built with its firmware. Cached per UI build, since a build's files
-// never change and a device page loads several on every navigation; a device
-// updated to a new build reports a new id and fills a new cache, and the old
-// one is dropped. A device that reports no build (bitbang-python, the CLI,
-// firmware older than this) is asked all the same, and not cached: these are
-// its paths, and what it answers is its own.
-//
-// The cache is writable by any script on this origin, as the cookie jar is.
-// What it holds is the device's own files, for the device's own pages, so a
-// script that rewrote them could only have done what it already can: run in
-// this device's pages.
-const UI_CACHE_PREFIX = 'bitbang-ui-';
-
-async function deviceUIFile(event, name) {
-    const { connection, ui } = await deviceUI();
-    if (!ui) return proxyToDevice(event, connection);
-
-    const cacheName = UI_CACHE_PREFIX + ui;
-    const key = ASSET_PREFIX + name;
-    try {
-        const hit = await (await caches.open(cacheName)).match(key);
-        if (hit) return hit;
-    } catch (e) {}
-
-    const resp = await proxyToDevice(event, connection);
-    if (resp.ok) keepAlive(event, storeUIFile(cacheName, key, resp.clone()));
-    return resp;
-}
-
-async function storeUIFile(cacheName, key, resp) {
-    try {
-        await (await caches.open(cacheName)).put(key, resp);
-        for (const name of await caches.keys()) {
-            if (name.startsWith(UI_CACHE_PREFIX) && name !== cacheName) await caches.delete(name);
-        }
-    } catch (e) {
-        // Not cached: the next load asks the device again.
-    }
-}
-
-// The response headers that decide where a device page may be framed. The
-// device's own, written for an app at its own address, almost always say "not
-// framed by anyone but me" (X-Frame-Options: SAMEORIGIN, frame-ancestors
-// 'self'). Here the page is framed by the connection frame and bitba.ng, so
-// they would blank it. They are replaced by this origin's own rule, the same
-// one label.go sends: the parent, with this origin between. The rest of a
-// device's CSP stands.
-function reframe(headers) {
+// The response headers that decide where an app document may be framed.
+// The app's own, written for an app at its own address, almost always say
+// "not framed by anyone but me" (X-Frame-Options: SAMEORIGIN, frame-ancestors
+// 'self'). Here the page is framed by the connection frame and the
+// dashboard, so they would blank it. They are replaced by this origin's own
+// rule, listing each ancestor (ADR-0003 §9.2): the connection frame ('self')
+// and the dashboard. The rest of the app's CSP stands, so its own XSS
+// defences do (stripping it is a rejected alternative, §13); the shim is
+// admitted into it by admitShim.
+function reframe(headers, admit) {
     for (const k of Object.keys(headers)) {
         const kl = k.toLowerCase();
         if (kl === 'x-frame-options') {
             delete headers[k];
-        } else if (kl === 'content-security-policy' && typeof headers[k] === 'string') {
-            const kept = headers[k].split(';').map(d => d.trim())
-                .filter(d => d && !/^frame-ancestors\b/i.test(d));
-            if (kept.length) headers[k] = kept.join('; ');
+        } else if (kl === 'content-security-policy') {
+            const value = Array.isArray(headers[k]) ? headers[k].join(', ') : String(headers[k]);
+            const policies = value.split(',').map((p) => p.split(';').map(d => d.trim())
+                .filter(d => d && !/^frame-ancestors\b/i.test(d))).filter((p) => p.length > 0);
+            const out = policies.map((p) => admit ? admitShim(p, admit) : p).map((p) => p.join('; '));
+            if (out.length) headers[k] = out.join(', ');
             else delete headers[k];
         }
     }
-    return [`frame-ancestors 'self' ${PARENT_HOST}`];
+    return [`frame-ancestors 'self' ${CP_ORIGIN}`];
+}
+
+// The shim's way into an app's CSP (ADR-0003 §9.2: through the app's nonce,
+// else through a hash). `admit` is { nonce, hash, urls }: nonce is the one
+// the preamble's tags carry (the app's own, if its policy has one), hash the
+// preamble's inline script, urls the two shim scripts. In each policy that
+// restricts scripts, the effective directive (script-src-elem, else
+// script-src, else default-src) gets what it lacks: the hash, unless it
+// already allows inline script without hashes or nonces (adding one would
+// switch 'unsafe-inline' off), and the two exact shim URLs. Nothing of the
+// app's own is widened. A 'strict-dynamic' policy without a nonce ignores
+// host sources: the shim then does not load (ADR-0003 §10, B-12).
+function admitShim(directives, admit) {
+    const idx = ['script-src-elem', 'script-src', 'default-src']
+        .map((name) => directives.findIndex((d) => d.toLowerCase().split(/\s+/)[0] === name))
+        .find((i) => i >= 0);
+    if (idx === undefined) return directives;
+    const parts = directives[idx].split(/\s+/);
+    const name = parts[0];
+    let sources = parts.slice(1).filter((s) => s.toLowerCase() !== "'none'");
+    const lower = sources.map((s) => s.toLowerCase());
+    if (admit.nonce && lower.includes(`'nonce-${admit.nonce}'`)) return directives;
+    const hasHashOrNonce = lower.some((s) => s.startsWith("'nonce-") || s.startsWith("'sha"));
+    if (!(lower.includes("'unsafe-inline'") && !hasHashOrNonce)) sources.push(`'${admit.hash}'`);
+    sources = sources.concat(admit.urls);
+    const out = directives.slice();
+    out[idx] = [name, ...sources].join(' ');
+    return out;
+}
+
+// The app's script nonce, if its CSP has one: the preamble's tags then
+// carry it. A nonce is admitted only in the plain base64 alphabet, since it
+// is written into an attribute.
+function appNonce(headers) {
+    for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() !== 'content-security-policy') continue;
+        const value = Array.isArray(headers[k]) ? headers[k].join(', ') : String(headers[k]);
+        const m = /'nonce-([A-Za-z0-9+/_=-]{1,128})'/.exec(value);
+        if (m) return m[1];
+    }
+    return null;
+}
+
+// ADR-0003 §6.4: where a response's Location goes. A Location naming the
+// upstream's literal address (the app redirecting to its own LAN URL) is
+// rewritten to a path in this origin. One naming any other origin is
+// returned as `external`, and a navigation then gets the "open in a new
+// tab" page instead of a redirect: frame-src 'self' would refuse it anyway,
+// and this way the user can still follow it. Relative and same-origin
+// locations stand.
+function locationRule(headers, upstream) {
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === 'location');
+    if (key === undefined) return { external: null };
+    const value = String(Array.isArray(headers[key]) ? headers[key][0] : headers[key]);
+    let u;
+    try { u = new URL(value, self.location.origin + '/'); } catch { return { external: null }; }
+    if (u.origin === self.location.origin) return { external: null };
+    if (typeof upstream === 'string' && u.origin === upstream) {
+        headers[key] = u.pathname + u.search + u.hash;
+        return { external: null };
+    }
+    return { external: value };
+}
+
+function escapeHTML(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// The "open in a new tab" page. No script; the link only for http(s).
+function newTabPage(target) {
+    let link = '';
+    try {
+        const u = new URL(target);
+        if (u.protocol === 'https:' || u.protocol === 'http:') {
+            link = `<p><a href="${escapeHTML(u.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHTML(u.origin)} in a new tab</a></p>`;
+        }
+    } catch { /* not a URL: text only */ }
+    const body = '<!DOCTYPE html><meta charset="utf-8"><title>Leaving the app</title>'
+        + '<p>The app sent you to another site, which cannot open inside Lem:</p>'
+        + `<p><code>${escapeHTML(target)}</code></p>` + link;
+    return new Response(body, {
+        status: 200,
+        headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': `default-src 'none'; frame-ancestors 'self' ${CP_ORIGIN}`,
+            'Referrer-Policy': 'no-referrer',
+            'Origin-Agent-Cluster': '?1',
+        },
+    });
+}
+
+async function sha256Base64(text) {
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    let bin = '';
+    for (const b of h) bin += String.fromCharCode(b);
+    return btoa(bin);
 }
 
 /**
@@ -800,18 +919,18 @@ function reframe(headers) {
 //   pagePreamble           the scripts put in front of a device page
 //   deviceResponseHeaders  the response's headers, reframed
 //   PulledBody             the response body, as the reader pulls it
-async function proxyToDevice(event, picked = null) {
+async function proxyToDevice(event, attributed) {
     const request = event.request;
     const url = new URL(request.url);
     const devicePath = url.pathname;
 
     // includeUncontrolled because Chrome may drop worker->client control
     // after idle, with the page still alive and its connection working.
-    const connection = picked || await pickConnection();
+    const connection = await pickConnection();
     if (config.debug) console.log(`[label-sw] ${request.method} ${devicePath} -> connection: ${!!connection}`);
     if (!connection) {
         console.warn('[label-sw] no connection frame');
-        return new Response('BitBang: no connection', { status: 503 });
+        return new Response('Lem: no connection', { status: 503 });
     }
 
     const channel = new MessageChannel();
@@ -833,9 +952,10 @@ async function proxyToDevice(event, picked = null) {
         type: 'proxy_request',
         url: url.origin + devicePath + url.search,
         method: request.method,
-        headers: await deviceRequestHeaders(request, devicePath),
+        headers: await deviceRequestHeaders(request, devicePath, attributed),
         hasBody,
-        contentLength
+        contentLength,
+        attributed,
     }, [channel.port2]);
 
     const upload = new UploadCredit();
@@ -849,23 +969,31 @@ async function proxyToDevice(event, picked = null) {
         let timeout = null;
         if (!hasBody) {
             timeout = setTimeout(() => {
-                if (!resolved) resolve(new Response('BitBang: request timeout', { status: 504 }));
+                if (!resolved) resolve(new Response('Lem: request timeout', { status: 504 }));
             }, 30000);
         }
 
-        port.onmessage = (msg) => {
-            const { type, status, headers, data, message } = msg.data;
+        port.onmessage = async (msg) => {
+            const { type, status, headers, data, message, upstream } = msg.data;
             if (type === 'upload_credit') {
                 upload.raise(msg.data.max);
             } else if (type === 'proxy_headers') {
                 clearTimeout(timeout);
                 resolved = true;
-                // Skipped when !nocookiejar is set.
-                if (!config.noCookieJar) keepSetCookies(event, headers);
+                // Kept only from an attributed response (ADR-0003 §6.2): an
+                // unattributed one must not plant cookies in this app's jar.
+                if (!config.noCookieJar && attributed) keepSetCookies(event, headers);
+                else dropSetCookies(headers);
 
-                // Redirects need nothing: an absolute-path Location (/login/
-                // from OctoPrint's forced login) resolves against this origin,
-                // which is the device's.
+                // §6.4. A navigation sent elsewhere gets the new-tab page; a
+                // Location naming the upstream's literal address becomes a
+                // path. Relative locations resolve against this origin.
+                const { external } = locationRule(headers, upstream);
+                if (external !== null && request.mode === 'navigate') {
+                    body.cancelQuietly();
+                    resolve(newTabPage(external));
+                    return;
+                }
 
                 // A download is a navigation too, so without the attachment
                 // check a saved .html file would come out with our script
@@ -877,7 +1005,22 @@ async function proxyToDevice(event, picked = null) {
                     || headers?.['content-disposition'] || '';
                 const isAttachment = /^\s*attachment\b/i.test(disposition);
                 const isNav = !isAttachment && request.mode === 'navigate';
-                const preamble = ct.includes('text/html') && isNav ? pagePreamble() : null;
+                const sealed = isNav && opaqueSandbox(headers);
+                if (sealed) rememberSandboxed(event, request.url);
+                const html = ct.includes('text/html') && isNav;
+                const nonce = html ? appNonce(headers) : null;
+                const script = html ? preambleScript(attributed) : '';
+                const preamble = html ? pagePreamble(nonce, script) : null;
+                const admit = html ? {
+                    nonce,
+                    hash: 'sha256-' + await sha256Base64(script),
+                    urls: SHIM_SCRIPTS.map((p) => self.location.origin + p),
+                } : null;
+                if (html && hasHeader(headers, 'cross-origin-embedder-policy')) {
+                    // Unsupported (ADR-0003 §10). The frame channel has no
+                    // message to tell the dashboard; logged only.
+                    console.warn('[label-sw] app wants cross-origin isolation, which Lem does not support');
+                }
 
                 // 204/304 responses must not have a body per spec
                 const nullBodyStatus = (status === 204 || status === 304);
@@ -885,8 +1028,17 @@ async function proxyToDevice(event, picked = null) {
                 const stream = encoding
                     ? prepend(body.stream(null).pipeThrough(new DecompressionStream(encoding)), preamble)
                     : body.stream(preamble);
-                resolve(new Response(nullBodyStatus ? null : stream,
-                    { status, headers: deviceResponseHeaders(headers, isNav) }));
+                const outHeaders = deviceResponseHeaders(headers, isNav, admit);
+                // Lem (review 1): a document the app sandboxes without
+                // allow-same-origin submits no form. Without Lem its POST
+                // would carry Origin: null and no SameSite cookies; here it
+                // would be refused as unattributed -- unless it trimmed its
+                // referrer to the bare origin (Firefox does, measured in
+                // O-21) while a page of the app sits at /, which the
+                // referrer rule cannot tell apart. An added policy only
+                // restricts, so the app's own policy stands.
+                if (sealed) outHeaders.append('Content-Security-Policy', "form-action 'none'");
+                resolve(new Response(nullBodyStatus ? null : stream, { status, headers: outHeaders }));
             } else if (type === 'proxy_chunk') {
                 body.push(data);
             } else if (type === 'proxy_end') {
@@ -895,7 +1047,7 @@ async function proxyToDevice(event, picked = null) {
                 clearTimeout(timeout);
                 upload.stop();
                 body.fail(message);
-                if (!resolved) resolve(new Response(`BitBang: ${message}`, { status: 500 }));
+                if (!resolved) resolve(new Response(`Lem: ${message}`, { status: 500 }));
             }
         };
     });
@@ -921,17 +1073,27 @@ async function readUnstreamableBody(request) {
     }
 }
 
-// The request's headers as the device gets them. The browser's Cookie header
-// (if any) is never this device's; the jar's cookies go instead, unless
-// !nocookiejar is set.
-async function deviceRequestHeaders(request, devicePath) {
+// The request's headers as the app gets them. The browser's Cookie header
+// (if any) is never this app's; the jar's cookies go instead, and only on an
+// attributed request (ADR-0003 §6.2). Origin is the connection frame's to set.
+async function deviceRequestHeaders(request, devicePath, attributed) {
     const headers = Object.fromEntries(request.headers);
     delete headers['cookie'];
-    if (!config.noCookieJar) {
+    delete headers['origin'];
+    delete headers['referer'];
+    if (!config.noCookieJar && attributed) {
         await cookieJarReady;
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
+    // A same-origin referrer goes on as Referer, which the agent rewrites to
+    // the upstream's origin; any other is dropped (the app's pages carry
+    // Referrer-Policy: same-origin anyway).
+    try {
+        if (attributed && request.referrer && new URL(request.referrer).origin === self.location.origin) {
+            headers['referer'] = request.referrer;
+        }
+    } catch { /* not a URL: none */ }
     return headers;
 }
 
@@ -1012,6 +1174,17 @@ async function sendBody(request, bufferedBody, port, upload) {
     if (!upload.stopped) port.postMessage({ type: 'upload_end' });
 }
 
+// Set-Cookie off `headers`, kept nowhere.
+function dropSetCookies(headers) {
+    for (const k of Object.keys(headers || {})) {
+        if (k.toLowerCase() === 'set-cookie') delete headers[k];
+    }
+}
+
+function hasHeader(headers, name) {
+    return Object.keys(headers || {}).some((k) => k.toLowerCase() === name);
+}
+
 // A response's Set-Cookie: into the jar, and to the pages' document.cookie
 // mirrors. Takes Set-Cookie off `headers`, since a page can't see it anyway.
 function keepSetCookies(event, headers) {
@@ -1029,7 +1202,7 @@ function keepSetCookies(event, headers) {
     // Strip Domain= so the browser scopes the cookie to the current document
     // origin (this label) instead of silently refusing the write when the
     // upstream's Domain attribute (e.g. octoprint.local, 192.168.1.10)
-    // doesn't match -- or, worse, writing it for bitba.ng itself.
+    // doesn't match -- or, worse, writing it for the parent domain.
     const stripCookieAttrs = (s) => s.split(';')
         .map(p => p.trim())
         .filter(p => !p.toLowerCase().startsWith('domain='))
@@ -1063,27 +1236,26 @@ function keepSetCookies(event, headers) {
     delete headers['set-cookie'];
 }
 
-// What goes in front of a device page: the jar's cookies, for device-shim.js
-// to mirror into document.cookie as it starts (not written here, because
-// where the browser won't keep cookies in this frame the shim keeps the
-// mirror itself, and only it knows which), then the two shims.
-//
-// These two and no more, because these two are the only ones that have to
-// precede the page's own script: they replace XMLHttpRequest, popups and
-// window.WebSocket, which page code may call on its first line.
-//
-// stream-shim.js used to be here and is not code of that kind -- it patches
-// nothing, and a page loads it with a script tag like any other library. It
-// was injected because it was built beside these two and inherited their
-// delivery. What it cost was 15 KB on every device page including the ones
-// with no stream element at all, and a second story for how the library gets
-// into a page, when settings-panel.js already had the first one.
-function pagePreamble() {
-    const cookieSync = config.noCookieJar ? [] : mirrorStrings();
+// What goes in front of an app document: the jar's cookies, for
+// device-shim.js to mirror into document.cookie as it starts, then the two
+// shims, which replace XMLHttpRequest, popups and window.WebSocket and so
+// must precede the page's own script. The tags carry the app's nonce when
+// it has one; otherwise admitShim adds the inline script's hash and the two
+// URLs to its CSP (ADR-0003 §9.2). An unattributed document mirrors no
+// cookies.
+const SHIM_SCRIPTS = ['/__bitbang__/device-shim.js', '/__bitbang__/ws-shim.js'];
+
+function preambleScript(attributed) {
+    const cookieSync = config.noCookieJar || !attributed ? [] : mirrorStrings();
+    return `window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=false;window.__bbCookies=${jsonForScript(cookieSync)};`;
+}
+
+function pagePreamble(nonce, script) {
+    const n = nonce ? ` nonce="${nonce}"` : '';
     return '<!DOCTYPE html>'
-        + `<script>window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=${!!config.debug};window.__bbCookies=${jsonForScript(cookieSync)};</script>`
-        + '<script src="/__bitbang__/device-shim.js"></script>'
-        + '<script src="/__bitbang__/ws-shim.js"></script>';
+        + `<script${n}>${script}</script>`
+        + '<script src="/__bitbang__/device-shim.js"' + n + '></script>'
+        + '<script src="/__bitbang__/ws-shim.js"' + n + '></script>';
 }
 
 // A compressed response's encoding, taken off `headers` along with its
@@ -1127,8 +1299,8 @@ function prepend(stream, preamble) {
     }, { highWaterMark: 0 });
 }
 
-// The device's response headers, as the browser gets them.
-function deviceResponseHeaders(headers, isNav) {
+// The app's response headers, as the browser gets them.
+function deviceResponseHeaders(headers, isNav, admit) {
     // CORS headers for fonts with crossorigin attributes. Only this origin's
     // own pages ever see a response from here (a request is handled by the
     // requesting page's worker), so this opens nothing to other sites.
@@ -1136,9 +1308,9 @@ function deviceResponseHeaders(headers, isNav) {
         headers['access-control-allow-origin'] = '*';
     }
 
-    // Where this response may be framed: the device's own rule out, this
-    // origin's in (reframe).
-    const ours = reframe(headers);
+    // Where this response may be framed: the app's own rule out, this
+    // origin's in (reframe), and the shim admitted into the app's CSP.
+    const ours = reframe(headers, admit);
     const out = new Headers();
     for (const [k, v] of Object.entries(headers)) {
         try { out.set(k, Array.isArray(v) ? v.join(', ') : String(v)); } catch (e) { /* forbidden or malformed */ }
@@ -1148,7 +1320,10 @@ function deviceResponseHeaders(headers, isNav) {
     // it starts, which is how the worker knows them for its own
     // (attributable). A page's own meta tag or rel=noreferrer can still
     // suppress it; that falls back to GET-only.
-    if (isNav) out.set('Referrer-Policy', 'same-origin');
+    if (isNav) {
+        out.set('Referrer-Policy', 'same-origin');
+        out.set('Origin-Agent-Cluster', '?1');
+    }
     return out;
 }
 
@@ -1201,6 +1376,13 @@ class PulledBody {
     end() {
         this.ended = true;
         this.answerPull();
+    }
+
+    // Lem: the response is replaced (the new-tab page) before any stream was
+    // handed out; the rest of it is not wanted.
+    cancelQuietly() {
+        this.pending.length = 0;
+        this.port.postMessage({ type: 'proxy_cancel' });
     }
 
     // The request failed. A stream already handed out errors; the reader's

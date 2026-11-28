@@ -1,0 +1,301 @@
+{
+  "d-source-check": {
+    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's window",
+    "spec": "O-04: F->D messages from app content",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
+        "replace": "t = acceptFrameEvent(e, { source: e.source, origin: this.origin });"
+      }
+    ]
+  },
+  "d-origin-check": {
+    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's origin",
+    "spec": "O-04: F->D messages from a frame navigated",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
+        "replace": "t = acceptFrameEvent(e, { source: w, origin: e.origin });"
+      }
+    ]
+  },
+  "content-listener-checks": {
+    "control": "ADR-0003 §5 / O-05 (defect 5): the connection frame's content listener checks source and origin",
+    "spec": "O-05: another app",
+    "target": "runtime:app-frame.js",
+    "edits": [
+      {
+        "find": "if (!content.isFrom(event.source) || event.origin !== location.origin) return;",
+        "replace": "if (false) return;"
+      }
+    ]
+  },
+  "init-host-check": {
+    "control": "ADR-0003 §5 / O-02: the frame recomputes its host from init's IDs",
+    "spec": "O-02",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "if (expected === null || loc.hostname.toLowerCase() !== expected || loc.port !== this.config.port",
+        "replace": "if (expected === null || loc.port !== this.config.port"
+      }
+    ]
+  },
+  "sw-toplevel-network": {
+    "control": "ADR-0003 §6.1 / O-08: top-level document navigations go to the network",
+    "spec": "O-08",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (req.mode === 'navigate' && req.destination === 'document') return;",
+        "replace": ""
+      },
+      {
+        "find": "if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {",
+        "replace": "if (req.mode === 'navigate' && (FRAME_DESTINATIONS.has(req.destination) || req.destination === 'document')) {"
+      }
+    ]
+  },
+  "sw-unattributed-cookieless": {
+    "control": "ADR-0003 §6.2 / O-09: an unattributed navigation carries no cookies (upstream's fallback restored)",
+    "spec": "O-09",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "    if (!req.referrer) return false;\n    let ref;",
+        "replace": "    if (!req.referrer) return req.method === 'GET';\n    let ref;"
+      }
+    ]
+  },
+  "start-frame-src": {
+    "control": "ADR-0003 §6.4 / O-11: the connection frame's CSP frame-src 'self'",
+    "spec": "O-11",
+    "target": "csp:start",
+    "edits": [
+      {
+        "find": "frame-src 'self'",
+        "replace": "frame-src *"
+      }
+    ]
+  },
+  "sw-external-location": {
+    "control": "ADR-0003 §6.4 / O-11: an external Location becomes the new-tab page",
+    "spec": "O-11",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (external !== null && request.mode === 'navigate') {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "start-frame-ancestors": {
+    "control": "ADR-0003 §9.2 / O-10: /__bb/start's frame-ancestors lists the dashboard only",
+    "spec": "O-10",
+    "target": "csp:start",
+    "edits": [
+      {
+        "find": "frame-ancestors https://app.lem.test",
+        "replace": "frame-ancestors *"
+      }
+    ]
+  },
+  "sw-scope-check": {
+    "control": "ADR-0003 §6.5 / O-12: a worker at any scope but / unregisters itself",
+    "spec": "O-12",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (self.registration.scope !== self.location.origin + '/') {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "term-link-filter": {
+    "control": "ADR-0003 §9.1 / O-13: links open http(s) only (term.js's filter, and xterm's own refusal of non-http OSC 8 links, both removed)",
+    "spec": "O-13: javascript",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;",
+        "replace": "return u.href;"
+      },
+      {
+        "find": "activate(event, uri) {",
+        "replace": "allowNonHttpProtocols: true, activate(event, uri) {"
+      }
+    ]
+  },
+  "logout-first": {
+    "control": "ADR-0003 §9.4 / O-15b: the logout is sent first, with keepalive",
+    "spec": "O-15b",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  const sent = sendPendingLogout(deps);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps);\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps);\n  return sendPendingLogout(deps);"
+      }
+    ]
+  },
+  "cross-tab-teardown": {
+    "control": "ADR-0003 §9.4 / O-15: sign-out tears down every tab first (BroadcastChannel)",
+    "spec": "O-15:",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "broadcast: () => channel.postMessage(\"signout\"),",
+        "replace": "broadcast: () => {},"
+      }
+    ]
+  },
+  "reconnect-cap": {
+    "control": "ADR-0002 N-30 / O-17: at most 3 reconnects per resource per 5 minutes",
+    "spec": "O-17: host closes",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (isReconnect && !this.d.limiter.take(id)) {",
+        "replace": "if (isReconnect && !this.d.limiter.take(id) && false) {"
+      }
+    ]
+  },
+  "d-offer-verify": {
+    "control": "ADR-0002 §9 / N-19: the host proof is verified before the frame sees the offer",
+    "spec": "N-19",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "await verifyOffer({",
+        "replace": "void ({"
+      }
+    ]
+  },
+  "relay-only": {
+    "control": "ADR-0002 §8.1 trn / B-9: relay-only is honoured by the frame",
+    "spec": "relay only",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "iceTransportPolicy: relay ? 'relay' : 'all',",
+        "replace": "iceTransportPolicy: 'all',"
+      },
+      {
+        "find": "if (c && this.relay && !/ typ relay( |$)/.test(c)) return;",
+        "replace": ""
+      }
+    ]
+  },
+  "user-change-clear": {
+    "control": "ADR-0003 §9.4 / O-16: another user's app origins are cleared before the inventory renders",
+    "spec": "O-16",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "d-csp-script": {
+    "control": "ADR-0003 §9.2 / O-14: the dashboard's script-src 'self'",
+    "spec": "O-14",
+    "target": "csp:d",
+    "edits": [
+      {
+        "find": "script-src 'self';",
+        "replace": "script-src 'self' 'unsafe-inline';"
+      }
+    ]
+  },
+  "true-origin": {
+    "control": "ADR-0003 §6.2 as amended (coordinator ruling): an attributed unsafe request carries the page's real origin",
+    "spec": "Origin: unsafe methods",
+    "target": "runtime:connection.js",
+    "edits": [
+      {
+        "find": "if (attributed && unsafe) synHeaders.origin = location.origin;",
+        "replace": "if (attributed && unsafe) synHeaders.origin = this.hooks.upstreamOrigin();"
+      }
+    ]
+  },
+  "syn-header-filter": {
+    "control": "ADR-0003 §8 / A6: the frame drops proxy, hop-by-hop and Lem headers from the SYN",
+    "spec": "the SYN carries none",
+    "target": "runtime:connection.js",
+    "edits": [
+      {
+        "find": "if (DROPPED_HEADERS.has(name) || name.startsWith('x-lem-') || name.startsWith('x-forwarded-')) continue;",
+        "replace": "if (false) continue;"
+      }
+    ]
+  },
+  "method-override-unsafe": {
+    "control": "ADR-0003 §6.2: a method-override header makes a request unsafe, so it carries Origin",
+    "spec": "Origin: unsafe methods",
+    "target": "runtime:connection.js",
+    "edits": [
+      {
+        "find": "\n            || ['x-http-method-override', 'x-method-override', 'x-http-method'].some((h) => h in synHeaders);",
+        "replace": ";"
+      }
+    ]
+  },
+  "clear-source-check": {
+    "control": "ADR-0003 §9.4: the clear frame obeys only its parent, D, at the dashboard origin",
+    "spec": "the clear frame obeys only D",
+    "target": "runtime:clear.js",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(event, { source: window.parent, origin: CP_ORIGIN });",
+        "replace": "t = acceptFrameEvent(event, { source: event.source, origin: event.origin });"
+      }
+    ]
+  },
+  "logout-marker": {
+    "control": "ADR-0003 §9.4 / review 1 B2: the logout marker goes only on 204 or 401",
+    "spec": "a failed logout POST",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  if (status === 204 || status === 401) {",
+        "replace": "  if (true) {"
+      }
+    ]
+  },
+  "clear-pending-no-logout": {
+    "control": "ADR-0003 §9.4 / review 1 B2: a pending clear never signs the next session out",
+    "spec": "a failed clear stays pending",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  const wasLoggingOut = hasPendingLogout(deps.storage);",
+        "replace": "  const wasLoggingOut = hasPendingLogout(deps.storage) || pendingClears(deps.storage).length > 0;"
+      }
+    ]
+  },
+  "term-paste-strip": {
+    "control": "ADR-0003 App. B: pasted text loses ESC and 8-bit CSI",
+    "spec": "pasted text loses its escapes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "term.paste(cleanPaste(text));",
+        "replace": "term.paste(text);"
+      }
+    ]
+  },
+  "sw-sandbox-form-action": {
+    "control": "ADR-0003 §6.2 / O-21 (review 1): a document the app sandboxes without allow-same-origin submits no form (Firefox trims its referrer to the bare origin, which the referrer rule cannot refuse)",
+    "spec": "O-21",
+    "target": "runtime:label-sw.js",
+    "project": "firefox",
+    "edits": [
+      {
+        "find": "if (sealed) outHeaders.append('Content-Security-Policy', \"form-action 'none'\");",
+        "replace": ""
+      }
+    ]
+  }
+}

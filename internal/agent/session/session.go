@@ -365,6 +365,7 @@ func (s *streamCtx) WriteFIN(payload []byte) error {
 func (s *streamCtx) SendRaw(flags uint16, payload []byte) error {
 	return s.session.sendStreamFrame(s.id, flags, payload)
 }
+
 // Reset implements Resetter: the stream is failed locally (the handler's
 // OnReset runs) and the peer gets a stream_reset with code and message.
 func (s *streamCtx) Reset(code, message string) {
