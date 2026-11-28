@@ -198,9 +198,11 @@ type Hello struct {
 
 type HelloAck struct {
 	Envelope
-	Proto       int    `json:"proto"`
-	ServerTime  int64  `json:"server_time"`
-	PolicyEpoch uint64 `json:"policy_epoch"`
+	Proto        int    `json:"proto"`
+	ServerTime   int64  `json:"server_time"`
+	PolicyEpoch  uint64 `json:"policy_epoch"`
+	OriginSuffix string `json:"origin_suffix"`
+	OriginPort   int    `json:"origin_port,omitempty"` // 0: absent (443)
 }
 
 // AgentNotice reports something the owner should see; Value's unit is
@@ -378,7 +380,7 @@ type EnrollmentExchangeRequest struct {
 
 type Approver struct {
 	Name          string `json:"name"`
-	Email         string `json:"email"`
+	Email         string `json:"email,omitempty"` // absent when the provider sent none
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"issuer"`
 }
@@ -426,8 +428,8 @@ type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
 	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias"`
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+	Alias             string `json:"alias,omitempty"`               // a new machine only
+	ReplacesMachineID string `json:"replaces_machine_id,omitempty"` // a replacement only
 }
 
 type ConnectionCreateRequest struct {
@@ -467,6 +469,23 @@ type MachineSummary struct {
 	LastSeen   *int64 `json:"last_seen,omitempty"`
 }
 
+// MeUser is the signed-in user as GET /v1/me shows it.
+type MeUser struct {
+	ID     string `json:"id"`
+	Issuer string `json:"issuer"`
+	Email  string `json:"email,omitempty"`
+	Name   string `json:"name"`
+}
+
+// MeResponse is GET /v1/me: the dashboard's view of who is signed in.
+type MeResponse struct {
+	User        MeUser `json:"user"`
+	Tenant      Tenant `json:"tenant"`
+	StepUpFresh bool   `json:"step_up_fresh"`
+	CPOrigin    string `json:"cp_origin"`
+	SessionID   string `json:"session_id,omitempty"`
+}
+
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`
 }
@@ -478,6 +497,9 @@ type ResourceListResponse struct {
 	Resources []InventoryItem `json:"resources"`
 	Unknown   []Ref           `json:"unknown"`
 }
+
+// MachineRevokeRequest is the empty body of POST /v1/machines/{id}/revoke.
+type MachineRevokeRequest struct{}
 
 // LogoutRequest is the empty body of POST /auth/logout.
 type LogoutRequest struct{}
@@ -547,13 +569,16 @@ type FrameAnswer struct {
 
 type FrameState struct {
 	FrameEnvelope
-	CID string `json:"cid"`
-	S   string `json:"s"`
+	CID  string `json:"cid"`
+	S    string `json:"s"`
+	Path string `json:"path,omitempty"`
 }
 
 type FrameClear struct{ FrameEnvelope }
 
 type FrameCleared struct{ FrameEnvelope }
+
+type FrameClearFailed struct{ FrameEnvelope }
 
 // ---- operation documents ----
 

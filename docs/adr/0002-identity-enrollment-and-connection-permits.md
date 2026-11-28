@@ -439,8 +439,11 @@ raises nothing.
     control channel, which only a party already treated as a compromised CP can do (§3). A
     connection permit is also useless without the browser's certificate key, and an operation
     permit meets the ADR-0004 idempotency key.
-- The host's CP time is assumed to lag the CP by at most 30 s (the transit of `hello_ack`); the
-  revocation retention in §10 depends on that bound.
+- The host's CP time lags the CP by at most 30 s; the revocation retention in §10 depends on that
+  bound. It holds by construction, **provided the CP stamps `server_time` when it sends
+  `hello_ack`** (not earlier, for example at authentication): the agent reads `hello_ack` under a
+  30 s deadline set right after it sends `hello`, so the message's transit, and with it the lag,
+  is at most 30 s; a slower `hello_ack` ends the session instead.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
 - **Leases use only the agent's monotonic clock** (§10). This is consistent with ADR-0004 §6.2: CP
   time is used for permit checks, never for leases.
@@ -599,7 +602,10 @@ sequenceDiagram
 ```
 
 **Browser, on the offer.** Any failure aborts without answering, shows "host identity check failed"
-and reports `connection.client_error`.
+and reports `connection.client_error`. *Amended (browser runtime review 1):* the **top page** runs
+steps 1–3 on the offer as signaling delivered it, then posts that same offer to the frame; the frame
+applies only an `offer` from the top page (ADR-0003 §5 checks), once per connection, re-parses
+`fp_H` strictly and does step 4. The frame holds no permit and verifies nothing itself.
 
 1. The offer is for this tab's `cid`.
 2. `fp_H` is extracted by the §5 grammar.
@@ -739,7 +745,18 @@ a URL parameter**, and needs owner membership and step-up. In the confirm transa
 Audit and the UI record `machine.key_replaced` as "authorised by NAME, not by the old key". Browsers
 get the new key from the next `POST /v1/connections`.
 
-**Removing a machine:** `status=revoked`, socket closed with 4010.
+**Removing a machine:** `status=revoked`, socket closed with 4010. *Integration (the architect's
+ruling): the request is `POST /v1/machines/{machine_id}/revoke`, empty body, cookie session, the
+exact `Origin` and a fresh step-up (§4), checked before the machine is looked at; anyone but the owner
+gets the uniform `not_found`; a second revoke answers the same (204) and changes nothing. In one
+transaction the CP sets `status=revoked` and `revoked_at`, raises the machine's epoch (every grant on
+it is void), clears its continuity tokens and records `machine.revoked`. Then it ends the machine's
+connections (each browser gets `connection.closed{revoked}`) and closes its control session with
+4010. The keys stay recorded: authentication gets 4010 with a valid signature, and an enrollment
+start with the key gets 409. The agent records the revocation, closes every connection and exits
+with status 3, which `lem-agent.service` does not restart. The machine stays in the owner's list as
+`revoked`, the status `machine.list.response` already has; the same host enrols again only as a new
+machine, after its state directory is moved aside.*
 
 **Permit-signing keys** live in a file *(provisional)*.
 

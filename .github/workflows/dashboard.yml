@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Gate for the dashboard (web/dashboard), the top page of ADR-0003. Same
+# shape as the `web` job in ci.yml: install from the lockfile, then type
+# check (tsc --build: the tsconfig is solution-style), lint, format, unit
+# tests, build. The dashboard imports internal/control/web's protocol
+# modules and internal/protocol/wire/schema.json as they are, so a change to
+# either is checked here too.
+#
+# Scoped to the reorientation trunk, like go.yml. No path filtering, for the
+# reason given in ci.yml. No `continue-on-error`: a red gate must be red.
+
+name: Dashboard
+
+on:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    name: dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/dashboard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Before setup-node: its `cache: pnpm` needs pnpm on PATH.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          package_json_file: web/dashboard/package.json
+
+      # Node 24, as the runtime modules' tests run under (docker/go.Dockerfile):
+      # WebCrypto Ed25519 is needed by the offer-check tests.
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/dashboard/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check (tsc --build --noEmit)
+        if: '!cancelled()'
+        run: pnpm exec tsc -b --noEmit
+
+      - name: Lint (eslint)
+        if: '!cancelled()'
+        run: pnpm exec eslint .
+
+      - name: Format (prettier --check)
+        if: '!cancelled()'
+        run: pnpm exec prettier --check .
+
+      - name: Tests (vitest)
+        if: '!cancelled()'
+        run: pnpm exec vitest run
+
+      - name: Build
+        if: '!cancelled()'
+        run: pnpm run build
+
+      # ADR-0003 §9.1: no built asset may reference an external origin. The
+      # allowed strings load nothing: XML namespaces, React's error-message
+      # links, Tailwind's licence comment, and the `https://a${core}` template
+      # that builds app origins.
+      - name: No external origins in the build
+        if: '!cancelled()'
+        run: |
+          if grep -rhEo 'https?://[a-zA-Z0-9.-]+' dist | grep -vxE 'https?://(www\.w3\.org|react\.dev|tailwindcss\.com|a)' ; then
+            echo "dist references an external origin" >&2
+            exit 1
+          fi

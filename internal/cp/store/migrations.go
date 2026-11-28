@@ -179,6 +179,23 @@ CREATE TABLE signing_keys (
 ALTER TABLE enrollments RENAME COLUMN hint_platform TO hint_os;
 ALTER TABLE enrollments ADD COLUMN hint_agent_version TEXT NOT NULL DEFAULT '';
 `},
+	{3, "live side: presence and the inventory cache", `
+ALTER TABLE machines ADD COLUMN last_seen_at INTEGER;
+
+-- ADR-0004 §8: the control plane's view of a machine, fed by inventory
+-- snapshots. resources holds the snapshot's items exactly as the wire
+-- contract admitted them (its allowlist: no cwd, argv, paths or bytes);
+-- unknown holds the refs that vanished across a state_id change, until
+-- dismissed.
+CREATE TABLE inventories (
+	machine_id TEXT PRIMARY KEY REFERENCES machines (id),
+	state_id   TEXT NOT NULL,
+	seq        INTEGER NOT NULL CHECK (seq >= 0),
+	resources  TEXT NOT NULL,
+	unknown    TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+) STRICT;
+`},
 }
 
 func checksum(m migration) []byte {

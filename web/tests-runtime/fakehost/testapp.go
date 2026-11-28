@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"html"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/pion/turn/v4"
+)
+
+// The upstream every app resource reaches: a hostile test app. Its pages are
+// plain; the specs act as the app's own script by evaluating in its frame.
+// The port it claims to listen on is the one the fake inventory gives it.
+const appPort = 8080
+
+func testApp(app string) http.Handler {
+	mux := http.NewServeMux()
+	page := func(w http.ResponseWriter, title, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><title>%s</title><h1 id=title>%s</h1><p id=app>%s</p>%s",
+			html.EscapeString(title), html.EscapeString(title), html.EscapeString(app), body)
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		page(w, "Test app", `<p><a id=self href="/landed">same-origin link</a> <a id=ext href="https://evil.test/landing">external link</a></p>`)
+	})
+	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"app": app, "method": r.Method, "path": r.URL.Path,
+			"cookie": r.Header.Get("Cookie"), "origin": r.Header.Get("Origin")})
+	})
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "sid="+app+"-session; Path=/; HttpOnly")
+		w.Header().Add("Set-Cookie", "pref=visible; Path=/")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("/redirect-external", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.test/landing", http.StatusFound)
+	})
+	mux.HandleFunc("/redirect-upstream", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, fmt.Sprintf("http://127.0.0.1:%d/landed", appPort), http.StatusFound)
+	})
+	mux.HandleFunc("/landed", func(w http.ResponseWriter, r *http.Request) { page(w, "Landed", "") })
+	mux.HandleFunc("/csp-nonce", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "script-src 'nonce-rtnonce1234'")
+		page(w, "Nonce CSP", `<script nonce="rtnonce1234">window.appInline = 1;</script>`)
+	})
+	mux.HandleFunc("/csp-self", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'")
+		page(w, "Self CSP", `<script>window.appInline = 1;</script>`)
+	})
+	mux.HandleFunc("/xfo", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		page(w, "XFO", "")
+	})
+	// Untrusted HTML the app isolates with a CSP sandbox (an upload, a
+	// notebook output): it asks for a full referrer and posts to the app.
+	mux.HandleFunc("/sandboxed", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+		page(w, "Sandboxed", `<meta name=referrer content=unsafe-url>`+
+			`<form method=POST action="/post-target?sbx"><input name=x value=1></form>`+
+			`<script>document.forms[0].submit()</script>`)
+	})
+	mux.HandleFunc("/post-target", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"method":%q}`, r.Method)
+	})
+	return mux
+}
+
+func (s *session) serveHTTP(id uint32, st *stream) {
+	method := str(st.syn, "method")
+	path := str(st.syn, "pathname")
+	req := httptest.NewRequest(method, path, strings.NewReader(st.body.String()))
+	headers, _ := st.syn["headers"].(map[string]any)
+	unsafe := method != "GET" && method != "HEAD" && method != "OPTIONS"
+	sentOrigin, _ := headers["origin"].(string)
+	sentReferer, _ := headers["referer"].(string)
+	if !s.originAllowed(headers, unsafe) {
+		logbook.add("refused", map[string]any{"machine": s.c.m.id, "app": s.claims.Res, "method": method, "path": path, "origin": sentOrigin})
+		meta, _ := json.Marshal(map[string]any{"status": 403, "headers": map[string]any{"Content-Type": "text/plain"}})
+		s.send(id, flagSYN, meta)
+		s.sendBody(id, []byte("origin refused"), nil)
+		return
+	}
+	for k, v := range headers {
+		req.Header.Set(k, fmt.Sprint(v))
+	}
+	logbook.add("upstream", map[string]any{"machine": s.c.m.id, "app": s.claims.Res, "method": method, "path": path,
+		"cookie": req.Header.Get("Cookie"), "origin": req.Header.Get("Origin"), "sent_origin": sentOrigin,
+		"referer": req.Header.Get("Referer"), "sent_referer": sentReferer})
+	rec := httptest.NewRecorder()
+	testApp(s.claims.Res).ServeHTTP(rec, req)
+	out := map[string]any{}
+	for k, v := range rec.Header() {
+		if strings.EqualFold(k, "Set-Cookie") {
+			out[k] = v
+		} else {
+			out[k] = strings.Join(v, ", ")
+		}
+	}
+	meta, _ := json.Marshal(map[string]any{"status": rec.Code, "headers": out})
+	s.send(id, flagSYN, meta)
+	s.sendBody(id, rec.Body.Bytes(), nil)
+}
+
+// WebSocket echo: [type byte][message], pieces with MORE, FIN {code, reason}.
+func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
+	if flags&flagFIN != 0 {
+		b, _ := json.Marshal(map[string]any{"code": 1000, "reason": "bye"})
+		s.send(id, flagFIN, b)
+		return
+	}
+	st.rx = append(st.rx, payload...)
+	if flags&flagMORE != 0 {
+		return
+	}
+	msg := st.rx
+	st.rx = nil
+	for off := 0; off < len(msg); off += 16384 {
+		end := min(off+16384, len(msg))
+		f := uint16(0)
+		if end < len(msg) {
+			f = flagMORE
+		}
+		s.send(id, f, msg[off:end])
+	}
+}
+
+// The fake shell: echo, and on "hostile" the O-13 payload. Every input is
+// logged, so a terminal that answered a title report would show it.
+func (s *session) termWrite(id uint32, text string) {
+	s.send(id, 0, append([]byte{1}, text...))
+}
+
+const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\x07 " +
+	"\x1b]8;;data:text/html,<script>alert(1)</script>\x07data-link\x1b]8;;\x07 " +
+	"\x1b]8;;https://evil.test/landing\x07https-link\x1b]8;;\x07\r\n" +
+	"\x1b]52;c;cHduZWQ=\x07" + // OSC 52: write "pwned" to the clipboard
+	"\x1b]2;title-from-host\x07" + // OSC 2: set the title
+	"\x1b[21t" + // CSI 21 t: report the title
+	"\x1b[?2004h" + // bracketed paste on
+	"hostile done\r\n$ "
+
+func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) {
+	if flags&flagFIN != 0 || len(payload) < 1 {
+		return
+	}
+	if payload[0] != 0 { // resize and signals
+		return
+	}
+	in := payload[1:]
+	logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": string(in)})
+	st.body.Write(in)
+	line := st.body.String()
+	echo := strings.ReplaceAll(string(in), "\r", "\r\n")
+	if strings.HasSuffix(line, "\r") {
+		cmd := strings.TrimSpace(line)
+		st.body.Reset()
+		if cmd == "hostile" {
+			s.termWrite(id, echo+hostileOutput)
+			return
+		}
+		s.termWrite(id, echo+"$ ")
+		return
+	}
+	s.termWrite(id, echo)
+}
+
+// ---- process ------------------------------------------------------------------
+
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+func ulid() string {
+	t := uint64(time.Now().UnixMilli())
+	var b [26]byte
+	for i := 9; i >= 0; i-- {
+		b[i] = crockford[t%32]
+		t /= 32
+	}
+	var r [16]byte
+	_, _ = rand.Read(r[:])
+	for i := 0; i < 16; i++ {
+		b[10+i] = crockford[r[i]%32]
+	}
+	return string(b[:])
+}
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func startTURN(publicIP string) {
+	udp, err := net.ListenPacket("udp4", "0.0.0.0:3478")
+	if err != nil {
+		log.Fatalf("turn: %v", err)
+	}
+	_, err = turn.NewServer(turn.ServerConfig{
+		Realm: "lem.test",
+		AuthHandler: func(username, realm string, _ net.Addr) ([]byte, bool) {
+			return turn.GenerateAuthKey(username, realm, "rt-secret"), true
+		},
+		PacketConnConfigs: []turn.PacketConnConfig{{
+			PacketConn:            udp,
+			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP(publicIP), Address: "0.0.0.0"},
+		}},
+	})
+	if err != nil {
+		log.Fatalf("turn: %v", err)
+	}
+}
+
+func main() {
+	cfg := config{
+		cpControl: env("CP_CONTROL_URL", "ws://fakecp:8090/v1/agent/control"),
+		cpOrigin:  env("CP_ORIGIN", "https://app.lem.test"),
+	}
+	startTURN(env("TURN_PUBLIC_IP", "127.0.0.1"))
+	machines := []machine{}
+	for _, id := range strings.Split(env("MACHINES", "m_alpha,m_beta"), ",") {
+		machines = append(machines, newMachine(id))
+	}
+	for _, m := range machines {
+		c := &control{m: m, cfg: cfg, conn: map[string]*session{}}
+		go c.run()
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/machines", func(w http.ResponseWriter, _ *http.Request) {
+		out := map[string]string{}
+		for _, m := range machines {
+			out[m.id] = m.pub()
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/log", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(logbook.get(r.URL.Query().Get("kind")))
+	})
+	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
+		logbook.mu.Lock()
+		logbook.lines = map[string][]map[string]any{}
+		logbook.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	log.Printf("fakehost: test API on :8091, TURN on :3478")
+	log.Fatal(http.ListenAndServe(":8091", mux))
+}
+
+// The agent's Origin rule (the coordinator's ruling on ADR-0003 §6.2): the
+// resource's own origin, computed from the permit's user and the machine,
+// is rewritten to the upstream's; an unsafe request or WebSocket open whose
+// Origin is present and anything else ("null" included) is refused. A
+// same-origin Referer has its origin rewritten. headers is edited in place.
+func (s *session) originAllowed(headers map[string]any, unsafe bool) bool {
+	own, err := protocol.OriginHost(s.c.cfg.cpOrigin, s.claims.Sub, s.c.m.id, s.claims.Res, env("ORIGIN_SUFFIX", "u.lem.test"))
+	if err != nil {
+		return false
+	}
+	ownOrigin := "https://" + own
+	upstream := fmt.Sprintf("http://127.0.0.1:%d", appPort)
+	if headers == nil {
+		return true
+	}
+	if o, ok := headers["origin"].(string); ok {
+		if o == ownOrigin {
+			headers["origin"] = upstream
+		} else if unsafe {
+			return false
+		}
+	}
+	if r, ok := headers["referer"].(string); ok {
+		if strings.HasPrefix(r, ownOrigin+"/") {
+			headers["referer"] = upstream + strings.TrimPrefix(r, ownOrigin)
+		} else {
+			delete(headers, "referer")
+		}
+	}
+	return true
+}

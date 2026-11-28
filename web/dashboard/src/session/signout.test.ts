@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// ADR-0003 §9.4 with reviews 1 and 2: the logout goes first; its marker is
+// bound to its session and its retries are bounded; pending clears run in
+// the background, in parallel, backing off, without logging anyone out.
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
+import {
+  BACKOFF_KEY,
+  CLEAR_KEY,
+  CLEAR_PARALLEL,
+  LOGOUT_KEY,
+  MAX_LOGOUT_ATTEMPTS,
+  clearPending,
+  clearRecorded,
+  hasPendingLogout,
+  pendingClears,
+  resumeSignOut,
+  signOut,
+  unpend,
+  type SessionProbe,
+  type SignOutDeps,
+} from './signout';
+
+const A = 'a'.repeat(20);
+const B = 'b'.repeat(20);
+const C = 'c'.repeat(20);
+
+interface Opts {
+  status?: number | null;
+  session?: SessionProbe;
+  clearable?: (e: OriginEntry) => boolean;
+  clock?: { t: number };
+}
+
+function deps(
+  log: string[],
+  {
+    status = 204,
+    session = { kind: 'session', id: 's1' },
+    clearable = () => true,
+    clock = { t: 1_000_000 },
+  }: Opts = {},
+): SignOutDeps {
+  return {
+    storage: localStorage,
+    logout: (bound) => {
+      sessions.push(bound);
+      log.push(`logout(marker=${localStorage.getItem(LOGOUT_KEY) !== null})`);
+      return Promise.resolve(status);
+    },
+    session: () => {
+      log.push('me');
+      return Promise.resolve(session);
+    },
+    broadcast: () => log.push('broadcast'),
+    teardownLocal: () => log.push('teardown'),
+    waitForTabs: async () => {
+      log.push('locks');
+    },
+    clearOrigin: async (e) => {
+      log.push(`clear:${e.core[0]}`);
+      return clearable(e);
+    },
+    now: () => clock.t,
+  };
+}
+
+/** The session each logout was bound to, in order. */
+const sessions: (string | null)[] = [];
+const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).length;
+
+beforeEach(() => localStorage.clear());
+
+describe('sign-out', () => {
+  it('marker first, logout first, then teardown, the lock wait and clearing; both markers gone', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    recordOrigin(localStorage, { user_id: 'u1', core: B });
+    const log: string[] = [];
+    expect(await signOut(deps(log), 's1')).toEqual({ kind: 'done' });
+    expect(log.slice(0, 4)).toEqual(['logout(marker=true)', 'broadcast', 'teardown', 'locks']);
+    expect(log.slice(4).sort()).toEqual(['clear:a', 'clear:b']);
+    expect(hasPendingLogout(localStorage)).toBe(false);
+    expect(pendingClears(localStorage)).toEqual([]);
+    expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
+  });
+
+  it('the logout is sent before anything is awaited (a tab closed at 100 ms has still revoked)', () => {
+    const log: string[] = [];
+    void signOut(deps(log), 's1');
+    expect(log[0]).toBe('logout(marker=true)');
+  });
+
+  it('a failed logout keeps its marker, and the next load retries it for the same session', async () => {
+    expect(await signOut(deps([], { status: 503 }), 's1')).toEqual({ kind: 'pending', status: 503 });
+    expect(hasPendingLogout(localStorage), '[secure] a failed logout was forgotten').toBe(true);
+    const again: string[] = [];
+    expect(await resumeSignOut(deps(again, { status: null }))).toEqual({
+      signedOut: true,
+      outcome: { kind: 'pending', status: null },
+    });
+    expect(again.slice(0, 2)).toEqual(['me', 'logout(marker=true)']);
+    const third: string[] = [];
+    expect((await resumeSignOut(deps(third, { status: 204 }))).outcome).toEqual({ kind: 'done' });
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('a pending logout never ends a newer session: another session drops the marker, nothing sent', async () => {
+    await signOut(deps([], { status: 503 }), 's1');
+    const log: string[] = [];
+    const r = await resumeSignOut(deps(log, { session: { kind: 'session', id: 's2' } }));
+    expect(logouts(log), '[secure] the logout was sent with the newer session').toBe(0);
+    expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('every logout names the session it is for; a 409 (the cookie names another) drops the marker', async () => {
+    sessions.length = 0;
+    expect(await signOut(deps([], { status: 503 }), 's1')).toEqual({ kind: 'pending', status: 503 });
+    const log: string[] = [];
+    // /v1/me could not answer, so the retry goes ahead, bound to s1.
+    const r = await resumeSignOut(deps(log, { status: 409, session: { kind: 'unknown' } }));
+    expect(sessions, '[secure] a logout left unbound').toEqual(['s1', 's1']);
+    expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('no session left in this browser: the marker goes, nothing sent', async () => {
+    await signOut(deps([], { status: 503 }), 's1');
+    const log: string[] = [];
+    expect((await resumeSignOut(deps(log, { session: { kind: 'none' } }))).outcome).toEqual({ kind: 'done' });
+    expect(logouts(log)).toBe(0);
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it(`retries are bounded: ${MAX_LOGOUT_ATTEMPTS} attempts, then given up with the last status`, async () => {
+    await signOut(deps([], { status: 503 }), 's1');
+    for (let i = 2; i < MAX_LOGOUT_ATTEMPTS; i++) {
+      expect((await resumeSignOut(deps([], { status: 503 }))).outcome.kind).toBe('pending');
+    }
+    const last = await resumeSignOut(deps([], { status: 503 }));
+    expect(last.outcome).toEqual({ kind: 'gave-up', status: 503, attempts: MAX_LOGOUT_ATTEMPTS });
+    expect(hasPendingLogout(localStorage), 'the dashboard stays signed out forever').toBe(false);
+  });
+
+  it('a final 4xx gives up at once; 408 and 429 are retried; 401 means already gone', async () => {
+    expect(await signOut(deps([], { status: 404 }), 's1')).toEqual({
+      kind: 'gave-up',
+      status: 404,
+      attempts: 1,
+    });
+    expect(hasPendingLogout(localStorage)).toBe(false);
+    for (const s of [408, 429]) {
+      expect((await signOut(deps([], { status: s }), 's1')).kind).toBe('pending');
+      localStorage.clear();
+    }
+    expect(await signOut(deps([], { status: 401 }), 's1')).toEqual({ kind: 'done' });
+  });
+
+  it('a CP that names no session: the retry goes ahead (the user asked to sign out)', async () => {
+    await signOut(deps([], { status: 503 }), null);
+    const log: string[] = [];
+    await resumeSignOut(deps(log, { session: { kind: 'session', id: null } }));
+    expect(logouts(log)).toBe(1);
+  });
+
+  it('resuming never clears: clears are the caller’s, in the background', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    await signOut(deps([], { clearable: () => false }), 's1');
+    const log: string[] = [];
+    await resumeSignOut(deps(log));
+    expect(
+      log.filter((l) => l.startsWith('clear')),
+      '[secure] a load waited on a clear',
+    ).toEqual([]);
+  });
+
+  it('a failed clear stays pending and is retried without logging anyone out', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    recordOrigin(localStorage, { user_id: 'u1', core: B });
+    const clock = { t: 1_000_000 };
+    await signOut(deps([], { clearable: (e) => e.core === A, clock }), 's1');
+    expect(pendingClears(localStorage)).toEqual([{ user_id: 'u1', core: B }]);
+    const log: string[] = [];
+    clock.t += 31_000;
+    await clearPending(deps(log, { clock }));
+    expect(log, '[secure] a pending clear logged the new session out').toEqual(['clear:b']);
+    expect(localStorage.getItem(CLEAR_KEY)).toBeNull();
+    expect(localStorage.getItem(BACKOFF_KEY)).toBeNull();
+  });
+
+  it('an origin that keeps failing backs off across loads: 30 s, then doubling', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    const clock = { t: 1_000_000 };
+    await signOut(deps([], { clearable: () => false, clock }), 's1');
+    const tries = async () => {
+      const log: string[] = [];
+      await clearPending(deps(log, { clearable: () => false, clock }));
+      return log.length;
+    };
+    expect(await tries(), 'within 30 s of the failure').toBe(0);
+    clock.t += 30_000;
+    expect(await tries()).toBe(1);
+    clock.t += 59_000;
+    expect(await tries(), 'the second wait is 60 s').toBe(0);
+    clock.t += 1_000;
+    expect(await tries()).toBe(1);
+    // A forced run (a sign-out) ignores the wait.
+    const log: string[] = [];
+    await clearPending(deps(log, { clearable: () => false, clock }), { force: true });
+    expect(log).toEqual(['clear:a']);
+  });
+
+  it(`clears run ${CLEAR_PARALLEL} at a time`, async () => {
+    for (const core of [A, B, C]) recordOrigin(localStorage, { user_id: 'u1', core });
+    await signOut(deps([], { clearable: () => false }), 's1');
+    let open = 0;
+    let most = 0;
+    const d = deps([]);
+    d.clearOrigin = async () => {
+      open++;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 10));
+      open--;
+      return true;
+    };
+    await clearPending(d, { force: true });
+    expect(most).toBe(CLEAR_PARALLEL);
+    expect(pendingClears(localStorage)).toEqual([]);
+  });
+
+  it('the same user opening a pending origin again takes it off the list', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    await signOut(deps([], { clearable: () => false }), 's1');
+    expect(pendingClears(localStorage).length).toBe(1);
+    unpend(localStorage, { user_id: 'u1', core: A });
+    expect(pendingClears(localStorage)).toEqual([]);
+    expect(localStorage.getItem(BACKOFF_KEY)).toBeNull();
+  });
+
+  it('nothing pending: a load does nothing', async () => {
+    const log: string[] = [];
+    expect(await resumeSignOut(deps(log))).toEqual({ signedOut: false, outcome: { kind: 'none' } });
+    expect(log).toEqual([]);
+  });
+
+  it('another user: only their recorded origins are cleared (O-16)', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    recordOrigin(localStorage, { user_id: 'u2', core: B });
+    const log: string[] = [];
+    await clearRecorded(deps(log), (e) => e.user_id !== 'u2');
+    expect(log).toEqual(['clear:a']);
+    expect(readOrigins(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
+  });
+
+  it('a corrupt bookkeeping entry is ignored, never trusted', () => {
+    localStorage.setItem(
+      ORIGINS_KEY,
+      JSON.stringify([{ user_id: 'u', core: 'NOT-A-CORE' }, 5, null, { user_id: 'u', core: A }]),
+    );
+    expect(readOrigins(localStorage)).toEqual([{ user_id: 'u', core: A }]);
+  });
+});

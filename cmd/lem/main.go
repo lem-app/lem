@@ -1,89 +1,87 @@
-// Command bitbang is the BitBang CLI. It can serve a shell, files, and
-// HTTP endpoints; connect to another listener; copy files; or publish a
-// running tmux session.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
 //
-// Usage:
+// This file is part of Lem.
 //
-//	bitbang serve                                 # all caps: shell + files + proxy + TCP
-//	bitbang serve shell [flags]                   # shell + TCP forwarding
-//	bitbang serve files [PATH] [flags]            # files only, PATH defaults to cwd
-//	bitbang serve proxy [flags]                   # proxy only (HTTP reverse proxy)
-//	bitbang share [flags]                         # publish the current tmux session
-//	bitbang share status|stop|rotate              # manage a running share
-//	bitbang cp <src> <dst>                        (one side is <URL>:/path, or `-`)
-//	bitbang connect <URL> [-- argv]               # shell or command
-//	bitbang connect <URL> -L port:host:port       # forwarding only
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
 //
-// `bitbang serve` is the umbrella mode — its default cap set (today:
-// shell + files + proxy + TCP) is what most users want, and the hamburger
-// menu on the launcher tab is how they pick which cap to open.
-// Single-cap modes are for when you specifically want to expose just
-// one capability and skip the hamburger UI entirely.
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Command lem is the Lem host agent. The alpha has three commands:
 //
-// Bare `bitbang` (no args) prints help. The earlier no-args-runs-proxy
-// behavior (inherited from the old `bitbangproxy` binary) is gone —
-// accidental double-clicks shouldn't silently start a listener.
+//	lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
+//	lem agent run
+//	lem status
+//
+// State lives in $XDG_STATE_HOME/lem (default ~/.local/state/lem). The
+// agent refuses to run as root.
 package main
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
+
+	"github.com/lem-app/lem/internal/agent/display"
 )
 
-const version = "0.5.4"
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
 
-const banner = `              ___                 ____
- _    _ _    /   \               |   /
-| |__(_) |_ /  - / ___ ___  ___ _|  /
-|  _ \ |  _/  -  \/ _ ` + "`" + `/  \/ _ ` + "`" + `/|_/
-|____/_|\__\_____/\_,_/_/_/\_, /(_)
-                          /___/  `
+const usage = `usage:
+  lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
+  lem agent run
+  lem status
+  lem version
+`
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(2)
-	}
-
-	switch os.Args[1] {
-	case "serve":
-		runServe(os.Args[2:])
-	case "share":
-		dispatchShare(os.Args[2:])
-	case "link":
-		dispatchLink(os.Args[2:])
-	case "cp":
-		runCp(os.Args[2:])
-	case "connect":
-		runConnect(os.Args[2:])
-	case "version", "--version", "-v":
-		fmt.Printf("bitbang v%s\n", version)
-	case "help", "--help", "-h":
-		printUsage()
-	default:
-		fmt.Fprintf(os.Stderr, "bitbang: unknown subcommand %q\n\n", os.Args[1])
-		printUsage()
-		os.Exit(2)
-	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func printUsage() {
-	fmt.Printf("%s v%s\n\n", banner, version)
-	fmt.Println("Usage:")
-	fmt.Println("  bitbang serve                          Everything: shell + proxy + files + forward")
-	fmt.Println("  bitbang serve WORD [ARG] ...           Name what to serve, in any combination:")
-	fmt.Println("      shell                                a terminal")
-	fmt.Println("      proxy [TARGET[,TARGET...]]           web apps; one target pins, several offer a choice")
-	fmt.Println("      files [PATH]                         a directory (default cwd)")
-	fmt.Println("      forward [HOST:PORT[,...]]            TCP for connect -L; targets restrict it")
-	fmt.Println("    e.g. bitbang serve shell files ~/share proxy nas.lan:8096")
-	fmt.Println("  bitbang share [flags]                  Publish the current tmux session as a URL")
-	fmt.Println("  bitbang share status|stop|rotate       Manage a running share")
-	fmt.Println("  bitbang link ls|edit|rm|qr             Manage a listener's access links")
-	fmt.Println("  bitbang cp <src> <dst>                 Copy files (one side is <URL>:/path, or '-')")
-	fmt.Println("  bitbang connect <URL-or-code> [-- ...]  Open a shell or run a command")
-	fmt.Println("  bitbang connect <URL-or-code> -L port:host:port [-L ...] [-g]")
-	fmt.Println("                                             Hold local TCP forwards without a shell")
-	fmt.Println()
-	fmt.Println("Run a command with `--help` for its available flags.")
+// run is main without the process: it returns the exit status.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "enroll":
+		return runEnroll(args[1:], stdin, stdout, stderr)
+	case "agent":
+		if len(args) == 2 && args[1] == "run" {
+			return runAgent(stderr)
+		}
+	case "status":
+		if len(args) == 1 {
+			return runStatus(stdout, stderr)
+		}
+	case "version":
+		fmt.Fprintf(stdout, "lem %s\n", version)
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	fmt.Fprint(stderr, usage)
+	return 2
+}
+
+// sayTo prints with every string and error argument sanitised: errors can
+// echo control-plane text (member names, close reasons), and status.json
+// is read back from disk.
+func sayTo(w io.Writer, format string, args ...any) {
+	_, _ = io.WriteString(w, display.Sprintf(format, args...))
+}
+
+// say is sayTo for the agent's logger.
+func say(l *log.Logger, format string, args ...any) {
+	l.Print(display.Sprintf(format, args...))
 }

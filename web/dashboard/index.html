@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+
+  This file is part of Lem.
+
+  Lem is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Lem is distributed in the hope that it will be useful, but WITHOUT
+  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+  or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+  Public License for more details.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Spliced by the control plane as it serves this page (ADR-0003 §8.4),
+      as it stamps the runtime: the origin suffix, its port (empty for the
+      default) and the runtime build the frames must report. Each
+      placeholder appears once.
+    -->
+    <meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__" />
+    <meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__" />
+    <meta name="lem-build" content="__BB_BUILD__" />
+    <title>Lem</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

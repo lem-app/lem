@@ -1,28 +1,27 @@
 /**
- * BitBang device shim
+ * BitBang device shim -- in Lem, the app shim
  *
- * Injected ahead of every device page in a device origin, by the label worker
- * (label-sw.js), before the page's own scripts. See
- * bitbang-docs/device-origins.md. What survives of xhr-shim.js, which existed
- * mostly to hide that device pages shared bitba.ng's origin -- prefix
- * rewriting, prefix stripping -- and none of that applies here: this origin is
- * the device's, and a page's /api/... is already the right URL.
+ * Injected ahead of every app document in an app origin, by the label worker
+ * (label-sw.js), before the page's own scripts.
  *
  * What is left:
  *   1. The document.cookie mirror of the worker's cookie jar.
  *   2. Sync XHR forced to async (a sync XHR bypasses the service worker, so it
- *      could never reach the device).
- *   3. Links and window.open that would leave the frame for a new tab, sent to
- *      bitba.ng's page instead (bb-open), which opens /<uid>#<code><path> -- an
- *      ordinary bitba.ng page with its own connection. A label URL opened
- *      top-level has nothing to connect with (label.go).
+ *      could never reach the app).
+ *   3. Links and window.open (Lem, ADR-0003 §6.4): a same-origin link or
+ *      popup meant for a new tab opens in this frame instead, because an app
+ *      URL opened top-level gets the refusal page; a cross-origin link is
+ *      retargeted to _blank with noopener, since the connection frame's
+ *      frame-src 'self' keeps this frame on the app's origin anyway.
  *   4. The label worker kept in place: a page's own worker registration is a
  *      no-op, and unregistering ours is refused.
- *   5. Moves within the page (pushState, a hash write, back) told to the
- *      connection frame (bb-location), so bitba.ng's address bar follows.
  *
- * None of this is a security boundary. Device script can undo any of it, and
- * nothing it gains by doing so reaches past its own device.
+ * Deleted in Lem: bb-open (asking the top page to open a URL) and bb-location
+ * (the address bar following the frame). No frame message may open a URL,
+ * and the dashboard shows no frame-supplied location (ADR-0003 §5).
+ *
+ * None of this is a security boundary. App script can undo any of it, and
+ * nothing it gains by doing so reaches past its own origin.
  */
 
 (function() {
@@ -256,20 +255,7 @@
         };
     }
 
-    // -- New tabs ------------------------------------------------------------
-    //
-    // A page of this origin opened in a tab of its own has no connection: the
-    // connection belongs to bitba.ng's page, which holds the code. So whatever
-    // would open one -- a target=_blank link, a ctrl- or middle-click, a
-    // window.open -- is sent to bitba.ng's page as a path, and it opens
-    // /<uid>#<code><path>, a full bitba.ng page with its own connection. The
-    // connection frame relays it (bb-open), adding a proxied app's target.
-    //
-    // Links elsewhere -- another site -- open as they always would.
-    //
-    // What can't be caught -- "Open link in new tab" from the context menu,
-    // dragging a link to the tab bar -- lands on a label URL top-level, which
-    // gets a page saying to open the device from its link.
+    // -- Links and popups (Lem) -----------------------------------------------
 
     function samePath(href) {
         try {
@@ -281,29 +267,24 @@
         }
     }
 
-    function openViaBitbang(path) {
-        window.parent.postMessage({ type: 'bb-open', path: path, newTab: true }, location.origin);
-    }
-
     var origWindowOpen = window.open;
     window.open = function(url, target, features) {
         var t = (target || '_blank').toLowerCase();
-        // Into this frame or a named frame of the page: an ordinary
-        // navigation, which the worker serves.
         if (t === '_self' || t === '_parent' || t === '_top' ||
             (t !== '_blank' && t.charAt(0) !== '_')) {
             return origWindowOpen.apply(window, arguments);
         }
         var path = samePath(url === undefined || url === '' ? 'about:blank' : url);
-        if (path === null) return origWindowOpen.apply(window, arguments);
-        openViaBitbang(path);
-        // There is no window to hand back: the new tab is bitba.ng's, and
-        // another origin's. An app that uses the return value only to check
-        // the popup wasn't blocked is told it was.
+        if (path === null) {
+            // Elsewhere: an ordinary new window, without an opener.
+            return origWindowOpen.call(window, url, '_blank', 'noopener,noreferrer');
+        }
+        // This app in a new tab would be a top-level load, which gets the
+        // refusal page: open it here instead.
+        location.assign(path);
         return null;
     };
 
-    // The link a click landed on, if it is one.
     function linkOf(event) {
         var el = event.target;
         while (el && el.nodeType === 1) {
@@ -317,50 +298,25 @@
         if (event.defaultPrevented) return;
         var a = linkOf(event);
         if (!a || a.hasAttribute('download')) return;
+        var path = samePath(a.href);
+        if (path === null) {
+            // Cross-origin: never into this frame (frame-src 'self' would
+            // refuse it), so into a new tab with no opener.
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            return;
+        }
         var newTab = event.type === 'auxclick'
             ? event.button === 1
             : (event.button === 0 && (event.ctrlKey || event.metaKey || event.shiftKey
                 || (a.target || '').toLowerCase() === '_blank'));
         if (!newTab) return;
-        var path = samePath(a.href);
-        if (path === null) return;
         event.preventDefault();
-        openViaBitbang(path);
+        location.assign(path);
     }
 
     // Bubble phase, on window: after the app's own handlers, so an app that
-    // handles the click itself (and prevents the default) is left alone, as
-    // the browser would leave it. An app that stops propagation without
-    // preventing the default gets the browser's new tab, and the label URL's
-    // "open from your link" page.
+    // handles the click itself (and prevents the default) is left alone.
     window.addEventListener('click', onLinkActivate);
     window.addEventListener('auxclick', onLinkActivate);
-
-    // -- The address ---------------------------------------------------------
-    //
-    // bitba.ng's address bar follows this frame, so refresh and bookmarks
-    // land back on the same page. The connection frame reports where the
-    // frame is on every load (ContentFrame.report); a move within the page
-    // is told it here, as bb-location, and it reads the address itself.
-    //
-    // hashchange and popstate cover hash writes and back/forward. A router
-    // moves with history.pushState and replaceState, which fire neither, so
-    // those are wrapped too -- here, before the page's own scripts run. The
-    // connection frame used to wrap them on load, which missed a router that
-    // had already kept its own reference to pushState, as a bundled one may:
-    // it moved, and the address bar stayed where it was.
-    function moved() {
-        try { window.parent.postMessage({ type: 'bb-location' }, location.origin); } catch (e) {}
-    }
-    window.addEventListener('hashchange', moved);
-    window.addEventListener('popstate', moved);
-    ['pushState', 'replaceState'].forEach(function(m) {
-        var orig = history[m];
-        if (typeof orig !== 'function') return;
-        history[m] = function() {
-            var r = orig.apply(this, arguments);
-            moved();
-            return r;
-        };
-    });
 })();

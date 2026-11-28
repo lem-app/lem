@@ -22,6 +22,9 @@ RuntimeDirectory=lem
 RuntimeDirectoryMode=0700
 Restart=on-failure
 RestartSec=2
+# Exit status 3: the owner removed this machine (4010). Restarting would
+# only refuse again; the agent stays stopped until it is enrolled anew.
+RestartPreventExitStatus=3
 NoNewPrivileges=yes
 
 [Install]

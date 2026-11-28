@@ -232,7 +232,7 @@ func TestReplacementRecheckedAtConfirm(t *testing.T) {
 	first := cptest.Enroll(t, b, h.NewAgent("192.0.2.170"), map[string]string{"alias": "nas"})
 	a := h.NewAgent("192.0.2.171")
 	s := a.Start()
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": first.MachineID, "alias": "other"}); r.Status != http.StatusNoContent {
+	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": first.MachineID}); r.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", r.Status, r.Body)
 	}
 	ex := a.Approved(s.DeviceCode)

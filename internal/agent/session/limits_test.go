@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package session
+
+import (
+	"encoding/json"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/streamtype"
+)
+
+// stuckHandler stands in for a stream that dialled its upstream and never
+// finishes: OnSYN holds its stream's goroutine until the stream is reset.
+type stuckHandler struct {
+	mu       sync.Mutex
+	released map[uint32]chan struct{}
+	syns     atomic.Int64
+}
+
+func newStuck() *stuckHandler { return &stuckHandler{released: map[uint32]chan struct{}{}} }
+
+func (h *stuckHandler) ch(id uint32) chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.released[id]
+	if !ok {
+		c = make(chan struct{})
+		h.released[id] = c
+	}
+	return c
+}
+
+func (h *stuckHandler) Type() string           { return "http" }
+func (h *stuckHandler) OnConnect(string) error { return nil }
+func (h *stuckHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
+	h.syns.Add(1)
+	<-h.ch(s.ID())
+	return nil
+}
+func (h *stuckHandler) OnDAT(streamtype.Stream, []byte) error { return nil }
+func (h *stuckHandler) OnFIN(streamtype.Stream, []byte) error { return nil }
+func (h *stuckHandler) OnReset(s streamtype.Stream, _, _ string) {
+	c := h.ch(s.ID())
+	h.mu.Lock() // a stream may be reset twice at once (its failure, the session's close)
+	defer h.mu.Unlock()
+	select {
+	case <-c:
+	default:
+		close(c)
+	}
+}
+
+// limitedSession is a session as New builds it (its own budget), with
+// Admit handing every SYN to h, counting admissions.
+func limitedSession(t *testing.T, h streamtype.StreamHandler, agent *Budget, admitted *atomic.Int64) (*Session, func() []protocol.StreamReset) {
+	t.Helper()
+	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) {
+		admitted.Add(1)
+		return h, nil
+	})
+	s.budget = NewBudget(MaxStreams, MaxQueuedBytes)
+	s.Agent = agent
+	return s, func() []protocol.StreamReset {
+		var out []protocol.StreamReset
+		for _, f := range sent() {
+			var r protocol.StreamReset
+			if f.stream == 0 && json.Unmarshal(f.payload, &r) == nil && r.Type == protocol.ControlStreamReset {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+}
+
+func syn(s *Session, id uint32) {
+	s.HandleMessage(protocol.BuildFrame(id, protocol.FlagSYN, []byte(`{"type":"http","resource":"app_x","method":"POST","pathname":"/echo"}`)))
+}
+
+// The review's reproduction (integration-go-1, S1): one connection opens
+// 600 streams that never finish. Only MaxStreams are admitted (and so dial
+// an upstream); the rest are reset "busy" before admission, and the
+// goroutines stay bounded. A finished stream gives its slot back.
+func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
+	h := newStuck()
+	var admitted atomic.Int64
+	before := runtime.NumGoroutine()
+	s, resets := limitedSession(t, h, nil, &admitted)
+	for i := uint32(1); i <= 600; i++ {
+		syn(s, i)
+	}
+	waitFor(t, func() bool { return len(resets()) == 600-MaxStreams && h.syns.Load() == MaxStreams })
+	if n := admitted.Load(); n != MaxStreams {
+		t.Fatalf("SECURE: %d streams admitted, want %d", n, MaxStreams)
+	}
+	for _, r := range resets() {
+		if r.Code != "busy" || r.Message != "busy" {
+			t.Fatalf("SECURE: an over-limit stream was reset %q %q", r.Code, r.Message)
+		}
+	}
+	if g := runtime.NumGoroutine() - before; g > MaxStreams+40 {
+		t.Fatalf("SECURE: %d goroutines for 600 stuck streams", g)
+	}
+	// A reset from the peer ends stream 1: its slot is free again.
+	reset, _ := json.Marshal(protocol.StreamReset{Type: protocol.ControlStreamReset, StreamID: 1, Code: "cancel", Message: "x"})
+	s.HandleMessage(protocol.BuildFrame(0, protocol.FlagSYN, reset))
+	waitFor(t, func() bool { n, _ := s.budget.Held(); return n == MaxStreams-1 })
+	syn(s, 601)
+	waitFor(t, func() bool { return admitted.Load() == MaxStreams+1 })
+	s.Close()
+	if n, b := s.budget.Held(); n != 0 || b != 0 {
+		t.Fatalf("budget held after close: %d streams, %d bytes", n, b)
+	}
+}
+
+// Every session of an agent shares its budget: two sessions together get
+// no more than it allows, and a closed session gives its streams back.
+func TestAgentStreamBudgetSpansSessions(t *testing.T) {
+	agent := NewBudget(5, AgentMaxQueuedBytes)
+	h := newStuck()
+	var na, nb atomic.Int64
+	a, _ := limitedSession(t, h, agent, &na)
+	b, rb := limitedSession(t, h, agent, &nb)
+	for i := uint32(1); i <= 4; i++ {
+		syn(a, i)
+	}
+	waitFor(t, func() bool { return na.Load() == 4 })
+	for i := uint32(1); i <= 4; i++ {
+		syn(b, i)
+	}
+	waitFor(t, func() bool { return len(rb()) == 3 })
+	if nb.Load() != 1 {
+		t.Fatalf("SECURE: session b admitted %d with the agent at its limit", nb.Load())
+	}
+	a.Close()
+	waitFor(t, func() bool { n, _ := agent.Held(); return n == 1 })
+	syn(b, 5)
+	waitFor(t, func() bool { return nb.Load() == 2 })
+	if n := AgentMaxStreams; n != 8*MaxStreams {
+		t.Fatalf("AgentMaxStreams %d (ADR-0004 §6.5 says eight sessions' worth)", n)
+	}
+}
+
+// Queued bytes: a stream's window (1 MiB) times its streams cannot pass the
+// session's MaxQueuedBytes. Seventeen stuck streams each sent a full window:
+// the session holds at most 16 MiB, and the stream that would go over it is
+// reset "busy".
+func TestQueuedBytesAreBoundedPerSession(t *testing.T) {
+	h := newStuck()
+	var admitted atomic.Int64
+	s, resets := limitedSession(t, h, nil, &admitted)
+	chunk := make([]byte, protocol.MaxChunkSize)
+	const streams = MaxQueuedBytes/protocol.InitialStreamWindow + 1
+	for i := uint32(1); i <= streams; i++ {
+		syn(s, i)
+	}
+	waitFor(t, func() bool { return h.syns.Load() == streams })
+	for i := uint32(1); i <= streams; i++ {
+		// A window less one frame: the stuck SYN still counts against it.
+		for sent := len(chunk); sent < protocol.InitialStreamWindow; sent += len(chunk) {
+			s.HandleMessage(protocol.BuildFrame(i, protocol.FlagDAT, chunk))
+		}
+	}
+	waitFor(t, func() bool { return len(resets()) >= 1 })
+	if _, b := s.budget.Held(); b > MaxQueuedBytes {
+		t.Fatalf("SECURE: the session holds %d queued bytes, over %d", b, MaxQueuedBytes)
+	}
+	r := resets()[0]
+	if r.Code != "busy" || r.Message != "busy" || r.StreamID != streams {
+		t.Fatalf("reset %+v, want stream %d busy", r, streams)
+	}
+	s.Close()
+	time.Sleep(10 * time.Millisecond)
+	if n, b := s.budget.Held(); n != 0 || b != 0 {
+		t.Fatalf("budget held after close: %d streams, %d bytes", n, b)
+	}
+}

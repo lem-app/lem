@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The runtime suite's mutation evidence: scripts/runtime-mutations.sh serves
+# the runtime (or the dashboard) with each control in
+# web/tests-runtime/fakecp/mutations.json removed, and the spec that guards
+# it must fail on a [secure] assertion. A surviving mutation fails the job.
+#
+# Nightly (and by hand), not per pull request: 31 mutations, each a
+# runtime-suite run, take far longer than a merge gate should, and what
+# they check is that the specs can fail, which changes only when a spec or
+# its control does. The per-PR runtime-e2e job runs the specs themselves on
+# every engine. No path filter, for the reason in ci.yml. A schedule runs
+# the workflow file on the default branch, so until this file reaches it,
+# run it with workflow_dispatch on the reorientation trunk.
+
+name: Runtime mutations
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-mutations:
+    name: runtime-mutations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'refactor/platform' || github.ref }}
+
+      - name: Every control removed, its spec must fail (scripts/runtime-mutations.sh)
+        run: ./scripts/runtime-mutations.sh

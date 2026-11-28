@@ -1,9 +1,15 @@
-# Build context for e2e/images/Dockerfile: the Go module and the harness only.
+# Build context for e2e/images/Dockerfile: the Go module, the browser
+# runtime, the coturn template and the harness only.
 *
 !go.mod
 !go.sum
 !cmd/
 !internal/
+!deploy/coturn/
+!protocol/
+!web/dashboard/
+web/dashboard/node_modules
+web/dashboard/dist
 !e2e/
 e2e/**/node_modules
 e2e/**/test-results

@@ -39,11 +39,13 @@
 # internal/protocol (permit verification, leases, shared state) and the
 # control core, internal/cp (sessions, enrollment, the database), and the
 # agent's resource side, internal/agent/resources (tmux, state, app
-# upstreams), also run
-# under the race detector; the rest of the module, imported upstream code,
-# has not been made race-clean and is not run with -race here.
+# upstreams), and the host agent's transport and identity side
+# (internal/agent/devstate, enroll, hostagent, the SWSP session it drives,
+# and cmd/lem) also run under the race detector; the rest of the module,
+# imported upstream code, has not been made race-clean and is not run with
+# -race here.
 #
-#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, cp, resources), go test
+#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, cp, agent), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -51,31 +53,44 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 
 IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local}"
 NETWORK="lem-go-test-$$"
+CONTAINER="lem-go-test-$$"
 
-docker build --file docker/go.Dockerfile --tag "$IMAGE" .
+lem_builder
+docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
+  --file docker/go.Dockerfile --tag "$IMAGE" .
+lem_after_build
 
+# The container and network are this run's, named and labelled for it, and
+# go on any exit (an interrupted run included); scripts/e2e-clean.sh finds
+# any a killed run left by the label.
 cleanup() {
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 143' INT TERM HUP
 
-docker network create --internal "$NETWORK" >/dev/null
+docker network create --internal --label "$LEM_LABEL=go-test" "$NETWORK" >/dev/null
 
 # Each step prints its name so a failure in CI says which gate went red.
 # Extra script arguments become `go test` arguments ("$@" inside sh -c).
-docker run --rm \
+docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
   "$IMAGE" \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
-    echo "==> node --test (lem-protocol.js, lem-wire.js)"
-    node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
-    echo "==> go test -race ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/..."
-    go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/...
+    echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
+    node --test "internal/control/web/test/*.test.mjs"
+    echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
+    go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/... \
+      ./internal/agent/devstate/... ./internal/agent/display/... ./internal/agent/enroll/... \
+      ./internal/agent/hostagent/... ./internal/agent/session/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"

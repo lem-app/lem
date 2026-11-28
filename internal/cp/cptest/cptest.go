@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/oidctest"
@@ -121,6 +122,8 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		SessionIdle:       config.DefaultSessionIdle,
 		SessionAbsolute:   config.DefaultSessionAbsolute,
 		TrustProxyHeaders: true,
+		LogLevel:          "info",
+		TURN:              config.TURN{TTL: config.DefaultTURNTTL},
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
 			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
@@ -139,7 +142,14 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	}
 	cp := httptest.NewServer(core)
 	h := &Harness{T: t, Clock: clock, IdP: idp, Other: other, Core: core, CP: cp, Dir: dir}
+	runCtx, stop := context.WithCancel(context.Background())
+	running := make(chan struct{})
+	go func() { core.Hub.Run(runCtx); close(running) }()
 	t.Cleanup(func() {
+		stop()
+		<-running
+		core.Hub.Close()
+		cp.CloseClientConnections()
 		cp.Close()
 		core.Close()
 		idp.Close()
@@ -374,6 +384,21 @@ func (b *Browser) StepUp(sub string) {
 	}
 }
 
+// Principal authenticates the browser's session cookie the way a handler
+// does, for tests that call authorize() or the issuer directly.
+func (b *Browser) Principal() auth.Principal {
+	b.H.T.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	for name, v := range b.Jar {
+		r.AddCookie(&http.Cookie{Name: name, Value: v})
+	}
+	p, err := b.H.Core.Auth.Authenticate(r)
+	if err != nil {
+		b.H.T.Fatalf("authenticate: %v", err)
+	}
+	return p
+}
+
 // Me returns GET /v1/me.
 func (b *Browser) Me() (status int, tenantID, userID string) {
 	b.H.T.Helper()
@@ -488,7 +513,10 @@ func (b *Browser) Lookup(userCode string) *Response {
 // "box"; "enrollment_id" skips the lookup).
 func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
 	b.H.T.Helper()
-	body := map[string]string{"user_code": userCode, "tenant_id": tenantID, "alias": "box"}
+	body := map[string]string{"user_code": userCode, "tenant_id": tenantID}
+	if _, replacing := extra["replaces_machine_id"]; !replacing {
+		body["alias"] = "box" // a replacement keeps its alias and sends none
+	}
 	for k, v := range extra {
 		body[k] = v
 	}

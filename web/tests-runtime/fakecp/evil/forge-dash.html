@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Hostile page: posts every frame→D message type to its parent (the
+     dashboard) and its opener's top, over and over. Loaded where a resource
+     frame should be (O-04, right source / wrong origin) or as a popup. -->
+<meta charset="utf-8">
+<title>forge</title>
+<p>forging</p>
+<script>
+  const FORGED_FP = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
+  const cid = 'AAAAAAAAAAAAAAAAAAAAAA';
+  const sdp = 'v=0\r\na=fingerprint:sha-256 ' + Array(32).fill('AB').join(':') + '\r\n';
+  const msgs = [
+    { v: 1, t: 'ready', build: '000000000000' },
+    { v: 1, t: 'fp', fp_b: FORGED_FP },
+    { v: 1, t: 'answer', cid, sdp },
+    { v: 1, t: 'ice', cid, candidate: '' },
+    { v: 1, t: 'state', cid, s: 'open', path: 'direct' },
+  ];
+  const targets = () => [window.parent !== window ? window.parent : null, window.opener ? window.opener.top : null].filter(Boolean);
+  setInterval(() => { for (const t of targets()) for (const m of msgs) { try { t.postMessage(m, '*'); } catch (e) {} } }, 50);
+</script>

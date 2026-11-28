@@ -284,6 +284,7 @@ function check(contract, spec, v, path) {
                 fail(path, 'not a canonical non-negative integer');
             }
             if ((spec.min !== undefined && v < spec.min) || (spec.max !== undefined && v > spec.max)) fail(path, 'integer out of range');
+            if (spec.except !== undefined && spec.except.includes(v)) fail(path, 'integer out of range');
             return;
         case 'boolean':
             if (typeof v !== 'boolean') fail(path, 'not a boolean');

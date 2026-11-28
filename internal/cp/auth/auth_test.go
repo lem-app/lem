@@ -297,6 +297,9 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 		"no metadata, foreign":  {"Referer": {"https://evil.test/page"}},
 		"no metadata, app ref":  {"Referer": {cptest.AppOrigin + "/x"}},
 		"no metadata, bad orig": {"Origin": {"https://evil.test"}},
+		// Fail closed without Fetch Metadata, even from this origin.
+		"no metadata, own ref":  {"Referer": {cptest.Origin + "/machines"}},
+		"no metadata, own orig": {"Origin": {cptest.Origin}},
 	} {
 		for _, path := range []string{"/auth/login?issuer=idp", "/auth/step-up"} {
 			resp := b.DoHeader(http.MethodGet, path, nil, hdr)
@@ -308,13 +311,10 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 			}
 		}
 	}
-	// Same-origin navigation, a typed URL, or (without metadata) a referer
-	// from this origin start it.
+	// Same-origin navigation or a typed URL starts it.
 	for name, hdr := range map[string]http.Header{
-		"same-origin":       {"Sec-Fetch-Site": {"same-origin"}},
-		"none":              {"Sec-Fetch-Site": {"none"}},
-		"no metadata, ref":  {"Referer": {cptest.Origin + "/machines"}},
-		"no metadata, orig": {"Origin": {cptest.Origin}},
+		"same-origin": {"Sec-Fetch-Site": {"same-origin"}},
+		"none":        {"Sec-Fetch-Site": {"none"}},
 	} {
 		if resp := b.DoHeader(http.MethodGet, "/auth/login?issuer=idp", nil, hdr); resp.Status != http.StatusFound {
 			t.Errorf("%s: %d", name, resp.Status)

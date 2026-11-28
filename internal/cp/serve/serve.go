@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package serve serves the browser's code (ADR-0003 §4, §8.4, §9): the
+// dashboard's static build at the control-plane origin (D), and the
+// resource-frame runtime on label hosts, a<core> for apps and r<core> for
+// terminals, under the configured suffix. Each role gets ADR-0003 §9.2's
+// headers. A top-level navigation to a label host, an unknown label path
+// and a worker script anywhere but the one worker path get the refusal page.
+//
+// The runtime files are read once at start. The ones that carry the
+// placeholders __BB_BUILD__, __LEM_PUBLIC_ORIGIN__, __LEM_ORIGIN_SUFFIX__
+// and __LEM_ORIGIN_PORT__ (lem-config.js, the entry pages) get the build
+// stamp and the configured values spliced in: the runtime never derives
+// them from location. The dashboard's index.html gets the same values (its
+// meta tags), so that D and the frames agree on the build.
+package serve
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Reserved path prefixes on label hosts: always answered here, never by
+// an app (ADR-0003 App. B).
+const (
+	PagePrefix    = "/__bb/"
+	RuntimePrefix = "/__bitbang__/"
+	WorkerPath    = RuntimePrefix + "label-sw.js"
+)
+
+// Options configure the server.
+type Options struct {
+	PublicOrigin string // D
+	Suffix       string // origin_suffix
+	Port         int    // origin port, 0 for the default
+	DashboardDir string // the dashboard build; "" = none
+	RuntimeDir   string // the runtime (internal/control/web); "" = none
+}
+
+// Server serves both.
+type Server struct {
+	o       Options
+	build   string
+	runtime map[string][]byte // path below the runtime dir → spliced content
+	dashCSP string
+	frameD  string // the dashboard origin, as frame-ancestors names it
+	splice  *strings.Replacer
+}
+
+var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
+
+// New reads the runtime and checks the dashboard directory.
+func New(o Options) (*Server, error) {
+	s := &Server{o: o, runtime: map[string][]byte{}, frameD: o.PublicOrigin}
+	if o.RuntimeDir != "" {
+		if err := s.loadRuntime(); err != nil {
+			return nil, err
+		}
+	} else {
+		s.splice = s.replacer()
+	}
+	if o.DashboardDir != "" {
+		if fi, err := os.Stat(filepath.Join(o.DashboardDir, "index.html")); err != nil || fi.IsDir() {
+			return nil, fmt.Errorf("serve: %s has no index.html", o.DashboardDir)
+		}
+	}
+	port := ""
+	if o.Port != 0 {
+		port = ":" + strconv.Itoa(o.Port)
+	}
+	s.dashCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self' wss://" + strings.TrimPrefix(o.PublicOrigin, "https://") + "; " +
+		"frame-src https://*." + o.Suffix + port + "; worker-src 'none'; object-src 'none'; base-uri 'none'; " +
+		"form-action 'self'; frame-ancestors 'none'"
+	return s, nil
+}
+
+func (s *Server) loadRuntime() error {
+	h := sha256.New()
+	var names []string
+	files := map[string][]byte{}
+	err := filepath.WalkDir(s.o.RuntimeDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(s.o.RuntimeDir, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "test" || rel == "plugins" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !runtimeExt[path.Ext(rel)] || strings.HasSuffix(rel, ".d.ts") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files[rel] = b
+		names = append(names, rel)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("serve: runtime: %w", err)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
+		h.Write(files[n])
+	}
+	s.build = hex.EncodeToString(h.Sum(nil))[:12]
+	s.splice = s.replacer()
+	for n, b := range files {
+		if ext := path.Ext(n); ext == ".js" || ext == ".html" {
+			b = []byte(s.splice.Replace(string(b)))
+		}
+		s.runtime[n] = b
+	}
+	return nil
+}
+
+// replacer splices the build stamp and the configuration. Every value is
+// validated configuration (an https origin, an LDH suffix, a port number,
+// hex), so none needs escaping in HTML or a JS string.
+func (s *Server) replacer() *strings.Replacer {
+	port := ""
+	if s.o.Port != 0 {
+		port = strconv.Itoa(s.o.Port)
+	}
+	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
+		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port)
+}
+
+// Build is the runtime's build stamp.
+func (s *Server) Build() string { return s.build }
+
+// Refusal is the static page for anything a label host does not serve:
+// top-level navigations, unknown paths, foreign hosts. It runs no script
+// and cannot be framed.
+func Refusal(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte("<!doctype html><meta charset=\"utf-8\"><title>Lem</title>" +
+		"<p>This address only works inside the Lem dashboard.</p>\n"))
+}
+
+func contentType(name string) string {
+	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
+// Label serves a label host. prefix is "a" or "r" (the host's first
+// character, already matched against the Host regex by the caller).
+func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		Refusal(w)
+		return
+	}
+	p := r.URL.Path
+	// Only Lem's worker, at exactly its path with no query (ADR-0003 §6.5).
+	if r.Header.Get("Service-Worker") == "script" && (p != WorkerPath || r.URL.RawQuery != "" || prefix != "a") {
+		Refusal(w)
+		return
+	}
+	switch {
+	case strings.HasPrefix(p, RuntimePrefix):
+		s.runtimeFile(w, r, prefix, strings.TrimPrefix(p, RuntimePrefix))
+	case prefix == "a" && p == PagePrefix+"clear":
+		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+s.frameD, false)
+	case prefix == "r" && p == PagePrefix+"term":
+		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
+			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+s.frameD, false)
+	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
+		// /__bb/start, and any app path a frame reaches before the worker
+		// controls the origin: the connection frame's start page.
+		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+s.frameD, true)
+	case prefix == "a" && p == PagePrefix+"start":
+		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+s.frameD, true)
+	default:
+		Refusal(w)
+	}
+}
+
+// page serves an entry document. A top-level navigation (or a request with
+// no Fetch Metadata, failing closed) gets the refusal page (§6.1): the
+// pages exist only inside the dashboard's frames.
+func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, start bool) {
+	if r.Header.Get("Sec-Fetch-Dest") != "iframe" {
+		Refusal(w)
+		return
+	}
+	b, ok := s.runtime[file]
+	if !ok {
+		Refusal(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", csp)
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-cache")
+	if start {
+		h.Set("Referrer-Policy", "same-origin")
+	}
+	_, _ = w.Write(b)
+}
+
+// The runtime files each role loads (ADR-0003 §8.4: an r host serves its
+// page and the terminal's assets only; review control-live 1, N1). Each
+// list is the closure of its pages' scripts, styles and module imports;
+// a file on no list is never served, whatever is in the runtime directory.
+var (
+	sharedFiles = []string{"connection.js", "lem-config.js", "lem-frame.js", "lem-label.js", "lem-protocol.js",
+		"lem-wire.js", "lem-wire-frame.js"}
+	roleFiles = map[string]map[string]bool{
+		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
+			"ws-shim.js"}, sharedFiles...)),
+		"r": fileSet(append([]string{"term.js", "term.css"}, sharedFiles...)),
+	}
+	// rVendor is the terminal's third-party code, served under vendor/ to r
+	// hosts only.
+	rVendor = []string{"vendor/xterm-5.5.0/", "vendor/addon-fit-0.10.0/"}
+)
+
+func fileSet(names []string) map[string]bool {
+	m := map[string]bool{}
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// allowed reports whether a role serves a runtime file.
+func allowed(prefix, name string) bool {
+	if roleFiles[prefix][name] {
+		return true
+	}
+	if prefix == "r" {
+		for _, v := range rVendor {
+			if strings.HasPrefix(name, v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// runtimeFile serves one runtime file to the role allowed to load it.
+func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string) {
+	b, ok := s.runtime[name]
+	if !ok || !allowed(prefix, name) || r.URL.RawQuery != "" && name == "label-sw.js" {
+		Refusal(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType(name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if name == "label-sw.js" {
+		// The worker lives under /__bitbang__/ but controls the whole
+		// label origin: its scope is / (ADR-0003 §6.5).
+		h.Set("Service-Worker-Allowed", "/")
+	}
+	h.Set("Cache-Control", "no-cache") // build-stamped content under fixed names
+	h.Set("ETag", `"`+s.build+`"`)
+	if r.Header.Get("If-None-Match") == `"`+s.build+`"` {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(b)
+}
+
+// DashboardHeaders sets ADR-0003 §9.2's headers for D.
+func (s *Server) DashboardHeaders(h http.Header) {
+	h.Set("Content-Security-Policy", s.dashCSP)
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()")
+}
+
+// Dashboard serves the dashboard build: hashed assets immutable, every
+// other file and the entry document no-cache, and the entry document for
+// any path without an extension (client-side routes such as /enroll).
+func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
+	s.DashboardHeaders(w.Header())
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.o.DashboardDir == "" {
+		http.Error(w, "the dashboard is not installed on this control plane", http.StatusServiceUnavailable)
+		return
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	file := filepath.Join(s.o.DashboardDir, filepath.FromSlash(clean))
+	fi, err := os.Stat(file)
+	if err != nil || fi.IsDir() {
+		if path.Ext(clean) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		file, clean = filepath.Join(s.o.DashboardDir, "index.html"), "/index.html"
+	}
+	if fi, err = os.Stat(file); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if clean == "/index.html" {
+		b = []byte(s.splice.Replace(string(b)))
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType(clean))
+	if strings.HasPrefix(clean, "/assets/") {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "no-cache")
+	}
+	http.ServeContent(w, r, "", fi.ModTime(), bytes.NewReader(b))
+}

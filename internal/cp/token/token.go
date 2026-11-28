@@ -61,6 +61,9 @@ func HashString(s string) []byte { return Hash([]byte(s)) }
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
+// ULID returns a bare 26-character ULID (the wire envelope id).
+func ULID(now time.Time) string { return NewID("x", now)[2:] }
+
 // NewID returns prefix_ULID: 48 bits of milliseconds and 80 random bits in
 // canonical upper-case Crockford base32, the shape of ADR-0002's examples
 // (u_01J…, t_01J…, m_01J…).

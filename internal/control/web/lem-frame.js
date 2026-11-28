@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * The resource frame's half of the dashboard <-> frame protocol (ADR-0003 §5,
+ * the wire contract's frame channel) and of the connection (ADR-0002 §9),
+ * shared by the app connection frame (app-frame.js) and the terminal frame
+ * (term.js).
+ *
+ *   D -> F  init     once; recompute the host from the IDs, else inert for good
+ *           prepare  new certificate, report its fingerprint
+ *           offer    the host's offer, already checked by D (HP, fp_H)
+ *           ice      remote candidates, single m-line, <= 100 per cid
+ *           close    end the connection
+ *   F -> D  ready    on load, with the build stamp
+ *           fp       answer to prepare
+ *           answer   the answer made with that certificate
+ *           ice      local candidates, <= 100 per cid
+ *           state    display only: open (with the path) | closed | failed
+ *
+ * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
+ * exactly window.parent, origin exactly the configured dashboard origin, no
+ * ports, and the schema. Nothing here can ask for a permit, change a label or
+ * open a URL: no such message exists. The frame never reconnects on its own
+ * (reconnects are D's decision), and it never holds the permit or host key.
+ *
+ * Stream 0, after the data channel opens (Lem's handshake, which the host
+ * agent must speak; docs/adr/0003-implementation-notes.md):
+ *   host -> browser  {type:"session.hello", cid}   the first frame, or close
+ *   browser -> host  {type:"connect", version:4}
+ *   host -> browser  {type:"ready", negotiated_version}
+ * then SWSP v4 window_update / stream_reset.
+ */
+
+import { acceptFrameEvent, iceCandidateInit, WireError } from './lem-wire.js';
+import { bytesEqual, parseSdpFingerprint, x5tS256, ProtocolError } from './lem-protocol.js';
+import { originHost } from './lem-label.js';
+import { FLAG_SYN, SWSP_VERSION, SwspChannel } from './connection.js';
+
+export const MAX_ICE_PER_CID = 100;
+const HELLO_TIMEOUT_MS = 30000;
+
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close']);
+
+/**
+ * One resource frame. env carries what the browser provides, so the
+ * protocol can be tested without one:
+ *   win        the window (parent, top, location, addEventListener)
+ *   rtc        { RTCPeerConnection }
+ *   config     { cpOrigin, suffix, port, build } (lem-config.js)
+ * hooks, all optional:
+ *   onInit(init)            after a valid init (app: start the worker)
+ *   onSession(session)      the data channel passed the handshake
+ *   onStreamFrame(frame)    a frame on a stream other than 0
+ *   onStreamReset(id, why)  the host reset a stream
+ *   onSessionEnd()          the session's channel is gone
+ */
+export class ResourceFrame {
+    constructor({ kind, win, rtc, config, hooks = {} }) {
+        this.kind = kind;
+        this.win = win;
+        this.rtc = rtc;
+        this.config = config;
+        this.hooks = hooks;
+        this.state = 'new';        // new | waiting | ready | inert
+        this.init = null;          // the accepted init
+        this.cert = null;          // this connection's RTCCertificate
+        this.fpB = null;           // its fingerprint, 32 bytes
+        this.pc = null;
+        this.cid = null;
+        this.iceIn = 0;            // remote candidates taken for this cid
+        this.iceOut = 0;           // local candidates posted for this cid
+        this.remoteQueue = [];     // remote candidates before the remote description
+        this.localQueue = [];      // local candidates before the answer went
+        this.answered = false;
+        this.swsp = new SwspChannel();
+        this.session = null;
+        this.helloTimer = null;
+        this.preparing = 0;        // generation counter for prepare
+    }
+
+    /** Starts listening, and says ready, if this frame may act at all. */
+    start() {
+        const w = this.win;
+        // A frame does nothing at top level, nor below anything but the
+        // dashboard tab itself (ADR-0003 §5).
+        if (w.parent === w || w.parent !== w.top) {
+            this.state = 'inert';
+            return false;
+        }
+        this.state = 'waiting';
+        w.addEventListener('message', (event) => this.onMessage(event));
+        this.post({ v: 1, t: 'ready', build: this.config.build });
+        return true;
+    }
+
+    post(msg) {
+        this.win.parent.postMessage(msg, this.config.cpOrigin);
+    }
+
+    /** The message gate. Returns the accepted type, or null. */
+    onMessage(event) {
+        if (this.state === 'inert' || this.state === 'new') return null;
+        let t;
+        try {
+            t = acceptFrameEvent(event, { source: this.win.parent, origin: this.config.cpOrigin });
+        } catch (e) {
+            if (e instanceof WireError) return null;
+            throw e;
+        }
+        if (!D_TO_F.has(t)) return null;
+        const msg = event.data;
+        // In arrival order, behind init's own check: D sends prepare right
+        // after init, and the host computation is asynchronous (WebCrypto),
+        // so a prepare must wait for it rather than be dropped. Measured: on
+        // Firefox and WebKit the digest is slower than the next message.
+        this.order = (this.order ?? Promise.resolve()).then(() => this.dispatch(t, msg))
+            .catch((e) => console.error('[lem-frame]', t, 'failed:', e));
+        return t;
+    }
+
+    async dispatch(t, msg) {
+        if (t === 'init') return this.onInit(msg);
+        if (this.state !== 'ready') return undefined;
+        if (t === 'prepare') void this.onPrepare().catch((e) => console.error('[lem-frame] prepare failed:', e));
+        else if (t === 'offer') void this.onOffer(msg);
+        else if (t === 'ice') this.onRemoteIce(msg);
+        else if (t === 'close') this.onClose(msg);
+        return undefined;
+    }
+
+    // init: once. The frame recomputes its own host from the IDs and acts only
+    // if it is exactly this document's host and port (ADR-0003 §5, App. B).
+    // kind is checked against the resource_id prefix by the schema, and
+    // against this page's kind here.
+    async onInit(msg) {
+        if (this.init !== null || this.state !== 'waiting') return;
+        this.init = msg;                // taken: a second init is ignored
+        let expected;
+        try {
+            if (msg.kind !== this.kind) throw new ProtocolError('init for another kind of frame');
+            expected = await originHost({
+                cpOrigin: this.config.cpOrigin, userId: msg.user_id,
+                machineId: msg.machine_id, resourceId: msg.resource_id,
+            }, this.config.suffix);
+        } catch (e) {
+            if (!(e instanceof ProtocolError)) throw e;
+            expected = null;
+        }
+        const loc = this.win.location;
+        if (expected === null || loc.hostname.toLowerCase() !== expected || loc.port !== this.config.port
+            || loc.protocol !== 'https:') {
+            this.state = 'inert';
+            return;
+        }
+        this.state = 'ready';
+        if (this.hooks.onInit) await this.hooks.onInit(msg);
+    }
+
+    get resourceId() { return this.init?.resource_id ?? null; }
+
+    // The upstream's literal authority, as an origin (ADR-0003 §6.2).
+    get upstreamOrigin() {
+        const u = this.init?.upstream;
+        if (!u) return null;
+        return u.family === 'v6' ? `http://[::1]${u.port === 80 ? '' : `:${u.port}`}`
+            : `http://127.0.0.1${u.port === 80 ? '' : `:${u.port}`}`;
+    }
+
+    // prepare: a fresh certificate per connection (ADR-0002 App. B), never
+    // stored, and its fingerprint from a throwaway offer (§9; B-3). Ends any
+    // connection this frame still has.
+    async onPrepare() {
+        this.teardown('closed');
+        const gen = ++this.preparing;
+        const PC = this.rtc.RTCPeerConnection;
+        const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+        const probe = new PC({ certificates: [cert] });
+        let fp;
+        try {
+            probe.createDataChannel('probe');
+            const offer = await probe.createOffer();
+            fp = parseSdpFingerprint(offer.sdp);
+        } finally {
+            probe.close();
+        }
+        if (gen !== this.preparing) return;   // a later prepare won
+        this.cert = cert;
+        this.fpB = fp;
+        this.post({ v: 1, t: 'fp', fp_b: x5tS256(fp) });
+    }
+
+    // offer: only for the certificate just reported, and only once. D has
+    // already verified HP over this SDP's fp_H; the strict grammar is applied
+    // again here so the SDP this frame applies has exactly one fingerprint.
+    async onOffer(msg) {
+        if (this.cert === null || this.pc !== null) return;
+        try {
+            parseSdpFingerprint(msg.sdp);
+        } catch (e) {
+            if (!(e instanceof ProtocolError)) throw e;
+            this.post({ v: 1, t: 'state', cid: msg.cid, s: 'failed' });
+            return;
+        }
+        const relay = msg.transport === 'relay';
+        const PC = this.rtc.RTCPeerConnection;
+        const pc = new PC({
+            certificates: [this.cert],
+            iceServers: msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] })),
+            iceTransportPolicy: relay ? 'relay' : 'all',
+            bundlePolicy: 'max-bundle',
+        });
+        this.pc = pc;
+        this.cid = msg.cid;
+        this.relay = relay;
+        this.iceIn = 0;
+        this.iceOut = 0;
+        this.answered = false;
+        this.remoteQueue = [];
+        this.localQueue = [];
+        pc.onicecandidate = (e) => this.onLocalIce(pc, e.candidate);
+        pc.onconnectionstatechange = () => {
+            if (pc !== this.pc) return;
+            if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.teardown('failed');
+        };
+        pc.ondatachannel = (e) => this.onDataChannel(pc, e.channel);
+        try {
+            await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+            if (pc !== this.pc) return;
+            for (const c of this.remoteQueue) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
+            this.remoteQueue = [];
+            await pc.setLocalDescription(await pc.createAnswer());
+            if (pc !== this.pc) return;
+            const sdp = pc.localDescription.sdp;
+            // The answer must carry the fingerprint D asked a permit for.
+            if (!bytesEqual(parseSdpFingerprint(sdp), this.fpB)) throw new ProtocolError('answer fingerprint is not fp_b');
+            this.post({ v: 1, t: 'answer', cid: msg.cid, sdp });
+            this.answered = true;
+            for (const c of this.localQueue) this.post({ v: 1, t: 'ice', cid: this.cid, candidate: c });
+            this.localQueue = [];
+        } catch (e) {
+            if (pc === this.pc) this.teardown('failed');
+        }
+    }
+
+    onLocalIce(pc, candidate) {
+        if (pc !== this.pc) return;
+        let c = candidate ? candidate.candidate : '';
+        // Relay-only: nothing but relay candidates leaves this frame, whatever
+        // the browser gathers (iceTransportPolicy already restricts it).
+        if (c && this.relay && !/ typ relay( |$)/.test(c)) return;
+        if (c && (!c.startsWith('candidate:') || c.length > 2048 || /[^\x20-\x7e]/.test(c))) return;
+        if (!c && this.endSent) return;
+        if (!c) this.endSent = true;
+        if (++this.iceOut > MAX_ICE_PER_CID) return;
+        if (!this.answered) this.localQueue.push(c);
+        else this.post({ v: 1, t: 'ice', cid: this.cid, candidate: c });
+    }
+
+    onRemoteIce(msg) {
+        if (msg.cid !== this.cid || this.pc === null) return;
+        if (++this.iceIn > MAX_ICE_PER_CID) return;
+        if (msg.candidate === '') return;           // end of candidates
+        if (this.pc.remoteDescription) this.pc.addIceCandidate(iceCandidateInit(msg.candidate)).catch(() => {});
+        else this.remoteQueue.push(msg.candidate);
+    }
+
+    onClose(msg) {
+        if (msg.cid !== this.cid) return;
+        this.teardown('closed');
+    }
+
+    // The data channel the host opened. Its first stream-0 frame must be
+    // session.hello for this cid (ADR-0002 §9, host step 6); anything else
+    // closes the connection.
+    onDataChannel(pc, dc) {
+        if (pc !== this.pc || this.swsp.dc !== null) {
+            try { dc.close(); } catch (e) { /* already gone */ }
+            return;
+        }
+        this.swsp.attach(dc);
+        let phase = 'hello';
+        this.helloTimer = setTimeout(() => { if (phase !== 'open') this.teardown('failed'); }, HELLO_TIMEOUT_MS);
+        dc.onmessage = (e) => {
+            if (pc !== this.pc) return;
+            if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 8) return this.teardown('failed');
+            const frame = SwspChannel.parseFrame(e.data);
+            if (frame.streamId !== 0) {
+                if (phase !== 'open') return this.teardown('failed');
+                if (this.hooks.onStreamFrame) this.hooks.onStreamFrame(frame);
+                return;
+            }
+            let msg = null;
+            try {
+                if (frame.flags & FLAG_SYN) msg = JSON.parse(new TextDecoder().decode(frame.payload));
+            } catch (err) { msg = null; }
+            if (msg === null || typeof msg !== 'object') return phase === 'open' ? undefined : this.teardown('failed');
+            if (phase === 'hello') {
+                if (msg.type !== 'session.hello' || msg.cid !== this.cid) return this.teardown('failed');
+                phase = 'ready';
+                this.swsp.sendControl({ type: 'connect', version: SWSP_VERSION });
+                return;
+            }
+            if (phase === 'ready') {
+                if (msg.type !== 'ready') return this.teardown('failed');
+                const v = Number.isSafeInteger(msg.negotiated_version) ? msg.negotiated_version : 0;
+                if (v < 2 || v > SWSP_VERSION) return this.teardown('failed');
+                this.swsp.version = v;
+                phase = 'open';
+                clearTimeout(this.helloTimer);
+                void this.opened(pc);
+                return;
+            }
+            if (msg.type === 'window_update') this.swsp.raiseSendLimit(msg.stream_id, msg.max_bytes);
+            else if (msg.type === 'stream_reset' && this.swsp.flowControl) {
+                const why = typeof msg.message === 'string' ? msg.message : 'stream reset by host';
+                this.swsp.dropCredit(msg.stream_id);
+                if (this.hooks.onStreamReset) this.hooks.onStreamReset(msg.stream_id, why);
+            }
+        };
+        dc.onclose = () => { if (pc === this.pc) this.teardown('closed'); };
+    }
+
+    async opened(pc) {
+        const path = await selectedPath(pc);
+        if (pc !== this.pc) return;
+        this.session = { cid: this.cid, swsp: this.swsp };
+        this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
+        if (this.hooks.onSession) this.hooks.onSession(this.session);
+    }
+
+    // Ends the connection, if there is one, and says so (display only).
+    teardown(s) {
+        clearTimeout(this.helloTimer);
+        const pc = this.pc;
+        const cid = this.cid;
+        const hadSession = this.session !== null;
+        this.pc = null;
+        this.cid = null;
+        this.cert = null;              // never reused (ADR-0002 App. B)
+        this.fpB = null;
+        this.session = null;
+        this.endSent = false;
+        this.swsp.detach();
+        if (pc) {
+            try { pc.close(); } catch (e) { /* already closed */ }
+            this.post({ v: 1, t: 'state', cid, s });
+        }
+        if (hadSession && this.hooks.onSessionEnd) this.hooks.onSessionEnd();
+    }
+}
+
+// The selected candidate pair's kind: relay when either end is a relay
+// candidate, otherwise direct. null when the stats do not say.
+export async function selectedPath(pc) {
+    let stats;
+    try { stats = await pc.getStats(); } catch (e) { return null; }
+    let pair = null;
+    stats.forEach((r) => {
+        if (r.type === 'transport' && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId) ?? pair;
+    });
+    if (pair === null) {
+        stats.forEach((r) => {
+            if (r.type === 'candidate-pair' && (r.selected === true || (r.nominated && r.state === 'succeeded'))) pair = pair ?? r;
+        });
+    }
+    if (pair === null) return null;
+    const local = stats.get(pair.localCandidateId);
+    const remote = stats.get(pair.remoteCandidateId);
+    if (!local && !remote) return null;
+    return local?.candidateType === 'relay' || remote?.candidateType === 'relay' ? 'relay' : 'direct';
+}

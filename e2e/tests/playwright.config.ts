@@ -14,22 +14,42 @@
 // Public License for more details.
 
 // Runs only inside the Playwright container of e2e/compose.yaml (see
-// scripts/e2e.sh): the tests need its DNS, its CA and the /logs volume.
+// scripts/e2e.sh): the specs need its DNS, its CA and the /logs volume.
+// scripts/e2e.sh runs the projects in phases: enroll, then the browsers,
+// then (after the protocol suite) revoke, which removes a machine.
 
 import { defineConfig, devices } from '@playwright/test';
 
-const browserSpecs = /(baseline|isolation|security)\.spec\.ts$/;
+const chromiumArgs = [
+  // Host candidates as addresses, not mDNS names: on one Docker network the
+  // direct path should not depend on multicast.
+  '--disable-features=WebRtcHideLocalIpsWithMdns',
+];
+const firefoxPrefs = {
+  'dom.serviceWorkers.testing.enabled': true,
+  'media.peerconnection.ice.obfuscate_host_addresses': false,
+  // Firefox's own error pages link to support.mozilla.org, and Firefox
+  // resolves such links ahead of a click: the probe's egress check saw the
+  // lookups. Nothing in Lem asked for them; the browser's speculation goes.
+  'network.dns.disablePrefetch': true,
+  'network.dns.disablePrefetchFromHTTPS': true,
+  'network.predictor.enabled': false,
+  'network.prefetch-next': false,
+  'network.http.speculative-parallel-limit': 0,
+  'browser.places.speculativeConnect.enabled': false,
+};
 
 export default defineConfig({
   testDir: './specs',
   outputDir: './results/artifacts',
   globalSetup: './lib/global-setup.ts',
-  fullyParallel: true,
-  workers: 8,
+  // Serial: the specs share two machines and restart containers.
+  fullyParallel: false,
+  workers: 1,
   // The ratchet needs a deterministic answer: a retry would turn a flaky
   // security assertion into a pass.
   retries: 0,
-  timeout: 90_000,
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   forbidOnly: true,
   reporter: [
@@ -45,29 +65,26 @@ export default defineConfig({
     navigationTimeout: 30_000,
   },
   projects: [
-    // Signaling-level tests: Node only, no browser.
-    { name: 'protocol', testMatch: /signaling\.spec\.ts$/ },
-    { name: 'chromium', testMatch: browserSpecs, use: { ...devices['Desktop Chrome'] } },
+    { name: 'enroll', testMatch: /enroll\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    {
+      name: 'chromium',
+      testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/,
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
+    },
     {
       name: 'firefox',
-      testMatch: /baseline\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
-        // Playwright's Firefox ignores the enterprise policy that would
-        // install the run's CA, and makes a fresh profile per launch, so it
-        // cannot be made to trust it. It runs with certificate errors
-        // overridden instead, and service workers allowed despite them. The
-        // TLS-dependent security tests run in Chromium, which trusts the CA.
+        // Playwright's Firefox cannot be made to trust the run's CA (a fresh
+        // profile per launch, the enterprise policy ignored), so it runs
+        // with certificate errors overridden and service workers allowed
+        // despite them.
         ignoreHTTPSErrors: true,
-        launchOptions: { firefoxUserPrefs: { 'dom.serviceWorkers.testing.enabled': true } },
+        launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
-    { name: 'webkit', testMatch: /baseline\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
-    // Reads what every other project left in the DNS log, so it runs last.
-    {
-      name: 'egress',
-      testMatch: /egress\.spec\.ts$/,
-      dependencies: ['protocol', 'chromium', 'firefox', 'webkit'],
-    },
+    { name: 'webkit', testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

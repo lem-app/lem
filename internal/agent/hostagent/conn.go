@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package hostagent
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	"github.com/lem-app/lem/internal/agent/auth"
+	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/session"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+const (
+	// maxICEPerConn caps trickled candidates per cid in each direction
+	// (docs/protocol/messages.md, "ICE candidates").
+	maxICEPerConn = 100
+	// maxConns bounds live and pending connections.
+	maxConns = 64
+
+	// relayAcceptanceMinWait and iceMaxBindingRequests keep the fork's
+	// tuning (upstream internal/peer/connection.go): the host is the
+	// ICE-controlling agent and withholds nominating a relay pair for 8 s
+	// so a direct pair can win, and keeps checking a direct pair at least
+	// that long (~1 check per 200 ms). Neither applies with trn=relay.
+	relayAcceptanceMinWait = 8 * time.Second
+	iceMaxBindingRequests  = 40
+)
+
+// closeReason is why a connection ended: wire is connection.closed's
+// reason (established connections), audit is connection.error's reason
+// (handshakes), for the CP's audit only.
+type closeReason struct {
+	wire  string
+	audit protocol.Reason
+}
+
+var (
+	closePeer   = closeReason{wire: "peer", audit: protocol.ReasonLease}
+	closeFailed = closeReason{wire: "failed", audit: protocol.ReasonLease}
+	closeLease  = closeReason{wire: "lease", audit: protocol.ReasonLease}
+)
+
+// hostConn is one connection from connection.request to its end.
+type hostConn struct {
+	a        *Agent
+	cid      string
+	lease    *protocol.ConnectionLease
+	relay    bool
+	pc       *webrtc.PeerConnection
+	dc       *webrtc.DataChannel
+	startGen uint64
+
+	mu          sync.Mutex
+	offerSent   bool
+	localICE    []string // candidates gathered before the offer left
+	remoteSet   bool
+	pendingICE  []string
+	iceIn       int
+	iceOut      int
+	certOnce    sync.Once
+	established bool
+	dcOpen      bool
+	sess        *session.Session
+	grant       protocol.Grant
+	closed      bool
+	early       bool // the peer sent before session.hello: closing
+}
+
+// onConnectionRequest is ADR-0002 §9 on the host, up to the offer. The
+// permit is verified (§8.3) before any PeerConnection exists, so a refused
+// permit gathers no candidate and sends nothing but connection.error.
+func (a *Agent) onConnectionRequest(m *wire.ConnectionRequest) {
+	cert, fp, err := newCertificate()
+	if err != nil {
+		a.logf("connection %s: certificate: %v", m.CID, err)
+		a.sendConnError(m.CID, protocol.ReasonLease)
+		return
+	}
+	if a.cfg.hooks.bindOtherFingerprint {
+		_, fp, _ = newCertificate()
+	}
+	lease, err := a.verifier.VerifyConnection([]byte(m.Permit), protocol.ConnBinding{
+		CID: m.CID, LocalFP: fp, Transport: protocol.Transport(m.Transport),
+	})
+	if err != nil {
+		var re *protocol.RejectError
+		reason := protocol.ReasonMalformed
+		if errors.As(err, &re) {
+			reason = re.Reason
+			a.logf("connection %s: permit refused: %s (%s)", m.CID, re.Reason, re.Detail)
+		}
+		a.sendConnError(m.CID, reason)
+		return
+	}
+	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load()}
+
+	limit := maxConns
+	if a.cfg.hooks.maxConns > 0 {
+		limit = a.cfg.hooks.maxConns
+	}
+	a.mu.Lock()
+	if len(a.conns) >= limit || a.conns[m.CID] != nil {
+		a.mu.Unlock()
+		lease.Close()
+		a.sendConnError(m.CID, protocol.ReasonLease)
+		return
+	}
+	a.conns[m.CID] = hc
+	a.mu.Unlock()
+
+	if err := hc.start(cert, fp, m.ICEServers); err != nil {
+		a.logf("connection %s: %v", m.CID, err)
+		hc.close(closeFailed)
+		return
+	}
+	go hc.watch()
+}
+
+// start builds the PeerConnection and sends the offer with HP.
+func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, servers []wire.ICEServer) error {
+	a := hc.a
+	se := webrtc.SettingEngine{}
+	if hc.relay {
+		se.SetRelayAcceptanceMinWait(0) // nothing direct to wait for
+	} else {
+		se.SetRelayAcceptanceMinWait(relayAcceptanceMinWait)
+	}
+	se.SetICEMaxBindingRequests(iceMaxBindingRequests)
+	if a.cfg.hooks.disablePionFingerprintCheck {
+		se.DisableCertificateFingerprintVerification(true)
+	}
+	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
+	for _, s := range servers {
+		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
+	}
+	if hc.relay {
+		// The signed transport (§8.1): only relay candidates are gathered,
+		// whatever the unsigned request said.
+		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(conf)
+	if err != nil {
+		return fmt.Errorf("peer connection: %w", err)
+	}
+	if h := a.cfg.hooks.onNewPeerConnection; h != nil {
+		h()
+	}
+	hc.mu.Lock()
+	hc.pc = pc
+	hc.mu.Unlock()
+
+	dc, err := pc.CreateDataChannel("http", nil)
+	if err != nil {
+		return fmt.Errorf("data channel: %w", err)
+	}
+	hc.mu.Lock()
+	hc.dc = dc
+	hc.mu.Unlock()
+	dc.OnOpen(hc.onDCOpen)
+	dc.OnClose(func() { hc.close(closePeer) })
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) { hc.onDCMessage(msg.Data) })
+	pc.OnICECandidate(hc.onLocalCandidate)
+	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		switch s {
+		case webrtc.PeerConnectionStateFailed:
+			hc.close(closeFailed)
+		case webrtc.PeerConnectionStateClosed:
+			hc.close(closePeer)
+		}
+	})
+	pc.SCTP().Transport().OnStateChange(func(s webrtc.DTLSTransportState) {
+		// pion runs this with the DTLS transport's lock held, and the
+		// check reads the remote certificate under that lock.
+		if s == webrtc.DTLSTransportStateConnected {
+			go hc.checkCertificate()
+		}
+	})
+
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		return fmt.Errorf("offer: %w", err)
+	}
+	if got, err := protocol.ParseSDPFingerprint(offer.SDP); err != nil || !got.Equal(fp) {
+		return errors.New("offer does not carry the generated certificate's fingerprint")
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		return fmt.Errorf("local description: %w", err)
+	}
+	if h := a.cfg.hooks.beforeOffer; h != nil {
+		h()
+	}
+	proof, err := hc.lease.HostProof().Encode()
+	if err != nil {
+		return err
+	}
+	a.send(&wire.ConnectionOffer{
+		Envelope: env(), CID: hc.cid, SDP: offer.SDP,
+		HP: protocol.EncodeBase64URL(a.cfg.Key.Sign(proof)),
+	})
+	// Gathering started at SetLocalDescription; candidates found before
+	// the offer left were held so that the offer is the first message.
+	hc.mu.Lock()
+	hc.offerSent = true
+	held := hc.localICE
+	hc.localICE = nil
+	hc.mu.Unlock()
+	for _, c := range held {
+		a.send(&wire.ConnectionICE{Envelope: env(), CID: hc.cid, Candidate: c})
+	}
+	return nil
+}
+
+// watch closes the connection when its lease ends: expiry (no
+// lease.extend), the 30 s handshake deadline, revocation or an epoch
+// raise (§10).
+func (hc *hostConn) watch() {
+	<-hc.lease.Done()
+	hc.mu.Lock()
+	est, g := hc.established, hc.grant
+	hc.mu.Unlock()
+	pol := hc.a.cfg.Policy
+	switch {
+	case est && (pol.Revoked(g.PermitID) || g.PolicyEpoch < pol.PolicyEpochMax()):
+		hc.close(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+	case !est && hc.a.policyGen.Load() != hc.startGen:
+		hc.close(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+	default:
+		hc.close(closeLease)
+	}
+}
+
+// onAnswer is "Host, on the answer" (§9): the lease checks (deadline,
+// fp_B by the strict grammar equal to P.cnf, revocation) run first, and
+// only then SetRemoteDescription.
+func (a *Agent) onAnswer(m *wire.ConnectionAnswer) {
+	hc := a.conn(m.CID)
+	if hc == nil {
+		a.logf("connection.answer for %s: no pending connection", m.CID)
+		return
+	}
+	if err := hc.lease.AcceptAnswer(m.SDP); err != nil {
+		a.logf("connection %s: answer refused: %v", m.CID, err)
+		hc.close(closeLease)
+		return
+	}
+	hc.mu.Lock()
+	pc := hc.pc
+	hc.mu.Unlock()
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {
+		a.logf("connection %s: remote description: %v", m.CID, err)
+		hc.close(closeFailed)
+		return
+	}
+	if a.cfg.hooks.afterSetRemote != nil {
+		a.cfg.hooks.afterSetRemote()
+	}
+	hc.mu.Lock()
+	hc.remoteSet = true
+	queued := hc.pendingICE
+	hc.pendingICE = nil
+	hc.mu.Unlock()
+	for _, c := range queued {
+		hc.addRemote(c)
+	}
+}
+
+// onRemoteICE adds a browser candidate, at most 100 per cid; candidates
+// that arrive before the answer wait for it.
+func (a *Agent) onRemoteICE(m *wire.ConnectionICE) {
+	hc := a.conn(m.CID)
+	if hc == nil {
+		return
+	}
+	hc.mu.Lock()
+	hc.iceIn++
+	over := hc.iceIn > maxICEPerConn
+	set := hc.remoteSet
+	if !over && !set && m.Candidate != "" {
+		hc.pendingICE = append(hc.pendingICE, m.Candidate)
+	}
+	hc.mu.Unlock()
+	switch {
+	case over:
+		a.logf("connection %s: more than %d candidates", m.CID, maxICEPerConn)
+		hc.close(closeFailed)
+	case set && m.Candidate != "":
+		hc.addRemote(m.Candidate)
+	}
+}
+
+func (hc *hostConn) addRemote(candidate string) {
+	mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+	if err := hc.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: candidate, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
+		hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+	}
+}
+
+// onLocalCandidate trickles host candidates, at most 100. With trn=relay
+// only relay candidates are gathered; any other is dropped here too.
+func (hc *hostConn) onLocalCandidate(c *webrtc.ICECandidate) {
+	if h := hc.a.cfg.hooks.onGathered; h != nil && c != nil {
+		h(c)
+	}
+	cand := ""
+	if c != nil {
+		if hc.relay && c.Typ != webrtc.ICECandidateTypeRelay {
+			hc.a.logf("connection %s: dropping a %s candidate under trn=relay", hc.cid, c.Typ)
+			return
+		}
+		cand = c.ToJSON().Candidate
+		if !strings.HasPrefix(cand, "candidate:") {
+			cand = "candidate:" + cand
+		}
+	}
+	hc.mu.Lock()
+	hc.iceOut++
+	over := hc.iceOut > maxICEPerConn
+	hold := !hc.offerSent
+	if hold && !over {
+		hc.localICE = append(hc.localICE, cand)
+	}
+	hc.mu.Unlock()
+	if over || hold {
+		return
+	}
+	hc.a.send(&wire.ConnectionICE{Envelope: env(), CID: hc.cid, Candidate: cand})
+}
+
+// checkCertificate is §9 host step 5: after DTLS, the certificate the
+// peer actually presented must hash to P.cnf, independently of pion's own
+// fingerprint check. Only then does the lease grant anything and the
+// session start. With trn=relay the selected pair must be a relay pair.
+func (hc *hostConn) checkCertificate() {
+	hc.certOnce.Do(func() {
+		if h := hc.a.cfg.hooks.beforeCertCheck; h != nil {
+			h()
+		}
+		der := hc.pc.SCTP().Transport().GetRemoteCertificate()
+		if err := hc.lease.CheckPeerCertificate(der); err != nil {
+			hc.a.logf("connection %s: %v", hc.cid, err)
+			hc.close(closeLease)
+			return
+		}
+		if (hc.relay || hc.a.cfg.hooks.requireRelayPair) && !selectedPairIsRelay(hc.pc) {
+			hc.a.logf("connection %s: trn=relay but the selected pair is not relayed", hc.cid)
+			hc.close(closeFailed)
+			return
+		}
+		g, ok := hc.lease.Grant()
+		if !ok {
+			hc.close(closeLease)
+			return
+		}
+		hc.mu.Lock()
+		hc.established, hc.grant = true, g
+		hc.mu.Unlock()
+		hc.a.send(&wire.ConnectionEstablished{Envelope: env(), CID: hc.cid})
+		hc.attach()
+	})
+}
+
+func selectedPairIsRelay(pc *webrtc.PeerConnection) bool {
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return err == nil && pair != nil && pair.Local != nil && pair.Local.Typ == webrtc.ICECandidateTypeRelay
+}
+
+func (hc *hostConn) onDCOpen() {
+	hc.mu.Lock()
+	hc.dcOpen = true
+	hc.mu.Unlock()
+	// The check runs once, whichever event comes first, and off pion's
+	// callback. attach refuses until it has passed, so the order of these
+	// two lines does not matter; the check calls attach itself.
+	go hc.checkCertificate()
+	hc.attach()
+}
+
+// attach starts the SWSP session once the certificate check passed and
+// the data channel is open. Its first stream-0 frame is session.hello.
+// Frames that arrive before are dropped: nothing is admitted before the
+// check (§9 host step 5).
+func (hc *hostConn) attach() {
+	hc.mu.Lock()
+	if !hc.established || !hc.dcOpen || hc.sess != nil || hc.closed || hc.early {
+		hc.mu.Unlock()
+		return
+	}
+	s := session.New(hc.dc, auth.New(""), false)
+	s.Admit = hc.admit
+	s.Agent = hc.a.streams
+	hc.sess = s
+	hc.mu.Unlock()
+	hello, _ := json.Marshal(struct {
+		Type string `json:"type"`
+		CID  string `json:"cid"`
+	}{"session.hello", hc.cid})
+	if err := s.SendControl(hello); err != nil {
+		hc.close(closeFailed)
+	}
+}
+
+// earlyFrameGrace is how long a peer that sent a frame before
+// session.hello has to read the error that says so, before the connection
+// closes.
+const earlyFrameGrace = 250 * time.Millisecond
+
+// earlyFrameError is the stream-0 error a peer gets for sending before
+// session.hello: the browser sends nothing until it has received it (the
+// data-plane rule beside session.hello in the contract).
+var earlyFrameError = []byte(`{"type":"error","message":"protocol: frame before session.hello"}`)
+
+func (hc *hostConn) onDCMessage(data []byte) {
+	hc.mu.Lock()
+	s, dc := hc.sess, hc.dc
+	first := s == nil && !hc.early
+	if s == nil {
+		hc.early = true // no session will start now
+	}
+	hc.mu.Unlock()
+	if s != nil {
+		s.HandleMessage(data)
+		return
+	}
+	if !first {
+		return
+	}
+	// Loud, not a hang: the peer is told why, and the connection ends.
+	// Nothing it sent is read.
+	hc.a.logf("connection %s: the peer sent a frame before session.hello; closing", hc.cid)
+	_ = dc.Send(swsp.BuildFrame(0, swsp.FlagSYN|swsp.FlagFIN, earlyFrameError))
+	time.AfterFunc(earlyFrameGrace, func() { hc.close(closeFailed) })
+}
+
+// close ends the connection once: the lease, the session (its streams'
+// handlers are reset), the PeerConnection, and a report to the CP.
+func (hc *hostConn) close(r closeReason) {
+	hc.mu.Lock()
+	if hc.closed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.closed = true
+	s, pc, est := hc.sess, hc.pc, hc.established
+	hc.mu.Unlock()
+
+	hc.lease.Close()
+	if s != nil {
+		s.Close()
+	}
+	if pc != nil {
+		go func() { _ = pc.Close() }() // never from inside a pion callback's stack
+	}
+	a := hc.a
+	a.mu.Lock()
+	if a.conns[hc.cid] == hc {
+		delete(a.conns, hc.cid)
+	}
+	a.mu.Unlock()
+	if est {
+		a.send(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire})
+	} else {
+		a.sendConnError(hc.cid, r.audit)
+	}
+}
+
+func (a *Agent) sendConnError(cid string, reason protocol.Reason) {
+	a.send(&wire.AgentConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: string(reason)})
+}
+
+func (a *Agent) conn(cid string) *hostConn {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.conns[cid]
+}
+
+func (a *Agent) closeAll(r closeReason) {
+	a.mu.Lock()
+	cs := make([]*hostConn, 0, len(a.conns))
+	for _, c := range a.conns {
+		cs = append(cs, c)
+	}
+	a.mu.Unlock()
+	for _, c := range cs {
+		c.close(r)
+	}
+}
+
+// newCertificate makes the host's DTLS certificate for one connection
+// (ECDSA P-256, self-signed) and its fingerprint fp_H, before any
+// PeerConnection exists: fp_H is part of the permit binding (§8.1).
+func newCertificate() (webrtc.Certificate, protocol.Fingerprint, error) {
+	cert, der, err := newCertificateDER()
+	if err != nil {
+		return webrtc.Certificate{}, protocol.Fingerprint{}, err
+	}
+	return cert, protocol.CertificateFingerprint(der), nil
+}
+
+func newCertificateDER() (webrtc.Certificate, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "lem-host"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	return webrtc.CertificateFromX509(key, cert), der, nil
+}

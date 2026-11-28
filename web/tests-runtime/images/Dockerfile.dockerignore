@@ -1,0 +1,11 @@
+# Build context for web/tests-runtime/images/Dockerfile.
+*
+!go.mod
+!go.sum
+!internal/
+!web/dashboard/
+!web/tests-runtime/
+**/node_modules
+**/dist
+web/tests-runtime/tests/results
+web/tests-runtime/out

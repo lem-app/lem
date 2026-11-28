@@ -59,10 +59,12 @@ Go import paths moved with the files: `github.com/richlegrand/bitbang-cli/intern
 became `github.com/lem-app/lem/internal/agent/…`, and
 `bitbang-server-go/internal/…` became `github.com/lem-app/lem/internal/control/…`.
 
-`internal/control/web/favicon.png` is BitBang's logo. It is kept verbatim
-for now because the server code and its tests reference it; it is a
-trademark matter, not a licence one, and must be replaced before Lem ships
-the control plane.
+`internal/control/web/favicon.png`, BitBang's logo (a trademark matter, not
+a licence one), was removed with the rest of the upstream control-plane
+surface (`docs/fork/UPSTREAM.md`, `fork: retire the upstream control-plane
+surface`); so were most of the server's imported files. The files still
+imported from bitbang-server are the browser runtime in
+`internal/control/web/`.
 
 ### 1.3 Licence texts
 
@@ -196,6 +198,13 @@ list for each release target when binaries are published.
 
 ## 3. Vendored browser libraries (redistributed)
 
+*Integration (`integration/alpha-slice`): `internal/agent/shellweb`, and
+with it the copy described in this section, was removed as unreachable
+(docs/fork/UPSTREAM.md, "fork: prune the agent packages the host agent no
+longer reaches"). The record of what was vendored, and how it was
+checked, is kept below; the browser runtime's own copy of the same files
+is listed separately.*
+
 The terminal page (`internal/agent/shellweb/static/index.html`) loads
 xterm.js from the agent itself, not from a CDN (ADR-0001 defect 7). The
 files are copied byte for byte from the npm packages, at the versions the
@@ -225,6 +234,13 @@ licence-header gate holds the files to them.
 | `xterm-5.5.0/LICENSE` | `LICENSE` | `b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd` |
 | `addon-fit-0.10.0/lib/addon-fit.js` | `lib/addon-fit.js` | `bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089` |
 | `addon-fit-0.10.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
+
+The same five files, byte for byte (the same hashes), are also vendored at
+`internal/control/web/vendor/<package>-<version>/` for the resource-origin
+terminal page (`internal/control/web/term.html`, ADR-0003 §9.1), which the
+control plane serves on each terminal origin. Both copies are listed in
+`third_party/vendored.sha256`; the agent's copy goes with `shellweb` when that
+is pruned.
 
 The `LICENSE` files are kept beside the code they cover (and served with
 it). Their texts:

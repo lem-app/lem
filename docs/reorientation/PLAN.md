@@ -79,7 +79,7 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 |---|---|---|
 | P0 | Discovery, upstream pins, licence check | Done 2026-11-27 |
 | P1 | Spike: upstream BitBang in containers, permit adapter, per-resource origins, hostile-app tests; ADRs 001–004 | ADR-001 accepted |
-| P2 | Control plane, OIDC, enrollment, signed agent release | Two machines enrolled; cross-tenant access refused |
+| P2 | Control plane, OIDC, enrollment, signed agent release; the installer work includes a smoke test of the unit templates under a real `systemd --user` (start limits, `RuntimeDirectory` removal, `NoNewPrivileges`, ordering, `KillMode`, linger: what `e2e/userd` does not model) | Two machines enrolled; cross-tenant access refused |
 | P3 | Dashboard and persistent terminals | Shell survives browser disconnect and agent restart; a second account cannot attach |
 | P4 | App publishing on isolated origins | Real app works direct and via TURN; hostile-app tests pass |
 | P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |

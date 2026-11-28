@@ -179,6 +179,12 @@
       "ok": true
     },
     {
+      "id": "enrollment.exchange.response-no-email",
+      "name": "enrollment.exchange.response",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"approver\":{\"name\":\"Ada\",\"email_verified\":false,\"issuer\":\"https://id.example\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Ada\"},\"owner_user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\"}",
+      "ok": true
+    },
+    {
       "id": "enrollment.confirm.request-ok",
       "name": "enrollment.confirm.request",
       "json": "{\"device_code\":\"tYXBuPrcLfG5Xd64WeJV6dkpKF9xBxp4lBJty5_7lhk\",\"decision\":\"accept\",\"sig\":\"nmGUywWggQcovuDoqnT3RLH6xP8tZTRGCwF444D9dXpKtYQMJWu5mdxDH-AB72J643B8Ztd7p-XdK_EobBmCLw\"}",
@@ -343,6 +349,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "enrollment.lookup.response-ipv6",
+      "name": "enrollment.lookup.response",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"2001:db8:1::/48\",\"expires_at\":1795800610000}",
+      "ok": true
+    },
+    {
       "id": "enrollment.approve.request-ok",
       "name": "enrollment.approve.request",
       "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
@@ -389,7 +401,7 @@
     {
       "id": "enrollment.approve.request-replace",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
       "ok": true
     },
     {
@@ -615,6 +627,68 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "me.response-ok",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\"}",
+      "ok": true
+    },
+    {
+      "id": "me.response-unknown-member",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "me.response-missing-user",
+      "name": "me.response",
+      "json": "{\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\"}",
+      "ok": false
+    },
+    {
+      "id": "me.response-missing-tenant",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\"}",
+      "ok": false
+    },
+    {
+      "id": "me.response-missing-step_up_fresh",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"cp_origin\":\"https://app.lem.example\"}",
+      "ok": false
+    },
+    {
+      "id": "me.response-missing-cp_origin",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true}",
+      "ok": false
+    },
+    {
+      "id": "me.response-case-folded-duplicate",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"Cp_origin\":\"https://app.lem.example\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "me.response-no-email",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://id.example\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\"}",
+      "ok": true
+    },
+    {
+      "id": "me.response-session-id",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
+      "ok": true
+    },
+    {
+      "id": "machine.revoke.request-ok",
+      "name": "machine.revoke.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "auth.logout.request-ok",
       "name": "auth.logout.request",
       "json": "",
@@ -671,6 +745,18 @@
       "ok": true
     },
     {
+      "id": "problem-internal",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Internal error\",\"status\":500,\"code\":\"internal\"}",
+      "ok": true
+    },
+    {
+      "id": "problem-not-reported",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Not reported yet\",\"status\":409,\"code\":\"not_reported\"}",
+      "ok": true
+    },
+    {
       "id": "unknown-body",
       "name": "enrollment.bypass",
       "json": "{}",
@@ -683,6 +769,13 @@
       "json": "{}",
       "ok": false,
       "note": "the logout body is empty"
+    },
+    {
+      "id": "revoke-with-body",
+      "name": "machine.revoke.request",
+      "json": "{\"machine_id\":\"m\"}",
+      "ok": false,
+      "note": "the machine is in the path; the body is empty"
     },
     {
       "id": "user-code-dash",
@@ -749,6 +842,20 @@
       "json": "{\"user_code\":\"BCDFGHJK\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                }",
       "ok": false,
       "note": "valid except for size: the 4 KiB body cap alone"
+    },
+    {
+      "id": "approve-alias-and-replace",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"e\",\"tenant_id\":\"t\",\"alias\":\"a\",\"replaces_machine_id\":\"m\"}",
+      "ok": false,
+      "note": "a replacement keeps its alias: never both"
+    },
+    {
+      "id": "approve-neither",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"e\",\"tenant_id\":\"t\"}",
+      "ok": false,
+      "note": "a new machine needs an alias"
     },
     {
       "id": "approve-without-enrollment",

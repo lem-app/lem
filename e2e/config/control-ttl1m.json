@@ -1,0 +1,27 @@
+{
+  "public_origin": "https://app.lem.test",
+  "origin_suffix": "u.lem.test",
+  "database_path": "/var/lib/lem-control/control.db",
+  "permit_key_file": "/var/lib/lem-control/permit-signing.key",
+  "session": {"idle": "168h", "absolute": "720h"},
+  "trust_proxy_headers": true,
+  "listen": "0.0.0.0:8082",
+  "log_level": "debug",
+  "runtime_dir": "/usr/share/lem-control/runtime",
+  "dashboard_dir": "/usr/share/lem-control/dashboard",
+  "turn": {
+    "urls": ["turn:turn.test:3478?transport=udp"],
+    "secret": "e2e-turn-secret-not-a-real-one-0123456789",
+    "ttl": "1m"
+  },
+  "issuers": [
+    {
+      "slug": "idp",
+      "issuer": "https://idp.lem.test",
+      "client_id": "lem-e2e",
+      "client_secret": "e2e-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "Test IdP"
+    }
+  ]
+}

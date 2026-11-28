@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/hostagent"
+	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/agent/resources/state"
+)
+
+// runAgent is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
+// §11; the resources package doc): the state directory is checked (T36),
+// the identity is loaded, state.json is opened, the resource side is built
+// (restart reconciliation runs here), and only then is the permit
+// verifier made, over state.json as its policy state, the resource side's
+// ResourceExists and its Replay hook, and the control channel run.
+func runAgent(stderr io.Writer) int {
+	logger := log.New(stderr, "lem: ", log.LstdFlags)
+	path, err := devstate.DefaultPath()
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	// T36: refuse root and a directory that is not ours, and fix its mode,
+	// before anything in it is read.
+	if err := state.CheckDir(path, os.Geteuid()); err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	dir, err := devstate.Open(path)
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	// A machine its owner removed stays stopped: a supervisor restarting
+	// it must not authenticate into 4010 again (RestartPreventExitStatus=3).
+	if revoked, err := dir.Revoked(); err != nil {
+		say(logger, "%v", err)
+		return 1
+	} else if revoked {
+		say(logger, "%v (state directory %s)", hostagent.ErrRevoked, dir.Path())
+		return exitRevoked
+	}
+	key, err := dir.LoadKey()
+	if err != nil {
+		say(logger, "identity.key: %v", err)
+		return 1
+	}
+	enr, err := dir.LoadEnrollment()
+	if errors.Is(err, devstate.ErrNotExist) {
+		say(logger, "this machine is not enrolled: run lem enroll first")
+		return 1
+	}
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	// Enrolled, so key material is present: a missing or corrupt
+	// state.json is state loss (ADR-0004 §8).
+	store, opened, err := state.Open(path, true, time.Now())
+	if err != nil {
+		say(logger, "state: %v", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The resource side needs CP time (operation grants expire in it),
+	// which the verifier keeps; the verifier needs the resource side.
+	var agent atomic.Pointer[hostagent.Agent]
+	journal := state.OpenJournal(path)
+	defer journal.Close()
+	m, err := resources.New(ctx, resources.Config{
+		MachineID: enr.MachineID,
+		Owner:     enr.Principal(),
+		CPNow: func() (time.Time, bool) {
+			if a := agent.Load(); a != nil {
+				return a.CPNow()
+			}
+			return time.Time{}, false
+		},
+		Store: store, Opened: opened, Journal: journal,
+		AgentUID: uint32(os.Getuid()),
+		TmuxBin:  os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
+	})
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	defer m.Close()
+	a, err := hostagent.New(hostagent.Config{
+		Dir: dir, Key: key, Enrollment: enr,
+		Policy:       store,
+		Resources:    hostagent.FromManager(m),
+		AgentVersion: "lem-" + version,
+		Logger:       logger,
+	})
+	if err != nil {
+		say(logger, "%v", err)
+		if errors.Is(err, hostagent.ErrRevoked) {
+			return exitRevoked
+		}
+		return 1
+	}
+	agent.Store(a)
+	go m.Run(ctx)
+	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
+	if err := a.Run(ctx); err != nil {
+		say(logger, "%v", err)
+		if errors.Is(err, hostagent.ErrRevoked) {
+			return exitRevoked
+		}
+		return 1
+	}
+	return 0
+}
+
+// exitRevoked is lem agent run's status when the machine was removed by
+// its owner, so a supervisor can be told not to restart it.
+const exitRevoked = 3
+
+func runStatus(stdout, stderr io.Writer) int {
+	dir, err := openState()
+	if err != nil {
+		sayTo(stderr, "%v\n", err)
+		return 1
+	}
+	enr, err := dir.LoadEnrollment()
+	if errors.Is(err, devstate.ErrNotExist) {
+		fmt.Fprintln(stdout, "enrollment: not enrolled (run lem enroll)")
+		return 1
+	}
+	if err != nil {
+		sayTo(stderr, "enrollment: %v\n", err)
+		return 1
+	}
+	sayTo(stdout, "enrollment: enrolled\n  machine:        %s\n  control plane:  %s\n  owner:          %s (tenant %s)\n  key version:    %d\n",
+		enr.MachineID, enr.CPOrigin, enr.Owner.Sub, enr.Owner.Ten, enr.KeyVersion)
+	if key, err := dir.LoadKey(); err != nil {
+		sayTo(stdout, "  key:            unusable: %v\n", err)
+	} else {
+		sayTo(stdout, "  key:            %s\n", key.Fingerprint())
+	}
+	if revoked, _ := dir.Revoked(); revoked {
+		sayTo(stdout, "  REMOVED by its owner: %v\n", hostagent.ErrRevoked)
+	}
+	st, err := dir.LoadStatus()
+	switch {
+	case errors.Is(err, devstate.ErrNotExist):
+		fmt.Fprintln(stdout, "agent: never run")
+		return 0
+	case err != nil:
+		sayTo(stderr, "status: %v\n", err)
+		return 1
+	}
+	control := st.Control
+	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !alive(st.PID) {
+		control = "not running (last state " + st.Control + ")"
+	}
+	sayTo(stdout, "agent: pid %d\n  control channel: %s\n  connections:     %d\n", st.PID, control, st.Connections)
+	if st.LastError != "" {
+		sayTo(stdout, "  last error:      %s\n", st.LastError)
+	}
+	return 0
+}
+
+// alive reports whether a process with this PID exists.
+func alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}

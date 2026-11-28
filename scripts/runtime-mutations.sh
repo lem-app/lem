@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Removes each control in web/tests-runtime/fakecp/mutations.json in turn and
+# runs the spec that guards it (Chromium, or the entry's "project"): every run must FAIL, on a
+# [secure] assertion. Prints one line per mutation and exits non-zero if any
+# mutation survived.
+#
+#   scripts/runtime-mutations.sh                 # all
+#   scripts/runtime-mutations.sh O-08-name ...   # the named mutations only
+# ---------------------------------------------------------------------------
+
+set -uo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+FILE=web/tests-runtime/fakecp/mutations.json
+
+names=("$@")
+if [ "${#names[@]}" -eq 0 ]; then
+  mapfile -t names < <(grep -oE '^  "[a-z0-9-]+": \{' "$FILE" | sed -E 's/^  "([^"]+)".*/\1/')
+fi
+
+survived=0
+for name in "${names[@]}"; do
+  spec="$(grep -A2 "^  \"$name\": {" "$FILE" | sed -nE 's/^    "spec": "(.*)",$/\1/p')"
+  # An entry may name the engine whose layer it guards ("project"); else Chromium.
+  block="$(awk -v n="  \"$name\": {" '$0 == n {f=1; next} f && /^  "/ {exit} f' "$FILE")"
+  project="$(sed -nE 's/^    "project": "([a-z]+)",?$/\1/p' <<<"$block")"
+  project="${project:-chromium}"
+  out="$(mktemp)"
+  env_engines=()
+  [ "$project" != chromium ] && env_engines=(RT_ALL_ENGINES=1)
+  env "${env_engines[@]}" RT_MUTATE="$name" RT_OUT="$REPO_ROOT/web/tests-runtime/out/mutation-$name" \
+    scripts/runtime-e2e.sh --project="$project" -g "$spec" >"$out" 2>&1
+  rc=$?
+  if [ "$rc" -ne 0 ] && grep -q '\[secure\]' "$out" && grep -q "MUTATION ACTIVE: $name\|mutations: $name" "$out"; then
+    echo "killed   $name  ($spec)"
+  else
+    echo "SURVIVED $name  ($spec) rc=$rc"
+    survived=1
+  fi
+  rm -f "$out"
+done
+exit "$survived"

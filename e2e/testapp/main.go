@@ -38,6 +38,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,15 +46,56 @@ const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 func main() {
 	ports := strings.Split(envOr("PORTS", "8080"), ",")
+	host := os.Getenv("LISTEN_HOST") // "" is every address; the harness uses 127.0.0.1
 	errs := make(chan error, len(ports))
 	for _, p := range ports {
 		p := strings.TrimSpace(p)
 		go func() {
-			log.Printf("testapp listening on :%s", p)
-			errs <- http.ListenAndServe(":"+p, newMux(p))
+			log.Printf("testapp listening on %s:%s", host, p)
+			errs <- http.ListenAndServe(host+":"+p, logged(newMux(p)))
 		}()
 	}
 	log.Fatal(<-errs)
+}
+
+// seen is what reached the app: every request's method, path, Origin and
+// whether it carried a cookie, newest last, at most 1000. GET /_seen
+// returns it (and is not itself recorded), so a test can tell whether a
+// refused request reached the upstream and what Origin one arrived with.
+var seen struct {
+	sync.Mutex
+	list []seenRequest
+}
+
+type seenRequest struct {
+	At      int64  `json:"at"` // Unix ms
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Query   string `json:"query"`
+	Origin  string `json:"origin"`
+	Referer string `json:"referer"`
+	Cookie  string `json:"cookie"`
+	Host    string `json:"host"`
+}
+
+func logged(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_seen" {
+			seen.Lock()
+			out := append([]seenRequest{}, seen.list...)
+			seen.Unlock()
+			writeJSON(w, out)
+			return
+		}
+		seen.Lock()
+		if len(seen.list) >= 1000 {
+			seen.list = seen.list[1:]
+		}
+		seen.list = append(seen.list, seenRequest{At: time.Now().UnixMilli(), Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
+			Origin: r.Header.Get("Origin"), Referer: r.Header.Get("Referer"), Cookie: r.Header.Get("Cookie"), Host: r.Host})
+		seen.Unlock()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func envOr(name, def string) string {
@@ -83,22 +125,59 @@ func newMux(port string) *http.ServeMux {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprintf(w, `<!doctype html><html><head><title>lem e2e testapp</title></head>
-<body><h1 id="app">lem e2e testapp</h1><p id="port">%s</p></body></html>`, port)
+<body><h1 id="app">lem e2e testapp</h1><p id="port">%s</p>
+<p><a id=self href="/landed">same-origin link</a> <a id=ext href="https://evil.test/landing">external link</a></p></body></html>`, port)
+	})
+	page := func(w http.ResponseWriter, title, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><title>%s</title><h1 id=title>%s</h1><p id=app>lem e2e testapp</p>%s", title, title, body)
+	}
+	// The hostile app's pages (the browser runtime's fakes have the same,
+	// web/tests-runtime/fakehost/testapp.go): redirects, strict CSPs,
+	// frame-busting headers, a CSP-sandboxed document that posts to the
+	// app, and a POST target.
+	mux.HandleFunc("/landed", func(w http.ResponseWriter, r *http.Request) { page(w, "Landed", "") })
+	mux.HandleFunc("/redirect-external", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.test/landing", http.StatusFound)
+	})
+	mux.HandleFunc("/redirect-upstream", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://"+r.Host+"/landed", http.StatusFound)
+	})
+	mux.HandleFunc("/csp-nonce", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "script-src 'nonce-rtnonce1234'")
+		page(w, "Nonce CSP", `<script nonce="rtnonce1234">window.appInline = 1;</script>`)
+	})
+	mux.HandleFunc("/csp-self", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'")
+		page(w, "Self CSP", `<script>window.appInline = 1;</script>`)
+	})
+	mux.HandleFunc("/xfo", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		page(w, "XFO", "")
+	})
+	mux.HandleFunc("/sandboxed", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+		page(w, "Sandboxed", `<meta name=referrer content=unsafe-url>`+
+			`<form method=POST action="/post-target?sbx"><input name=x value=1></form>`+
+			`<script>document.forms[0].submit()</script>`)
+	})
+	mux.HandleFunc("/post-target", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"method": r.Method})
 	})
 
 	// whoami says which listener and Host a request reached: the proxy
 	// target-resolver test uses it to tell an allowed target from another.
 	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"host": r.Host, "port": port})
+		writeJSON(w, map[string]string{"host": r.Host, "port": port, "method": r.Method, "path": r.URL.Path,
+			"cookie": r.Header.Get("Cookie"), "origin": r.Header.Get("Origin")})
 	})
 
-	// Cookie login: POST sets a session cookie; GET /me reports it back.
+	// Cookie login: sets an HttpOnly session cookie and a visible one;
+	// GET /me reports the session back.
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "POST only", http.StatusMethodNotAllowed)
-			return
-		}
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "e2e-" + port, Path: "/", HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: "pref", Value: "visible", Path: "/"})
 		writeJSON(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("/me", func(w http.ResponseWriter, r *http.Request) {

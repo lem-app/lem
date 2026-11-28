@@ -30,12 +30,15 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -47,6 +50,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Cookie names (ADR-0002 §4). The __Host- prefix makes the browser refuse
@@ -71,10 +75,26 @@ const (
 
 // Principal is an authenticated browser request: the user, their personal
 // tenant and the session.
+//
+// Only Authenticate makes a Principal that is Authenticated: the proof
+// field is unexported and records the user, tenant and sid it was made
+// for, so a Principal built from request input, or one whose fields were
+// changed afterwards, authorises nothing (control-core review 2, I2).
 type Principal struct {
 	User    store.User
 	Tenant  store.Tenant
 	Session store.Session
+
+	proof *proof
+}
+
+type proof struct{ userID, tenantID, sid string }
+
+// Authenticated reports whether Authenticate made p and its identity
+// fields are still the ones it was made with.
+func (p Principal) Authenticated() bool {
+	return p.proof != nil && p.User.ID != "" && p.proof.userID == p.User.ID &&
+		p.proof.tenantID == p.Tenant.ID && p.proof.sid == p.Session.SID
 }
 
 // ErrUnauthenticated means no live session.
@@ -256,7 +276,7 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 			return Principal{}, err
 		}
 	}
-	return Principal{User: u, Tenant: t, Session: sess}, nil
+	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
 // StepUpFresh reports whether the session authenticated within
@@ -540,15 +560,46 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 // Logout handles POST /auth/logout (the caller has checked Origin). It
 // revokes the session server-side first, then clears the cookie; it is
 // idempotent, so a re-sent logout (ADR-0003 §9.4's marker) succeeds.
+//
+// ?session= names the session the logout is for (me.response's
+// session_id): when the cookie's live session is another one, a sign-in
+// happened since the logout was decided, and nothing is revoked (409
+// conflict). A bound logout never sends the clearing Set-Cookie. The cookie a request carries is the one in the
+// jar when it leaves, so without this a delayed or retried logout could
+// end the newer session (ADR-0003 §9.4).
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	q := r.URL.Query()
+	want, bound := q.Get("session"), q.Has("session")
+	if bound && !discriminatorFormat.MatchString(want) || len(q) > 1 || len(q) == 1 && !bound {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	if v, ok := cookieValue(r, SessionCookie); ok && bound {
+		cur, err := s.db.LiveSession(r.Context(), token.HashString(v), s.now())
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			httpx.Internal(w, r, err)
+			return
+		case subtle.ConstantTimeCompare([]byte(SessionDiscriminator(cur.SID)), []byte(want)) != 1:
+			httpx.Problem(w, "conflict")
+			return
+		}
+	}
 	if v, ok := cookieValue(r, SessionCookie); ok {
 		if err := s.revoke(r.Context(), token.HashString(v), s.now(), ipAddr, "sign_out"); err != nil {
 			httpx.Internal(w, r, err)
 			return
 		}
 	}
-	clearCookie(w, SessionCookie)
+	// A bound logout clears no cookie: the request's cookie may no longer
+	// be the browser's (a sign-in since, while it was in flight), and a
+	// Set-Cookie would end the newer sign-in in that browser. The cookie it
+	// carried is revoked, so whatever stays of it in the jar is inert.
+	if !bound {
+		clearCookie(w, SessionCookie)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -584,27 +635,32 @@ func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	return len(ended), nil
 }
 
-// Me handles GET /v1/me.
-func (s *Service) Me(w http.ResponseWriter, _ *http.Request, p Principal) {
-	type user struct {
-		ID     string `json:"id"`
-		Issuer string `json:"issuer"`
-		Email  string `json:"email"`
-		Name   string `json:"name"`
+// Me handles GET /v1/me (me.response).
+func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
+	email := p.User.Email
+	if len(email) < 3 {
+		email = ""
 	}
-	type tenant struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	httpx.JSON(w, http.StatusOK, struct {
-		User        user   `json:"user"`
-		Tenant      tenant `json:"tenant"`
-		StepUpFresh bool   `json:"step_up_fresh"`
-		CPOrigin    string `json:"cp_origin"`
-	}{
-		User:        user{p.User.ID, p.User.Issuer, p.User.Email, p.User.DisplayName},
-		Tenant:      tenant{p.Tenant.ID, p.Tenant.Name},
+	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
+		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
+		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
+		SessionID:   SessionDiscriminator(p.Session.SID),
 	})
+}
+
+// SessionDiscriminator is me.response's session_id: what tells one sign-in
+// session of a user from another (the dashboard binds a pending logout to
+// it, ADR-0003 §9.4). It is sd_ and a truncated hash of the session's SID
+// under a domain tag: stable for the session (a step-up keeps the SID) and
+// different across sessions. The SID is what the session's permits carry,
+// so anyone holding one can compute it: it is not a secret. It is never
+// the cookie nor derived from it, and nothing looks a session up by it, so
+// it is useless as a credential.
+var discriminatorFormat = regexp.MustCompile(`^sd_[A-Za-z0-9_-]{20}$`)
+
+func SessionDiscriminator(sid string) string {
+	sum := sha256.Sum256(append([]byte("lem-session-discriminator-v1\x00"), sid...))
+	return "sd_" + base64.RawURLEncoding.EncodeToString(sum[:15])
 }

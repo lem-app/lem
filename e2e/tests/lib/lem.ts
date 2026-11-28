@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// The real topology, driven through the real dashboard: sign-in through the
+// fake issuer, machines enrolled by enroll.spec.ts, resources created from
+// the machine pages, frames on their own origins. "Acting as app script"
+// is evaluating in the app's content frame.
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { expect, type BrowserContext, type Frame, type Page } from '@playwright/test';
+
+export const D = 'https://app.lem.test';
+export const SUFFIX = 'u.lem.test';
+export const LOGS = '/logs';
+export const APP_PORT = 8080;
+export const MACHINES = { a: 'machine-a', b: 'machine-b' } as const;
+export type MachineName = keyof typeof MACHINES;
+
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const uniq = (p: string) => `${p}-${randomBytes(3).toString('hex')}`;
+
+interface LabelModule {
+  resourceOrigin(ids: { cpOrigin: string; userId: string; machineId: string; resourceId: string }, suffix: string, port: string): Promise<string>;
+}
+const label = (await import('/e2e/runtime/lem-label.js' as string)) as LabelModule;
+
+// ---- logs and the harness's hands ------------------------------------------
+
+export function log(name: string): string {
+  try {
+    return readFileSync(`${LOGS}/${name}`, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** Asks scripts/e2e.sh to act on the topology (a fixed list: restart,
+ * stop or start a-agent, b-agent, edge-agent, control; reenrol b). */
+export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
+  const dir = `${LOGS}/ctl`;
+  mkdirSync(dir, { recursive: true });
+  const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
+  writeFileSync(`${dir}/${id}.req.tmp`, `${action}\n`);
+  renameSync(`${dir}/${id}.req.tmp`, `${dir}/${id}.req`);
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(`${dir}/${id}.done`)) {
+    if (Date.now() > deadline) throw new Error(`the harness did not ${action}`);
+    await sleep(500);
+  }
+  const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
+  if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
+}
+
+// ---- sign-in ----------------------------------------------------------------
+
+/** Signs in through the dashboard's Sign in link and the fake issuer's chooser. */
+export async function signIn(page: Page, who: 'alice' | 'bob' = 'alice', returnTo = '/'): Promise<void> {
+  await page.goto(D + returnTo);
+  const link = page.getByRole('link', { name: 'Sign in' });
+  await expect(link).toBeVisible();
+  await link.click();
+  await page.locator(`button[data-sub="${who}"]`).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
+}
+
+/** /v1/me, as the dashboard reads it. */
+export interface Me {
+  user: { id: string; email?: string };
+  tenant: { id: string };
+  session_id?: string;
+}
+
+export async function me(page: Page): Promise<Me> {
+  const r = await page.request.get(`${D}/v1/me`);
+  expect(r.status()).toBe(200);
+  return (await r.json()) as Me;
+}
+
+export interface Machine {
+  machine_id: string;
+  alias: string;
+  status: string;
+  online: boolean;
+}
+
+export async function machines(page: Page): Promise<Machine[]> {
+  const r = await page.request.get(`${D}/v1/machines`);
+  expect(r.status()).toBe(200);
+  return ((await r.json()) as { machines: Machine[] }).machines;
+}
+
+export async function machineId(page: Page, m: MachineName): Promise<string> {
+  const found = (await machines(page)).find((x) => x.alias === MACHINES[m] && x.status === 'active');
+  if (!found) throw new Error(`no active ${MACHINES[m]}`);
+  return found.machine_id;
+}
+
+// ---- navigation ---------------------------------------------------------------
+
+/** In-app navigation: a page load would drop the open frames. */
+export async function go(page: Page, path: string): Promise<void> {
+  if (!page.url().startsWith(D)) {
+    await page.goto(D + path);
+    return;
+  }
+  await page.evaluate((p) => {
+    history.pushState(null, '', p);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
+
+export interface Res {
+  machine: string;
+  id: string;
+  label: string;
+  kind: 'terminal' | 'app';
+}
+
+async function inventory(page: Page, machine: string): Promise<{ ref: { kind: string; id: string }; label: string; state?: string }[]> {
+  const r = await page.request.get(`${D}/v1/machines/${machine}/resources`);
+  if (r.status() !== 200) return [];
+  return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
+}
+
+/** Creates a terminal from the machine page; resolves once it is listed. */
+export async function createTerminal(page: Page, machine: string, name = uniq('t')): Promise<Res> {
+  await go(page, `/machines/${machine}`);
+  await page.getByLabel('New terminal').fill(name);
+  await page.getByRole('button', { name: 'Create terminal' }).click();
+  const list = page.getByRole('list', { name: 'Terminals' });
+  await expect(list.getByRole('listitem').filter({ hasText: name })).toContainText('running', { timeout: 30_000 });
+  const it = (await inventory(page, machine)).find((x) => x.label === name);
+  if (!it) throw new Error(`terminal ${name} not in the inventory`);
+  return { machine, id: it.ref.id, label: name, kind: 'terminal' };
+}
+
+/** Publishes the test app's port from the machine page. */
+export async function publishApp(page: Page, machine: string, name = uniq('app'), port = APP_PORT): Promise<Res> {
+  await go(page, `/machines/${machine}`);
+  await page.getByLabel('App name').fill(name);
+  await page.getByLabel('Loopback port').fill(String(port));
+  await page.getByRole('button', { name: 'Publish app' }).click();
+  const list = page.getByRole('list', { name: 'Apps' });
+  await expect(list.getByRole('listitem').filter({ hasText: name })).toBeVisible({ timeout: 30_000 });
+  const it = (await inventory(page, machine)).find((x) => x.label === name);
+  if (!it) throw new Error(`app ${name} not in the inventory`);
+  return { machine, id: it.ref.id, label: name, kind: 'app' };
+}
+
+export function tab(page: Page, r: Res) {
+  return page.getByTestId(`tab-${r.id}`);
+}
+
+/** Opens a resource from its machine page; resolves once the tab says open. */
+export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
+  await go(page, `/machines/${r.machine}`);
+  const list = page.getByRole('list', { name: r.kind === 'terminal' ? 'Terminals' : 'Apps' });
+  await list.getByRole('listitem').filter({ hasText: r.label }).getByRole('button', { name: 'Open' }).click();
+  await expect(page).toHaveURL(`${D}/workspace`);
+  if (!expectOpen) return;
+  try {
+    await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+  } catch (e) {
+    const bar = await page.getByRole('region', { name: 'Workspace' }).innerText().catch(() => '');
+    throw new Error(`${(e as Error).message}\nworkspace says: ${bar}`);
+  }
+}
+
+export async function originOf(page: Page, r: Res): Promise<string> {
+  const { user } = await me(page);
+  return label.resourceOrigin({ cpOrigin: D, userId: user.id, machineId: r.machine, resourceId: r.id }, SUFFIX, '');
+}
+
+/** The resource frame D holds (connection frame or terminal frame). */
+export async function resourceFrame(page: Page, r: Res): Promise<Frame> {
+  const origin = await originOf(page, r);
+  const entry = r.kind === 'terminal' ? '/__bb/term' : '/__bb/start';
+  await expect.poll(() => page.frames().some((f) => f.url() === origin + entry), { timeout: 20_000 }).toBe(true);
+  const f = page.frames().find((x) => x.url() === origin + entry);
+  if (!f) throw new Error('no frame');
+  return f;
+}
+
+/** The app's content frame: where the app's own script runs. */
+export async function contentFrame(page: Page, r: Res): Promise<Frame> {
+  const conn = await resourceFrame(page, r);
+  await expect.poll(() => conn.childFrames().length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const f = conn.childFrames()[0];
+  if (!f) throw new Error('no content frame');
+  await expect.poll(() => f.evaluate(() => document.getElementById('app')?.textContent ?? '').catch(() => ''), { timeout: 30_000 }).toBe(
+    'lem e2e testapp',
+  );
+  return f;
+}
+
+/** Types into a terminal frame and waits for the text to appear. */
+export async function typeIn(page: Page, f: Frame, text: string, expectText: string | RegExp): Promise<void> {
+  await f.locator('.xterm').click();
+  await page.keyboard.type(text);
+  await expect(f.locator('.xterm-rows')).toContainText(expectText, { timeout: 20_000 });
+}
+
+// ---- what reached the app -------------------------------------------------------
+
+export interface Seen {
+  at: number;
+  method: string;
+  path: string;
+  query: string;
+  origin: string;
+  referer: string;
+  cookie: string;
+  host: string;
+}
+
+/** The test app's own record of requests (GET /_seen), read from an app
+ * frame on that machine. */
+export async function seen(f: Frame, since = 0): Promise<Seen[]> {
+  const all = await f.evaluate(async () => (await (await fetch('/_seen', { cache: 'no-store' })).json()) as unknown[]);
+  return (all as Seen[]).filter((s) => s.at >= since);
+}
+
+/** Admission lines the agent logged (one per SYN, by connection and resource). */
+export function admissions(m: MachineName, since: number): { resource: string; action: string; outcome: string }[] {
+  const out: { resource: string; action: string; outcome: string }[] = [];
+  for (const line of log(`${m}-agent.log`).split('\n')) {
+    const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection \S+ permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
+    if (!x || !x[1]) continue;
+    const at = Date.parse(x[1].replace(/\//g, '-').replace(' ', 'T') + 'Z');
+    if (at + 1000 >= since) out.push({ resource: x[2] ?? '', action: x[3] ?? '', outcome: x[4] ?? '' });
+  }
+  return out;
+}
+
+// ---- storage probes (isolation) --------------------------------------------------
+
+/** Plants canaries in every store an app's script can reach. */
+export async function plant(f: Frame, tag: string): Promise<void> {
+  await f.evaluate(async (t) => {
+    localStorage.setItem(`canary-${t}`, '1');
+    await (await caches.open(`canary-${t}`)).put('/canary', new Response('1'));
+    await new Promise<void>((res, rej) => {
+      const r = indexedDB.open(`canary-${t}`, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('s');
+      r.onsuccess = () => { r.result.close(); res(); };
+      r.onerror = () => rej(r.error);
+    });
+    await fetch('/login');
+  }, tag);
+}
+
+/** Precondition for a storage check: the probe sees what plant() put in each
+ * store, so a probe that cannot see a store fails here instead of making the
+ * later "it is gone" vacuous. */
+export async function expectProbeSees(f: Frame, tag: string): Promise<void> {
+  const s = await storageOf(f);
+  expect(s.local, 'precondition: the probe sees localStorage').toContain(`canary-${tag}`);
+  expect(s.caches, 'precondition: the probe sees CacheStorage').toContain(`canary-${tag}`);
+  expect(s.idb, 'precondition: the probe sees IndexedDB').toContain(`canary-${tag}`);
+}
+
+/** What a page on an origin sees in its storage. */
+export interface Storage {
+  local: string[];
+  idb: string[];
+  caches: string[];
+  workers: string[];
+}
+
+export async function storageOf(f: Frame): Promise<Storage> {
+  return f.evaluate(async () => ({
+    local: Object.keys(localStorage),
+    idb: typeof indexedDB.databases === 'function' ? (await indexedDB.databases()).map((d) => d.name ?? '') : [],
+    caches: await caches.keys(),
+    workers: (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope),
+  }));
+}
+
+/** A same-origin document of r, outside the app's own frames, to read its
+ * storage from, in the app's own storage partition. On Chromium and Firefox
+ * that is a top-level page of the origin: the refusal page a top-level load
+ * gets, which runs no script (the app's origin and D are one site, so one
+ * partition). WebKit keeps a top-level page and a framed one apart (its
+ * IndexedDB and CacheStorage, measured), so there the probe is framed under
+ * D, as the app is: a page on D's origin that runs no Lem code (Playwright
+ * serves it) frames the origin's /__bb/clear, which acts only on D's
+ * message. (Chromium refuses that frame: the served page does not count as
+ * D for frame-ancestors.) A terminal's origin is always probed top-level. */
+export async function probe(context: BrowserContext, page: Page, r: Res): Promise<Frame> {
+  const origin = await originOf(page, r);
+  return r.kind === 'app' ? probeOrigin(context, origin) : probeTopLevel(context, origin);
+}
+
+export async function probeOrigin(context: BrowserContext, origin: string): Promise<Frame> {
+  if (context.browser()?.browserType().name() !== 'webkit') return probeTopLevel(context, origin);
+  const p = await context.newPage();
+  const host = `${D}/__e2e-probe-${Date.now()}`;
+  await p.route(host, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>probe</title><body></body>' }));
+  await p.goto(host);
+  const src = `${origin}/__bb/clear`;
+  await p.evaluate((u) => {
+    const f = document.createElement('iframe');
+    f.src = u;
+    document.body.appendChild(f);
+  }, src);
+  await expect.poll(() => p.frames().some((f) => f.url() === src)).toBe(true);
+  const f = p.frames().find((x) => x.url() === src);
+  if (!f) throw new Error('no probe frame');
+  await f.waitForLoadState('load');
+  return f;
+}
+
+export async function probeTopLevel(context: BrowserContext, origin: string): Promise<Frame> {
+  const p = await context.newPage();
+  await p.goto(`${origin}/__probe-${Date.now()}`);
+  await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+  return p.mainFrame();
+}
+
+/** Downloads /download?mb=&seed= from the app as its own script and checks
+ * every byte against the generator; `stopAfterMb` stops reading there. */
+export async function download(f: Frame, mb: number, seed: number, stopAfterMb = 0): Promise<{ bytes: number; firstBad: number }> {
+  return f.evaluate(
+    async ({ mb, seed, stopAt }) => {
+      const ctl = new AbortController();
+      const r = await fetch(`/download?mb=${mb}&seed=${seed}`, { cache: 'no-store', signal: ctl.signal });
+      if (r.body === null) return { bytes: 0, firstBad: -2 };
+      const reader = r.body.getReader();
+      let x = seed >>> 0;
+      let word = 0;
+      let pos = 4;
+      let bytes = 0;
+      let firstBad = -1;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        for (let i = 0; i < value.length; i++) {
+          if (pos === 4) {
+            x ^= x << 13;
+            x >>>= 0;
+            x ^= x >>> 17;
+            x ^= x << 5;
+            x >>>= 0;
+            word = x;
+            pos = 0;
+          }
+          if (firstBad < 0 && value[i] !== ((word >>> (8 * pos)) & 0xff)) firstBad = bytes + i;
+          pos++;
+        }
+        bytes += value.length;
+        if (stopAt > 0 && bytes >= stopAt) {
+          ctl.abort();
+          break;
+        }
+      }
+      return { bytes, firstBad };
+    },
+    { mb, seed, stopAt: stopAfterMb * 1024 * 1024 },
+  );
+}
+
+/** Reads the app's SSE stream as its own script until tick n; fails when
+ * no event arrives for stallMs. */
+export async function sseUntil(f: Frame, n: number, stallMs = 30_000): Promise<string> {
+  return f.evaluate(
+    ({ n, stallMs }) =>
+      new Promise<string>((resolve, reject) => {
+        const es = new EventSource('/sse');
+        let got = '';
+        let timer = setTimeout(() => reject(new Error('SSE never started')), stallMs);
+        es.onmessage = (e) => {
+          got = String(e.data);
+          clearTimeout(timer);
+          if (got === `tick ${n}`) {
+            es.close();
+            resolve(got);
+            return;
+          }
+          timer = setTimeout(() => {
+            es.close();
+            reject(new Error(`SSE stalled at ${got}`));
+          }, stallMs);
+        };
+        es.onerror = () => {
+          clearTimeout(timer);
+          es.close();
+          reject(new Error(`SSE ended after ${got}`));
+        };
+      }),
+    { n, stallMs },
+  );
+}

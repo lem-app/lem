@@ -216,6 +216,18 @@ type User struct {
 	CreatedAt     time.Time
 }
 
+// Name is the name shown for the user: the provider's name, else the
+// email, else a fixed text (the wire contract requires a name).
+func (u User) Name() string {
+	switch {
+	case u.DisplayName != "":
+		return u.DisplayName
+	case len(u.Email) >= 3:
+		return u.Email
+	}
+	return "Unnamed account"
+}
+
 // Active reports whether the user may act.
 func (u User) Active() bool { return u.Status == "active" }
 
@@ -579,26 +591,27 @@ type Machine struct {
 	EnrollmentID          string
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
+	LastSeenAt            *time.Time
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
-	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at`
+	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanMachine(row rowScanner) (Machine, error) {
 	var m Machine
 	var enrolled int64
-	var revoked sql.NullInt64
+	var revoked, seen sql.NullInt64
 	err := row.Scan(&m.ID, &m.TenantID, &m.OwnerUserID, &m.Alias, &m.PublicKey, &m.KeyVersion, &m.Status,
-		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked)
+		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, ErrNotFound
 	}
 	if err != nil {
 		return Machine{}, err
 	}
-	m.EnrolledAt, m.RevokedAt = fromUnix(enrolled), nullUnix(revoked)
+	m.EnrolledAt, m.RevokedAt, m.LastSeenAt = fromUnix(enrolled), nullUnix(revoked), nullUnix(seen)
 	return m, nil
 }
 
@@ -643,6 +656,31 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// RevokeMachine removes a machine for good (ADR-0002 §10, §11): status
+// revoked, its policy epoch raised (every grant on it is void), its
+// continuity tokens cleared, and the audit event, in one transaction. Its
+// keys stay recorded, so they are refused at authentication (4010 with a
+// valid signature) and at any later enrollment start. It reports whether
+// the machine was active: revoking a revoked machine changes nothing.
+func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev audit.Event) (changed bool, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE machines SET status = 'revoked', revoked_at = ?,
+			policy_epoch = policy_epoch + 1, continuity_cur_hash = NULL, continuity_pending_hash = NULL
+			WHERE id = ? AND status = 'active'`, unix(now), id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		changed = true
+		ev.MachineID = id
+		return insertAudit(ctx, tx, now, ev)
+	})
+	return changed, err
 }
 
 // KeyEverRecorded reports whether any machine ever held pub.
@@ -766,6 +804,23 @@ func (d *DB) PendingEnrollmentByUserCode(ctx context.Context, userCodeHash []byt
 func (d *DB) EnrollmentByDeviceCode(ctx context.Context, deviceCodeHash []byte) (Enrollment, error) {
 	return scanEnrollment(d.db.QueryRowContext(ctx, `SELECT `+enrollCols+` FROM enrollments
 		WHERE device_code_hash = ?`, deviceCodeHash))
+}
+
+// EnrollmentRetention is how long an expired enrollment is kept before the
+// sweep deletes it (review 2, N5): long enough to read it back in an
+// investigation, short enough that a start flood cannot grow the table, or
+// the user-code collision check, without bound.
+const EnrollmentRetention = 24 * time.Hour
+
+// PruneEnrollments deletes enrollments that expired more than
+// EnrollmentRetention before now, except one a machine was enrolled from.
+func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error) {
+	res, err := d.db.ExecContext(ctx, `DELETE FROM enrollments WHERE expires_at < ?
+		AND id NOT IN (SELECT enrollment_id FROM machines)`, unix(now.Add(-EnrollmentRetention)))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // RecordPoll stores the time of an exchange poll and the interval the

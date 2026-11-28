@@ -55,6 +55,10 @@ type streamState struct {
 	receiveQueuedFIN bool
 	sendFIN          bool
 
+	// budgets holds this stream's slot and its queued bytes (Lem); both
+	// are given back once, when the stream stops.
+	budgets budgets
+
 	// fragmenting is accessed only by the stream worker.
 	fragmenting bool
 	writeMu     sync.Mutex
@@ -110,6 +114,11 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 			message: fmt.Sprintf("stream %d receive queue is full", st.id),
 		}
 	}
+	// Lem: and the session's and the agent's queued-bytes budgets, so a
+	// window per stream cannot multiply without limit.
+	if !st.budgets.takeBytes(bytes) {
+		return &streamReceiveError{code: BusyCode, message: BusyMessage}
+	}
 
 	st.received += flowBytes
 	if frame.IsFIN() {
@@ -129,6 +138,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 		}
 		st.queuedFrames--
 		st.queuedBytes -= bytes
+		st.budgets.giveBytes(bytes)
 		return &streamReceiveError{code: "receive_overflow", message: "stream receive queue is full"}
 	}
 }
@@ -136,7 +146,11 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 func (st *streamState) dequeued(frame protocol.Frame) {
 	st.mu.Lock()
 	st.queuedFrames--
-	st.queuedBytes -= len(frame.Payload)
+	if !st.closed {
+		// Once stopped, stopNow gave back everything still queued.
+		st.queuedBytes -= len(frame.Payload)
+		st.budgets.giveBytes(len(frame.Payload))
+	}
 	st.mu.Unlock()
 }
 
@@ -153,7 +167,11 @@ func (st *streamState) stopNow() bool {
 		return false
 	}
 	st.closed = true
+	left := st.queuedBytes
+	st.queuedBytes = 0
 	st.mu.Unlock()
+	st.budgets.giveBytes(left)
+	st.budgets.giveStream()
 	st.stop.Do(func() { close(st.done) })
 	return true
 }

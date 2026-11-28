@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The browser runtime harness (web/tests-runtime/README.md): the real
+# resource-frame runtime and dashboard, against a fake control plane and a
+# fake host, driven by Playwright. Run it through scripts/runtime-e2e.sh.
+#
+# Its own project name, network and subnet, so it never collides with the
+# end-to-end harness (e2e/, scripts/e2e.sh). Containment as there: one
+# `internal` network, no published ports, no bind mounts, no Docker socket,
+# no --privileged, no host networking; certificates are made per run.
+
+name: lem-rt
+
+networks:
+  rt:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.232.0/24
+
+volumes:
+  certs: {}
+
+x-image: &image
+  context: ../..
+  dockerfile: web/tests-runtime/images/Dockerfile
+  # Every Lem harness image carries it: the scripts remove only what does.
+  labels: { org.lem.harness: runtime }
+
+x-common: &common
+  dns: [172.30.232.2]
+  dns_search: ["."]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  certs:
+    build: { <<: *image, target: certs }
+    image: lem-rt-certs:local
+    network_mode: none
+    volumes: ["certs:/certs"]
+
+  dns:
+    <<: *common
+    build: { <<: *image, target: dns }
+    image: lem-rt-dns:local
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    networks:
+      rt: { ipv4_address: 172.30.232.2 }
+
+  fakecp:
+    <<: *common
+    build: { <<: *image, target: fakecp }
+    image: lem-rt-fakecp:local
+    environment:
+      RT_MUTATE: ${RT_MUTATE:-}
+      RT_DEBUG: ${RT_DEBUG:-}
+      TURN_URL: turn:172.30.232.20:3478?transport=udp
+      HOST_API: http://172.30.232.20:8091
+    volumes: ["certs:/certs:ro"]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+      dns: { condition: service_started }
+    networks:
+      rt: { ipv4_address: 172.30.232.10 }
+
+  fakehost:
+    <<: *common
+    build: { <<: *image, target: fakehost }
+    image: lem-rt-fakehost:local
+    environment:
+      CP_CONTROL_URL: ws://172.30.232.10:8090/v1/agent/control
+      CP_ORIGIN: https://app.lem.test
+      TURN_PUBLIC_IP: 172.30.232.20
+      MACHINES: m_alpha,m_beta
+    networks:
+      rt: { ipv4_address: 172.30.232.20 }
+
+  playwright:
+    <<: *common
+    build: { <<: *image, target: playwright }
+    image: lem-rt-playwright:local
+    profiles: ["run"]
+    init: true
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      RT_MUTATE: ${RT_MUTATE:-}
+      RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
+      HOST_API: http://172.30.232.20:8091
+    volumes: ["certs:/certs:ro"]
+    depends_on:
+      fakecp: { condition: service_started }
+      fakehost: { condition: service_started }
+    networks:
+      rt: { ipv4_address: 172.30.232.30 }

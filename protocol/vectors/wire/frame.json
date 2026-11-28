@@ -468,6 +468,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "state-path",
+      "name": "state",
+      "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"open\",\"path\":\"relay\"}",
+      "ok": true
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -546,6 +552,45 @@
       "note": "one version per channel"
     },
     {
+      "id": "clear_failed-ok",
+      "name": "clear_failed",
+      "json": "{\"v\":1,\"t\":\"clear_failed\"}",
+      "ok": true
+    },
+    {
+      "id": "clear_failed-unknown-member",
+      "name": "clear_failed",
+      "json": "{\"v\":1,\"t\":\"clear_failed\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "clear_failed-missing-v",
+      "name": "clear_failed",
+      "json": "{\"t\":\"clear_failed\"}",
+      "ok": false
+    },
+    {
+      "id": "clear_failed-missing-t",
+      "name": "clear_failed",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "clear_failed-case-folded-duplicate",
+      "name": "clear_failed",
+      "json": "{\"v\":1,\"t\":\"clear_failed\",\"T\":\"clear_failed\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "clear_failed-other-version",
+      "name": "clear_failed",
+      "json": "{\"v\":2,\"t\":\"clear_failed\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "unknown-t",
       "name": "",
       "json": "{\"v\":1,\"t\":\"open\",\"url\":\"https://evil.example\"}",
@@ -585,6 +630,13 @@
       "name": "state",
       "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"reconnect\"}",
       "ok": false
+    },
+    {
+      "id": "state-path-tcp-relay",
+      "name": "state",
+      "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"open\",\"path\":\"tcp-relay\"}",
+      "ok": false,
+      "note": "path is direct or relay"
     },
     {
       "id": "init-app-no-upstream",

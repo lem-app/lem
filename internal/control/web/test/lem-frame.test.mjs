@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// node --test internal/control/web/test/lem-frame.test.mjs
+//
+// The resource frame's message gate and connection steps (lem-frame.js),
+// against a fake window and a fake RTCPeerConnection: ADR-0003 O-02 (init
+// for another resource), O-05/O-06 (source, origin, ports, schema, caps),
+// and the offer/answer/handshake rules of ADR-0002 §9.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { MAX_ICE_PER_CID, ResourceFrame, selectedPath } from '../lem-frame.js';
+import { FLAG_SYN, SwspChannel } from '../connection.js';
+import { encodeBase64Url } from '../lem-protocol.js';
+
+const ROOT = new URL('../../../../', import.meta.url);
+const origins = JSON.parse(readFileSync(new URL('protocol/vectors/origin-v1.json', ROOT), 'utf8'));
+const byId = (id) => origins.labels.find((l) => l.id === id);
+const CP = 'https://app.lem.test';
+const CONFIG = { cpOrigin: CP, suffix: origins.origin_suffix, port: '', build: '0123456789ab' };
+const CID = encodeBase64Url(new Uint8Array(16).fill(7));
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+
+const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
+const sdpWith = (fp) => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=fingerprint:sha-256 ${hex(fp)}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\n`;
+
+let certSeq = 0;
+class FakePC {
+    static instances = [];
+    static answerFp = null;      // override the answer's fingerprint
+    static async generateCertificate() {
+        certSeq++;
+        return { fp: new Uint8Array(32).fill(certSeq) };
+    }
+    constructor(cfg) {
+        this.cfg = cfg;
+        this.cert = cfg.certificates[0];
+        this.srd = [];
+        this.added = [];
+        this.closed = false;
+        this.remoteDescription = null;
+        this.connectionState = 'new';
+        FakePC.instances.push(this);
+    }
+    createDataChannel() {}
+    async createOffer() { return { type: 'offer', sdp: sdpWith(this.cert.fp) }; }
+    async setRemoteDescription(d) { this.srd.push(d); this.remoteDescription = d; }
+    async createAnswer() { return { type: 'answer', sdp: sdpWith(FakePC.answerFp ?? this.cert.fp) }; }
+    async setLocalDescription(d) { this.localDescription = d; }
+    async addIceCandidate(c) { this.added.push(c); }
+    async getStats() {
+        return new Map([
+            ['t', { type: 'transport', selectedCandidatePairId: 'p' }],
+            ['p', { type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r' }],
+            ['l', { type: 'local-candidate', candidateType: this.cfg.iceTransportPolicy === 'relay' ? 'relay' : 'host' }],
+            ['r', { type: 'remote-candidate', candidateType: 'host' }],
+        ]);
+    }
+    close() { this.closed = true; }
+}
+
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false } = {}) {
+    FakePC.instances = [];
+    FakePC.answerFp = null;
+    const posted = [];
+    const parent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+    const listeners = [];
+    const win = {
+        location: { hostname: host, port: '', protocol: 'https:' },
+        addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
+    };
+    win.parent = topLevel ? win : parent;
+    win.top = win.parent;
+    const sessions = [];
+    const frame = new ResourceFrame({
+        kind, win, rtc: { RTCPeerConnection: FakePC }, config: CONFIG,
+        hooks: { onSession: (s) => sessions.push(s) },
+    });
+    const started = frame.start();
+    const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
+        for (const fn of listeners) fn({ data, source, origin, ports });
+    };
+    return { frame, posted, send, parent, started, sessions, types: () => posted.map((p) => p.msg.t) };
+}
+
+const initFor = (id, kind = 'terminal') => {
+    const v = byId(id);
+    const m = { v: 1, t: 'init', kind, user_id: v.user_id, machine_id: v.machine_id, resource_id: v.resource_id };
+    if (kind === 'app') m.upstream = { port: 8080, family: 'v4' };
+    return m;
+};
+
+test('inert at top level: no ready, no listener', () => {
+    const s = setup({ topLevel: true });
+    assert.equal(s.started, false);
+    assert.equal(s.posted.length, 0);
+});
+
+test('inert below anything but the top: parent must be top', () => {
+    FakePC.instances = [];
+    const posted = [];
+    const top = { postMessage: () => {} };
+    const parent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+    const win = { location: { hostname: byId('terminal').host, port: '', protocol: 'https:' }, addEventListener() {}, parent, top };
+    const frame = new ResourceFrame({ kind: 'terminal', win, rtc: { RTCPeerConnection: FakePC }, config: CONFIG });
+    assert.equal(frame.start(), false);
+    assert.equal(frame.state, 'inert');
+    assert.equal(posted.length, 0);
+});
+
+test('ready names the build and the exact dashboard origin', () => {
+    const s = setup();
+    assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }]);
+});
+
+test('O-05: init from the wrong origin, the wrong source, or with ports is ignored', async () => {
+    const s = setup();
+    s.send(initFor('terminal'), { origin: 'https://evil.test' });
+    s.send(initFor('terminal'), { source: { postMessage() {} } });
+    s.send(initFor('terminal'), { ports: [{}] });
+    await settle();
+    assert.equal(s.frame.state, 'waiting');
+    s.send(initFor('terminal'));
+    await settle();
+    assert.equal(s.frame.state, 'ready');
+});
+
+test('O-06: unknown keys, own __proto__, wrong types and F->D types are dropped', async () => {
+    const s = setup();
+    s.send({ ...initFor('terminal'), extra: 1 });
+    s.send(JSON.parse(`{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"${byId('terminal').resource_id}","__proto__":{}}`));
+    s.send({ ...initFor('terminal'), v: 2 });
+    for (const t of ['ready', 'fp', 'answer', 'state', 'cleared']) s.send({ v: 1, t });
+    await settle();
+    assert.equal(s.frame.state, 'waiting');
+});
+
+test('O-02: init for another resource leaves the frame inert for good', async () => {
+    const s = setup();
+    s.send(initFor('other-machine', 'app'));   // another resource's IDs
+    await settle();
+    assert.equal(s.frame.state, 'inert');
+    s.send(initFor('terminal'));               // the right one, too late
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.equal(s.frame.state, 'inert');
+    assert.deepEqual(s.types(), ['ready']);
+});
+
+test('O-02: an app init at a terminal host, and a terminal init at an app host, are refused', async () => {
+    const a = setup({ kind: 'terminal', host: byId('base-app').host });
+    a.send(initFor('base-app', 'app'));
+    await settle();
+    assert.equal(a.frame.state, 'inert');
+    const b = setup({ kind: 'app', host: byId('base-app').host });
+    b.send(initFor('base-app', 'app'));
+    await settle();
+    assert.equal(b.frame.state, 'ready');
+    assert.equal(b.frame.upstreamOrigin, 'http://127.0.0.1:8080');
+});
+
+test('a second init is ignored', async () => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    s.send(initFor('other-user'));
+    await settle();
+    assert.equal(s.frame.state, 'ready');
+    assert.equal(s.frame.resourceId, byId('terminal').resource_id);
+});
+
+test('init only matches the configured port', async () => {
+    const s = setup();
+    s.frame.win.location.port = '8443';
+    s.send(initFor('terminal'));
+    await settle();
+    assert.equal(s.frame.state, 'inert');
+});
+
+async function ready() {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    return s;
+}
+
+const offer = (over = {}) => ({ v: 1, t: 'offer', cid: CID, sdp: sdpWith(new Uint8Array(32).fill(0xaa)), ice_servers: [], transport: 'auto', ...over });
+
+test('prepare reports the certificate fingerprint from a throwaway offer', async () => {
+    const s = await ready();
+    const fp = s.posted.find((p) => p.msg.t === 'fp');
+    assert.ok(fp);
+    assert.equal(fp.origin, CP);
+    assert.equal(fp.msg.fp_b, encodeBase64Url(s.frame.fpB));
+    assert.ok(FakePC.instances[0].closed, 'the throwaway PC is closed');
+});
+
+test('a prepare sent right behind init waits for init, and is not dropped', async () => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(s.types().includes('fp'));
+});
+
+test('prepare before init is dropped', async () => {
+    const s = setup();
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.deepEqual(s.types(), ['ready']);
+});
+
+test('offer before prepare is ignored', async () => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    s.send(offer());
+    await settle();
+    assert.equal(FakePC.instances.length, 0);
+});
+
+test('an offer whose fingerprint breaks the grammar never reaches setRemoteDescription', async () => {
+    const s = await ready();
+    const two = sdpWith(new Uint8Array(32).fill(1)) + `a=fingerprint:sha-256 ${hex(new Uint8Array(32).fill(2))}\r\n`;
+    s.send(offer({ sdp: two }));
+    await settle();
+    assert.equal(FakePC.instances.length, 1, 'only the throwaway PC');
+    assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'failed' });
+});
+
+test('O-06: an SDP over the cap is dropped by the schema', async () => {
+    const s = await ready();
+    s.send(offer({ sdp: 'a'.repeat(70000) }));
+    await settle();
+    assert.equal(FakePC.instances.length, 1);
+});
+
+test('the answer is posted only if it carries fp_b', async () => {
+    const s = await ready();
+    FakePC.answerFp = new Uint8Array(32).fill(0xee);
+    s.send(offer());
+    await settle();
+    assert.ok(!s.types().includes('answer'));
+    assert.ok(FakePC.instances[1].closed);
+});
+
+test('offer applied, answer posted, relay-only honoured', async () => {
+    const s = await ready();
+    s.send(offer({ transport: 'relay', ice_servers: [{ urls: ['turn:192.0.2.1:3478'], username: 'u', credential: 'c' }] }));
+    await settle();
+    const pc = FakePC.instances[1];
+    assert.equal(pc.cfg.iceTransportPolicy, 'relay');
+    assert.equal(pc.cert, s.frame.cert);
+    assert.equal(pc.srd.length, 1);
+    const ans = s.posted.find((p) => p.msg.t === 'answer');
+    assert.equal(ans.msg.cid, CID);
+    // Local candidates: only relay ones leave.
+    pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+    pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0' } });
+    const ice = s.posted.filter((p) => p.msg.t === 'ice');
+    assert.equal(ice.length, 1);
+    assert.match(ice[0].msg.candidate, /typ relay/);
+});
+
+test('an offer is applied once: a second one, for any cid, makes no second connection', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    s.send(offer());
+    s.send(offer({ cid: encodeBase64Url(new Uint8Array(16).fill(9)) }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'the throwaway PC and one real PC');
+    assert.equal(FakePC.instances[1].srd.length, 1);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
+});
+
+test('O-06: a never-ending ICE stream stops at the cap, on the single m-line', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    for (let i = 0; i < 150; i++) s.send({ v: 1, t: 'ice', cid: CID, candidate: `candidate:${i} 1 udp 1 10.0.0.1 ${1000 + i} typ host` });
+    await settle();
+    assert.equal(pc.added.length, MAX_ICE_PER_CID);
+    assert.deepEqual(Object.keys(pc.added[0]).sort(), ['candidate', 'sdpMLineIndex', 'sdpMid']);
+    assert.equal(pc.added[0].sdpMid, '0');
+    s.send({ v: 1, t: 'ice', cid: encodeBase64Url(new Uint8Array(16)), candidate: '' });
+    assert.equal(pc.added.length, MAX_ICE_PER_CID);
+});
+
+function frameBuf(streamId, flags, obj) {
+    return SwspChannel.createFrame(streamId, flags, JSON.stringify(obj));
+}
+
+async function withChannel() {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    const sent = [];
+    const dc = { readyState: 'open', send: (b) => sent.push(SwspChannel.parseFrame(b)), close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    return { s, pc, dc, sent };
+}
+
+test('the first stream-0 frame must be session.hello for this cid', async () => {
+    const a = await withChannel();
+    a.dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    assert.equal(a.s.posted.at(-1).msg.s, 'failed');
+    const b = await withChannel();
+    b.dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: encodeBase64Url(new Uint8Array(16)) }) });
+    assert.equal(b.s.posted.at(-1).msg.s, 'failed');
+    const c = await withChannel();
+    c.dc.onmessage({ data: frameBuf(5, FLAG_SYN, {}) });
+    assert.equal(c.s.posted.at(-1).msg.s, 'failed');
+});
+
+test('session.hello, connect, ready: then open with the path', async () => {
+    const { s, dc, sent } = await withChannel();
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(sent[0].payload)), { type: 'connect', version: 4 });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'open', path: 'direct' });
+    assert.equal(s.sessions.length, 1);
+    assert.equal(s.frame.swsp.version, 4);
+});
+
+test('close ends the connection; a new prepare makes a new certificate', async () => {
+    const { s, pc } = await withChannel();
+    const first = s.frame.cert;
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    await settle();
+    assert.ok(pc.closed);
+    assert.equal(s.frame.cert, null);
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.notEqual(s.frame.cert, first);
+});
+
+test('selectedPath: relay when either end is relay', async () => {
+    const stats = (l, r) => ({ getStats: async () => new Map([
+        ['t', { type: 'transport', selectedCandidatePairId: 'p' }],
+        ['p', { type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r' }],
+        ['l', { candidateType: l }], ['r', { candidateType: r }],
+    ]) });
+    assert.equal(await selectedPath(stats('host', 'relay')), 'relay');
+    assert.equal(await selectedPath(stats('srflx', 'prflx')), 'direct');
+    assert.equal(await selectedPath({ getStats: async () => new Map() }), null);
+});

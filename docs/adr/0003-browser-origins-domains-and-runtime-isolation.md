@@ -277,8 +277,14 @@ A frame navigation or request is attributed when either holds:
 
 What follows from attribution:
 
-- **Unattributed requests:** GET only, **with no cookies** and with `Origin: null`. This changes
-  upstream's cookie-carrying fallback [V `:628`].
+- **Unattributed requests:** GET only, **with no cookies** and with no `Origin` (the frame
+  synthesises none; the agent forwards a request without one as it is, rule 4 below). This changes
+  upstream's cookie-carrying fallback [V `:628`]. *Amended (browser runtime review 1):* this bullet
+  said `Origin: null`. A `clientId` the browser gives that is not this worker's client is foreign,
+  and the referrer is then not consulted; a referrer attributes only if it names a window this
+  worker controls, and never a document the worker served with a CSP `sandbox` lacking
+  `allow-same-origin`; such a document also gets `form-action 'none'` added, because Firefox trims
+  its referrer to the bare origin (O-21).
 - **Attributed non-GET requests** carry `Origin: <this app origin>`, the worker's own origin. The
   browser never shows the worker the real `Origin`. The agent then rewrites that exact value to the
   upstream's own origin, because apps with their own CSRF checks expect their own origin (the
@@ -396,6 +402,35 @@ code. §6.1 governs navigations only, and does not stop this.
 - **Cross-site layout:** it lands in an empty first-party partition.
 - **Impact:** only that app's own data, and only for the same user.
 
+**Untrusted documents an app sandboxes, on Firefox** (browser runtime reviews 1 and 2). An app may
+serve untrusted HTML (an upload, a notebook output) with a CSP `sandbox` lacking
+`allow-same-origin`, so that the HTML runs in an opaque origin. Such a document, inside the app's
+frame on Firefox, can make a **GET** navigation that the worker attributes and sends **with the
+app's cookies**:
+
+- **Why:** Firefox gives navigations no `clientId`, and sends this document's referrer trimmed to
+  the bare origin (`https://a<core>.<suffix>/`), even when the document asks for `unsafe-url`
+  (measured, O-21). That is indistinguishable from a real page of the app at `/`, and an app served
+  at `/` (every single-page app) makes "a page at `/` is open" the usual case, not a rare one.
+- **What it cannot do:**
+  - **read the response:** navigating itself replaces the document, and a child frame of it is
+    refused by `frame-ancestors 'self'`, because an opaque ancestor is not `'self'`;
+  - **submit a form:** the worker adds `form-action 'none'` to every document it serves with such a
+    sandbox, so no POST leaves it (without Lem, that POST would carry `Origin: null` and no
+    SameSite cookies);
+  - **name itself as referrer:** the worker never accepts a referrer naming a URL it served with
+    such a sandbox, nor any referrer past a foreign `clientId`.
+- **What is left:** blind GET-CSRF and load timing, as any site gets from a top-level link carrying
+  Lax cookies. Review 2's probe (`location.href` to the app) arrived with no cookies, so it may be
+  narrower than this; link clicks and meta refresh were not probed.
+- **Why the tighter fixes do not work:**
+  - a `Referrer-Policy: no-referrer` on such documents is overridden by the document's own `<meta>`;
+  - treating every bare-origin referrer as unattributed would sign every app at `/` out on Firefox;
+  - only per-navigation tokens (§12, LATER) tell the two apart.
+
+Chromium and WebKit are not affected: Chromium's navigation from that document carries nothing
+attributable, and WebKit sends it past the worker to the network, where the CP refuses it.
+
 **Pastejack.** An app's `copy` handler can put text on the clipboard that the user then pastes into
 a terminal on another machine. Multi-line paste confirmation is LATER.
 
@@ -499,9 +534,11 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
 
 **Development.**
 
-- The dashboard runs at `http://lem.localhost:<port>`, with suffix `u.lem.localhost`. This is the
-  same-site layout, and `*.localhost` counts as a secure context: Chromium and Firefox [A], WebKit
-  [A, B-4].
+- The dashboard runs at `https://lem.localhost:<port>`, with suffix `u.lem.localhost`, served with
+  a certificate from a local CA (as the harness does with `lem.test`). This is the same-site
+  layout; `*.localhost` resolves to loopback in browsers. *Amended (control-core review 2, N6): it
+  was `http://`, but the dashboard origin is `cp_origin`, which ADR-0002 §5 (D2) signs into every
+  layout and requires to be `https`; the control plane refuses an `http` origin.*
 
 **Harness.**
 
@@ -636,7 +673,7 @@ the other check must fail.
 | O-06 | Schema: an unknown key, an own `__proto__`, extra `ports`, an SDP over the cap, a never-ending ICE stream → dropped; memory stays bounded | Schema and size checks |
 | O-07 | App script sends `ws_open` and HTTP with `type:"terminal"`, a path of `/__bitbang/shell`, and a `resource` naming another app → the host's SYN log shows only `{http\|websocket, own app_…}` (the host-admission layer is tested alone in ADR-0004 T1/T2 and ADR-0002 N-18) | Frame-built SYNs |
 | O-08 | **Profile S.** With A1 open in another tab, `evil.test` and A2 (through `allow-popups-to-escape-sandbox`) open an A1 URL top-level → the refusal page; A1's upstream records no request | The §6.1 rule (send `document` navigations to the worker) |
-| O-09 | With A1 open and connected in another tab, A2 frames A1 URLs with `referrerpolicy=no-referrer` (GET) and submits a POST into an A1 frame → the upstream sees the GET with no cookies and `Origin: null`, and no POST | Cookieless unattributed requests; the attribution check |
+| O-09 | With A1 open and connected in another tab, A2 frames A1 URLs with `referrerpolicy=no-referrer` (GET) and submits a POST into an A1 frame → the upstream sees the GET with no cookies and no `Origin`, and no POST | Cookieless unattributed requests; the attribution check |
 | O-10 | A2 frames A1's `/__bb/start`, an app path and `/__bb/clear`, and frames `R_t`'s `/__bb/term` → nothing renders; A1's canaries survive. In profile S, A1's `/__bb/clear` opened top-level → inert, canaries survive | `frame-ancestors` lists; `clear`'s parent/top/origin check |
 | O-11 | App content navigates its frame to `evil.test`, redirects there via `Location`, and is navigated by an external popup holding `opener` → the frame stays on A1; the redirect shows the "new tab" page | `frame-src 'self'`; the worker's external-`Location` page |
 | O-12 | App registers `/evil-sw.js`, `/__bitbang__/connection.js` (scope `/__bitbang__/`), `/__bitbang__/label-sw.js?x` and `label-sw.js` at scope `/x/`, and plants runtime files in Cache → after reload, only Lem's worker at `/`, with the build stamp from the network | Each separately: the `Service-Worker: script` refusal; the query refusal; the scope check; never-from-cache |
@@ -649,6 +686,7 @@ the other check must fail.
 | O-18 | A 10-minute SSE stream and a 2 GB download, on Firefox and Chromium → complete | Keepalive (§6.3) |
 | O-19 | Two tabs on A1; close one in the middle of a download → only in-flight requests fail; the next request succeeds | `pickConnection` fallback |
 | O-20 | 700 KB of `Domain=lem.gg` cookies planted by app script → `D`, `R_t` and A1 still load. Startup with a suffix that is a public suffix, or with a dashboard host matching the regex → refused. Host `r<core>.u.lem.test.evil.test` → not a label | 1 MB header acceptance; startup checks; exact regex |
+| O-21 | A1 frames its own HTML served with `Content-Security-Policy: sandbox allow-scripts allow-forms`; that document sets `<meta name=referrer content=unsafe-url>` and submits a POST to A1 → the POST never reaches A1 (unattributed, so refused), on every engine | Attribution never by a sandboxed document's referrer, nor past a foreign `clientId` |
 
 ### 11.2 Browser tests
 

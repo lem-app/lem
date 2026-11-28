@@ -385,7 +385,9 @@ func TestUnits(t *testing.T) {
 			t.Fatalf("units must not use %s", bad)
 		}
 	}
-	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700"} {
+	// RestartPreventExitStatus=3: lem agent run's status for a removed
+	// machine (cmd/lem exitRevoked), which a restart would only repeat.
+	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700", "RestartPreventExitStatus=3\n"} {
 		if !strings.Contains(string(agent), want) {
 			t.Fatalf("agent unit lacks %q", want)
 		}

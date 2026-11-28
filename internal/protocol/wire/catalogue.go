@@ -131,13 +131,22 @@ func Catalogue() []byte {
 	w("| 4003 | No common version. The agent retries on its normal backoff (1 s doubling to 60 s, ±20 %%) and a 4003 session never resets that backoff, so it settles at one attempt a minute |\n")
 	w("| 4009 | Superseded by a newer session of the same machine |\n")
 	w("| 4010 | Machine revoked: the agent stops retrying |\n")
+	w("\n## Signaling close codes\n\n")
+	w("The CP closes `/v1/signaling` with only these. Before the upgrade it answers with a `problem`\n")
+	w("instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8 sockets per session).\n\n")
+	w("| Code | Meaning | The dashboard |\n|---|---|---|\n")
+	w("| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10) |\n")
+	w("| 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; signs in again |\n")
+	w("| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug |\n")
 
 	w("\n## Versions and upgrades (control channel)\n\n")
 	w("The control channel is the one hop across which the two ends upgrade independently: self-hosted\n")
 	w("agents upgrade apart from the CP. The dashboard and frames are served by the CP itself.\n\n")
 	w("- `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**:\n")
 	w("  every version of either end sends and accepts them exactly as defined here, with `v: 1`.\n")
-	w("  `hello_ack` is included because it is sent before the chosen version takes effect.\n")
+	w("  `hello_ack` is included because it is sent before the chosen version takes effect. The freeze\n")
+	w("  takes effect at the first release; until then v1 may still be amended (`hello_ack` gained\n")
+	w("  `origin_suffix` and `origin_port` that way, ADR-0002 implementation notes N1).\n")
 	w("- `hello.proto` lists every version the agent speaks (1 to 8 of them) and always contains 1.\n")
 	w("- `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only\n")
 	w("  that version's message types and members, with `v` equal to it. Anything else is still refused\n")
@@ -180,6 +189,22 @@ func Catalogue() []byte {
 	w("A receiver adds it with `sdpMid: \"0\"` and `sdpMLineIndex: 0` (`wire.ICEMid`, `wire.ICEMLineIndex`,\n")
 	w("`iceCandidateInit` in `lem-wire.js`). `candidate` is the attribute value without `a=`; an empty one\n")
 	w("marks the end of candidates. Receivers accept at most 100 per `cid`.\n")
+
+	w("\n## Data-plane frames (not seen by the control plane)\n\n")
+	w("These travel inside the DTLS data channel between the host and the resource frame, so no\n")
+	w("contract channel above carries them and the control plane never sees or relays them.\n\n")
+	w("| Name | Direction | When | Fields |\n|---|---|---|---|\n")
+	w("| `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `\"session.hello\"`; `cid` `id16` |\n\n")
+	w("The browser sends nothing on the data channel before it has received `session.hello` with its own\n")
+	w("`cid`, and closes the connection if the first frame is anything else. A peer that speaks first\n")
+	w("gets one stream-0 frame, `{\"type\":\"error\",\"message\":\"protocol: frame before session.hello\"}`,\n")
+	w("and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9\n")
+	w("step 6).\n\n")
+	w("Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams, and every connection of\n")
+	w("one host at most 512 together; a SYN beyond either is reset `{code: \"busy\", message: \"busy\"}`\n")
+	w("before admission. Received data not yet taken by the host is bounded per stream by its 1 MiB\n")
+	w("window, per connection at 16 MiB and per host at 64 MiB; a frame beyond those resets its stream\n")
+	w("with the same `busy`. The reset names no limit and nothing of other connections.\n")
 
 	w("\n## Decoding\n\n")
 	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")
@@ -249,7 +274,11 @@ func describeInline(sp *Spec) string {
 		if sp.Max != nil && *sp.Max != 9007199254740991 {
 			hi = fmt.Sprint(*sp.Max)
 		}
-		return "integer " + lo + ".." + hi
+		out := "integer " + lo + ".." + hi
+		for _, x := range sp.Except {
+			out += fmt.Sprintf(" except %d", x)
+		}
+		return out
 	case "boolean":
 		return "boolean"
 	case "array":

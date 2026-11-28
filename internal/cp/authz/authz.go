@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
@@ -65,18 +66,27 @@ func Tenant(id string) Ref  { return Ref{Kind: KindTenant, ID: id} }
 func Machine(id string) Ref { return Ref{Kind: KindMachine, ID: id} }
 
 // Target is the resource an allowed decision was about, loaded once. Only
-// Authorize makes one that Allows anything: a Target built elsewhere is
-// refused by the permit issuer.
+// Authorize makes one that Allows anything, and it is bound to the
+// principal it was made for: a Target built elsewhere, or used for another
+// principal, is refused by the permit issuer.
 type Target struct {
 	Tenant  store.Tenant
 	Machine *store.Machine // set for machine refs
 
 	action  Action
 	decided bool
+	userID  string
+	sid     string
 }
 
 // Allows reports whether this Target came from Authorize allowing a.
 func (t Target) Allows(a Action) bool { return t.decided && t.action == a }
+
+// For reports whether this Target was decided for p (the same user and
+// session).
+func (t Target) For(p auth.Principal) bool {
+	return t.decided && p.Authenticated() && t.userID == p.User.ID && t.sid == p.Session.SID
+}
 
 // ErrNotFound is the only refusal: unknown, forbidden and inapplicable all
 // look the same.
@@ -84,10 +94,11 @@ var ErrNotFound = errors.New("authz: not found")
 
 // Authorizer decides.
 type Authorizer interface {
-	// Authorize returns the target if user may perform action on ref,
-	// ErrNotFound if not (or if ref does not exist), or another error if
-	// the decision could not be made.
-	Authorize(ctx context.Context, user store.User, action Action, ref Ref) (Target, error)
+	// Authorize returns the target if the authenticated principal may
+	// perform action on ref, ErrNotFound if not (or if ref does not exist,
+	// or p was not made by authentication), or another error if the
+	// decision could not be made.
+	Authorize(ctx context.Context, p auth.Principal, action Action, ref Ref) (Target, error)
 }
 
 // actions maps each action to the kind it applies to and, for machines,
@@ -102,7 +113,7 @@ var actions = map[Action]struct {
 	MachineReplace: {KindMachine, true},
 	MachineConnect: {KindMachine, true},
 	MachineOperate: {KindMachine, true},
-	MachineRemove:  {KindMachine, true},
+	MachineRemove:  {KindMachine, false}, // idempotent: removing a removed machine answers as the first time
 }
 
 // Store is what Owner reads.
@@ -118,9 +129,10 @@ type Owner struct{ DB Store }
 var _ Authorizer = Owner{}
 
 // Authorize implements Authorizer.
-func (o Owner) Authorize(ctx context.Context, user store.User, action Action, ref Ref) (Target, error) {
+func (o Owner) Authorize(ctx context.Context, p auth.Principal, action Action, ref Ref) (Target, error) {
+	user := p.User
 	rule, ok := actions[action]
-	if !ok || rule.kind != ref.Kind || ref.ID == "" || user.ID == "" || !user.Active() {
+	if !ok || rule.kind != ref.Kind || ref.ID == "" || !p.Authenticated() || !user.Active() {
 		return Target{}, ErrNotFound
 	}
 	// The same lookups run whether the resource is missing, someone
@@ -161,6 +173,7 @@ func (o Owner) Authorize(ctx context.Context, user store.User, action Action, re
 		return Target{}, ErrNotFound
 	}
 	t.Tenant, t.action, t.decided = tenant, action, true
+	t.userID, t.sid = user.ID, p.Session.SID
 	return t, nil
 }
 

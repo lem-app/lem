@@ -9,6 +9,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -44,6 +45,20 @@ type Session struct {
 	// its handshake (connect with no PIN, or a verified auth). Used by the
 	// listener to release the session's unauthenticated-slot reservation.
 	OnReady func()
+
+	// Admit, if set, decides every SYN on streams 1 and up before any
+	// handler sees it, in place of the dispatch on the SYN's type (Lem:
+	// ADR-0004 §6.3 admission against the connection's grant). It returns
+	// the handler that serves this one stream, or a refusal that is sent
+	// as the stream's reset. It runs on the data channel's receive path,
+	// so it must not block.
+	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
+
+	// Agent, if set, is the budget every session of one agent shares
+	// (Lem: AgentMaxStreams, AgentMaxQueuedBytes). Set before the data
+	// channel opens. Each session has its own as well (budget).
+	Agent  *Budget
+	budget *Budget
 
 	// State set during the stream-0 connect handshake.
 	mu            sync.Mutex
@@ -93,6 +108,7 @@ func New(dc *webrtc.DataChannel, pin *auth.PINAuth, verbose bool, handlers ...st
 		handlers: make(map[string]streamtype.StreamHandler, len(handlers)),
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),
+		budget:   NewBudget(MaxStreams, MaxQueuedBytes),
 	}
 	s.sendFrame = s.dcSend
 	for _, h := range handlers {
@@ -168,6 +184,67 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 
+	// Lem: the stream limits come before admission, so a SYN over them
+	// costs no provider work and no upstream connection (ADR-0004 §6.5).
+	// The slots are the stream's until stopNow.
+	slots := budgets{session: s.budget, agent: s.Agent}
+	if !slots.takeStream() {
+		s.rejectStream(frame.StreamID, BusyCode, BusyMessage)
+		return
+	}
+	handler, ok := s.dispatch(frame)
+	if !ok {
+		slots.giveStream()
+		return
+	}
+
+	s.mu.Lock()
+	if s.closed || s.streams[frame.StreamID] != nil {
+		s.mu.Unlock()
+		slots.giveStream()
+		return
+	}
+	st = newStreamState(frame.StreamID, handler, s.negotiatedVersion >= 4)
+	st.budgets = slots
+	s.streams[frame.StreamID] = st
+	s.mu.Unlock()
+	if err := st.enqueue(frame); err != nil {
+		s.failStream(st, receiveErrorCode(err), err.Error(), true)
+		return
+	}
+	go s.runStream(st)
+}
+
+// Refusal is how Admit turns a SYN away: the code and message of the
+// stream reset. A handler may also return one (from OnSYN, OnDAT or
+// OnFIN): the stream is then reset with exactly this code and message,
+// never with the generic handler_error and the error's own text (Lem).
+type Refusal struct{ Code, Message string }
+
+func (r *Refusal) Error() string { return "stream refused: " + r.Code }
+
+// Resetter is implemented by the Stream a handler is given: Reset ends the
+// stream in both directions with a stream_reset of exactly code and
+// message, from any goroutine (Lem: a handler's own pump goroutine refuses
+// or abandons its stream this way).
+type Resetter interface {
+	Reset(code, message string)
+}
+
+// dispatch picks the handler for a new stream, or refuses the stream.
+func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool) {
+	if s.Admit != nil {
+		handler, refusal := s.Admit(frame.Payload)
+		if refusal != nil || handler == nil {
+			if refusal == nil {
+				refusal = &Refusal{Code: "internal", Message: "internal error"}
+			}
+			s.rejectStream(frame.StreamID, refusal.Code, refusal.Message)
+			return nil, false
+		}
+		return handler, true
+	}
+
 	// Peek at the type. SYNs without an explicit type default to "http"
 	// for backwards-compatibility with v2 wire format during transition.
 	var peek struct {
@@ -182,22 +259,9 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 	if !ok {
 		log.Printf("No handler for stream type %q (stream %d)", peek.Type, frame.StreamID)
 		s.rejectStream(frame.StreamID, "unsupported_stream", fmt.Sprintf("unsupported stream type: %s", peek.Type))
-		return
+		return nil, false
 	}
-
-	s.mu.Lock()
-	if s.closed || s.streams[frame.StreamID] != nil {
-		s.mu.Unlock()
-		return
-	}
-	st = newStreamState(frame.StreamID, handler, s.negotiatedVersion >= 4)
-	s.streams[frame.StreamID] = st
-	s.mu.Unlock()
-	if err := st.enqueue(frame); err != nil {
-		s.failStream(st, receiveErrorCode(err), err.Error(), true)
-		return
-	}
-	go s.runStream(st)
+	return handler, true
 }
 
 func (s *Session) runStream(st *streamState) {
@@ -216,6 +280,11 @@ func (s *Session) runStream(st *streamState) {
 			err := s.processStreamFrame(st, stream, frame)
 			st.dequeued(frame)
 			if err != nil {
+				var r *Refusal
+				if errors.As(err, &r) {
+					s.failStream(st, r.Code, r.Message, true)
+					return
+				}
 				log.Printf("Handler error (stream %d, type %q): %v", st.id, st.handler.Type(), err)
 				s.failStream(st, "handler_error", err.Error(), true)
 				return
@@ -314,6 +383,18 @@ func (s *streamCtx) WriteFIN(payload []byte) error {
 func (s *streamCtx) SendRaw(flags uint16, payload []byte) error {
 	return s.session.sendStreamFrame(s.id, flags, payload)
 }
+
+// Reset implements Resetter: the stream is failed locally (the handler's
+// OnReset runs) and the peer gets a stream_reset with code and message.
+func (s *streamCtx) Reset(code, message string) {
+	s.session.mu.Lock()
+	st := s.session.streams[s.id]
+	s.session.mu.Unlock()
+	if st != nil {
+		s.session.failStream(st, code, message, true)
+	}
+}
+
 func (s *streamCtx) BufferedAmount() uint64 {
 	if s.session.DC == nil {
 		return 0
@@ -322,4 +403,7 @@ func (s *streamCtx) BufferedAmount() uint64 {
 }
 
 // Compile-time check.
-var _ streamtype.Stream = (*streamCtx)(nil)
+var (
+	_ streamtype.Stream = (*streamCtx)(nil)
+	_ Resetter          = (*streamCtx)(nil)
+)

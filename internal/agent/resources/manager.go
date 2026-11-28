@@ -120,6 +120,9 @@ type Manager struct {
 	reconcileMu sync.Mutex
 	kick        chan struct{}
 
+	origMu  sync.Mutex
+	origins Origins // SetOrigins; starts as Config.Origins
+
 	hooks hooks
 }
 
@@ -183,6 +186,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		changes:   make(chan struct{}, 1),
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,
+		origins:   cfg.Origins,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}

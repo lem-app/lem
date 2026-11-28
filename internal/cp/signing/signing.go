@@ -61,20 +61,24 @@ type Service interface {
 	Anchors() map[string][]byte
 	// IssueConnection mints a connection permit for an allowed
 	// authz.MachineConnect decision (issue.go).
-	IssueConnection(p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
+	IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
 	// IssueOperation mints an operation permit for an allowed
 	// authz.MachineOperate decision.
-	IssueOperation(p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)
+	IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)
 }
 
 // KeyStore is the part of the database the service needs.
 type KeyStore interface {
 	SigningKeys(ctx context.Context) ([]store.SigningKey, error)
 	ActivateSigningKey(ctx context.Context, kid string, pub []byte, now time.Time) ([]string, error)
+	// LiveSessionBySID lets issuance confirm, at issue time, that the
+	// principal's session is still live (review 2, I4).
+	LiveSessionBySID(ctx context.Context, sid string, now time.Time) (store.Session, error)
 }
 
 // FileSigner is the Service over a key file.
 type FileSigner struct {
+	keys   KeyStore
 	origin string
 	kid    string
 	pub    []byte
@@ -124,7 +128,7 @@ func Load(ctx context.Context, path, cpOrigin string, keys KeyStore, now time.Ti
 	if err := protocol.ValidatePublicKey(pub); err != nil {
 		return nil, nil, fmt.Errorf("signing: %w", err)
 	}
-	s := &FileSigner{origin: cpOrigin, kid: KIDOf(pub), pub: pub, priv: priv}
+	s := &FileSigner{keys: keys, origin: cpOrigin, kid: KIDOf(pub), pub: pub, priv: priv}
 	withdrawn, err := keys.ActivateSigningKey(ctx, s.kid, pub, now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("signing: activate %s: %w", s.kid, err)

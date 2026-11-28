@@ -1,18 +1,13 @@
-# Tests expected to FAIL today, each waiting on an ADR-0001 defect
-# (docs/adr/0001-transport-fork-bitbang.md, "Defects the fork must close").
+# Tests expected to FAIL today, each with the defect it waits on.
 #
 # The run passes only if exactly these fail, each on a [secure] assertion.
 # When a fix makes one pass, the run fails until its line is removed here, in
 # the same change. Never add a line to make a red run green: only a new
 # security test, written to fail before its fix lands, belongs here.
 #
-# Format: D<defect number> <project> › <describe> › <title>
-
-D2 protocol › ADR-0001 #2 listener registration › an unauthenticated connector cannot evict a registered listener
-D3 protocol › ADR-0001 #3 TURN credentials › TURN credentials live at most 600 s
-D3 protocol › ADR-0001 #3 TURN credentials › an unauthenticated connector is given no TURN credential
-D3 protocol › ADR-0001 #3 TURN credentials › the connector endpoint rate-limits one address
-D4 chromium › ADR-0001 #4 proxy target resolver › a page cannot make the proxy reach a target outside its allowlist
-D5 chromium › ADR-0001 #5 content-frame messages and routing › a foreign origin in the content frame cannot post device-page messages
-D5 chromium › ADR-0001 #5 content-frame messages and routing › app script cannot poison a device's routing so its apps share one origin
-D6 chromium › ADR-0001 #6 peer connection exposure › app script cannot reach its session's RTCPeerConnection
+# Format: <defect> <project> › <describe> › <title>
+#
+# Empty since the alpha-slice integration: the eight ADR-0001 entries this
+# list held (D2 listener eviction, D3 TURN lifetime, minting and rate limit,
+# D4 proxy target bypass, D5 frame messages and routing, D6 peer-connection
+# exposure) are re-expressed for the new flow and pass; see e2e/README.md.
