@@ -253,7 +253,8 @@ self.addEventListener('message', async (event) => {
 // half window (512 KiB) at a time, so this only has to be well under that.
 //
 // BUFFERED_BODY_PIECE: the size a body that had to be read whole (no
-// Request.body: Firefox) is handed over in.
+// Request.body: Firefox) is handed over in, and the largest piece of a
+// streamed one.
 const CONSUMED_REPORT_BYTES = 64 * 1024;
 const BUFFERED_BODY_PIECE = 256 * 1024;
 
@@ -1160,10 +1161,21 @@ async function sendBody(request, bufferedBody, port, upload) {
         const reader = request.body.getReader();
         upload.reader = reader;
         try {
-            while (!upload.stopped) {
+            // A browser may hand the whole body over as one chunk (WebKit
+            // does, for a Blob): cut it to the credit's pieces too. Handed
+            // over whole, it bypassed the credit, and connection.js, which
+            // counts progress per piece, saw none while it sent tens of
+            // megabytes over a slow link and gave up after 30 s.
+            read: while (!upload.stopped) {
                 const { done, value } = await reader.read();
                 if (done) break;
-                if (!(await post(value))) break;
+                if (value.byteLength <= BUFFERED_BODY_PIECE) {
+                    if (!(await post(value))) break;
+                    continue;
+                }
+                for (let off = 0; off < value.byteLength; off += BUFFERED_BODY_PIECE) {
+                    if (!(await post(value.slice(off, off + BUFFERED_BODY_PIECE)))) break read;
+                }
             }
         } catch (e) {
             // Cancelled by upload.stop(), or the page went away.

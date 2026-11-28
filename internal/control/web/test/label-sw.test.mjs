@@ -215,3 +215,46 @@ test('activation at any scope but / unregisters; claim claims', async () => {
     await p;
     assert.equal(ok.calls.claim, 2);
 });
+
+// WebKit hands a Blob body over as one chunk. It goes out in credit-sized
+// pieces, never whole: whole, it bypassed the upload credit, and
+// connection.js, which counts progress per piece, timed a 40 MB upload
+// over a 10 Mbit/s relay out at 30 s (found by e2e/, WebKit, relay).
+test('a streamed body handed over as one large chunk goes out in credit-sized pieces', async () => {
+    const w = load();
+    page(w, '/');
+    const size = 3 * 1024 * 1024 + 17;
+    const body = new Uint8Array(size);
+    for (let i = 0; i < size; i++) body[i] = (i * 31) & 0xff;
+    const pieces = [];
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+            if (msg.type !== 'proxy_request') return;
+            const port = ports[0];
+            let sent = 0;
+            port.onmessage = (m) => {
+                if (m.data.type === 'upload_chunk') {
+                    pieces.push(new Uint8Array(m.data.data));
+                    sent += m.data.data.byteLength;
+                    port.postMessage({ type: 'upload_credit', max: sent + (1 << 20) });
+                } else if (m.data.type === 'upload_end') {
+                    port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080', headers: {} });
+                    port.postMessage({ type: 'proxy_end' });
+                }
+            };
+        },
+    });
+    const e = fetchEvent({ path: '/upload', method: 'POST', clientId: 'page-/' });
+    e.request.body = new ReadableStream({ start(c) { c.enqueue(body.slice()); c.close(); } });
+    w.listeners.fetch(e);
+    assert.equal((await e.responded).status, 200);
+    assert.ok(pieces.length >= 13, `${pieces.length} pieces`);
+    assert.ok(pieces.every((p) => p.byteLength <= 256 * 1024), 'a piece larger than the credit allows');
+    const got = new Uint8Array(size);
+    let off = 0;
+    for (const p of pieces) { got.set(p, off); off += p.byteLength; }
+    assert.equal(off, size);
+    assert.deepEqual(got, body);
+});

@@ -127,7 +127,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 - **Firefox and WebKit raced init.** The frame dropped a `prepare` that arrived while init's
   WebCrypto host check was still running; messages are now handled in order behind init.
 - **Harness limits on Firefox** (Playwright, this container): a second connection in one app origin
-  (after a reload, or a second tab) gathers no candidates, as `e2e/README.md` already records, so
+  (after a reload, or a second tab) gathers no candidates, as `web/tests-runtime/README.md` (Skips) records, so
   O-12, O-15 and the reload spec are `fixme` there; a synthetic paste event's `clipboardData` is ignored, so the paste
   test is skipped there. On WebKit a frame refused by `frame-ancestors` keeps its URL, so O-10 checks
   the document, not the URL.
@@ -255,6 +255,11 @@ against the lease (only the permit's resource, kind and action); reply to a webs
   treats as another session (the marker goes). An unbound logout behaves as before. Residual: a late
   204 for the old session still carries `Set-Cookie` clearing the cookie, so the browser that signed in
   meanwhile is signed out locally (its new session stays live on the CP and ends at its idle expiry).
+- **Integration: a streamed request body in credit-sized pieces** (defect fix, `label-sw.js`).
+  WebKit hands a Blob body to the worker's `request.body` reader as one chunk; the worker passed it
+  on whole, past the upload credit, and `connection.js`, which resets its 30 s "no response" timer
+  per piece, saw no progress while it sent 40 MB or more over the relay (coturn's 10 Mbit/s): the
+  upload ended in "Request timeout". Pieces larger than 256 KiB are now cut, as a buffered body is.
 - **Pending clears** (`lem.clear-pending.v1`) run in the background once D is interactive, never
   ahead of `/v1/me`, at most 2 at a time (`CLEAR_PARALLEL`). An origin that fails waits 30 s before
   the next try, doubling to at most an hour, across loads (`lem.clear-backoff.v1`); a sign-out
