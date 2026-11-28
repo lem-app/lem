@@ -1,72 +1,113 @@
 # ADR-0004: Agent resources, execution providers and local API
 
-- **Status:** Proposed
+- **Status:** Proposed (revision 2, after review 1)
 - **Date:** 2026-11-27
 - **Deciders:** project owner
 - **Depends on:** ADR-0001 (transport), ADR-0002 (identity, enrollment, permits), ADR-0003 (origins)
-- **Settled earlier, not revisited here** ([`docs/reorientation/PLAN.md`](../reorientation/PLAN.md)): the Go agent is forked from a vertical slice of BitBang; a new Go control plane; Harbor is one provider over generic Compose execution; YAGNI (no plugin system, no scheduler).
+- **Settled, not revisited here** ([`PLAN.md`](../reorientation/PLAN.md) at `e14a243`):
+  - a Go agent forked from a vertical slice of BitBang, and a new Go control plane;
+  - **Harbor is removed** (decision 5);
+  - **sharing is post-alpha** and will be enabled from the dashboard; until then everything is owner-only (decision 8);
+  - tmux prefix and copy-mode stay enabled, linger needs explicit consent, the same local user is the owner on the socket, and retention is 30 days (decision 9);
+  - YAGNI: no plugin system and no scheduler.
 
-Evidence markers: **[V `path:line`]** means verified by reading the source at the pinned SHA. **[A]** means assumed and to be checked in the P1 spike. Upstream pins: bitbang-cli `4d1610a`, p2claw-agent `4b62d41`. Lem paths are under `server/app/` at `refactor/platform` `b8801ac`.
+Evidence markers:
 
-Scope tags: **ALPHA** means built for the alpha slice (enrol two machines, open a persistent terminal on each, view one published local port). **LATER** means sketched only, to show that it fits without changing the ALPHA interfaces.
+- **[V `path:line`]** — verified by reading the source at the pinned SHA.
+- **[V tmux 3.4]** — checked on this machine's tmux 3.4, using a private `-S` socket and an empty `HOME`, during the ADR's preparation.
+- **[A]** — assumed; check it in the P1 spike, especially at the tmux 3.2 floor.
+
+Pins: bitbang-cli `4d1610a`, p2claw-agent `4b62d41`. Lem paths are under `server/app/` at `b8801ac`.
+
+Scope tags:
+
+- **ALPHA** — built for the alpha slice: enrol two machines, open a persistent terminal on each, publish and view one local port. Everything in the alpha is owner-only.
+- **P5** — specified here because PLAN schedules it at P5 (local API and CLI).
+- **LATER** — sketched only, to show it fits without changing ALPHA interfaces.
 
 ---
 
 ## 1. Context
 
-The requirements are R5 (persistent terminals), R6 (publish a port), R11 (safe operations), R13–R15 (execution, workspaces, a programmable lifecycle), §5.3–5.4 of the brief, its §7 and its §8 threat table. What exists today:
+The requirements are brief R5, R6, R11, R13–R15, §5.3–5.4, §7 and the §8 threat table.
 
-- **Lem host (Python).** Lem has no terminals, no process execution, no local socket and no resource CLI [V per `lem-host.md` §3]. Some of its invariants are worth keeping:
-  - the strict port resolver, which returns `None` rather than guessing [V `services/status.py:334-379`, `:405-439`];
-  - the router, which never falls through to the local API [V `tunnel/router.py:157`];
-  - at most one active job per service, enforced by a partial unique index [V `jobs/db.py:42-67`];
-  - orphaned jobs are failed on restart [V `jobs/db.py:69-95`];
-  - bind posture is read from the real socket [V `security.py:353-400`];
-  - errors are RFC 7807 problems [V `security.py:522`].
-- **The anti-pattern to remove.** An authorised tunnel peer gets the root API token stamped onto its requests [V `tunnel/http_proxy.py:610-617`].
-- **Harbor** is av/harbor, an AI-stack Compose catalog, pinned at v0.3.20. From v0.4.0 its compose files moved to `services/<name>/`, which Lem's scanner cannot read. Lem drives it through `harbor.sh` subprocesses, and installed ports probably bind `0.0.0.0` [V/I per `lem-host.md` §2].
-- **BitBang fork (Go).**
-  - A per-session handler interface [V `internal/streamtype/streamtype.go:35-56`].
-  - Handler sets built per peer from that peer's grant, so ungranted stream types do not exist for the session [V `cmd/bitbang/serve_scope.go:38-80`].
-  - No SYN is accepted before the handshake completes [V `internal/session/session.go:140-153`]. Unknown stream types are rejected [V `session.go:181-185`].
-  - A PTY shell handler with `ForcedArgv`, `ForcedEnv`, `ViewOnly` and `AcquireSlot` [V `internal/streamtype/shell.go:341-412`]. It refuses client argv when pinned [V `shell.go:599-612`].
-  - tmux sharing that runs `attach-session` / `attach-session -r` through that handler [V `internal/share/worker.go:136-137`, `:426-439`]. It requires tmux ≥ 3.2 [V `internal/share/tmux.go:177`] and sanitises the attach environment [V `tmux.go:222`].
-  - An HTTP proxy with a fixed-target mode [V `internal/streamtype/http.go:96-103`, `:698-700`]. Even pinned, it can still re-point its target on a same-host probe redirect [V `http.go:144-160`, `:270-282`]. Its dynamic mode re-targets per request [V `http.go:701-745`].
-  - An `Authorize` hook where the access code is checked today [V `internal/peer/connection.go:93-103`], and `Access` roles `control`/`view` [V `internal/protocol/swsp.go:62-67`].
-  - BitBang has **no persistence**: a shell dies with its stream [V per `bitbang.md` §7].
-- **p2claw (patterns only).**
-  - A Unix socket checked with `peer_cred` [V `crates/agent/src/local_api.rs:298-349`] and a parent-directory ownership check [V `local_api.rs:364`].
-  - A write-then-wait-for-ack-or-pending contract [V `local_api.rs:700-760`].
-  - A versioned route file whose downgrade guard makes older binaries refuse it [V `crates/agent/src/routes.rs:64-69`, `:470`].
-  - A degraded-empty-table guard [V `routes.rs:287-342`].
-  - Atomic 0600 writes [V `routes.rs:546`, `:584-587`].
-  - Its defaults are the wrong way round for Lem: routes are public by default, and the coordinator overwrites app auth [V `coord_conn.rs:778`].
+### Lem host (Python)
+
+The Python host has no terminals, no execution, no local socket and no resource CLI [V per `lem-host.md` §3]. These invariants are carried over as principles:
+
+- The strict port resolver returns `None` rather than guess [V `services/status.py:334-379`, `:405-439`]. Its regex accepts `0.0.0.0:` and never checks the bind address, so refusing non-loopback bindings is new logic.
+- The router never falls through to the local API [V `tunnel/router.py:157`].
+- One active job per service, enforced by a partial unique index [V `jobs/db.py:42-67`]. Orphaned jobs are failed on restart [V `jobs/db.py:69-95`].
+- Errors are RFC 7807 problems [V `security.py:522`].
+
+The anti-pattern to remove: an authorised tunnel peer gets the root token stamped onto its requests [V `tunnel/http_proxy.py:610-617`].
+
+### BitBang fork (Go)
+
+What the fork already provides:
+
+- A per-session `StreamHandler` interface [V `internal/streamtype/streamtype.go:35-56`].
+- Handler sets built per peer [V `cmd/bitbang/serve_scope.go:38-80`]. The same function also builds an in-process `HTTPLocal` dispatcher [V `:66-77`], which Lem does not build.
+- No SYN before the handshake [V `internal/session/session.go:140-153`]. A SYN without `type` defaults to `http` [V `:176-178`]. Unknown types are rejected [V `:181-185`].
+- `ShellHandler`:
+  - `ForcedArgv`, `ForcedEnv`, `ViewOnly`, `AcquireSlot`, `MaxConcurrent` and the console mirrors [V `internal/streamtype/shell.go:341-412`];
+  - refuses client argv when pinned, and then ignores client env and cwd [V `shell.go:599-641`];
+  - the SYN payload `shellOpen` has `pty` defaulting to `false` [V `shell.go:538-547`];
+  - **FIN does not end the process**: `OnFIN` only closes stdin, which is a no-op for a PTY [V `shell.go:910-946`]. SIGHUP is sent only from `OnReset` [V `:918-930`] and `Close` [V `:488-535`].
+- tmux share:
+  - forced `attach-session` / `attach-session -r` [V `internal/share/worker.go:136-137`, `:426-439`];
+  - a tmux ≥ 3.2 floor [V `internal/share/tmux.go:177`];
+  - `AttachEnv`, which only drops `TMUX`/`TMUX_PANE` and fixes `TERM` [V `tmux.go:222-245`].
+
+The fork's proxy re-points its target in three places:
+
+1. the connect-time probe redirect [V `internal/streamtype/http.go:144-160`];
+2. the **per-request redirect, which also follows the redirect server-side** (`return nil`) [V `http.go:520-540`];
+3. dynamic mode [V `http.go:701-745`].
+
+`allowRebind` [V `http.go:270-282`] gates the first two. Fixed-target resolution [V `http.go:96-103`, `:698-700`] is sound on its own. Insecure TLS for "local" targets is in `http.go:299-303` and in `wsDialerInsecure` [V `websocket.go:38-43`]. `localdns` opens UDP mDNS listeners [V `internal/localdns/localdns.go:174-180`].
+
+Today the access code is checked in the `Authorize func(code string) (protocol.Access, bool)` hook [V `internal/peer/connection.go:93-103`]. A permit verifier needs a **new hook signature**; it is not a drop-in replacement.
+
+### p2claw (patterns only)
+
+- A `peer_cred` socket check that closes the connection without writing anything [V `crates/agent/src/local_api.rs:298-349`].
+- A directory ownership check [V `local_api.rs:364-391`].
+- Write-then-wait for ack, or report pending [V `local_api.rs:700-760`].
+- Atomic 0600 writes [V `routes.rs:546`, `:584-587`]. Three gaps that Lem fixes: the mode applies only when the temp file is created, the parent directory is never fsynced, and the in-memory table is swapped before the write [V `routes.rs:364-373`].
+- **Its downgrade guard does not keep the file.** A newer schema is classed `Corrupt`, the file is renamed aside, and the table starts empty [V `routes.rs:299-318`, `:470-475`]. Lem's rule (§8) is stricter and is new, not a port.
+- The coordinator overwrites an app's auth [V `coord_conn.rs:778`]. Lem inverts this.
 
 ## 2. Decision (summary)
 
-1. **One resource model, persisted on the agent.**
-   - The agent is the source of truth for what exists on its machine. The control plane holds a cache fed by inventory.
-   - Kinds: `machine`, `terminal`, `app`, `operation` (ALPHA); `workspace`, `workload`, `volume`, `installation` (LATER).
-2. **Persistent terminals use tmux in the alpha, not PTYs held by the agent** (§5.1).
-   - The tmux server runs in its own `systemd --user` unit with a Lem-only socket and config.
-   - Attachments reuse the fork's `ShellHandler` with a forced `tmux attach` argv. Read-only attaches add `ViewOnly` and `-r`, the same double enforcement as `bitbang share`.
-3. **Apps are host-owned fixed routes.**
-   - Each route has exactly one upstream, chosen when the route is created. In the alpha that is a literal loopback `addr:port`; later it can also be a container target resolved strictly.
-   - Clients never choose targets. The agent never falls through to itself: it has no TCP listener at all.
-   - The fork's dynamic proxy and its probe re-targeting are deleted, not configured off.
-4. **Providers are small, separate interfaces per resource kind**, each with explicit `Capabilities()`. An unsupported capability returns `unsupported`; it is never emulated.
-5. **Every mutation is an `Operation`.** It carries an idempotency key, the generation it expects, a state machine and cancellation. Operations from the local API and from the control plane share one queue.
-6. **The agent authorises streams and operations itself**, from an ADR-0002 `Grant`, and applies two local ceilings the control plane cannot raise:
-   - each resource has an **audience**, default `owner`;
-   - the machine has a **sharing ceiling**, default `none`, which can be changed only through the local socket.
-7. **Inventory flows one way, agent → control plane.** Nothing the control plane sends in an ack or snapshot changes local state; only explicit, authorised operations do.
-8. **Local API:** HTTP/1.1 JSON over a Unix socket, authorised by the peer UID. The `lem` CLI is the same binary as the agent and is a thin client of that socket.
+1. **The agent is the source of truth** for what exists on its machine. The control plane holds a cache fed by inventory snapshots. ALPHA kinds are `terminal`, `app` and `operation`.
+2. **Persistent terminals use tmux.**
+   - A dedicated `lem-tmux.service` (`systemd --user`) runs the tmux server on a Lem-only socket with a Lem-only config.
+   - The agent never starts a tmux server itself (`-N` on every command).
+   - Attachments run the fork's `ShellHandler` behind a specified adapter (§4.1.3).
+3. **Apps are fixed, host-owned routes.** In the ALPHA the upstream is a literal `127.0.0.1` or `::1` and a port.
+   - All three re-targeting paths of the fork's proxy are removed.
+   - A dial-time guard independently enforces loopback, the exact address and port, and a listener owned by the agent's UID.
+   - The agent has no TCP listener and builds no in-process HTTP handler.
+4. **One ALPHA way to publish an app: the dashboard**, through `operation.request{kind: app.create}`.
+   - The dashboard already needs that path to create terminals, so publishing adds one operation kind and one form.
+   - The local socket and CLI would add a second authenticated surface for the same outcome. They stay at P5 as PLAN schedules (§10).
+5. **Providers are small interfaces, one per kind**, with explicit capabilities. A capability the provider lacks returns `unsupported`; it is never emulated.
+6. **Mutations are operations.**
+   - Each has an idempotency key, write-ahead persistence and reconcile-on-restart.
+   - At most one active operation per resource.
+   - No cancellation in the ALPHA: every ALPHA operation is a single sub-second step.
+7. **Owner-only authorisation in the agent.**
+   - Every stream open and every operation needs an ADR-0002 `Grant` whose principal is the enrolled owner.
+   - Inventory flows one way: nothing in an ack changes local state.
+   - The policy epoch and revocations are persisted.
 
 ## 3. Resource model
 
-### 3.1 Identifiers and common envelope (ALPHA)
+### 3.1 Identifiers and envelope (ALPHA)
 
-IDs are opaque and generated by the agent: `<prefix>_<ULID>`. Prefixes are `mch` (the machine ID itself comes from ADR-0002), `trm`, `app`, `op`; LATER also `wsp`, `wkl`, `vol`, `ins`. Labels are user-chosen display strings (≤ 64 bytes UTF-8, no control characters). A label is never used as a runtime identifier.
+- **IDs** are opaque, `<prefix>_<ULID>`, generated by the agent. Prefixes are `trm`, `app` and `op`; LATER adds `wsp`, `wkl` and `vol`. The machine ID comes from ADR-0002.
+- **Labels** are at most 64 bytes of UTF-8, with no control characters and no `#`. They are display-only and are never passed to tmux or to a shell.
 
 ```go
 package resource
@@ -74,14 +115,12 @@ package resource
 type Kind string
 
 const (
-    KindMachine      Kind = "machine"
-    KindTerminal     Kind = "terminal"
-    KindApp          Kind = "app"
-    KindOperation    Kind = "operation"
-    KindWorkspace    Kind = "workspace"    // LATER
-    KindWorkload     Kind = "workload"     // LATER
-    KindVolume       Kind = "volume"       // LATER
-    KindInstallation Kind = "installation" // LATER
+    KindTerminal  Kind = "terminal"
+    KindApp       Kind = "app"
+    KindOperation Kind = "operation"
+    KindWorkspace Kind = "workspace" // LATER
+    KindWorkload  Kind = "workload"  // LATER
+    KindVolume    Kind = "volume"    // LATER
 )
 
 type Ref struct {
@@ -89,38 +128,31 @@ type Ref struct {
     ID   string `json:"id"`
 }
 
-type Audience string
-
-const (
-    AudienceOwner  Audience = "owner"  // only the enrolled owner principal (default)
-    AudienceShared Audience = "shared" // principals holding a grant, within the machine ceiling
-)
-
-// Meta is common to every persisted resource.
 type Meta struct {
-    Ref                Ref       `json:"ref"`
-    Label              string    `json:"label"`
-    WorkspaceID        string    `json:"workspace_id,omitempty"` // LATER; empty = machine-level
-    Audience           Audience  `json:"audience"`
-    Generation         uint64    `json:"generation"`          // bumped on every spec/desired change
-    ObservedGeneration uint64    `json:"observed_generation"` // last generation the provider acted on
-    CreatedAt          time.Time `json:"created_at"`
-    UpdatedAt          time.Time `json:"updated_at"`
-    CreatedBy          string    `json:"created_by"` // "local:uid=1000" or "<iss>|<sub>"; audit display only
+    Ref         Ref       `json:"ref"`
+    Label       string    `json:"label"`
+    WorkspaceID string    `json:"workspace_id,omitempty"` // LATER; empty = machine-level
+    CreatedAt   time.Time `json:"created_at"`
+    UpdatedAt   time.Time `json:"updated_at"`
+    Recovered   bool      `json:"recovered,omitempty"` // adopted after state loss (§8)
 }
 ```
 
-`WorkspaceID` is the only hook a later workspace needs on existing kinds. A terminal or app inside a workspace is still a `terminal` or `app`.
+There is no audience field in the ALPHA: every resource is owner-only by construction. Sharing adds an audience field later, additively (§6.4).
 
 ### 3.2 Terminal session (ALPHA)
 
 ```go
 type TerminalSpec struct {
-    Cwd  string `json:"-"` // absolute, existing, owned by agent UID; default $HOME. Never leaves the agent.
-    Cols uint16 `json:"cols"`
-    Rows uint16 `json:"rows"`
-    // No argv and no env in ALPHA. The session runs the user's login shell from
-    // getpwuid(3), not $SHELL, as [shell, "-l"]. Arbitrary commands are workloads (LATER).
+    // Cwd: absolute; resolved with filepath.EvalSymlinks; the resolved path must be a
+    // directory owned by the agent UID; it must contain no '#' (tmux format-expands -c,
+    // and "#(…)" executes [V tmux 3.4]). Default: $HOME from getpwuid(3).
+    // Cwd is kept locally and never sent to the control plane.
+    Cwd  string `json:"cwd,omitempty"`
+    Cols uint16 `json:"cols"` // 2..1000
+    Rows uint16 `json:"rows"` // 2..1000
+    // No argv and no env. The shell is the login shell from getpwuid(3), not $SHELL,
+    // run as [shell, "-l"]. Arbitrary commands are workloads (LATER).
 }
 
 type TerminalState string
@@ -130,18 +162,18 @@ const (
     TermRunning  TerminalState = "running"
     TermStopping TerminalState = "stopping"
     TermStopped  TerminalState = "stopped" // stopped explicitly
-    TermExited   TerminalState = "exited"  // the shell exited; ExitCode is set
-    TermLost     TerminalState = "lost"    // tmux server or host went away (reboot, crash)
+    TermExited   TerminalState = "exited"  // no live pane remains
+    TermLost     TerminalState = "lost"    // positive evidence that the server or host went away (§4.1.2)
     TermFailed   TerminalState = "failed"  // creation failed
 )
 
 type TerminalStatus struct {
     State          TerminalState `json:"state"`
-    ExitCode       *int          `json:"exit_code,omitempty"`
-    Attached       int           `json:"attached"` // live attachments, counted by the agent
+    ExitCode       *int          `json:"exit_code,omitempty"` // the initial pane's code, if it was recorded
+    Attached       int           `json:"attached"`            // live attachments counted by the agent
     LastAttachedAt *time.Time    `json:"last_attached_at,omitempty"`
-    Reason         string        `json:"reason,omitempty"` // error code (§7), never free text from tmux
-    // Local only, never sent to the control plane: tmux session name, server PID, boot_id.
+    Unavailable    bool          `json:"unavailable,omitempty"` // tmux unreachable right now; State is last known
+    // Local only: tmux session name, initial pane id, server pid, boot_id.
 }
 ```
 
@@ -152,42 +184,35 @@ type UpstreamKind string
 
 const (
     UpstreamLoopback  UpstreamKind = "loopback"  // ALPHA
-    UpstreamContainer UpstreamKind = "container" // LATER: workload + container port, resolved strictly
+    UpstreamContainer UpstreamKind = "container" // LATER
 )
 
 type Upstream struct {
-    Kind UpstreamKind `json:"kind"`
-    // loopback: Addr must be exactly 127.0.0.1 or ::1, and Port 1..65535.
-    // Hostnames, "localhost", other 127/8 addresses and IPv4-mapped forms are refused.
-    Addr netip.Addr `json:"addr,omitempty"`
-    Port uint16     `json:"port"`
-    // container (LATER):
-    WorkloadID    string `json:"workload_id,omitempty"`
-    ContainerPort uint16 `json:"container_port,omitempty"`
+    Kind UpstreamKind   `json:"kind"`
+    Addr netip.AddrPort `json:"addr"` // loopback: exactly 127.0.0.1 or ::1, port 1..65535
+    // container (LATER): WorkloadID, ContainerPort
 }
 
 type AppSpec struct {
-    Upstream  Upstream `json:"upstream"`
-    Scheme    string   `json:"scheme"`    // ALPHA: "http" only. "https" LATER, with explicit verify settings.
-    WebSocket bool     `json:"websocket"` // whether app-ws streams are allowed
+    Upstream Upstream `json:"upstream"`
+    // Scheme is always "http" in the ALPHA, with WebSocket always allowed: dev servers need it for HMR.
 }
 
 type AppReachability string
 
 const (
-    AppUnknown     AppReachability = "unknown"
-    AppReachable   AppReachability = "reachable"   // a TCP connect to the exact upstream succeeded
-    AppUnreachable AppReachability = "unreachable" // nothing is listening; the route still exists
+    AppReachable      AppReachability = "reachable"       // a TCP connect succeeded and the listener is ours
+    AppUnreachable    AppReachability = "unreachable"     // nothing is listening
+    AppForeignListener AppReachability = "foreign_listener" // the listener belongs to another UID (§4.2)
 )
-
-type AppStatus struct {
-    Published    bool            `json:"published"` // false while being created, deleted or quarantined
-    Reachability AppReachability `json:"reachability"`
-    Reason       string          `json:"reason,omitempty"`
-}
 ```
 
-Registering a port that nothing is listening on yet is allowed; a dev server often starts later. The only probe is a single TCP connect to the exact `addr:port`, with a 1 s timeout, when the route is created and then every 30 s while it is published. The agent never scans ports and never discovers them.
+`app.create` takes `{label, port, addr?}`:
+
+- If `addr` is omitted, the agent probes `127.0.0.1:port`, then `[::1]:port`. It pins the first one that answers, or `127.0.0.1` if neither does.
+- After creation the upstream never changes, and no other address is tried at stream time.
+- A port with nothing listening is accepted: a dev server often starts later.
+- The only probe is a single TCP connect to the pinned address, with a 1 s timeout, every 30 s.
 
 ### 3.4 Operation (ALPHA)
 
@@ -198,63 +223,70 @@ const (
     OpTerminalCreate OpKind = "terminal.create"
     OpTerminalStop   OpKind = "terminal.stop"
     OpAppCreate      OpKind = "app.create"
-    OpAppUpdate      OpKind = "app.update" // label, websocket, audience (within the ceiling, §6.3)
     OpAppDelete      OpKind = "app.delete"
-    // LATER: workspace.{create,start,stop,delete}, workload.{create,start,stop,delete},
-    //        volume.delete, installation.{plan,apply,upgrade,rollback,uninstall}
 )
 
 type OpState string
 
 const (
-    OpQueued     OpState = "queued"
-    OpRunning    OpState = "running"
-    OpCancelling OpState = "cancelling"
-    OpSucceeded  OpState = "succeeded"
-    OpFailed     OpState = "failed"
-    OpCancelled  OpState = "cancelled"
+    OpQueued    OpState = "queued"
+    OpRunning   OpState = "running"
+    OpSucceeded OpState = "succeeded"
+    OpFailed    OpState = "failed"
 )
 
 type Operation struct {
-    ID           string     `json:"id"`  // "op_…", generated by the agent
-    Key          string     `json:"key"` // idempotency key, generated by the requester
-    Origin       string     `json:"origin"` // "local" | "control"
-    Kind         OpKind     `json:"kind"`
-    Target       Ref        `json:"target"` // for *.create, the machine; otherwise the resource
-    Result       *Ref       `json:"result,omitempty"` // the resource created
-    IfGeneration *uint64    `json:"if_generation,omitempty"`
-    RequestHash  [32]byte   `json:"-"` // SHA-256 of the canonical request; detects key reuse
-    State        OpState    `json:"state"`
-    Phase        string     `json:"phase,omitempty"`    // provider-defined, e.g. "pulling" (LATER)
-    Progress     int        `json:"progress,omitempty"` // 0..100 when known
-    Error        *Error     `json:"error,omitempty"`
-    Cancellable  bool       `json:"cancellable"`
-    CreatedAt    time.Time  `json:"created_at"`
-    FinishedAt   *time.Time `json:"finished_at,omitempty"`
-    // Local journal only, never sent: the full request, Error.Detail, provider stderr (bounded).
+    ID          string     `json:"id"`        // "op_…", generated by the agent
+    Key         string     `json:"key"`       // idempotency key from the requester
+    Principal   string     `json:"principal"` // "<iss>|<sub>" or "local:uid=N" (P5)
+    Kind        OpKind     `json:"kind"`
+    Target      Ref        `json:"target"`   // the resource; for *.create, the new resource's Ref
+    RequestHash [32]byte   `json:"-"`        // SHA-256 of the canonical args, computed by the agent
+    State       OpState    `json:"state"`
+    Error       *Error     `json:"error,omitempty"`
+    CreatedAt   time.Time  `json:"created_at"`
+    FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
 ```
 
 Rules:
 
-- **Idempotency.** `(Origin, Key)` is unique. A retry with the same key and the same `RequestHash` returns the existing operation. The same key with a different hash fails with `idempotency_mismatch`. Finished operations are kept for 7 days or the last 1,000, whichever is larger. Keys must stay unique for at least that long; ULIDs are.
-- **One active mutating operation per resource.** This ports `jobs/db.py:42-67`. A second one fails with `busy`, and the response carries the active operation's ID. `*.create` operations are not serialised against each other.
-- **Generations.** The agent bumps `Generation` on every accepted spec or desired-state change. `IfGeneration`, when present, must equal the current generation, otherwise the operation fails with `generation_conflict`. Inventory carries both generations, so the dashboard can show "applying".
-- **Cancellation.** A queued operation goes straight to `cancelled`. A running one goes to `cancelling`, and its provider context is cancelled. The provider's return value sets the final state, and the resource is then reconciled and reported as it really is. Every ALPHA operation reports `Cancellable=false` once it is running, because each is one sub-second tmux or bookkeeping step. A cancel request then fails with `not_cancellable`; the agent does not pretend.
-- **Restart.** When the agent starts, every `queued` or `running` operation is reconciled before new work is accepted. If the provider observes that the resource is already in the requested state, the operation becomes `succeeded`. Otherwise it becomes `failed` with `interrupted`. This improves on Lem's blanket orphan failure (`jobs/db.py:69-95`): a `terminal.create` that finished in tmux but not on disk must not produce a second shell on retry. LATER providers may declare an operation kind resumable, and the agent then re-queues it instead.
+- **Idempotency.**
+  - `(Principal, Key)` is unique.
+  - Same key and same hash: the existing operation comes back, whatever state it is in, `failed` included.
+  - Same key, different hash: `idempotency_mismatch`.
+  - To retry a failed operation, the client sends a **new** key. Transport-level resends reuse the key.
+  - `Error.Retryable` means "a new request may succeed".
+  - Finished operations are kept for 30 days (decision 9).
+- **Serialisation.**
+  - One worker per resource. Operations on different resources run concurrently.
+  - A second mutating operation on a resource with one queued or running fails immediately with `busy`, carrying the active operation's ID.
+- **Write-ahead.** Before it touches tmux or the network, `terminal.create` persists in a single atomic write:
+  - the operation as `running`;
+  - the new resource row as `starting`, with its ID and therefore its tmux name `lem-<id>`.
+
+  Only then does it run `new-session`, and it persists `running` afterwards. `app.create` and the deletes persist their rows before they report success.
+- **Restart.** No new work is accepted until every `queued` or `running` operation has been reconciled:
+  - `running` operations are checked with `Observe`. If the resource is in the target state, the operation becomes `succeeded`; otherwise it becomes `failed`/`interrupted`, and a `starting` row becomes `failed`.
+  - `queued` operations become `failed`/`interrupted`. They are not re-run, because the requester may have given up.
+- **LATER, additive.**
+  - A `cancelling` state, `operation.cancel`, and `Cancellable` for long-running operations.
+  - `generation`/`observed_generation`, and `If-Match` once desired and observed state can diverge (workloads).
+  - `Phase`/`Progress`.
 
 ### 3.5 LATER kinds (sketch)
 
-| Kind | Key spec fields | States |
+| Kind | Spec | States |
 |---|---|---|
-| `workspace` | runtime `native`/`container`, source (`dir` or git URL), working dir, volume refs, resource profile | `creating → ready → running → stopped → deleting → deleted`, plus `error`, `degraded` |
-| `workload` | argv **array** or image digest/Compose project, env refs (host-local secret names, never values), restart policy, limits | `pending → running → exited(code) / failed / stopped` |
-| `volume` | host path or named engine volume, owning workspace, retention `retain`/`delete` | `present → deleting → deleted`. Deleting a volume is its own operation with its own action (`volume.delete`); it is never a side effect. |
-| `installation` | catalog recipe + revision + digests, approved plan hash, volume refs, app refs | `queued → planning → applying → health-check → ready`, or `failed` / `rollback-required` (brief §7.2). `ready` only after the health check passes. |
+| `workspace` | runtime `native`/`container`, source directory or git URL, volume refs | `creating → ready → running → stopped → deleting → deleted`, plus `error` |
+| `workload` | argv **array**, or image digest / Compose project; names of host-local secrets, never their values; limits | `pending → running → exited(code)`, `failed` or `stopped` |
+| `volume` | path or engine volume, retention | `present → deleting → deleted`. Deleting is its own operation with its own action. |
 
-## 4. Provider interfaces
+Compose/OCI app installs (PLAN P6) are workloads plus an app route whose upstream is `container`. There is no catalog adapter.
 
-Each provider is a concrete Go type that the agent's `main` wires to its kind. There is no registry, no discovery and no loading. Interfaces are per kind; there is no universal `Provider` with ten verbs.
+## 4. Providers
+
+Each provider is a concrete type that `main` wires to its kind. There is no registry, no loading and no universal provider interface.
 
 ```go
 package provider
@@ -262,26 +294,19 @@ package provider
 type Capability string
 
 const (
-    // terminal
-    CapTermPersistent          Capability = "terminal.persistent"
-    CapTermViewOnly            Capability = "terminal.view_only"
-    CapTermExitStatus          Capability = "terminal.exit_status"
+    CapTermPersistent           Capability = "terminal.persistent"
     CapTermSurvivesAgentRestart Capability = "terminal.survives_agent_restart"
-    CapTermSurvivesReboot      Capability = "terminal.survives_reboot" // always false; reported so the UI does not imply it
-    // app
-    CapAppLoopback  Capability = "app.upstream.loopback"
-    CapAppContainer Capability = "app.upstream.container" // LATER
-    CapAppWebSocket Capability = "app.websocket"
-    // LATER: workload.limits.{cpu,memory,pids}, workload.isolation.container, workload.logs,
-    //        workload.exec, volume.quota, compose
+    CapTermViewOnly             Capability = "terminal.view_only" // false in ALPHA (§6.4)
+    CapAppLoopback              Capability = "app.upstream.loopback"
+    CapAppContainer             Capability = "app.upstream.container" // LATER
 )
 
 type Capabilities struct {
-    Provider  string              `json:"provider"`  // "tmux", "loopback", …
+    Provider  string              `json:"provider"`
     Available bool                `json:"available"`
-    Reason    string              `json:"reason,omitempty"` // e.g. "tmux >= 3.2 not found"
+    Reason    string              `json:"reason,omitempty"` // e.g. "tmux >= 3.2 not found", "systemd --user not running"
     Version   string              `json:"version,omitempty"`
-    Has       map[Capability]bool `json:"has"` // absent key = false
+    Has       map[Capability]bool `json:"has"` // a missing key means false
 }
 ```
 
@@ -292,12 +317,9 @@ type AttachMode string
 
 const (
     AttachControl AttachMode = "control"
-    AttachView    AttachMode = "view"
+    AttachView    AttachMode = "view" // LATER: refused with unsupported in ALPHA
 )
 
-// AttachCommand is what the fork's ShellHandler runs as ForcedArgv/ForcedEnv.
-// Returning argv, rather than a live PTY, is what lets the fork's handler stay as it is,
-// and lets a LATER container provider return "podman exec -it … tmux attach …".
 type AttachCommand struct {
     Argv []string
     Env  []string
@@ -305,160 +327,221 @@ type AttachCommand struct {
 
 type TerminalProvider interface {
     Capabilities(ctx context.Context) Capabilities
-    // Create is idempotent on id: if a session for id already exists, it returns its status.
+    // Create is idempotent on id: if lem-<id> already exists on the current server, it returns its status.
     Create(ctx context.Context, id string, spec TerminalSpec) (TerminalStatus, error)
-    // Observe reports every id in one call (one tmux list-panes). Sessions on Lem's
-    // tmux server that match no id are returned in orphans. They are never killed or adopted
-    // automatically.
-    Observe(ctx context.Context, ids []string) (status map[string]TerminalStatus, orphans []string, err error)
+    // Observe uses one tmux call. Unreachable tmux gives err=unavailable and no state changes.
+    // orphans lists lem-trm_* sessions with no row.
+    Observe(ctx context.Context, ids []string) (map[string]TerminalStatus, []string /*orphans*/, error)
     // Stop is idempotent: an absent session returns nil.
     Stop(ctx context.Context, id string) error
-    // Attach returns the forced command for one attachment. It errors with not_found
-    // if the session is not running, and with unsupported for AttachView without CapTermViewOnly.
     Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
 }
 ```
 
-How the tmux implementation works ([A] for tmux flag behaviour, to verify in the spike against the distro floor):
+A later container provider returns `podman exec -it … tmux attach …` from `Attach`, and the interface does not change.
 
-- **Server.**
-  - A separate unit, `lem-tmux.service` (`systemd --user`), runs `tmux -D -S %t/lem/tmux.sock -f <lem>/tmux.conf`. `-D` is foreground mode, tmux ≥ 3.2, and it implies `exit-empty off`.
-  - The agent unit has `Wants=`/`After=` on it, but **no** `PartOf=`/`BindsTo=`. Restarting or upgrading the agent therefore leaves the tmux server, and the shells it holds, running.
-  - Without systemd (some WSL setups, the test harness), the agent starts the server itself with `setsid`. It then reports `survives_agent_restart=false` unless `/proc/<tmux pid>/cgroup` differs from its own cgroup.
-- **Isolation.**
-  - `-S` points at a Lem-only socket; `-f` gives Lem's own config, so `~/.tmux.conf` is not read.
-  - The config sets `status off`, `history-limit 10000`, `remain-on-exit on` (so the agent can read `#{pane_dead_status}`), `update-environment ""`, `set-clipboard off` and `default-terminal tmux-256color`.
-  - The attach environment is the fork's `share.AttachEnv` [V `tmux.go:222`].
-- **Names.** The tmux session name is `lem-<id>`, generated by the agent, and every target uses exact match (`-t =lem-<id>`), so `trm_ab` can never resolve to `trm_abc`. A label is never passed to tmux.
-- **Create.** `new-session -d -s lem-<id> -x <cols> -y <rows> -c <cwd> -- <shell> -l`. The argv is always at least two elements, so tmux execs it directly with no `sh -c` [A].
-- **Observe.** One `list-panes -a -F '#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{session_attached}'` call.
-  - A dead pane becomes `exited(code)`, and the agent then kills that tmux session.
-  - A missing server, or a changed `/proc/sys/kernel/random/boot_id`, turns every `running` session into `lost`.
-- **Attach.** Control mode runs `tmux -S … attach-session -t =lem-<id>`. View mode adds `-r` (read-only plus ignore-size in tmux ≥ 3.2 [V comment at `shell.go:367-377`]), and the agent also sets `ShellHandler.ViewOnly=true`.
+#### 4.1.1 Server, socket and config
 
-### 4.2 App upstream resolution (ALPHA, implementation `loopback`)
+**Units.**
+
+- `lem-tmux.service` runs `tmux -D -S %t/lem-tmux/tmux.sock -f <lem>/tmux.conf`, with `RuntimeDirectory=lem-tmux` (mode 0700) and `Restart=on-failure`. `-D` runs the server in the foreground and takes no command [V tmux 3.4: `-D new-session` is a usage error].
+- The agent unit has `Wants=`/`After=lem-tmux.service` but **no** `PartOf=`/`BindsTo=`, so restarting or upgrading the agent leaves the shells running.
+- The agent's own socket directory is a separate `RuntimeDirectory=lem` (0700). Because the two units own separate directories, stopping one never deletes the other's socket.
+
+**The agent never starts a tmux server.**
+
+- Every tmux command the agent issues carries `-N` [V tmux 3.4: with no server it exits 1 and starts nothing; presence at 3.2 is A].
+- Without `-N`, an absent server would be auto-started by the agent's own command [V tmux 3.4]. That server would read `~/.tmux.conf` [V tmux 3.4] and live in the agent's cgroup.
+- If the server is unreachable, the provider returns `unavailable`. The agent never falls back to a server of its own.
+
+**Requirements.**
+
+- `systemd --user` is required. Without it, `Capabilities.Available=false` with a reason; there is no setsid fallback.
+- The end-to-end harness's agent containers run a user manager.
+
+**`tmux.conf`, which Lem owns.**
+
+- Set: `status off`, `history-limit 10000`, `update-environment ""`, `set-clipboard off`, `default-terminal tmux-256color`.
+- The prefix and copy-mode stay at tmux defaults (decision 9).
+- `remain-on-exit` is **not** set globally (§4.1.2).
+
+**Environment.**
+
+- The shells' environment comes from the tmux server, which inherits the user manager's environment. Using `-l` makes the login shell read the user's profile, so `PATH` additions apply.
+- The attach client's environment is an explicit `ForcedEnv`: `TERM=xterm-256color`, plus `HOME`, `PATH`, `LANG` and `LC_*` from the user manager.
+- The attach argv carries `-u` (UTF-8) [A].
+
+#### 4.1.2 Commands and state rules
+
+**Names and targets.**
+
+- Sessions are named `lem-<id>`, where `<id>` is generated by the agent and contains no `#`. tmux also format-expands session names [V tmux 3.4: `#(…)` in `-s` executed].
+- Every target uses exact match, `-t =lem-<id>`. Without `=`, `kill-session -t lem-trm_ab` exited 0 and **killed `lem-trm_abc`** when `lem-trm_ab` did not exist [V tmux 3.4].
+
+**Create.**
+
+```text
+new-session -d -P -F '#{pane_id} #{pid}' -s lem-<id> -x C -y R -c <cwd> -- <shell> -l
+```
+
+- argv has at least two elements, so tmux execs it directly; a single-element argv runs through `sh -c` [V tmux 3.4].
+- The agent records the initial pane ID and the server PID, then runs `set-option -p -t <pane> remain-on-exit on` on that pane only [V tmux 3.4].
+
+**Observe.** One call:
+
+```text
+list-panes -a -F '#{session_name}\t#{pane_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pid}'
+```
+
+- **Session with at least one live pane:** `running`.
+  - Users may open windows and splits (the prefix is enabled), and the agent **never kills a session that still has a live pane**.
+  - If the initial pane is dead while other panes live, the agent kills that one dead pane [V tmux 3.4: the session survives].
+- **Session with no live pane:** `exited`, with the initial pane's code. The agent then kills the session, which holds no live work.
+- **`lost` only on positive evidence:**
+  - `/proc/sys/kernel/random/boot_id` differs from the one recorded at creation; or
+  - tmux is reachable but its server PID differs from the one recorded and `lem-<id>` is absent.
+- **tmux unreachable** (socket ENOENT or ECONNREFUSED, timeout, EAGAIN): `unavailable`, and no state changes. A transient error therefore never ends a session.
+
+**Stop.** `kill-session -t =lem-<id>`. Stopping also closes the terminal's attachments (§4.1.3).
+
+**Orphans.** `lem-trm_*` sessions with no row are never killed. They are adopted after state loss (§8).
+
+#### 4.1.3 Terminal stream adapter over the fork's `ShellHandler`
+
+Lem's `terminal` handler claims `type:"terminal"`. For each admitted SYN it:
+
+1. Constructs one `ShellHandler` per attachment with:
+   - `ForcedArgv = ["tmux","-N","-u","-S",sock,"attach-session","-t","=lem-<id>"]`;
+   - `ForcedEnv` as in §4.1.1;
+   - `StdoutMirror = StderrMirror = nil`, so terminal bytes never reach journald;
+   - `MaxConcurrent = 0`;
+   - `AcquireSlot` capping attachments at 8 per terminal.
+2. Passes the inner handler a synthesised payload `{"type":"shell","pty":true,"cols":C,"rows":R}`. No client byte is copied into it.
+3. Routes DAT, FIN and reset for that stream ID to that instance.
+4. **Maps FIN to `OnReset`**, which sends SIGHUP to the attach client, and then calls `Close`. In the fork, FIN alone leaves the client running.
+5. Also calls `Close` on reset, on lease end or revocation, and on terminal stop.
+
+**Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
+
+### 4.2 App upstream resolution (ALPHA, `loopback`)
 
 ```go
-// Target is the only thing the proxy dials. It is produced by Resolve and nowhere else.
 type Target struct {
-    Addr   netip.AddrPort // always a literal address; never a hostname
-    Scheme string         // "http" in ALPHA
+    Addr netip.AddrPort // always literal
 }
 
 type UpstreamResolver interface {
     Kind() resource.UpstreamKind
     Capabilities(ctx context.Context) Capabilities
-    // Validate is called when a route is created or updated, and when it is loaded from disk.
-    Validate(u resource.Upstream) error
-    // Resolve is called when each app stream opens. It returns not_resolvable whenever
-    // the answer is not exact; it never falls back to a nearby port or the first published port.
+    Validate(u resource.Upstream) error // on create and on load
+    // Resolve returns not_resolvable for anything that is not exact; it never guesses.
     Resolve(ctx context.Context, u resource.Upstream) (Target, error)
 }
 ```
 
-- **The proxy is the fork's `HTTPHandler`/`WSHandler`, built with `Target` set and with these changes:**
-  - delete dynamic-target mode (`http.go:701-745`, `parseTargetFromPath`);
-  - delete probe re-pointing (`http.go:144-160`) and `allowRebind` (`:270-282`);
-  - drop the `Allow` list (a single target makes it redundant);
-  - delete the `InsecureSkipVerify` paths for "local" targets (`http.go:299-303`);
-  - take the scheme from `AppSpec.Scheme`, not from probing.
-- **Redirects** go back to the browser as they are; the agent does not follow them.
-- **Dial-time check.** Every dial uses a `net.Dialer` whose `Control` function refuses any remote address other than `Target.Addr`. Changing what is on disk, or a bug in resolution, therefore still cannot reach a different host.
-- **Request headers.** Forged identity headers (`X-Lem-*`, `Forwarded`, `X-Forwarded-*`) are stripped. Lem's `filter_request_headers` [V `tunnel/http_proxy.py:212`] and p2claw's checklist (§5 of `p2claw.md`) are the inputs. No credential belonging to the agent or the dashboard is ever added; this is the inverse of `http_proxy.py:610-617`.
-- **LATER `container` resolver.** It asks the container provider for the host binding of `(WorkloadID, ContainerPort)` and accepts exactly two answers. The first is a mapping bound to `127.0.0.1`/`::1` whose container port matches exactly, which ports `_parse_host_port(strict=True)` [V `status.py:334-379`]. The second is the container's address on a Lem-owned private network. Anything else, including a `0.0.0.0` binding, is `not_resolvable`.
+**Changes to the fork's `HTTPHandler`/`WSHandler`** (built with `Target` set):
 
-### 4.3 LATER: workloads, Compose, Harbor (sketch only; adds no methods to §4.1 or §4.2)
+- In the per-request `CheckRedirect` [`http.go:520-540`], return `http.ErrUseLastResponse` unconditionally. The redirect goes back to the browser and `connTarget` never moves.
+- Delete:
+  - the probe redirect re-pointing and the probe itself [`:136-228`];
+  - `allowRebind` [`:270-282`];
+  - dynamic mode [`:701-745`] and `parseTargetFromPath`;
+  - `Allow`;
+  - the insecure TLS paths [`:299-303`] and `wsDialerInsecure` [`websocket.go:38-43`];
+  - `localdns` from the slice.
+- The scheme is fixed at `http`.
+
+**Not built:** `HTTPLocal` and the dispatcher [`serve_scope.go:66-77`].
+
+**SYN handling.** An `http`/`websocket` SYN, including one with no `type` [`session.go:176-178`], reaches only Lem's app wrapper. If it lacks a resource that resolves, it gets `not_found` and never reaches an in-process handler.
+
+**Dial-time guard.** Every dial goes through a `net.Dialer` whose `Control` function independently requires:
+
+1. the address is in `{127.0.0.1, ::1}`. This is a literal set, not read from the row, so a tampered row still cannot reach another host;
+2. `addr:port` equals `Target.Addr`, port included, so even an in-process port move is refused;
+3. on Linux, the listening socket for that `addr:port` belongs to the agent's UID, read from the `uid` column of `/proc/net/tcp{,6}`. Otherwise the stream fails with `502`, and reachability shows `foreign_listener`.
+
+Check 3 means another local user who binds a freed port cannot receive the owner's cookies. There is a microsecond TOCTOU window between the check and the connect, which is accepted.
+
+**Headers.**
+
+- Strip `X-Lem-*`, `Forwarded`, `X-Forwarded-*` and hop-by-hop headers, including those nominated in `Connection`. The inputs are Lem's `filter_request_headers` [V `tunnel/http_proxy.py:212`] and p2claw's forwarder checklist.
+- **Never add** any agent, dashboard or control-plane credential; this is the inverse of `http_proxy.py:610-617`.
+- The fork's XFF handling is kept.
+
+**LATER, `container` resolver.** It accepts only:
+
+- a host binding on `127.0.0.1`/`::1` whose container port matches exactly; or
+- the container's address on a Lem-owned network.
+
+`0.0.0.0` bindings are `not_resolvable`. The dial guard's address set widens to that network only.
+
+### 4.3 LATER: workloads (sketch; adds nothing to §4.1 or §4.2)
 
 ```go
-type WorkloadProvider interface { // implementations: "native" (systemd-run --user), "container" (podman/docker)
-    Capabilities(ctx context.Context) Capabilities
-    Plan(ctx context.Context, spec WorkloadSpec) (Plan, error) // shows mounts, ports, privileges, and the limits it cannot enforce
-    Apply(ctx context.Context, id string, plan Plan) (WorkloadStatus, error) // idempotent on id; refuses an unapproved plan hash
+type WorkloadProvider interface { // "native" (systemd-run --user), "container" (podman/docker compose)
+    Capabilities(ctx context.Context) Capabilities // limits, isolation level, logs; missing ones are reported, not emulated
+    Plan(ctx context.Context, spec WorkloadSpec) (Plan, error)
+    Apply(ctx context.Context, id string, plan Plan) (WorkloadStatus, error) // idempotent; refuses an unapproved plan hash
     Stop(ctx context.Context, id string) error
     Observe(ctx context.Context, ids []string) (map[string]WorkloadStatus, []string, error)
-    Logs(ctx context.Context, id string, tailBytes int) (io.ReadCloser, error) // bounded; stays on the machine
+    Logs(ctx context.Context, id string, tailBytes int) (io.ReadCloser, error) // stays on the machine
     Delete(ctx context.Context, id string, retainVolumes bool) error
-    TerminalProvider() TerminalProvider // a shell inside the workload; reuses §4.1 unchanged
-    UpstreamResolver() UpstreamResolver  // the "container" kind for §4.2
+    TerminalProvider() TerminalProvider
+    UpstreamResolver() UpstreamResolver
 }
 ```
 
-- **Native workloads.** Each runs as `systemd-run --user --unit=lem-wkl-<id>`. That gives supervision independent of the agent, cgroup limits only where the user manager is delegated them (reported per capability), and journald logs.
-- **Container workloads.** `compose -p lem-<id>` with project files rendered by Lem. Ports are rewritten to bind `127.0.0.1`, and the Docker socket is never mounted.
-- **Harbor** is a catalog adapter. It turns a pinned Harbor revision's service definition into a Compose `Plan` and hands it to the container provider. It does not run `harbor.sh up`.
-  - It must read the v0.4+ `services/<name>/` layout.
-  - It keeps Lem's exact-image removal [V `services/lifecycle.py:416-482`] and longest-match container mapping.
-  - Plans that need host networking, device mounts, privileged mode or the engine socket carry `requires_consent`, and `Apply` refuses them unless the owner approved that exact plan hash.
+- Container ports are rewritten to bind `127.0.0.1`.
+- The engine socket and `%t` are never mounted into a workload.
+- Rootful Docker is reported as host-equivalent and needs owner consent.
 
-## 5. Terminal and app lifecycles
-
-### 5.1 Why tmux rather than PTYs held by the agent (ALPHA decision)
-
-| Concern | tmux in its own unit | PTY held by the agent |
-|---|---|---|
-| Agent restart or upgrade | Shells survive; they live in `lem-tmux.service`, outside the agent's cgroup | Every shell dies; signed self-update would kill the user's work |
-| Host reboot | Lost. Reported as `lost`, never as running (brief §7.1) | Same |
-| Read-only observers | `attach -r` plus transport `ViewOnly`: two independent layers, already the fork's `share` design | Lem would have to write a fan-out, a single writer and resize arbitration |
-| Scrollback | tmux `history-limit` and copy-mode; reattaching repaints the screen | Lem would have to write and bound a ring buffer |
-| Reuse of fork code | `ShellHandler` unchanged, plus `share.Runner`/`CheckVersion`/`AttachEnv` | `ShellHandler` would need a persistence layer it was never built for |
-| Cost | Runtime dependency on tmux ≥ 3.2. Without it, terminals are unavailable (`unsupported`, with a reason); there is no fallback to ephemeral PTYs | No dependency |
-
-What tmux does not give, stated honestly: no byte-offset replay on reconnect (the browser gets a repaint, and older output is in tmux copy-mode), and no survival across reboot. One tmux server holds every Lem session, so a tmux crash loses all of them. All three are reported to the user, not hidden.
-
-### 5.2 Terminal state machine (ALPHA)
+## 5. State machines (ALPHA)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> starting: terminal.create
-    starting --> running: tmux session present
-    starting --> failed: new-session error
-    running --> stopping: terminal.stop
-    stopping --> stopped: session gone
-    running --> exited: pane_dead (exit code recorded)
-    running --> lost: tmux server gone or boot_id changed
-    stopped --> [*]
-    exited --> [*]
-    lost --> [*]
-    failed --> [*]
+    direction LR
+    state "Terminal" as T {
+        [*] --> starting: terminal.create (row persisted first)
+        starting --> running: new-session ok
+        starting --> failed: new-session error, or interrupted
+        running --> stopping: terminal.stop
+        stopping --> stopped
+        running --> exited: no live pane
+        running --> lost: boot_id changed, or new server pid without lem-id
+        running --> running: tmux unavailable (flag only)
+    }
 ```
 
-Attachments are not states. Closing a browser tab detaches (the stream sends FIN, and the fork's handler sends SIGHUP to the `tmux attach` client, not to the shell). Stopping a terminal closes all of its attachments.
-
-### 5.3 App route state machine (ALPHA)
-
 ```mermaid
 stateDiagram-v2
-    [*] --> creating: app.create (validated)
-    creating --> published: persisted
-    published --> published: probe reachable/unreachable
-    published --> deleting: app.delete
-    deleting --> [*]: streams closed, row removed
-    published --> quarantined: fails Validate on load (e.g. unknown upstream kind)
-    quarantined --> deleting: app.delete
+    state "App route" as A {
+        [*] --> published: app.create (validated, persisted)
+        published --> published: probe reachable / unreachable / foreign_listener
+        published --> quarantined: fails Validate on load
+        published --> [*]: app.delete (streams closed)
+        quarantined --> [*]: app.delete
+    }
 ```
 
-### 5.4 Operation state machine (ALPHA)
-
 ```mermaid
 stateDiagram-v2
-    [*] --> queued
-    queued --> running
-    queued --> cancelled: cancel
-    running --> succeeded
-    running --> failed
-    running --> cancelling: cancel (only if cancellable)
-    cancelling --> cancelled
-    cancelling --> succeeded: finished before it observed the cancel
-    cancelling --> failed
-    running --> succeeded: on restart, reconcile shows target state reached
-    running --> failed: on restart, interrupted
+    state "Operation" as O {
+        [*] --> queued
+        queued --> running
+        running --> succeeded
+        running --> failed
+        queued --> failed: agent restart (interrupted)
+        running --> succeeded: restart, Observe shows target reached
+        running --> failed: restart, interrupted
+    }
 ```
 
 ## 6. Authorisation inside the agent
 
 ### 6.1 What the router needs from ADR-0002
 
-ADR-0002 owns the permit format, its signatures, replay protection and channel binding. The agent's router depends only on this:
+The permit format, signatures, replay protection, binding, and how many resources a permit covers all belong to ADR-0002. The agent consumes only this:
 
 ```go
 package authz
@@ -468,90 +551,105 @@ type Principal struct{ Issuer, Subject, Tenant string }
 type Action string
 
 const (
-    ActTerminalCreate Action = "terminal.create" // on machine
+    ActTerminalCreate Action = "terminal.create" // target: machine
     ActTerminalStop   Action = "terminal.stop"
-    ActTerminalAttach Action = "terminal.attach" // control: input + view
-    ActTerminalView   Action = "terminal.view"   // output only
-    ActAppCreate      Action = "app.create"      // on machine
-    ActAppUpdate      Action = "app.update"
+    ActTerminalAttach Action = "terminal.attach"
+    ActAppCreate      Action = "app.create" // target: machine
     ActAppDelete      Action = "app.delete"
-    ActAppOpen        Action = "app.open"        // app-http and app-ws streams
-    // LATER: workspace.*, workload.*, volume.delete, installation.*, install.privileged
+    ActAppOpen        Action = "app.open"
 )
 
 type Scope struct {
-    Resource resource.Ref
+    Resource resource.Ref // or {Kind:"machine", ID:<machine id>}
     Actions  []Action
 }
 
-// Grant is a permit that ADR-0002 has already verified (signature, aud = this machine,
-// time window, jti, channel or operation binding). The router never parses permits.
 type Grant struct {
     PermitID    string
     Principal   Principal
     Machine     string
-    Scopes      []Scope   // the router accepts a set; ADR-0002 may limit it to one
-    NotAfter    time.Time // lease end
+    Scopes      []Scope
+    NotAfter    time.Time
     PolicyEpoch uint64
 }
 
-// Lease is held for each peer connection.
 type Lease interface {
-    Grant() (Grant, bool)    // ok=false once revoked or expired
-    Done() <-chan struct{}   // closed on revocation or expiry; the router then resets every stream
+    Grant() (Grant, bool)  // false once revoked or expired
+    Done() <-chan struct{} // closed on revocation or expiry
 }
 
-// ADR-0002 must provide both of these.
 type Verifier interface {
-    // ForConnection runs where the fork's peer.Connection.Authorize hook runs today
-    // (internal/peer/connection.go:93-103).
+    // ForConnection is a new hook replacing peer.Connection.Authorize(code) (connection.go:93-103).
     ForConnection(evidence []byte, binding ConnBinding) (Lease, error)
-    // ForOperation verifies the permit attached to an operation.request. It must bind
-    // the operation's key and RequestHash, so a captured permit cannot authorise a different operation.
+    // ForOperation must check that the permit binds exactly this key and this RequestHash.
+    // The agent computes reqHash itself from the canonical args it will execute.
     ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error)
-    Owner() Principal // the owner pinned at enrollment
+    Owner() Principal // pinned at enrollment
 }
 ```
 
-### 6.2 Stream admission (ALPHA)
+### 6.2 Policy epoch and revocation state (ALPHA)
 
-The stream SYN gains one required field. Purposes and fields:
+The agent persists, in `state.json`:
 
-- `terminal` — `{type:"terminal", resource:"trm_…", mode:"control"|"view", cols, rows}`. There is no argv, cwd or env.
-- `http` — `{type:"http", resource:"app_…", method, pathname, headers…}`.
-- `websocket` — `{type:"websocket", resource:"app_…", pathname}`.
+- `policy_epoch_max`;
+- `revoked: [{permit_id, not_after}]`, pruned once `not_after` has passed.
 
-The `file`, `tcp` and dynamic `http` types are not built.
+Rules:
 
-Like `buildHandlers` [V `serve_scope.go:38-80`], the agent builds a handler set for each connection from its `Lease`. Each Lem handler wraps the fork's handlers and runs `Admit` on every SYN before passing it on:
+- `hello_ack.policy_epoch` and `policy.revoke.epoch` only ever **raise** `policy_epoch_max`.
+- A grant with `PolicyEpoch < policy_epoch_max`, or a revoked `PermitID`, is refused at verification. This applies after a restart too, so a browser holding a revoked permit cannot reconnect.
+- Leases use the agent's own clock. `hello_ack.server_time` is informational only, and never used in lease checks.
+
+### 6.3 Admission (ALPHA, owner-only)
+
+**Streams.** SYN fields by purpose:
+
+- `terminal`: `{type:"terminal", resource:"trm_…", mode:"control", cols, rows}`;
+- `http`: `{type:"http", resource:"app_…", method, pathname, headers}`;
+- `websocket`: `{type:"websocket", resource:"app_…", pathname}`.
 
 ```go
-func (r *Router) Admit(l authz.Lease, typ string, res resource.Ref, mode AttachMode) (Binding, error)
+func (r *Router) AdmitStream(l authz.Lease, typ string, res resource.Ref, mode AttachMode) (Binding, error)
+func (r *Router) AdmitOp(g authz.Grant, kind OpKind, target resource.Ref) error
 ```
 
-`Admit` runs these checks in order:
+Both run the same checks in order:
 
-1. The lease is live.
-2. `res` is in `Grant.Scopes`.
-3. The purpose's action is in that scope. `terminal`+`control` needs `terminal.attach`; `terminal`+`view` needs `terminal.view` or `terminal.attach`; `http`/`websocket` need `app.open`.
-4. The resource exists, is active, and its kind matches the purpose.
-5. The local ceiling allows it (§6.3).
+1. The lease or grant is live: not expired, not revoked, epoch current.
+2. `Principal == Verifier.Owner()`.
+3. `target` (or the machine, for `*.create`) is in `Scopes`.
+4. The action for the purpose or operation kind is in that scope:
+   - a `terminal` stream needs `terminal.attach`;
+   - an `http`/`websocket` stream needs `app.open`;
+   - each operation kind needs the action of the same name.
+5. The resource exists, is active, and its kind matches.
 6. The provider can attach or resolve it.
 
-Any failure in steps 1–4 resets the stream with `not_found`. An unknown resource and an unauthorised one are indistinguishable. Failures in steps 5–6 return their specific code, because by then the caller has shown it is entitled to know the resource exists.
+**Failures in steps 1–5** give `not_found` and are indistinguishable from a missing resource. For streams the reset bytes are identical; for operations, `operation.result` carries `not_found`. A non-owner therefore learns nothing. **Step 6** returns its specific code, because the owner is entitled to know that tmux is unavailable.
 
-When `Lease.Done()` fires, or the resource stops or is deleted, the router resets the affected streams. The pattern is the fork's `pollPeers` [V `serve_peer.go:157`], driven by events instead of a timer.
+In the ALPHA, `mode` must be `control`; `view` gives `unsupported`.
 
-### 6.3 Local ceilings the control plane cannot raise (ALPHA)
+When `Lease.Done()` fires, or a resource is stopped or deleted, every affected stream is closed, and so are the attach processes behind them (§4.1.3). The pattern is the fork's `pollPeers` [V `serve_peer.go:157`], driven by events instead of a timer.
 
-- **Owner by default.** Every resource is created with `Audience=owner`. Only a grant whose `Principal == Verifier.Owner()` passes step 5 for an owner resource. This holds even if the control plane signs a valid permit for someone else.
-- **Machine sharing ceiling.** The agent has `sharing: {terminal: none|view|control, app: none|open}`, default `none`/`none`.
-  - It is stored in agent state and can be changed **only through the local socket** (`lem sharing set …`). An operation from the control plane cannot change it.
-  - A `shared` resource admits a non-owner grant only for actions within the ceiling.
-  - This is what lets the P3 gate ("a read-only share cannot type") hold under a buggy control plane. If the ceiling is `view`, `terminal.attach` from a non-owner is refused no matter what the permit says.
-- **Per-resource audience changes** are explicit `app.update`/`terminal.update` operations. `terminal.update` carries only audience and arrives with the P3 read-only-share gate, without changing §4.1. Each is recorded in the local journal and shown in `lem … list`. A remote operation may set `shared` only if the ceiling is above `none`. Narrowing is always accepted from either side.
-- **The inventory direction is one way.** `inventory.ack` carries a sequence number and nothing else. Neither acks nor snapshots can change a local field. This is the inverse of p2claw's auth overwrite at `coord_conn.rs:778`.
-- **The limit of this protection.** A fully compromised control plane can sign an owner-principal permit for a browser key it controls. The ceilings defend against control-plane bugs and policy errors, such as cross-tenant mix-ups or broken sharing logic. They do not defend against compromise of the signing key. ADR-0002 owns that residual trust.
+**One-way inventory.** `inventory.ack` carries `seq` and nothing else, so no control-plane message changes local state except an operation that passed `AdmitOp`. This is the inverse of `coord_conn.rs:778`.
+
+**What this does not protect against.** A control plane that can sign owner permits can do anything the owner can. Owner-only admission defends against control-plane *bugs*, such as tenant mix-ups or a permit issued to the wrong principal. It does not defend against compromise of the signing key; ADR-0002 owns that residual trust.
+
+### 6.4 LATER: sharing (note only)
+
+Sharing is post-alpha and is enabled from the dashboard (decision 8). Adding it means:
+
+- an additive per-resource audience field;
+- non-owner principals at step 2;
+- `terminal.view` with `AttachView`.
+
+What protects a share raised from the dashboard — an owner-signed intent in ADR-0002, or plain trust in the control plane — is decided then, and stated as such.
+
+Facts that bind that design, from review 1:
+
+- **A read-only tmux client can still run `switch-client` key bindings** (`man tmux`, attach-session). Only the transport's `ViewOnly` confines a viewer to the granted session, so view mode needs `ViewOnly` plus a key table for view clients with no bindings.
+- **A shared `control` attachment is owner authority on that machine.** The shell runs as the owner's UID and can reach the tmux and agent sockets.
 
 ## 7. Error taxonomy (ALPHA)
 
@@ -559,222 +657,300 @@ When `Lease.Done()` fires, or the resource stops or is deleted, the router reset
 type Code string
 
 const (
-    ErrNotFound            Code = "not_found"            // also returned when unauthorised (§6.2)
-    ErrPermissionDenied    Code = "permission_denied"    // authorised for the resource but not this action, or the ceiling refuses
+    ErrNotFound            Code = "not_found" // also every non-owner or unauthorised case (§6.3 steps 1-5)
+    ErrPermissionDenied    Code = "permission_denied" // P5 local API only
     ErrInvalidArgument     Code = "invalid_argument"
-    ErrUnsupported         Code = "unsupported"          // the capability is absent; it is never emulated
-    ErrUnavailable         Code = "unavailable"          // provider down (tmux server gone); retryable
-    ErrNotResolvable       Code = "not_resolvable"       // the strict resolver refused to guess
-    ErrBusy                Code = "busy"                 // another mutating operation is active on the resource
-    ErrGenerationConflict  Code = "generation_conflict"
+    ErrUnsupported         Code = "unsupported"
+    ErrUnavailable         Code = "unavailable" // tmux unreachable; retryable
+    ErrNotResolvable       Code = "not_resolvable"
+    ErrForeignListener     Code = "foreign_listener"
+    ErrBusy                Code = "busy"
     ErrIdempotencyMismatch Code = "idempotency_mismatch"
-    ErrNotCancellable      Code = "not_cancellable"
-    ErrInterrupted         Code = "interrupted"          // the agent restarted mid-operation
-    ErrConsentRequired     Code = "local_consent_required" // a ceiling change was attempted remotely
-    ErrStateUnavailable    Code = "state_unavailable"    // degraded or newer-schema state (§8)
+    ErrInterrupted         Code = "interrupted"
+    ErrStateUnavailable    Code = "state_unavailable" // newer-schema state
     ErrTooLarge            Code = "too_large"
     ErrInternal            Code = "internal"
 )
 
 type Error struct {
     Code      Code   `json:"code"`
-    Message   string `json:"message"` // fixed, agent-authored text; safe to send to the control plane
+    Message   string `json:"message"` // fixed text written by the agent; safe for the control plane
     Retryable bool   `json:"retryable"`
-    Detail    string `json:"-"`       // provider stderr and similar; local journal and local API only
+    Detail    string `json:"-"` // stderr etc.; local journal only
 }
 ```
 
 ## 8. Agent-local durable state (ALPHA)
 
-- **Location.** `$XDG_STATE_HOME/lem/` (default `~/.local/state/lem/`), with the directory at 0700. The agent refuses to start if the directory is owned by another UID. It never reads or writes the Python server's `~/.lem/`. Key material (ADR-0002) lives in the same directory under the same write discipline.
-- **File.** A single `state.json`, holding `{schema: 1, inventory_seq, last_boot_id, sharing, resources[], operations[]}`. JSON was chosen over SQLite because there is one writer, the table holds tens of rows, and the file is human-inspectable.
-- **Atomic write.**
-  1. Open `state.json.tmp` with `O_CREAT|O_TRUNC|O_WRONLY` and mode 0600, then `fchmod 0600` in case the file already existed. This fixes p2claw's create-only mode.
-  2. Write, `fsync`, `rename`, then `fsync` the directory (p2claw omits the directory fsync).
-  3. Swap the in-memory snapshot only **after** the rename succeeds (p2claw swaps first).
-  4. Persist on every state *transition*. Progress ticks are not persisted.
-- **Schema guard.**
-  - A file whose `schema` is newer than the binary knows is never rewritten. The agent then runs **degraded**: the control connection stays up and reports `degraded: "newer_schema"`; every stream open and mutation fails with `state_unavailable`; reads return 503.
-  - A row the binary cannot validate, such as an unknown upstream kind or a non-loopback address, is **quarantined**: kept on disk, not served, and reported locally. It is never silently dropped.
-- **Corrupt or missing file.**
-  - A corrupt file is renamed to `state.json.corrupt.<ts>`, and the agent starts degraded with `degraded: "state_lost"`.
-  - A missing file when `state.initialized` exists means the same thing.
-  - Either way, the agent **will not send an `inventory.snapshot`** until a local mutation, or `lem state accept-empty`, confirms that the empty table is real. This ports p2claw's guard [V `routes.rs:287-342`]. Without it, the control plane would garbage-collect share grants for resources that still exist in tmux.
-- **Reconciler.** It runs at start, on every boot-id change, after every operation, and every 30 s. For each kind it calls `Observe` once and updates the observed status. If anything changed, it bumps `inventory_seq` and sends a delta. It never restarts a terminal. It only reports orphans: `lem-*` tmux sessions with no row.
+**Location.** `$XDG_STATE_HOME/lem/` (default `~/.local/state/lem/`), mode 0700.
 
-What survives an agent restart: resources, operations, `inventory_seq`, the ceilings, and the shells themselves, because tmux runs outside the agent. What does not survive: peer connections, attachments and leases. Browsers reconnect and present permits again.
+- The agent refuses to start if the directory belongs to another UID, or if `euid == 0`.
+- It never touches `~/.lem/`.
+- The ADR-0002 key material lives here too.
 
-## 9. Control messages (agent ⇄ control plane)
+**File.** `state.json`:
 
-The transport and authentication are ADR-0002's (`WSS /v1/agent/control`, machine credential). The envelope is `{"v":1, "type":"…", "id":"<ulid>", …}`. Messages are capped at 256 KiB and an inventory at 1,000 resources. Unknown `type` values are logged and ignored; unknown fields are ignored. A different `v` closes the connection with 4002. Close codes are 4001 unknown machine, 4002 protocol, 4009 superseded by a newer instance, and 4010 revoked (taxonomy from p2claw `control-proto`).
+```json
+{"schema": 1, "state_id": "...", "inventory_seq": 0, "policy_epoch_max": 0, "revoked": [], "resources": [], "operations": []}
+```
 
-| Type | Direction | Fields (exhaustive for ALPHA) |
+`state_id` is 128 random bits, generated when the file is created.
+
+**Write sequence.**
+
+1. `open(state.json.tmp, O_CREAT|O_TRUNC|O_WRONLY|O_NOFOLLOW, 0600)`.
+2. `fchmod 0600`, in case the temp file already existed with another mode.
+3. Write, `fsync`, `rename`, then `fsync` the directory.
+4. Swap the in-memory copy only after the rename succeeds.
+
+Every state transition is persisted.
+
+**Schema check before the full decode.** The agent first decodes only `{"schema": N}`.
+
+- If `N` is newer than the binary knows, the file is **never** renamed or rewritten. The agent runs degraded with `degraded:"newer_schema"`: streams and operations fail with `state_unavailable`.
+- A row that fails `Validate` is quarantined: kept on disk, not served, reported in the journal.
+- If the file is corrupt, it is renamed to `state.json.corrupt.<ts>`.
+
+**State loss** means the key material is present but `state.json` is missing or corrupt. The agent then:
+
+1. creates a fresh state with a **new `state_id`**;
+2. **adopts** every `lem-trm_<ULID>` session on its tmux socket as an owner terminal with `recovered: true` and label `recovered`. The ID is taken from the name. Live shells stay reachable instead of becoming orphans forever;
+3. sends `hello{degraded:"state_lost"}`.
+
+App routes cannot be recovered; nothing on the host records them.
+
+**Why a new `state_id` replaces p2claw's guard.** The control plane must treat a changed `state_id` as "the agent lost its state". It keeps the previous view's resources marked `unknown` for the owner to dismiss, and never deletes or garbage-collects them because of a snapshot. p2claw's degraded-empty guard instead withholds the announcement until a mutation, and that does not work here (Appendix A).
+
+**Reconciler.**
+
+- Runs at start (before operations are accepted), every 30 s, and after each operation.
+- Calls `Observe` once per kind.
+- If anything changed, bumps `inventory_seq` and sends a snapshot, debounced to 1 s.
+- It never restarts a terminal, and never kills a session that has a live pane.
+
+**Across an agent restart:**
+
+- *Survives:* resources, operations, the epoch and revocations, and the shells themselves.
+- *Does not survive:* connections, attachments and leases.
+
+## 9. Control messages (ALPHA)
+
+The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
+
+**Envelope.** `{"v":1,"type":…,"id":<ulid>}`. A message is at most 256 KiB, and a snapshot at most 1,000 resources.
+
+- An oversize message is dropped and the connection is closed with 4002.
+- Unknown types and fields are ignored. A different `v` closes with 4002.
+- Close codes: 4001 unknown machine, 4002 protocol, 4009 superseded, 4010 revoked.
+
+| Type | Direction | Fields (exhaustive) |
 |---|---|---|
-| `hello` | A→C | `agent_version`, `proto:[1]`, `machine_id`, `boot_id_changed:bool`, `inventory_seq`, `degraded?:"state_lost"\|"newer_schema"`, `capabilities:{terminal,app}` (§4) |
-| `hello_ack` | C→A | `server_time`, `policy_epoch` |
+| `hello` | A→C | `agent_version`, `proto:[1]`, `machine_id`, `state_id`, `inventory_seq`, `degraded?`, `capabilities` |
+| `hello_ack` | C→A | `server_time` (informational), `policy_epoch` |
 | `heartbeat` | both | `ts` |
-| `inventory.snapshot` | A→C | `seq`, `resources:[InventoryItem]`. Replaces the control plane's *view*, and is never a delete instruction. Suppressed while degraded. |
-| `inventory.delta` | A→C | `seq`, `base_seq`, `upserts:[InventoryItem]`, `removed:[Ref]` |
-| `inventory.ack` | C→A | `seq`, `resync:bool`. Carries no resource fields. |
-| `operation.request` | C→A | `key`, `kind`, `target:Ref`, `args` (kind-specific, the same schema as the local API body), `if_generation?`, `permit` (opaque, given to `Verifier.ForOperation`) |
-| `operation.accepted` | A→C | `key`, `op_id` (or `operation.result` straight away on validation failure) |
-| `operation.progress` | A→C | `op_id`, `state`, `phase?`, `progress?` |
-| `operation.result` | A→C | `op_id`, `key`, `state`, `result?:Ref`, `error?:{code,message,retryable}` |
-| `operation.cancel` | C→A | `op_id` plus `permit` (with the same action as the original) |
-| `policy.revoke` | C→A | `epoch`, and one of `permit_ids[]`, `principal`, or `resource:Ref`. The agent closes the matching leases. |
+| `inventory.snapshot` | A→C | `state_id`, `seq`, `resources:[InventoryItem]`. Replaces the control plane's *view*; it is never a delete instruction. |
+| `inventory.ack` | C→A | `seq` |
+| `operation.request` | C→A | `key`, `kind`, `target`, `args`, `permit`. `args` per kind is listed below the table. |
+| `operation.result` | A→C | `key`, `op_id`, `state`, `target?`, `error?:{code,message,retryable}`. Sent on accept (`queued`/`running`) and on finish. |
+| `policy.revoke` | C→A | `epoch`, `permit_ids[]` |
 | `disconnect` | both | `code`, `reason` |
 
-Signalling (`connection.offer/answer/ice`) is ADR-0001/0002 and is not listed here.
+`operation.request` `args` by kind:
 
-`InventoryItem` is an **allowlist**. Nothing else ever leaves the agent:
+- `terminal.create`: `{label, cols, rows, cwd?}`;
+- `app.create`: `{label, port, addr?}`;
+- `*.stop` / `*.delete`: `{}`.
 
-- common: `ref`, `label`, `workspace_id?`, `audience`, `generation`, `observed_generation`, `created_at`, `updated_at`;
-- terminal: `state`, `exit_code?`, `attached`, `last_attached_at?`;
-- app: `upstream:{kind, port}` (no address beyond the kind), `scheme`, `websocket`, `published`, `reachability`.
+`InventoryItem` is an allowlist; nothing outside it leaves the agent:
 
-**These never leave the agent:** cwd, argv, environment, tmux names, PIDs, terminal bytes, HTTP bodies or headers, URLs or paths requested, provider stderr, `Error.Detail`, and file paths.
+- common: `ref`, `label`, `recovered`, `created_at`, `updated_at`;
+- terminal: `state`, `exit_code?`, `attached`, `last_attached_at?`, `unavailable`;
+- app: `upstream:{kind, port, family:"v4"|"v6"}`, `published`, `reachability`.
 
-Logging:
+**Never sent:** cwd, argv, environment, tmux names, PIDs, terminal bytes, HTTP content or paths, stderr, `Error.Detail`.
 
-- **Local journal** (`$XDG_STATE_HOME/lem/journal.log`, 0600, rotated at 10 MiB × 3): every operation with its full request, local caller UID or principal, admission decisions (resource, action, outcome, permit ID) and error detail. Terminal content is never logged.
-- **Control plane:** operation and inventory metadata as above. The agent emits no stream-level telemetry beyond what ADR-0001 needs for path display.
+**Local journal.** `journal.log` (0600, kept 30 days) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
 
-## 10. Local API and `lem` CLI (ALPHA)
+## 10. Local API and `lem` CLI (P5; not in the ALPHA)
 
-### 10.1 Socket and authorisation
+In the ALPHA the only management path is the dashboard, through §9. That path has to exist for terminals anyway, so it is the smallest way to publish a port (§2.4). The contract below is fixed now so that P5 changes no ALPHA interface: local requests become operations with `Principal="local:uid=N"`, and go through the same queue and the same validation.
 
-- **Socket.** `$XDG_RUNTIME_DIR/lem/agent.sock`. The parent directory is created 0700. The agent refuses to start if the directory is owned by another UID (p2claw `local_api.rs:364`) and sets the socket to 0600.
-  - A stale socket is removed only after a failed connect probe. A live one is a hard error ("another agent is running").
-  - Without `XDG_RUNTIME_DIR`, the agent refuses to start; it does not fall back to `/tmp`.
-- **Peer check.** Every accepted connection is checked with `SO_PEERCRED`, and a UID other than the agent's is closed before any byte is read. Root is not exempt.
-- **Trust boundary.** Same UID means owner authority. This is stated, not hidden: any process running as the user, including a coding agent, can create terminals and publish ports. Narrower local clients are LATER (§13).
-- **Limits.** Request bodies are capped at 64 KiB (`413 too_large`). The header read timeout is 5 s, and there are at most 32 concurrent connections.
-- **No TCP listener.** The agent never opens one. That makes "no fall-through to the agent's own API" structural: no app upstream can point at the agent.
+**Socket.**
 
-### 10.2 Routes
+- `$XDG_RUNTIME_DIR/lem/agent.sock` (`RuntimeDirectory=lem`, 0700, socket 0600). The agent refuses to start if the directory belongs to another UID or `XDG_RUNTIME_DIR` is unset.
+- A stale socket is removed only after a failed connect probe.
 
-JSON in and out. Errors are `application/problem+json` (RFC 7807, as in Lem `security.py:522`) with a `code` member from §7. Mutating routes accept `Idempotency-Key`. The CLI always sends one and reuses it when it retries.
+**Peer check.**
 
-| Method and path | Body / result | Status |
-|---|---|---|
-| `GET /v1/status` | machine ID, agent version, control link state, `degraded?`, sharing ceiling | 200 |
-| `GET /v1/capabilities` | §4 `Capabilities` per provider | 200 |
-| `GET /v1/terminals` | list with full local detail, including cwd | 200 |
-| `POST /v1/terminals` | `{label, cwd?, cols?, rows?}` → `{operation, resource, sync}` | 201 when finished within 2 s, else 202 + `Location` |
-| `GET /v1/terminals/{id}` | resource | 200 / 404 |
-| `DELETE /v1/terminals/{id}` | → `{operation}` (stop) | 202 / 200 |
-| `GET /v1/apps` | list | 200 |
-| `POST /v1/apps` | `{label, port, addr?:"127.0.0.1"\|"::1", websocket?:true}` → `{operation, resource, sync}` | 201 / 202 |
-| `PATCH /v1/apps/{id}` | `{label?, websocket?, audience?}`, with optional `If-Match: <generation>` | 200 / 409 |
-| `DELETE /v1/apps/{id}` | → `{operation}` | 200 / 202 |
-| `GET /v1/operations/{id}` | operation, including local `detail` | 200 / 404 |
-| `POST /v1/operations/{id}/cancel` | operation | 200 / 409 `not_cancellable` |
-| `GET /v1/sharing` · `PUT /v1/sharing` | `{terminal, app}` ceiling. This is the **only** way to change it. | 200 |
+- `SO_PEERCRED` UID must equal the agent's UID, **and** `/proc/<peer pid>/ns/user` must equal the agent's own. Otherwise the connection is closed before any byte is read. The namespace check refuses a rootless container whose root maps to the owner's UID.
+- Bodies are capped at 64 KiB. There is a 5 s header timeout and at most 32 connections.
 
-`sync` is `"acked"` when the control plane acknowledged the resulting inventory sequence within 2 s. It is `"pending"` when it did not, or when the agent is offline; the local write is durable either way and is announced on reconnect. This is p2claw's write-then-wait-for-ack-or-pending contract [V `local_api.rs:700-760`], except that the control plane cannot reject or roll back a local write.
+**Routes.**
 
-HTTP status mapping: `not_found` 404, `permission_denied` 403, `invalid_argument` 400, `unsupported` 501, `unavailable` 503, `state_unavailable` 503, `busy`/`generation_conflict`/`idempotency_mismatch`/`not_cancellable` 409, `local_consent_required` 403, `too_large` 413, `internal` 500.
+- `GET /v1/status`, `GET /v1/capabilities`;
+- `GET|POST /v1/terminals`, `GET|DELETE /v1/terminals/{id}`;
+- `GET|POST /v1/apps`, `GET|DELETE /v1/apps/{id}`;
+- `GET /v1/operations/{id}`.
 
-### 10.3 CLI
+Behaviour:
 
-`lem` is one binary. `lem agent run` is the daemon (what the systemd unit runs); every other subcommand is a client of the socket. All of them take `--json`.
+- Mutations take `Idempotency-Key`.
+- Responses are `{operation, resource, sync}`, where `sync` is `acked` or `pending` (p2claw's ack-or-pending [V `local_api.rs:700-760`]). The control plane can neither reject nor roll back a local write.
+- Errors are `application/problem+json` with `code`.
 
-```text
-lem status
-lem terminal new [--label L] [--cwd DIR]      # prints id; attach from the dashboard
-lem terminal list | stop ID
-lem app expose --port 5173 [--label L] [--addr 127.0.0.1|::1] [--no-websocket]
-lem app list | unexpose ID
-lem op show ID | cancel ID
-lem sharing show | set --terminal none|view|control --app none|open
-lem state accept-empty                         # clears the degraded-empty guard (§8)
-```
+**CLI.** `lem agent run` is the daemon; the rest are thin clients with `--json`:
+
+- `lem status`;
+- `lem terminal new|list|stop`;
+- `lem app expose --port N [--addr …]`, `lem app list|unexpose`;
+- `lem op show`.
+
+**What "same local user = owner" does not defend (decision 9), stated plainly:**
+
+- Any process running as the owner's UID in the host's user namespace has full owner authority: malware, a coding agent, an editor plugin. That includes publishing loopback ports and creating shells.
+- That process can also bypass the agent entirely. It can attach to `%t/lem-tmux/tmux.sock` directly (tmux 3.2 has no per-client access control), read `state.json`, and read the key material.
+- A rootless container or toolbox that **mounts `$XDG_RUNTIME_DIR` or `$HOME`** reaches the tmux socket and the state directory directly, whatever the namespace check on `agent.sock` does.
+- Lem never mounts `%t` or the state directory into its own (LATER) workloads, but it cannot police other tools.
+- Narrower authority for a local agent means a different UID, or a Lem container workspace without those mounts.
 
 ## 11. Privilege model
 
-- **Default.** The agent and `lem-tmux.service` run as the user under `systemd --user`. The agent never runs `sudo`, has no setuid helper, and never runs as root; at start it refuses if `euid == 0`. Shells and (LATER) workloads run as that user.
-- **Things that need more than the user's own rights, and how consent works:**
-  - **Persistence after logout.** This needs `loginctl enable-linger $USER`, which may need polkit or admin rights. The installer explains this and runs it only if the user agrees. Without linger, the agent and its sessions stop at logout, and `lem status` says so.
-  - **Container engine (LATER).** Rootless Podman or Docker is preferred. A rootful Docker socket is root-equivalent: the provider reports `isolation: "host-equivalent-engine"`, and the owner must enable it locally (`lem provider enable container --accept-rootful`). The engine socket is never mounted into a workload.
-  - **Privileged recipes (LATER).** Host networking, devices, privileged mode or socket mounts need `install.privileged` in the permit, a plan hash the owner approved, **and** a local ceiling `privileged_installs: allow`, which can only be set through the socket.
-  - **Anything that needs root**, such as installing tmux or Podman: the agent prints the command for the human to run. It does not escalate.
+- **User only.**
+  - The agent and `lem-tmux.service` run as the user under `systemd --user`.
+  - The agent refuses `euid == 0`, never runs `sudo`, and has no setuid helper.
+  - Shells run as the user.
+- **Linger.**
+  - `loginctl enable-linger` runs only after explicit consent in the installer (decision 9).
+  - Without linger, the agent and every shell stop at logout. `hello.capabilities` reports this, so the dashboard can say so.
+- **Root-requiring steps** (installing tmux, Podman): the agent prints the command for the human to run.
+- **LATER.** Rootful container engines and privileged Compose features need owner consent to the exact plan hash, and are reported as host-equivalent.
 
-## 12. What is reused, and from where
+## 12. Reuse
 
-| Source | Item | Use in Lem |
+| Source | Item | Use |
 |---|---|---|
-| fork `internal/streamtype/streamtype.go:35-56` [V] | `StreamHandler`, `Stream` | Unchanged; Lem's terminal and app handlers implement it |
-| fork `internal/streamtype/shell.go:341-412, 599-612` [V] | `ShellHandler` with `ForcedArgv`, `ForcedEnv`, `ViewOnly`, `AcquireSlot` | Unchanged; one instance per attachment, built from `TerminalProvider.Attach` |
-| fork `internal/share/tmux.go:26-36, 177, 222` [V] | `Runner`, `CheckVersion` (≥ 3.2), `AttachEnv` | Copied into the tmux provider. Share's URL, code and ephemeral-identity machinery is dropped. |
-| fork `internal/share/worker.go:136-137, 426-439` [V] | Forced attach argv for control and view, `ViewOnly` for view | Same pattern, with `=`-exact targets and Lem's socket |
-| fork `cmd/bitbang/serve_scope.go:38-80` [V] | Handler set built per connection from its grant | Same idea; the input is a `Lease`, not `grant.Spec` |
-| fork `internal/session/session.go:140-153, 181-185` [V] | No SYN before ready; unknown types rejected | Unchanged; the `Admit` check is added after them |
-| fork `internal/streamtype/http.go`, `websocket.go` [V] | Fixed-target proxy, XFF handling | Kept with deletions (§4.2): dynamic mode, probe rebind, `allowRebind`, `Allow`, insecure local TLS |
-| fork `internal/peer/connection.go:93-103` [V] | `Authorize` hook | Where `Verifier.ForConnection` runs (ADR-0002) |
-| fork `internal/grant`, `internal/links` [V] | String capability grammar, links table | **Not carried.** Replaced by `authz.Grant` and resource IDs. |
-| Lem `services/status.py:334-379, 405-439` [V] | Strict resolver | The principle for `UpstreamResolver` and the LATER container resolver |
-| Lem `tunnel/router.py:157` [V] | No fall-through | Structural: the agent has no TCP API |
-| Lem `jobs/db.py:42-67, 69-95` [V] | One active job per resource; orphan recovery | `busy` rule; restart reconciliation (improved, §3.4) |
-| Lem `security.py:353-400, 522` [V] | Bind posture from the real socket; RFC 7807 | Socket ownership checks; error body format |
-| Lem `services/lifecycle.py:416-482` [V] | Exact-image removal, data kept by default | LATER Harbor/Compose `Delete(retainVolumes=true)` by default |
-| p2claw `local_api.rs:298-349, 364, 700-760` [V] | Peer-UID socket, directory check, ack-or-pending | §10, reimplemented in Go |
-| p2claw `routes.rs:64-69, 287-342, 546, 584-587` [V] | Schema downgrade guard, degraded-empty guard, atomic 0600 write | §8, with the directory fsync, swap-after-write and `fchmod` fixes |
-| p2claw `coord_conn.rs:778` [V] | Coordinator overwrites the auth gate | **Inverted**: inventory is one way, and ceilings are local (§6.3) |
+| fork `streamtype.go:35-56` [V] | `StreamHandler` | Unchanged |
+| fork `shell.go:341-412, 538-547, 599-641, 910-946` [V] | `ShellHandler` | Behind the §4.1.3 adapter (synthesised PTY SYN, FIN→reset, no mirrors) |
+| fork `share/tmux.go:26-36, 177, 222` [V] | `Runner`, `CheckVersion`, `AttachEnv` | `Runner` and `CheckVersion` copied; `AttachEnv` replaced by an explicit `ForcedEnv` |
+| fork `share/worker.go:136-137, 426-439` [V] | Forced attach argv | Pattern, with `-N`, `-u` and `=` exact targets |
+| fork `serve_scope.go:38-65` [V] | Handlers built per connection | From a `Lease`; the dispatcher at `:66-77` is not built |
+| fork `session.go:140-153, 181-185` [V] | Ready gate; unknown-type reject | Unchanged |
+| fork `http.go`, `websocket.go` [V] | Fixed-target proxy, XFF | With the §4.2 deletions |
+| fork `connection.go:93-103` [V] | `Authorize` | Replaced by a new hook taking `Verifier.ForConnection` |
+| fork `grant`, `links`, `localdns` | — | Not carried |
+| Lem `status.py:334-379` [V] | Strict resolver | Principle only; the bind-address check is new |
+| Lem `router.py:157` [V] | No fall-through | Made structural (no TCP listener, no in-process handlers) |
+| Lem `jobs/db.py:42-67, 69-95` [V] | One active job; orphan handling | `busy`; reconcile-then-fail on restart |
+| Lem `security.py:522` [V] | RFC 7807 | P5 error bodies |
+| p2claw `local_api.rs:298-349, 364-391, 700-760` [V] | Peer-UID socket, directory check, ack-or-pending | P5, plus the user-namespace check |
+| p2claw `routes.rs:546, 584-587` [V] | Atomic 0600 write | With the `fchmod`, `O_NOFOLLOW`, directory fsync and swap-after-rename fixes |
+| p2claw `routes.rs:287-342` [V] | Degraded-empty guard | Replaced by `state_id` plus adoption (§8, Appendix A) |
+| p2claw `coord_conn.rs:778` [V] | Coordinator overwrites auth | Inverted (§6.3) |
 
-## 13. Required tests
+## 13. Required tests (ALPHA)
 
-Each test names the control it protects. Each must be shown to fail with that control removed (PLAN: "plant the attack, watch the gate fail").
+Each test names the control it protects, and must be shown to fail with that control removed.
+
+Tests marked ⊕ run in the end-to-end harness's agent containers, with a user manager and real tmux. The others are Go tests against a fake `Runner`, or against real tmux on a private socket.
 
 | # | Test | Fails if removed |
 |---|---|---|
-| T1 | A stream SYN naming a resource outside the grant gets `not_found`, and so does a non-existent ID; the two resets are byte-identical | `Admit` step 2, or the uniform error |
-| T2 | A `terminal` stream naming an `app_…` ID, and an `http` stream naming a `trm_…` ID, both get `not_found` | Kind/purpose check (step 4) |
-| T3 | A view attachment types `touch /tmp/canary\r`, and the canary does not appear. Run once with `ViewOnly` off (tmux `-r` must still block it) and once with `-r` removed (`ViewOnly` must still block it). | Each read-only layer independently |
-| T4 | Create a session, run `sleep 9999 & echo $! > pidfile`, restart the agent unit (`systemctl --user restart lem-agent` in the container), reattach: same PID, state `running` | tmux server outside the agent cgroup (no `PartOf`) |
-| T5 | Inject a new `boot_id` and kill the tmux server: sessions report `lost`, never `running` | Boot-id and server-gone detection |
-| T6 | `app.create` with `10.0.0.1`, `169.254.169.254`, `localhost`, `127.0.0.2`, `::ffff:127.0.0.1` and a hostname all fail with `invalid_argument` | Loopback-literal `Validate` |
-| T7 | Edit `state.json` so an app's addr is `10.0.0.1` and restart: the row is quarantined and not served. With `Validate` on load bypassed, the dialer `Control` still refuses the dial. | Load-time validation; dial-time check |
-| T8 | The upstream answers `302 Location: http://127.0.0.1:<other>/`, and the agent makes no connection to `<other>` (a listener there records zero accepts) | Probe-rebind / `allowRebind` removal |
-| T9 | An app stream request for `/127.0.0.1:<other>/x` reaches the fixed upstream with that literal path | Dynamic-target removal |
-| T10 | Two `POST /v1/terminals` with the same `Idempotency-Key` create one `lem-*` tmux session; the same key with a different body gets `idempotency_mismatch` | Idempotency table and request hash |
-| T11 | Fault injection kills the agent after tmux `new-session` and before persisting. On restart the operation is `succeeded`, and a retry with the same key creates no second session. | Reconcile-before-fail on restart |
-| T12 | Concurrent `app.update` and `app.delete` on one app: one runs, the other gets `busy` | One-active-op rule |
-| T13 | Corrupt `state.json`: a fake control plane receives `hello{degraded:"state_lost"}` and **no** `inventory.snapshot` | Degraded-empty guard |
-| T14 | A `state.json` with `schema: 2`, read by a schema-1 binary, is byte-identical afterwards, and streams get `state_unavailable` | Newer-schema refusal |
-| T15 | A permit for principal B against an owner-audience app gets `not_found`, even though it is validly signed | Owner audience (step 5) |
-| T16 | With the ceiling `terminal: view`, a non-owner `terminal.attach` grant on a `shared` terminal is refused; a remote `operation.request` trying to change the ceiling gets `local_consent_required`; an `inventory.ack` carrying extra `audience` fields changes nothing on disk | Local ceilings; one-way inventory |
-| T17 | A client running as a second UID in the container is closed with zero response bytes; a socket directory owned by another UID makes the agent refuse to start | `SO_PEERCRED` check; directory ownership check |
-| T18 | A 1 MiB request body gets 413 | Body cap |
-| T19 | Typing a canary string in a terminal, and creating a session whose cwd and label contain canary values: every message captured at the fake control plane contains no canary except the label | Inventory allowlist |
-| T20 | `policy.revoke{permit_ids:[p]}` during a live attachment closes the stream within 2 s; lease expiry does the same | Lease `Done()` wiring |
-| T21 | With sessions `trm_ab…` and `trm_abc…` present, stopping the first leaves the second running | `=`-exact tmux targets |
-| T22 | A `~/.tmux.conf` that runs `touch /tmp/canary` from a hook does not run | `-f` Lem config |
-| T23 | `ss -ltnp` shows no TCP listener owned by the agent PID | No TCP API |
-| T24 | With tmux absent, `POST /v1/terminals` gets `unsupported` with a reason, and no PTY process is spawned | No emulation fallback |
-| T25 | The agent started as root exits non-zero | Root refusal |
+| T1 | A SYN naming a resource outside the grant, and a SYN naming a non-existent ID, get byte-identical `not_found` resets | Scope check; uniform error |
+| T2 | A `terminal` SYN naming `app_…`, and an `http` SYN naming `trm_…`, get `not_found` | Kind check |
+| T3 | A validly signed lease for principal B ≠ owner gets `not_found` on stream open, and `operation.result` `not_found` for each of the four operation kinds | Owner check in both `AdmitStream` and `AdmitOp` |
+| T4 | ⊕ Create a session and record its shell PID. Restart `lem-agent`, reattach: same PID, `running` | No `PartOf` between the units |
+| T5 | ⊕ Inject a new boot ID: sessions become `lost`. Separately, restart tmux (new PID): its sessions become `lost` | Positive-evidence rules |
+| T6 | Fault-inject `list-panes` failing (ECONNREFUSED, timeout) for three cycles: no session leaves `running`, and `unavailable` is set | Transient ≠ lost |
+| T7 | ⊕ Split a pane, run `sleep` in it, exit the initial shell: the split's PID survives and the session stays `running`. Exit the split too: `exited`, and the session is killed | Live-pane rule; initial-pane-only `remain-on-exit` |
+| T8 | ⊕ With only `lem-trm_abc…` present, `Stop("trm_ab…")` returns nil and `trm_abc…` keeps running | `=` exact targets |
+| T9 | ⊕ Stop `lem-tmux.service`, plant a `~/.tmux.conf` that touches a canary, then `terminal.create`: `unavailable`, no new tmux server process, no canary | `-N` on every command |
+| T10 | ⊕ With the unit running and the same planted `~/.tmux.conf`, the canary is not created | `-f` Lem config |
+| T11 | `cwd` containing `#(touch canary)` gets `invalid_argument` and no canary; a symlink to a directory owned by another UID is refused; with `$SHELL=/bin/false` the session still runs the `getpwuid` shell | `cwd` validation; shell source |
+| T12 | Labels of 65 bytes, with control characters, or with `#` get `invalid_argument` | Label validation |
+| T13 | ⊕ FIN on an attach stream: `tmux list-clients` drops it within 1 s. Revocation and `terminal.stop` also end the attach *process*. A 9th attachment is refused. | FIN→reset adapter; close paths; attachment cap |
+| T14 | Typing a canary in a terminal: the canary is absent from the journal, from `journalctl --user` for both units, and from every control message | Nil mirrors; inventory allowlist |
+| T15 | A cwd and argv-derived canary appears in no control message; the label does | Inventory allowlist |
+| T16 | `app.create` with `10.0.0.1`, `169.254.169.254`, `0.0.0.0`, `::`, `127.0.0.2`, `::ffff:127.0.0.1`, `::1%lo`, a hostname, port 0 or port 65536 gets `invalid_argument` | `Validate` |
+| T17 | Edit `state.json` so that an app's address is `10.0.0.1`. With load-time `Validate` disabled, the dial is still refused. Edit only the port, with in-process re-pointing simulated: refused. | Dial guard: literal set; address and port equality |
+| T18 | ⊕ A second UID listens on the app's port after the dev server stops: streams fail `foreign_listener`, and that listener records zero accepts | Listener-UID check |
+| T19 | The upstream answers `302 Location: http://127.0.0.1:<other>/` on the first request and on later ones: the browser gets the 302, and `<other>` records zero accepts | `CheckRedirect` change (`http.go:520-540`); probe removal |
+| T20 | A request path `/127.0.0.1:<other>/x` reaches the fixed upstream as that literal path | Dynamic mode removed |
+| T21 | The upstream receives no `X-Lem-*`, `Forwarded`, `X-Forwarded-Host` or `Authorization` that was not in the browser's request, and none injected by the agent; forged `X-Forwarded-For` is replaced | Header stripping; no credential added |
+| T22 | An `http` SYN with no `type`, or no `resource`, gets `not_found`; no in-process handler answers | No `HTTPLocal` or dispatcher |
+| T23 | `ss -ltnpu` shows no TCP or UDP listener owned by the agent | No TCP API; `localdns` removed |
+| T24 | Same key and same args: one tmux session. Same key, different args: `idempotency_mismatch`. Same key after `failed`: the same failed operation comes back | Idempotency rules |
+| T25 | The permit binds key K and hash H. A request with key K and different args, or a different key, is refused | Agent-computed hash passed to `ForOperation` |
+| T26 | Fault-inject a kill after `new-session` and before the final persist. On restart the operation is `succeeded` and there is no second session. Kill before `new-session`: `failed`/`interrupted`, and no session | Write-ahead ordering; reconcile-before-fail |
+| T27 | With an injected pause in the first operation, a second operation on the same resource gets `busy`, while an operation on another resource completes | Per-resource serialisation |
+| T28 | A corrupt `state.json`, and a missing one with key material present: a new `state_id`, `hello{degraded:"state_lost"}`, and surviving `lem-trm_*` sessions adopted as `recovered` and attachable. Orphans are never killed. | Adoption; `state_id` lineage |
+| T29 | A `schema: 2` file with an incompatible `resources` type is byte-identical after start, the agent reports `newer_schema`, and streams get `state_unavailable` | Schema peek before decode; no rename |
+| T30 | A pre-existing 0644 `state.json.tmp` ends up 0600. A symlinked `.tmp` is refused. A failed rename leaves in-memory state unchanged. | Atomic-write fixes |
+| T31 | Revoke permit P, restart the agent, and present P again (still within `NotAfter`): refused. A `hello_ack` with a lower epoch does not lower `policy_epoch_max`. | Persisted epoch and revocations |
+| T32 | ⊕ `policy.revoke{permit_ids:[P]}` during a live attachment closes the stream and the attach process within 2 s; lease expiry does the same | `Lease.Done()` wiring |
+| T33 | A 257 KiB message, or a 1,001-resource snapshot, closes with 4002, as does `v:2` | Message caps; version check |
+| T34 | `inventory.ack` with extra resource fields changes nothing on disk | One-way inventory |
+| T35 | tmux absent, or `systemd --user` absent: `terminal.create` gets `unsupported` with a reason, and no PTY is spawned | No emulation fallback |
+| T36 | The agent started as root, or with a state directory owned by another UID, exits non-zero | Privilege and ownership checks |
 
-T3, T4, T5, T11, T21 and T22 run in the end-to-end harness's agent containers, with systemd --user inside them. The rest are Go unit or integration tests against a fake tmux `Runner` or a real one in the container.
+P5 adds, for the local API:
+
+- a second UID, and a same-UID peer in a different user namespace, are closed with zero bytes;
+- a 1 MiB body gets 413;
+- the header timeout and the 32-connection cap are enforced;
+- a missing `XDG_RUNTIME_DIR` means refusing to start;
+- a stale socket is replaced, and a live one is an error.
+
+LATER, with view mode: T-view (typing a canary in view mode creates nothing, with each layer disabled in turn), and T-view-switch (with `ViewOnly` off, prefix `)` does not show another session).
 
 ## 14. Alternatives rejected
 
-- **PTYs held by the agent** (§5.1): shells would die on every agent restart or self-update, and Lem would rebuild tmux's fan-out and scrollback.
-- **dtach or abduco:** they have no read-only attach, are less widely packaged, and the fork has no code for them.
-- **One tmux server per session:** better crash isolation, but N units or scopes to supervise, and `-D` cannot create a session [A]. Revisit if tmux crashes show up in practice.
-- **The user's default tmux server:** it loads the user's config and hooks, mixes Lem's sessions with the user's own, and leaves Lem no exclusive control over names.
-- **Dynamic or browser-named proxy targets** (BitBang default, `http.go:701-745`): a client-chosen target, and an allowlist bypass the P0 report found.
-- **Allowing any `127/8` address or hostnames as upstreams:** DNS TOCTOU (p2claw `forwarder.rs:521`) for no benefit.
-- **Control-plane-authoritative inventory or auth** (p2claw): it lets the control plane silently widen access.
-- **Trusting the authenticated control channel instead of a permit per operation:** a control-plane routing bug would then run tenant A's request on tenant B's machine. The brief asks that actor and machine be validated on every message (§5.4).
-- **SQLite for agent state:** one writer and tens of rows do not justify it. Revisit if Harbor operations or logs need query-shaped storage. Logs never go in the state file either way.
-- **A universal `Provider` interface with every lifecycle verb:** most verbs mean nothing for most kinds, and it invites emulating what a provider cannot do.
-- **Scoped local tokens in the alpha:** pointless while the token file is readable by the same UID. Real separation needs a different UID or a container (§15).
+- **PTYs held by the agent.** Shells would die on every agent restart or upgrade, and Lem would have to rebuild fan-out and scrollback.
+- **dtach or abduco.** No read-only attach, and no fork code for them.
+- **One tmux server per session.** `-D` cannot create a session [V tmux 3.4], so this means N units. Revisit if tmux crashes are observed.
+- **The user's default tmux server, or the agent starting tmux itself.** Either reads the user's config, and the latter lives in the agent's cgroup [V tmux 3.4].
+- **Browser-named or dynamic targets, and server-side redirect following.** Each lets the target move (`http.go:520-540`, `:701-745`).
+- **Any `127/8` address or hostname as an upstream.** Opens a TOCTOU window and buys nothing.
+- **Trusting the control channel instead of a permit per operation.** A routing bug could run tenant A's request on tenant B's machine (brief §5.4).
+- **SQLite.** One writer and tens of rows.
+- **A universal `Provider` interface.** It invites emulating capabilities a provider lacks.
+- **The local socket and CLI as the ALPHA publishing path.** A second authenticated surface for an outcome the dashboard path already gives (§2.4).
+- **ALPHA YAGNI cuts:**
+  - operation cancellation;
+  - generations and `If-Match`;
+  - `inventory.delta`;
+  - the no-systemd fallback;
+  - the WebSocket flag;
+  - `policy.revoke` selectors other than permit IDs;
+  - view mode.
+
+  Each can be added later without changing an ALPHA signature.
 
 ## 15. Open questions for the project owner
 
-1. **Turning sharing on.** Is a one-time local `lem sharing set` acceptable for turning sharing on, or should ADR-0002 provide an owner-signed intent (for example, passkey-backed), so the ceiling can be raised from the browser without letting the control plane forge it?
-2. **tmux key handling in browser sessions.** Keep the default `C-b` prefix (copy-mode scrollback available), or set `prefix None` and rely on xterm's own scrollback (repaint only)?
-3. **Linger.** Should the installer run `loginctl enable-linger` itself after consent, or only print it?
-4. **Coding agents.** Is same-UID equals owner acceptable until container workspaces exist? The alternative is a second socket for a separate UID with a fixed scope, such as `app.create` only.
-5. **Harbor's future.** Should Harbor stay a catalog at all, given that it is AI-only and its layout changed at v0.4? If so, which version line does the provider target first?
-6. **Retention.** 7 days / 1,000 operations for the journal; and should `exited`/`lost` terminals be pruned automatically, and after how long?
-7. **Permit scope** (shared with ADR-0002): one resource per permit (one peer connection per pane) or a small set per connection? The router supports both. Choosing one decides how many ICE sessions a split-pane layout costs.
+1. **The P3 gate.** PLAN's P3 gate says "read-only share cannot type", but decision 8 makes sharing post-alpha. This ADR moves view mode to the sharing milestone. Should the P3 gate move with it, or should owner-only view attachments ship at P3?
+2. **`systemd --user` requirement.** It is required for terminals (no fallback). That excludes WSL without systemd, and containers without a user manager, until someone asks. Acceptable?
+
+---
+
+## Appendix A. Response to review 1
+
+Every finding was addressed. Where the fix differs from what the reviewer suggested:
+
+- **F-B1 (scope).** Applied: Harbor is gone, the ALPHA is owner-only for streams and operations, sharing is a LATER note, and retention is 30 days.
+- **F-B2 (reconciler).** Applied with one difference.
+  - The reviewer suggested "lost only when the socket is ENOENT or ECONNREFUSED *while the unit is inactive*". Positive evidence here is instead a changed boot ID, or a **reachable server with a new PID** that lacks the session. This needs no systemd queries, and it treats every connection error as transient.
+  - Under that rule a session cannot come back after `lost` (the server that held it is gone), so no `lost → running` edge is needed.
+- **F-S10a (degraded guard).** The reviewer kept the guard and added adoption. Adoption is applied. The guard itself is **replaced** by a new `state_id`:
+  - with no ALPHA CLI there is no `lem state accept-empty`, and clearing the guard on the first mutation would happen the moment the owner creates a terminal;
+  - a lineage ID lets the control plane tell "deleted" from "state lost" permanently, instead of for one snapshot.
+- **F-S10c (retry).** Same-key retry returns the failed operation, and a new key re-executes. This follows ordinary idempotency-key semantics; re-executing on the same key would make the key mean two things.
+- **F-S12 (port rebinding).** Implemented as an ALPHA control on Linux, not just a stated residual risk. It is about 50 lines, and the alpha targets Linux.
+- **F-S6.** Recorded in §6.4 as binding on the future view-mode design. No view mode ships in the ALPHA, so no tmux key changes are made now.
+
+I checked these claims against source or tmux 3.4 myself; all hold:
+
+- tab close does not detach (`shell.go:910-946`);
+- server-side redirect re-targeting (`http.go:520-540`);
+- p2claw renames a newer-schema file aside (`routes.rs:299-318`, `:470-475`);
+- `#()` executes in `-c` (and in `-s`, which the review did not mention);
+- prefix kill on an absent exact name.
