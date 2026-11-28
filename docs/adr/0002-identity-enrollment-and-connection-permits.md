@@ -411,9 +411,34 @@ raises nothing.
   `cp_now = server_time + (mono_now − mono_at_receipt)`.
 - A step in the wall clock therefore cannot fail permits: for example an NTP correction after boot
   on a device with no hardware clock, or a WSL or VM resume.
-- The revoked list is pruned on the same `cp_now`. The `jti`/`cid` used-cache drops an entry only
-  when **both** its monotonic deadline (taken at insertion) and `cp_now` say `exp + 30 s` has
-  passed, so re-anchoring backwards never reopens a used permit's window.
+- The revoked list is pruned on the same `cp_now`.
+- The `jti`/`cid` used-cache drops an entry at its monotonic deadline, which is the moment
+  `exp + 30 s` was estimated to fall in CP time when the entry was inserted.
+  - That estimate can be wrong. CP time can also re-anchor backwards, or have been ahead at first use
+    and then be corrected. Either way, a permit whose entry was dropped can be inside its validity
+    window again.
+  - The host therefore keeps a **prune watermark**: the largest `exp + 30 s` of any dropped entry,
+    taken from the claims and never from a clock. A permit whose `exp + 30 s` is at or below the
+    watermark is refused as a replay. A used permit is refused whether its entry is still cached or
+    was dropped.
+  - Fresh permits are unaffected **only while the CP's clock is consistent**. If the CP's clock was
+    ahead when a permit was used, and is then corrected, the watermark sits in the corrected future
+    and would refuse every fresh permit as a replay for as long as the error.
+  - **Clock regression.** A re-anchor backwards by more than the 30 s tolerance is a CP clock
+    regression. The host then, in this order:
+    - drops the entries already due (otherwise the next check would drop them and raise the
+      watermark again);
+    - lowers the watermark to the new `cp_now`;
+    - keeps every other entry, so those used permits stay refused while their entries last, and
+      caps each kept entry's horizon at the corrected time at which it will be dropped, so that
+      dropping it later does not raise the watermark beyond corrected time;
+    - logs the regression and reports it to the CP (wire `agent.notice`, code
+      `cp_clock_regression`).
+  - **What this trades:** a permit used under the wrong clock can be accepted again, once its entry
+    is dropped, until its `exp + 30 s` in the corrected time. That needs the permit delivered again over the
+    control channel, which only a party already treated as a compromised CP can do (§3). A
+    connection permit is also useless without the browser's certificate key, and an operation
+    permit meets the ADR-0004 idempotency key.
 - The host's CP time is assumed to lag the CP by at most 30 s (the transit of `hello_ack`); the
   revocation retention in §10 depends on that bound.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
@@ -509,9 +534,14 @@ code to the CP for audit.
    - `typ` is the expected one for this message;
    - `kid` is in the anchors from the **current** control session;
    - no other header parameter is present.
-3. The signature verifies over the exact bytes, using `golang-jwt/jwt/v5` with
-   `WithValidMethods`, `WithStrictDecoding`, `WithExpirationRequired` and `WithLeeway(30s)` [A for
-   names].
+3. The signature verifies over the exact received bytes, with strict Ed25519 (§5). Lem parses the
+   compact JWS with its own minimal strict implementation, not a JWT library:
+   - exactly three non-empty strict base64url segments;
+   - a header that is exactly `{alg, typ, kid}`, checked before the signature;
+   - claims parsed only after the signature verifies.
+
+   A library would keep the last of duplicate members, accept `"exp":"123"`, and check time against
+   the wall clock (ruling B1).
 4. Lem's `Validate()` checks every claim listed above for presence and type, and `pv == 1`. It does
    not rely on library defaults.
 5. Bindings:
@@ -594,8 +624,11 @@ and reports `connection.client_error`.
 - the RSA identity, `encrypted_request`, `verify_nonce_hash`;
 - the challenge-less verify form.
 
-The CP routes `connection.offer`, `connection.ice`, `connection.error` and `connection.established`
-from a host only for `cid`s it assigned to that machine.
+The CP routes `connection.offer`, `connection.ice`, `connection.error`, `connection.established` and
+`connection.closed` from a host only for `cid`s it assigned to that machine, and only to the signaling
+session that opened them. It routes a host's `operation.result` by (machine, `request_id`) to the
+request, and by (machine, key) to the requesting session. It never relays the host's audit `reason`
+from either message.
 
 **Why this suffices against a signaling-only attacker (§3):**
 
@@ -780,9 +813,9 @@ overlap, the row says how each is tested alone.
 | N-13 | Host clock +10 min and −10 min: permits accepted, skew shown. The wall clock **steps** by +1 h after authentication: permits still accepted with no re-authentication. Lease still 300 s ± 2 s | Monotonic-anchored CP time; monotonic lease |
 | N-14 | `identity.key` 0644 → agent refuses to start. CP with an untrusted certificate → agent refuses. Reused or stale challenge → 4001. Revoked machine → 4010, no retry. Agent offline 30 days → reconnects with no human | Key permissions; TLS; challenge; status; no expiry |
 | N-15 | `connection.request` with any invalid permit → no PC, **no candidates gathered** | Verify before PC |
-| N-16 | Validly signed permits, one defect each: each missing claim (`exp` with `WithExpirationRequired` disabled); swapped `typ` between conn and op permits; `jku`/`jwk`/`x5c`/`crit`; `kid` from a previous session's set; `aud` as an array or for another machine; other `ten`; stale `mkv`; `cid` mismatch; `exp−iat > 120`; `nbf` 60 s ahead; `pev < max`; revoked `jti` → all rejected | §8.3 items 2–7 |
-| N-17 | 2 scopes; a prefix or wildcard ID; a `machine` scope in a conn permit; an app plus another resource; a nonexistent ID → host rejects. CP refuses to mint each (separate test) | Scope grammar, host and CP |
-| N-18 | SYN for a resource outside `scp`, and for `app_B` under an `app_A` permit → `not_found` | ADR-0004 admission against the exact scope |
+| N-16 | Validly signed permits, one defect each: each missing claim (`exp` with Lem's own presence check removed); swapped `typ` between conn and op permits; `jku`/`jwk`/`x5c`/`crit`; `kid` from a previous session's set; `aud` as an array or for another machine; other `ten`; stale `mkv`; `cid` mismatch; `exp−iat > 120`; `nbf` 60 s ahead; `pev < max`; revoked `jti` → all rejected | §8.3 items 2–7 |
+| N-17 | `res` or `act` as a list, or an `scp` claim (two resources cannot be expressed); a prefix or wildcard `res`; a machine ID as `res` in a conn permit; an `act` that does not match the `res` kind; a nonexistent ID → host rejects. CP refuses to mint each (separate test) | Resource grammar, host and CP |
+| N-18 | SYN for a resource other than the permit's `res`, and for `app_B` under an `app_A` permit → `not_found` | ADR-0004 admission against the exact resource |
 | N-19 | Signaling replaces `fp_H` → browser aborts before answering | `M_host` check |
 | N-20 | Signaling replaces `fp_B` in the answer → host rejects before `SetRemoteDescription` | Certificate binding |
 | N-21 | Grammar vectors (two values, a mixed algorithm, malformed hex…) rejected on both sides, through the real Go and TS parsers | Strict grammar |

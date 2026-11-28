@@ -27,15 +27,21 @@ import (
 
 // Strict JSON for permit headers and claims. encoding/json alone is too
 // lenient for a security token: it keeps the last of duplicate members,
-// replaces invalid UTF-8 with U+FFFD, and decodes a JSON string into an
-// int field's json.Number. Here a document is refused unless it is valid
-// UTF-8, a single object, at most maxJSONDepth deep, and free of duplicate
-// member names at every level (compared after unescaping, so "a" and
-// "a" collide).
+// matches struct fields case-insensitively, replaces invalid UTF-8 with
+// U+FFFD, and decodes a JSON string into an int field's json.Number. Here a
+// document is refused unless it is valid UTF-8, a single object, at most
+// maxJSONDepth deep, and free of duplicate member names at every level,
+// compared after unescaping and ASCII case folding (so "a", "\u0061" and
+// "A" all collide). No Lem message has members differing only in case.
 
 var errStrictJSON = errors.New("protocol: JSON rejected by strict parser")
 
 const maxJSONDepth = 4
+
+// ParseStrictObject is strictObject for other Lem packages (the wire
+// contract): one JSON object, valid UTF-8, at most four levels deep, no
+// member duplicated even under ASCII case folding, at any level.
+func ParseStrictObject(b []byte) (map[string]json.RawMessage, error) { return strictObject(b) }
 
 // strictObject parses b as one JSON object under the rules above and
 // returns its members, undecoded.
@@ -56,8 +62,8 @@ func strictObject(b []byte) (map[string]json.RawMessage, error) {
 // frame is one open object or array during checkNoDuplicates.
 type frame struct {
 	object bool
-	keys   map[string]bool
-	expect bool // in an object: the next token is a member name
+	keys   map[string]bool // ASCII-folded member names
+	expect bool            // in an object: the next token is a member name
 }
 
 // checkNoDuplicates walks the token stream once. The top-level value must
@@ -95,10 +101,11 @@ func checkNoDuplicates(b []byte) error {
 				continue
 			}
 			k, ok := tok.(string)
-			if !ok || top.keys[k] {
+			folded := asciiFold(k)
+			if !ok || top.keys[folded] {
 				return errStrictJSON
 			}
-			top.keys[k] = true
+			top.keys[folded] = true
 			top.expect = false
 			continue
 		}
@@ -122,6 +129,15 @@ func checkNoDuplicates(b []byte) error {
 		return errStrictJSON
 	}
 	return nil
+}
+
+// asciiFold lower-cases A-Z only.
+func asciiFold(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		b[i] = asciiLower(c)
+	}
+	return string(b)
 }
 
 // markValueDone records that a member value has ended in the enclosing

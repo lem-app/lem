@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -358,8 +359,7 @@ func TestReplayCacheHorizon(t *testing.T) {
 		t.Fatalf("%d cache entries, want jti and cid", n)
 	}
 	fx.h.clock.Advance(5 * time.Minute)
-	now, _ := fx.h.v.CPNow()
-	fx.h.v.isUsed(fx.h.clock.Now(), now, nil)
+	prune(fx)
 	fx.h.v.mu.Lock()
 	n = len(fx.h.v.used)
 	fx.h.v.mu.Unlock()
@@ -616,35 +616,216 @@ func TestSessionChangeDuringVerification(t *testing.T) {
 	}
 }
 
-// S4: a session whose server_time steps CP time back must not reopen a
-// used permit's window: the replay entry stays until CP time too says
-// exp + 30 has passed, even though its monotonic deadline has.
-func TestBackwardStepKeepsReplayEntry(t *testing.T) {
+// prune runs the cache's pruning at the current monotonic reading.
+func prune(fx *fixture) {
+	fx.h.v.isUsed(fx.h.clock.Now(), time.Time{}, nil)
+}
+
+func cacheLen(fx *fixture) int {
+	fx.h.v.mu.Lock()
+	defer fx.h.v.mu.Unlock()
+	return len(fx.h.v.used)
+}
+
+// Wire review A1 (architect's ruling), the traded case: the entry is
+// pruned on its monotonic deadline, then CP time re-anchors 61 s back, more
+// than the tolerance. That is a CP clock regression: SetSession reports it
+// and lowers the watermark, so this used, pruned permit is accepted again
+// until its exp + 30 s in corrected time. Delivering it again takes the
+// control channel, i.e. a CP-equivalent (ADR-0002 §3, §7.3).
+func TestRegressionReopensPrunedPermit(t *testing.T) {
+	fx := newFixture(t) // conn-ok: exp = cp_now + 50, horizon cp_now + 80
+	fx.connect(t)
+	fx.h.clock.Advance(81 * time.Second)
+	prune(fx)
+	if cacheLen(fx) != 0 {
+		t.Fatal("entry not pruned at its monotonic deadline")
+	}
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+20, 0), fx.h.clock.Now())
+	if r := fx.h.v.SetSession(sess); r != 61*time.Second {
+		t.Fatalf("regression reported as %v, want 61s", r)
+	}
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); err != nil {
+		t.Fatalf("the ruling's traded case should be accepted: %v", err)
+	}
+}
+
+// Within the tolerance a backward re-anchor is not a regression: nothing
+// is reported and the watermark still refuses the pruned permit.
+func TestSmallBackwardStepKeepsWatermark(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)
-	// conn-ok: exp = cp_now + 50, so exp + 30 = cp_now + 80.
-	fx.h.clock.Advance(100 * time.Second)
+	fx.h.clock.Advance(81 * time.Second)
+	prune(fx)
 	sess := *fx.h.v.session
-	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+60, 0), fx.h.clock.Now()) // 40 s behind
-	fx.h.v.SetSession(sess)
-	if now, _ := fx.h.v.CPNow(); !now.Equal(time.Unix(fx.f.Context.CPNow+60, 0)) {
-		t.Fatalf("CP time did not re-anchor backwards: %v", now)
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+61, 0), fx.h.clock.Now()) // 20 s back
+	if r := fx.h.v.SetSession(sess); r != 0 {
+		t.Fatalf("a 20 s step reported as a regression: %v", r)
 	}
 	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonReplay) {
-		t.Fatalf("used permit after a backward step: %v", err)
+		t.Fatalf("used permit after a small backward step: %v", err)
 	}
-	// Once both clocks agree, the entry goes.
-	fx.h.clock.Advance(21 * time.Second)
-	fx.h.v.mu.Lock()
-	n := len(fx.h.v.used)
-	fx.h.v.mu.Unlock()
-	now, _ := fx.h.v.CPNow()
-	fx.h.v.isUsed(fx.h.clock.Now(), now, nil)
-	fx.h.v.mu.Lock()
-	m := len(fx.h.v.used)
-	fx.h.v.mu.Unlock()
-	if n != 2 || m != 0 {
-		t.Fatalf("cache entries %d before, %d after both clocks passed exp + 30", n, m)
+}
+
+// Wire review A1 and review 2: a CP clock ahead by delta, one permit used,
+// the clock corrected. Fresh permits must be accepted at once and stay
+// accepted, with no explicit pruning anywhere (pruning is lazy, which is
+// what hid the lockout before):
+//
+//	case 1: the used entry is due but unpruned when the correction arrives;
+//	case 2: the used entry is still inside its monotonic window at the
+//	        correction, and is pruned 90 s later.
+//
+// In case 2 the used permit, not yet pruned, is still refused after the
+// regression.
+func TestNoLockoutAfterClockCorrection(t *testing.T) {
+	for _, delta := range []int64{35, 3600, 365 * 24 * 3600} {
+		for _, tc := range []struct {
+			name          string
+			before, after time.Duration
+		}{
+			{"due at correction", 100 * time.Second, 0},
+			{"pruned after correction", 10 * time.Second, 90 * time.Second},
+		} {
+			t.Run(fmt.Sprintf("%ds/%s", delta, tc.name), func(t *testing.T) {
+				fx := newFixture(t)
+				key := ed25519.NewKeyFromSeed(unhex(t, fx.f.Keys.Anchor.Seed))
+				var claims ConnectionClaims
+				for _, c := range fx.f.Connection {
+					if c.ID == "conn-ok" {
+						if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				mint := func(n byte, at int64) ([]byte, string) {
+					c := claims
+					id := make([]byte, 16)
+					id[0] = n
+					c.PermitID = EncodeBase64URL(id)
+					id[1] = 1
+					c.CID = EncodeBase64URL(id)
+					tok, err := SignConnectionPermit(c, time.Unix(at, 0), fx.f.Keys.Anchor.Kid, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return []byte(tok), c.CID
+				}
+				base := fx.f.Context.CPNow
+				sess := *fx.h.v.session
+				sess.CPTime = NewCPTime(time.Unix(base+delta, 0), fx.h.clock.Now())
+				fx.h.v.SetSession(sess)
+				used, usedCID := mint(1, base+delta)
+				if _, err := fx.h.v.VerifyConnection(used, ConnBinding{CID: usedCID}); err != nil {
+					t.Fatal(err)
+				}
+				fx.h.clock.Advance(tc.before)
+				now := base + int64(tc.before/time.Second)
+				sess.CPTime = NewCPTime(time.Unix(now, 0), fx.h.clock.Now())
+				if r := fx.h.v.SetSession(sess); r < time.Duration(delta-60)*time.Second {
+					t.Fatalf("regression %v not reported", r)
+				}
+				tok, cid := mint(2, now)
+				if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
+					t.Fatalf("fresh permit right after the correction: %v", err)
+				}
+				if tc.after > 0 {
+					// Refused: by replay when it is still time-valid (a step
+					// just past the tolerance), by time when its nbf now lies
+					// in the corrected future.
+					want := string(ReasonTime)
+					if delta <= 40 {
+						want = string(ReasonReplay)
+					}
+					if _, err := fx.h.v.VerifyConnection(used, ConnBinding{CID: usedCID}); reasonOf(err) != want {
+						t.Fatalf("a used, not yet pruned permit after the regression: %v, want %s", err, want)
+					}
+					fx.h.clock.Advance(tc.after)
+					now += int64(tc.after / time.Second)
+					tok, cid := mint(3, now)
+					if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
+						t.Fatalf("fresh permit after the old entry was pruned: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Review 2 T10: CP time 20 s ahead at first use makes the monotonic
+// deadline 20 s early; the entry is pruned early, then the next session
+// brings true CP time back. The watermark refuses the replay.
+func TestReplayAfterAheadThenCorrected(t *testing.T) {
+	fx := newFixture(t)
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+20, 0), 0)
+	fx.h.v.SetSession(sess)
+	fx.connect(t)
+	fx.h.clock.Advance(61 * time.Second)
+	prune(fx)
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+61, 0), fx.h.clock.Now())
+	fx.h.v.SetSession(sess)
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonReplay) {
+		t.Fatalf("used permit after an early prune and a corrected clock: %v", err)
+	}
+}
+
+// Review 2 R3, and the ruling's other half: pruning must not follow CP
+// time, and a regression keeps every not-yet-pruned entry. A session far
+// ahead (as if a glitch) must not prune an entry whose monotonic deadline
+// has not passed; after the correction (a regression) the used permit is
+// still refused.
+func TestReplayAfterForwardGlitchThenCorrected(t *testing.T) {
+	fx := newFixture(t)
+	fx.connect(t)
+	fx.h.clock.Advance(time.Second)
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+1000, 0), fx.h.clock.Now())
+	fx.h.v.SetSession(sess)
+	prune(fx)
+	if cacheLen(fx) != 2 {
+		t.Fatal("a CP-time glitch pruned the replay cache")
+	}
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+1, 0), fx.h.clock.Now())
+	fx.h.v.SetSession(sess)
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonReplay) {
+		t.Fatalf("used permit after a forward glitch: %v", err)
+	}
+}
+
+// The watermark does not cost availability: after pruning, a fresh permit
+// (later exp) is accepted.
+func TestFreshPermitAfterPrune(t *testing.T) {
+	f := loadPermits(t)
+	h := newTestHost(t, f)
+	var first, later permitCase
+	for _, c := range f.Connection {
+		switch c.ID {
+		case "conn-ok-exp-minus-29": // exp = cp_now - 29
+			first = c
+		case "conn-ok":
+			later = c
+		}
+	}
+	if _, err := h.v.VerifyConnection([]byte(first.Token), ConnBinding{CID: first.CID}); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(2 * time.Second) // past first's horizon (cp_now + 1)
+	h.v.isUsed(h.clock.Now(), time.Time{}, nil)
+	h.v.mu.Lock()
+	mark := h.v.pruneMark
+	h.v.mu.Unlock()
+	if !mark.Equal(time.Unix(f.Context.CPNow+1, 0)) {
+		t.Fatalf("prune watermark %v", mark)
+	}
+	// Different jti and cid would be needed for a true second permit; the
+	// vectors' conn-ok shares cid with conn-ok-exp-minus-29, so use a fresh host
+	// with the watermark carried over.
+	h2 := newTestHost(t, f)
+	h2.v.pruneMark = mark
+	if _, err := h2.v.VerifyConnection([]byte(later.Token), ConnBinding{CID: later.CID}); err != nil {
+		t.Fatalf("fresh permit refused after prune: %v", err)
 	}
 }
 

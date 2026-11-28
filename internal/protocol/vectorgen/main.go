@@ -1209,6 +1209,7 @@ func connectionCases() []casePermit {
 		hs("conn-cty", hdr.add("cty", q("JWT")), "any other parameter rejects"),
 		hs("conn-dup-alg", hdr.add("alg", q("EdDSA")), "duplicate alg, same value"),
 		hs("conn-dup-kid", obj{{"alg", q("EdDSA")}, {"typ", q("lem-conn+jwt")}, {"kid", q("cp-2099-01")}, {"kid", q(anchorKid)}}, "last-wins parsers see a known kid"),
+		hs("conn-dup-case-folded", hdr.add("Alg", q("none")), "\"Alg\" beside \"alg\": ASCII case folding collides"),
 		hs("conn-dup-escaped", hdr.addRawKey(`"\u0061lg"`, q("EdDSA")), "alg twice, once as \\u0061lg"),
 		rej(signed("conn-header-empty-object", obj{}, claims), "header", "header is {}"),
 	)
@@ -1274,6 +1275,7 @@ func connectionCases() []casePermit {
 		claimsRej("conn-dup-exp-later", claims.add("exp", n(iat+6000)), "last-wins parsers see a later exp"),
 		claimsRej("conn-dup-cnf-member", claims.set("cnf", `{"x5t#S256":`+q(b64(fpOther[:]))+`,"x5t#S256":`+q(b64(fpB[:]))+`}`), "duplicate inside cnf"),
 		claimsRej("conn-unknown-claim", claims.add("adm", "true"), "unknown claims are refused"),
+		claimsRej("conn-dup-case-folded-claim", claims.add("AUD", q("lem:machine:"+otherMach)), "\"AUD\" beside \"aud\""),
 		claimsRej("conn-scp-list", claims.add("scp", `[{"kind":"terminal","id":"`+termID+`","act":["terminal.attach"]}]`), "the list form is not accepted"),
 		claimsRej("conn-res-list-one", claims.set("res", `["`+termID+`"]`), "res as a list of one"),
 		claimsRej("conn-res-list-two", claims.set("res", `["`+termID+`","`+appID+`"]`), "two resources"),
@@ -1556,6 +1558,16 @@ func operationRequestCases() []casePermit {
 	otherKey := strings.Replace(doc, `"opkey-terminal.create"`, `"opkey-other"`, 1)
 	badUTF8 := strings.Replace(doc, `"build"`, "\"b\xffd\"", 1)
 	big := strings.Replace(doc, `"build"`, q(strings.Repeat("x", 16<<10)), 1)
+	caseKey := strings.Replace(doc, `{"key":"opkey-terminal.create",`, `{"key":"opkey-terminal.create","Key":"opkey-other",`, 1)
+	caseKind := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"terminal.create","KIND":"app.create",`, 1)
+	unknown := strings.Replace(doc, `{"key":`, `{"note":"x","key":`, 1)
+	wrongKind := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"app.create",`, 1)
+	wrongTarget := strings.Replace(doc, machineID, otherMach, 1)
+	targetTerm := strings.Replace(doc, `{"kind":"machine","id":"`+machineID+`"}`, `{"kind":"terminal","id":"`+termID+`"}`, 1)
+	targetExtra := strings.Replace(doc, `"id":"`+machineID+`"}`, `"id":"`+machineID+`","x":1}`, 1)
+	argsList := strings.Replace(doc, `"args":{"label":"build","cols":80,"rows":24}`, `"args":["build"]`, 1)
+	noArgs := strings.Replace(doc, `,"args":{"label":"build","cols":80,"rows":24}`, ``, 1)
+	argsFolded := strings.Replace(doc, `"label":"build",`, `"label":"build","Label":"other",`, 1)
 	return []casePermit{
 		mk("opreq-ok", doc, doc, true, "", ""),
 		mk("opreq-whitespace-changed", doc, spaced, false, "operation", "the relayed bytes differ by one space"),
@@ -1564,6 +1576,17 @@ func operationRequestCases() []casePermit {
 		mk("opreq-not-object", `["`+doc+`"]`, `["`+doc+`"]`, false, "operation", ""),
 		mk("opreq-invalid-utf8", badUTF8, badUTF8, false, "operation", ""),
 		mk("opreq-oversize", big, big, false, "size", "over 16 KiB"),
+		mk("opreq-case-folded-key", caseKey, caseKey, false, "operation", "\"Key\" beside \"key\": struct decoding would see another key"),
+		mk("opreq-case-folded-kind", caseKind, caseKind, false, "operation", ""),
+		mk("opreq-unknown-member", unknown, unknown, false, "operation", "only key, kind, target and args"),
+		mk("opreq-kind-not-act", wrongKind, wrongKind, false, "operation", "document kind app.create, permit act terminal.create"),
+		mk("opreq-target-other-machine", wrongTarget, wrongTarget, false, "operation", "target is not the permit's res"),
+		mk("opreq-target-not-machine", targetTerm, targetTerm, false, "operation", "a create targets the machine"),
+		mk("opreq-target-extra-member", targetExtra, targetExtra, false, "operation", ""),
+		mk("opreq-args-not-object", argsList, argsList, false, "operation", ""),
+		mk("opreq-args-missing", noArgs, noArgs, false, "operation", ""),
+		mk("opreq-args-case-folded", argsFolded, argsFolded, false, "operation",
+			"inside args only ASCII case folding catches it: the exact-member check does not look into args"),
 		mk("opreq-empty", "", "", false, "size", ""),
 	}
 }

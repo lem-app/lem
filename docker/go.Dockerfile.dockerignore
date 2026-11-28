@@ -1,9 +1,11 @@
-# Build context for docker/go.Dockerfile: the Go module, plus the protocol
-# vectors its tests read (protocol/). Everything else in the repository
-# (node_modules, Python venvs, .env files) stays out.
+# Build context for docker/go.Dockerfile: the Go module, plus what its tests
+# read: the protocol vectors (protocol/) and the generated wire catalogue
+# (docs/protocol/). Everything else in the repository (node_modules, Python
+# venvs, .env files) stays out.
 *
 !go.mod
 !go.sum
 !cmd/
 !internal/
 !protocol/
+!docs/protocol/

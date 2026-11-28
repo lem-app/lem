@@ -56,6 +56,8 @@ COPY --chown=lem:lem cmd ./cmd
 COPY --chown=lem:lem internal ./internal
 # The ADR golden vectors, read by the Go and the JavaScript tests.
 COPY --chown=lem:lem protocol ./protocol
+# The wire catalogue, which a test checks against the contract.
+COPY --chown=lem:lem docs/protocol ./docs/protocol
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.
@@ -64,4 +66,4 @@ RUN go build ./...
 # From here on, nothing may come from the network.
 ENV GOPROXY=off
 
-CMD ["sh", "-c", "go build ./... && go vet ./... && node --test internal/control/web/test/lem-protocol.test.mjs && go test -race -count=1 ./internal/protocol/... ./internal/cp/... && go test -count=1 ./..."]
+CMD ["sh", "-c", "go build ./... && go vet ./... && node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs && go test -race -count=1 ./internal/protocol/... ./internal/cp/... && go test -count=1 ./..."]

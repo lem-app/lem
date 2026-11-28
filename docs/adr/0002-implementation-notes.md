@@ -351,76 +351,250 @@ resource-ID claim with no list, and review 1 (A1) agreed with the code. The code
 and the §8 commit replaces the erratum's text accordingly. Revert that commit if the one-entry list
 is wanted instead; the code would then need its claim parser changed.
 
-## H. Control plane (`internal/cp`)
+## H. Review-2 notes
+
+- **Replay after pruning.** Review 2 showed (T9, T10) that a used permit could be accepted again
+  once its cache entry was pruned and CP time re-anchored backwards, or had been ahead at first use
+  and was then corrected. Fixed with a **prune watermark**, which is simpler than bounding the
+  `hello_ack` round trip and sound without it:
+  - the host keeps the largest `exp + 30 s` of any pruned entry;
+  - it refuses as a replay any permit whose `exp + 30 s` is at or below the watermark;
+  - the value comes from the claims, so no clock reading can lower it;
+  - pruning now follows the monotonic deadline alone, because replay safety no longer depends on
+    which clock prunes.
+
+  The ADR-0002 §7.3 text and the `usedEntry` comment, which claimed re-anchoring "never reopens" a
+  window, are corrected. Tests: T9, T10, a forward glitch that must not prune (the CP-time-pruning
+  mutant R3), and a fresh permit after pruning.
+- **The 30 s CP-time lag bound** that §10's 180 s revocation retention relies on is still assumed,
+  not enforced. The agent could enforce it by re-authenticating when the `auth.response` →
+  `hello_ack` round trip exceeds 30 s. Nothing here does that yet.
+- **Operation documents.** `ForOperationRequest` refuses case-folded duplicate members (at every
+  level, since the strict reader now folds everywhere) and members other than
+  `key`/`kind`/`target`/`args`. It also checks `kind == act` and `target == res`. ADR-0004 §3.4 and
+  §9 now say a resend needs a fresh permit over the same bytes and key.
+- **Stale text** in ADR-0002 §8.3 item 3 (golang-jwt), N-16, N-17 and N-18 has been rewritten for
+  the code as it is.
+
+## I. Wire contract (`internal/protocol/wire`, `docs/protocol/messages.md`)
+
+The ADRs name messages but rarely their members, encodings or caps. The contract chooses as below.
+Each choice is in `schema.json`, so the catalogue shows it.
+
+**Conflicts between the ADRs and the contract rules** (flagged, not guessed):
+
+1. **ADR-0004 §9 says "Unknown types and fields are ignored."** The coordinator's contract rule says
+   they are rejected, and the merged permit code already rejects unknown claims. The contract
+   **rejects** them, with close 4002 on the control channel. ADR-0004 §9 should be amended; until
+   it is, it contradicts the contract.
+2. **Host-initiated close.** ADR-0002 §9 lists only `offer`, `ice`, `error` and `established` from a
+   host, while ADR-0003 §5 relies on "a CP-relayed host close". The contract adds
+   `connection.closed{cid, reason: lease|revoked|peer|failed}` on both the control and signaling
+   channels.
+3. **The browser fingerprint's name.** ADR-0002 writes `fp_B`, while every JSON member is lower
+   snake case. The wire name is `fp_b`, in `POST /v1/connections` and in the frame `fp` message.
+
+**Choices where the ADRs are silent:**
+
+- **Envelope.** Control and signaling messages are flat: `{"v":1,"type":…,"id":<ULID>}` beside the
+  message's own members. ADR-0002's `auth.*` and `continuity.ack` use the same envelope. Frames use
+  `{v:1, t}`, per ADR-0003. HTTP bodies are versioned by `/v1/` in the path. The operation document
+  has no version of its own; the carrying channel's `v` and the permit's `pv` cover it.
+- **Encodings.** Times are Unix milliseconds (`server_time`, `agent_time`, `ts`, `created_at`, …);
+  ADR-0004's Go types show `time.Time`. Binary values are unpadded base64url, with exact-length
+  patterns, so a 16-byte ID ends in one of `AQgw`. Lengths are UTF-8 bytes. Integers are never
+  negative.
+- **IDs.** `machine_id`, user, tenant and enrollment IDs have only the `str16` grammar, since no
+  stricter one is ratified. The envelope `id` is a ULID. `state_id` is 16 bytes in base64url.
+- **Caps.** The signaling message cap is 96 KiB and the frame cap 80 KiB (an SDP of up to 64 KiB plus
+  the envelope). HTTP request bodies are capped at 4 KiB, except `POST /v1/operations` (32 KiB) and
+  responses (256 KiB). Nesting is at most 4 levels. ICE servers ≤ 8, each with ≤ 4 URLs. Permit IDs
+  in `policy.revoke` ≤ 1,000. Anchors 1–8. Capabilities ≤ 8.
+- **`hello`.** `capabilities` is a list of `{provider, available, reason?, version?, has:[…]}`
+  rather than a map. The new capability `host.linger` reports linger, which ADR-0004 §11 says
+  `hello` reports.
+- **`connection.request`** carries `ice_servers`, because the host needs TURN credentials minted for
+  this connection (ADR-0001 owns them), and an optional unsigned `transport`. TURN credentials and
+  permits are the only secrets in any message, and both are the CP's own.
+- **`connection.error`.** The host's version carries the §8.3 audit `reason`. The browser's version
+  has no `reason` member, so the signaling schema refuses one that leaks through.
+- **`connection.client_error`** codes are `host_identity_check_failed` and
+  `answer_fingerprint_mismatch`.
+- **Operations from the browser.** `POST /v1/operations {machine_id, request}` answers
+  `202 {key}`. Results reach the requesting session as signaling `operation.result`, with
+  `machine_id`.
+- **Enrollment endpoints.**
+  - `POST /v1/enrollments`, `/exchange`, `/confirm`, `/lookup` and `/approve`.
+  - The **lookup** endpoint is added. The approval page must show the hints, the key fingerprint and
+    the start network before approving.
+  - Pending exchange states are problems with the RFC 8628 codes. A rejecting confirm answers 204.
+  - `hints` is `{hostname?, os?, agent_version?}`.
+  - The approval response repeats `replaces_machine_id`, so the agent can show "this replaces
+    machine X".
+- **Errors.** Every error body is an RFC 9457 (formerly 7807) problem:
+  - `{type:"about:blank", title, status, code}`, with title and status fixed by code;
+  - an unknown resource and an unauthorised one both get the one `not_found` body, and no
+    `forbidden` code exists for resources;
+  - `forbidden_origin` (403) is for the N-04 Origin rule.
+- **Listings.** `GET /v1/machines` and `GET /v1/machines/{id}/resources`. The latter adds `unknown`,
+  the resources absent since a `state_id` change (ADR-0004 T37).
+- **Text.** Labels, display names, tenant names and `reason` texts refuse C0, DEL and C1 controls,
+  bidi controls and the line and paragraph separators (ADR-0002 R2-2). Labels and paths also refuse
+  `#`, and paths `;` (ADR-0004 §3.2).
+- **Frames.**
+  - `init.upstream` is `{port, family}`.
+  - `close.reason` is `user|host|revoked|signout|error`, and `ready.build` is the 12-hex build stamp.
+  - ADR-0003 §9.4's `clear`/`cleared` are included.
+  - Excluded, as same-origin internals: the BroadcastChannel `signout`, the worker's `wipe`,
+    `keepalive` and `alive`, and `ws-shim`'s `ws_*`.
+  - `init` is checked by the schema itself: `kind` matches the `resource_id` prefix, and `upstream`
+    is present for an app and absent for a terminal (wire review N2).
+- **Not expressible in the schema, so the receivers enforce it:**
+  - at most 100 ICE candidates per `cid`;
+  - `event.source`, `event.origin` and `event.ports` on every listener;
+  - the reconnect cap;
+  - "one message type per state" (for example, `fp` only while awaited).
+
+## J. Wire review 1
+
+- **A1 (architect's ruling).** A backward re-anchor by more than 30 s is a CP clock regression. The
+  host then:
+  - lowers the prune watermark to the new CP time;
+  - keeps every entry not yet pruned;
+  - reports the regression: `SetSession` returns it, and the agent logs it and sends
+    `agent.notice{code: cp_clock_regression, value: ms}`.
+
+  ADR-0002 §7.3 states the trade. A permit used and pruned before the regression is acceptable again
+  until its `exp + 30 s` in corrected time, which needs re-delivery by a CP-equivalent.
+- **S1.** Version negotiation (`hello.proto` contains 1, `hello_ack.proto`), frozen `auth.*` and
+  `hello`, close 4003, and the backoff rule are in ADR-0004 §9 and the catalogue.
+- **S2.** The control `operation.result` has `request_id` (required), an optional `key` and an audit
+  `reason`. The relayed browser form has neither `request_id` nor `reason`.
+- **S3.** ADR-0004 §9 now rejects unknown types and members (4002).
+- **S4.** Candidates belong to m-line 0 (`sdpMid "0"`, index 0). `candidate` must be empty or start
+  with `candidate:`.
+- **S5.** Message types return `ErrUseDecode` to `encoding/json`, and `Decode` assigns members by
+  exact name after validation.
+- **Notes applied:**
+  - sparse arrays refused (N1);
+  - `init` variants and `acceptFrameEvent` (N2);
+  - invisible characters, the BOM, tag characters and noncharacters refused in display text (N3).
+    The cost is that emoji built with the zero-width joiner or tag characters are refused in labels
+    and names;
+  - `foreign_listener` carries `listener {uid, user?} | "none"` (N4);
+  - the routing rule includes `connection.closed`, and `operation.result` is routed by machine (N5);
+  - approve echoes `enrollment_id` (N6);
+  - the frame cap is measured on JSON text, and the catalogue says so (N9);
+  - tests for W11, W14 and W16.
+- **Recorded, unchanged:**
+  - TURN credentials reach an origin that app script shares, so they must be per-connection and
+    short-lived. This is stated beside `ice_servers` (N8).
+  - There is no browser-initiated `connection.close`. A disconnect relies on tearing down the frame
+    and on the lease (N7).
+  - The `hello_ack` round-trip bound is still not enforced.
+- **Equivalent mutants:**
+  - W5 and the Go canonical-integer regex: `ParseUint` already refuses every non-canonical form that
+    is valid JSON, and the `one_of` alternatives are disjoint by their `const` kinds.
+  - W9: in JS `checkMembers`, the unknown-member check catches any case-folded name.
+
+## K. Wire review 2
+
+- **A1, as ruled.** `SetSession` lowered the watermark before stale entries were pruned. Pruning is
+  lazy, so the next check raised the watermark again. It also never touched entries still in their
+  monotonic window, which raised it about 90 s later. Either way fresh permits were refused, and my
+  test hid this by pruning before `SetSession`. On a regression `SetSession` now does three things,
+  in order:
+  1. prunes the entries that are due;
+  2. lowers the watermark;
+  3. caps each kept entry's horizon at `next + (monoAt − mono)`.
+
+  The reviewer's two reproductions are tests with no explicit pruning, at +35 s, +1 h and +1 year. A
+  kept used permit is still refused: as `replay` while it is time-valid, as `time` when its `nbf` is
+  in the corrected future. Removing the cap or the lowering fails these tests. Removing the pre-prune
+  does not, because the cap already projects a due entry's horizon below the new CP time. The
+  pre-prune is kept as specified.
+- **`hello_ack` is frozen at v1** together with `auth.*` and `hello`, because it is sent before the
+  choice takes effect (schema, catalogue, ADR-0004 §9).
+- **For the CP workstream, stated in the catalogue's "Display text" and "Routing rules"
+  sections:**
+  - the CP never copies an audit `reason` into `error.message` or any relayed text;
+  - a refusal without `key` is relayed with the key the CP returned in `202 {key}`;
+  - text from an identity provider is sanitised with `wire.SanitizeText` (refused characters
+    stripped), never refused, while text a user types is refused.
+
+  The narrower rule (ZWJ only between emoji, tags only after U+1F3F4, ZWNJ only after a letter of a
+  joining script) is LATER; the alpha keeps the strict rule.
+
+## L. Control plane (`internal/cp`)
 
 Readings taken by the control core (sign-in, sessions, tenants, enrollment, signing keys; date
 2026-11-28). Not yet ruled on. **Flagged** items depart from, or add to, the ADR text.
 
 **Configuration (ADR-0002 §4, ADR-0003 §8.4).**
 
-- **H1. Off unless configured (flagged).** `cmd/lem-control` mounts the core only when `LEM_CONFIG`
+- **L1. Off unless configured (flagged).** `cmd/lem-control` mounts the core only when `LEM_CONFIG`
   or any `LEM_*` setting is present. With none, the binary is the upstream signaling server, which
   keeps the end-to-end baseline unchanged. With any, every setting must validate or the server
   exits: there is no partial start.
-- **H2. No default email-authoritative issuer (flagged).** §6 says Google is authoritative for email
+- **L2. No default email-authoritative issuer (flagged).** §6 says Google is authoritative for email
   "by default". The task rules out hard-coded domains and silent dependence on a hosted service, so
   no issuer is trusted for email unless the operator sets `email_verified_trusted: true`. A Google
   deployment must set it. Amend §6.
-- **H3.** A value given in both the file and the environment must be identical; otherwise startup is
+- **L3.** A value given in both the file and the environment must be identical; otherwise startup is
   refused rather than one silently winning. Issuer URLs must be `https`. The client secret comes
   from exactly one of `client_secret`, `client_secret_file`, `LEM_OIDC_<SLUG>_CLIENT_SECRET`.
-- **H4.** The origin suffix must be a lower-case name of two or more labels that is not itself on the
+- **L4.** The origin suffix must be a lower-case name of two or more labels that is not itself on the
   PSL (`golang.org/x/net/publicsuffix`, private section included), and the dashboard host must not
   match the label regex. The core answers only on the configured public host (404 otherwise).
 
 **Sign-in and sessions (§4).**
 
-- **H5.** `Identity(iss, sub)` and `User` are one table (`users`, unique on `(issuer, subject)`):
+- **L5.** `Identity(iss, sub)` and `User` are one table (`users`, unique on `(issuer, subject)`):
   the alpha has one identity per user and no linking.
-- **H6.** "Capped per IP" is 20 live sign-in attempts per IPv4 address or IPv6 /64. The preauth
+- **L6.** "Capped per IP" is 20 live sign-in attempts per IPv4 address or IPv6 /64. The preauth
   cookie, `state` and `nonce` are stored as SHA-256; the PKCE verifier is stored in clear for the
   attempt's 10 minutes because it must be sent to the token endpoint. The row is deleted at the
   callback whatever the outcome.
-- **H7.** Lem's claim checks go slightly beyond the six listed: `azp` must equal `client_id` whenever
+- **L7.** Lem's claim checks go slightly beyond the six listed: `azp` must equal `client_id` whenever
   it is present (not only with several audiences); `exp` must be in the future and `iat` no more
   than 60 s ahead; NumericDates must be JSON numbers. Display email and name are stripped of C0/C1
   and bidi controls and length-capped before storage.
-- **H8. Step-up keeps the session (flagged).** A successful step-up updates `auth_time` on the same
+- **L8. Step-up keeps the session (flagged).** A successful step-up updates `auth_time` on the same
   session row and does not rotate the cookie or `sid`: rotating `sid` would end the connections
   whose leases are tied to that session (§10). The step-up is bound to the session that asked for
   it, must return the same `(iss, sub)`, and its `auth_time` must itself be within 10 minutes (a
   provider that ignores `max_age=0` fails). A session whose provider never sent `auth_time` is
   never fresh (Q6).
-- **H9.** A sign-in always issues a new cookie (N-03) and revokes any session the browser still
+- **L9.** A sign-in always issues a new cookie (N-03) and revokes any session the browser still
   presented, since it is being replaced.
-- **H10.** `Sec-Fetch-Site: same-site|cross-site` is refused on every cookie-authenticated route,
+- **L10.** `Sec-Fetch-Site: same-site|cross-site` is refused on every cookie-authenticated route,
   GET included (ADR-0003 §8.1). The document routes (`/auth/login`, `/auth/callback/*`,
   `/auth/step-up`) are exempt: they are top-level navigations. Logout checks `Origin` but needs no
   live session, so a repeated logout (ADR-0003 §9.4's marker) succeeds.
 
 **Enrollment (§6, §11).**
 
-- **H11.** The global limits the ADR names without numbers are 1000 starts per hour and 1000 wrong
+- **L11.** The global limits the ADR names without numbers are 1000 starts per hour and 1000 wrong
   user codes per 10 minutes. Every start attempt counts toward the 10/h per address, including
   malformed ones. The counters are in memory: a restart resets them.
-- **H12.** The approval page needs a lookup before it can show hints, fingerprint and start network:
+- **L12.** The approval page needs a lookup before it can show hints, fingerprint and start network:
   `POST /v1/enrollments/lookup` (session, `Origin`), which counts wrong codes like approval does. A
   wrong code is `404 not_found`; a locked session gets `429 locked` even for a correct code.
-- **H13. A confirm with a bad signature ends the enrollment (flagged).** Only the holder of the
+- **L13. A confirm with a bad signature ends the enrollment (flagged).** Only the holder of the
   device code can send one, and that holder cannot sign with the bound key, so the enrollment is
   marked denied (`enrollment.confirm_refused`) rather than left open for retries.
-- **H14.** Exchange answers follow RFC 8628 (`400` with `authorization_pending`, `slow_down` plus the
+- **L14.** Exchange answers follow RFC 8628 (`400` with `authorization_pending`, `slow_down` plus the
   new `interval`, `expired_token`, `access_denied`, `invalid_grant`). The enrollment's whole life,
   confirmation included, is the 600 s from start.
-- **H15.** Approval requires an explicit `tenant_id`; there is no default tenant. The alias follows
+- **L15.** Approval requires an explicit `tenant_id`; there is no default tenant. The alias follows
   ADR-0004's label rule and defaults to the hostname hint. The personal tenant is named `Personal`.
-- **H16.** The approver's `email_verified` reaches the agent as true only if the issuer is marked
+- **L16.** The approver's `email_verified` reaches the agent as true only if the issuer is marked
   authoritative **and** the id_token said true. `--expect-issuer`/`--expect-account` matching is in
   the dependency-free `internal/cp/enroll/expect`, for the agent to import.
-- **H17.** Replacement (§11) only targets an active machine in the approver's tenant. The confirm
+- **L17.** Replacement (§11) only targets an active machine in the approver's tenant. The confirm
   transaction also sets the machine's owner to the approver, and the new continuity token becomes
   `cur` (pending cleared).
-- **H18. Wire shapes (not in the ADR).** Confirm returns `{machine_id, key_version, cp_origin,
+- **L18. Wire shapes (not in the ADR).** Confirm returns `{machine_id, key_version, cp_origin,
   owner{issuer, subject, tenant}, continuity_token, permit_anchors{kid: base64url pub}}`; the
   continuity token is base64url of 32 random bytes and is stored as SHA-256 of those bytes (the
   `M_auth` hash input, D6). `verification_uri` is `<cp_origin>/enroll`. The parallel wire package
@@ -428,44 +602,44 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
 
 **Permit-signing keys (§11, Q5).**
 
-- **H19.** `kid` is base64url of the first 16 bytes of SHA-256 of the raw public key. The anchor set
+- **L19.** `kid` is base64url of the first 16 bytes of SHA-256 of the raw public key. The anchor set
   is the one active key. The key file must be a regular file (not a symlink) owned by the process
   user, mode 0600 or 0400, holding one PKCS#8 PEM block.
-- **H20.** The key file is generated only on a database that has never recorded a signing key; a
+- **L20.** The key file is generated only on a database that has never recorded a signing key; a
   missing file on a used database refuses to start.
-- **H21. A different key in the file withdraws the old one (flagged).** At startup, any other key
+- **L21. A different key in the file withdraws the old one (flagged).** At startup, any other key
   still active is marked withdrawn and every machine's epoch is raised in the same transaction,
   which is §11's withdrawal. A withdrawn `kid` can never be loaded again. There is no rotation API.
 
 **Storage and audit.**
 
-- **H22.** SQLite through `modernc.org/sqlite` (pure Go, BSD-3-Clause, already linked by the fork).
+- **L22.** SQLite through `modernc.org/sqlite` (pure Go, BSD-3-Clause, already linked by the fork).
   Migrations are forward-only and checksummed: a database newer than the binary, or one whose
   applied history differs from the code, is refused. The database file is created 0600.
-- **H23.** ADR-0002 §3's `Connection` record is left to the next task, with the signaling it serves.
+- **L23.** ADR-0002 §3's `Connection` record is left to the next task, with the signaling it serves.
   No sharing tables, no resource payloads, no provider tokens are stored.
-- **H24.** Audit events are a closed set of types with identifier fields and a fixed reason code,
+- **L24.** Audit events are a closed set of types with identifier fields and a fixed reason code,
   validated on write. Events that accompany a state change are written in its transaction;
   sign-in failures are written on their own, and a write failure is logged.
 
 **Changes after control-core review 1** (`control-core-review-1.md`):
 
-- **H2 ratified.** ADR-0002 §6 now says no issuer is marked by default and the example
+- **L2 ratified.** ADR-0002 §6 now says no issuer is marked by default and the example
   configuration (`internal/cp/config/example.json`) marks Google.
-- **H11, H12 superseded (R1, R2).** Wrong user codes are counted per user, not per session. Only the
+- **L11, L12 superseded (R1, R2).** Wrong user codes are counted per user, not per session. Only the
   per-source limits refuse: starts per IPv4 address or IPv6 /64 (10/h) and per IPv6 /48 (100/h,
   new), pending per address (3), wrong codes per user (10 per 10 min). The global counts (1000
   well-formed starts per hour, 1000 wrong codes per 10 min) raise one audit alert per window
   (`enrollment.start_flood`, `enrollment.user_code_flood`) and add a 1 s delay to each start or
   lookup while passed; they never refuse. Malformed starts count only against their own source.
   ADR-0002 §6 amended.
-- **H8 revised.** A step-up keeps the `sid` but rotates the cookie value.
-- **H9 revised (R5).** A sign-in revokes a presented live session only if it belongs to another
+- **L8 revised.** A step-up keeps the `sid` but rotates the cookie value.
+- **L9 revised (R5).** A sign-in revokes a presented live session only if it belongs to another
   user; the same user's earlier session stays live (a new cookie is still issued, N-03). Starting a
   sign-in or step-up requires `Sec-Fetch-Site: same-origin|none`, or, without Fetch Metadata, an
   `Origin` or `Referer` of the dashboard origin; anything else, including no evidence at all, gets
   a 403 page whose only link restarts the flow from the dashboard origin.
-- **H10 extended (R4).** On a cookie route, a request carrying `Upgrade: websocket` (or
+- **L10 extended (R4).** On a cookie route, a request carrying `Upgrade: websocket` (or
   `Connection: upgrade`) needs the exact `Origin` whatever its method.
 - **Session end.** `Core.Run` sweeps every minute: sessions past either expiry, or of a disabled
   user, are marked revoked, audited (`expired`, `user_disabled`) and passed to `OnSessionRevoked`.
