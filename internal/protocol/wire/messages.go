@@ -426,8 +426,8 @@ type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
 	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias"`
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+	Alias             string `json:"alias,omitempty"`               // a new machine only
+	ReplacesMachineID string `json:"replaces_machine_id,omitempty"` // a replacement only
 }
 
 type ConnectionCreateRequest struct {

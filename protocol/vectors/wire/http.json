@@ -401,7 +401,7 @@
     {
       "id": "enrollment.approve.request-replace",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
       "ok": true
     },
     {
@@ -805,6 +805,20 @@
       "json": "{\"user_code\":\"BCDFGHJK\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                }",
       "ok": false,
       "note": "valid except for size: the 4 KiB body cap alone"
+    },
+    {
+      "id": "approve-alias-and-replace",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"e\",\"tenant_id\":\"t\",\"alias\":\"a\",\"replaces_machine_id\":\"m\"}",
+      "ok": false,
+      "note": "a replacement keeps its alias: never both"
+    },
+    {
+      "id": "approve-neither",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"e\",\"tenant_id\":\"t\"}",
+      "ok": false,
+      "note": "a new machine needs an alias"
     },
     {
       "id": "approve-without-enrollment",

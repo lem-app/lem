@@ -442,7 +442,7 @@ func examples() map[string][]example {
 		"http/enrollment.lookup.request":   {ex("ok", wire.EnrollmentLookupRequest{UserCode: "BCDFGHJK"})},
 		"http/enrollment.lookup.response":  {ex("ok", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "203.0.113.0/24", ExpiresAt: now + 600000}),
 			ex("ipv6", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "2001:db8:1::/48", ExpiresAt: now + 600000})},
-		"http/enrollment.approve.request":  {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box", ReplacesMachineID: machineID})},
+		"http/enrollment.approve.request":  {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, ReplacesMachineID: machineID})},
 		"http/connection.create.request":   {ex("ok", wire.ConnectionCreateRequest{MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"})},
 		"http/connection.create.response":  {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice})},
 		"http/operation.create.request":    {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
@@ -576,6 +576,8 @@ func handRejects(channel string) []Case {
 			rj("connection-resource-list", "connection.create.request", `{"machine_id":"`+machineID+`","resource":["`+termID+`"],"fp_b":"`+b32("f")+`","transport":"auto"}`, ""),
 			rj("start-oversize", "enrollment.start.request", `{"device_pub":"`+b32("d")+`","hints":{"hostname":"`+strings.Repeat("h", 4100)+`"}}`, "4 KiB body cap"),
 			rj("lookup-padded-over-4k", "enrollment.lookup.request", `{"user_code":"BCDFGHJK"`+strings.Repeat(" ", 4096)+`}`, "valid except for size: the 4 KiB body cap alone"),
+			rj("approve-alias-and-replace", "enrollment.approve.request", `{"user_code":"BCDFGHJK","enrollment_id":"e","tenant_id":"t","alias":"a","replaces_machine_id":"m"}`, "a replacement keeps its alias: never both"),
+			rj("approve-neither", "enrollment.approve.request", `{"user_code":"BCDFGHJK","enrollment_id":"e","tenant_id":"t"}`, "a new machine needs an alias"),
 			rj("approve-without-enrollment", "enrollment.approve.request", `{"user_code":"BCDFGHJK","tenant_id":"t","alias":"a"}`, "approve echoes the looked-up enrollment_id"),
 			rj("approver-name-zwj", "enrollment.exchange.response", `{"enrollment_id":"e","approver":{"name":"A\u200dB","email":"a@b.c","email_verified":true,"issuer":"https://id.example"},"tenant":{"id":"t","name":"T"},"owner_user_id":"u"}`, "zero-width joiner in a display name"),
 		}
