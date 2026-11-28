@@ -447,3 +447,45 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
 - **H24.** Audit events are a closed set of types with identifier fields and a fixed reason code,
   validated on write. Events that accompany a state change are written in its transaction;
   sign-in failures are written on their own, and a write failure is logged.
+
+**Changes after control-core review 1** (`control-core-review-1.md`):
+
+- **H2 ratified.** ADR-0002 §6 now says no issuer is marked by default and the example
+  configuration (`internal/cp/config/example.json`) marks Google.
+- **H11, H12 superseded (R1, R2).** Wrong user codes are counted per user, not per session. Only the
+  per-source limits refuse: starts per IPv4 address or IPv6 /64 (10/h) and per IPv6 /48 (100/h,
+  new), pending per address (3), wrong codes per user (10 per 10 min). The global counts (1000
+  well-formed starts per hour, 1000 wrong codes per 10 min) raise one audit alert per window
+  (`enrollment.start_flood`, `enrollment.user_code_flood`) and add a 1 s delay to each start or
+  lookup while passed; they never refuse. Malformed starts count only against their own source.
+  ADR-0002 §6 amended.
+- **H8 revised.** A step-up keeps the `sid` but rotates the cookie value.
+- **H9 revised (R5).** A sign-in revokes a presented live session only if it belongs to another
+  user; the same user's earlier session stays live (a new cookie is still issued, N-03). Starting a
+  sign-in or step-up requires `Sec-Fetch-Site: same-origin|none`, or, without Fetch Metadata, an
+  `Origin` or `Referer` of the dashboard origin; anything else, including no evidence at all, gets
+  a 403 page whose only link restarts the flow from the dashboard origin.
+- **H10 extended (R4).** On a cookie route, a request carrying `Upgrade: websocket` (or
+  `Connection: upgrade`) needs the exact `Origin` whatever its method.
+- **Session end.** `Core.Run` sweeps every minute: sessions past either expiry, or of a disabled
+  user, are marked revoked, audited (`expired`, `user_disabled`) and passed to `OnSessionRevoked`.
+- **Lookup** returns `start_network`, the IPv4 /24 or the IPv6 /48 (the wire design names the /24;
+  the IPv6 width is this implementation's), never the address.
+- **Replacement** shows and keeps the replaced machine's alias; an alias typed with a replacement
+  is validated and then ignored.
+- **Display text.** Names and emails from providers are sanitised (C0, C1, bidi stripped). Labels a
+  user types (aliases) are validated strictly and refused.
+- **Unknown versus forbidden** now run the same three lookups in `authorize()` (same timing class).
+- **Permit issuance.** `signing.Service` exposes only `IssueConnection`/`IssueOperation`, which
+  take the principal and an `authz.Target` that only `Authorize` can mark as allowing the action;
+  every claim except the requested resource, action, browser fingerprint, transport, operation
+  key and request bytes comes from them. The raw signers are unexported.
+- **Key file** is opened once with `O_NOFOLLOW` and checked through that descriptor. The database
+  path goes into the DSN as an escaped URI path. Audit timestamps use the injected clock. Unknown
+  `LEM_*` variables are logged at Warn, and so is running with the core disabled.
+- **User code at rest** is an unsalted SHA-256 of about 35 bits, reversible by a database reader.
+  Database compromise is already control-plane compromise (§12), so this changes nothing.
+- **ADR-0003 §8.4 is wrong about the development profile.** `http://lem.localhost` cannot be
+  `cp_origin`: ADR-0002 D2 (ratified) and `protocol.ValidateOrigin` require https, and `M_confirm`
+  is built over it, so the core refuses it. Amend ADR-0003 §8.4 to `https://lem.localhost` with a
+  local CA, as the harness does.

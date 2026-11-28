@@ -293,8 +293,11 @@ sequenceDiagram
 
 **Rules:**
 
-- **Start** is unauthenticated and rate limited: 10/h per IPv4 address or IPv6 /64, plus a global
-  limit. At most 3 pending per address.
+- **Start** is unauthenticated and rate limited: 10/h per IPv4 address or IPv6 /64, and 100/h per
+  IPv6 /48. At most 3 pending per address. These per-source limits are the only ones that refuse.
+  A global count of well-formed starts raises an alert and slows starts down when passed; it never
+  refuses, so no one actor can close enrollment for everyone. *(Amended after control-core review
+  1, R2.)*
   - `device_code` is 32 random bytes; the CP stores only its hash.
   - `user_code` is 8 characters from `BCDFGHJKLMNPQRSTVWXZ` (RFC 8628 §6.1). Input is normalised to
     upper case with dashes and spaces removed.
@@ -303,8 +306,11 @@ sequenceDiagram
   - The start is refused (409) if `device_pub` was **ever** recorded for any machine, and refused
     (400) for a small-order key.
 - **Approve** requires a session, step-up and the Origin check.
-  - `user_code` lookups allow 10 failures per session per 10 min, with a global failure limit.
-  - The page shows the hints, the key fingerprint and the start network, and says: *"Type a code
+  - `user_code` lookups allow 10 failures per **user** per 10 min (a per-session count is reset by
+    signing in again). A global failure count raises an alert and slows lookups down when passed;
+    it never refuses a correct code. *(Amended after control-core review 1, R1.)*
+  - The page shows the hints, the key fingerprint and the start network (the IPv4 /24 or IPv6 /48,
+    not the address), and says: *"Type a code
     only if `lem-agent enroll` is showing it on a machine in front of you. Never type a code someone
     sent you."*
 - **Exchange** (polling) carries `device_code` only. Once the enrollment is approved, the response
@@ -320,7 +326,8 @@ sequenceDiagram
     `--expect-account <email>` (verified email, compared case-insensitively). This follows the
     `(iss, sub)` identity rule used everywhere else.
   - The CP reports `email_verified: true` only for issuers that the operator marks as authoritative
-    for email (Google by default). Otherwise the email is unverified and never matches.
+    for email; no issuer is marked by default, and the example configuration marks Google.
+    Otherwise the email is unverified and never matches. *(Ruling on control-core review 1.)*
   - The approver identity shown comes from the CP, so confirmation protects against code theft. It
     does not protect against a compromised CP (§3).
 - The confirmed approver becomes ADR-0004's `Verifier.Owner()`:
