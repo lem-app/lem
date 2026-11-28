@@ -128,6 +128,7 @@ or restricts commercial use.
 
 | Module | Version | Licence |
 |---|---|---|
+| filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause (added for `internal/protocol`: Ed25519 point decoding for the small-order and canonical-encoding checks ADR-0002 §5 requires) |
 | github.com/aymanbagabas/go-pty | v0.2.3 | MIT |
 | github.com/creack/pty | v1.1.24 | MIT |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |

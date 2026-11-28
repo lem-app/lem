@@ -13,12 +13,24 @@
 # (scripts/go-test.sh), and GOPROXY=off makes any attempt to fetch a module
 # at that point fail loudly instead of reaching out.
 
+# Node, only for its binary: the browser module internal/control/web/
+# lem-protocol.js is tested with Node's built-in test runner against the same
+# vector files as the Go code, and internal/protocol's TestGoAndJSAgree runs
+# it. node:24-bookworm-slim (an LTS line), pinned by its multi-arch index
+# digest; the binary needs only glibc and libstdc++, both in the Go image,
+# which is bookworm too. No npm packages are installed.
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
+
 # golang:1.25-bookworm, pinned by digest. go.mod says go 1.25.0.
 FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
 
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+
 # Never download a different toolchain because of a go.mod `toolchain` line.
+# LEM_REQUIRE_NODE turns TestGoAndJSAgree's skip-without-node into a failure.
 ENV GOTOOLCHAIN=local \
-    GOFLAGS=-mod=readonly
+    GOFLAGS=-mod=readonly \
+    LEM_REQUIRE_NODE=1
 
 WORKDIR /src
 
@@ -29,6 +41,8 @@ RUN go mod download && go mod verify
 
 COPY cmd ./cmd
 COPY internal ./internal
+# The ADR golden vectors, read by the Go and the JavaScript tests.
+COPY protocol ./protocol
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.
@@ -37,4 +51,4 @@ RUN go build ./...
 # From here on, nothing may come from the network.
 ENV GOPROXY=off
 
-CMD ["sh", "-c", "go build ./... && go vet ./... && go test -count=1 ./..."]
+CMD ["sh", "-c", "go build ./... && go vet ./... && node --test internal/control/web/test/lem-protocol.test.mjs && go test -race -count=1 ./internal/protocol/... && go test -count=1 ./..."]
