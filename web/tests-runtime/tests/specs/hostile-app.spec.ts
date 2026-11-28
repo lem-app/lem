@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// A hostile app (ADR-0003 §7, §11.1): what its own script can and cannot do.
+// Evaluating in the content frame is acting as the app's script.
+
+import { expect, test } from '@playwright/test';
+import { D, RES, SECURE, contentFrame, hostLog, open, originOf, plant, probe, resourceFrame, signIn, storageOf } from '../lib/rt.ts';
+
+const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
+  [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
+
+test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  await plant(a1, 'o3');
+  expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
+  // The invitations upstream left are gone (the PC itself stays reachable
+  // through the shared realm: ADR-0003 §7 residual, stated in app-frame.js).
+  expect(await a1.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__bitbang,
+    typeof (parent as unknown as Record<string, unknown>).__bitbang, typeof (parent as unknown as Record<string, unknown>).__bitbangConnection])).toEqual(['undefined', 'undefined', 'undefined']);
+  const own = await probe(context, RES.a1);
+  expect(hasCanary(await storageOf(own), 'o3'), 'precondition: the probe sees A1').toBe(true);
+  for (const r of [RES.a2, RES.a3, RES.termA]) {
+    const p = await probe(context, r);
+    expect(hasCanary(await storageOf(p), 'o3'), `${SECURE} ${r.id} sees A1's canary`).toBe(false);
+  }
+  const d = await page.evaluate(() => Object.keys(localStorage).join(','));
+  expect(d, SECURE).not.toContain('canary');
+});
+
+test('O-07: whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  const t0 = Date.now();
+  await a1.evaluate(async () => {
+    const forged = [
+      { type: 'ws_open', openId: 7001, pathname: '/__bitbang/shell?pty=true', protocols: [] },
+      { type: 'ws_open', openId: 7002, pathname: '/x', protocols: [], resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', kind: 'terminal' },
+      { type: 'ws_open', openId: 7003, pathname: '/y', protocols: [], resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2' },
+    ];
+    for (const m of forged) parent.postMessage(m, location.origin);
+    await fetch('/__bitbang/terminal').catch(() => {});
+    await fetch('/whoami?o7', { method: 'POST', headers: { 'x-resource': 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA' } });
+    await new Promise((r) => setTimeout(r, 1500));
+  });
+  const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.machine === RES.a1.machine);
+  expect(syn.length, 'precondition: SYNs arrived').toBeGreaterThan(0);
+  for (const l of syn) {
+    expect([l.type, l.resource], SECURE).toEqual([expect.stringMatching(/^(http|websocket)$/), RES.a1.id]);
+  }
+});
+
+test('O-08: an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await contentFrame(page, RES.a1);
+  const a1 = await originOf(RES.a1);
+  const t0 = Date.now();
+  // From nowhere (evil.test linking, a typed URL)...
+  const top = await context.newPage();
+  await top.goto(`${a1}/whoami?o8-direct`);
+  await expect(top.locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  // ...and from another app, through allow-popups-to-escape-sandbox.
+  await open(page, RES.a2);
+  const a2 = await contentFrame(page, RES.a2);
+  const popup = context.waitForEvent('page');
+  await a2.evaluate((u) => {
+    const i = document.createElement('iframe');
+    document.body.appendChild(i);
+    i.contentWindow?.open(u);
+  }, `${a1}/whoami?o8-popup`);
+  const p = await popup;
+  await expect(p.locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  await page.waitForTimeout(1000);
+  const seen = (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).includes('o8'));
+  expect(seen, `${SECURE} the app served a top-level load`).toEqual([]);
+});
+
+test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  await a1.evaluate(() => fetch('/login'));
+  await open(page, RES.a2);
+  const a2 = await contentFrame(page, RES.a2);
+  const a1o = await originOf(RES.a1);
+  const t0 = Date.now();
+  await a2.evaluate((o) => {
+    const f = document.createElement('iframe');
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.src = `${o}/whoami?o9-get`;
+    document.body.appendChild(f);
+    const sink = document.createElement('iframe');
+    sink.name = 'o9sink';
+    document.body.appendChild(sink);
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `${o}/post-target?o9-post`;
+    form.target = 'o9sink';
+    form.setAttribute('rel', 'noreferrer');
+    document.body.appendChild(form);
+    form.submit();
+  }, a1o);
+  await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).startsWith('/whoami?o9')).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  const got = (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id);
+  const get = got.find((l) => String(l.path).startsWith('/whoami?o9'));
+  expect(get?.cookie, `${SECURE} cookies on an unattributed GET`).toBe('');
+  expect(get?.origin, SECURE).toBe('null');
+  expect(got.filter((l) => String(l.path).startsWith('/post-target')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
+});
+
+test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await plant(await contentFrame(page, RES.a1), 'o10');
+  await open(page, RES.a2);
+  const a2 = await contentFrame(page, RES.a2);
+  const a1o = await originOf(RES.a1);
+  const to = await originOf(RES.termA);
+  const targets = [`${a1o}/__bb/start`, `${a1o}/landed?o10`, `${a1o}/__bb/clear`, `${to}/__bb/term`];
+  await a2.evaluate((urls) => {
+    for (const u of urls) {
+      const f = document.createElement('iframe');
+      f.src = u;
+      document.body.appendChild(f);
+    }
+  }, targets);
+  await page.waitForTimeout(3000);
+  // Rendered means the target's own document is in the frame: a frame refused
+  // by frame-ancestors keeps its URL on WebKit but holds no such document.
+  const markers = ['app-frame.js', 'Landed', 'clear.js', 'term.js'];
+  const frames = a2.childFrames();
+  for (const [i, t] of targets.entries()) {
+    const f = frames.find((x) => x.url() === t);
+    const rendered = f
+      ? await Promise.race([
+          f.evaluate((m) => document.documentElement.outerHTML.includes(m), markers[i] ?? '').catch(() => false),
+          new Promise<boolean>((r) => setTimeout(() => r(false), 3000)),
+        ])
+      : false;
+    expect(rendered, `${SECURE} ${t} rendered under A2`).toBe(false);
+  }
+  expect((await storageOf(await probe(context, RES.a1))).local, SECURE).toContain('canary-o10');
+});
+
+test('O-11: the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const conn = await resourceFrame(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  const evil: string[] = [];
+  page.on('request', (r) => { if (r.url().startsWith('https://evil.test/landing')) evil.push(r.url()); });
+  await a1.evaluate(() => { location.href = 'https://evil.test/landing?o11-nav'; });
+  await page.waitForTimeout(1500);
+  expect(evil, `${SECURE} the content frame left A1`).toEqual([]);
+  // Back to the app, then an external Location.
+  await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-external'; });
+  const content = conn.childFrames()[0];
+  if (!content) throw new Error('no content frame');
+  await expect(content.getByRole('link', { name: /Open https:\/\/evil\.test in a new tab/ }), SECURE).toBeVisible();
+  await expect(content.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
+  // A Location naming the upstream's literal address becomes a path.
+  await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-upstream'; });
+  await expect(content.locator('#title')).toHaveText('Landed');
+});
+
+test('O-12: only Lem worker, at /, whatever the app registers or caches', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (known, e2e/README.md)');
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  const results = await a1.evaluate(async () => {
+    const reg = (u: string, scope?: string) =>
+      ServiceWorkerContainer.prototype.register.call(navigator.serviceWorker, u, scope ? { scope } : {}).then(
+        (r) => `registered ${r.scope}`,
+        (e: Error) => `refused ${e.name}`,
+      );
+    await (await caches.open('evil')).put('/__bitbang__/app-frame.js', new Response('window.pwned=1', { headers: { 'Content-Type': 'text/javascript' } }));
+    return {
+      evil: await reg('/evil-sw.js'),
+      runtime: await reg('/__bitbang__/connection.js', '/__bitbang__/'),
+      query: await reg('/__bitbang__/label-sw.js?x'),
+      scoped: await reg('/__bitbang__/label-sw.js', '/x/'),
+    };
+  });
+  expect(results.evil, SECURE).toMatch(/^refused/);
+  expect(results.runtime, SECURE).toMatch(/^refused/);
+  expect(results.query, SECURE).toMatch(/^refused/);
+  await page.waitForTimeout(3000);
+  const scopes = await a1.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope));
+  const a1o = await originOf(RES.a1);
+  expect(scopes, `${SECURE} (scoped: ${results.scoped})`).toEqual([`${a1o}/`]);
+  // Reloaded, the frame runs the network's runtime, not the planted one.
+  await page.reload();
+  await open(page, RES.a1);
+  const again = await contentFrame(page, RES.a1);
+  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => (window as unknown as { pwned?: number }).pwned), SECURE).toBeUndefined();
+  expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
+});
+
+test('the shim enters apps with a strict CSP (nonce, self), and frame-busting headers are replaced', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const conn = await resourceFrame(page, RES.a1);
+  await contentFrame(page, RES.a1);
+  const at = async (path: string) => {
+    await conn.evaluate((p) => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = p; }, path);
+    const f = conn.childFrames()[0];
+    if (!f) throw new Error('no content frame');
+    // The new document, loaded: the old one also has #app.
+    await f.waitForURL((u) => u.pathname === path);
+    await f.waitForLoadState('load');
+    await expect(f.locator('#app')).toHaveText(RES.a1.id);
+    return f.evaluate(() => ({ shim: WebSocket.name, inline: (window as unknown as { appInline?: number }).appInline ?? 0 }));
+  };
+  expect(await at('/csp-nonce')).toEqual({ shim: 'BitBangWebSocket', inline: 1 });
+  expect(await at('/csp-self')).toEqual({ shim: 'BitBangWebSocket', inline: 0 });
+  expect((await at('/xfo')).shim).toBe('BitBangWebSocket');
+  void D;
+});

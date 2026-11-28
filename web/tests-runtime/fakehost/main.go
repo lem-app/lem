@@ -1,0 +1,530 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Command fakehost is a test double of the host agent for the browser
+// runtime harness (web/tests-runtime). It is NOT the agent: it speaks the
+// wire contract's connection messages on a control socket to the fake
+// control plane, makes pion peer connections the way ADR-0002 §9 says the
+// host does (relay-only when the permit says so, M_host signed with a device
+// key, fp_B checked against the permit's cnf before SetRemoteDescription and
+// again after DTLS), speaks Lem's stream-0 handshake (session.hello, connect,
+// ready) and serves, per stream:
+//
+//   - http/websocket: a hostile test app in process (testapp.go);
+//   - terminal: a fake shell that echoes, and prints hostile escapes on
+//     "hostile".
+//
+// It runs a TURN server too, for relay-only tests. Every SYN, upstream
+// request and terminal input is logged and served on a test API (:8091) so
+// specs can assert what reached "the host". The permit is not verified: the
+// fake control plane mints unsigned ones; permit verification is
+// internal/protocol's, tested there.
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/pion/webrtc/v4"
+)
+
+const (
+	flagSYN  = 0x0001
+	flagMORE = 0x0002
+	flagFIN  = 0x0004
+	window   = 1 << 20
+)
+
+// machine is one fake machine: an ID and a device key.
+type machine struct {
+	id   string
+	priv ed25519.PrivateKey
+}
+
+func newMachine(id string) machine {
+	seed := sha256.Sum256([]byte("lem-rt-device-" + id))
+	return machine{id: id, priv: ed25519.NewKeyFromSeed(seed[:])}
+}
+
+func (m machine) pub() string {
+	return base64.RawURLEncoding.EncodeToString(m.priv.Public().(ed25519.PublicKey))
+}
+
+// ---- logs, served on the test API -------------------------------------------
+
+type logs struct {
+	mu    sync.Mutex
+	lines map[string][]map[string]any
+}
+
+func (l *logs) add(kind string, v map[string]any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	v["at"] = time.Now().UnixMilli()
+	l.lines[kind] = append(l.lines[kind], v)
+}
+
+func (l *logs) get(kind string) []map[string]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]map[string]any{}, l.lines[kind]...)
+}
+
+var logbook = &logs{lines: map[string][]map[string]any{}}
+
+// ---- the control socket -----------------------------------------------------
+
+type control struct {
+	m    machine
+	cfg  config
+	mu   sync.Mutex
+	ws   *websocket.Conn
+	conn map[string]*session // by cid
+}
+
+type config struct {
+	cpControl string
+	cpOrigin  string
+}
+
+func (c *control) send(v map[string]any) {
+	v["v"] = 1
+	v["id"] = ulid()
+	b, _ := json.Marshal(v)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ws != nil {
+		_ = c.ws.WriteMessage(websocket.TextMessage, b)
+	}
+}
+
+func (c *control) run() {
+	for {
+		ws, _, err := websocket.DefaultDialer.Dial(c.cfg.cpControl+"?machine="+c.m.id, nil)
+		if err != nil {
+			time.Sleep(time.Second)
+			continue
+		}
+		c.mu.Lock()
+		c.ws = ws
+		c.mu.Unlock()
+		c.send(map[string]any{"type": "hello", "agent_version": "fakehost", "proto": []int{1}, "machine_id": c.m.id,
+			"state_id": "AAAAAAAAAAAAAAAAAAAAAA", "inventory_seq": 0, "capabilities": []any{}})
+		log.Printf("%s: control connected", c.m.id)
+		for {
+			_, data, err := ws.ReadMessage()
+			if err != nil {
+				break
+			}
+			var msg map[string]any
+			if json.Unmarshal(data, &msg) != nil {
+				continue
+			}
+			c.handle(msg)
+		}
+		c.mu.Lock()
+		c.ws = nil
+		c.mu.Unlock()
+		time.Sleep(time.Second)
+	}
+}
+
+func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func (c *control) handle(msg map[string]any) {
+	cid := str(msg, "cid")
+	switch str(msg, "type") {
+	case "connection.request":
+		go c.request(msg)
+	case "connection.answer":
+		if s := c.get(cid); s != nil {
+			s.answer(str(msg, "sdp"))
+		}
+	case "connection.ice":
+		if s := c.get(cid); s != nil {
+			s.remoteICE(str(msg, "candidate"))
+		}
+	case "policy.revoke":
+		ids, _ := msg["permit_ids"].([]any)
+		for _, id := range ids {
+			for _, s := range c.all() {
+				if s.claims.JTI == id {
+					s.close("revoked")
+				}
+			}
+		}
+	}
+}
+
+func (c *control) get(cid string) *session {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn[cid]
+}
+
+func (c *control) all() []*session {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []*session{}
+	for _, s := range c.conn {
+		out = append(out, s)
+	}
+	return out
+}
+
+// claims is what the fake reads from the (unsigned) permit.
+type claims struct {
+	JTI string `json:"jti"`
+	CID string `json:"cid"`
+	Res string `json:"res"`
+	Act string `json:"act"`
+	Trn string `json:"trn"`
+	Cnf struct {
+		X5t string `json:"x5t#S256"`
+	} `json:"cnf"`
+}
+
+func (c *control) request(msg map[string]any) {
+	cid := str(msg, "cid")
+	permit := str(msg, "permit")
+	reject := func(reason string) {
+		c.send(map[string]any{"type": "connection.error", "cid": cid, "code": "rejected", "reason": reason})
+	}
+	parts := strings.Split(permit, ".")
+	if len(parts) != 3 {
+		reject("malformed")
+		return
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var cl claims
+	if err != nil || json.Unmarshal(raw, &cl) != nil || cl.CID != cid {
+		reject("binding")
+		return
+	}
+	relay := cl.Trn == "relay" || str(msg, "transport") == "relay"
+	var servers []webrtc.ICEServer
+	if list, ok := msg["ice_servers"].([]any); ok {
+		for _, x := range list {
+			o, _ := x.(map[string]any)
+			s := webrtc.ICEServer{Username: str(o, "username"), Credential: str(o, "credential")}
+			if urls, ok := o["urls"].([]any); ok {
+				for _, u := range urls {
+					s.URLs = append(s.URLs, fmt.Sprint(u))
+				}
+			}
+			servers = append(servers, s)
+		}
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cert, err := webrtc.GenerateCertificate(key)
+	if err != nil {
+		reject("lease")
+		return
+	}
+	cfg := webrtc.Configuration{ICEServers: servers, Certificates: []webrtc.Certificate{*cert}}
+	if relay {
+		cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	pc, err := webrtc.NewPeerConnection(cfg)
+	if err != nil {
+		reject("lease")
+		return
+	}
+	s := &session{c: c, cid: cid, pc: pc, claims: cl, relay: relay, permit: permit, streams: map[uint32]*stream{}}
+	c.mu.Lock()
+	c.conn[cid] = s
+	c.mu.Unlock()
+	s.start()
+}
+
+// ---- one connection -----------------------------------------------------------
+
+type session struct {
+	c       *control
+	cid     string
+	pc      *webrtc.PeerConnection
+	claims  claims
+	relay   bool
+	permit  string
+	dc      *webrtc.DataChannel
+	mu      sync.Mutex
+	streams map[uint32]*stream
+	hello   bool
+	closed  bool
+	estab   bool
+}
+
+func (s *session) start() {
+	m := s.c.m
+	dc, err := s.pc.CreateDataChannel("lem", nil)
+	if err != nil {
+		s.close("failed")
+		return
+	}
+	s.dc = dc
+	s.pc.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		if cand == nil {
+			s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": ""})
+			return
+		}
+		c := cand.ToJSON().Candidate
+		if s.relay && !strings.Contains(c, " typ relay") {
+			return
+		}
+		logbook.add("host-candidates", map[string]any{"machine": m.id, "cid": s.cid, "candidate": c})
+		s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": c})
+	})
+	s.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		switch st {
+		case webrtc.PeerConnectionStateConnected:
+			// ADR-0002 §9 host step 5: the peer certificate is the one the
+			// permit names, independently of pion's own check.
+			der := s.pc.SCTP().Transport().GetRemoteCertificate()
+			sum := sha256.Sum256(der)
+			if base64.RawURLEncoding.EncodeToString(sum[:]) != s.claims.Cnf.X5t {
+				logbook.add("rejections", map[string]any{"machine": m.id, "cid": s.cid, "why": "peer certificate"})
+				s.close("failed")
+				return
+			}
+			s.estab = true
+			s.c.send(map[string]any{"type": "connection.established", "cid": s.cid})
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			s.close("peer")
+		}
+	})
+	dc.OnOpen(func() {
+		s.sendControl(map[string]any{"type": "session.hello", "cid": s.cid})
+	})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) { s.frame(msg.Data) })
+	dc.OnClose(func() { s.close("peer") })
+
+	offer, err := s.pc.CreateOffer(nil)
+	if err == nil {
+		err = s.pc.SetLocalDescription(offer)
+	}
+	if err != nil {
+		s.close("failed")
+		return
+	}
+	sdp := s.pc.LocalDescription().SDP
+	fpH, err := protocol.ParseSDPFingerprint(sdp)
+	if err != nil {
+		s.close("failed")
+		return
+	}
+	hp, err := protocol.HostProof{
+		CPOrigin: s.c.cfg.cpOrigin, CID: s.cid, MachineID: m.id, KeyVersion: 1,
+		PermitHash: protocol.PermitHash([]byte(s.permit)), HostFingerprint: fpH,
+	}.Encode()
+	if err != nil {
+		s.close("failed")
+		return
+	}
+	sig := ed25519.Sign(m.priv, hp)
+	s.c.send(map[string]any{"type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig)})
+}
+
+// The answer: fp_B must be the permit's cnf before SetRemoteDescription
+// (ADR-0002 §9 host step 2).
+func (s *session) answer(sdp string) {
+	fp, err := protocol.ParseSDPFingerprint(sdp)
+	if err != nil || fp.X5tS256() != s.claims.Cnf.X5t {
+		logbook.add("rejections", map[string]any{"machine": s.c.m.id, "cid": s.cid, "why": "answer fingerprint"})
+		s.c.send(map[string]any{"type": "connection.error", "cid": s.cid, "code": "rejected", "reason": "binding"})
+		s.close("failed")
+		return
+	}
+	if err := s.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
+		s.close("failed")
+	}
+}
+
+func (s *session) remoteICE(c string) {
+	if c == "" {
+		return
+	}
+	mid := "0"
+	idx := uint16(0)
+	logbook.add("browser-candidates", map[string]any{"machine": s.c.m.id, "cid": s.cid, "candidate": c})
+	_ = s.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: c, SDPMid: &mid, SDPMLineIndex: &idx})
+}
+
+func (s *session) close(reason string) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.mu.Unlock()
+	_ = s.pc.Close()
+	s.c.mu.Lock()
+	delete(s.c.conn, s.cid)
+	s.c.mu.Unlock()
+	if s.estab {
+		s.c.send(map[string]any{"type": "connection.closed", "cid": s.cid, "reason": reason})
+	}
+}
+
+// ---- SWSP ---------------------------------------------------------------------
+
+func frameBytes(id uint32, flags uint16, payload []byte) []byte {
+	b := make([]byte, 8+len(payload))
+	binary.LittleEndian.PutUint32(b[0:], id)
+	binary.LittleEndian.PutUint16(b[4:], flags)
+	binary.LittleEndian.PutUint16(b[6:], uint16(len(payload)))
+	copy(b[8:], payload)
+	return b
+}
+
+func (s *session) send(id uint32, flags uint16, payload []byte) {
+	if s.dc != nil {
+		_ = s.dc.Send(frameBytes(id, flags, payload))
+	}
+}
+
+func (s *session) sendControl(v map[string]any) {
+	b, _ := json.Marshal(v)
+	s.send(0, flagSYN, b)
+}
+
+// sendBody sends a body as DAT frames of at most 16 KiB, then FIN.
+func (s *session) sendBody(id uint32, body []byte, fin []byte) {
+	for len(body) > 0 {
+		n := min(len(body), 16384)
+		s.send(id, 0, body[:n])
+		body = body[n:]
+	}
+	s.send(id, flagFIN, fin)
+}
+
+type stream struct {
+	kind     string
+	syn      map[string]any
+	body     bytes.Buffer
+	received int
+	acked    int
+	rx       []byte // a websocket message's pieces
+}
+
+func (s *session) frame(b []byte) {
+	if len(b) < 8 {
+		return
+	}
+	id := binary.LittleEndian.Uint32(b[0:])
+	flags := binary.LittleEndian.Uint16(b[4:])
+	n := int(binary.LittleEndian.Uint16(b[6:]))
+	if 8+n > len(b) {
+		return
+	}
+	payload := b[8 : 8+n]
+	if id == 0 {
+		var msg map[string]any
+		if json.Unmarshal(payload, &msg) != nil {
+			return
+		}
+		if str(msg, "type") == "connect" {
+			s.sendControl(map[string]any{"type": "ready", "negotiated_version": 4})
+		}
+		return
+	}
+	s.mu.Lock()
+	st := s.streams[id]
+	if st == nil && flags&flagSYN != 0 {
+		var syn map[string]any
+		if json.Unmarshal(payload, &syn) != nil {
+			s.mu.Unlock()
+			return
+		}
+		st = &stream{kind: str(syn, "type"), syn: syn}
+		s.streams[id] = st
+		s.mu.Unlock()
+		s.open(id, st, flags&flagFIN != 0)
+		return
+	}
+	s.mu.Unlock()
+	if st == nil {
+		return
+	}
+	st.received += len(payload)
+	if st.received-st.acked >= window/2 {
+		st.acked = st.received
+		s.sendControl(map[string]any{"type": "window_update", "stream_id": id, "max_bytes": st.received + window})
+	}
+	switch st.kind {
+	case "http":
+		st.body.Write(payload)
+		if flags&flagFIN != 0 {
+			s.serveHTTP(id, st)
+		}
+	case "websocket":
+		s.wsData(id, st, flags, payload)
+	case "terminal":
+		s.termData(id, st, flags, payload)
+	}
+}
+
+// open admits a SYN against the permit (the fake's stand-in for ADR-0004
+// admission): the stream's resource must be the permit's, with the matching
+// kind and action. Every SYN is logged first, admitted or not.
+func (s *session) open(id uint32, st *stream, fin bool) {
+	res := str(st.syn, "resource")
+	headers, _ := st.syn["headers"].(map[string]any)
+	logbook.add("syn", map[string]any{"machine": s.c.m.id, "cid": s.cid, "type": st.kind, "resource": res,
+		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": headers, "permit_res": s.claims.Res})
+	ok := res == s.claims.Res
+	switch st.kind {
+	case "http", "websocket":
+		ok = ok && strings.HasPrefix(res, "app_") && s.claims.Act == "app.open"
+	case "terminal":
+		ok = ok && strings.HasPrefix(res, "trm_") && s.claims.Act == "terminal.attach"
+	default:
+		ok = false
+	}
+	if !ok {
+		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "not found"})
+		return
+	}
+	switch st.kind {
+	case "http":
+		if fin {
+			s.serveHTTP(id, st)
+		}
+	case "websocket":
+		proto := ""
+		if p := fmt.Sprint(headers["sec-websocket-protocol"]); headers != nil && strings.Contains(p, "chat.v1") {
+			proto = "chat.v1"
+		}
+		b, _ := json.Marshal(map[string]any{"protocol": proto})
+		s.send(id, flagSYN, b)
+	case "terminal":
+		s.send(id, flagSYN, nil)
+		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
+	}
+}

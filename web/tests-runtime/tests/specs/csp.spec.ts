@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// ADR-0003 O-14: the alpha flow makes no CSP violation and no request off the
+// topology; an injected inline script does not run in the dashboard.
+
+import { expect, test } from '@playwright/test';
+import { RES, SECURE, contentFrame, cpState, open, resourceFrame, signIn } from '../lib/rt.ts';
+
+test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page }) => {
+  const t0 = Date.now();
+  const off: string[] = [];
+  page.on('request', (r) => {
+    const h = new URL(r.url()).hostname;
+    if (!(h === 'app.lem.test' || h.endsWith('.u.lem.test')) && !r.url().startsWith('data:')) off.push(r.url());
+  });
+  await signIn(page);
+  await open(page, RES.termA);
+  const term = await resourceFrame(page, RES.termA);
+  await expect(term.locator('.xterm-rows')).toContainText('lem-rt shell');
+  await open(page, RES.a1);
+  await contentFrame(page, RES.a1);
+  await page.waitForTimeout(1500);
+  const reports = (await cpState()).csp.filter((r) => r.at >= t0);
+  expect(reports, `${SECURE} CSP violations`).toEqual([]);
+  expect(off, `${SECURE} requests off the topology`).toEqual([]);
+  // A hook injects markup with an inline handler into the dashboard.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<img src="/nope.png" onerror="window.__inlineRan = 1">');
+  });
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), `${SECURE} inline script ran`).toBeUndefined();
+});

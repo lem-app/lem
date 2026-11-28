@@ -1,0 +1,219 @@
+{
+  "d-source-check": {
+    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's window",
+    "spec": "O-04: F->D messages from app content",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
+        "replace": "t = acceptFrameEvent(e, { source: e.source, origin: this.origin });"
+      }
+    ]
+  },
+  "d-origin-check": {
+    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's origin",
+    "spec": "O-04: F->D messages from a frame navigated",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
+        "replace": "t = acceptFrameEvent(e, { source: w, origin: e.origin });"
+      }
+    ]
+  },
+  "content-listener-checks": {
+    "control": "ADR-0003 §5 / O-05 (defect 5): the connection frame's content listener checks source and origin",
+    "spec": "O-05: another app",
+    "target": "runtime:app-frame.js",
+    "edits": [
+      {
+        "find": "if (!content.isFrom(event.source) || event.origin !== location.origin) return;",
+        "replace": "if (false) return;"
+      }
+    ]
+  },
+  "init-host-check": {
+    "control": "ADR-0003 §5 / O-02: the frame recomputes its host from init's IDs",
+    "spec": "O-02",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "if (expected === null || loc.hostname.toLowerCase() !== expected || loc.port !== this.config.port",
+        "replace": "if (expected === null || loc.port !== this.config.port"
+      }
+    ]
+  },
+  "sw-toplevel-network": {
+    "control": "ADR-0003 §6.1 / O-08: top-level document navigations go to the network",
+    "spec": "O-08",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (req.mode === 'navigate' && req.destination === 'document') return;",
+        "replace": ""
+      },
+      {
+        "find": "if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {",
+        "replace": "if (req.mode === 'navigate' && (FRAME_DESTINATIONS.has(req.destination) || req.destination === 'document')) {"
+      }
+    ]
+  },
+  "sw-unattributed-cookieless": {
+    "control": "ADR-0003 §6.2 / O-09: an unattributed navigation carries no cookies (upstream's fallback restored)",
+    "spec": "O-09",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "catch { return false; }\n    }\n    return false;\n}",
+        "replace": "catch { return false; }\n    }\n    return req.method === 'GET';\n}"
+      }
+    ]
+  },
+  "start-frame-src": {
+    "control": "ADR-0003 §6.4 / O-11: the connection frame's CSP frame-src 'self'",
+    "spec": "O-11",
+    "target": "csp:start",
+    "edits": [
+      {
+        "find": "frame-src 'self'",
+        "replace": "frame-src *"
+      }
+    ]
+  },
+  "sw-external-location": {
+    "control": "ADR-0003 §6.4 / O-11: an external Location becomes the new-tab page",
+    "spec": "O-11",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (external !== null && request.mode === 'navigate') {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "start-frame-ancestors": {
+    "control": "ADR-0003 §9.2 / O-10: /__bb/start's frame-ancestors lists the dashboard only",
+    "spec": "O-10",
+    "target": "csp:start",
+    "edits": [
+      {
+        "find": "frame-ancestors https://app.lem.test",
+        "replace": "frame-ancestors *"
+      }
+    ]
+  },
+  "sw-scope-check": {
+    "control": "ADR-0003 §6.5 / O-12: a worker at any scope but / unregisters itself",
+    "spec": "O-12",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (self.registration.scope !== self.location.origin + '/') {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "term-link-filter": {
+    "control": "ADR-0003 §9.1 / O-13: links open http(s) only",
+    "spec": "O-13: javascript",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;",
+        "replace": "return u.href;"
+      }
+    ]
+  },
+  "term-window-options": {
+    "control": "ADR-0003 §9.1 / O-13: windowOptions all false (no title report)",
+    "spec": "O-13: no title",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "getWinTitle: false",
+        "replace": "getWinTitle: true"
+      }
+    ]
+  },
+  "logout-first": {
+    "control": "ADR-0003 §9.4 / O-15b: the logout is sent first, with keepalive",
+    "spec": "O-15b",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  const sent = deps.logout();\n  await finish(deps);",
+        "replace": "  await finish(deps);\n  const sent = deps.logout();"
+      }
+    ]
+  },
+  "cross-tab-teardown": {
+    "control": "ADR-0003 §9.4 / O-15: sign-out tears down every tab first (BroadcastChannel)",
+    "spec": "O-15:",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "broadcast: () => channel.postMessage(\"signout\"),",
+        "replace": "broadcast: () => {},"
+      }
+    ]
+  },
+  "reconnect-cap": {
+    "control": "ADR-0002 N-30 / O-17: at most 3 reconnects per resource per 5 minutes",
+    "spec": "O-17: host closes",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (isReconnect && !this.d.limiter.take(id)) {",
+        "replace": "if (isReconnect && !this.d.limiter.take(id) && false) {"
+      }
+    ]
+  },
+  "d-offer-verify": {
+    "control": "ADR-0002 §9 / N-19: the host proof is verified before the frame sees the offer",
+    "spec": "N-19",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "await verifyOffer({",
+        "replace": "void ({"
+      }
+    ]
+  },
+  "relay-only": {
+    "control": "ADR-0002 §8.1 trn / B-9: relay-only is honoured by the frame",
+    "spec": "relay only",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "iceTransportPolicy: relay ? 'relay' : 'all',",
+        "replace": "iceTransportPolicy: 'all',"
+      },
+      {
+        "find": "if (c && this.relay && !/ typ relay( |$)/.test(c)) return;",
+        "replace": ""
+      }
+    ]
+  },
+  "user-change-clear": {
+    "control": "ADR-0003 §9.4 / O-16: another user's app origins are cleared before the inventory renders",
+    "spec": "O-16",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "d-csp-script": {
+    "control": "ADR-0003 §9.2 / O-14: the dashboard's script-src 'self'",
+    "spec": "O-14",
+    "target": "csp:d",
+    "edits": [
+      {
+        "find": "script-src 'self';",
+        "replace": "script-src 'self' 'unsafe-inline';"
+      }
+    ]
+  }
+}

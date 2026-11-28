@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Runs only inside the Playwright container of web/tests-runtime/compose.yaml
+// (scripts/runtime-e2e.sh): the specs need its DNS, CA and fakes.
+
+import { defineConfig, devices } from '@playwright/test';
+
+const chromiumArgs = [
+  // Host candidates as addresses, not mDNS names: the fake host and the
+  // browser share one Docker network, and the direct path should not depend
+  // on multicast there.
+  '--disable-features=WebRtcHideLocalIpsWithMdns',
+];
+
+// Firefox and WebKit run the baseline by default; RT_ALL_ENGINES=1 runs every
+// spec on them too.
+const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /baseline\.spec\.ts$/;
+
+export default defineConfig({
+  testDir: './specs',
+  outputDir: './results/artifacts',
+  globalSetup: './lib/global-setup.ts',
+  // Serial: the specs read the fakes' shared logs.
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  timeout: 90_000,
+  expect: { timeout: 15_000 },
+  forbidOnly: true,
+  reporter: [['list'], ['json', { outputFile: './results/results.json' }]],
+  use: {
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
+  },
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    {
+      name: 'firefox',
+      testMatch: otherEngines,
+      use: {
+        ...devices['Desktop Firefox'],
+        // As in e2e/: Playwright's Firefox cannot be made to trust the run's
+        // CA, so it runs with certificate errors overridden and service
+        // workers allowed despite them.
+        ignoreHTTPSErrors: true,
+        launchOptions: {
+          firefoxUserPrefs: { 'dom.serviceWorkers.testing.enabled': true, 'media.peerconnection.ice.obfuscate_host_addresses': false },
+        },
+      },
+    },
+    { name: 'webkit', testMatch: otherEngines, use: { ...devices['Desktop Safari'] } },
+  ],
+});

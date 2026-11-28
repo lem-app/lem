@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * A fake control plane for the browser runtime harness (web/tests-runtime).
+ * NOT the control plane: it has no OIDC (sign-in is one redirect), no
+ * database and no signed permits. What it does do is serve, by Host, exactly
+ * what ADR-0003 says the control plane serves, with the headers it says:
+ *
+ *   app.lem.test     the dashboard (D), its API and signaling (the wire
+ *                    contract's http and signaling channels, validated with
+ *                    lem-wire.js against schema.json)
+ *   a<core>.u.lem.test   /__bb/start, /__bb/clear, the label worker and the
+ *                    runtime files, the refusal page for top-level loads
+ *   r<core>.u.lem.test   /__bb/term and its files; no worker
+ *   evil.test        hostile pages
+ *
+ * and it relays connection messages to the fake host over the control
+ * channel, by cid, only for the session that opened them. Test hooks
+ * (per session) and logs live under app.lem.test/__rt/.
+ *
+ * RT_MUTATE names entries of mutations.json to apply to what is served:
+ * each removes one security control, so a spec can show it fails without it.
+ */
+
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createServer as createHttp } from 'node:http';
+import { createServer as createHttps } from 'node:https';
+import { extname, join } from 'node:path';
+import { accept } from './ws.mjs';
+
+const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
+const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
+const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
+const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
+const { isOriginHost, originHost } = await import(`${RUNTIME}/lem-label.js`);
+const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
+
+const CP = 'https://app.lem.test';
+const D_HOST = 'app.lem.test';
+const SUFFIX = 'u.lem.test';
+const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
+const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
+
+// ---- mutations ----------------------------------------------------------------
+
+const MUTATIONS = JSON.parse(readFileSync(new URL('./mutations.json', import.meta.url), 'utf8'));
+const ACTIVE = (process.env.RT_MUTATE ?? '').split(',').filter(Boolean).map((name) => {
+    const m = MUTATIONS[name];
+    if (!m) throw new Error(`unknown mutation ${name}`);
+    return { name, ...m };
+});
+
+function mutate(where, text) {
+    for (const m of ACTIVE) {
+        if (m.target !== where && !(m.target === 'dashboard' && where.startsWith('dashboard:'))) continue;
+        for (const e of m.edits) text = text.split(e.find).join(e.replace);
+    }
+    return text;
+}
+
+// ---- files ----------------------------------------------------------------------
+
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
+    '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
+
+function walk(dir, base = dir) {
+    let out = [];
+    for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) out = out.concat(walk(p, base));
+        else out.push(p.slice(base.length + 1));
+    }
+    return out;
+}
+
+const runtimeFiles = walk(RUNTIME).filter((f) => !f.startsWith('test/')).sort();
+const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(join(RUNTIME, f))).reduce(
+    (a, b) => Buffer.concat([a, b]), Buffer.alloc(0))).digest('hex').slice(0, 12);
+
+function splice(text) {
+    return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
+        .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '');
+}
+
+function runtimeFile(name) {
+    return splice(mutate(`runtime:${name}`, readFileSync(join(RUNTIME, name), 'utf8')));
+}
+
+// What each kind of label host serves under /__bitbang__/ (ADR-0003 §8.4).
+const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
+const A_FILES = new Set([...COMMON, 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
+const R_FILES = new Set([...COMMON, 'term.js', 'term.css', 'vendor/xterm-5.5.0/lib/xterm.js',
+    'vendor/xterm-5.5.0/css/xterm.css', 'vendor/addon-fit-0.10.0/lib/addon-fit.js']);
+
+// Startup: every edit of an active mutation must find its text where it is
+// served, or the run would test nothing.
+for (const m of ACTIVE) {
+    let targets;
+    if (m.target === 'dashboard') targets = walk(DASH).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(DASH, f), 'utf8'));
+    else if (m.target.startsWith('runtime:')) targets = [readFileSync(join(RUNTIME, m.target.slice('runtime:'.length)), 'utf8')];
+    else targets = null; // csp:*, checked when the policies are built below
+    for (const e of m.edits) {
+        if (targets !== null && !targets.some((t) => t.includes(e.find))) throw new Error(`mutation ${m.name}: ${JSON.stringify(e.find)} not found in ${m.target}`);
+    }
+    console.log(`MUTATION ACTIVE: ${m.name} (${m.control})`);
+}
+
+// ---- headers (ADR-0003 §9.2) -------------------------------------------------------
+
+const REPORT = ` report-uri ${CP}/__rt/csp`;
+const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss://${D_HOST}; `
+    + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';${REPORT}`;
+function cspMutate(where, text) {
+    for (const m of ACTIVE.filter((x) => x.target === where)) {
+        for (const e of m.edits) if (!text.includes(e.find)) throw new Error(`mutation ${m.name}: ${e.find} not in ${where}`);
+    }
+    return mutate(where, text);
+}
+const CSP = {
+    d: cspMutate('csp:d', D_CSP),
+    start: cspMutate('csp:start', `script-src 'self'; frame-src 'self'; frame-ancestors ${CP};${REPORT}`),
+    term: cspMutate('csp:term', `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
+        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP};${REPORT}`),
+    clear: cspMutate('csp:clear', `script-src 'self'; frame-ancestors ${CP};${REPORT}`),
+};
+
+function send(res, status, body, headers = {}) {
+    res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', ...headers });
+    res.end(body);
+}
+
+const REFUSAL = '<!doctype html><meta charset="utf-8"><title>Lem</title><!-- top-level -->'
+    + '<p>This page only works inside the Lem dashboard. Open it from there.</p>';
+
+// ---- state -------------------------------------------------------------------------
+
+const USERS = {
+    u1: { user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1', tenant_id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9T1', display_name: 'Ada', email: 'ada@lem.test' },
+    u2: { user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2', tenant_id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9T2', display_name: 'Bob' },
+};
+const now = () => Date.now();
+const item = (kind, id, label, extra = {}) => ({ ref: { kind, id }, label, created_at: now(), updated_at: now(), ...extra });
+const term = (id, label) => item('terminal', id, label, { state: 'running', attached: 0 });
+const app = (id, label, port = 8080) => item('app', id, label, { upstream: { kind: 'loopback', port, family: 'v4' }, published: true, reachability: 'reachable' });
+const MACHINES = {
+    m_alpha: { owner: 'u1', alias: 'alpha', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', 'shell'),
+        app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', 'app one'), app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A2', 'app two')] },
+    m_beta: { owner: 'u1', alias: 'beta', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', 'shell'),
+        app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', 'app three')] },
+    m_gamma: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
+};
+const hostKeys = {};          // machine -> base64url device key, from the fake host
+const hosts = {};             // machine -> control socket
+const sessions = new Map();   // cookie -> session
+const conns = new Map();      // cid -> connection
+const log = { connections: [], logouts: [], client_errors: [], csp: [], signaling_in: [], operations: [], approvals: [] };
+
+const id16 = () => encodeBase64Url(randomBytes(16));
+function ulid() {
+    const C = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    let t = now(), s = '';
+    for (let i = 0; i < 10; i++) { s = C[t % 32] + s; t = Math.floor(t / 32); }
+    for (const b of randomBytes(16)) s += C[b % 32];
+    return s;
+}
+
+async function loadHostKeys() {
+    for (;;) {
+        try {
+            const r = await fetch(`${HOST_API}/machines`);
+            Object.assign(hostKeys, await r.json());
+            hostKeys.m_gamma ??= hostKeys.m_alpha;
+            return;
+        } catch { await new Promise((r) => setTimeout(r, 500)); }
+    }
+}
+
+// ---- HTTP helpers ----------------------------------------------------------------
+
+const problem = (res, status, code, title) => send(res, status,
+    JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
+const json = (res, status, name, body) => {
+    validate(SCHEMA, 'http', name, body);
+    send(res, status, JSON.stringify(body), { 'Content-Type': 'application/json' });
+};
+
+function readBody(req, cap = 32768) {
+    return new Promise((resolve, reject) => {
+        const parts = [];
+        let n = 0;
+        req.on('data', (c) => { n += c.length; if (n > cap) { reject(new Error('too large')); req.destroy(); } else parts.push(c); });
+        req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
+        req.on('error', reject);
+    });
+}
+
+function cookies(req) {
+    const out = {};
+    for (const part of (req.headers.cookie ?? '').split(';')) {
+        const i = part.indexOf('=');
+        if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+    }
+    return out;
+}
+
+function session(req) {
+    const s = sessions.get(cookies(req)['__Host-lem_session']);
+    return s && !s.revoked ? s : null;
+}
+
+// ADR-0002 N-04 and ADR-0003 §8.1: cookie-authenticated non-GET requests
+// and WSS carry Origin equal to the dashboard; same-site and cross-site
+// fetches of the API are refused.
+function originOk(req) {
+    const site = req.headers['sec-fetch-site'];
+    if (site === 'same-site' || site === 'cross-site') return false;
+    if (req.method === 'GET' && req.headers.upgrade === undefined) return true;
+    return req.headers.origin === CP;
+}
+
+const ownMachine = (s, id) => (MACHINES[id] && MACHINES[id].owner === s.user ? MACHINES[id] : null);
+
+// ---- the dashboard origin ------------------------------------------------------------
+
+function serveDashboard(req, res, url) {
+    const headers = {
+        'Content-Security-Policy': CSP.d,
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+    };
+    let rel = url.pathname.replace(/^\/+/, '');
+    if (rel === '' || !rel.startsWith('assets/')) rel = 'index.html';
+    let body;
+    try {
+        body = readFileSync(join(DASH, rel), 'utf8');
+    } catch {
+        return send(res, 404, 'not found', headers);
+    }
+    if (rel === 'index.html') body = splice(body);
+    else body = mutate(`dashboard:${rel}`, body);
+    return send(res, 200, body, { ...headers, 'Content-Type': TYPES[extname(rel)] ?? 'application/octet-stream',
+        'Cache-Control': rel === 'index.html' ? 'no-cache' : 'public, max-age=31536000, immutable' });
+}
+
+async function api(req, res, url) {
+    const p = url.pathname;
+    // Test hooks and logs (not part of any real CP).
+    if (p.startsWith('/__rt/')) return testApi(req, res, url);
+    if (p === '/auth/login' || p === '/auth/step-up') {
+        const who = USERS[url.searchParams.get('as') ?? 'u1'] ? (url.searchParams.get('as') ?? 'u1') : 'u1';
+        const cookie = encodeBase64Url(randomBytes(32));
+        const stale = url.searchParams.get('stale') === '1';
+        sessions.set(cookie, { cookie, user: who, sid: id16(), revoked: false, hooks: new Set(),
+            auth_time: stale ? now() - 3600_000 : now(), sockets: new Set() });
+        const rt = url.searchParams.get('return_to') ?? '/';
+        const to = /^\/(?![/\\])[\x21-\x7e]*$/.test(rt) ? rt : '/';
+        res.writeHead(302, { Location: to, 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax` });
+        return res.end();
+    }
+    if (!originOk(req)) return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
+    const s = session(req);
+    if (p === '/auth/logout' && req.method === 'POST') {
+        log.logouts.push({ at: now(), had_session: s !== null, keepalive_tab: req.headers['sec-fetch-mode'] ?? '' });
+        if (s) revoke(s);
+        return send(res, 204, '');
+    }
+    if (s === null) return problem(res, 401, 'unauthenticated', 'Sign in');
+    const user = USERS[s.user];
+    try {
+        if (p === '/v1/me' && req.method === 'GET') {
+            const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
+            if (user.email) u.email = user.email;
+            return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
+                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP });
+        }
+        if (p === '/v1/machines' && req.method === 'GET') {
+            const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
+                const online = hosts[id] !== undefined || id === 'm_gamma';
+                return online ? { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1 }
+                    : { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, last_seen: now() - 120_000 };
+            });
+            return json(res, 200, 'machine.list.response', { machines });
+        }
+        const rm = /^\/v1\/machines\/([^/]+)\/resources$/.exec(p);
+        if (rm && req.method === 'GET') {
+            const m = ownMachine(s, decodeURIComponent(rm[1]));
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
+        }
+        if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
+        const text = await readBody(req);
+        if (p === '/v1/connections') {
+            validateText(SCHEMA, 'http', 'connection.create.request', text);
+            const body = parseStrictJSON(text);
+            const m = ownMachine(s, body.machine_id);
+            const r = m?.resources.find((x) => x.ref.id === body.resource);
+            if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
+            const cid = id16();
+            const jti = id16();
+            const t = Math.floor(now() / 1000);
+            const claims = { iss: CP, aud: `lem:machine:${body.machine_id}`, sub: user.user_id, ten: user.tenant_id, sid: s.sid, jti, cid,
+                iat: t, nbf: t, exp: t + 60, pev: 0, mkv: 1, trn: body.transport, res: body.resource,
+                act: r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
+            const enc = (o) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
+            const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
+            const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
+            conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
+            log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport });
+            return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
+        }
+        if (p === '/v1/operations') {
+            validateText(SCHEMA, 'http', 'operation.create.request', text);
+            const body = parseStrictJSON(text);
+            const docText = new TextDecoder().decode(decodeBase64Url(body.request));
+            validateText(SCHEMA, 'operation', null, docText);
+            const doc = parseStrictJSON(docText);
+            const m = ownMachine(s, body.machine_id);
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            log.operations.push({ at: now(), machine: body.machine_id, doc });
+            json(res, 202, 'operation.create.response', { key: doc.key });
+            setTimeout(() => runOperation(s, body.machine_id, m, doc), 50);
+            return undefined;
+        }
+        if (p === '/v1/enrollments/lookup') {
+            validateText(SCHEMA, 'http', 'enrollment.lookup.request', text);
+            const body = parseStrictJSON(text);
+            if (body.user_code !== 'BCDFGHJK') return problem(res, 404, 'not_found', 'Not found');
+            return json(res, 200, 'enrollment.lookup.response', { enrollment_id: 'enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN',
+                hints: { hostname: 'new-box', os: 'linux', agent_version: '0.1.0' }, key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
+                start_network: '172.30.232.0/24', expires_at: now() + 600_000 });
+        }
+        if (p === '/v1/enrollments/approve') {
+            validateText(SCHEMA, 'http', 'enrollment.approve.request', text);
+            if (now() - s.auth_time > 600_000) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            log.approvals.push({ at: now(), body: parseStrictJSON(text), tenant: user.tenant_id });
+            return send(res, 204, '');
+        }
+        return problem(res, 404, 'not_found', 'Not found');
+    } catch (e) {
+        if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
+        throw e;
+    }
+}
+
+function runOperation(s, machineId, m, doc) {
+    const result = (state, extra = {}) => toSession(s, { type: 'operation.result', machine_id: machineId, key: doc.key, state, ...extra });
+    result('running');
+    if (doc.kind === 'terminal.create') {
+        const id = `trm_${ulid()}`;
+        m.resources.push(term(id, doc.args.label));
+        return result('succeeded', { target: { kind: 'terminal', id } });
+    }
+    if (doc.kind === 'terminal.stop') {
+        const r = m.resources.find((x) => x.ref.id === doc.target.id);
+        if (r) r.state = 'stopped';
+        return result('succeeded', { target: doc.target });
+    }
+    if (doc.kind === 'app.create') {
+        if (doc.args.port === 9999 && doc.args.listener_uid !== 999) {
+            return result('failed', { error: { code: 'foreign_listener', message: 'Port 9999 is served by another user.', retryable: false, listener: { uid: 999, user: 'ollama' } } });
+        }
+        const id = `app_${ulid()}`;
+        m.resources.push(app(id, doc.args.label, doc.args.port));
+        return result('succeeded', { target: { kind: 'app', id } });
+    }
+    if (doc.kind === 'app.delete') {
+        m.resources = m.resources.filter((x) => x.ref.id !== doc.target.id);
+        return result('succeeded', { target: doc.target });
+    }
+    return undefined;
+}
+
+function revoke(s) {
+    s.revoked = true;
+    const ids = [...conns.values()].filter((c) => c.session === s).map((c) => c.jti);
+    for (const [machine, h] of Object.entries(hosts)) {
+        h.send(JSON.stringify({ v: 1, type: 'policy.revoke', id: ulid(), epoch: 0, permit_ids: ids.filter((j) => [...conns.values()].some((c) => c.jti === j && c.machine === machine)) }));
+    }
+    for (const ws of s.sockets) ws.close();
+}
+
+// ---- signaling ------------------------------------------------------------------------
+
+function toBrowser(ws, msg) {
+    const full = { v: 1, id: ulid(), ...msg };
+    validate(SCHEMA, 'signaling', null, full);
+    ws.send(JSON.stringify(full));
+}
+function toSession(s, msg) { for (const ws of s.sockets) toBrowser(ws, msg); }
+function toHost(machine, msg) {
+    const h = hosts[machine];
+    if (!h) return;
+    const full = { v: 1, id: ulid(), ...msg };
+    validate(SCHEMA, 'control', null, full);
+    h.send(JSON.stringify(full));
+}
+
+function signalingSocket(s, ws) {
+    s.sockets.add(ws);
+    ws.onclose = () => s.sockets.delete(ws);
+    ws.onmessage = (text) => {
+        let type;
+        try { type = validateText(SCHEMA, 'signaling', null, text); } catch { return; }
+        const msg = parseStrictJSON(text);
+        log.signaling_in.push({ at: now(), user: s.user, type, cid: msg.cid ?? null, code: msg.code ?? null });
+        if (type === 'heartbeat') return;
+        const c = conns.get(msg.cid);
+        // Routing (N-24): only this session's cids.
+        if (!c || c.session !== s || s.revoked) return;
+        if (type === 'connection.open') {
+            c.socket = ws;
+            toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers });
+        } else if (type === 'connection.answer') {
+            toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
+        } else if (type === 'connection.ice') {
+            toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
+        } else if (type === 'connection.client_error') {
+            log.client_errors.push({ at: now(), cid: c.cid, code: msg.code });
+        }
+    };
+}
+
+function hostSocket(machine, ws) {
+    hosts[machine] = ws;
+    ws.onclose = () => { if (hosts[machine] === ws) delete hosts[machine]; };
+    ws.onmessage = (text) => {
+        let type;
+        try { type = validateText(SCHEMA, 'control', null, text); } catch (e) { console.warn('host message refused', e.message); return; }
+        const msg = parseStrictJSON(text);
+        const c = conns.get(msg.cid);
+        // Only cids assigned to this machine, only to the opening socket (N-24).
+        if (!c || c.machine !== machine || c.socket === null) return;
+        const hooks = c.session.hooks;
+        if (type === 'connection.offer') {
+            let sdp = msg.sdp;
+            if (hooks.has('swap-fp-h')) {
+                const fake = [...randomBytes(32)].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+                sdp = sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/gi, `a=fingerprint:sha-256 ${fake}`);
+            }
+            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp });
+        } else if (type === 'connection.ice') {
+            toBrowser(c.socket, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
+        } else if (type === 'connection.error') {
+            toBrowser(c.socket, { type: 'connection.error', cid: c.cid, code: 'rejected' });
+        } else if (type === 'connection.established') {
+            toBrowser(c.socket, { type: 'connection.established', cid: c.cid });
+            if (hooks.has('closed-storm')) {
+                setTimeout(() => toBrowser(c.socket, { type: 'connection.closed', cid: c.cid, reason: 'peer' }), 300);
+            }
+        } else if (type === 'connection.closed') {
+            toBrowser(c.socket, { type: 'connection.closed', cid: c.cid, reason: msg.reason });
+        }
+    };
+}
+
+// ---- label hosts ------------------------------------------------------------------------
+
+function serveLabel(req, res, url, host) {
+    const kind = host[0] === 'a' ? 'app' : 'terminal';
+    const p = url.pathname;
+    // Label hosts ignore cookies (ADR-0003 §8.1): nothing here reads them.
+    if (process.env.RT_DEBUG) console.log('label', host.slice(0, 6), req.method, url.pathname + url.search, 'dest=' + req.headers['sec-fetch-dest'], 'mode=' + req.headers['sec-fetch-mode'], 'site=' + req.headers['sec-fetch-site'], 'sw=' + req.headers['service-worker']);
+    const swScript = req.headers['service-worker'] === 'script';
+    if (swScript) {
+        // ADR-0003 §6.5: only Lem's worker, at exactly this path, no query.
+        if (kind !== 'app' || p !== '/__bitbang__/label-sw.js' || url.search !== '') return send(res, 404, 'not found');
+        return send(res, 200, runtimeFile('label-sw.js'), { 'Content-Type': TYPES['.js'], 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
+    }
+    // §6.1 / §8.4: a top-level document gets the refusal page.
+    if (req.headers['sec-fetch-dest'] === 'document') {
+        return send(res, 200, REFUSAL, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" });
+    }
+    const files = kind === 'app' ? A_FILES : R_FILES;
+    if (p.startsWith('/__bitbang__/')) {
+        const name = p.slice('/__bitbang__/'.length);
+        if (!files.has(name)) return send(res, 404, 'not found');
+        return send(res, 200, runtimeFile(name), { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    }
+    const page = (file, csp) => send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
+        'Referrer-Policy': 'same-origin', 'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache' });
+    if (kind === 'terminal') return p === '/__bb/term' ? page('term.html', CSP.term) : send(res, 404, 'not found');
+    if (p === '/__bb/clear') return page('clear.html', CSP.clear);
+    return page('label-start.html', CSP.start);
+}
+
+// ---- evil.test --------------------------------------------------------------------------
+
+function serveEvil(req, res, url) {
+    const dir = new URL('./evil/', import.meta.url);
+    const name = url.pathname.replace(/^\/+/, '') || 'index.html';
+    if (!/^[a-z0-9-]+\.html$/.test(name)) return send(res, 200, '<!doctype html><title>evil</title><p>evil landing</p>', { 'Content-Type': TYPES['.html'] });
+    try {
+        return send(res, 200, readFileSync(new URL(name, dir), 'utf8'), { 'Content-Type': TYPES['.html'] });
+    } catch {
+        return send(res, 404, 'not found');
+    }
+}
+
+// ---- test API (app.lem.test/__rt/) -------------------------------------------------------
+
+async function testApi(req, res, url) {
+    if (url.pathname === '/__rt/csp' && req.method === 'POST') {
+        const body = await readBody(req).catch(() => '');
+        log.csp.push({ at: now(), body });
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/state') {
+        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), mutations: ACTIVE.map((m) => m.name) }), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/hooks' && req.method === 'POST') {
+        const s = session(req);
+        if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
+        const body = JSON.parse(await readBody(req));
+        s.hooks = new Set(body.hooks);
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/sessions') {
+        return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, revoked: s.revoked }))), { 'Content-Type': 'application/json' });
+    }
+    return send(res, 404, 'not found');
+}
+
+// ---- servers -----------------------------------------------------------------------------
+
+async function handle(req, res) {
+    const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
+    const url = new URL(req.url, `https://${host}`);
+    try {
+        if (host === D_HOST) {
+            if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/__rt/')) return await api(req, res, url);
+            return serveDashboard(req, res, url);
+        }
+        if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);
+        // evil.u.lem.test stands for ADR-0003 O-04's "frame navigated to a
+        // foreign origin": under the suffix (so D's frame-src admits it), but
+        // not a label host. A real CP answers such hosts with 404.
+        if (host === 'evil.test' || host === `evil.${SUFFIX}`) return serveEvil(req, res, url);
+        return send(res, 404, 'not a Lem host');
+    } catch (e) {
+        console.error(e);
+        if (!res.headersSent) send(res, 500, 'error');
+        return undefined;
+    }
+}
+
+const tls = { key: readFileSync('/certs/server.key'), cert: readFileSync('/certs/server.fullchain.crt') };
+const server = createHttps(tls, handle);
+server.on('upgrade', (req, socket) => {
+    const host = (req.headers.host ?? '').toLowerCase();
+    const url = new URL(req.url, `https://${host}`);
+    const s = session(req);
+    if (host !== D_HOST || url.pathname !== '/v1/signaling' || s === null || !originOk(req)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+    }
+    const ws = accept(req, socket);
+    if (ws) signalingSocket(s, ws);
+});
+server.listen(443, () => console.log(`fakecp: https on 443, build ${BUILD}`));
+
+// The fake host's control channel: plain WebSocket on the internal network.
+const control = createHttp((req, res) => send(res, 404, ''));
+control.on('upgrade', (req, socket) => {
+    const url = new URL(req.url, 'http://fakecp');
+    const machine = url.searchParams.get('machine');
+    if (url.pathname !== '/v1/agent/control' || !MACHINES[machine]) { socket.destroy(); return; }
+    const ws = accept(req, socket);
+    if (ws) hostSocket(machine, ws);
+});
+control.listen(8090);
+await loadHostKeys();
+console.log('fakecp: host keys', Object.keys(hostKeys).join(', '));
+
+// Unused here, kept for reference by the specs (the label of a resource).
+export { originHost };

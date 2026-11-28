@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// The harness's topology and helpers. "Acting as app script" means
+// evaluating in the app's content frame; "a D hook" means evaluating in the
+// dashboard page, standing for a buggy or compromised dashboard.
+
+import { expect, type BrowserContext, type Frame, type Page } from '@playwright/test';
+
+export const D = 'https://app.lem.test';
+export const SUFFIX = 'u.lem.test';
+export const HOST_API = process.env.HOST_API ?? 'http://172.30.232.20:8091';
+export const SECURE = '[secure]';
+
+export const U1 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
+export const U2 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2';
+export const RES = {
+  termA: { machine: 'm_alpha', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', label: 'shell' },
+  termB: { machine: 'm_beta', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', label: 'shell' },
+  a1: { machine: 'm_alpha', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', label: 'app one' },
+  a2: { machine: 'm_alpha', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2', label: 'app two' },
+  a3: { machine: 'm_beta', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', label: 'app three' },
+} as const;
+export type Res = (typeof RES)[keyof typeof RES];
+
+interface LabelModule {
+  resourceOrigin(ids: { cpOrigin: string; userId: string; machineId: string; resourceId: string }, suffix: string, port: string): Promise<string>;
+  originCore(ids: { cpOrigin: string; userId: string; machineId: string; resourceId: string }): Promise<string>;
+}
+const label = (await import('/rt/runtime/lem-label.js' as string)) as LabelModule;
+
+export function originOf(r: Res, user = U1): Promise<string> {
+  return label.resourceOrigin({ cpOrigin: D, userId: user, machineId: r.machine, resourceId: r.id }, SUFFIX, '');
+}
+
+export function coreOf(r: Res, user = U1): Promise<string> {
+  return label.originCore({ cpOrigin: D, userId: user, machineId: r.machine, resourceId: r.id });
+}
+
+export interface CpState {
+  connections: { cid: string; user: string; resource: string; fp_b: string; transport: string }[];
+  logouts: { at: number; had_session: boolean }[];
+  client_errors: { cid: string; code: string }[];
+  csp: { at: number; body: string }[];
+  signaling_in: { type: string; cid: string | null }[];
+  hosts: string[];
+  build: string;
+  mutations: string[];
+}
+
+export async function cpState(): Promise<CpState> {
+  const r = await fetch(`${D}/__rt/state`);
+  return (await r.json()) as CpState;
+}
+
+export type HostLine = Record<string, unknown> & { at: number };
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'browser-candidates' | 'host-candidates' | 'rejections'): Promise<HostLine[]> {
+  const r = await fetch(`${HOST_API}/log?kind=${kind}`);
+  return (await r.json()) as HostLine[];
+}
+
+export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/'): Promise<void> {
+  await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+}
+
+export async function setHooks(page: Page, hooks: string[]): Promise<void> {
+  const r = await page.request.post(`${D}/__rt/hooks`, { data: { hooks } });
+  expect(r.status()).toBe(204);
+}
+
+/** Opens a resource from its machine page; resolves once the tab says connected. */
+export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
+  await go(page, `/machines/${r.machine}`);
+  const list = page.getByRole('list', { name: r.id.startsWith('trm_') ? 'Terminals' : 'Apps' });
+  await list.getByRole('listitem').filter({ hasText: r.label }).getByRole('button', { name: 'Open' }).click();
+  await expect(page).toHaveURL(`${D}/workspace`);
+  if (!expectOpen) return;
+  try {
+    await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  } catch (e) {
+    const bar = await page.getByRole('region', { name: 'Workspace' }).innerText().catch(() => '');
+    throw new Error(`${(e as Error).message}\nworkspace says: ${bar}`);
+  }
+}
+
+/** In-app navigation: a page load would drop the open frames. */
+export async function go(page: Page, path: string): Promise<void> {
+  if (!page.url().startsWith(D)) {
+    await page.goto(D + path);
+    return;
+  }
+  await page.evaluate((p) => {
+    history.pushState(null, '', p);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
+
+export function tab(page: Page, r: Res) {
+  return page.getByTestId(`tab-${r.id}`);
+}
+
+/** The resource frame D holds (connection frame or terminal frame). */
+export async function resourceFrame(page: Page, r: Res): Promise<Frame> {
+  const origin = await originOf(r);
+  const entry = r.id.startsWith('trm_') ? '/__bb/term' : '/__bb/start';
+  await expect.poll(() => page.frames().some((f) => f.url() === origin + entry)).toBe(true);
+  const f = page.frames().find((x) => x.url() === origin + entry);
+  if (!f) throw new Error('no frame');
+  return f;
+}
+
+/** The app's content frame: where the app's own script runs. */
+export async function contentFrame(page: Page, r: Res): Promise<Frame> {
+  const conn = await resourceFrame(page, r);
+  await expect.poll(() => conn.childFrames().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  const f = conn.childFrames()[0];
+  if (!f) throw new Error('no content frame');
+  await expect.poll(() => f.evaluate(() => document.getElementById('app')?.textContent ?? '')).toBe(r.id);
+  return f;
+}
+
+/** A page on the resource's origin at top level (the refusal page): in the
+ * same-site layout its storage is the embedded frame's, so it reads what the
+ * frame stored. */
+export async function probe(context: BrowserContext, r: Res, user = U1): Promise<Page> {
+  const p = await context.newPage();
+  await p.goto(`${await originOf(r, user)}/__rt-probe`);
+  await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+  return p;
+}
+
+export interface Storage {
+  local: string[];
+  idb: string[];
+  caches: string[];
+  workers: string[];
+}
+
+export async function storageOf(p: Page): Promise<Storage> {
+  return p.evaluate(async () => ({
+    local: Object.keys(localStorage),
+    idb: typeof indexedDB.databases === 'function' ? (await indexedDB.databases()).map((d) => d.name ?? '') : [],
+    caches: await caches.keys(),
+    workers: (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope),
+  }));
+}
+
+/** Plants canaries in the app's origin, as the app's own script. */
+export async function plant(f: Frame, tag: string): Promise<void> {
+  await f.evaluate(async (t) => {
+    localStorage.setItem(`canary-${t}`, '1');
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(`canary-${t}`, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('s');
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    await (await caches.open(`canary-${t}`)).put('/canary', new Response('1'));
+    await fetch('/login');
+  }, tag);
+}
+
+/** Every page in the context, mutation runs and all, logs its console here. */
+export function since<T extends { at: number }>(list: T[], t: number): T[] {
+  return list.filter((x) => x.at >= t);
+}
