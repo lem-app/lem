@@ -159,22 +159,23 @@ type openCall struct {
 // their input as output, and an app whose upstream is an httptest server
 // (HTTP and a WebSocket echo at /ws) that records what reached it.
 type fakeResources struct {
-	mu      sync.Mutex
-	store   *state.Store
-	exists  map[protocol.Ref]bool
-	opens   []openCall
-	ops     []protocol.VerifiedOperation
-	openErr error
-	items   []wire.InventoryItem
-	seq     uint64
-	stateID string
-	suffix  string
-	port    int
-	changed chan struct{}
-	opsDone chan protocol.VerifiedOperation
-	block   chan struct{} // ApplyOperation waits on it when set
-	up      *fakeUpstreamServer
-	resizes [][2]uint16
+	mu        sync.Mutex
+	store     *state.Store
+	exists    map[protocol.Ref]bool
+	opens     []openCall
+	ops       []protocol.VerifiedOperation
+	openErr   error
+	items     []wire.InventoryItem
+	seq       uint64
+	stateID   string
+	suffix    string
+	port      int
+	changed   chan struct{}
+	opsDone   chan protocol.VerifiedOperation
+	block     chan struct{} // ApplyOperation waits on it when set
+	up        *fakeUpstreamServer
+	resizes   [][2]uint16
+	originErr error // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 }
 
 func newFakeResources(t *testing.T) *fakeResources {
@@ -217,7 +218,7 @@ func (r *fakeResources) SetOrigins(suffix string, port int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.suffix, r.port = suffix, port
-	return nil
+	return r.originErr
 }
 
 func (r *fakeResources) HelloAck(epoch uint64) error { return r.store.RaiseEpoch(epoch) }
@@ -777,6 +778,7 @@ type harnessOpts struct {
 	turn        bool
 	logToStderr bool
 	logTo       io.Writer // capture the agent's log (log.Logger serialises writes)
+	res         func(*fakeResources)
 }
 
 type harness struct {
@@ -839,6 +841,9 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	}
 	if o.turn {
 		h.turnURL = startTURN(t)
+	}
+	if o.res != nil {
+		o.res(h.res)
 	}
 	h.start()
 	return h

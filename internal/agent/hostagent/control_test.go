@@ -17,6 +17,7 @@ package hostagent
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -309,4 +310,21 @@ func TestRunStopsOnCancel(t *testing.T) {
 	if err != nil || s.Control != devstate.ControlStopped {
 		t.Fatalf("%+v %v", s, err)
 	}
+}
+
+// I19: hello_ack's origin configuration, refused by the resource side
+// (port 443, an upper-case suffix, ...), closes the session with 4002: no
+// app stream may run with an origin rule it could not set.
+func TestRefusedOriginConfigurationCloses4002(t *testing.T) {
+	h := newHarness(t, harnessOpts{noSession: true, res: func(r *fakeResources) { r.originErr = errors.New("origin port 443 refused") }})
+	s := h.nextSession()
+	select {
+	case <-s.closed:
+	case <-time.After(waitLong):
+		t.Fatal("SECURE: the session stayed open with a refused origin configuration")
+	}
+	if code := s.code.Load(); code != wire.CloseProtocol {
+		t.Fatalf("close code %d", code)
+	}
+	h.expect(func(v any) bool { d, ok := v.(*wire.Disconnect); return ok && d.Code == wire.CloseProtocol }, "disconnect 4002")
 }

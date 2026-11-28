@@ -60,6 +60,13 @@ import (
 // openTimeout bounds the resource side's attach or dial for one stream.
 const openTimeout = 15 * time.Second
 
+// A terminal's size in cells, at SYN (the resource side refuses anything
+// else) and on every resize.
+const (
+	minTermCells = 2
+	maxTermCells = 1000
+)
+
 // Terminal DAT tags (the fork's shell framing, ADR-0004 §4.1.3).
 const (
 	tagStdin  byte = 0
@@ -167,10 +174,16 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		_, _ = ts.Write(p[1:])
 	case tagResize:
 		if len(p) >= 5 {
-			ts.Resize(binary.LittleEndian.Uint16(p[1:3]), binary.LittleEndian.Uint16(p[3:5]))
+			// Clamped to the SYN's bounds: a resize must not size the PTY
+			// (and tmux's window) past what a SYN may ask for.
+			ts.Resize(clampCells(binary.LittleEndian.Uint16(p[1:3])), clampCells(binary.LittleEndian.Uint16(p[3:5])))
 		}
 	}
 	return nil
+}
+
+func clampCells(n uint16) uint16 {
+	return min(max(n, minTermCells), maxTermCells)
 }
 
 // OnFIN: a FIN from the browser ends the attachment (FIN → reset, ADR-0004
@@ -471,13 +484,34 @@ func (h *wsHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 	h.mu.Lock()
 	h.up, h.conn = up, conn
 	h.mu.Unlock()
-	info, _ := json.Marshal(map[string]string{"protocol": conn.Subprotocol()})
+	// Only a subprotocol the browser offered is echoed: neither the upstream
+	// nor gorilla's dialer checks that the one chosen was offered.
+	info, _ := json.Marshal(map[string]string{"protocol": offeredOnly(conn.Subprotocol(), syn.Headers)})
 	if s.WriteSYN(info) != nil {
 		_ = up.Close()
 		return nil
 	}
 	go h.pump(s, up, conn)
 	return nil
+}
+
+// offeredOnly is chosen if it is one of the sec-websocket-protocol values
+// offered in the SYN's headers, and "" otherwise.
+func offeredOnly(chosen string, headers map[string]string) string {
+	if chosen == "" {
+		return ""
+	}
+	for k, v := range headers {
+		if !strings.EqualFold(k, "sec-websocket-protocol") {
+			continue
+		}
+		for _, p := range strings.Split(v, ",") {
+			if strings.TrimSpace(p) == chosen {
+				return chosen
+			}
+		}
+	}
+	return ""
 }
 
 // pump relays upstream messages as [type][message] pieces of at most one
@@ -588,8 +622,12 @@ func (h *wsHandler) OnFIN(streamtype.Stream, []byte) error {
 
 func (h *wsHandler) OnReset(streamtype.Stream, string, string) {
 	h.mu.Lock()
-	up := h.up
+	up, conn := h.up, h.conn
 	h.mu.Unlock()
+	// The socket is closed here, not left to the upstream's Close.
+	if conn != nil {
+		_ = conn.Close()
+	}
 	if up != nil {
 		_ = up.Close()
 	}
