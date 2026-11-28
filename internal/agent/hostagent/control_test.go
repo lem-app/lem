@@ -245,6 +245,10 @@ func TestRevoked4010StopsRetrying(t *testing.T) {
 	if n := h.cp.dials.Load(); n != 1 {
 		t.Fatalf("%d dials after 4010", n)
 	}
+	h.stop() // Run has returned; the revocation must still be what lem status shows
+	if s, err := h.dir.LoadStatus(); err != nil || s.Control != devstate.ControlRevoked {
+		t.Fatalf("status after exit: %+v %v", s, err)
+	}
 }
 
 // 4001 (any authentication failure) is retried on the backoff.
@@ -257,13 +261,13 @@ func TestAuthFailure4001IsRetried(t *testing.T) {
 // authenticated to.
 func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.t.Setenv(tlstrust.CAFileEnv, "") }})
-	time.Sleep(500 * time.Millisecond)
+	waitUntil(t, "a certificate error in status.json", func() bool {
+		s, err := h.dir.LoadStatus()
+		return err == nil && s.Control == devstate.ControlDisconnected && strings.Contains(s.LastError, "certificate")
+	})
+	time.Sleep(300 * time.Millisecond)
 	if n := h.cp.dials.Load(); n != 0 {
 		t.Fatalf("%d sessions with an untrusted control plane", n)
-	}
-	s, err := h.dir.LoadStatus()
-	if err != nil || s.Control == devstate.ControlConnected || !strings.Contains(s.LastError, "certificate") {
-		t.Fatalf("status %+v %v", s, err)
 	}
 }
 

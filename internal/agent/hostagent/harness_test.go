@@ -304,8 +304,9 @@ type cpSession struct {
 	ws     *websocket.Conn
 	wmu    sync.Mutex
 	in     chan any
-	closed chan struct{}
-	code   atomic.Int32 // the agent's close code
+	closed  chan struct{}
+	code    atomic.Int32 // the agent's close code
+	reading atomic.Bool  // the reader goroutine owns reads
 }
 
 func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +323,7 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 		return
 	}
+	s.reading.Store(true)
 	go s.reader()
 	cp.sessions <- s
 }
@@ -473,10 +475,26 @@ func (s *cpSession) sendRaw(typ int, b []byte) {
 	_ = s.ws.WriteMessage(typ, b)
 }
 
+// close runs the close handshake: the close frame, then the peer's reply,
+// then the socket. Closing the socket at once could reset the connection
+// and discard what the agent has not read yet (the close frame included).
 func (s *cpSession) close(code int) {
 	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	_ = s.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
+	s.wmu.Unlock()
+	if s.reading.Load() {
+		select { // the reader sees the reply and exits
+		case <-s.closed:
+		case <-time.After(2 * time.Second):
+		}
+	} else {
+		_ = s.ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			if _, _, err := s.ws.ReadMessage(); err != nil {
+				break
+			}
+		}
+	}
 	_ = s.ws.Close()
 }
 

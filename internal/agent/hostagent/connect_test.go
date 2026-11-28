@@ -69,9 +69,14 @@ func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
 	release := make(chan struct{})
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { <-release }}})
 	b := h.newBrowser(browserOpts{res: trmA, onOpen: func(b *browser) {
-		b.connect()
-		b.send(9, swsp.FlagSYN, []byte(terminalSYN(trmA)))
-		go func() { time.Sleep(300 * time.Millisecond); close(release) }()
+		go func() {
+			// After the host's data channel is open, before its check.
+			time.Sleep(100 * time.Millisecond)
+			b.connect()
+			b.send(9, swsp.FlagSYN, []byte(terminalSYN(trmA)))
+			time.Sleep(300 * time.Millisecond)
+			close(release)
+		}()
 	}})
 	b.handshake() // fails unless the first stream-0 frame is session.hello
 	if n := h.res.openCount(); n != 0 {

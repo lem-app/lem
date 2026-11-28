@@ -384,7 +384,10 @@ func (hc *hostConn) onDCOpen() {
 	hc.mu.Lock()
 	hc.dcOpen = true
 	hc.mu.Unlock()
-	hc.checkCertificate() // runs once, whichever event comes first
+	// The check runs once, whichever event comes first, and off pion's
+	// callback. attach refuses until it has passed, so the order of these
+	// two lines does not matter; the check calls attach itself.
+	go hc.checkCertificate()
 	hc.attach()
 }
 

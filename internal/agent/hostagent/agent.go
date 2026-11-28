@@ -147,9 +147,10 @@ func New(cfg Config) (*Agent, error) {
 // leases end (ADR-0002 §10); everything is closed when Run returns.
 func (a *Agent) Run(ctx context.Context) error {
 	a.opsCtx = ctx
+	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
-		a.status(devstate.ControlStopped, "")
+		a.status(final, finalErr) // a revocation stays visible to lem status
 	}()
 	delay := a.cfg.BackoffMin
 	for {
@@ -161,7 +162,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if res.revoked {
 			a.log.Printf("control: %v", ErrRevoked)
 			a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
-			a.status(devstate.ControlRevoked, ErrRevoked.Error())
+			final, finalErr = devstate.ControlRevoked, ErrRevoked.Error()
 			return ErrRevoked
 		}
 		msg := ""
