@@ -245,16 +245,18 @@ against the lease (only the permit's resource, kind and action); reply to a webs
 - **Integration: `session_id` and the logout request** (contract changes, alpha-slice
   integration). The real CP's `session_id` is not the store's session ID but a discriminator: a
   truncated SHA-256 of the session's SID under a domain tag (`sd_` + 20 characters,
-  `auth.SessionDiscriminator`), stable for the session, different across sessions, neither the SID
-  that permits carry nor in the cookie; nothing looks a session up by it. The marker alone did not
+  `auth.SessionDiscriminator`), stable for the session, different across sessions. The SID is what
+  the session's permits carry, so anyone holding one (the host agent included) can compute it: it
+  is not a secret. It is not in the cookie, and nothing looks a session up by it. The marker alone did not
   keep a newer session safe: a logout carries whatever cookie is in the jar when it leaves, so one
   decided for S1 that leaves after a sign-in of the same user (a request held or late, or a retry
   while `/v1/me` could not answer) ended S2 (the end-to-end spec that holds the sign-out's request
   showed it). Every logout is now `POST /auth/logout?session={session_id}`; when the cookie's live
   session is another one the CP revokes and clears nothing and answers **409 `conflict`**, which D
-  treats as another session (the marker goes). An unbound logout behaves as before. Residual: a late
-  204 for the old session still carries `Set-Cookie` clearing the cookie, so the browser that signed in
-  meanwhile is signed out locally (its new session stays live on the CP and ends at its idle expiry).
+  treats as another session (the marker goes). An unbound logout behaves as before. A bound logout
+  sends no clearing `Set-Cookie` (Go review 1, N6): a late 204 for the old session would otherwise
+  clear the cookie of a sign-in made meanwhile in that browser; the revoked cookie left in the jar is
+  inert.
 - **Integration: a streamed request body in credit-sized pieces** (defect fix, `label-sw.js`).
   WebKit hands a Blob body to the worker's `request.body` reader as one chunk; the worker passed it
   on whole, past the upload credit, and `connection.js`, which resets its 30 s "no response" timer

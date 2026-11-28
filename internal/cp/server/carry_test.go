@@ -145,8 +145,9 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 	if second == first {
 		t.Fatal("no new session")
 	}
-	if r := b.Do(http.MethodPost, "/auth/logout?session="+first, nil); r.Status != http.StatusConflict || r.Error() != "conflict" {
-		t.Fatalf("a logout for the old session: %d %s", r.Status, r.Body)
+	if r := b.Do(http.MethodPost, "/auth/logout?session="+first, nil); r.Status != http.StatusConflict || r.Error() != "conflict" ||
+		len(r.Header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("a logout for the old session: %d %s %v", r.Status, r.Body, r.Header.Values("Set-Cookie"))
 	}
 	if st, _, _ := b.Me(); st != http.StatusOK {
 		t.Fatalf("the newer session was ended: %d", st)
@@ -159,8 +160,11 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 	if st, _, _ := b.Me(); st != http.StatusOK {
 		t.Fatalf("a malformed logout ended the session: %d", st)
 	}
-	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent {
-		t.Fatalf("a logout for the current session: %d %s", r.Status, r.Body)
+	// The matching logout revokes, and sends no Set-Cookie: a newer
+	// sign-in in the browser meanwhile would keep its cookie.
+	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent ||
+		len(r.Header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("a logout for the current session: %d %s %v", r.Status, r.Body, r.Header.Values("Set-Cookie"))
 	}
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
 		t.Fatalf("still signed in: %d", st)
@@ -199,5 +203,15 @@ func TestPruneEnrollments(t *testing.T) {
 	var left int
 	if err := h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM enrollments`).Scan(&left); err != nil || left != 1 {
 		t.Fatalf("%d left %v", left, err)
+	}
+}
+
+// An unbound logout still clears the cookie, as before the binding.
+func TestUnboundLogoutClearsTheCookie(t *testing.T) {
+	h := cptest.New(t)
+	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	r := b.Do(http.MethodPost, "/auth/logout", nil)
+	if r.Status != http.StatusNoContent || len(r.Header.Values("Set-Cookie")) != 1 {
+		t.Fatalf("%d %v", r.Status, r.Header.Values("Set-Cookie"))
 	}
 }

@@ -46,6 +46,10 @@ import { createServer as createHttps } from 'node:https';
 import { extname, join } from 'node:path';
 import { accept } from './ws.mjs';
 
+// me.response's session_id as the real CP derives it (auth.SessionDiscriminator).
+const sessionDiscriminator = (sid) =>
+    'sd_' + createHash('sha256').update('lem-session-discriminator-v1\0' + sid).digest('base64url').slice(0, 20);
+
 const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
 const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
@@ -312,7 +316,7 @@ async function api(req, res, url) {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
             if (user.email) u.email = user.email;
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
-                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: s.sid });
+                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid) });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {

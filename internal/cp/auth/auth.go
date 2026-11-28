@@ -563,8 +563,8 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 //
 // ?session= names the session the logout is for (me.response's
 // session_id): when the cookie's live session is another one, a sign-in
-// happened since the logout was decided, and nothing is revoked or
-// cleared (409 conflict). The cookie a request carries is the one in the
+// happened since the logout was decided, and nothing is revoked (409
+// conflict). A bound logout never sends the clearing Set-Cookie. The cookie a request carries is the one in the
 // jar when it leaves, so without this a delayed or retried logout could
 // end the newer session (ADR-0003 §9.4).
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
@@ -593,7 +593,13 @@ func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	clearCookie(w, SessionCookie)
+	// A bound logout clears no cookie: the request's cookie may no longer
+	// be the browser's (a sign-in since, while it was in flight), and a
+	// Set-Cookie would end the newer sign-in in that browser. The cookie it
+	// carried is revoked, so whatever stays of it in the jar is inert.
+	if !bound {
+		clearCookie(w, SessionCookie)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -646,11 +652,12 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 
 // SessionDiscriminator is me.response's session_id: what tells one sign-in
 // session of a user from another (the dashboard binds a pending logout to
-// it, ADR-0003 §9.4). It is a truncated hash of the session's SID under a
-// domain tag: stable for the session (a step-up keeps the SID), different
-// across sessions, and neither the SID that permits carry nor anything
-// derived from the cookie. Nothing looks a session up by it, so it is
-// useless as a credential.
+// it, ADR-0003 §9.4). It is sd_ and a truncated hash of the session's SID
+// under a domain tag: stable for the session (a step-up keeps the SID) and
+// different across sessions. The SID is what the session's permits carry,
+// so anyone holding one can compute it: it is not a secret. It is never
+// the cookie nor derived from it, and nothing looks a session up by it, so
+// it is useless as a credential.
 var discriminatorFormat = regexp.MustCompile(`^sd_[A-Za-z0-9_-]{20}$`)
 
 func SessionDiscriminator(sid string) string {

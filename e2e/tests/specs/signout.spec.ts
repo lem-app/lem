@@ -178,10 +178,11 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
 // request is held back by the network while the same user signs in again
 // from a fresh navigation (a bookmarked sign-in, not the Sign in button,
 // which retries first). Whatever cookie the held request leaves with, the
-// new session survives: with the cookie it was sent with, as a delayed
-// request on the wire has, it ends the old session; with the jar's cookie
-// at the time it leaves (what Chromium does with a request Playwright
-// held), the CP refuses it (409) and ends nothing.
+// new session survives, in the CP and in this browser: with the cookie it
+// was sent with, as a delayed request on the wire has, it ends the old
+// session and its 204 clears no cookie; with the jar's cookie at the time
+// it leaves (what Chromium does with a request Playwright held), the CP
+// refuses it (409) and ends nothing.
 test('a logout held back while the same user signs in again ends the old session, never the new one', async ({ page, context, playwright }) => {
   await signIn(page);
   const cookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
@@ -227,12 +228,14 @@ test('a logout held back while the same user signs in again ends the old session
   const old = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${cookie.value}` } });
   expect((await old.get(`${D}/v1/me`)).status(), `${SECURE} the old session outlived its logout`).toBe(401);
   await old.dispose();
-  // The new session lives on the CP. (The held response's Set-Cookie
-  // cleared the jar's cookie, as a late response on the wire would: this
-  // browser has to sign in again, but nothing ended the new session.)
+  // The new session lives, and this browser is still signed in to it: a
+  // bound logout sends no Set-Cookie, so the late 204 cleared nothing.
   const now = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${newCookie.value}` } });
   expect((await now.get(`${D}/v1/machines`)).status(), `${SECURE} the held logout ended the new session`).toBe(200);
-  expect((await now.get(`${D}/v1/me`)).status()).toBe(200);
   await now.dispose();
+  expect((await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value, `${SECURE} the late logout cleared the newer sign-in's cookie`).toBe(newCookie.value);
+  await fresh.reload();
+  await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} this browser was signed out of the newer session`).toBeVisible({ timeout: 20_000 });
+  expect((await me(fresh)).session_id).toBe(second);
   await page.close();
 });
