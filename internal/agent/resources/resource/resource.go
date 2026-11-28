@@ -49,6 +49,21 @@ const MaxResources = 1000
 // (PLAN decision 9).
 const Retention = 30 * 24 * time.Hour
 
+// Operation-log caps, beside Retention (review 1 S4). The log in
+// state.json exists for idempotency and restart reconciliation; the
+// 30-day history is the journal's. A resend arrives within the operation
+// permit's lifetime (60 s) and the control plane's retries, so a few
+// hundred finished operations is far more than any resend can reach
+// back, while keeping state.json, which is rewritten on every write,
+// under about 160 KB. Refused operations (failed before they ran) are
+// kept only so that the same key returns the same refusal; 32 is more
+// than a dashboard has in flight, and a retry loop with fresh keys can no
+// longer grow the file.
+const (
+	MaxFinishedOps = 256
+	MaxRefusedOps  = 32
+)
+
 // Meta is the common envelope of every resource row.
 type Meta struct {
 	Ref       Ref       `json:"ref"`
@@ -186,6 +201,7 @@ type Operation struct {
 	Target      Ref        `json:"target"`
 	RequestHash Hash       `json:"request_hash"`
 	State       OpState    `json:"state"`
+	Refused     bool       `json:"refused,omitempty"` // failed before it ran (args, busy, too_large)
 	Error       *Error     `json:"error,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`

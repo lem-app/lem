@@ -29,10 +29,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/agent/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/agent/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
-	"github.com/lem-app/lem/internal/agent/resources/tmux"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -98,7 +98,7 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	}
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,22 +140,22 @@ func TestT25PermitBindsKeyAndHash(t *testing.T) {
 		}
 	}
 	p := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
-	g, d, err := ve.v.ForOperationRequest(p, req)
+	vop, err := ve.v.VerifyOperationRequest(p, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := e.m.ApplyOperation(context.Background(), g, req, d, nil)
+	o := e.m.ApplyOperation(context.Background(), vop, nil)
 	if o.State != resource.OpSucceeded {
 		t.Fatalf("verified request: %+v", o)
 	}
 	// A resend: same bytes and key under a fresh permit returns the
 	// existing operation.
 	p2 := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
-	g2, d2, err := ve.v.ForOperationRequest(p2, req)
+	vop2, err := ve.v.VerifyOperationRequest(p2, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o2 := e.m.ApplyOperation(context.Background(), g2, req, d2, nil); o2.OpID != o.OpID {
+	if o2 := e.m.ApplyOperation(context.Background(), vop2, nil); o2.OpID != o.OpID {
 		t.Fatalf("resend: %+v", o2)
 	}
 	if _, _, err := ve.v.ForOperationRequest(p, req); err == nil {
@@ -200,7 +200,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	anchors, _ := protocol.NewAnchorSet(map[string][]byte{old.kid: old.priv.Public().(ed25519.PublicKey)})
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +490,7 @@ func TestAppLifecycle(t *testing.T) {
 	if it.Upstream == nil || it.Upstream.Port != p || it.Upstream.Family != "v4" || it.Reachability != "reachable" || !*it.Published {
 		t.Fatalf("inventory: %+v", it)
 	}
-	u, err := e.m.OpenAppStream(context.Background(), e.lease(*o.Target, protocol.ActAppOpen), *o.Target, netip.Addr{})
+	u, err := e.m.openApp(context.Background(), e.lease(*o.Target, protocol.ActAppOpen), *o.Target, netip.Addr{})
 	if err != nil {
 		t.Fatal(err)
 	}

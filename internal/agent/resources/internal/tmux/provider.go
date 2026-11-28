@@ -69,6 +69,7 @@ type Provider struct {
 
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
+	version  string          // tmux -V, once read
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
@@ -129,10 +130,20 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 		c.Reason = "systemd --user not running"
 		return c
 	}
-	v, err := p.cfg.Runner.Version(ctx)
-	if err != nil {
-		c.Reason = "tmux >= 3.2 not found"
-		return c
+	// The version is read once per process (review 1 N4); a failure is
+	// not cached, so a tmux installed later is found.
+	p.mu.Lock()
+	v := p.version
+	p.mu.Unlock()
+	if v == "" {
+		var err error
+		if v, err = p.cfg.Runner.Version(ctx); err != nil {
+			c.Reason = "tmux >= 3.2 not found"
+			return c
+		}
+		p.mu.Lock()
+		p.version = v
+		p.mu.Unlock()
 	}
 	c.Version = strings.TrimPrefix(v, "tmux ")
 	if m := versionRe.FindStringSubmatch(v); m != nil {

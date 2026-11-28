@@ -20,7 +20,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources/loopback"
+	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
 )
@@ -37,15 +37,17 @@ func (m *Manager) Reconcile(ctx context.Context) {
 		return
 	}
 	m.opMu.Lock()
-	ready := m.ready
+	ready := m.appsReady && m.termsReady
 	m.opMu.Unlock()
 	if !ready {
-		if !m.reconcileOps(ctx) {
+		appsOK, termsOK := m.reconcileOps(ctx)
+		m.opMu.Lock()
+		m.appsReady = m.appsReady || appsOK
+		m.termsReady = m.termsReady || termsOK
+		m.opMu.Unlock()
+		if !termsOK {
 			return
 		}
-		m.opMu.Lock()
-		m.ready = true
-		m.opMu.Unlock()
 	}
 
 	st := m.cfg.Store.Snapshot()
@@ -59,12 +61,12 @@ func (m *Manager) Reconcile(ctx context.Context) {
 			reach[r.Ref.ID] = loopback.Guard{Target: r.App.Spec.Upstream.Addr, Pin: r.App.Pin, ProcRoot: m.cfg.ProcRoot}.Probe(ctx)
 		}
 	}
-	statuses, orphans, obsErr := m.cfg.Terminals.Observe(ctx, recorded)
+	statuses, orphans, obsErr := m.terminals.Observe(ctx, recorded)
 	var adopted []state.Resource
 	if obsErr == nil && m.adopt {
 		now := m.cfg.Now().UTC()
 		for _, id := range orphans {
-			s, err := m.cfg.Terminals.Adopt(ctx, id)
+			s, err := m.terminals.Adopt(ctx, id)
 			if err != nil || s.Local == nil {
 				log.Printf("resources: adopt %s: %v", id, err)
 				continue
@@ -140,34 +142,37 @@ func prune(st *state.State, now time.Time) {
 		}
 	}
 	st.Resources = rs
+	st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 }
 
 // reconcileOps is the §3.4 restart rule, before any new operation is
 // accepted: running operations whose target state was reached succeed,
 // others fail interrupted (a starting row becomes failed); queued ones
-// fail interrupted and are not re-run. It reports false when tmux could
-// not be asked, so the pass is retried.
-func (m *Manager) reconcileOps(ctx context.Context) bool {
+// fail interrupted and are not re-run. App operations are settled without
+// tmux; terminal operations only once tmux answers for every one of them
+// (termsOK false: the pass is retried, and terminal operations wait).
+func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 	st := m.cfg.Store.Snapshot()
 	type result struct {
 		ok     bool
 		status resource.TerminalStatus
 	}
 	results := map[string]result{}
+	termsOK = true
 	for _, op := range st.Operations {
 		if op.State != resource.OpRunning {
 			continue
 		}
 		switch op.Kind {
 		case resource.OpTerminalCreate, resource.OpTerminalStop:
-			s, err := m.cfg.Terminals.Adopt(ctx, op.Target.ID)
+			s, err := m.terminals.Adopt(ctx, op.Target.ID)
 			switch {
 			case err == nil:
 				results[op.ID] = result{ok: op.Kind == resource.OpTerminalCreate, status: s}
 			case resource.CodeOf(err) == resource.ErrNotFound:
 				results[op.ID] = result{ok: op.Kind == resource.OpTerminalStop}
 			default:
-				return false // unavailable: ask again on the next pass
+				termsOK = false // unavailable: ask again on the next pass
 			}
 		}
 	}
@@ -182,6 +187,10 @@ func (m *Manager) reconcileOps(ctx context.Context) bool {
 			}
 			ok := false
 			ri := st.Find(op.Target.ID)
+			terminalOp := op.Kind == resource.OpTerminalCreate || op.Kind == resource.OpTerminalStop
+			if terminalOp && op.State == resource.OpRunning && !termsOK {
+				continue
+			}
 			switch {
 			case op.State == resource.OpQueued:
 			case op.Kind == resource.OpAppCreate:
@@ -226,10 +235,10 @@ func (m *Manager) reconcileOps(ctx context.Context) bool {
 	})
 	if err != nil {
 		log.Printf("resources: restart reconciliation: %v", err)
-		return false
+		return false, false
 	}
 	for _, op := range settled {
 		m.journalOp(op, nil)
 	}
-	return true
+	return true, termsOK
 }

@@ -100,18 +100,28 @@ func pick(cs []candidate, agentUID uint32) candidate {
 }
 
 func decidePin(c candidate, want *wire.ListenerUID, agentUID uint32) (resource.ListenerPin, error) {
+	// An approval pins only what was observed now (review 1 S7): "none"
+	// needs a connect that succeeds with no matching row, and another UID
+	// needs a listener of exactly that UID. Naming the agent's own UID is
+	// the default and needs neither.
 	switch {
 	case want != nil && want.None:
 		if c.l.Found {
 			return resource.ListenerPin{}, foreign(c)
 		}
+		if !c.answers {
+			return resource.ListenerPin{}, notObserved()
+		}
 		return resource.ListenerPin{None: true}, nil
-	case want != nil:
+	case want != nil && want.UID != agentUID:
 		if c.l.Found && (c.l.Ambiguous || c.l.UID != want.UID) {
 			return resource.ListenerPin{}, foreign(c)
 		}
-		if !c.l.Found && c.answers {
-			return resource.ListenerPin{}, foreign(c)
+		if !c.l.Found {
+			if c.answers {
+				return resource.ListenerPin{}, foreign(c)
+			}
+			return resource.ListenerPin{}, notObserved()
 		}
 		return resource.ListenerPin{UID: want.UID}, nil
 	}
@@ -125,6 +135,10 @@ func decidePin(c candidate, want *wire.ListenerUID, agentUID uint32) (resource.L
 		return resource.ListenerPin{}, foreign(c)
 	}
 	return resource.ListenerPin{UID: agentUID}, nil
+}
+
+func notObserved() error {
+	return resource.Errorf(resource.ErrInvalidArgument, "listener_uid does not match the current listener", "")
 }
 
 // foreign is the foreign_listener result, carrying the UID shown to the

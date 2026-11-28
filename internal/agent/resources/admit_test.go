@@ -34,16 +34,16 @@ func wireJSON(t *testing.T, err error) string {
 	return string(b)
 }
 
-func openTerm(e *env, l protocol.Lease, ref resource.Ref) error {
-	s, err := e.m.OpenTerminalStream(context.Background(), l, ref, provider.AttachControl, 80, 24)
+func openTerm(e *env, l lease, ref resource.Ref) error {
+	s, err := e.m.openTerminal(context.Background(), l, ref, provider.AttachControl, 80, 24)
 	if s != nil {
 		_ = s.Close()
 	}
 	return err
 }
 
-func openApp(e *env, l protocol.Lease, ref resource.Ref) error {
-	u, err := e.m.OpenAppStream(context.Background(), l, ref, netip.Addr{})
+func openApp(e *env, l lease, ref resource.Ref) error {
+	u, err := e.m.openApp(context.Background(), l, ref, netip.Addr{})
 	if u != nil {
 		_ = u.Close()
 	}
@@ -195,7 +195,7 @@ func TestT22NoResourceNoHandler(t *testing.T) {
 func TestViewModeUnsupported(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	_, err := e.m.OpenTerminalStream(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachView, 80, 24)
+	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachView, 80, 24)
 	if resource.CodeOf(err) != resource.ErrUnsupported {
 		t.Fatalf("view: %v", err)
 	}

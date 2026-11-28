@@ -392,7 +392,7 @@ func newUpstream(t *testing.T, h http.HandlerFunc) (*Upstream, netip.AddrPort) {
 	t.Cleanup(func() { _ = srv.Close() })
 	target := netip.MustParseAddrPort(ln.Addr().String())
 	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}}
-	u := NewUpstream(provider.Target{Addr: target}, g, NewTransport(g), netip.MustParseAddr("203.0.113.7"))
+	u := NewUpstream(provider.Target{Addr: target}, g, NewTransport(g), netip.MustParseAddr("203.0.113.7"), testAppOrigin)
 	t.Cleanup(func() { _ = u.Close() })
 	return u, target
 }
@@ -489,9 +489,7 @@ func TestT21Headers(t *testing.T) {
 }
 
 func TestWebSocketHeadersAndClose(t *testing.T) {
-	// gorilla's default CheckOrigin refuses an Origin whose host is not the
-	// Host header, which here is the literal upstream (implementation notes).
-	up := websocket.Upgrader{Subprotocols: []string{"vite-hmr"}, CheckOrigin: func(*http.Request) bool { return true }}
+	up := websocket.Upgrader{Subprotocols: []string{"vite-hmr"}} // default same-origin CheckOrigin
 	got := make(chan *http.Request, 1)
 	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		got <- r
@@ -507,14 +505,14 @@ func TestWebSocketHeadersAndClose(t *testing.T) {
 			_ = c.WriteMessage(mt, b)
 		}
 	})
-	h := http.Header{"Cookie": {"s=1"}, "Origin": {"https://app.example"}, "Sec-Websocket-Protocol": {"other, vite-hmr"},
+	h := http.Header{"Cookie": {"s=1"}, "Origin": {testAppOrigin}, "Sec-Websocket-Protocol": {"other, vite-hmr"},
 		"X-Lem-Token": {"t"}, "Authorization": {"Bearer x"}}
 	c, _, err := u.DialWebSocket(context.Background(), "/hmr", "a=1", h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := <-got
-	if r.Host != target.String() || r.Header.Get("Cookie") != "s=1" || r.Header.Get("Origin") != "https://app.example" ||
+	if r.Host != target.String() || r.Header.Get("Cookie") != "s=1" || r.Header.Get("Origin") != "http://"+target.String() ||
 		r.Header.Get("X-Lem-Token") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "a=1" {
 		t.Fatalf("upgrade request: host=%q %v", r.Host, r.Header)
 	}

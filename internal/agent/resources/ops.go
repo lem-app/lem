@@ -21,7 +21,7 @@ import (
 	"errors"
 	"net/netip"
 
-	"github.com/lem-app/lem/internal/agent/resources/loopback"
+	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -75,18 +75,27 @@ type args struct {
 	ac *wire.AppCreateArgs
 }
 
-// ApplyOperation runs an operation that ForOperationRequest verified.
-// request is the exact request bytes given to ForOperationRequest (its
-// RequestHash keys idempotency) and req the document it returned: the
-// agent acts only on req, never on its own decoding of request.
+// ApplyOperation runs an operation the verifier verified
+// (PermitVerifier.VerifyOperationRequest): op binds the grant, the exact
+// request bytes (whose RequestHash keys idempotency) and the document. The
+// agent acts only on that document. A VerifiedOperation the verifier did
+// not make is refused as not_found (review 1 S9).
 //
-// Order: the §6.3 admission (steps 1-5, not_found for any failure);
-// idempotency on (principal, key): the same key and hash return the
-// existing operation in whatever state, a different hash is
-// idempotency_mismatch; args validation; one active operation per
-// resource (busy); the write-ahead persist; the step; the final persist.
-// accepted, if not nil, is called once the operation is running.
-func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, accepted func(Outcome)) Outcome {
+// Order: the §6.3 grant checks (steps 1-4); idempotency on (principal,
+// key): the same key and hash return the existing operation in whatever
+// state, a different hash is idempotency_mismatch, and this comes before
+// step 5 so that a resend of a stop or delete that succeeded returns that
+// operation (§3.4, review 1 S2); step 5; args validation; one active
+// operation per resource (busy); the write-ahead persist; the step; the
+// final persist. accepted, if not nil, is called once the operation runs.
+func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, accepted func(Outcome)) Outcome {
+	if !op.Valid() {
+		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
+	}
+	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), accepted)
+}
+
+func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, accepted func(Outcome)) Outcome {
 	kind := resource.OpKind(req.Kind)
 	fail := func(e *resource.Error) Outcome { return Outcome{Key: req.Key, State: resource.OpFailed, Error: e} }
 
@@ -101,15 +110,8 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 	default:
 		return fail(resource.NotFound())
 	}
-	err := m.admitGrant(g, m.cpLive(g), kind.Action(), req.Target)
-	if err == nil {
-		_, err = m.admitResource(req.Target, targetKind)
-		if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
-			err = nil // §5: a quarantined app can still be deleted
-		}
-	}
-	m.logAdmission(g, kind.Action(), req.Target, err)
-	if err != nil {
+	if err := m.admitGrant(g, m.cpLive(g), kind.Action(), req.Target); err != nil {
+		m.logAdmission(g, kind.Action(), req.Target, err)
 		return fail(resource.AsError(err))
 	}
 
@@ -118,18 +120,29 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 	now := m.cfg.Now().UTC()
 
 	m.opMu.Lock()
-	if !m.ready {
+	if prior := findByKey(m.cfg.Store.Snapshot(), principal, req.Key); prior != nil {
+		o := *prior
+		m.opMu.Unlock()
+		m.logAdmission(g, kind.Action(), req.Target, nil)
+		if o.RequestHash != hash {
+			return fail(resource.Errorf(resource.ErrIdempotencyMismatch, "idempotency key reused with another request", o.ID))
+		}
+		return outcomeOf(o)
+	}
+	_, err := m.admitResource(req.Target, targetKind)
+	if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
+		err = nil // §5: a quarantined app can still be deleted
+	}
+	m.logAdmission(g, kind.Action(), req.Target, err)
+	if err != nil {
+		m.opMu.Unlock()
+		return fail(resource.AsError(err))
+	}
+	// Restart reconciliation must be complete for the kind's resources: app
+	// operations need no tmux (review 1 N1).
+	if ready := m.appsReady && (m.termsReady || kind == resource.OpAppCreate || kind == resource.OpAppDelete); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "agent is reconciling", ""))
-	}
-	for _, op := range m.cfg.Store.Snapshot().Operations {
-		if op.Principal == principal && op.Key == req.Key {
-			m.opMu.Unlock()
-			if op.RequestHash != hash {
-				return fail(resource.Errorf(resource.ErrIdempotencyMismatch, "idempotency key reused with another request", op.ID))
-			}
-			return outcomeOf(op)
-		}
 	}
 	op := resource.Operation{ID: resource.NewID(resource.PrefixOperation, now), Key: req.Key, Principal: principal,
 		Kind: kind, Target: req.Target, RequestHash: hash, State: resource.OpRunning, CreatedAt: now}
@@ -141,7 +154,7 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 			prefix, op.Target.Kind = resource.PrefixApp, resource.KindApp
 		}
 		op.Target.ID = resource.NewID(prefix, now)
-		if len(m.cfg.Store.Snapshot().Resources) >= resource.MaxResources {
+		if len(m.cfg.Store.Snapshot().Resources) >= m.cfg.maxResources {
 			aerr = resource.Errorf(resource.ErrTooLarge, "too many resources", "")
 		}
 	}
@@ -149,8 +162,13 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 		aerr = &resource.Error{Code: resource.ErrBusy, Message: "another operation is running on this resource", Retryable: true, ActiveOp: active}
 	}
 	if aerr != nil {
-		op.State, op.Error, op.FinishedAt = resource.OpFailed, aerr, &now
-		err := m.update(func(st *state.State) error { st.Operations = append(st.Operations, op); return nil })
+		// Kept only as long as idempotency needs (MaxRefusedOps).
+		op.State, op.Error, op.FinishedAt, op.Refused = resource.OpFailed, aerr, &now, true
+		err := m.update(func(st *state.State) error {
+			st.Operations = append(st.Operations, op)
+			st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
+			return nil
+		})
 		m.opMu.Unlock()
 		m.journalOp(op, req.Args)
 		if err != nil {
@@ -165,6 +183,7 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 	var prev resource.TerminalState
 	err = m.update(func(st *state.State) error {
 		st.Operations = append(st.Operations, op)
+		st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 		switch kind {
 		case resource.OpTerminalCreate:
 			st.Resources = append(st.Resources, state.Resource{
@@ -233,7 +252,7 @@ func (m *Manager) ApplyOperation(ctx context.Context, g protocol.Grant, request 
 	delete(m.active, op.Target.ID)
 	m.opMu.Unlock()
 	if kind == resource.OpAppDelete || (kind == resource.OpTerminalStop && opErr == nil) {
-		m.closeStreams(op.Target.ID)
+		m.closeStreams(op.Target.ID, true)
 	}
 	m.journalOp(op, req.Args)
 	m.kickReconcile()
@@ -319,7 +338,7 @@ func (m *Manager) runTerminalCreate(ctx context.Context, op resource.Operation, 
 		}
 	}
 	spec := resource.TerminalSpec{Cwd: a.Cwd, Cols: uint16(a.Cols), Rows: uint16(a.Rows)}
-	status, err := m.cfg.Terminals.Create(ctx, op.Target.ID, spec)
+	status, err := m.terminals.Create(ctx, op.Target.ID, spec)
 	if h := m.hooks.afterNewSession; h != nil {
 		if err := h(); err != nil {
 			return nil, nil, errKilled
@@ -354,7 +373,7 @@ func (m *Manager) runTerminalCreate(ctx context.Context, op resource.Operation, 
 }
 
 func (m *Manager) runTerminalStop(ctx context.Context, op resource.Operation, prev resource.TerminalState) (func(*state.State), *resource.Error) {
-	err := m.cfg.Terminals.Stop(ctx, op.Target.ID)
+	err := m.terminals.Stop(ctx, op.Target.ID)
 	now := m.cfg.Now().UTC()
 	if err != nil {
 		return func(st *state.State) {
@@ -382,7 +401,7 @@ func (m *Manager) runAppCreate(ctx context.Context, op resource.Operation, a *wi
 	}
 	up, pin, err := loopback.Choose(ctx, cr, m.cfg.AgentUID, m.cfg.ProcRoot)
 	if err == nil {
-		err = m.cfg.Apps.Validate(up)
+		err = m.apps.Validate(up)
 	}
 	if err != nil {
 		return func(*state.State) {}, resource.AsError(err)

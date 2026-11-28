@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources/attach"
+	"github.com/lem-app/lem/internal/agent/resources/internal/attach"
 	"github.com/lem-app/lem/internal/agent/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
@@ -100,7 +100,7 @@ func TestT13CloseRevokeStopAndCap(t *testing.T) {
 		streams = append(streams, st)
 	}
 	waitClients(t, e, id, 8, 5*time.Second)
-	_, err := e.m.OpenTerminalStream(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "control", 80, 24)
+	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "control", 80, 24)
 	if resource.CodeOf(err) != resource.ErrUnavailable {
 		t.Fatalf("9th attachment: %v", err)
 	}

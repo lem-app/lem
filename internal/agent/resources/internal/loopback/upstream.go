@@ -93,10 +93,11 @@ func NewTransport(g Guard) *http.Transport {
 // when the app is deleted; Close cancels in-flight requests and closes
 // WebSocket connections opened through it.
 type Upstream struct {
-	target   netip.AddrPort
-	guard    Guard
-	rt       http.RoundTripper
-	clientIP netip.Addr
+	target    netip.AddrPort
+	guard     Guard
+	rt        http.RoundTripper
+	clientIP  netip.Addr
+	appOrigin string // the resource's own app origin, from the agent's configuration
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -109,9 +110,56 @@ type Upstream struct {
 // shared transport (NewTransport). clientIP, when valid, is stamped as
 // X-Forwarded-For (the fork's XFF rule: set from what the agent knows,
 // never from the browser); otherwise X-Forwarded-For is removed.
-func NewUpstream(t provider.Target, g Guard, rt http.RoundTripper, clientIP netip.Addr) *Upstream {
+// appOrigin is the app resource's own origin, which the caller computes
+// from the agent's configuration and the lease's single resource, never
+// from the stream open (applyOrigin).
+func NewUpstream(t provider.Target, g Guard, rt http.RoundTripper, clientIP netip.Addr, appOrigin string) *Upstream {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Upstream{target: t.Addr, guard: g, rt: rt, clientIP: clientIP, ctx: ctx, cancel: cancel}
+	return &Upstream{target: t.Addr, guard: g, rt: rt, clientIP: clientIP, appOrigin: appOrigin, ctx: ctx, cancel: cancel}
+}
+
+// UpstreamOrigin is the upstream's own origin: http, the literal address,
+// the port.
+func (u *Upstream) UpstreamOrigin() string { return "http://" + u.target.String() }
+
+// forbiddenOrigin refuses an unsafe request or a WebSocket upgrade whose
+// Origin is present and not the app's own: a 403 for the browser.
+func forbiddenOrigin(o string) error {
+	return resource.Errorf(resource.ErrPermissionDenied, "origin not allowed", o)
+}
+
+// applyOrigin is the architect's Origin rule (ADR-0003 §6, ADR-0004
+// §6.3), applied to headers already filtered:
+//
+//   - Origin exactly the app's own origin: rewritten to the upstream's own
+//     origin, so an upstream that compares Origin with Host accepts it;
+//   - a Referer whose origin part is exactly the app's origin (the origin
+//     itself, or followed by '/'): that part rewritten the same way;
+//   - an unsafe method (anything but GET, HEAD and OPTIONS) or a WebSocket
+//     upgrade with an Origin that is present and different, "null"
+//     included: refused, before anything reaches the upstream;
+//   - a safe method with a foreign Origin: forwarded with Origin unchanged;
+//   - no Origin: forwarded as is.
+//
+// Only exact matches are rewritten. More than one Origin value is refused.
+func (u *Upstream) applyOrigin(h http.Header, method string, upgrade bool) error {
+	own, up := u.appOrigin, u.UpstreamOrigin()
+	if ref := h.Get("Referer"); own != "" && (ref == own || strings.HasPrefix(ref, own+"/")) {
+		h.Set("Referer", up+strings.TrimPrefix(ref, own))
+	}
+	vals := h.Values("Origin")
+	switch {
+	case len(vals) == 0:
+		return nil
+	case len(vals) == 1 && own != "" && vals[0] == own:
+		h.Set("Origin", up)
+		return nil
+	}
+	safe := !upgrade && (method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions)
+	if safe && len(vals) == 1 {
+		return nil
+	}
+	return forbiddenOrigin(strings.Join(vals, ","))
 }
 
 // Done is closed when the stream has been closed.
@@ -140,9 +188,10 @@ func (u *Upstream) merged(parent context.Context) (context.Context, func()) {
 // RoundTrip sends one request to the fixed upstream. Only req's method,
 // path, query, headers and body are used: the scheme is http, the host
 // and the Host header are the route's literal address (ADR-0004 §6.3), and
-// headers are filtered by FilterRequestHeaders. The response, redirects
-// included, is returned as is: nothing is followed. Errors are
-// *resource.Error (foreign_listener means a 502 for the browser).
+// headers are filtered by FilterRequestHeaders and then by the Origin rule
+// (applyOrigin). The response, redirects included, is returned as is:
+// nothing is followed. Errors are *resource.Error: foreign_listener means
+// a 502 for the browser, permission_denied (a refused Origin) a 403.
 func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.URL.Opaque != "" || (req.URL.Path != "" && req.URL.Path[0] != '/') {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "request path must be absolute", "")
@@ -156,6 +205,14 @@ func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	out.Host = u.target.String()
 	out.RequestURI = ""
 	out.Header = FilterRequestHeaders(req.Header, u.clientIP)
+	method := req.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	if err := u.applyOrigin(out.Header, method, false); err != nil {
+		done()
+		return nil, err
+	}
 	resp, err := u.rt.RoundTrip(out)
 	if err != nil {
 		done()
@@ -180,7 +237,9 @@ func (b *doneBody) Close() error {
 // DialWebSocket opens a WebSocket to the fixed upstream at path and query
 // with the headers ADR-0004 §6.3 lists: cookie and origin from h, and the
 // subprotocols of sec-websocket-protocol. Everything else in h is
-// dropped. The selected subprotocol is the returned connection's
+// dropped. The Origin rule applies as to an unsafe method: the app's own
+// origin is rewritten to the upstream's, and any other Origin refuses the
+// upgrade before it is dialled. The selected subprotocol is the returned connection's
 // Subprotocol(), for the browser. The connection is closed with the
 // stream.
 func (u *Upstream) DialWebSocket(ctx context.Context, path, rawQuery string, h http.Header) (*websocket.Conn, *http.Response, error) {
@@ -192,6 +251,9 @@ func (u *Upstream) DialWebSocket(ctx context.Context, path, rawQuery string, h h
 		for _, v := range headerValues(h, k) {
 			hdr.Add(k, v)
 		}
+	}
+	if err := u.applyOrigin(hdr, http.MethodGet, true); err != nil {
+		return nil, nil, err
 	}
 	var subs []string
 	for _, v := range headerValues(h, "Sec-WebSocket-Protocol") {
@@ -247,6 +309,13 @@ func headerValues(h http.Header, name string) []string {
 var hopByHop = []string{"connection", "proxy-connection", "keep-alive", "proxy-authenticate",
 	"proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
+// normHeader folds a header name the way CGI, WSGI and Rack servers do
+// when they map it to HTTP_*: case-insensitively, with '_' equal to '-'.
+// Every drop rule matches on this form, so X_Forwarded_For and
+// x_lem_token are stripped like their dashed spellings (review 1 S6).
+// Such headers are stripped, not refused, like the dashed ones.
+func normHeader(k string) string { return strings.ReplaceAll(strings.ToLower(k), "_", "-") }
+
 // FilterRequestHeaders returns the headers an upstream may receive
 // (ADR-0004 §4.2): no X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
 // hop-by-hop header or header nominated in Connection, no Host. Nothing is
@@ -257,14 +326,19 @@ func FilterRequestHeaders(in http.Header, clientIP netip.Addr) http.Header {
 	for _, h := range hopByHop {
 		drop[h] = true
 	}
-	for _, v := range headerValues(in, "Connection") {
-		for _, tok := range strings.Split(v, ",") {
-			drop[strings.ToLower(strings.TrimSpace(tok))] = true
+	for k, vs := range in {
+		if normHeader(k) != "connection" {
+			continue
+		}
+		for _, v := range vs {
+			for _, tok := range strings.Split(v, ",") {
+				drop[normHeader(strings.TrimSpace(tok))] = true
+			}
 		}
 	}
 	out := http.Header{}
 	for k, vs := range in {
-		lk := strings.ToLower(k)
+		lk := normHeader(k)
 		if drop[lk] || lk == "forwarded" || lk == "x-real-ip" ||
 			strings.HasPrefix(lk, "x-lem-") || strings.HasPrefix(lk, "x-forwarded-") {
 			continue

@@ -19,6 +19,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -43,14 +44,74 @@ type Entry struct {
 	Detail    string          `json:"detail,omitempty"`
 }
 
-// Journal is the append-only local journal, 0600, kept for 30 days.
+// Journal bounds (review 1 S5): journal.log is rotated to journal.log.1
+// and journal.log.2 when it reaches JournalMaxBytes, so it never holds
+// more than JournalFiles x JournalMaxBytes (30 MiB), whatever the traffic;
+// age-based pruning (30 days) applies on top. An entry is a few hundred
+// bytes, so one file holds tens of thousands of decisions.
+const (
+	JournalMaxBytes = 10 << 20
+	JournalFiles    = 3
+	maxEntryBytes   = 64 << 10
+)
+
+// Journal is the append-only local journal, 0600. Each Append marshals
+// only its entry and writes one line to an open file.
 type Journal struct {
-	mu   sync.Mutex
-	path string
+	mu       sync.Mutex
+	path     string
+	f        *os.File
+	size     int64
+	maxBytes int64
 }
 
-// OpenJournal returns the journal in dir.
-func OpenJournal(dir string) *Journal { return &Journal{path: filepath.Join(dir, JournalName)} }
+// OpenJournal returns the journal in dir. The file is opened on first use.
+func OpenJournal(dir string) *Journal {
+	return &Journal{path: filepath.Join(dir, JournalName), maxBytes: JournalMaxBytes}
+}
+
+func (j *Journal) openLocked() error {
+	if j.f != nil {
+		return nil
+	}
+	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	j.f, j.size = f, fi.Size()
+	return nil
+}
+
+func (j *Journal) closeLocked() {
+	if j.f != nil {
+		_ = j.f.Close()
+		j.f = nil
+	}
+}
+
+// rotateLocked shifts journal.log -> .1 -> .2, dropping the oldest.
+func (j *Journal) rotateLocked() error {
+	j.closeLocked()
+	for i := JournalFiles - 1; i > 0; i-- {
+		from := j.path
+		if i > 1 {
+			from = fmt.Sprintf("%s.%d", j.path, i-1)
+		}
+		if err := os.Rename(from, fmt.Sprintf("%s.%d", j.path, i)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return syncDir(filepath.Dir(j.path))
+}
 
 // Append writes one entry. Errors are returned for the caller to log; a
 // journal failure never blocks an operation.
@@ -59,24 +120,48 @@ func (j *Journal) Append(e Entry) error {
 	if err != nil {
 		return err
 	}
+	if len(b) > maxEntryBytes {
+		e.Args, e.Detail = nil, "entry truncated"
+		if b, err = json.Marshal(e); err != nil {
+			return err
+		}
+	}
+	b = append(b, '\n')
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
+	if j.size > 0 && j.size+int64(len(b)) > j.maxBytes {
+		if err := j.rotateLocked(); err != nil {
+			return err
+		}
+	}
+	if err := j.openLocked(); err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := f.Chmod(0o600); err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
+	n, err := j.f.Write(b)
+	j.size += int64(n)
 	return err
 }
 
-// Prune drops entries older than retention, rewriting the file atomically.
+// Close closes the journal file.
+func (j *Journal) Close() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.closeLocked()
+}
+
+// Prune drops entries older than retention from journal.log, rewriting it
+// atomically, and removes rotated files last written before the cutoff.
+// A line it cannot read fails the prune and leaves the file as it was.
 func (j *Journal) Prune(now time.Time, retention time.Duration) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	cut := now.Add(-retention)
+	for i := 1; i < JournalFiles; i++ {
+		p := fmt.Sprintf("%s.%d", j.path, i)
+		if fi, err := os.Lstat(p); err == nil && fi.ModTime().Before(cut) {
+			_ = os.Remove(p)
+		}
+	}
 	b, err := os.ReadFile(j.path)
 	if os.IsNotExist(err) {
 		return nil
@@ -86,8 +171,7 @@ func (j *Journal) Prune(now time.Time, retention time.Duration) error {
 	}
 	var kept bytes.Buffer
 	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	cut := now.Add(-retention)
+	sc.Buffer(make([]byte, 64<<10), 2*maxEntryBytes)
 	for sc.Scan() {
 		var e struct {
 			Time time.Time `json:"time"`
@@ -97,6 +181,9 @@ func (j *Journal) Prune(now time.Time, retention time.Duration) error {
 		}
 		kept.Write(sc.Bytes())
 		kept.WriteByte('\n')
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("journal: prune: %w", err)
 	}
 	tmp := j.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
@@ -116,6 +203,7 @@ func (j *Journal) Prune(now time.Time, retention time.Duration) error {
 	if err != nil {
 		return err
 	}
+	j.closeLocked()
 	if err := os.Rename(tmp, j.path); err != nil {
 		return err
 	}

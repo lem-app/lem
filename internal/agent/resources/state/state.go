@@ -125,32 +125,76 @@ func (st *State) Marshal() ([]byte, error) {
 	return json.MarshalIndent(f, "", " ")
 }
 
-// Clone deep-copies st through its encoding.
+// Clone deep-copies st field by field (no encoding round trip: every
+// write clones, so its cost matters; review 1 S4). Quarantined rows are
+// never modified in place and are shared.
 func (st *State) Clone() *State {
-	b, err := st.Marshal()
-	if err != nil {
-		panic(fmt.Sprintf("state: clone: %v", err))
+	c := *st
+	c.Revoked = append([]Revoked{}, st.Revoked...)
+	c.Quarantined = append([]json.RawMessage(nil), st.Quarantined...)
+	c.Resources = make([]Resource, len(st.Resources))
+	for i, r := range st.Resources {
+		if r.Terminal != nil {
+			t := *r.Terminal
+			t.Status.ExitCode = clonePtr(t.Status.ExitCode)
+			t.Status.LastAttachedAt = clonePtr(t.Status.LastAttachedAt)
+			t.Status.Local = clonePtr(t.Status.Local)
+			t.EndedAt = clonePtr(t.EndedAt)
+			r.Terminal = &t
+		}
+		if r.App != nil {
+			a := *r.App
+			r.App = &a
+		}
+		c.Resources[i] = r
 	}
-	c, _, err := Decode(b)
-	if err != nil {
-		panic(fmt.Sprintf("state: clone: %v", err))
+	c.Operations = make([]resource.Operation, len(st.Operations))
+	for i, op := range st.Operations {
+		op.FinishedAt = clonePtr(op.FinishedAt)
+		if op.Error != nil {
+			e := *op.Error
+			e.Listener = clonePtr(e.Listener)
+			op.Error = &e
+		}
+		c.Operations[i] = op
 	}
-	return c
+	return &c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // PeekSchema decodes only {"schema": N}. Every other member is skipped
 // unread, so a newer schema with incompatible members is still recognised.
 func PeekSchema(b []byte) (int, error) {
+	n, _, err := peek(b)
+	return n, err
+}
+
+// peek decodes only "schema" and "state_id". The state_id of a newer
+// schema is reported only if it is a well-formed id16 string; it is as
+// safe to read as the schema number (review 1 S8).
+func peek(b []byte) (int, string, error) {
 	var p struct {
-		Schema *int `json:"schema"`
+		Schema  *int            `json:"schema"`
+		StateID json.RawMessage `json:"state_id"`
 	}
 	if err := json.Unmarshal(b, &p); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if p.Schema == nil || *p.Schema < 1 {
-		return 0, fmt.Errorf("state: no schema")
+		return 0, "", fmt.Errorf("state: no schema")
 	}
-	return *p.Schema, nil
+	var id string
+	if json.Unmarshal(p.StateID, &id) != nil || !validStateID(id) {
+		id = ""
+	}
+	return *p.Schema, id, nil
 }
 
 // Decode decodes a schema-1 state.json strictly. Rows that fail to decode
@@ -267,6 +311,43 @@ func (st *State) Find(id string) int {
 		}
 	}
 	return -1
+}
+
+// CapOperations bounds the operation log by count, beside the 30-day
+// retention: the oldest refused operations beyond maxRefused go first,
+// then the oldest finished ones beyond maxFinished. Unfinished operations
+// are never dropped. Operations are appended in creation order.
+func (st *State) CapOperations(maxFinished, maxRefused int) {
+	finished, refused := 0, 0
+	for _, op := range st.Operations {
+		if op.State.Finished() {
+			finished++
+			if op.Refused {
+				refused++
+			}
+		}
+	}
+	if finished <= maxFinished && refused <= maxRefused {
+		return
+	}
+	kept := st.Operations[:0]
+	for _, op := range st.Operations {
+		switch {
+		case !op.State.Finished():
+		case op.Refused && refused > maxRefused:
+			refused--
+			finished--
+			continue
+		case finished > maxFinished:
+			finished--
+			if op.Refused {
+				refused--
+			}
+			continue
+		}
+		kept = append(kept, op)
+	}
+	st.Operations = kept
 }
 
 // FindOp returns the operation with id, or nil.

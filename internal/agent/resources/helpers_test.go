@@ -30,13 +30,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources/attach"
+	"github.com/lem-app/lem/internal/agent/resources/internal/attach"
+	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
+	"github.com/lem-app/lem/internal/agent/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/agent/resources/internal/tmuxtest"
-	"github.com/lem-app/lem/internal/agent/resources/loopback"
 	"github.com/lem-app/lem/internal/agent/resources/provider"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
-	"github.com/lem-app/lem/internal/agent/resources/tmux"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -48,22 +48,24 @@ var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner",
 // directory, and a Manager over them. restart builds a new Manager (and
 // Store) over the same directory and server, as an agent restart does.
 type env struct {
-	t      *testing.T
-	srv    *tmuxtest.Server
-	dir    string
-	runner tmux.Runner
-	boot   string
-	sysd   func() error
-	cp     time.Time
-	m      *Manager
-	opened state.Opened
-	key    bool // key material present
-	mu     sync.Mutex
+	t       *testing.T
+	srv     *tmuxtest.Server
+	dir     string
+	runner  tmux.Runner
+	boot    string
+	sysd    func() error
+	cp      time.Time
+	m       *Manager
+	opened  state.Opened
+	key     bool // key material present
+	origins Origins
+	maxRes  int
+	mu      sync.Mutex
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, srv: tmuxtest.Start(t), boot: "boot-a", cp: time.Unix(1_800_000_000, 0), key: true,
+	e := &env{t: t, srv: tmuxtest.Start(t), boot: "boot-a", cp: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"},
 		sysd: func() error { return nil }}
 	e.dir = filepath.Join(t.TempDir(), "state")
 	if err := state.CheckDir(e.dir, os.Geteuid()); err != nil {
@@ -95,7 +97,7 @@ func (e *env) start() {
 		MachineID: machineID, Owner: owner,
 		CPNow: func() (time.Time, bool) { return e.cp, true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(e.dir),
-		Terminals: e.provider(), Apps: loopback.Resolver{}, AgentUID: uint32(os.Getuid()),
+		terminals: e.provider(), apps: loopback.Resolver{}, AgentUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
 	if err != nil {
@@ -146,7 +148,7 @@ func doc(t *testing.T, key string, kind resource.OpKind, target resource.Ref, ar
 func (e *env) apply(g protocol.Grant, key string, kind resource.OpKind, target resource.Ref, args string) Outcome {
 	e.t.Helper()
 	raw, req := doc(e.t, key, kind, target, args)
-	return e.m.ApplyOperation(context.Background(), g, raw, req, nil)
+	return e.m.applyOperation(context.Background(), g, raw, req, nil)
 }
 
 func (e *env) op(key string, kind resource.OpKind, target resource.Ref, args string) Outcome {
@@ -172,7 +174,7 @@ func (e *env) row(id string) *state.Resource {
 }
 
 // lease is a test Lease.
-type lease struct {
+type fakeLease struct {
 	g    protocol.Grant
 	mu   sync.Mutex
 	live bool
@@ -180,23 +182,27 @@ type lease struct {
 	once sync.Once
 }
 
-func (e *env) lease(res resource.Ref, act protocol.Action) *lease {
-	return &lease{g: e.grant(res, act), live: true, done: make(chan struct{})}
+func (e *env) lease(res resource.Ref, act protocol.Action) *fakeLease {
+	return &fakeLease{g: e.grant(res, act), live: true, done: make(chan struct{})}
 }
 
-func (l *lease) Grant() (protocol.Grant, bool) { l.mu.Lock(); defer l.mu.Unlock(); return l.g, l.live }
-func (l *lease) Done() <-chan struct{}         { return l.done }
-func (l *lease) end() {
+func (l *fakeLease) Grant() (protocol.Grant, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.g, l.live
+}
+func (l *fakeLease) Done() <-chan struct{} { return l.done }
+func (l *fakeLease) end() {
 	l.mu.Lock()
 	l.live = false
 	l.mu.Unlock()
 	l.once.Do(func() { close(l.done) })
 }
 
-func (e *env) attach(id string) (*attach.Stream, *lease) {
+func (e *env) attach(id string) (*attach.Stream, *fakeLease) {
 	e.t.Helper()
 	l := e.lease(trm(id), protocol.ActTerminalAttach)
-	s, err := e.m.OpenTerminalStream(context.Background(), l, trm(id), provider.AttachControl, 80, 24)
+	s, err := e.m.openTerminal(context.Background(), l, trm(id), provider.AttachControl, 80, 24)
 	if err != nil {
 		e.t.Fatalf("attach %s: %v", id, err)
 	}

@@ -102,6 +102,7 @@ type Store struct {
 	mu       sync.Mutex
 	cur      atomic.Pointer[State]
 	degraded string
+	storedID string // a newer schema's own state_id, if well-formed
 
 	// rename is os.Rename; tests replace it to fail.
 	rename func(oldpath, newpath string) error
@@ -122,8 +123,9 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	case err != nil:
 		return nil, op, err
 	}
-	schema, perr := PeekSchema(b)
+	schema, storedID, perr := peek(b)
 	if perr == nil && schema > SchemaVersion {
+		s.storedID = storedID
 		// Never renamed, never rewritten: a newer agent's state stays as it
 		// was for when that agent runs again.
 		s.degraded = DegradedNewerSchema
@@ -156,6 +158,10 @@ func (s *Store) start(st *State) error {
 
 // Dir is the state directory.
 func (s *Store) Dir() string { return s.dir }
+
+// StoredStateID is the state_id of a newer-schema file, peeked without a
+// full parse; "" when not degraded or not a well-formed id16.
+func (s *Store) StoredStateID() string { return s.storedID }
 
 // Degraded is "" or DegradedNewerSchema.
 func (s *Store) Degraded() string { return s.degraded }

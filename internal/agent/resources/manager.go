@@ -17,17 +17,22 @@ package resources
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/user"
 	"reflect"
 	"sync"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources/loopback"
+	"github.com/lem-app/lem/internal/agent/resources/internal/attach"
+	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
+	"github.com/lem-app/lem/internal/agent/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/agent/resources/provider"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/resources/state"
@@ -35,10 +40,22 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Config is what main supplies (see the package doc for the wiring).
+// TerminalStream is an admitted terminal attachment (OpenTerminalStream).
+type TerminalStream = attach.Stream
+
+// AppUpstream is an admitted app stream's upstream (OpenAppStream).
+type AppUpstream = loopback.Upstream
+
+// Units holds the unit and tmux.conf templates the installer places
+// (internal/tmux/units): lem-tmux.service, lem-agent.service, tmux.conf.
+var Units = tmux.Units
+
+// Config is what main supplies (see the package doc for the wiring). The
+// providers are built from it: they are internal, so the Manager is the
+// only way to reach a terminal or an app upstream.
 type Config struct {
 	MachineID string             // enrollment machine_id
-	Owner     protocol.Principal // pinned at enrollment; Verifier.Owner()
+	Owner     protocol.Principal // pinned at enrollment; Verifier.Owner(); Issuer is cp_origin
 	// CPNow is control-plane time (PermitVerifier.CPNow): operation grants
 	// expire in CP time (Grant.NotAfter).
 	CPNow func() (time.Time, bool)
@@ -47,35 +64,54 @@ type Config struct {
 	Opened  state.Opened
 	Journal *state.Journal
 
-	Terminals provider.TerminalProvider
-	Apps      provider.UpstreamResolver
-	AgentUID  uint32
-	ProcRoot  string // "/proc" when empty
+	AgentUID uint32
+	TmuxBin  string // "" means the tmux found on PATH
+	TmuxSock string // "" means %t/lem-tmux/tmux.sock (lem-tmux.service)
+	ProcRoot string // "/proc" when empty
+
+	// Origins is the agent's configuration of resource origins (ADR-0003
+	// §3), from which each app's own origin is computed for the Origin
+	// rule.
+	Origins Origins
 
 	ReconcileInterval time.Duration // 30 s
 	Debounce          time.Duration // 1 s
 	MaxAttachments    int           // 8 per terminal
 	Now               func() time.Time
+
+	// Set by tests in this package only.
+	terminals    provider.TerminalProvider
+	apps         provider.UpstreamResolver
+	maxResources int
 }
 
 // Manager is the façade. All methods are safe for concurrent use.
 type Manager struct {
-	cfg Config
+	cfg       Config
+	terminals provider.TerminalProvider
+	apps      provider.UpstreamResolver
 
 	// opMu orders operation bookkeeping: idempotency lookup, the busy
 	// check and the first persist happen under it. Never held while
 	// waiting on a provider.
-	opMu   sync.Mutex
-	active map[string]string // resource id -> active op id
-	ready  bool              // restart reconciliation done (§3.4)
-	adopt  bool              // state was lost: adopt orphans (§8)
+	opMu       sync.Mutex
+	active     map[string]string // resource id -> active op id
+	appsReady  bool              // restart reconciliation of app operations done (§3.4)
+	termsReady bool              // ... and of terminal operations (needs tmux)
+	adopt      bool              // state was lost: adopt orphans (§8)
 
 	attMu    sync.Mutex
 	attached map[string]int // terminal id -> live attachments
+	attWG    sync.WaitGroup // one per live attachment, until its release ran
 
 	strMu   sync.Mutex
 	streams map[string]map[*liveStream]struct{} // resource id -> open streams
 	trans   map[string]*http.Transport          // app id -> transport
+	gone    map[string]bool                     // stopped terminals and deleted apps: no new stream
+	closed  bool
+
+	jMu       sync.Mutex
+	seenOpens map[string]bool // permit|resource whose app.open admission is journalled
 
 	notifyMu sync.Mutex
 	timer    *time.Timer
@@ -93,19 +129,28 @@ type hooks struct {
 	beforeNewSession func() error
 	afterNewSession  func() error
 	running          func(resource.OpKind) // called while an operation is active
+	afterAdmitApp    func()                // between admission and registration of an app stream
+	release          func()                // at the start of an attachment's release
 }
 
 var errKilled = errors.New("resources: killed (test hook)")
 
+// errClosed is returned by every write after Close.
+var errClosed = resource.Errorf(resource.ErrUnavailable, "agent is shutting down", "")
+
 type liveStream struct{ close func() }
 
-// New builds the manager and runs restart reconciliation (§3.4) and, after
-// state loss, adoption (§8), before it accepts any operation. If tmux is
-// unreachable now, operations are refused as unavailable until Run's
-// reconciler completes the pass.
+// New builds the providers and the manager, and runs restart
+// reconciliation (§3.4) and, after state loss, adoption (§8), before it
+// accepts any operation. If tmux is unreachable now, terminal operations
+// are refused as unavailable until Run's reconciler completes the pass;
+// app operations need no tmux.
 func New(ctx context.Context, cfg Config) (*Manager, error) {
-	if cfg.Store == nil || cfg.Terminals == nil || cfg.Apps == nil || cfg.CPNow == nil || cfg.MachineID == "" {
-		return nil, fmt.Errorf("resources: Store, Terminals, Apps, CPNow and MachineID are required")
+	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
+		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
+	}
+	if err := cfg.Origins.validate(); err != nil {
+		return nil, err
 	}
 	if cfg.ReconcileInterval == 0 {
 		cfg.ReconcileInterval = 30 * time.Second
@@ -122,15 +167,32 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.ProcRoot == "" {
 		cfg.ProcRoot = "/proc"
 	}
+	if cfg.maxResources == 0 {
+		cfg.maxResources = resource.MaxResources
+	}
 	m := &Manager{
-		cfg:      cfg,
-		active:   map[string]string{},
-		attached: map[string]int{},
-		streams:  map[string]map[*liveStream]struct{}{},
-		trans:    map[string]*http.Transport{},
-		changes:  make(chan struct{}, 1),
-		kick:     make(chan struct{}, 1),
-		adopt:    cfg.Opened.Lost,
+		cfg:       cfg,
+		terminals: cfg.terminals,
+		apps:      cfg.apps,
+		active:    map[string]string{},
+		attached:  map[string]int{},
+		streams:   map[string]map[*liveStream]struct{}{},
+		trans:     map[string]*http.Transport{},
+		gone:      map[string]bool{},
+		seenOpens: map[string]bool{},
+		changes:   make(chan struct{}, 1),
+		kick:      make(chan struct{}, 1),
+		adopt:     cfg.Opened.Lost,
+	}
+	if m.apps == nil {
+		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
+	}
+	if m.terminals == nil {
+		p, err := newTmux(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		m.terminals = p
 	}
 	for _, q := range cfg.Opened.Quarantined {
 		m.journal(state.Entry{Event: "state", Outcome: "quarantined", Detail: q.Error()})
@@ -140,6 +202,24 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	}
 	m.Reconcile(ctx)
 	return m, nil
+}
+
+func newTmux(ctx context.Context, cfg Config) (*tmux.Provider, error) {
+	acct, err := tmux.LookupAccount(ctx, cfg.AgentUID)
+	if err != nil {
+		return nil, fmt.Errorf("resources: %w", err)
+	}
+	bin := cfg.TmuxBin
+	if bin == "" {
+		if bin, err = exec.LookPath("tmux"); err != nil {
+			bin = "tmux" // Capabilities then reports "tmux >= 3.2 not found"
+		}
+	}
+	sock := cfg.TmuxSock
+	if sock == "" {
+		sock = tmux.DefaultSocket()
+	}
+	return tmux.New(tmux.Config{Runner: &tmux.ExecRunner{Bin: bin, Sock: sock}, Bin: bin, Sock: sock, User: acct}), nil
 }
 
 // Run reconciles every ReconcileInterval and after each operation, and
@@ -192,10 +272,19 @@ func (m *Manager) kickReconcile() {
 	}
 }
 
+func (m *Manager) isClosed() bool {
+	m.strMu.Lock()
+	defer m.strMu.Unlock()
+	return m.closed
+}
+
 // update wraps Store.Update: if the inventory the control plane would see
 // changed, inventory_seq is bumped in the same write and a snapshot is
-// scheduled (§8 reconciler).
+// scheduled (§8 reconciler). After Close nothing is written.
 func (m *Manager) update(fn func(*state.State) error) error {
+	if m.isClosed() {
+		return errClosed
+	}
 	changed := false
 	err := m.cfg.Store.Update(func(st *state.State) error {
 		before := m.items(st)
@@ -215,7 +304,7 @@ func (m *Manager) update(fn func(*state.State) error) error {
 }
 
 func (m *Manager) journal(e state.Entry) {
-	if m.cfg.Journal == nil {
+	if m.cfg.Journal == nil || m.isClosed() {
 		return
 	}
 	e.Time = m.cfg.Now().UTC()
@@ -233,18 +322,23 @@ type Hello struct {
 }
 
 // Hello returns hello's resource fields. While degraded by a newer schema
-// there is no state_id of this binary's to report; a fresh random one is
-// returned so the message stays well-formed, and degraded says why.
+// the state_id is the stored one, peeked without a full parse, so every
+// reconnect reports the same lineage (review 1 S8); if the stored one is
+// not a well-formed id16, a sentinel derived from the machine ID is used,
+// equally stable.
 func (m *Manager) Hello(ctx context.Context) Hello {
 	h := Hello{Capabilities: []wire.Capability{
-		m.cfg.Terminals.Capabilities(ctx).Wire(),
-		m.cfg.Apps.Capabilities(ctx).Wire(),
+		m.terminals.Capabilities(ctx).Wire(),
+		m.apps.Capabilities(ctx).Wire(),
 		hostCapabilities().Wire(),
 	}}
 	st := m.cfg.Store.Snapshot()
 	switch {
 	case st == nil:
-		h.StateID, h.Degraded = state.NewStateID(), state.DegradedNewerSchema
+		h.Degraded = state.DegradedNewerSchema
+		if h.StateID = m.cfg.Store.StoredStateID(); h.StateID == "" {
+			h.StateID = sentinelStateID(m.cfg.MachineID)
+		}
 	default:
 		h.StateID, h.InventorySeq = st.StateID, st.InventorySeq
 		if m.cfg.Opened.Lost {
@@ -252,6 +346,14 @@ func (m *Manager) Hello(ctx context.Context) Hello {
 		}
 	}
 	return h
+}
+
+// sentinelStateID is a stable id16 for a degraded agent whose stored
+// state_id cannot be read: SHA-256(D("lem-degraded-state-id-v1") ‖
+// machine_id), first 16 bytes.
+func sentinelStateID(machineID string) string {
+	sum := sha256.Sum256(append([]byte("lem-degraded-state-id-v1\x00"), machineID...))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 // hostCapabilities reports linger (§11): without it the agent and every
@@ -290,6 +392,30 @@ func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind && active(st.Resources[i])
 }
 
+// OperationReplay is VerifierConfig.Replay (S2): true only when the
+// enrolled owner p resends exactly a finished operation it made, with
+// the same key, the same RequestHash and the same target, so that the
+// verifier lets the resend through to ApplyOperation, which returns the
+// existing operation. Anything else is still refused at §8.3 item 8.
+func (m *Manager) OperationReplay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool {
+	st := m.cfg.Store.Snapshot()
+	if st == nil || p != m.cfg.Owner {
+		return false
+	}
+	op := findByKey(st, resource.PrincipalString(p), opKey)
+	return op != nil && op.State.Finished() && op.RequestHash == resource.Hash(reqHash) && op.Target == res
+}
+
+// findByKey is the idempotency lookup: (principal, key) is unique.
+func findByKey(st *state.State, principal, key string) *resource.Operation {
+	for i := range st.Operations {
+		if st.Operations[i].Principal == principal && st.Operations[i].Key == key {
+			return &st.Operations[i]
+		}
+	}
+	return nil
+}
+
 // active: a terminal that is not ended, or any app row.
 func active(r state.Resource) bool {
 	if r.Terminal != nil {
@@ -298,14 +424,22 @@ func active(r state.Resource) bool {
 	return r.App != nil
 }
 
-func (m *Manager) register(id string, close func()) (unregister func()) {
+// register adds a stream to its resource. It refuses (ok false) a
+// resource that has been stopped or deleted, or a closed manager: the
+// caller then closes the new stream. This, with closeStreams marking the
+// resource gone under the same lock, closes the window in which a stream
+// admitted before app.delete was registered after it (review 1 S1).
+func (m *Manager) register(id string, close func()) (unregister func(), ok bool) {
 	ls := &liveStream{close: close}
 	m.strMu.Lock()
+	defer m.strMu.Unlock()
+	if m.gone[id] || m.closed {
+		return nil, false
+	}
 	if m.streams[id] == nil {
 		m.streams[id] = map[*liveStream]struct{}{}
 	}
 	m.streams[id][ls] = struct{}{}
-	m.strMu.Unlock()
 	return func() {
 		m.strMu.Lock()
 		delete(m.streams[id], ls)
@@ -313,12 +447,17 @@ func (m *Manager) register(id string, close func()) (unregister func()) {
 			delete(m.streams, id)
 		}
 		m.strMu.Unlock()
-	}
+	}, true
 }
 
-// closeStreams ends every stream on a resource (terminal.stop, app.delete).
-func (m *Manager) closeStreams(id string) {
+// closeStreams ends every stream on a resource. gone marks the resource
+// so that no stream can be registered on it again (terminal.stop,
+// app.delete).
+func (m *Manager) closeStreams(id string, gone bool) {
 	m.strMu.Lock()
+	if gone {
+		m.gone[id] = true
+	}
 	var fs []func()
 	for ls := range m.streams[id] {
 		fs = append(fs, ls.close)
@@ -336,26 +475,50 @@ func (m *Manager) closeStreams(id string) {
 	wg.Wait()
 }
 
-func (m *Manager) transport(id string, g loopback.Guard) *http.Transport {
+// transport returns the app's shared transport, or ok false for a deleted
+// app (no transport is re-created for it).
+func (m *Manager) transport(id string, g loopback.Guard) (*http.Transport, bool) {
 	m.strMu.Lock()
 	defer m.strMu.Unlock()
+	if m.gone[id] || m.closed {
+		return nil, false
+	}
 	if t := m.trans[id]; t != nil {
-		return t
+		return t, true
 	}
 	t := loopback.NewTransport(g)
 	m.trans[id] = t
-	return t
+	return t, true
 }
 
-// Close ends every stream.
+// Close ends every stream, waits until every attachment's release has run
+// (each writes state), and refuses every later write (review 1 S3).
 func (m *Manager) Close() {
 	m.strMu.Lock()
-	ids := make([]string, 0, len(m.streams))
-	for id := range m.streams {
-		ids = append(ids, id)
+	if m.closed {
+		m.strMu.Unlock()
+		return
+	}
+	m.closed = true // from here: no stream registers, nothing is written
+	var fs []func()
+	for _, set := range m.streams {
+		for ls := range set {
+			fs = append(fs, ls.close)
+		}
+	}
+	for id, t := range m.trans {
+		t.CloseIdleConnections()
+		delete(m.trans, id)
 	}
 	m.strMu.Unlock()
-	for _, id := range ids {
-		m.closeStreams(id)
+	var wg sync.WaitGroup
+	for _, f := range fs {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	wg.Wait()
+	m.attWG.Wait()
+	if m.cfg.Journal != nil {
+		m.cfg.Journal.Close()
 	}
 }
