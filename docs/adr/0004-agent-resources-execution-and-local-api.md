@@ -793,7 +793,8 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
   - `hello.proto` lists the versions the agent speaks and always contains 1;
   - `hello_ack.proto` is the CP's choice;
   - after `hello_ack`, both ends send only that version's types and members;
-  - `auth.*` and `hello` are frozen at v1 forever.
+  - `auth.*`, `hello` and `hello_ack` are frozen at v1 forever. `hello_ack` is included because it is
+    sent before the chosen version takes effect.
 - When no version is common, the CP closes with 4003 instead of sending `hello_ack`. An agent given a
   version it did not list also closes with 4003. The agent then retries on its normal backoff, which
   a 4003 session never resets.
