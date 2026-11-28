@@ -35,7 +35,11 @@
 # the same protocol/ vector files as the Go code.
 #
 # Usage:
-#   scripts/go-test.sh              # go build, go vet, node --test, go test -count=1
+# internal/protocol (permit verification, leases, shared state) also runs
+# under the race detector; the rest of the module, imported upstream code,
+# has not been made race-clean and is not run with -race here.
+#
+#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -67,5 +71,7 @@ docker run --rm \
     echo "==> go vet ./...";   go vet ./...
     echo "==> node --test (lem-protocol.js)"
     node --test internal/control/web/test/lem-protocol.test.mjs
+    echo "==> go test -race ./internal/protocol/..."
+    go test -race -count=1 ./internal/protocol/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"
