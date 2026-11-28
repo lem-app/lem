@@ -244,10 +244,13 @@ The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
 - **Containers, networks, volumes** are per run (the project name) and go
   at teardown (above).
 
-Steady state: about 12 GB of images for all harnesses (the e2e topology's
-~9 GB is mostly the Playwright and Go base images) plus the builder's
-cache, bounded at 12 GiB; see the integration report for the measured
-numbers. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
+Steady state, measured (one full run, then four builds after a source
+change each, with the runtime suite and the Go gate in between): 16 Lem
+images, about 8 GB by their nominal sizes, most of it the Playwright base
+the e2e and runtime images share (on a machine that already had the base
+images they added 1.3 GB), the same after every run; the `lem` builder's
+cache 7.2 GB after a cold build, then about 80 MB more per source change,
+capped at 12 GiB. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
 it (every `lem-e2e-*` and `lem-rt` project, every `org.lem.harness` image
 and the harness's older per-run tags, the `lem` builder with its cache) and
 nothing else; `--dry-run` lists it first. It refuses while a run is in
