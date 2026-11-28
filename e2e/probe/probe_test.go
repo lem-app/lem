@@ -140,6 +140,14 @@ func setup(t *testing.T) {
 	}
 }
 
+// aliceFor is alice's shared profile (one cookie jar, signed in once),
+// reporting to the running test.
+func aliceFor(t *testing.T) *Browser {
+	c := *world.alice
+	c.T = t
+	return &c
+}
+
 // ---- baseline -----------------------------------------------------------------
 
 func TestSignIn(t *testing.T) {
@@ -156,7 +164,7 @@ func TestSignIn(t *testing.T) {
 
 func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	setup(t)
-	ms := world.alice.Machines()
+	ms := aliceFor(t).Machines()
 	if len(ms) != 2 {
 		t.Fatalf("machines: %+v", ms)
 	}
@@ -166,7 +174,7 @@ func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	}
 	for _, name := range []string{"a", "b"} {
 		Eventually(t, time.Minute, "machine "+name+"'s first inventory", func() bool {
-			st, _ := world.alice.Resources(world.machines[name])
+			st, _ := aliceFor(t).Resources(world.machines[name])
 			return st == http.StatusOK
 		})
 	}
@@ -224,7 +232,7 @@ func connect(t *testing.T, sig *Signal, machine, resource, transport string) *Co
 // finds the same shell.
 func TestTerminals(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	for _, transport := range []string{"auto", "relay"} {
 		for _, name := range []string{"a", "b"} {
 			t.Run(name+"/"+transport, func(t *testing.T) {
@@ -271,7 +279,7 @@ func TestTerminals(t *testing.T) {
 // the same shell.
 func TestTerminalSurvivesAgentRestart(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	id := createTerminal(t, sig, m, "restart")
 	c := connect(t, sig, m, id, "auto")
@@ -291,7 +299,7 @@ func TestTerminalSurvivesAgentRestart(t *testing.T) {
 		t.Fatal("the connection outlived the agent process")
 	}
 	Eventually(t, 2*time.Minute, "machine a back online", func() bool {
-		for _, x := range world.alice.Machines() {
+		for _, x := range aliceFor(t).Machines() {
 			if x.MachineID == m && x.Online {
 				return true
 			}
@@ -316,7 +324,7 @@ func TestTerminalSurvivesAgentRestart(t *testing.T) {
 // the CP extends its lease again after the reconnect.
 func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["b"]
 	id := createTerminal(t, sig, m, "blip")
 	c := connect(t, sig, m, id, "auto")
@@ -326,7 +334,7 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	}
 	top.Ask(t, "restart edge-agent", 2*time.Minute)
 	Eventually(t, 2*time.Minute, "machine b online again", func() bool {
-		for _, x := range world.alice.Machines() {
+		for _, x := range aliceFor(t).Machines() {
 			if x.MachineID == m && x.Online {
 				return true
 			}
@@ -369,7 +377,7 @@ func publish(t *testing.T, sig *Signal, machine string) string {
 // 100 MB up and down byte-exact. Then the app is deleted.
 func TestApp(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	app := publish(t, sig, m)
 	origin := ownOrigin(t, m, app)
@@ -416,13 +424,13 @@ func TestApp(t *testing.T) {
 	if r == nil || r.State != "succeeded" {
 		t.Fatalf("app.delete: %+v", r)
 	}
-	st, rl := world.alice.Resources(m)
+	st, rl := aliceFor(t).Resources(m)
 	for _, it := range rl.Resources {
 		if it.Ref.ID == app {
 			t.Fatalf("the deleted app is still listed (%d)", st)
 		}
 	}
-	if st, code, _ := world.alice.CreateConnection(m, app, "auto", protocol.Fingerprint{1}); st != http.StatusNotFound || code != "not_found" {
+	if st, code, _ := aliceFor(t).CreateConnection(m, app, "auto", protocol.Fingerprint{1}); st != http.StatusNotFound || code != "not_found" {
 		t.Fatalf("connection to a deleted app: %d %s", st, code)
 	}
 }
@@ -491,7 +499,7 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 // sees it (ADR-0003 §6.2).
 func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["b"]
 	app := publish(t, sig, m)
 	other := publish(t, sig, m)
@@ -545,7 +553,7 @@ func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
 // another app under this permit reach nothing else.
 func TestProxyTargetCannotBeChosen(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	app := publish(t, sig, m)
 	other := publish(t, sig, m)
@@ -582,7 +590,7 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 // connection outside while open) is stated, not tested away.
 func TestPeerConnectionReachesOnlyItsOwnApp(t *testing.T) {
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	app := publish(t, sig, m)
 	defer sig.Operation(m, AppDelete(app))
@@ -664,7 +672,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	setup(t)
 	m := world.machines["a"]
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	id := createTerminal(t, sig, m, "takeover")
 	c := connect(t, sig, m, id, "auto")
 	defer c.Close()
@@ -713,7 +721,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 			t.Fatalf("SECURE: a forged auth.response ended with %d, want 4001", code)
 		}
 	}
-	for _, x := range world.alice.Machines() {
+	for _, x := range aliceFor(t).Machines() {
 		if x.MachineID == m && !x.Online {
 			t.Fatal("SECURE: machine a went offline")
 		}
@@ -735,13 +743,13 @@ func TestTURNCredentials(t *testing.T) {
 	if st, raw := anon.APIRaw(http.MethodPost, "/v1/connections", body); st != http.StatusUnauthorized || bytes.Contains(raw, []byte("turn:")) {
 		t.Fatalf("SECURE: an unauthenticated connection request: %d %s", st, raw)
 	}
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	id := createTerminal(t, sig, world.machines["a"], "turn")
 	var users []string
 	for i := 0; i < 2; i++ {
 		cert, der, _ := newCert()
 		_ = cert
-		st, code, cr := world.alice.CreateConnection(world.machines["a"], id, "auto", protocol.CertificateFingerprint(der))
+		st, code, cr := aliceFor(t).CreateConnection(world.machines["a"], id, "auto", protocol.CertificateFingerprint(der))
 		if st != http.StatusCreated {
 			t.Fatalf("create: %d %s", st, code)
 		}
@@ -767,7 +775,7 @@ func TestTURNCredentials(t *testing.T) {
 	limited := false
 	for i := 0; i < 40 && !limited; i++ {
 		_, der, _ := newCert()
-		st, code, _ := world.alice.CreateConnection(world.machines["a"], id, "auto", protocol.CertificateFingerprint(der))
+		st, code, _ := aliceFor(t).CreateConnection(world.machines["a"], id, "auto", protocol.CertificateFingerprint(der))
 		limited = st == http.StatusTooManyRequests && code == "rate_limited"
 	}
 	if !limited {
@@ -833,7 +841,7 @@ func TestTURNExpiry(t *testing.T) {
 		t.Skip("a measurement: LEM_E2E_TURN_MEASURE=<minutes> with E2E_CONTROL_CONFIG=control-ttl1m.json")
 	}
 	setup(t)
-	sig := world.alice.Signal()
+	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
 	id := createTerminal(t, sig, m, "turn-expiry")
 	start := time.Now()

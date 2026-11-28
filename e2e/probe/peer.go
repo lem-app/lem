@@ -65,7 +65,25 @@ func (b *Browser) DialSignal(hdr http.Header) (*Signal, *http.Response, error) {
 	}
 	s := &Signal{b: b, ws: ws, conns: map[string]*Conn{}, ops: map[string]chan *wire.BrowserOperationResult{}, closed: make(chan struct{})}
 	go s.read()
+	go s.heartbeat()
 	return s, resp, nil
+}
+
+// heartbeat keeps the socket inside the CP's 90 s idle deadline, as the
+// dashboard does: a browser cannot send WebSocket pings, so it sends the
+// contract's heartbeat. Without it the socket closes, and with it the
+// leases of the connections it opened stop being extended.
+func (s *Signal) heartbeat() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.closed:
+			return
+		case <-t.C:
+			_ = s.Send(&wire.Heartbeat{Envelope: env(), TS: time.Now().UnixMilli()})
+		}
+	}
 }
 
 // Signal is DialSignal that must succeed.
