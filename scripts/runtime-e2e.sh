@@ -36,6 +36,8 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 
 PROJECT=lem-rt
 COMPOSE=(docker compose --file web/tests-runtime/compose.yaml --project-name "$PROJECT")
@@ -70,8 +72,10 @@ check_containment() {
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-say "building images"
-"${COMPOSE[@]}" --profile run build --quiet
+say "building images (lem-rt-*:local, builder $LEM_BUILDER)"
+lem_builder
+"${COMPOSE[@]}" --profile run build --quiet --builder "$LEM_BUILDER"
+lem_after_build
 "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
 docker rm -f "$RUNNER" >/dev/null 2>&1 || true
 trap cleanup EXIT

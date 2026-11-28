@@ -18,13 +18,17 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
-RUN go build -trimpath -o /out/lem ./cmd/lem \
+# The compiler cache lives in Lem's builder (bounded with it), so a source change
+# recompiles only what changed.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 COPY e2e/testapp /testapp
-RUN cd /testapp && go build -trimpath -o /out/testapp .
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    cd /testapp && go build -trimpath -o /out/testapp .
 
 # --- the dashboard, built as web/dashboard/Dockerfile builds it ----------------
 FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS dashboard

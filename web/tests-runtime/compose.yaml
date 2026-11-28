@@ -25,6 +25,8 @@ volumes:
 x-image: &image
   context: ../..
   dockerfile: web/tests-runtime/images/Dockerfile
+  # Every Lem harness image carries it: the scripts remove only what does.
+  labels: { org.lem.harness: runtime }
 
 x-common: &common
   dns: [172.30.232.2]

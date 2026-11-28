@@ -53,9 +53,10 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 
 export E2E_PROJECT="${E2E_PROJECT:-lem-e2e-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
-export E2E_IMAGES="${E2E_IMAGES:-$E2E_PROJECT}"
 OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}"
 RUNNER="$E2E_PROJECT-run"
 PHASES="${E2E_PHASES:-enroll browsers probe revoke egress}"
@@ -85,34 +86,22 @@ pick_subnet() {
 export E2E_NET="${E2E_NET:-$(pick_subnet)}"
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
-# Everything Docker holds for project $1, by its compose label, so it works
-# whatever state the run (or compose.yaml's interpolation) is in: compose's
-# own down by project name, then whatever still carries the label. Fails if
-# anything is left.
-teardown_project() {
-  local p="$1" label="label=com.docker.compose.project=$1" left
-  docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
-  docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null 2>&1
-  docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null 2>&1
-  docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null 2>&1
-  left="$({ docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l)"
-  if [ "$left" != 0 ]; then
-    echo "e2e: $left containers, volumes or networks of $p are left" >&2
-    return 1
-  fi
-}
-
-# A watcher outside this script's process group: if the script dies without
-# tearing down (SIGKILL, a killed CI step, a lost terminal), it does, once
-# the script's PID is gone. After a normal exit it finds nothing to remove.
+# A watcher outside this script's process group and process tree: if the
+# script dies without tearing down (SIGKILL, a killed CI step, a lost
+# terminal), it does, once the script's PID is gone. After a normal exit
+# it finds nothing to remove.
 start_reaper() {
   local pid=$$ project="$E2E_PROJECT"
-  setsid bash -c '
-    trap "" INT TERM HUP
-    while kill -0 "$1" 2>/dev/null; do sleep 2; done
-    '"$(declare -f teardown_project)"'
-    teardown_project "$2"
-  ' reaper "$pid" "$project" </dev/null >/dev/null 2>&1 &
+  # Forked twice, so it is not this script's descendant either: a kill of
+  # the script's process tree (a CI runner, a supervisor) does not reach it.
+  (
+    setsid bash -c '
+      trap "" INT TERM HUP
+      while kill -0 "$1" 2>/dev/null; do sleep 2; done
+      '"$(declare -f lem_teardown_project)"'
+      lem_teardown_project "$2"
+    ' reaper "$pid" "$project" </dev/null >/dev/null 2>&1 &
+  )
 }
 
 cleanup() {
@@ -123,7 +112,7 @@ cleanup() {
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
-  teardown_project "$E2E_PROJECT" || rc=1
+  lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
   exit "$rc"
 }
@@ -188,12 +177,20 @@ serve_requests() {
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+# The images, once per run, under their stable tags, with Lem's builder;
+# then what the rebuild left dangling goes, and the cache is kept bounded.
+build_images() {
+  say "building images (lem-e2e/*:${E2E_TAG:-dev}, builder $LEM_BUILDER)"
+  lem_builder
+  "${COMPOSE[@]}" --profile run build --builder "$LEM_BUILDER"
+  lem_after_build
+}
+
 # The full run: images once, then the lanes, each this script again on its
 # own topology, in parallel; a lane's output is $OUT/<lane>.log and $OUT/<lane>/.
 run_lanes() {
   local l nets=() pids=() names=() net phases i rc=0
-  say "building images ($E2E_IMAGES)"
-  "${COMPOSE[@]}" --profile run build
+  build_images
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
   for l in $LANES; do
     case "$l" in
@@ -205,7 +202,7 @@ run_lanes() {
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
     say "lane $l: $phases on $net.0/24"
-    E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_IMAGES="$E2E_IMAGES" E2E_NET="$net" E2E_OUT="$OUT/$l" \
+    E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_OUT="$OUT/$l" \
       E2E_PHASES="$phases" E2E_PROJECTS="$l" E2E_SKIP_BUILD=1 \
       bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$l.log" 2>&1 &
     pids+=("$!")
@@ -226,8 +223,7 @@ fi
 
 say "project $E2E_PROJECT on $E2E_NET.0/24"
 if [ -z "${E2E_SKIP_BUILD:-}" ]; then
-  say "building images"
-  "${COMPOSE[@]}" --profile run build
+  build_images
 fi
 
 trap cleanup EXIT

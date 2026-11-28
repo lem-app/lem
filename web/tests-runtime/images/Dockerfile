@@ -14,7 +14,8 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY internal ./internal
 COPY web/tests-runtime/fakehost ./web/tests-runtime/fakehost
-RUN go build -trimpath -o /out/fakehost ./web/tests-runtime/fakehost
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    go build -trimpath -o /out/fakehost ./web/tests-runtime/fakehost
 
 # --- the fake host: pion peers, TURN, the hostile test app ------------------
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fakehost

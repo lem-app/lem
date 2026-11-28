@@ -224,6 +224,35 @@ and routing, D6 peer-connection exposure) are re-expressed for the new flow
 `TestPeerConnectionReachesOnlyItsOwnApp`, `TestTURNCredentials`) and pass.
 The protocol suite has no list: every test must pass.
 
+## Disk
+
+The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
+`go-test.sh`) share what they build, so the disk they use plateaus:
+
+- **Images** have stable tags, built once per run and shared by every lane
+  and every run: `lem-e2e/<name>:dev` (or `E2E_TAG`), `lem-rt-<name>:local`,
+  `lem-go-test:local`. Each carries the label `org.lem.harness`; a rebuild
+  leaves its predecessor dangling, and the script removes dangling images
+  with that label, and only those. Runs from two checkouts with different
+  sources at the same time share the tags: give one `E2E_TAG`.
+- **Build cache** lives in Lem's own BuildKit builder, `lem` (the
+  docker-container driver; `LEM_BUILDER`), created on first use. Its
+  garbage collection keeps it under 12 GiB (`LEM_BUILD_CACHE_MAX`), and
+  after each build the script prunes it to that bound. Nothing prunes the
+  default builder or anything not Lem's. Go builds use a compiler cache
+  mount in that builder, so a source change recompiles only what changed.
+- **Containers, networks, volumes** are per run (the project name) and go
+  at teardown (above).
+
+Steady state: about 12 GB of images for all harnesses (the e2e topology's
+~9 GB is mostly the Playwright and Go base images) plus the builder's
+cache, bounded at 12 GiB; see the integration report for the measured
+numbers. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
+it (every `lem-e2e-*` and `lem-rt` project, every `org.lem.harness` image
+and the harness's older per-run tags, the `lem` builder with its cache) and
+nothing else; `--dry-run` lists it first. It refuses while a run is in
+progress.
+
 ## Debugging a failure
 
 - `e2e/out/<lane>.log`: a lane's output; `e2e/out/<lane>/<phase>.log`: each
@@ -236,7 +265,7 @@ The protocol suite has no list: every test must pass.
 
   ```bash
   export E2E_PROJECT=lem-e2e-dbg E2E_NET=172.30.199
-  docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run build
+  docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run build --builder lem
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT up -d
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm playwright pnpm exec playwright test --project=enroll
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm playwright pnpm exec playwright test --project=chromium -g O-12

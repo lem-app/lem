@@ -3,9 +3,10 @@
 #
 # The end-to-end topology (e2e/README.md). Run it through scripts/e2e.sh,
 # which picks a project name and a free /24 for each topology (E2E_PROJECT,
-# E2E_NET), builds the images from this checkout once (tagged E2E_IMAGES,
-# shared by the parallel lanes), brings this up, runs the suites and tears
-# everything down (containers, network, volumes).
+# E2E_NET), builds the images from this checkout once under stable tags
+# (lem-e2e/<name>:dev, or E2E_TAG; shared by every lane and run), brings
+# this up, runs the suites and tears everything down (containers, network,
+# volumes).
 #
 # Containment: one `internal` network (no route out), no published ports,
 # no bind mounts, no Docker socket, no --privileged, no host networking.
@@ -30,6 +31,8 @@ volumes:
 x-image: &image
   context: ..
   dockerfile: e2e/images/Dockerfile
+  # Every Lem harness image carries it: the scripts remove only what does.
+  labels: { org.lem.harness: e2e }
 
 x-common: &common
   dns: [ "${E2E_NET}.2" ]
@@ -50,7 +53,7 @@ x-net: &net
 x-machine-tmux: &machine-tmux
   <<: *common
   build: { <<: *image, target: machine }
-  image: ${E2E_IMAGES:?}-machine:local
+  image: lem-e2e/machine:${E2E_TAG:-dev}
   # The machine's containers share this one's /etc/resolv.conf.
   dns: [ "${E2E_NET}.3" ]
   command: [ "lem-e2e-userd", "lem-tmux.service" ]
@@ -59,14 +62,14 @@ x-machine-tmux: &machine-tmux
     dns-agent: { condition: service_started }
 
 x-machine-side: &machine-side
-  image: ${E2E_IMAGES}-machine:local
+  image: lem-e2e/machine:${E2E_TAG:-dev}
   init: true
   security_opt: [ "no-new-privileges:true" ]
 
 services:
   certs:
     build: { <<: *image, target: certs }
-    image: ${E2E_IMAGES}-certs:local
+    image: lem-e2e/certs:${E2E_TAG:-dev}
     network_mode: none
     volumes: [ "certs:/certs", "logs:/logs" ]
 
@@ -74,7 +77,7 @@ services:
   dns:
     <<: *common
     build: { <<: *image, target: dns }
-    image: ${E2E_IMAGES}-dns:local
+    image: lem-e2e/dns:${E2E_TAG:-dev}
     environment: { <<: *net, EDGE_IP: "${E2E_NET}.10", DNS_LOG: dnsmasq.log }
     volumes: [ "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -84,7 +87,7 @@ services:
   # the agents' control channel alone (restart edge-agent).
   dns-agent:
     <<: *common
-    image: ${E2E_IMAGES}-dns:local
+    image: lem-e2e/dns:${E2E_TAG:-dev}
     environment: { <<: *net, EDGE_IP: "${E2E_NET}.9", DNS_LOG: dnsmasq-agent.log }
     volumes: [ "logs:/logs" ]
     depends_on: { dns: { condition: service_started } }
@@ -93,7 +96,7 @@ services:
   edge:
     <<: *common
     build: { <<: *image, target: nginx }
-    image: ${E2E_IMAGES}-nginx:local
+    image: lem-e2e/nginx:${E2E_TAG:-dev}
     environment: *net
     volumes: [ "certs:/certs:ro" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -101,7 +104,7 @@ services:
 
   edge-agent:
     <<: *common
-    image: ${E2E_IMAGES}-nginx:local
+    image: lem-e2e/nginx:${E2E_TAG:-dev}
     environment: *net
     volumes: [ "certs:/certs:ro" ]
     depends_on: { edge: { condition: service_started } }
@@ -110,7 +113,7 @@ services:
   control:
     <<: *common
     build: { <<: *image, target: control }
-    image: ${E2E_IMAGES}-control:local
+    image: lem-e2e/control:${E2E_TAG:-dev}
     environment:
       LEM_CONFIG: /etc/lem-control/${E2E_CONTROL_CONFIG:-control.json}
     volumes: [ "certs:/certs:ro" ]
@@ -120,7 +123,7 @@ services:
   coturn:
     <<: *common
     build: { <<: *image, target: coturn }
-    image: ${E2E_IMAGES}-coturn:local
+    image: lem-e2e/coturn:${E2E_TAG:-dev}
     environment: { <<: *net, TURN_SECRET: e2e-turn-secret-not-a-real-one-0123456789 }
     volumes: [ "certs:/certs:ro" ]
     depends_on: { certs: { condition: service_completed_successfully } }
@@ -129,7 +132,7 @@ services:
   idp:
     <<: *common
     build: { <<: *image, target: fakeoidc }
-    image: ${E2E_IMAGES}-fakeoidc:local
+    image: lem-e2e/fakeoidc:${E2E_TAG:-dev}
     environment:
       FAKE_OIDC_ISSUER: https://idp.lem.test
       FAKE_OIDC_CLIENT_ID: lem-e2e
@@ -193,7 +196,7 @@ services:
   playwright:
     <<: *common
     build: { <<: *image, target: playwright }
-    image: ${E2E_IMAGES}-playwright:local
+    image: lem-e2e/playwright:${E2E_TAG:-dev}
     profiles: [ "run" ]
     shm_size: 1gb
     environment:
@@ -210,7 +213,7 @@ services:
   probe:
     <<: *common
     build: { <<: *image, target: probe }
-    image: ${E2E_IMAGES}-probe:local
+    image: lem-e2e/probe:${E2E_TAG:-dev}
     profiles: [ "run" ]
     environment:
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
