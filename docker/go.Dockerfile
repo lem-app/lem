@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Build-and-test image for the Go module at the repository root (the agent
+# and control plane forked from BitBang). Used by scripts/go-test.sh, locally
+# and in CI.
+#
+# Build context: the repository root. docker/go.Dockerfile.dockerignore keeps
+# the context to the Go module only.
+#
+# The network is needed only while this image is built, to download modules.
+# The tests then run from the finished image with no internet route
+# (scripts/go-test.sh), and GOPROXY=off makes any attempt to fetch a module
+# at that point fail loudly instead of reaching out.
+
+# golang:1.25-bookworm, pinned by digest. go.mod says go 1.25.0.
+FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
+
+# Never download a different toolchain because of a go.mod `toolchain` line.
+ENV GOTOOLCHAIN=local \
+    GOFLAGS=-mod=readonly
+
+WORKDIR /src
+
+# Module download first, as its own cacheable layer. `go mod verify` checks
+# the downloaded modules against go.sum.
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+
+COPY cmd ./cmd
+COPY internal ./internal
+
+# Fail the image build early if the module does not compile. Test binaries
+# are not run here: this step has network access.
+RUN go build ./...
+
+# From here on, nothing may come from the network.
+ENV GOPROXY=off
+
+CMD ["sh", "-c", "go build ./... && go vet ./... && go test -count=1 ./..."]

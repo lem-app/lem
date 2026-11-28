@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Go gate for the module at the repository root (the agent and control plane
+# forked from BitBang; see docs/fork/UPSTREAM.md).
+#
+# The job runs scripts/go-test.sh, the same command contributors run
+# locally: it builds docker/go.Dockerfile (module download is the only step
+# with network access), then runs `go build`, `go vet` and `go test` in a
+# container on an `--internal` Docker network, so nothing under test can
+# reach the internet. Go is deliberately not installed on the runner itself.
+#
+# Scoped to the reorientation trunk, refactor/platform, which is where the
+# Go module lives. No path filtering, for the reason given in ci.yml.
+#
+# No `continue-on-error`: a red gate must be red.
+
+name: Go
+
+on:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+
+# Same policy as ci.yml: cancel superseded runs, never on the trunk itself.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: go
+    runs-on: ubuntu-24.04
+    # Image build plus a full test run is a few minutes; the handler and
+    # pion e2e packages account for most of it.
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build, vet and test in Docker (scripts/go-test.sh)
+        run: ./scripts/go-test.sh
