@@ -39,11 +39,13 @@
 # internal/protocol (permit verification, leases, shared state) and the
 # control core, internal/cp (sessions, enrollment, the database), and the
 # agent's resource side, internal/agent/resources (tmux, state, app
-# upstreams), also run
-# under the race detector; the rest of the module, imported upstream code,
-# has not been made race-clean and is not run with -race here.
+# upstreams), and the host agent's transport and identity side
+# (internal/agent/devstate, enroll, hostagent, the SWSP session it drives,
+# and cmd/lem) also run under the race detector; the rest of the module,
+# imported upstream code, has not been made race-clean and is not run with
+# -race here.
 #
-#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, cp, resources), go test
+#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, cp, agent), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -75,7 +77,9 @@ docker run --rm \
     echo "==> go vet ./...";   go vet ./...
     echo "==> node --test (lem-protocol.js, lem-wire.js)"
     node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
-    echo "==> go test -race ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/..."
-    go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/...
+    echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
+    go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/... \
+      ./internal/agent/devstate/... ./internal/agent/display/... ./internal/agent/enroll/... \
+      ./internal/agent/hostagent/... ./internal/agent/session/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"

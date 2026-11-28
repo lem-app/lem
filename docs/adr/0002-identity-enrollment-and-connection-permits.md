@@ -439,8 +439,11 @@ raises nothing.
     control channel, which only a party already treated as a compromised CP can do (§3). A
     connection permit is also useless without the browser's certificate key, and an operation
     permit meets the ADR-0004 idempotency key.
-- The host's CP time is assumed to lag the CP by at most 30 s (the transit of `hello_ack`); the
-  revocation retention in §10 depends on that bound.
+- The host's CP time lags the CP by at most 30 s; the revocation retention in §10 depends on that
+  bound. It holds by construction, **provided the CP stamps `server_time` when it sends
+  `hello_ack`** (not earlier, for example at authentication): the agent reads `hello_ack` under a
+  30 s deadline set right after it sends `hello`, so the message's transit, and with it the lag,
+  is at most 30 s; a slower `hello_ack` ends the session instead.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
 - **Leases use only the agent's monotonic clock** (§10). This is consistent with ADR-0004 §6.2: CP
   time is used for permit checks, never for leases.
