@@ -207,7 +207,11 @@ test('an origin that cannot clear does not hold up the dashboard', async ({ page
   }
 });
 
-test('a clear that could not delete everything reports failure, and stays pending', async ({ page, context }) => {
+test('a clear that could not delete everything reports failure, and stays pending', async ({ page, context, browserName }) => {
+  test.skip(
+    browserName === 'webkit',
+    'WebKit keeps a top-level page and a framed one of the same origin in separate IndexedDB partitions (measured): the probe cannot hold the frame database open',
+  );
   await signIn(page);
   await open(page, RES.a1);
   await plant(await contentFrame(page, RES.a1), 'held');
@@ -226,6 +230,7 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(1000);
+  expect((await storageOf(p)).idb, 'the deletion was blocked').toContain('canary-held');
   expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), `${SECURE} an origin not cleared was reported cleared`).not.toBeNull();
   // Released, the next load's background clear finishes it.
   await p.evaluate(() => (window as unknown as { held: IDBDatabase }).held.close());

@@ -249,7 +249,11 @@ against the lease (only the permit's resource, kind and action); reply to a webs
 - **`clear.js` reports what it did:** `cleared` only when every deletion finished within its bound
   and caches and `indexedDB.databases()` read back empty; otherwise the new frame message
   `clear_failed`, and D keeps the origin pending. A deletion blocked by a connection still open in
-  another page counts as not done.
+  another page counts as not done. The spec that holds A1's database open from a top-level page of
+  A1 is skipped on WebKit: there the top-level page and the framed one have separate IndexedDB
+  partitions (measured: the frame's clear succeeded while the probe still listed its own copy), so
+  on WebKit the probe-based IndexedDB checks of O-15, O-15b and O-16 see only the probe's partition;
+  their `localStorage` checks do see the frame's (the clear-frame spec shows it).
 - **The reconnect limiter** (3 per resource per 5 minutes, N-30, O-17) is in memory per
   `Workspace`: a reload or a second tab starts with a fresh 3. Only D decides to reconnect, so a
   hostile frame cannot reset it; the bound is per document, not per profile.
