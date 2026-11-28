@@ -266,7 +266,10 @@ Rules:
     and is refused as a replay (ADR-0002 §8.3). The same key and the same hash then return the
     existing operation.
   - `Error.Retryable` means "a new request may succeed".
-  - Finished operations are kept for 30 days (decision 9).
+  - Finished operations are kept for 30 days (decision 9), and at most 256 of them, of which at
+    most 32 refused ones (failed before they ran: invalid args, `busy`, `too_large`). Refused ones
+    are dropped first; running ones never. A resend whose operation was dropped runs again under
+    its key. The journal keeps the history.
 - **Serialisation.**
   - One worker per resource. Operations on different resources run concurrently.
   - A second mutating operation on a resource with one queued or running fails immediately with `busy`, carrying the active operation's ID.
@@ -895,7 +898,7 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 
 **Never sent:** cwd, argv, environment, tmux names, PIDs, terminal bytes, HTTP content or paths, stderr, `Error.Detail`.
 
-**Local journal.** `journal.log` (0600, kept 30 days) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
+**Local journal.** `journal.log` (0600, kept 30 days, rotated at 10 MiB to `.1` and `.2`, so at most 30 MiB) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. An admitted `app.open`, one per HTTP request, is journalled once per lease (permit and resource); every refusal is journalled. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
 
 ## 10. Local API and `lem` CLI (P5; not in the ALPHA)
 

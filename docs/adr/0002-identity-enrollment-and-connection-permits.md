@@ -557,6 +557,12 @@ code to the CP for audit.
 8. The resource grammar (§8.1/§8.2) holds, and the named resource exists with a matching kind.
    Anything else **rejects the whole permit**; Lem never intersects silently (cf. BitBang
    `terms.go:113-115`).
+   - **One exception, for resends (ADR-0004 §3.4).** An operation permit whose resource no longer
+     exists passes item 8 only if it is an exact replay of an operation the agent has finished:
+     the same principal (the owner), operation key, RequestHash and target. An example is the
+     resend of a `terminal.stop` or `app.delete` that succeeded. The agent then returns the
+     existing operation. This is `VerifierConfig.Replay`, consulted only when the resource check
+     fails; the `jti` replay cache still applies.
 9. ADR-0004 §6.3 admission: `Principal == Owner()`.
 
 ## 9. Connect and peer binding
