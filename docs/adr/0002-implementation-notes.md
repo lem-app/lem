@@ -706,17 +706,25 @@ message's shape, the contract wins; those items are marked **(wire)**.
 2. **(wire) Hostile approver text (N-07).** The ADR says such names "print with them stripped". The
    contract's `text` format refuses control and bidi characters, so `wire.Decode` refuses an
    exchange response carrying them and the enrollment fails closed. The CP must sanitise IdP text
-   with `wire.SanitizeText` (as the catalogue says). The agent also passes everything it prints
-   through `enroll.Sanitize`, which removes ESC/CSI/OSC/DCS sequences whole before applying the
-   display-text rule, so a looser decoder would still not reach the terminal.
+   with `wire.SanitizeText` (as the catalogue says). Beyond the decoder, every string from the
+   control plane or a peer passes through `display.Sanitize` (package `internal/agent/display`)
+   before it is printed, logged or stored for printing: enrollment details, error texts (a decode
+   error echoes member names), WebSocket close reasons (into `status.json` and `lem status`),
+   permit refusal details (header names are read before the signature) and resource IDs from a
+   SYN. It removes ESC/CSI/OSC/DCS sequences whole, then applies the display-text rule (review 1,
+   S2).
 3. **(wire) Oversized `connection.request` (§8.3 item 1, N-29).** §8.3 implies a
    `connection.error{size}`. The contract's 16 KiB cap is enforced by `wire.Decode`, so the `cid` of
    a refused message is never read: the agent drops it and closes the session with 4002, as for any
    refused message. Nothing is created.
-4. **`session.hello` is not in the contract.** It travels inside the data channel, not on a
-   contract channel. The agent sends it as the first stream-0 SWSP control frame, SYN|FIN,
+4. **`session.hello`** travels inside the data channel; the control-plane workstream adds it to the
+   contract as a data-plane frame, with the rule that the browser sends nothing before it. The
+   agent sends it as the first stream-0 SWSP control frame, SYN|FIN,
    `{"type":"session.hello","cid":"<cid>"}`, and only after the post-DTLS certificate check; the
-   fork's `connect`/`ready` exchange follows unchanged.
+   fork's `connect`/`ready` exchange follows unchanged. A peer that sends any frame before it gets
+   one stream-0 `{"type":"error","message":"protocol: frame before session.hello"}` and the
+   connection closes 250 ms later (`connection.error{lease}` if not yet established, else
+   `connection.closed{failed}`); nothing it sent is read (review 1, S4).
 5. **Handshake-phase ends.** The contract has `connection.error` (refusals, "closed during the
    handshake") and `connection.closed` (established connections). The agent sends
    `connection.error{code: rejected, reason}` for every end before establishment (deadline,
@@ -746,8 +754,9 @@ message's shape, the contract wins; those items are marked **(wire)**.
     resource, the wrong kind or a dead lease all get one reset, `{code: not_found, message: "not
     found"}`. `mode: view` gets `unsupported`; a provider's step-6 code passes through with fixed
     text.
-11. **The `hello_ack` round trip** is still not bounded (section H), so the 30 s CP-time lag bound
-    that the 180 s revocation retention relies on remains an assumption.
+11. **The `hello_ack` round trip is bounded** by the 30 s handshake read deadline set right after
+    `hello` is sent, so CP-time lag is at most 30 s **provided the CP stamps `server_time` when it
+    sends `hello_ack`** (ADR-0002 §7.3, as amended; review 1, N2). This corrects section H.
 
 **Choices where the ADRs are silent:**
 
@@ -759,8 +768,22 @@ message's shape, the contract wins; those items are marked **(wire)**.
 - Candidates gathered before the offer is sent are held, so the offer is the first message for a
   `cid`; candidates from the browser before the answer are buffered (they count towards the cap).
 - Keepalive is a WebSocket ping every 30 s with a 90 s idle deadline; the agent ignores `heartbeat`
-  and sends none. 4000, 4001 and 4009 are retried on the backoff; the backoff resets only after a
-  session reached `hello_ack`, never after 4003; 4010 stops the agent.
+  and sends none. 4000, 4001 and 4009 are retried on the backoff. The backoff resets only after a
+  healthy session: one that stayed up 60 s after `hello_ack` on the monotonic clock and did not
+  end with 4009, 4002 or 4003 (review 1, S1: a CP closing right after `hello_ack`, or a clone and
+  its original superseding each other, would otherwise reconnect at 1 s forever).
+- 4010 is recorded durably (`revoked` in the state directory, beside `enrollment.json`): `lem
+  agent run` then refuses to start with exit status 3 and tells the user to move the state
+  directory aside and enrol again, so a supervisor does not authenticate into 4010 on every
+  restart (`RestartPreventExitStatus=3`); `lem status` shows the machine as removed.
+- At most 16 operations are in flight on the agent; one more is answered
+  `failed`/`busy` (retryable, no key). The resource side still enforces one active operation
+  per resource.
+- `lem enroll` flushes typed-ahead terminal input before the "Type yes" prompt, refuses a
+  verification URI that contains the user code, and accepts `key_version` 1 for a new machine,
+  or at least 2 with the replaced machine's ID for a replacement (§11).
+- State files are opened with `O_NONBLOCK`, so a FIFO planted in the directory is refused instead
+  of blocking the agent's start.
 - `lem enroll` makes a fresh device key for every attempt (a key the CP ever recorded is refused at
   start) and sends the signed confirm once; a lost confirm response means enrolling again.
 - `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
