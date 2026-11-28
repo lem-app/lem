@@ -26,6 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Cross-tenant access (N-16/N-25 at the CP): another tenant's machine and
@@ -37,20 +38,20 @@ func TestCrossTenantAccess(t *testing.T) {
 	bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	c := cptest.Enroll(t, alice, h.NewAgent("192.0.2.1"), nil)
 
-	if resp := alice.Do(http.MethodGet, "/v1/machines/"+c.MachineID, nil); resp.Status != http.StatusOK {
-		t.Fatalf("owner read: %d", resp.Status)
-	}
-	theirs := bob.Do(http.MethodGet, "/v1/machines/"+c.MachineID, nil)
-	missing := bob.Do(http.MethodGet, "/v1/machines/m_01NOSUCHMACHINE0000000000", nil)
+	// Naming another tenant's machine (as the one to replace) answers
+	// exactly like naming a machine that does not exist.
+	probe := h.NewAgent("192.0.2.3").Start()
+	theirs := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": c.MachineID})
+	missing := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": "m_01NOSUCHMACHINE0000000000"})
 	if theirs.Status != http.StatusNotFound || theirs.Status != missing.Status || !bytes.Equal(theirs.Body, missing.Body) {
 		t.Fatalf("another tenant's machine %d %q vs missing %d %q", theirs.Status, theirs.Body, missing.Status, missing.Body)
 	}
-	var list struct {
-		Machines []struct{ ID string } `json:"machines"`
-	}
-	bob.Do(http.MethodGet, "/v1/machines", nil).JSON(t, &list)
+	list := cptest.Body[wire.MachineListResponse](t, bob.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
 	if len(list.Machines) != 0 {
 		t.Fatalf("Bob sees %v", list.Machines)
+	}
+	if mine := cptest.Body[wire.MachineListResponse](t, alice.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response"); len(mine.Machines) != 1 {
+		t.Fatalf("Alice sees %v", mine.Machines)
 	}
 
 	// Approving into another tenant answers exactly like a nonexistent one.
@@ -61,7 +62,7 @@ func TestCrossTenantAccess(t *testing.T) {
 		t.Fatalf("approve into Alice's tenant %d %q vs missing %d %q", into.Status, into.Body, none.Status, none.Body)
 	}
 	// The enrollment is still pending, and Bob can approve into his own.
-	if resp := bob.Approve(s.UserCode, bobTenant, nil); resp.Status != http.StatusOK {
+	if resp := bob.Approve(s.UserCode, bobTenant, nil); resp.Status != http.StatusNoContent {
 		t.Fatalf("Bob into his own tenant: %d", resp.Status)
 	}
 }
@@ -161,7 +162,7 @@ func TestNoRawSecretsInTheDatabase(t *testing.T) {
 		ContinuityToken string `json:"continuity_token"`
 	}
 	a.Confirm(s.DeviceCode, protocol.DecisionAccept,
-		cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.Approver.UserID)).JSON(t, &conf)
+		cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)).JSON(t, &conf)
 	code, _ := enrollCode(s.UserCode)
 	tok, _ := protocol.DecodeBase64URL(conf.ContinuityToken)
 	secrets := map[string][]byte{

@@ -23,10 +23,10 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // allowedAlgs is ADR-0002 §4 check 1.
@@ -164,8 +164,10 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		}
 	}
 	out.Name, _ = str(c, "name")
-	out.Email = displayText(out.Email, 254)
-	out.Name = displayText(out.Name, 128)
+	// Provider text is sanitised, never refused: the wire contract's
+	// display-text rule (C0, C1, bidi and invisible characters stripped).
+	out.Email = wire.SanitizeText(out.Email, 254)
+	out.Name = wire.SanitizeText(out.Name, 128)
 	return out, nil
 }
 
@@ -224,25 +226,4 @@ func numericDate(raw json.RawMessage) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(int64(f), 0), true
-}
-
-// displayText keeps a display string the CP stores and hands to agents
-// (which sanitise again, ADR-0002 App. B R2-2): valid UTF-8, no C0, C1 or
-// bidi controls, at most max bytes.
-func displayText(s string, max int) string {
-	if !utf8.ValidString(s) {
-		return ""
-	}
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x20 || (r >= 0x7f && r < 0xa0) || (r >= 0x202a && r <= 0x202e) ||
-			(r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c {
-			continue
-		}
-		if b.Len()+utf8.RuneLen(r) > max {
-			break
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

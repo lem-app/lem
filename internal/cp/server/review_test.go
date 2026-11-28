@@ -29,6 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // withLimits sets enrollment limits and counts slowdowns.
@@ -56,10 +57,10 @@ func TestR1GlobalCodeLockoutBySessionRotation(t *testing.T) {
 	for i := 0; i < enroll.CodeFailuresGlobal/enroll.CodeFailuresPerUser; i++ {
 		m, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 		for j := 0; j < enroll.CodeFailuresPerUser; j++ {
-			m.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBB-BBBB"})
+			m.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
 		}
 	}
-	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusOK {
+	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusNoContent {
 		t.Fatalf("victim refused: %d %s", r.Status, r.Body)
 	}
 }
@@ -69,7 +70,7 @@ func TestR1CodeFailuresArePerUser(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	for i := 0; i < enroll.CodeFailuresPerUser; i++ {
-		b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBB-BBBB"})
+		b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
 	}
 	s := h.NewAgent("192.0.2.41").Start()
 	again, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
@@ -90,7 +91,7 @@ func TestR1GlobalCodeLimitAlertsAndSlows(t *testing.T) {
 		h.IdP.AddUser(u)
 		g, _, _ := signedIn(t, h, "idp", u.Subject)
 		for j := 0; j < enroll.CodeFailuresPerUser; j++ {
-			g.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBB-BBBB"})
+			g.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
 		}
 	}
 	if n := auditCount(t, h, audit.EnrollmentCodeFlood); n != 1 {
@@ -102,7 +103,7 @@ func TestR1GlobalCodeLimitAlertsAndSlows(t *testing.T) {
 	victim, vt, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	before := slowed.Load()
 	s := h.NewAgent("192.0.2.42").Start()
-	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusOK {
+	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusNoContent {
 		t.Fatalf("correct code refused: %d %s", r.Status, r.Body)
 	}
 	if slowed.Load() == before {
@@ -167,7 +168,7 @@ func TestR4UpgradeNeedsOrigin(t *testing.T) {
 		if origin != nil {
 			hdr["Origin"] = origin
 		}
-		if r := b.DoHeader(http.MethodGet, "/v1/me", nil, hdr); r.Status != http.StatusForbidden || r.Error() != "origin" {
+		if r := b.DoHeader(http.MethodGet, "/v1/me", nil, hdr); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
 			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
@@ -192,11 +193,12 @@ func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	}
 }
 
-// R6: the hint grammar at start.
+// R6: the hint grammar at start (the wire contract's hints).
 func TestHintGrammar(t *testing.T) {
 	h := cptest.New(t)
 	for i, hints := range []map[string]string{
-		{"hostname": "box\x1b[2J"}, {"hostname": strings.Repeat("a", 65)}, {"platform": "linux\n"}, {"hostname": "bür"},
+		{"hostname": "box\x1b[2J"}, {"hostname": strings.Repeat("a", 65)}, {"os": "linux\n"}, {"os": "Linux"},
+		{"agent_version": "1 0"}, {"platform": "linux"}, {"hostname": ""},
 	} {
 		r := h.NewAgent(fmt.Sprintf("192.0.2.%d", 150+i)).Post("/v1/enrollments", map[string]any{
 			"device_pub": protocol.EncodeBase64URL(mustKey(t)), "hints": hints,
@@ -207,17 +209,17 @@ func TestHintGrammar(t *testing.T) {
 	}
 }
 
-// R6: aliases a user types are validated strictly (ADR-0004 label rule).
+// R6: aliases a user types are validated strictly (the contract's label).
 func TestAliasRule(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	s := h.NewAgent("192.0.2.160").Start()
-	for _, alias := range []string{"a#b", "bell\x07", strings.Repeat("x", 65), "   ", "rtl‮", "c1\u0085"} {
-		if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": alias}); r.Status != http.StatusBadRequest || r.Error() != "invalid_alias" {
+	for _, alias := range []string{"a#b", "bell\x07", strings.Repeat("x", 65), "", "rtl\u202e", "c1\u0085", "zw\u200b"} {
+		if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": alias}); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
 			t.Errorf("alias %q: %d %s", alias, r.Status, r.Body)
 		}
 	}
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": "Büro-Rechner"}); r.Status != http.StatusOK {
+	if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": "Büro-Rechner"}); r.Status != http.StatusNoContent {
 		t.Fatalf("UTF-8 alias: %d %s", r.Status, r.Body)
 	}
 }
@@ -230,12 +232,14 @@ func TestReplacementRecheckedAtConfirm(t *testing.T) {
 	first := cptest.Enroll(t, b, h.NewAgent("192.0.2.170"), map[string]string{"alias": "nas"})
 	a := h.NewAgent("192.0.2.171")
 	s := a.Start()
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": first.MachineID, "alias": "other"}); r.Status != http.StatusOK {
+	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": first.MachineID, "alias": "other"}); r.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", r.Status, r.Body)
 	}
 	ex := a.Approved(s.DeviceCode)
-	if ex.Alias != "nas" {
-		t.Fatalf("agent shown alias %q for a machine that keeps %q", ex.Alias, "nas")
+	var alias string
+	if err := h.Core.DB.SQL().QueryRow(`SELECT alias FROM enrollments WHERE id = ?`, s.EnrollmentID).Scan(&alias); err != nil ||
+		ex.ReplacesMachineID != first.MachineID || alias != "nas" {
+		t.Fatalf("replacement recorded alias %q (%v), exchange %+v", alias, err, ex)
 	}
 	if _, err := h.Core.DB.SQL().Exec(`UPDATE machines SET status = 'revoked' WHERE id = ?`, first.MachineID); err != nil {
 		t.Fatal(err)
@@ -255,8 +259,7 @@ func TestLookupShowsTheNetwork(t *testing.T) {
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	for ip, want := range map[string]string{"192.0.2.201": "192.0.2.0/24", "2001:db8:5:6::7": "2001:db8:5::/48"} {
 		s := h.NewAgent(ip).Start()
-		var lk enroll.LookupResponse
-		b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}).JSON(t, &lk)
+		lk := cptest.Body[wire.EnrollmentLookupResponse](t, b.Lookup(s.UserCode), "enrollment.lookup.response")
 		if lk.StartNetwork != want {
 			t.Errorf("%s: %q", ip, lk.StartNetwork)
 		}

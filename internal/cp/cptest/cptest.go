@@ -38,6 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // The harness's fixed names.
@@ -155,7 +156,7 @@ type Response struct {
 	Location string
 }
 
-// JSON decodes the body.
+// JSON decodes a body the wire contract does not define (GET /v1/me).
 func (r *Response) JSON(t testing.TB, v any) {
 	t.Helper()
 	if err := json.Unmarshal(r.Body, v); err != nil {
@@ -163,13 +164,36 @@ func (r *Response) JSON(t testing.TB, v any) {
 	}
 }
 
-// Error is the body's "error" code.
-func (r *Response) Error() string {
-	var e struct {
-		Error string `json:"error"`
+// Body decodes the response as the wire body name, strictly, and fails
+// the test if it does not conform.
+func Body[T any](t testing.TB, r *Response, name string) T {
+	t.Helper()
+	v, err := wire.Decode(wire.ChanHTTP, name, r.Body)
+	if err != nil {
+		t.Fatalf("%s: %d %q: %v", name, r.Status, r.Body, err)
 	}
-	_ = json.Unmarshal(r.Body, &e)
-	return e.Error
+	p, ok := v.(*T)
+	if !ok {
+		t.Fatalf("%s decodes to %T", name, v)
+	}
+	return *p
+}
+
+// Error is the problem code of an error response ("" otherwise). A body
+// that is not a conforming wire problem gives "not-a-problem".
+func (r *Response) Error() string {
+	if r.Status < 400 {
+		return ""
+	}
+	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
+	if err != nil {
+		return "not-a-problem"
+	}
+	p := v.(*wire.Problem)
+	if p.Status != r.Status || r.Header.Get("Content-Type") != "application/problem+json" {
+		return "problem-mismatch"
+	}
+	return p.Code
 }
 
 var noRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -396,20 +420,18 @@ func (a *Agent) StartWith(pub []byte) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments", map[string]any{
 		"device_pub": protocol.EncodeBase64URL(pub),
-		"hints":      map[string]string{"hostname": "box", "platform": "linux/amd64"},
+		"hints":      map[string]string{"hostname": "box", "os": "linux", "agent_version": "0.1.0"},
 	})
 }
 
 // Start starts an enrollment with the agent's key and fails unless 201.
-func (a *Agent) Start() enroll.StartResponse {
+func (a *Agent) Start() wire.EnrollmentStartResponse {
 	a.H.T.Helper()
 	resp := a.StartWith(a.Pub)
 	if resp.Status != http.StatusCreated {
 		a.H.T.Fatalf("start: %d %s", resp.Status, resp.Body)
 	}
-	var s enroll.StartResponse
-	resp.JSON(a.H.T, &s)
-	return s
+	return Body[wire.EnrollmentStartResponse](a.H.T, resp, "enrollment.start.response")
 }
 
 // Exchange polls once.
@@ -419,20 +441,18 @@ func (a *Agent) Exchange(deviceCode string) *Response {
 }
 
 // Approved polls (advancing the clock past the interval) until approved.
-func (a *Agent) Approved(deviceCode string) enroll.ExchangeResponse {
+func (a *Agent) Approved(deviceCode string) wire.EnrollmentExchangeResponse {
 	a.H.T.Helper()
 	a.H.Clock.Advance(enroll.PollInterval + time.Second)
 	resp := a.Exchange(deviceCode)
 	if resp.Status != http.StatusOK {
 		a.H.T.Fatalf("exchange: %d %s", resp.Status, resp.Body)
 	}
-	var e enroll.ExchangeResponse
-	resp.JSON(a.H.T, &e)
-	return e
+	return Body[wire.EnrollmentExchangeResponse](a.H.T, resp, "enrollment.exchange.response")
 }
 
 // SignConfirm signs M_confirm with key.
-func SignConfirm(t testing.TB, key ed25519.PrivateKey, start enroll.StartResponse, devicePub []byte, decision, tenantID, ownerID string) string {
+func SignConfirm(t testing.TB, key ed25519.PrivateKey, start wire.EnrollmentStartResponse, devicePub []byte, decision, tenantID, ownerID string) string {
 	t.Helper()
 	challenge, err := protocol.DecodeBase64URL(start.EnrollChallenge)
 	if err != nil {
@@ -452,38 +472,52 @@ func SignConfirm(t testing.TB, key ed25519.PrivateKey, start enroll.StartRespons
 func (a *Agent) Confirm(deviceCode, decision, sig string) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments/confirm", map[string]string{
-		"device_code": deviceCode, "decision": decision, "signature": sig,
+		"device_code": deviceCode, "decision": decision, "sig": sig,
 	})
 }
 
-// Approve approves a user code into a tenant from a signed-in browser.
+// Lookup is POST /v1/enrollments/lookup.
+func (b *Browser) Lookup(userCode string) *Response {
+	b.H.T.Helper()
+	return b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": userCode})
+}
+
+// Approve approves a user code into a tenant as the approval page does:
+// a lookup first, whose enrollment_id the approval echoes (a failed lookup
+// is returned as is). extra adds or overrides members (alias defaults to
+// "box"; "enrollment_id" skips the lookup).
 func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
 	b.H.T.Helper()
-	body := map[string]string{"user_code": userCode, "tenant_id": tenantID}
+	body := map[string]string{"user_code": userCode, "tenant_id": tenantID, "alias": "box"}
 	for k, v := range extra {
 		body[k] = v
+	}
+	if _, given := body["enrollment_id"]; !given {
+		lk := b.Lookup(userCode)
+		if lk.Status != http.StatusOK {
+			return lk
+		}
+		body["enrollment_id"] = Body[wire.EnrollmentLookupResponse](b.H.T, lk, "enrollment.lookup.response").EnrollmentID
 	}
 	return b.Do(http.MethodPost, "/v1/enrollments/approve", body)
 }
 
 // Enroll runs the whole flow for a signed-in browser and returns the
 // confirm response.
-func Enroll(t testing.TB, b *Browser, a *Agent, extra map[string]string) enroll.ConfirmResponse {
+func Enroll(t testing.TB, b *Browser, a *Agent, extra map[string]string) wire.EnrollmentConfirmResponse {
 	t.Helper()
 	_, tenant, _ := b.Me()
 	s := a.Start()
-	if resp := b.Approve(s.UserCode, tenant, extra); resp.Status != http.StatusOK {
+	if resp := b.Approve(s.UserCode, tenant, extra); resp.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
 	}
 	ex := a.Approved(s.DeviceCode)
-	sig := SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.Approver.UserID)
+	sig := SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
 	resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
 	}
-	var c enroll.ConfirmResponse
-	resp.JSON(t, &c)
-	return c
+	return Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
 }
 
 // MachineCount counts machines in the database.

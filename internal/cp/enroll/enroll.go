@@ -13,33 +13,32 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package enroll is ADR-0002 §6's device-code enrollment over HTTP.
+// Package enroll is ADR-0002 §6's device-code enrollment over HTTP. Every
+// body is the wire contract's (internal/protocol/wire): decoded with
+// wire.Decode, sent through httpx.Reply, errors as wire problems.
 //
 // Agent endpoints (no cookie, so no Origin check):
 //
-//	POST /v1/enrollments           start: device key fixed here
-//	POST /v1/enrollments/exchange  poll: pending, slow_down, or the approver
-//	POST /v1/enrollments/confirm   the agent's signed decision; creates the machine
+//	POST /v1/enrollments           enrollment.start: device key fixed here
+//	POST /v1/enrollments/exchange  enrollment.exchange: pending, slow_down, or the approver
+//	POST /v1/enrollments/confirm   enrollment.confirm: the signed decision; creates the machine
 //
 // Browser endpoints (session cookie, exact Origin; approval also step-up):
 //
-//	POST /v1/enrollments/lookup    what the approval page shows for a user_code
-//	POST /v1/enrollments/approve   approve into a tenant, optionally replacing a machine
+//	POST /v1/enrollments/lookup    enrollment.lookup: what the approval page shows
+//	POST /v1/enrollments/approve   enrollment.approve: into a tenant, optionally replacing a machine
 //
 // Every signed layout and encoding comes from internal/protocol.
 package enroll
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/auth"
@@ -51,6 +50,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // ADR-0002 §6 numbers, and this implementation's where the ADR names none
@@ -65,10 +65,20 @@ const (
 	CodeFailuresPerUser = 10
 	CodeFailureWindow   = 10 * time.Minute
 	CodeFailuresGlobal  = 1000
-	UserCodeAlphabet    = "BCDFGHJKLMNPQRSTVWXZ" // RFC 8628 §6.1
 	UserCodeLength      = 8
-	// ApproveWarning is the text the approval page must show (§6).
-	ApproveWarning = "Type a code only if `lem-agent enroll` is showing it on a machine in front of you. Never type a code someone sent you."
+)
+
+// Wire body names (docs/protocol/messages.md, channel http).
+const (
+	bodyStartReq     = "enrollment.start.request"
+	bodyStartResp    = "enrollment.start.response"
+	bodyExchangeReq  = "enrollment.exchange.request"
+	bodyExchangeResp = "enrollment.exchange.response"
+	bodyConfirmReq   = "enrollment.confirm.request"
+	bodyConfirmResp  = "enrollment.confirm.response"
+	bodyLookupReq    = "enrollment.lookup.request"
+	bodyLookupResp   = "enrollment.lookup.response"
+	bodyApproveReq   = "enrollment.approve.request"
 )
 
 // Handlers serves the enrollment endpoints.
@@ -112,29 +122,9 @@ func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service,
 	}
 }
 
-var hintRE = regexp.MustCompile(`^[\x20-\x7e]{0,64}$`)
+func unixMS(t time.Time) int64 { return t.UnixMilli() }
 
 // ---- start -----------------------------------------------------------------
-
-// StartRequest is POST /v1/enrollments.
-type StartRequest struct {
-	DevicePub string `json:"device_pub"`
-	Hints     struct {
-		Hostname string `json:"hostname"`
-		Platform string `json:"platform"`
-	} `json:"hints"`
-}
-
-// StartResponse answers it. There is no verification_uri_complete (§6).
-type StartResponse struct {
-	EnrollmentID    string `json:"enrollment_id"`
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	EnrollChallenge string `json:"enroll_challenge"`
-	ExpiresIn       int    `json:"expires_in"`
-	Interval        int    `json:"interval"`
-}
 
 // Start handles POST /v1/enrollments: unauthenticated, rate limited.
 func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
@@ -143,24 +133,21 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	// Every attempt counts against its own source, valid or not, so the
 	// limit also bounds probing. Only these per-source limits refuse.
 	if !h.startsPerNet.Allow(netKey, now) {
-		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
+		httpx.Problem(w, "rate_limited")
 		return
 	}
 	if wide := httpx.Network(ip, 32, 48); strings.Contains(wide, ":") && !h.startsPerWideNet.Allow(wide, now) {
-		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
+		httpx.Problem(w, "rate_limited")
 		return
 	}
-	var req StartRequest
-	if !httpx.Decode(w, r, &req) {
+	v, ok := httpx.Decode(w, r, bodyStartReq)
+	if !ok {
 		return
 	}
+	req := v.(*wire.EnrollmentStartRequest)
 	pub, err := protocol.DecodeBase64URL(req.DevicePub)
 	if err != nil || len(pub) != ed25519.PublicKeySize || protocol.ValidatePublicKey(pub) != nil {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_device_pub")
-		return
-	}
-	if !hintRE.MatchString(req.Hints.Hostname) || !hintRE.MatchString(req.Hints.Platform) {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_request")
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	// The global count takes well-formed starts only, and never refuses:
@@ -169,31 +156,34 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 		h.sleep(r.Context(), h.limits.Slowdown)
 	}
 	h.startsGlobal.add(r.Context(), h.db, now)
+
 	deviceCode := token.Secret()
 	challenge := token.Random(32)
-	id := token.NewID("e", now)
+	id := token.NewID("enr", now)
 	for attempt := 0; ; attempt++ {
 		userCode := newUserCode()
 		err = h.db.CreateEnrollment(r.Context(), store.Enrollment{
-			ID:              id,
-			DeviceCodeHash:  token.HashString(deviceCode),
-			UserCodeHash:    token.HashString(userCode),
-			DevicePub:       pub,
-			EnrollChallenge: challenge,
-			HintHostname:    req.Hints.Hostname,
-			HintPlatform:    req.Hints.Platform,
-			StartIP:         ip,
-			StartNet:        netKey,
-			PollInterval:    PollInterval,
-			CreatedAt:       now,
-			ExpiresAt:       now.Add(Lifetime),
+			ID:               id,
+			DeviceCodeHash:   token.HashString(deviceCode),
+			UserCodeHash:     token.HashString(userCode),
+			DevicePub:        pub,
+			EnrollChallenge:  challenge,
+			HintHostname:     req.Hints.Hostname,
+			HintOS:           req.Hints.OS,
+			HintAgentVersion: req.Hints.AgentVersion,
+			StartIP:          ip,
+			StartNet:         netKey,
+			PollInterval:     PollInterval,
+			CreatedAt:        now,
+			ExpiresAt:        now.Add(Lifetime),
 		}, h.limits.MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
 		switch {
 		case err == nil:
-			httpx.JSON(w, http.StatusCreated, StartResponse{
+			// No verification_uri_complete (§6): the code is never in a link.
+			httpx.Reply(w, r, http.StatusCreated, bodyStartResp, wire.EnrollmentStartResponse{
 				EnrollmentID:    id,
 				DeviceCode:      deviceCode,
-				UserCode:        userCode[:4] + "-" + userCode[4:],
+				UserCode:        userCode,
 				VerificationURI: h.cfg.PublicOrigin + "/enroll",
 				EnrollChallenge: protocol.EncodeBase64URL(challenge),
 				ExpiresIn:       int(Lifetime / time.Second),
@@ -203,9 +193,9 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrCodeTaken) && attempt < 5:
 			continue
 		case errors.Is(err, store.ErrKeyKnown):
-			httpx.Fail(w, http.StatusConflict, "device_key_known")
+			httpx.Problem(w, "conflict")
 		case errors.Is(err, store.ErrTooManyPending):
-			httpx.Fail(w, http.StatusTooManyRequests, "too_many_pending")
+			httpx.Problem(w, "rate_limited")
 		default:
 			httpx.Internal(w, r, err)
 		}
@@ -214,106 +204,56 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 }
 
 // newUserCode draws UserCodeLength characters uniformly from the alphabet
-// by rejection sampling: 20^8 ≈ 2^34.6 codes.
+// by rejection sampling: 20^8 ≈ 2^34.6 codes. It returns the wire form
+// (no dash).
 func newUserCode() string {
+	alphabet := wire.UserCodeAlphabet
 	out := make([]byte, 0, UserCodeLength)
-	limit := byte(256 - 256%len(UserCodeAlphabet))
+	limit := byte(256 - 256%len(alphabet))
 	for len(out) < UserCodeLength {
 		for _, b := range token.Random(16) {
 			if b < limit && len(out) < UserCodeLength {
-				out = append(out, UserCodeAlphabet[int(b)%len(UserCodeAlphabet)])
+				out = append(out, alphabet[int(b)%len(alphabet)])
 			}
 		}
 	}
 	return string(out)
 }
 
-// NormalizeUserCode upper-cases the input and drops dashes and spaces
-// (§6). It returns false for anything that is then not a code.
-func NormalizeUserCode(s string) (string, bool) {
-	s = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(s))
-	if len(s) != UserCodeLength {
-		return "", false
-	}
-	for i := 0; i < len(s); i++ {
-		if strings.IndexByte(UserCodeAlphabet, s[i]) < 0 {
-			return "", false
-		}
-	}
-	return s, true
-}
-
 // ---- exchange --------------------------------------------------------------
-
-// ExchangeRequest is POST /v1/enrollments/exchange.
-type ExchangeRequest struct {
-	DeviceCode string `json:"device_code"`
-}
-
-// Approver is what the agent displays before asking for confirmation.
-type Approver struct {
-	UserID        string `json:"user_id"`
-	Name          string `json:"name"`
-	Email         string `json:"email"`
-	EmailVerified bool   `json:"email_verified"`
-	Issuer        string `json:"issuer"`
-}
-
-// ExchangeResponse is the approved answer.
-type ExchangeResponse struct {
-	Status       string    `json:"status"` // "approved"
-	EnrollmentID string    `json:"enrollment_id"`
-	CPOrigin     string    `json:"cp_origin"`
-	Approver     Approver  `json:"approver"`
-	Tenant       TenantRef `json:"tenant"`
-	Alias        string    `json:"alias"`
-	Replaces     *Replaced `json:"replaces,omitempty"`
-}
-
-// TenantRef names the tenant the machine would join.
-type TenantRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// Replaced names the machine a re-enrollment replaces (§11).
-type Replaced struct {
-	MachineID string `json:"machine_id"`
-	Alias     string `json:"alias"`
-}
 
 // Exchange handles POST /v1/enrollments/exchange. Only the holder of the
 // device code learns who approved (§6).
 func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
-	var req ExchangeRequest
-	if !httpx.Decode(w, r, &req) {
+	v, ok := httpx.Decode(w, r, bodyExchangeReq)
+	if !ok {
 		return
 	}
 	ctx, now := r.Context(), h.now()
-	e, ok := h.byDeviceCode(w, r, req.DeviceCode)
+	e, ok := h.byDeviceCode(w, r, v.(*wire.EnrollmentExchangeRequest).DeviceCode)
 	if !ok {
 		return
 	}
 	switch {
 	case e.Status == store.EnrollDenied:
-		httpx.Fail(w, http.StatusBadRequest, "access_denied")
+		httpx.Problem(w, "access_denied")
 		return
 	case e.Status == store.EnrollConfirmed || e.ConsumedAt != nil:
-		httpx.Fail(w, http.StatusBadRequest, "invalid_grant")
+		httpx.Problem(w, "bad_request")
 		return
 	case !now.Before(e.ExpiresAt):
-		httpx.Fail(w, http.StatusBadRequest, "expired_token")
+		httpx.Problem(w, "expired_token")
 		return
 	}
-	// RFC 8628 §3.5: polling faster than the interval adds 5 s to it.
+	// RFC 8628 §3.5: polling faster than the interval adds 5 s to it. The
+	// problem body carries no interval; the agent adds the 5 s itself.
 	interval := e.PollInterval
 	if e.LastPollAt != nil && now.Sub(*e.LastPollAt) < interval {
-		interval += SlowDownStep
-		if err := h.db.RecordPoll(ctx, e.ID, now, interval); err != nil {
+		if err := h.db.RecordPoll(ctx, e.ID, now, interval+SlowDownStep); err != nil {
 			httpx.Internal(w, r, err)
 			return
 		}
-		httpx.JSON(w, http.StatusBadRequest, httpx.Error{Error: "slow_down", Interval: int(interval / time.Second)})
+		httpx.Problem(w, "slow_down")
 		return
 	}
 	if err := h.db.RecordPoll(ctx, e.ID, now, interval); err != nil {
@@ -321,7 +261,7 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e.Status == store.EnrollPending {
-		httpx.Fail(w, http.StatusBadRequest, "authorization_pending")
+		httpx.Problem(w, "authorization_pending")
 		return
 	}
 	resp, err := h.approvedView(r, e)
@@ -329,17 +269,13 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, resp)
+	httpx.Reply(w, r, http.StatusOK, bodyExchangeResp, resp)
 }
 
 func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code string) (store.Enrollment, bool) {
-	if len(code) == 0 || len(code) > 64 {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_grant")
-		return store.Enrollment{}, false
-	}
 	e, err := h.db.EnrollmentByDeviceCode(r.Context(), token.HashString(code))
 	if errors.Is(err, store.ErrNotFound) {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_grant")
+		httpx.Problem(w, "bad_request")
 		return store.Enrollment{}, false
 	}
 	if err != nil {
@@ -349,15 +285,20 @@ func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code str
 	return e, true
 }
 
-func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (ExchangeResponse, error) {
+// noEmail stands in for an approver whose provider sent no email: the wire
+// contract requires one (3-254 bytes), and an unverified placeholder can
+// never match --expect-account.
+const noEmail = "(none)"
+
+func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.EnrollmentExchangeResponse, error) {
 	ctx := r.Context()
 	u, err := h.db.UserByID(ctx, e.ApproverUserID)
 	if err != nil {
-		return ExchangeResponse{}, err
+		return wire.EnrollmentExchangeResponse{}, err
 	}
 	t, err := h.db.TenantByID(ctx, e.TenantID)
 	if err != nil {
-		return ExchangeResponse{}, err
+		return wire.EnrollmentExchangeResponse{}, err
 	}
 	// email_verified is reported true only for an issuer the operator
 	// marked authoritative for email (§6); otherwise it never matches
@@ -368,61 +309,34 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (ExchangeRe
 			verified = u.EmailVerified
 		}
 	}
-	resp := ExchangeResponse{
-		Status:       "approved",
-		EnrollmentID: e.ID,
-		CPOrigin:     h.cfg.PublicOrigin,
-		Approver: Approver{
-			UserID: u.ID, Name: u.DisplayName, Email: u.Email, EmailVerified: verified, Issuer: u.Issuer,
-		},
-		Tenant: TenantRef{ID: t.ID, Name: t.Name},
-		Alias:  e.Alias,
+	email := u.Email
+	if len(email) < 3 {
+		email, verified = noEmail, false
 	}
-	if e.ReplacesMachineID != "" {
-		m, err := h.db.MachineByID(ctx, e.ReplacesMachineID)
-		if err != nil {
-			return ExchangeResponse{}, err
-		}
-		resp.Replaces = &Replaced{MachineID: m.ID, Alias: m.Alias}
+	name := u.DisplayName
+	if name == "" {
+		name = email
 	}
-	return resp, nil
+	return wire.EnrollmentExchangeResponse{
+		EnrollmentID:      e.ID,
+		Approver:          wire.Approver{Name: name, Email: email, EmailVerified: verified, Issuer: u.Issuer},
+		Tenant:            wire.Tenant{ID: t.ID, Name: t.Name},
+		OwnerUserID:       u.ID,
+		ReplacesMachineID: e.ReplacesMachineID,
+	}, nil
 }
 
 // ---- confirm ---------------------------------------------------------------
 
-// ConfirmRequest is POST /v1/enrollments/confirm. The CP rebuilds M_confirm
-// from its own rows; the request names nothing the signature covers.
-type ConfirmRequest struct {
-	DeviceCode string `json:"device_code"`
-	Decision   string `json:"decision"`
-	Signature  string `json:"signature"`
-}
-
-// ConfirmResponse answers an accepted confirm: everything enrollment.json
-// needs (ADR-0002 §3).
-type ConfirmResponse struct {
-	MachineID       string            `json:"machine_id"`
-	KeyVersion      uint32            `json:"key_version"`
-	CPOrigin        string            `json:"cp_origin"`
-	Owner           Owner             `json:"owner"`
-	ContinuityToken string            `json:"continuity_token"`
-	PermitAnchors   map[string]string `json:"permit_anchors"` // kid → base64url public key
-}
-
-// Owner is ADR-0004's Verifier.Owner(): {cp_origin, user_id, tenant_id}.
-type Owner struct {
-	Issuer  string `json:"issuer"`
-	Subject string `json:"subject"`
-	Tenant  string `json:"tenant"`
-}
-
 // Confirm handles POST /v1/enrollments/confirm, the only step that creates
-// a machine (§6).
+// a machine (§6). The CP rebuilds M_confirm from its own rows; the request
+// names nothing the signature covers.
 func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
-	var req ConfirmRequest
-	if !httpx.Decode(w, r, &req) {
+	v, ok := httpx.Decode(w, r, bodyConfirmReq)
+	if !ok {
 		return
 	}
+	req := v.(*wire.EnrollmentConfirmRequest)
 	ctx, now := r.Context(), h.now()
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	e, ok := h.byDeviceCode(w, r, req.DeviceCode)
@@ -431,22 +345,18 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case e.Status == store.EnrollDenied:
-		httpx.Fail(w, http.StatusBadRequest, "access_denied")
+		httpx.Problem(w, "access_denied")
 		return
 	case e.Status != store.EnrollApproved || e.ConsumedAt != nil:
-		httpx.Fail(w, http.StatusBadRequest, "invalid_grant")
+		httpx.Problem(w, "bad_request")
 		return
 	case !now.Before(e.ExpiresAt):
-		httpx.Fail(w, http.StatusBadRequest, "expired_token")
+		httpx.Problem(w, "expired_token")
 		return
 	}
-	if req.Decision != protocol.DecisionAccept && req.Decision != protocol.DecisionReject {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_request")
-		return
-	}
-	sig, err := protocol.DecodeBase64URL(req.Signature)
+	sig, err := protocol.DecodeBase64URL(req.Sig)
 	if err != nil || len(sig) != ed25519.SignatureSize {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_request")
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	msg, err := protocol.EnrollConfirm{
@@ -474,23 +384,23 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 			httpx.Internal(w, r, err)
 			return
 		}
-		httpx.Fail(w, http.StatusBadRequest, "invalid_signature")
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	if req.Decision == protocol.DecisionReject {
 		// Marks it denied and notifies the approver: the audit record is
-		// what the dashboard shows.
+		// what the dashboard shows. 204, no body.
 		err := h.db.DenyEnrollment(ctx, e.ID, now, audit.Event{
 			Type: audit.EnrollmentDenied, Enrollment: e.ID, TenantID: e.TenantID,
 			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "agent_rejected",
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
-			httpx.Fail(w, http.StatusBadRequest, "invalid_grant")
+			httpx.Problem(w, "bad_request")
 		case err != nil:
 			httpx.Internal(w, r, err)
 		default:
-			httpx.JSON(w, http.StatusOK, map[string]string{"status": "denied"})
+			w.WriteHeader(http.StatusNoContent)
 		}
 		return
 	}
@@ -515,52 +425,26 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	}, events...)
 	switch {
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotFound):
-		httpx.Fail(w, http.StatusConflict, "conflict")
+		httpx.Problem(w, "conflict")
 		return
 	case err != nil:
 		httpx.Internal(w, r, err)
 		return
 	}
-	anchors := map[string]string{}
+	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
-		anchors[kid] = protocol.EncodeBase64URL(pub)
+		anchors = append(anchors, wire.Anchor{Kid: kid, Pub: protocol.EncodeBase64URL(pub)})
 	}
-	httpx.JSON(w, http.StatusOK, ConfirmResponse{
+	httpx.Reply(w, r, http.StatusOK, bodyConfirmResp, wire.EnrollmentConfirmResponse{
 		MachineID:       m.ID,
 		KeyVersion:      m.KeyVersion,
-		CPOrigin:        h.cfg.PublicOrigin,
-		Owner:           Owner{Issuer: h.cfg.PublicOrigin, Subject: m.OwnerUserID, Tenant: m.TenantID},
+		Owner:           wire.Principal{Iss: h.cfg.PublicOrigin, Sub: m.OwnerUserID, Ten: m.TenantID},
 		ContinuityToken: protocol.EncodeBase64URL(continuity),
 		PermitAnchors:   anchors,
 	})
 }
 
 // ---- lookup and approve (browser) -------------------------------------------
-
-// LookupRequest is POST /v1/enrollments/lookup.
-type LookupRequest struct {
-	UserCode string `json:"user_code"`
-}
-
-// LookupResponse is what the approval page shows (§6).
-type LookupResponse struct {
-	EnrollmentID   string    `json:"enrollment_id"`
-	Hostname       string    `json:"hostname"`
-	Platform       string    `json:"platform"`
-	KeyFingerprint string    `json:"key_fingerprint"`
-	StartNetwork   string    `json:"start_network"` // the IPv4 /24 or IPv6 /48, not the address
-	ExpiresAt      time.Time `json:"expires_at"`
-	Warning        string    `json:"warning"`
-}
-
-// ApproveRequest is POST /v1/enrollments/approve. ReplacesMachineID is
-// read from this body only, never from the URL (§11).
-type ApproveRequest struct {
-	UserCode          string `json:"user_code"`
-	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias"`
-	ReplacesMachineID string `json:"replaces_machine_id"`
-}
 
 // lockedOut reports whether user_code lookups are locked for this user.
 // Only the per-user count locks (review R1: a per-session count is reset
@@ -582,12 +466,12 @@ func (h *Handlers) codeFailed(r *http.Request, p auth.Principal, now time.Time) 
 	}
 }
 
-// findByCode looks a user_code up, counting failures. On false it has
-// answered.
+// findByCode looks a user_code (already in wire form) up, counting
+// failures. On false it has answered.
 func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Principal, code string) (store.Enrollment, bool) {
 	now := h.now()
 	if h.lockedOut(p, now) {
-		httpx.Fail(w, http.StatusTooManyRequests, "locked")
+		httpx.Problem(w, "rate_limited")
 		return store.Enrollment{}, false
 	}
 	// Past the global wrong-code count, every lookup is slowed, correct
@@ -595,13 +479,7 @@ func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if h.codeFailTotal.over(now) {
 		h.sleep(r.Context(), h.limits.Slowdown)
 	}
-	norm, ok := NormalizeUserCode(code)
-	if !ok {
-		h.codeFailed(r, p, now)
-		httpx.NotFound(w)
-		return store.Enrollment{}, false
-	}
-	e, err := h.db.PendingEnrollmentByUserCode(r.Context(), token.HashString(norm), now)
+	e, err := h.db.PendingEnrollmentByUserCode(r.Context(), token.HashString(code), now)
 	if errors.Is(err, store.ErrNotFound) {
 		h.codeFailed(r, p, now)
 		httpx.NotFound(w)
@@ -616,11 +494,11 @@ func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Pri
 
 // Lookup handles POST /v1/enrollments/lookup.
 func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	var req LookupRequest
-	if !httpx.Decode(w, r, &req) {
+	v, ok := httpx.Decode(w, r, bodyLookupReq)
+	if !ok {
 		return
 	}
-	e, ok := h.findByCode(w, r, p, req.UserCode)
+	e, ok := h.findByCode(w, r, p, v.(*wire.EnrollmentLookupRequest).UserCode)
 	if !ok {
 		return
 	}
@@ -629,25 +507,34 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, LookupResponse{
-		EnrollmentID: e.ID, Hostname: e.HintHostname, Platform: e.HintPlatform,
-		KeyFingerprint: fp, StartNetwork: httpx.Network(e.StartIP, 24, 48), ExpiresAt: e.ExpiresAt, Warning: ApproveWarning,
+	httpx.Reply(w, r, http.StatusOK, bodyLookupResp, wire.EnrollmentLookupResponse{
+		EnrollmentID:   e.ID,
+		Hints:          wire.Hints{Hostname: e.HintHostname, OS: e.HintOS, AgentVersion: e.HintAgentVersion},
+		KeyFingerprint: fp,
+		StartNetwork:   httpx.Network(e.StartIP, 24, 48), // the network, never the address
+		ExpiresAt:      unixMS(e.ExpiresAt),
 	})
 }
 
 // Approve handles POST /v1/enrollments/approve: a session, step-up and the
-// Origin check (the router's) are required.
+// Origin check (the router's) are required. It answers 204.
 func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	var req ApproveRequest
-	if !httpx.Decode(w, r, &req) {
+	v, ok := httpx.Decode(w, r, bodyApproveReq)
+	if !ok {
 		return
 	}
+	req := v.(*wire.EnrollmentApproveRequest)
 	if !h.auth.StepUpFresh(p.Session) {
-		httpx.JSON(w, http.StatusForbidden, httpx.Error{Error: "step_up_required", StepUp: auth.StepUpURL("/enroll")})
+		httpx.Problem(w, "reauth_required")
 		return
 	}
 	e, ok := h.findByCode(w, r, p, req.UserCode)
 	if !ok {
+		return
+	}
+	// The human approves exactly what the lookup showed.
+	if e.ID != req.EnrollmentID {
+		httpx.NotFound(w)
 		return
 	}
 	ctx, now := r.Context(), h.now()
@@ -660,11 +547,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Internal(w, r, err)
 		return
 	}
-	alias := req.Alias
-	if alias != "" && !validLabel(alias) {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_alias")
-		return
-	}
+	alias := req.Alias // a label, already checked by the contract
 	if req.ReplacesMachineID != "" {
 		mt, err := h.authz.Authorize(ctx, p.User, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
 		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
@@ -675,15 +558,8 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 			httpx.Internal(w, r, err)
 			return
 		}
-		// A replacement keeps the machine's alias (§11), so that is what
-		// the agent is shown.
+		// A replacement keeps the machine's alias (§11).
 		alias = mt.Machine.Alias
-	}
-	if alias == "" && validLabel(e.HintHostname) {
-		alias = e.HintHostname
-	}
-	if alias == "" {
-		alias = "machine"
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	err = h.db.ApproveEnrollment(ctx, store.Approval{
@@ -694,27 +570,12 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		MachineID: req.ReplacesMachineID, SessionSID: p.Session.SID, ClientIP: ip,
 	})
 	if errors.Is(err, store.ErrConflict) {
-		httpx.Fail(w, http.StatusConflict, "conflict")
+		httpx.Problem(w, "conflict")
 		return
 	}
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]string{"status": "approved", "enrollment_id": e.ID})
-}
-
-// validLabel is ADR-0004 §3.1's label rule: 1-64 bytes of UTF-8 with no
-// control characters (C0, C1, bidi) and no '#'.
-func validLabel(s string) bool {
-	if len(s) == 0 || len(s) > 64 || !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
-		return false
-	}
-	for _, r := range s {
-		if r < 0x20 || (r >= 0x7f && r < 0xa0) || r == '#' || (r >= 0x202a && r <= 0x202e) ||
-			(r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c {
-			return false
-		}
-	}
-	return !bytes.ContainsRune([]byte(s), 0xfeff)
+	w.WriteHeader(http.StatusNoContent)
 }

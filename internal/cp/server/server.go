@@ -46,7 +46,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
-	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Prefixes are the paths the core serves; cmd/lem-control mounts the core
@@ -167,14 +167,13 @@ func (c *Core) routes() {
 	// Sign-out needs the Origin rule but not a live session: it must
 	// succeed (and clear the cookie) when the session is already gone.
 	c.mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
-		if c.browserChecks(w, r) {
+		if c.browserChecks(w, r) && httpx.EmptyBody(w, r, "auth.logout.request") {
 			c.Auth.Logout(w, r)
 		}
 	})
 
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/machines", c.listMachines)
-	c.HandleCookie("GET /v1/machines/{id}", c.getMachine)
 	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
 	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
 
@@ -221,14 +220,14 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "", "same-origin", "none":
 	default:
-		httpx.Fail(w, http.StatusForbidden, "cross_site")
+		httpx.Problem(w, "forbidden_origin")
 		return false
 	}
 	// ADR-0002 §4: every cookie-authenticated non-GET request and every
 	// WebSocket upgrade carries the exact Origin. An upgrade is a GET, and
 	// a missing Sec-Fetch-Site must not be what lets one through (R4).
 	if (isUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
-		httpx.Fail(w, http.StatusForbidden, "origin")
+		httpx.Problem(w, "forbidden_origin")
 		return false
 	}
 	return true
@@ -301,7 +300,7 @@ func (c *Core) OriginAllowed(r *http.Request) bool {
 func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	p, err := c.Auth.Authenticate(r)
 	if errors.Is(err, auth.ErrUnauthenticated) {
-		httpx.Fail(w, http.StatusUnauthorized, "unauthenticated")
+		httpx.Problem(w, "unauthenticated")
 		return auth.Principal{}, false
 	}
 	if err != nil {
@@ -311,25 +310,9 @@ func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, 
 	return p, true
 }
 
-// machineView is what the dashboard sees of a machine: no key material
-// beyond the public fingerprint, no continuity state.
-type machineView struct {
-	ID             string    `json:"id"`
-	Alias          string    `json:"alias"`
-	Status         string    `json:"status"`
-	KeyVersion     uint32    `json:"key_version"`
-	KeyFingerprint string    `json:"key_fingerprint"`
-	EnrolledAt     time.Time `json:"enrolled_at"`
-}
-
-func view(m store.Machine) (machineView, error) {
-	fp, err := protocol.HumanFingerprint(m.PublicKey)
-	if err != nil {
-		return machineView{}, fmt.Errorf("machine %s: %w", m.ID, err)
-	}
-	return machineView{m.ID, m.Alias, m.Status, m.KeyVersion, fp, m.EnrolledAt}, nil
-}
-
+// listMachines answers GET /v1/machines with machine.list.response: no key
+// material, no continuity state. online is false until the control channel
+// (the next task) reports sessions.
 func (c *Core) listMachines(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	t, err := c.Authz.Authorize(r.Context(), p.User, authz.TenantRead, authz.Tenant(p.Tenant.ID))
 	if errors.Is(err, authz.ErrNotFound) {
@@ -345,32 +328,11 @@ func (c *Core) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
-	out := make([]machineView, 0, len(ms))
+	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
-		v, err := view(m)
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		out = append(out, v)
+		out.Machines = append(out.Machines, wire.MachineSummary{
+			MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
+		})
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"machines": out})
-}
-
-func (c *Core) getMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	t, err := c.Authz.Authorize(r.Context(), p.User, authz.MachineRead, authz.Machine(r.PathValue("id")))
-	if errors.Is(err, authz.ErrNotFound) {
-		httpx.NotFound(w)
-		return
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	v, err := view(*t.Machine)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, v)
+	httpx.Reply(w, r, http.StatusOK, "machine.list.response", out)
 }

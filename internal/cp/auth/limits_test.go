@@ -57,7 +57,7 @@ func TestProviderDisplayTextSanitised(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
 		s.Mutate = func(_, c map[string]any) {
-			c["name"] = "Ev\x1b[31mil‮\u0085 Name⁦"
+			c["name"] = "Ev\x1b[31mil\u202e\u0085 Name\u2066"
 			c["email"] = "mal\x07lory@example.test"
 		}
 	})

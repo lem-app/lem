@@ -663,3 +663,28 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
   `cp_origin`: ADR-0002 D2 (ratified) and `protocol.ValidateOrigin` require https, and `M_confirm`
   is built over it, so the core refuses it. Amend ADR-0003 §8.4 to `https://lem.localhost` with a
   local CA, as the harness does.
+
+**Wire alignment.** Every enrollment, machine-list and logout body is now the contract's
+(`internal/protocol/wire`): requests go through `wire.Decode` (4 KiB cap, strict), responses are
+checked with `wire.Validate` before they are sent, and every error is a `wire.Problem` with its
+fixed status. The hand-written body types are gone. Consequences: hints are
+`{hostname, os, agent_version}` (migration 2 renames the column and adds one), the confirm
+signature is `sig`, owner is `{iss, sub, ten}`, anchors are a list, user codes travel normalised
+with no dash, enrollment IDs are `enr_…`, approval echoes the lookup's `enrollment_id` and answers
+204, a reject answers 204, and `GET /v1/machines/{id}` is removed (the contract has no such body).
+Error codes map as: bad grant, bad signature, bad input → `bad_request`; Origin and Fetch Metadata
+→ `forbidden_origin`; step-up → `reauth_required` (401); lockout and pending caps →
+`rate_limited`; a known device key → `conflict`; internal errors → `unavailable`.
+
+Where the contract looks incomplete (not diverged from; listed for its owner):
+
+- `GET /v1/me` has no body in the contract, but the approval page needs the user's tenant ID for
+  `enrollment.approve.request`; the core keeps it as plain JSON.
+- `approver.name` (1..128 B) and `approver.email` (3..254 B) are required, but an OIDC provider
+  may send neither. The core sends the email as the name when there is no name, and the
+  placeholder `(none)`, unverified, when there is no email.
+- `start_network` gives the IPv4 /24; the IPv6 width is not stated. The core sends the /48.
+- `enrollment.approve.request.alias` is required even when replacing a machine, which keeps its
+  alias (§11); the core validates it and ignores it then.
+- The `problem` codes have no internal-error code; the core uses `unavailable` (503). A failed
+  sign-in at `/auth/callback/*`, a top-level navigation, also answers with a problem body.

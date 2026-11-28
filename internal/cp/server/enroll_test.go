@@ -33,6 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func signedIn(t *testing.T, h *cptest.Harness, issuer string, sub string) (*cptest.Browser, string, string) {
@@ -53,31 +54,32 @@ func TestEnrollmentHappyPath(t *testing.T) {
 	if raw, err := protocol.DecodeBase64URL(s.DeviceCode); err != nil || len(raw) != 32 {
 		t.Fatalf("device_code %q", s.DeviceCode)
 	}
-	code, ok := enroll.NormalizeUserCode(s.UserCode)
-	if !ok || len(code) != 8 {
-		t.Fatalf("user_code %q", s.UserCode)
+	if code, err := wire.NormalizeUserCode(s.UserCode); err != nil || code != s.UserCode || !strings.HasPrefix(s.EnrollmentID, "enr_") {
+		t.Fatalf("user_code %q, enrollment_id %q", s.UserCode, s.EnrollmentID)
 	}
 	if s.ExpiresIn != 600 || s.Interval != 5 {
 		t.Fatalf("expires_in %d interval %d", s.ExpiresIn, s.Interval)
 	}
 
-	// The approval page sees the hints, the fingerprint, the network and
-	// the warning, for a code typed in any case with any dashes.
-	resp := b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": strings.ToLower(code[:3]) + " -" + code[3:]})
-	var lk enroll.LookupResponse
-	resp.JSON(t, &lk)
+	// The approval page sees the hints, the fingerprint and the network.
+	resp := b.Lookup(s.UserCode)
+	lk := cptest.Body[wire.EnrollmentLookupResponse](t, resp, "enrollment.lookup.response")
 	fp, _ := protocol.HumanFingerprint(a.Pub)
-	if resp.Status != http.StatusOK || lk.KeyFingerprint != fp || lk.StartNetwork != "192.0.2.0/24" ||
-		lk.Hostname != "box" || lk.Warning != enroll.ApproveWarning {
-		t.Fatalf("lookup: %d %+v", resp.Status, lk)
+	if lk.EnrollmentID != s.EnrollmentID || lk.KeyFingerprint != fp || lk.StartNetwork != "192.0.2.0/24" ||
+		lk.Hints != (wire.Hints{Hostname: "box", OS: "linux", AgentVersion: "0.1.0"}) ||
+		lk.ExpiresAt != h.Clock.Now().Add(enroll.Lifetime).UnixMilli() {
+		t.Fatalf("lookup: %+v", lk)
 	}
-
-	if resp := b.Approve(s.UserCode, tenant, map[string]string{"alias": "laptop"}); resp.Status != http.StatusOK {
+	// The approval must echo the enrollment the lookup showed.
+	if resp := b.Approve(s.UserCode, tenant, map[string]string{"enrollment_id": "enr_01OTHER0000000000000000000"}); resp.Status != http.StatusNotFound {
+		t.Fatalf("approve with another enrollment_id: %d", resp.Status)
+	}
+	if resp := b.Approve(s.UserCode, tenant, map[string]string{"alias": "laptop"}); resp.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
 	}
 	ex := a.Approved(s.DeviceCode)
-	if ex.Approver.UserID != user || ex.Approver.Email != cptest.Alice.Email || !ex.Approver.EmailVerified ||
-		ex.Approver.Issuer != h.IdP.Issuer() || ex.Tenant.ID != tenant || ex.Alias != "laptop" || ex.CPOrigin != cptest.Origin {
+	if ex.EnrollmentID != s.EnrollmentID || ex.OwnerUserID != user || ex.Approver.Email != cptest.Alice.Email || !ex.Approver.EmailVerified ||
+		ex.Approver.Issuer != h.IdP.Issuer() || ex.Approver.Name != cptest.Alice.Name || ex.Tenant.ID != tenant || ex.ReplacesMachineID != "" {
 		t.Fatalf("exchange: %+v", ex)
 	}
 	if h.MachineCount() != 0 {
@@ -85,13 +87,12 @@ func TestEnrollmentHappyPath(t *testing.T) {
 	}
 	sig := cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, tenant, user)
 	resp = a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig)
-	var c enroll.ConfirmResponse
-	resp.JSON(t, &c)
-	if resp.Status != http.StatusOK || c.KeyVersion != 1 || c.Owner != (enroll.Owner{Issuer: cptest.Origin, Subject: user, Tenant: tenant}) {
+	c := cptest.Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
+	if resp.Status != http.StatusOK || c.KeyVersion != 1 || c.Owner != (wire.Principal{Iss: cptest.Origin, Sub: user, Ten: tenant}) {
 		t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
 	}
-	if pub, ok := c.PermitAnchors[h.Core.Signer.KID()]; !ok || len(c.PermitAnchors) != 1 ||
-		pub != protocol.EncodeBase64URL(h.Core.Signer.Anchors()[h.Core.Signer.KID()]) {
+	if len(c.PermitAnchors) != 1 || c.PermitAnchors[0].Kid != h.Core.Signer.KID() ||
+		c.PermitAnchors[0].Pub != protocol.EncodeBase64URL(h.Core.Signer.Anchors()[h.Core.Signer.KID()]) {
 		t.Fatalf("anchors %v", c.PermitAnchors)
 	}
 	m, err := h.Core.DB.MachineByPublicKey(context.Background(), a.Pub)
@@ -103,21 +104,17 @@ func TestEnrollmentHappyPath(t *testing.T) {
 		t.Fatal("continuity token not stored as its hash")
 	}
 	// The dashboard lists it.
-	var list struct {
-		Machines []struct {
-			ID, Alias, Status string
-		} `json:"machines"`
-	}
-	b.Do(http.MethodGet, "/v1/machines", nil).JSON(t, &list)
-	if len(list.Machines) != 1 || list.Machines[0].ID != c.MachineID || list.Machines[0].Alias != "laptop" {
+	list := cptest.Body[wire.MachineListResponse](t, b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
+	if len(list.Machines) != 1 || list.Machines[0].MachineID != c.MachineID || list.Machines[0].Alias != "laptop" ||
+		list.Machines[0].Status != "active" || list.Machines[0].KeyVersion != 1 {
 		t.Fatalf("list %+v", list)
 	}
 	// Single use: the device code is spent.
-	if resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); resp.Error() != "invalid_grant" {
+	if resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); resp.Error() != "bad_request" {
 		t.Fatalf("second confirm: %d %s", resp.Status, resp.Body)
 	}
 	h.Clock.Advance(10 * time.Second)
-	if resp := a.Exchange(s.DeviceCode); resp.Error() != "invalid_grant" {
+	if resp := a.Exchange(s.DeviceCode); resp.Error() != "bad_request" {
 		t.Fatalf("exchange after confirm: %d %s", resp.Status, resp.Body)
 	}
 }
@@ -129,12 +126,12 @@ func TestPhishingDirections(t *testing.T) {
 		thief, thiefTenant, thiefID := signedIn(t, h, "idp", cptest.Bob.Subject)
 		victimAgent := h.NewAgent("192.0.2.2")
 		s := victimAgent.Start()
-		if resp := thief.Approve(s.UserCode, thiefTenant, nil); resp.Status != http.StatusOK {
+		if resp := thief.Approve(s.UserCode, thiefTenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve: %d", resp.Status)
 		}
 		// The agent learns who approved, and into which tenant: not Alice.
 		ex := victimAgent.Approved(s.DeviceCode)
-		if ex.Approver.UserID != thiefID || ex.Approver.Email != cptest.Bob.Email || ex.Tenant.ID != thiefTenant {
+		if ex.OwnerUserID != thiefID || ex.Approver.Email != cptest.Bob.Email || ex.Tenant.ID != thiefTenant {
 			t.Fatalf("exchange hid the approver: %+v", ex)
 		}
 		if expect.Matches(expect.Approver{Issuer: ex.Approver.Issuer, Email: ex.Approver.Email, EmailVerified: ex.Approver.EmailVerified},
@@ -142,8 +139,8 @@ func TestPhishingDirections(t *testing.T) {
 			t.Fatal("--expect-account alice matched Bob")
 		}
 		// The agent rejects; nothing is created and the approver is told.
-		sig := cptest.SignConfirm(t, victimAgent.Priv, s, victimAgent.Pub, protocol.DecisionReject, ex.Tenant.ID, ex.Approver.UserID)
-		if resp := victimAgent.Confirm(s.DeviceCode, protocol.DecisionReject, sig); resp.Status != http.StatusOK {
+		sig := cptest.SignConfirm(t, victimAgent.Priv, s, victimAgent.Pub, protocol.DecisionReject, ex.Tenant.ID, ex.OwnerUserID)
+		if resp := victimAgent.Confirm(s.DeviceCode, protocol.DecisionReject, sig); resp.Status != http.StatusNoContent {
 			t.Fatalf("reject: %d %s", resp.Status, resp.Body)
 		}
 		if h.MachineCount() != 0 {
@@ -167,8 +164,7 @@ func TestPhishingDirections(t *testing.T) {
 		if bytes.Contains(resp.Body, []byte("verification_uri_complete")) {
 			t.Fatal("start offers verification_uri_complete")
 		}
-		var s enroll.StartResponse
-		resp.JSON(t, &s)
+		s := cptest.Body[wire.EnrollmentStartResponse](t, resp, "enrollment.start.response")
 		if s.VerificationURI != cptest.Origin+"/enroll" {
 			t.Fatalf("verification_uri %q", s.VerificationURI)
 		}
@@ -177,11 +173,11 @@ func TestPhishingDirections(t *testing.T) {
 		if r := victim.Do(http.MethodGet, "/v1/enrollments/approve?user_code="+s.UserCode, nil); r.Status != http.StatusMethodNotAllowed {
 			t.Fatalf("GET approve: %d", r.Status)
 		}
-		// What the victim is shown before approving: the warning, the key
-		// fingerprint and the network the request came from.
-		var lk enroll.LookupResponse
-		victim.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}).JSON(t, &lk)
-		if lk.Warning != enroll.ApproveWarning || lk.StartNetwork != "198.51.100.0/24" || lk.KeyFingerprint == "" {
+		// What the victim is shown before approving (the page adds the
+		// warning text): the key fingerprint and the network the request
+		// came from.
+		lk := cptest.Body[wire.EnrollmentLookupResponse](t, victim.Lookup(s.UserCode), "enrollment.lookup.response")
+		if lk.StartNetwork != "198.51.100.0/24" || lk.KeyFingerprint == "" {
 			t.Fatalf("lookup %+v", lk)
 		}
 	})
@@ -199,12 +195,12 @@ func mustKey(t *testing.T) ed25519.PublicKey {
 // N-06: the CP reports the approver so that --expect-issuer and
 // --expect-account bind both the issuer and a verified email.
 func TestN06ExpectationIssuerBinding(t *testing.T) {
-	approveAs := func(t *testing.T, issuer, sub string) enroll.ExchangeResponse {
+	approveAs := func(t *testing.T, issuer, sub string) wire.EnrollmentExchangeResponse {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, issuer, sub)
 		a := h.NewAgent("192.0.2.3")
 		s := a.Start()
-		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve: %d", resp.Status)
 		}
 		ex := a.Approved(s.DeviceCode)
@@ -212,7 +208,7 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 		ex.Approver.Issuer = strings.Replace(ex.Approver.Issuer, h.Other.Issuer(), "OTHER", 1)
 		return ex
 	}
-	match := func(ex enroll.ExchangeResponse, iss, account string) bool {
+	match := func(ex wire.EnrollmentExchangeResponse, iss, account string) bool {
 		return expect.Matches(expect.Approver{Issuer: ex.Approver.Issuer, Email: ex.Approver.Email,
 			EmailVerified: ex.Approver.EmailVerified}, iss, account)
 	}
@@ -252,7 +248,7 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 // bound at start, over the tenant and approver the CP recorded.
 func TestN08ConfirmBinding(t *testing.T) {
 	type tc struct {
-		sign func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, tenant, user string) string
+		sign func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string
 	}
 	other := func(t *testing.T) ed25519.PrivateKey {
 		_, k, err := ed25519.GenerateKey(rand.Reader)
@@ -262,20 +258,20 @@ func TestN08ConfirmBinding(t *testing.T) {
 		return k
 	}
 	cases := map[string]tc{
-		"signed by another key": {func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, tenant, user string) string {
+		"signed by another key": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
 			return cptest.SignConfirm(t, other(t), s, a.Pub, protocol.DecisionAccept, tenant, user)
 		}},
-		"key swapped after start": {func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, tenant, user string) string {
+		"key swapped after start": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
 			k := other(t)
 			return cptest.SignConfirm(t, k, s, k.Public().(ed25519.PublicKey), protocol.DecisionAccept, tenant, user)
 		}},
-		"names another tenant": {func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, _, user string) string {
+		"names another tenant": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, _, user string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, "t_01ATTACKERTENANT0000000000", user)
 		}},
-		"names another approver": {func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, tenant, _ string) string {
+		"names another approver": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, _ string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, tenant, "u_01SOMEONEELSE00000000000000")
 		}},
-		"signed as reject, sent as accept": {func(t *testing.T, a *cptest.Agent, s enroll.StartResponse, tenant, user string) string {
+		"signed as reject, sent as accept": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionReject, tenant, user)
 		}},
 	}
@@ -285,12 +281,12 @@ func TestN08ConfirmBinding(t *testing.T) {
 			b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
 			a := h.NewAgent("192.0.2.4")
 			s := a.Start()
-			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusOK {
+			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 				t.Fatalf("approve: %d", resp.Status)
 			}
 			a.Approved(s.DeviceCode)
 			resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, c.sign(t, a, s, tenant, user))
-			if resp.Status != http.StatusBadRequest || resp.Error() != "invalid_signature" {
+			if resp.Status != http.StatusBadRequest || resp.Error() != "bad_request" {
 				t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
 			}
 			if h.MachineCount() != 0 {
@@ -381,7 +377,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			h.NewAgent("203.0.113.9").Start()
 		}
-		if resp := h.NewAgent("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests || resp.Error() != "too_many_pending" {
+		if resp := h.NewAgent("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests || resp.Error() != "rate_limited" {
 			t.Fatalf("4th pending: %d %s", resp.Status, resp.Body)
 		}
 		h.Clock.Advance(enroll.Lifetime + time.Second)
@@ -394,12 +390,12 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		s := h.NewAgent("192.0.2.40").Start()
 		for i := 0; i < 10; i++ {
-			if resp := b.Approve("BBBB-BBBB", tenant, nil); resp.Status != http.StatusNotFound {
+			if resp := b.Approve("BBBBBBBB", tenant, nil); resp.Status != http.StatusNotFound {
 				t.Fatalf("wrong code %d: %d", i+1, resp.Status)
 			}
 		}
 		// Locked, even for the right code, and for lookups too.
-		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusTooManyRequests || resp.Error() != "locked" {
+		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusTooManyRequests || resp.Error() != "rate_limited" {
 			t.Fatalf("11th attempt: %d %s", resp.Status, resp.Body)
 		}
 		if resp := b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusTooManyRequests {
@@ -421,7 +417,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		h.Clock.Advance(enroll.CodeFailureWindow + time.Second)
 		b.StepUp(cptest.Alice.Subject) // same session, fresh auth_time
 		s2 := h.NewAgent("192.0.2.41").Start()
-		if resp := b.Approve(s2.UserCode, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(s2.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("after the window: %d %s", resp.Status, resp.Body)
 		}
 	})
@@ -440,25 +436,25 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		}
 		// Without step-up, Alice cannot.
 		h.Clock.Advance(11 * time.Minute)
-		if resp := alice.Approve(s.UserCode, aliceTenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusForbidden {
+		if resp := alice.Approve(s.UserCode, aliceTenant, map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": "enr_00000000000000000000000000"}); resp.Error() != "reauth_required" {
 			t.Fatalf("replacement without step-up: %d", resp.Status)
 		}
 		// A replaces_machine_id in the URL is ignored: this enrolls a new machine.
 		alice.Login("idp", cptest.Alice.Subject)
 		a := h.NewAgent("192.0.2.52")
 		s2 := a.Start()
+		eid := cptest.Body[wire.EnrollmentLookupResponse](t, alice.Lookup(s2.UserCode), "enrollment.lookup.response").EnrollmentID
 		resp := alice.Do(http.MethodPost, "/v1/enrollments/approve?replaces_machine_id="+c.MachineID,
-			map[string]string{"user_code": s2.UserCode, "tenant_id": aliceTenant})
-		if resp.Status != http.StatusOK {
+			map[string]string{"user_code": s2.UserCode, "tenant_id": aliceTenant, "enrollment_id": eid, "alias": "new"})
+		if resp.Status != http.StatusNoContent {
 			t.Fatalf("approve: %d %s", resp.Status, resp.Body)
 		}
 		ex := a.Approved(s2.DeviceCode)
-		if ex.Replaces != nil {
+		if ex.ReplacesMachineID != "" {
 			t.Fatal("URL parameter selected a replacement")
 		}
-		sig := cptest.SignConfirm(t, a.Priv, s2, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.Approver.UserID)
-		var conf enroll.ConfirmResponse
-		a.Confirm(s2.DeviceCode, protocol.DecisionAccept, sig).JSON(t, &conf)
+		sig := cptest.SignConfirm(t, a.Priv, s2, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
+		conf := cptest.Body[wire.EnrollmentConfirmResponse](t, a.Confirm(s2.DeviceCode, protocol.DecisionAccept, sig), "enrollment.confirm.response")
 		if conf.MachineID == c.MachineID || h.MachineCount() != 2 {
 			t.Fatalf("URL parameter replaced the machine: %+v", conf)
 		}
@@ -491,7 +487,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
 		a := h.NewAgent("192.0.2.70")
 		s := a.Start()
-		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatal(resp.Status)
 		}
 		// A user code approves once.
@@ -499,7 +495,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 			t.Fatalf("replayed user_code: %d", resp.Status)
 		}
 		// An unknown device code is refused.
-		if resp := a.Exchange(protocol.EncodeBase64URL(make([]byte, 32))); resp.Error() != "invalid_grant" {
+		if resp := a.Exchange(protocol.EncodeBase64URL(make([]byte, 32))); resp.Error() != "bad_request" {
 			t.Fatalf("unknown device_code: %s", resp.Body)
 		}
 		// Expired: 600 s after start.
@@ -524,7 +520,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		// Confirming before approval is refused.
 		a3 := h.NewAgent("192.0.2.72")
 		s3 := a3.Start()
-		if resp := a3.Confirm(s3.DeviceCode, protocol.DecisionAccept, cptest.SignConfirm(t, a3.Priv, s3, a3.Pub, protocol.DecisionAccept, tenant, user)); resp.Error() != "invalid_grant" {
+		if resp := a3.Confirm(s3.DeviceCode, protocol.DecisionAccept, cptest.SignConfirm(t, a3.Priv, s3, a3.Pub, protocol.DecisionAccept, tenant, user)); resp.Error() != "bad_request" {
 			t.Fatalf("confirm while pending: %s", resp.Body)
 		}
 	})
@@ -535,13 +531,9 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		if resp := a.Exchange(s.DeviceCode); resp.Error() != "authorization_pending" {
 			t.Fatalf("first poll: %s", resp.Body)
 		}
-		resp := a.Exchange(s.DeviceCode)
-		var e struct {
-			Error    string `json:"error"`
-			Interval int    `json:"interval"`
-		}
-		resp.JSON(t, &e)
-		if e.Error != "slow_down" || e.Interval != 10 {
+		// The problem carries no interval: the agent adds 5 s itself, and
+		// the CP now expects 10 s between polls.
+		if resp := a.Exchange(s.DeviceCode); resp.Error() != "slow_down" {
 			t.Fatalf("fast poll: %s", resp.Body)
 		}
 		h.Clock.Advance(6 * time.Second)
@@ -565,15 +557,18 @@ func TestUserCodes(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 20; i++ {
 		s := h.NewAgent(fmt.Sprintf("192.0.2.%d", 100+i)).Start()
-		code, ok := enroll.NormalizeUserCode(s.UserCode)
-		if !ok || s.UserCode != code[:4]+"-"+code[4:] {
+		code, err := wire.NormalizeUserCode(s.UserCode)
+		if err != nil || code != s.UserCode {
 			t.Fatalf("code %q", s.UserCode)
 		}
 		seen[code] = true
 	}
-	for _, bad := range []string{"AAAAAAAA", "BCDFGHJ", "BCDFGHJKL", "BCDFGHJ1", "BCDFGHJÉ"} {
-		if _, ok := enroll.NormalizeUserCode(bad); ok {
-			t.Errorf("%q accepted", bad)
+	// A dashed or otherwise unnormalised code is not the wire form: the
+	// dashboard normalises what the person typed (wire.NormalizeUserCode).
+	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	for _, bad := range []string{"BCDF-GHJK", "bcdfghjk", "AAAAAAAA", "BCDFGHJ", "BCDFGHJKL"} {
+		if r := b.Lookup(bad); r.Status != http.StatusBadRequest {
+			t.Errorf("lookup %q: %d", bad, r.Status)
 		}
 	}
 	if len(seen) < 20 {

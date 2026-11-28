@@ -61,7 +61,7 @@ func TestN04OriginRule(t *testing.T) {
 		for name, hdr := range origins {
 			t.Run(rt.path+" "+name, func(t *testing.T) {
 				resp := b.DoHeader(rt.method, rt.path, rt.body, hdr)
-				if resp.Status != http.StatusForbidden || resp.Error() != "origin" {
+				if resp.Status != http.StatusForbidden || resp.Error() != "forbidden_origin" {
 					t.Fatalf("%d %s", resp.Status, resp.Body)
 				}
 			})
@@ -118,22 +118,25 @@ func TestN05StepUp(t *testing.T) {
 		s := h.NewAgent("192.0.2.20").Start()
 		return h, b, tenant, s.UserCode
 	}
+	// The step-up check comes before the code lookup, so these approvals
+	// skip the lookup (their codes may have expired meanwhile).
+	noLookup := map[string]string{"enrollment_id": "enr_00000000000000000000000000"}
 	stepUpRequired := func(t *testing.T, resp *cptest.Response) {
 		t.Helper()
-		if resp.Status != http.StatusForbidden || resp.Error() != "step_up_required" {
+		if resp.Status != http.StatusUnauthorized || resp.Error() != "reauth_required" {
 			t.Fatalf("approve: %d %s", resp.Status, resp.Body)
 		}
 	}
 	t.Run("fresh sign-in approves", func(t *testing.T) {
 		_, b, tenant, code := setup(t)
-		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("%d %s", resp.Status, resp.Body)
 		}
 	})
 	t.Run("auth_time older than 10 min", func(t *testing.T) {
 		h, b, tenant, code := setup(t)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 		// A step-up for the same identity makes it fresh again, and was
 		// requested with max_age=0.
 		authURL := b.StartStepUp()
@@ -144,7 +147,7 @@ func TestN05StepUp(t *testing.T) {
 			t.Fatalf("step-up: %d %s", resp.Status, resp.Body)
 		}
 		code = h.NewAgent("192.0.2.22").Start().UserCode // the first one has expired by now
-		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("after step-up: %d %s", resp.Status, resp.Body)
 		}
 	})
@@ -155,7 +158,7 @@ func TestN05StepUp(t *testing.T) {
 		if resp.Status != http.StatusBadRequest {
 			t.Fatalf("step-up as Bob: %d %s", resp.Status, resp.Body)
 		}
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 		evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpFailed)
 		if len(evs) != 1 || evs[0].Reason != "identity_mismatch" {
 			t.Fatalf("audit %+v", evs)
@@ -168,7 +171,7 @@ func TestN05StepUp(t *testing.T) {
 		if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
 			t.Fatalf("stale step-up: %d %s", resp.Status, resp.Body)
 		}
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 	})
 	t.Run("provider omits auth_time", func(t *testing.T) {
 		h := cptest.New(t)
@@ -177,11 +180,11 @@ func TestN05StepUp(t *testing.T) {
 		b.Login("idp", cptest.Alice.Subject) // login without max_age accepts it
 		_, tenant, _ := b.Me()
 		code := h.NewAgent("192.0.2.21").Start().UserCode
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 		if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
 			t.Fatalf("step-up without auth_time: %d %s", resp.Status, resp.Body)
 		}
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 	})
 	t.Run("step-up belongs to the session that asked", func(t *testing.T) {
 		h, b, tenant, code := setup(t)
@@ -199,7 +202,7 @@ func TestN05StepUp(t *testing.T) {
 		if len(evs) != 1 || evs[0].Reason != "session" {
 			t.Fatalf("audit %+v", evs)
 		}
-		stepUpRequired(t, b.Approve(code, tenant, nil))
+		stepUpRequired(t, b.Approve(code, tenant, noLookup))
 	})
 	t.Run("step-up rotates the cookie and keeps the session", func(t *testing.T) {
 		h, b, _, _ := setup(t)
@@ -224,7 +227,7 @@ func TestN05StepUp(t *testing.T) {
 		}
 		code := h.NewAgent("192.0.2.23").Start().UserCode
 		_, tenant, _ := b.Me()
-		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusOK {
+		if resp := b.Approve(code, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve after step-up: %d %s", resp.Status, resp.Body)
 		}
 	})

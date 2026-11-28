@@ -284,7 +284,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		slug = s.cfg.Issuers[0].Slug
 	}
 	if _, ok := s.cfg.Issuer(slug); !ok {
-		httpx.Fail(w, http.StatusBadRequest, "unknown_issuer")
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "")
@@ -300,7 +300,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 		}
 	}
 	if slug == "" {
-		httpx.Fail(w, http.StatusForbidden, "issuer_not_configured")
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), p.Session.SID)
@@ -311,7 +311,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		httpx.Fail(w, http.StatusServiceUnavailable, "issuer_unavailable")
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	cookie, state, nonce := token.Secret(), token.Secret(), token.Secret()
@@ -330,7 +330,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		ExpiresAt:    now.Add(LoginAttemptLifetime),
 	}, MaxLoginAttemptsPerNet)
 	if errors.Is(err, store.ErrTooManyPending) {
-		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
+		httpx.Problem(w, "rate_limited")
 		return
 	}
 	if err != nil {
@@ -355,7 +355,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		httpx.Fail(w, http.StatusBadRequest, "sign_in_failed")
+		httpx.Problem(w, "bad_request")
 	}
 
 	clearCookie(w, PreauthCookie)
@@ -396,7 +396,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		httpx.Fail(w, http.StatusServiceUnavailable, "issuer_unavailable")
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	// RFC 9207: an iss parameter must equal the issuer, and is required

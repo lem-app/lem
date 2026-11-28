@@ -670,7 +670,8 @@ type Enrollment struct {
 	DevicePub         []byte
 	EnrollChallenge   []byte
 	HintHostname      string
-	HintPlatform      string
+	HintOS            string
+	HintAgentVersion  string
 	StartIP           string
 	StartNet          string
 	Status            string
@@ -687,7 +688,7 @@ type Enrollment struct {
 }
 
 const enrollCols = `id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname,
-	hint_platform, start_ip, start_net, status, coalesce(tenant_id,''), coalesce(approver_user_id,''),
+	hint_os, hint_agent_version, start_ip, start_net, status, coalesce(tenant_id,''), coalesce(approver_user_id,''),
 	coalesce(alias,''), coalesce(replaces_machine_id,''), poll_interval, last_poll_at, created_at,
 	expires_at, approved_at, consumed_at`
 
@@ -696,7 +697,7 @@ func scanEnrollment(row *sql.Row) (Enrollment, error) {
 	var interval, created, expires int64
 	var lastPoll, approved, consumed sql.NullInt64
 	err := row.Scan(&e.ID, &e.DeviceCodeHash, &e.UserCodeHash, &e.DevicePub, &e.EnrollChallenge,
-		&e.HintHostname, &e.HintPlatform, &e.StartIP, &e.StartNet, &e.Status, &e.TenantID,
+		&e.HintHostname, &e.HintOS, &e.HintAgentVersion, &e.StartIP, &e.StartNet, &e.Status, &e.TenantID,
 		&e.ApproverUserID, &e.Alias, &e.ReplacesMachineID, &interval, &lastPoll, &created, &expires,
 		&approved, &consumed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -741,11 +742,11 @@ func (d *DB) CreateEnrollment(ctx context.Context, e Enrollment, maxPending int,
 			return ErrCodeTaken
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO enrollments
-			(id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname, hint_platform,
-			 start_ip, start_net, status, poll_interval, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+			(id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname, hint_os,
+			 hint_agent_version, start_ip, start_net, status, poll_interval, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
 			e.ID, e.DeviceCodeHash, e.UserCodeHash, e.DevicePub, e.EnrollChallenge, e.HintHostname,
-			e.HintPlatform, e.StartIP, e.StartNet, int64(e.PollInterval/time.Second), unix(e.CreatedAt),
+			e.HintOS, e.HintAgentVersion, e.StartIP, e.StartNet, int64(e.PollInterval/time.Second), unix(e.CreatedAt),
 			unix(e.ExpiresAt)); err != nil {
 			return err
 		}

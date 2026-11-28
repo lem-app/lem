@@ -30,7 +30,7 @@ import (
 
 func refused(t *testing.T, b *cptest.Browser, resp *cptest.Response) {
 	t.Helper()
-	if resp.Status != http.StatusBadRequest || resp.Error() != "sign_in_failed" {
+	if resp.Status != http.StatusBadRequest || resp.Error() != "bad_request" {
 		t.Fatalf("sign-in not refused: %d %s", resp.Status, resp.Body)
 	}
 	if b.Jar[auth.SessionCookie] != "" {

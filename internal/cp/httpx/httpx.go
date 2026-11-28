@@ -13,12 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package httpx holds the control plane's JSON request and response
-// helpers and the client-address rule its rate limits use.
+// Package httpx holds the control plane's HTTP body helpers, which speak
+// the wire contract (internal/protocol/wire, docs/protocol/messages.md):
+// requests are decoded with wire.Decode, responses are checked against the
+// contract before they are sent, and every error is a wire.Problem. It also
+// holds the client-address rule the rate limits use.
 package httpx
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,67 +30,101 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// MaxBody is the largest JSON request body any control-plane endpoint takes.
-const MaxBody = 16 << 10
+// MaxBody is the largest request body any control-plane endpoint takes:
+// the wire contract's 4 KiB cap on every HTTP request body.
+const MaxBody = 4 << 10
 
-// Error is the body of every error response: a fixed code, nothing else.
-type Error struct {
-	Error    string `json:"error"`
-	Interval int    `json:"interval,omitempty"` // RFC 8628 slow_down
-	StepUp   string `json:"step_up_url,omitempty"`
-}
-
-// JSON writes v with status.
+// JSON writes v with status. Only for bodies the wire contract does not
+// define (GET /v1/me); every other response goes through Reply.
 func JSON(w http.ResponseWriter, status int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		slog.Error("cp: encode response", "err", err)
-		status, b = http.StatusInternalServerError, []byte(`{"error":"internal"}`)
+		Problem(w, "unavailable")
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(b, '\n'))
 }
 
-// Fail writes {"error": code}.
-func Fail(w http.ResponseWriter, status int, code string) {
-	JSON(w, status, Error{Error: code})
+// Reply sends v as the wire body name, after checking it against the
+// contract: a response the contract would refuse is never sent.
+func Reply(w http.ResponseWriter, r *http.Request, status int, name string, v any) {
+	b, err := json.Marshal(v)
+	if err == nil {
+		_, err = wire.Validate(wire.ChanHTTP, name, b)
+	}
+	if err != nil {
+		Internal(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+}
+
+// Problem writes the wire problem body for code, with its fixed status.
+func Problem(w http.ResponseWriter, code string) {
+	p, err := wire.NewProblem(code)
+	if err != nil {
+		slog.Error("cp: unknown problem code", "code", code)
+		p, _ = wire.NewProblem("unavailable")
+	}
+	b, _ := json.Marshal(p)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.Status)
+	_, _ = w.Write(b)
 }
 
 // NotFound is the one response for unknown and forbidden resources.
-func NotFound(w http.ResponseWriter) { Fail(w, http.StatusNotFound, "not_found") }
+func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 
-// Internal logs err and answers 500 without detail.
+// Internal logs err and answers without detail.
 func Internal(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("cp: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
-	Fail(w, http.StatusInternalServerError, "internal")
+	Problem(w, "unavailable")
 }
 
-// Decode reads one JSON object of at most MaxBody bytes with no unknown
-// fields into v. It requires Content-Type application/json. On failure it
-// has already answered 400 (or 415) and returns false.
-func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
+// Decode reads the request body as the wire body name (Content-Type
+// application/json, at most MaxBody bytes) and returns the decoded value,
+// a pointer to the wire type. On failure it has answered and returns false.
+func Decode(w http.ResponseWriter, r *http.Request, name string) (any, bool) {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
-		Fail(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
-		return false
+		Problem(w, "bad_request")
+		return nil, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			Fail(w, http.StatusRequestEntityTooLarge, "too_large")
-			return false
+			Problem(w, "too_large")
+		} else {
+			Problem(w, "bad_request")
 		}
-		Fail(w, http.StatusBadRequest, "invalid_request")
-		return false
+		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil || dec.More() {
-		Fail(w, http.StatusBadRequest, "invalid_request")
+	v, err := wire.Decode(wire.ChanHTTP, name, body)
+	if err != nil {
+		Problem(w, "bad_request")
+		return nil, false
+	}
+	return v, true
+}
+
+// EmptyBody reads a body the contract says is empty (auth.logout.request).
+func EmptyBody(w http.ResponseWriter, r *http.Request, name string) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
+	if err == nil {
+		_, err = wire.Validate(wire.ChanHTTP, name, body)
+	}
+	if err != nil {
+		Problem(w, "bad_request")
 		return false
 	}
 	return true

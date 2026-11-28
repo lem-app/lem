@@ -175,6 +175,10 @@ CREATE TABLE signing_keys (
 	withdrawn_at INTEGER
 ) STRICT;
 `},
+	{2, "enrollment hints as the wire contract names them", `
+ALTER TABLE enrollments RENAME COLUMN hint_platform TO hint_os;
+ALTER TABLE enrollments ADD COLUMN hint_agent_version TEXT NOT NULL DEFAULT '';
+`},
 }
 
 func checksum(m migration) []byte {
