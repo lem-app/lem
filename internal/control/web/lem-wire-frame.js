@@ -47,11 +47,17 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {},
           "when": "sign-out cleanup; acted on only from window.parent === window.top with origin D"
         },
+        "clear_failed": {
+          "adr": "ADR-0003 §9.4",
+          "dir": "clear page→D",
+          "fields": {},
+          "when": "a deletion timed out or storage did not read back empty; D keeps the origin pending"
+        },
         "cleared": {
           "adr": "ADR-0003 §9.4",
           "dir": "clear page→D",
           "fields": {},
-          "when": "the origin's storage was cleared"
+          "when": "the origin's storage was cleared: caches and IndexedDB read back empty"
         },
         "close": {
           "adr": "ADR-0003 §5",

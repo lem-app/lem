@@ -449,7 +449,7 @@ func examples() map[string][]example {
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
-		"http/me.response":         {ex("ok", meExample("ada@example.com")), ex("no-email", meExample(""))},
+		"http/me.response":         {ex("ok", meExample("ada@example.com")), ex("no-email", meExample("")), ex("session-id", meWithSession())},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
 		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending"))},
 
@@ -458,16 +458,17 @@ func examples() map[string][]example {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 		},
-		"frame/prepare": {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
-		"frame/offer":   {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"})},
-		"frame/ice":     {ex("ok", wire.FrameICE{FrameEnvelope: fenv(), CID: cid, Candidate: candidate})},
-		"frame/close":   {ex("ok", wire.FrameClose{FrameEnvelope: fenv(), CID: cid, Reason: "signout"})},
-		"frame/ready":   {ex("ok", wire.FrameReady{FrameEnvelope: fenv(), Build: "0123456789ab"})},
-		"frame/fp":      {ex("ok", wire.FrameFP{FrameEnvelope: fenv(), FPB: b32("fp_b")})},
-		"frame/answer":  {ex("ok", wire.FrameAnswer{FrameEnvelope: fenv(), CID: cid, SDP: sdp})},
-		"frame/state":   {ex("ok", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open"}), ex("path", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open", Path: "relay"})},
-		"frame/clear":   {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
-		"frame/cleared": {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
+		"frame/prepare":      {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
+		"frame/offer":        {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"})},
+		"frame/ice":          {ex("ok", wire.FrameICE{FrameEnvelope: fenv(), CID: cid, Candidate: candidate})},
+		"frame/close":        {ex("ok", wire.FrameClose{FrameEnvelope: fenv(), CID: cid, Reason: "signout"})},
+		"frame/ready":        {ex("ok", wire.FrameReady{FrameEnvelope: fenv(), Build: "0123456789ab"})},
+		"frame/fp":           {ex("ok", wire.FrameFP{FrameEnvelope: fenv(), FPB: b32("fp_b")})},
+		"frame/answer":       {ex("ok", wire.FrameAnswer{FrameEnvelope: fenv(), CID: cid, SDP: sdp})},
+		"frame/state":        {ex("ok", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open"}), ex("path", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open", Path: "relay"})},
+		"frame/clear":        {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
+		"frame/cleared":      {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
+		"frame/clear_failed": {ex("ok", wire.FrameClearFailed{FrameEnvelope: fenv()})},
 
 		// operation documents
 		"operation/terminal.create": {
@@ -610,6 +611,12 @@ func handRejects(channel string) []Case {
 }
 
 // meExample is a GET /v1/me body; an empty email is an account without one.
+func meWithSession() wire.MeResponse {
+	m := meExample("ada@example.com")
+	m.SessionID = "ses_01JDX5Q0Z8K3M4N5P6R7S8T9AB"
+	return m
+}
+
 func meExample(email string) wire.MeResponse {
 	var m wire.MeResponse
 	m.User.ID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"

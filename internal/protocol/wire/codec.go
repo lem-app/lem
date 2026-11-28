@@ -123,6 +123,7 @@ func init() {
 		{"init", FrameInit{}}, {"prepare", FramePrepare{}}, {"offer", FrameOffer{}}, {"ice", FrameICE{}},
 		{"close", FrameClose{}}, {"ready", FrameReady{}}, {"fp", FrameFP{}}, {"answer", FrameAnswer{}},
 		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
+		{"clear_failed", FrameClearFailed{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}

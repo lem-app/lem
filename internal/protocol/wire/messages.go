@@ -481,6 +481,7 @@ type MeResponse struct {
 	} `json:"tenant"`
 	StepUpFresh bool   `json:"step_up_fresh"`
 	CPOrigin    string `json:"cp_origin"`
+	SessionID   string `json:"session_id,omitempty"`
 }
 
 type MachineListResponse struct {
@@ -571,6 +572,8 @@ type FrameState struct {
 type FrameClear struct{ FrameEnvelope }
 
 type FrameCleared struct{ FrameEnvelope }
+
+type FrameClearFailed struct{ FrameEnvelope }
 
 // ---- operation documents ----
 
