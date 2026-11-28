@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -559,8 +560,33 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 // Logout handles POST /auth/logout (the caller has checked Origin). It
 // revokes the session server-side first, then clears the cookie; it is
 // idempotent, so a re-sent logout (ADR-0003 §9.4's marker) succeeds.
+//
+// ?session= names the session the logout is for (me.response's
+// session_id): when the cookie's live session is another one, a sign-in
+// happened since the logout was decided, and nothing is revoked or
+// cleared (409 conflict). The cookie a request carries is the one in the
+// jar when it leaves, so without this a delayed or retried logout could
+// end the newer session (ADR-0003 §9.4).
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	q := r.URL.Query()
+	want, bound := q.Get("session"), q.Has("session")
+	if bound && !discriminatorFormat.MatchString(want) || len(q) > 1 || len(q) == 1 && !bound {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	if v, ok := cookieValue(r, SessionCookie); ok && bound {
+		cur, err := s.db.LiveSession(r.Context(), token.HashString(v), s.now())
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			httpx.Internal(w, r, err)
+			return
+		case subtle.ConstantTimeCompare([]byte(SessionDiscriminator(cur.SID)), []byte(want)) != 1:
+			httpx.Problem(w, "conflict")
+			return
+		}
+	}
 	if v, ok := cookieValue(r, SessionCookie); ok {
 		if err := s.revoke(r.Context(), token.HashString(v), s.now(), ipAddr, "sign_out"); err != nil {
 			httpx.Internal(w, r, err)
@@ -625,6 +651,8 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 // across sessions, and neither the SID that permits carry nor anything
 // derived from the cookie. Nothing looks a session up by it, so it is
 // useless as a credential.
+var discriminatorFormat = regexp.MustCompile(`^sd_[A-Za-z0-9_-]{20}$`)
+
 func SessionDiscriminator(sid string) string {
 	sum := sha256.Sum256(append([]byte("lem-session-discriminator-v1\x00"), sid...))
 	return "sd_" + base64.RawURLEncoding.EncodeToString(sum[:15])

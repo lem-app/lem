@@ -62,8 +62,9 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   // What the tab sends, in order: the logout must come before any clearing.
   const order: string[] = [];
   t1.on('request', (r) => {
-    if (r.url().endsWith('/auth/logout')) order.push('logout');
-    else if (r.url().endsWith('/__bb/clear')) order.push('clear');
+    const u = new URL(r.url());
+    if (u.pathname === '/auth/logout') order.push('logout');
+    else if (u.pathname === '/__bb/clear') order.push('clear');
   });
   await t1.getByRole('button', { name: 'Sign out' }).click({ noWaitAfter: true });
   await t1.waitForTimeout(100);

@@ -58,7 +58,8 @@ function deps(
 ): SignOutDeps {
   return {
     storage: localStorage,
-    logout: () => {
+    logout: (bound) => {
+      sessions.push(bound);
       log.push(`logout(marker=${localStorage.getItem(LOGOUT_KEY) !== null})`);
       return Promise.resolve(status);
     },
@@ -79,6 +80,8 @@ function deps(
   };
 }
 
+/** The session each logout was bound to, in order. */
+const sessions: (string | null)[] = [];
 const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).length;
 
 beforeEach(() => localStorage.clear());
@@ -121,6 +124,17 @@ describe('sign-out', () => {
     const log: string[] = [];
     const r = await resumeSignOut(deps(log, { session: { kind: 'session', id: 's2' } }));
     expect(logouts(log), '[secure] the logout was sent with the newer session').toBe(0);
+    expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('every logout names the session it is for; a 409 (the cookie names another) drops the marker', async () => {
+    sessions.length = 0;
+    expect(await signOut(deps([], { status: 503 }), 's1')).toEqual({ kind: 'pending', status: 503 });
+    const log: string[] = [];
+    // /v1/me could not answer, so the retry goes ahead, bound to s1.
+    const r = await resumeSignOut(deps(log, { status: 409, session: { kind: 'unknown' } }));
+    expect(sessions, '[secure] a logout left unbound').toEqual(['s1', 's1']);
     expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
     expect(hasPendingLogout(localStorage)).toBe(false);
   });

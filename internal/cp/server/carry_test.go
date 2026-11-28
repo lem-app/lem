@@ -129,6 +129,48 @@ func TestMeSessionID(t *testing.T) {
 	}
 }
 
+// A logout bound to a session (?session=, me.response's session_id) ends
+// the cookie's session only if it is that one: after a sign-in of the same
+// user in the same browser, a late logout for the old session is refused
+// and the new session lives (ADR-0003 §9.4).
+func TestLogoutBoundToItsSession(t *testing.T) {
+	h := cptest.New(t)
+	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	id := func() string {
+		return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").SessionID
+	}
+	first := id()
+	b.Login("idp", cptest.Alice.Subject)
+	second := id()
+	if second == first {
+		t.Fatal("no new session")
+	}
+	if r := b.Do(http.MethodPost, "/auth/logout?session="+first, nil); r.Status != http.StatusConflict || r.Error() != "conflict" {
+		t.Fatalf("a logout for the old session: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := b.Me(); st != http.StatusOK {
+		t.Fatalf("the newer session was ended: %d", st)
+	}
+	for _, q := range []string{"?session=", "?session=nope", "?session=" + second + "&x=1", "?x=1"} {
+		if r := b.Do(http.MethodPost, "/auth/logout"+q, nil); r.Status != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", q, r.Status, r.Body)
+		}
+	}
+	if st, _, _ := b.Me(); st != http.StatusOK {
+		t.Fatalf("a malformed logout ended the session: %d", st)
+	}
+	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent {
+		t.Fatalf("a logout for the current session: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+		t.Fatalf("still signed in: %d", st)
+	}
+	// Signed out, a bound logout still succeeds: it is idempotent.
+	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent {
+		t.Fatalf("again: %d %s", r.Status, r.Body)
+	}
+}
+
 // A replacement sends no alias; one that does is refused by the contract.
 func TestReplacementTakesNoAlias(t *testing.T) {
 	h := cptest.New(t)

@@ -60,8 +60,9 @@ export type SessionProbe = { kind: 'session'; id: string | null } | { kind: 'non
 
 export interface SignOutDeps {
   storage: Storage;
-  /** POST /auth/logout; resolves to the status, or null when nothing answered. */
-  logout: () => Promise<number | null>;
+  /** POST /auth/logout bound to a session (when known); resolves to the
+   * status, or null when nothing answered. */
+  logout: (session: string | null) => Promise<number | null>;
   /** GET /v1/me, reduced to the session it names. */
   session: () => Promise<SessionProbe>;
   broadcast: () => void;
@@ -139,13 +140,19 @@ async function attempt(
 ): Promise<LogoutOutcome> {
   let status: number | null;
   try {
-    status = await deps.logout();
+    status = await deps.logout(m.session);
   } catch {
     status = null;
   }
   if (status === 204 || status === 401) {
     deps.storage.removeItem(LOGOUT_KEY);
     return { kind: 'done' };
+  }
+  // 409: the cookie the request carried names another session (a sign-in
+  // since): the CP ended nothing, and the logout is not for it.
+  if (status === 409 && m.session !== null) {
+    deps.storage.removeItem(LOGOUT_KEY);
+    return { kind: 'other-session' };
   }
   const attempts = m.attempts + 1;
   if ((status !== null && finalStatus(status)) || attempts >= MAX_LOGOUT_ATTEMPTS) {
@@ -308,15 +315,20 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
 
 // ---- the browser's pieces ----
 
-/** The logout request: with keepalive, under the Origin check. */
-export async function sendLogout(): Promise<number | null> {
+/** The logout request: with keepalive, under the Origin check, bound to the
+ * session it is for, so the CP ends nothing if the cookie it leaves with
+ * names a newer one (ADR-0003 §9.4). */
+export async function sendLogout(session: string | null): Promise<number | null> {
   try {
-    const r = await fetch('/auth/logout', {
-      method: 'POST',
-      keepalive: true,
-      credentials: 'same-origin',
-      redirect: 'manual',
-    });
+    const r = await fetch(
+      session === null ? '/auth/logout' : `/auth/logout?session=${encodeURIComponent(session)}`,
+      {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        redirect: 'manual',
+      },
+    );
     return r.status;
   } catch {
     return null;
