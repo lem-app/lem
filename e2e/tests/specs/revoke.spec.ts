@@ -33,11 +33,26 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // The page opens in a new tab here so the terminal's tab stays open.
   const mpage = await page.context().newPage();
   await mpage.goto(`${D}/machines/${old}`);
-  await mpage.getByRole('button', { name: 'Remove machine' }).click();
   const confirm = mpage.getByRole('alertdialog', { name: `Remove ${MACHINES.b}` });
-  await expect(confirm).toContainText(MACHINES.b);
-  const start = Date.now();
-  await confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
+  const removeIt = async () => {
+    await mpage.getByRole('button', { name: 'Remove machine' }).click();
+    await expect(confirm).toContainText(MACHINES.b);
+    await confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
+  };
+  let start = Date.now();
+  await removeIt();
+  // Without a recent sign-in the CP answers reauth_required: the step-up
+  // comes back to the machine's page, and the removal is asked again.
+  const stepUp = mpage.getByRole('link', { name: 'Confirm it is you' });
+  await expect(stepUp.or(mpage.getByRole('list', { name: 'Machines' }))).toBeVisible();
+  if (await stepUp.isVisible()) {
+    console.log('removal: through the step-up');
+    await stepUp.click();
+    await mpage.locator('button[data-sub="alice"]').click();
+    await expect(mpage).toHaveURL(`${D}/machines/${old}`);
+    start = Date.now();
+    await removeIt();
+  }
   await expect(mpage).toHaveURL(`${D}/`);
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });

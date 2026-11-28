@@ -143,6 +143,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 - **The existing e2e harness (`e2e/`, `scripts/e2e.sh`) targets the old bitba.ng flow**
   (`bootstrap.js`, per-device labels, fragment routing). This branch replaces the runtime that flow
   ran, so those specs no longer describe it; the integration task rewrites them. Not run here.
+  (Done in the alpha-slice integration: `e2e/tests` now drives the real dashboard, CP and agents;
+  `e2e/README.md`.)
 - **`internal/control/handler/label.go`** (upstream's label host) still serves upstream's 16-character
   labels and its own asset list; the new CP replaces it. Its Go tests still pass against the edited
   files (they check only script tags they can see).
@@ -240,6 +242,19 @@ against the lease (only the permit's resource, kind and action); reply to a webs
   (`MAX_LOGOUT_ATTEMPTS`); a give-up shows "Lem did not confirm the sign-out (…)" and the next load
   is signed in again. Retries run on load, `pageshow`, `resume`, `visibilitychange` and before the
   Sign in link proceeds.
+- **Integration: `session_id` and the logout request** (contract changes, alpha-slice
+  integration). The real CP's `session_id` is not the store's session ID but a discriminator: a
+  truncated SHA-256 of the session's SID under a domain tag (`sd_` + 20 characters,
+  `auth.SessionDiscriminator`), stable for the session, different across sessions, neither the SID
+  that permits carry nor in the cookie; nothing looks a session up by it. The marker alone did not
+  keep a newer session safe: a logout carries whatever cookie is in the jar when it leaves, so one
+  decided for S1 that leaves after a sign-in of the same user (a request held or late, or a retry
+  while `/v1/me` could not answer) ended S2 (the end-to-end spec that holds the sign-out's request
+  showed it). Every logout is now `POST /auth/logout?session={session_id}`; when the cookie's live
+  session is another one the CP revokes and clears nothing and answers **409 `conflict`**, which D
+  treats as another session (the marker goes). An unbound logout behaves as before. Residual: a late
+  204 for the old session still carries `Set-Cookie` clearing the cookie, so the browser that signed in
+  meanwhile is signed out locally (its new session stays live on the CP and ends at its idle expiry).
 - **Pending clears** (`lem.clear-pending.v1`) run in the background once D is interactive, never
   ahead of `/v1/me`, at most 2 at a time (`CLEAR_PARALLEL`). An origin that fails waits 30 s before
   the next try, doubling to at most an hour, across loads (`lem.clear-backoff.v1`); a sign-out
@@ -271,7 +286,11 @@ cover what the browser cannot isolate: the worker (`label-sw.test.mjs`: reserved
 answered, unattributed `Set-Cookie` dropped, attribution rules, wipe, scope check, claim), the
 frame (`parent === top`, offer once), and D (ICE cap toward signaling, the `/v1/me` origin check).
 
-Left for integration, with what each needs:
+Left for integration, with what each needs. The alpha-slice integration runs O-07 (host half),
+O-08, O-09, O-10, O-12, O-15, O-15b, O-16, O-18, O-19, O-21, the reload spec and the Origin rule
+against the real CP and agents (`e2e/tests/specs/hostile.spec.ts`, `signout.spec.ts`,
+`long.spec.ts`; `e2e/README.md`); O-14's egress half is the probe's `TestZZEgress`. O-17's host
+closes, O-20 and B-1 to B-12 remain open.
 
 - **O-07, host half:** the real agent's per-SYN admission (ADR-0004 T1/T2, ADR-0002 N-18) behind
   the same frame; the fake host only checks the permit's resource.

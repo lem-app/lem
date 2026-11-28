@@ -77,10 +77,16 @@ export async function signIn(page: Page, who: 'alice' | 'bob' = 'alice', returnT
 }
 
 /** /v1/me, as the dashboard reads it. */
-export async function me(page: Page): Promise<{ user: { id: string; email?: string }; tenant: { id: string } }> {
+export interface Me {
+  user: { id: string; email?: string };
+  tenant: { id: string };
+  session_id?: string;
+}
+
+export async function me(page: Page): Promise<Me> {
   const r = await page.request.get(`${D}/v1/me`);
   expect(r.status()).toBe(200);
-  return (await r.json()) as { user: { id: string; email?: string }; tenant: { id: string } };
+  return (await r.json()) as Me;
 }
 
 export interface Machine {
@@ -281,4 +287,78 @@ export async function probe(context: BrowserContext, page: Page, r: Res): Promis
   await p.goto(`${await originOf(page, r)}/__probe-${Date.now()}`);
   await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   return p.mainFrame();
+}
+
+/** Downloads /download?mb=&seed= from the app as its own script and checks
+ * every byte against the generator; `stopAfterMb` stops reading there. */
+export async function download(f: Frame, mb: number, seed: number, stopAfterMb = 0): Promise<{ bytes: number; firstBad: number }> {
+  return f.evaluate(
+    async ({ mb, seed, stopAt }) => {
+      const ctl = new AbortController();
+      const r = await fetch(`/download?mb=${mb}&seed=${seed}`, { cache: 'no-store', signal: ctl.signal });
+      if (r.body === null) return { bytes: 0, firstBad: -2 };
+      const reader = r.body.getReader();
+      let x = seed >>> 0;
+      let word = 0;
+      let pos = 4;
+      let bytes = 0;
+      let firstBad = -1;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        for (let i = 0; i < value.length; i++) {
+          if (pos === 4) {
+            x ^= x << 13;
+            x >>>= 0;
+            x ^= x >>> 17;
+            x ^= x << 5;
+            x >>>= 0;
+            word = x;
+            pos = 0;
+          }
+          if (firstBad < 0 && value[i] !== ((word >>> (8 * pos)) & 0xff)) firstBad = bytes + i;
+          pos++;
+        }
+        bytes += value.length;
+        if (stopAt > 0 && bytes >= stopAt) {
+          ctl.abort();
+          break;
+        }
+      }
+      return { bytes, firstBad };
+    },
+    { mb, seed, stopAt: stopAfterMb * 1024 * 1024 },
+  );
+}
+
+/** Reads the app's SSE stream as its own script until tick n; fails when
+ * no event arrives for stallMs. */
+export async function sseUntil(f: Frame, n: number, stallMs = 30_000): Promise<string> {
+  return f.evaluate(
+    ({ n, stallMs }) =>
+      new Promise<string>((resolve, reject) => {
+        const es = new EventSource('/sse');
+        let got = '';
+        let timer = setTimeout(() => reject(new Error('SSE never started')), stallMs);
+        es.onmessage = (e) => {
+          got = String(e.data);
+          clearTimeout(timer);
+          if (got === `tick ${n}`) {
+            es.close();
+            resolve(got);
+            return;
+          }
+          timer = setTimeout(() => {
+            es.close();
+            reject(new Error(`SSE stalled at ${got}`));
+          }, stallMs);
+        };
+        es.onerror = () => {
+          clearTimeout(timer);
+          es.close();
+          reject(new Error(`SSE ended after ${got}`));
+        };
+      }),
+    { n, stallMs },
+  );
 }

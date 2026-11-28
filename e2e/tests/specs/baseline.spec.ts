@@ -21,8 +21,8 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, MACHINES, ask, contentFrame, createTerminal, machineId, open, publishApp, resourceFrame, signIn, tab, typeIn,
-  type Res,
+  D, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, resourceFrame, signIn, sseUntil,
+  tab, typeIn, type Res,
 } from '../lib/lem.ts';
 
 const MB = 100;
@@ -137,25 +137,7 @@ test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
   const app = await publishApp(page, await machineId(page, 'a'));
   await open(page, app);
   const f = await contentFrame(page, app);
-  const last = await f.evaluate(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        const es = new EventSource('/sse');
-        let got = '';
-        es.onmessage = (e) => {
-          got = String(e.data);
-          if (got === 'tick 65') {
-            es.close();
-            resolve(got);
-          }
-        };
-        es.onerror = () => {
-          es.close();
-          reject(new Error(`SSE ended after ${got}`));
-        };
-        setTimeout(() => reject(new Error(`SSE stalled at ${got}`)), 100_000);
-      }),
-  );
+  const last = await sseUntil(f, 65);
   expect(last).toBe('tick 65');
 });
 
@@ -195,38 +177,7 @@ for (const transport of ['direct', 'relay'] as const) {
     expect(up.bytes).toBe(size);
     expect(up.first_bad, 'the app saw a byte that differs from what was sent').toBe(-1);
     expect(up.sha256).toBe(xorshiftSha256(SEED, size));
-    const down = await f.evaluate(
-      async ({ mb, seed }) => {
-        const r = await fetch(`/download?mb=${mb}&seed=${seed}`, { cache: 'no-store' });
-        if (r.body === null) return { bytes: 0, firstBad: -2 };
-        const reader = r.body.getReader();
-        let x = seed >>> 0;
-        let word = 0;
-        let pos = 4;
-        let bytes = 0;
-        let firstBad = -1;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          for (let i = 0; i < value.length; i++) {
-            if (pos === 4) {
-              x ^= x << 13;
-              x >>>= 0;
-              x ^= x >>> 17;
-              x ^= x << 5;
-              x >>>= 0;
-              word = x;
-              pos = 0;
-            }
-            if (firstBad < 0 && value[i] !== ((word >>> (8 * pos)) & 0xff)) firstBad = bytes + i;
-            pos++;
-          }
-          bytes += value.length;
-        }
-        return { bytes, firstBad };
-      },
-      { mb: MB, seed: SEED },
-    );
+    const down = await download(f, MB, SEED);
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
     // Delete it from the machine page: it leaves the list and its tab ends.

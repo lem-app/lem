@@ -20,7 +20,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, contentFrame, createTerminal, log, machineId, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
+  D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
   storageOf, typeIn,
 } from '../lib/lem.ts';
 
@@ -99,8 +99,9 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   await plant(await contentFrame(t1, app), 'o15b');
   const order: string[] = [];
   t1.on('request', (r) => {
-    if (r.url().endsWith('/auth/logout')) order.push('logout');
-    else if (r.url().endsWith('/__bb/clear')) order.push('clear');
+    const u = new URL(r.url());
+    if (u.pathname === '/auth/logout') order.push('logout');
+    else if (u.pathname === '/__bb/clear') order.push('clear');
   });
   await t1.getByRole('button', { name: 'Sign out' }).click({ noWaitAfter: true });
   await t1.waitForTimeout(100);
@@ -157,4 +158,68 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
   expect((await storageOf(p)).local, `${SECURE} another app made A1 clear`).toContain('canary-clr');
   await page.evaluate((o) => (window as Window & { e2eclear?: Window }).e2eclear?.postMessage({ v: 1, t: 'clear' }, o), a1o);
   await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
+});
+
+// The pending logout is bound to the session it was written for (me's
+// session_id), and so is the request (?session=). Here the sign-out's
+// request is held back by the network while the same user signs in again
+// from a fresh navigation (a bookmarked sign-in, not the Sign in button,
+// which retries first). Whatever cookie the held request leaves with, the
+// new session survives: with the cookie it was sent with, as a delayed
+// request on the wire has, it ends the old session; with the jar's cookie
+// at the time it leaves (what Chromium does with a request Playwright
+// held), the CP refuses it (409) and ends nothing.
+test('a logout held back while the same user signs in again ends the old session, never the new one', async ({ page, context, playwright }) => {
+  await signIn(page);
+  const cookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
+  if (!cookie) throw new Error('no session cookie');
+  const first = (await me(page)).session_id;
+  expect(first, 'me.response carries session_id').toMatch(/^sd_[A-Za-z0-9_-]{20}$/);
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const sent: string[] = [];
+  let answered: number | null = null;
+  await context.route(
+    (u) => u.origin === D && u.pathname === '/auth/logout',
+    async (route) => {
+      sent.push(new URL(route.request().url()).searchParams.get('session') ?? '');
+      const headers = await route.request().allHeaders();
+      await held;
+      if (sent.length > 1) return route.abort();
+      // On the wire, a request keeps the cookie it was sent with.
+      const r = await route.fetch({ headers: { ...headers, cookie: `${cookie.name}=${cookie.value}` } });
+      answered = r.status();
+      await route.fulfill({ response: r });
+    },
+  );
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect.poll(() => sent.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(sent[0], `${SECURE} the logout names no session`).toBe(first);
+  const fresh = await context.newPage();
+  await fresh.goto(`${D}/auth/login?return_to=%2F`);
+  await fresh.locator('button[data-sub="alice"]').click();
+  await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
+  const second = (await me(fresh)).session_id;
+  expect(second, 'a new session').not.toBe(first);
+  const newCookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
+  if (!newCookie || newCookie.value === cookie.value) throw new Error('no new session cookie');
+  // The late cookie: a logout for the old session, sent now with the new
+  // session's cookie, ends nothing.
+  const late = await fresh.request.post(`${D}/auth/logout?session=${first}`, { headers: { Origin: D } });
+  expect(late.status(), `${SECURE} a logout for the old session was taken for the new one`).toBe(409);
+  expect((await fresh.request.get(`${D}/v1/machines`)).status(), `${SECURE} the new session was revoked`).toBe(200);
+  // The held request arrives with its own cookie: the old session ends.
+  release();
+  await expect.poll(() => answered, { timeout: 15_000 }).toBe(204);
+  const old = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${cookie.value}` } });
+  expect((await old.get(`${D}/v1/me`)).status(), `${SECURE} the old session outlived its logout`).toBe(401);
+  await old.dispose();
+  // The new session lives on the CP. (The held response's Set-Cookie
+  // cleared the jar's cookie, as a late response on the wire would: this
+  // browser has to sign in again, but nothing ended the new session.)
+  const now = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${newCookie.value}` } });
+  expect((await now.get(`${D}/v1/machines`)).status(), `${SECURE} the held logout ended the new session`).toBe(200);
+  expect((await now.get(`${D}/v1/me`)).status()).toBe(200);
+  await now.dispose();
+  await page.close();
 });

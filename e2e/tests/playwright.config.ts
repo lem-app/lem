@@ -59,12 +59,12 @@ export default defineConfig({
     { name: 'enroll', testMatch: /enroll\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     {
       name: 'chromium',
-      testMatch: /(baseline|hostile|signout)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {
       name: 'firefox',
-      testMatch: /(baseline|hostile|signout)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
         // Playwright's Firefox cannot be made to trust the run's CA (a fresh
@@ -75,7 +75,7 @@ export default defineConfig({
         launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
-    { name: 'webkit', testMatch: /(baseline|hostile|signout)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit', testMatch: /(baseline|hostile|signout|long)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });
