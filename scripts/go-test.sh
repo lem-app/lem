@@ -36,11 +36,13 @@
 # `node --test` against the same protocol/ vector files as the Go code.
 #
 # Usage:
-# internal/protocol (permit verification, leases, shared state) also runs
+# internal/protocol (permit verification, leases, shared state) and
+# internal/agent/resources (the agent's resource side: tmux, state, app
+# upstreams) also run
 # under the race detector; the rest of the module, imported upstream code,
 # has not been made race-clean and is not run with -race here.
 #
-#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol), go test
+#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, resources), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -74,5 +76,7 @@ docker run --rm \
     node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
     echo "==> go test -race ./internal/protocol/..."
     go test -race -count=1 ./internal/protocol/...
+    echo "==> go test -race ./internal/agent/resources/..."
+    go test -race -count=1 ./internal/agent/resources/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"
