@@ -17,7 +17,7 @@
  * Operations (ADR-0004 §3.4, §9; ADR-0002 §8.2): the dashboard builds one
  * JSON document, sends its exact bytes base64url-encoded in
  * POST /v1/operations, and hears the agent's results as signaling
- * operation.result for the document's key. A resend is a new document with
+ * operation.result for the document's key (the socket is opened first). A resend is a new document with
  * a new key: the listener-owner approval re-submits app.create with
  * listener_uid set to the UID the agent reported (ADR-0004 §4.2).
  */
@@ -43,8 +43,9 @@ export async function runOperation(
 ): Promise<OperationOutcome> {
   const bytes = encodeOperation(doc);
   let off: () => void = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const result = new Promise<OperationOutcome>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       off();
       reject(new Error('no result from the machine'));
     }, RESULT_TIMEOUT_MS);
@@ -63,9 +64,15 @@ export async function runOperation(
     });
   });
   try {
+    // The result is routed to the sockets this session has open when it
+    // arrives and is not kept: a request sent before the socket is open
+    // can be answered into nothing, and the page then waits out the
+    // timeout for a result that was already delivered nowhere.
+    await signaling.ready();
     const { key } = await api.createOperation(machineId, encodeBase64Url(bytes));
     if (key !== doc.key) throw new Error('the control plane answered for another key');
   } catch (e) {
+    clearTimeout(timer);
     off();
     throw e;
   }

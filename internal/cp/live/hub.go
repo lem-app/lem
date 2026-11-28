@@ -144,6 +144,9 @@ type Hub struct {
 	conns    map[string]*conn     // cid
 	ops      map[string]*op       // machine ID + "/" + request id
 	pending  map[string][]revoked // machine ID → revocations its agent has not been sent
+	live     map[*peer]bool       // every socket a handler is serving, authenticated or not
+	closing  bool                 // Close has run: no new socket is served
+	serving  sync.WaitGroup       // the handlers of live, and what they started
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
@@ -198,6 +201,7 @@ func New(o Options) *Hub {
 		conns:            map[string]*conn{},
 		ops:              map[string]*op{},
 		pending:          map[string][]revoked{},
+		live:             map[*peer]bool{},
 	}
 }
 
@@ -246,19 +250,51 @@ func sweepEvery(t Timing) time.Duration {
 	return min(time.Second, t.Handshake/4, t.Lease/4)
 }
 
+// enter records p as a socket being served; false once Close has run, and
+// the caller must then end p itself. Every enter is paired with a leave.
+func (h *Hub) enter(p *peer) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closing {
+		return false
+	}
+	h.live[p] = true
+	h.serving.Add(1)
+	return true
+}
+
+func (h *Hub) leave(p *peer) {
+	h.mu.Lock()
+	delete(h.live, p)
+	h.mu.Unlock()
+	h.serving.Done()
+}
+
+// closeGrace bounds how long Close waits for the handlers to return.
+const closeGrace = 5 * time.Second
+
 // Close ends every socket (on shutdown): agents get 4000 and reconnect.
+// It serves no socket afterwards and returns once every handler has
+// returned, so that the caller may close the database: a handler writes
+// presence and audit records on its way out. A handler that has not
+// returned within closeGrace is left behind rather than hang a shutdown.
 func (h *Hub) Close() {
 	h.mu.Lock()
-	var peers []*peer
-	for _, a := range h.agents {
-		peers = append(peers, a.p)
-	}
-	for b := range h.browsers {
-		peers = append(peers, b.p)
+	h.closing = true
+	peers := make([]*peer, 0, len(h.live))
+	for p := range h.live {
+		peers = append(peers, p)
 	}
 	h.mu.Unlock()
 	for _, p := range peers {
 		p.close(wire.CloseReauth, "control plane restarting")
+	}
+	done := make(chan struct{})
+	go func() { h.serving.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(closeGrace):
+		slog.Warn("cp: shutdown left socket handlers running", "sockets", len(peers))
 	}
 }
 
