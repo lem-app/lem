@@ -413,7 +413,21 @@ raises nothing.
   - The host therefore keeps a **prune watermark**: the largest `exp + 30 s` of any dropped entry,
     taken from the claims and never from a clock. A permit whose `exp + 30 s` is at or below the
     watermark is refused as a replay. A used permit is refused whether its entry is still cached or
-    was dropped, and fresh permits, whose `exp` is later, are unaffected.
+    was dropped.
+  - Fresh permits are unaffected **only while the CP's clock is consistent**. If the CP's clock was
+    ahead when a permit was used, and is then corrected, the watermark sits in the corrected future
+    and would refuse every fresh permit as a replay for as long as the error.
+  - **Clock regression.** A re-anchor backwards by more than the 30 s tolerance is a CP clock
+    regression. The host then:
+    - lowers the watermark to the new `cp_now`;
+    - keeps every entry not yet dropped, so those used permits stay refused;
+    - logs the regression and reports it to the CP (wire `agent.notice`, code
+      `cp_clock_regression`).
+  - **What this trades:** a permit used and dropped before the regression can be accepted again
+    until its `exp + 30 s` in the corrected time. That needs the permit delivered again over the
+    control channel, which only a party already treated as a compromised CP can do (§3). A
+    connection permit is also useless without the browser's certificate key, and an operation
+    permit meets the ADR-0004 idempotency key.
 - The host's CP time is assumed to lag the CP by at most 30 s (the transit of `hello_ack`); the
   revocation retention in §10 depends on that bound.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
