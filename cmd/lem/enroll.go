@@ -50,18 +50,23 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	dir, err := openState()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		sayTo(stderr, "%v\n", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	_, err = enroll.Run(ctx, enroll.Config{
-		CPOrigin:      *cp,
-		Dir:           dir,
-		Hints:         hints(),
-		In:            stdin,
-		Out:           stdout,
-		Interactive:   isTerminal(stdin) && isTerminal(stdout),
+		CPOrigin:    *cp,
+		Dir:         dir,
+		Hints:       hints(),
+		In:          stdin,
+		Out:         stdout,
+		Interactive: isTerminal(stdin) && isTerminal(stdout),
+		Flush: func() {
+			if f, ok := stdin.(*os.File); ok && isTerminal(f) {
+				flushInput(f)
+			}
+		},
 		ExpectIssuer:  *issuer,
 		ExpectAccount: *account,
 		ExpectTenant:  *tenant,
@@ -71,10 +76,10 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "lem enroll: not run from a terminal: pass both --expect-issuer and --expect-account")
 		return 2
 	case err != nil:
-		fmt.Fprintf(stderr, "lem enroll: %v\n", err)
+		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Start the agent with: lem agent run\n")
+	sayTo(stdout, "Start the agent with: lem agent run\n")
 	return 0
 }
 

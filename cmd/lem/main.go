@@ -26,7 +26,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"log"
 	"os"
+
+	"github.com/lem-app/lem/internal/agent/display"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -69,4 +72,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
+}
+
+// sayTo prints with every string and error argument sanitised: errors can
+// echo control-plane text (member names, close reasons), and status.json
+// is read back from disk.
+func sayTo(w io.Writer, format string, args ...any) {
+	fmt.Fprintf(w, format, display.Args(args)...)
+}
+
+// say is sayTo for the agent's logger.
+func say(l *log.Logger, format string, args ...any) {
+	l.Printf(format, display.Args(args)...)
 }

@@ -13,7 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-package enroll
+// Package display is the agent's one rule for text that came from the
+// control plane, or from a peer through it, before it is printed, logged,
+// or stored to be printed later (status.json): enrollment details, error
+// texts that may echo member names or close reasons, permit refusal
+// details, resource IDs from a SYN. Nothing raw from outside reaches a
+// terminal or a log line (ADR-0002 App. B, R2-2).
+package display
 
 import (
 	"strings"
@@ -21,14 +27,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sanitize prepares text from the control plane for a terminal (ADR-0002
-// App. B, R2-2): escape sequences are removed whole (CSI, OSC, and any
-// other ESC-introduced sequence, in their 7-bit and 8-bit forms), then
-// every character the wire display-text rule refuses is dropped (C0, DEL,
-// C1, bidi controls, separators, invisible and tag characters).
-//
-// The wire contract already refuses such text in an exchange response, so
-// this is the second line: whatever reaches the terminal has passed both.
+// MaxLine bounds one cleaned string in a log line or an error report.
+const MaxLine = 1024
+
+// Sanitize prepares text for a terminal: escape sequences are removed
+// whole (CSI, OSC, DCS, APC, PM, and any other ESC-introduced sequence, in
+// their 7-bit and 8-bit forms), then every character the wire display-text
+// rule refuses is dropped (C0, DEL, C1, bidi controls, separators,
+// invisible and tag characters), and the result is cut to maxBytes.
 func Sanitize(s string, maxBytes int) string {
 	var b strings.Builder
 	rs := []rune(s)
@@ -71,4 +77,49 @@ func Sanitize(s string, maxBytes int) string {
 		}
 	}
 	return wire.SanitizeText(b.String(), maxBytes)
+}
+
+// Line is Sanitize with the log-line bound.
+func Line(s string) string { return Sanitize(s, MaxLine) }
+
+// Error is an error's text, sanitised; "" for nil.
+func Error(err error) string {
+	if err == nil {
+		return ""
+	}
+	return Line(err.Error())
+}
+
+// Clean returns err with its text sanitised, keeping it for errors.Is and
+// errors.As.
+func Clean(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &cleaned{err: err, text: Line(err.Error())}
+}
+
+type cleaned struct {
+	err  error
+	text string
+}
+
+func (c *cleaned) Error() string { return c.text }
+func (c *cleaned) Unwrap() error { return c.err }
+
+// Args sanitises every string and error among log arguments; other values
+// (numbers, durations) pass unchanged.
+func Args(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case string:
+			out[i] = Line(v)
+		case error:
+			out[i] = Error(v)
+		default:
+			out[i] = a
+		}
+	}
+	return out
 }

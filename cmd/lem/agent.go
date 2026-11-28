@@ -37,26 +37,35 @@ func runAgent(stderr io.Writer) int {
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
 	dir, err := openState()
 	if err != nil {
-		logger.Print(err)
+		say(logger, "%v", err)
 		return 1
+	}
+	// A machine its owner removed stays stopped: a supervisor restarting
+	// it must not authenticate into 4010 again (RestartPreventExitStatus=3).
+	if revoked, err := dir.Revoked(); err != nil {
+		say(logger, "%v", err)
+		return 1
+	} else if revoked {
+		say(logger, "%v (state directory %s)", hostagent.ErrRevoked, dir.Path())
+		return exitRevoked
 	}
 	key, err := dir.LoadKey()
 	if err != nil {
-		logger.Printf("identity.key: %v", err)
+		say(logger, "identity.key: %v", err)
 		return 1
 	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
-		logger.Print("this machine is not enrolled: run lem enroll first")
+		say(logger, "this machine is not enrolled: run lem enroll first")
 		return 1
 	}
 	if err != nil {
-		logger.Print(err)
+		say(logger, "%v", err)
 		return 1
 	}
 	pol, err := dir.OpenPolicy()
 	if err != nil {
-		logger.Print(err)
+		say(logger, "%v", err)
 		return 1
 	}
 	a, err := hostagent.New(hostagent.Config{
@@ -66,18 +75,25 @@ func runAgent(stderr io.Writer) int {
 		Logger:       logger,
 	})
 	if err != nil {
-		logger.Print(err)
+		say(logger, "%v", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logger.Printf("machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
+	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
-		logger.Print(err)
+		say(logger, "%v", err)
+		if errors.Is(err, hostagent.ErrRevoked) {
+			return exitRevoked
+		}
 		return 1
 	}
 	return 0
 }
+
+// exitRevoked is lem agent run's status when the machine was removed by
+// its owner, so a supervisor can be told not to restart it.
+const exitRevoked = 3
 
 // noResources is the resource side until the halves are joined.
 //
@@ -119,7 +135,7 @@ var _ hostagent.Resources = (*noResources)(nil)
 func runStatus(stdout, stderr io.Writer) int {
 	dir, err := openState()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		sayTo(stderr, "%v\n", err)
 		return 1
 	}
 	enr, err := dir.LoadEnrollment()
@@ -128,15 +144,18 @@ func runStatus(stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "enrollment: %v\n", err)
+		sayTo(stderr, "enrollment: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "enrollment: enrolled\n  machine:        %s\n  control plane:  %s\n  owner:          %s (tenant %s)\n  key version:    %d\n",
+	sayTo(stdout, "enrollment: enrolled\n  machine:        %s\n  control plane:  %s\n  owner:          %s (tenant %s)\n  key version:    %d\n",
 		enr.MachineID, enr.CPOrigin, enr.Owner.Sub, enr.Owner.Ten, enr.KeyVersion)
 	if key, err := dir.LoadKey(); err != nil {
-		fmt.Fprintf(stdout, "  key:            unusable: %v\n", err)
+		sayTo(stdout, "  key:            unusable: %v\n", err)
 	} else {
-		fmt.Fprintf(stdout, "  key:            %s\n", key.Fingerprint())
+		sayTo(stdout, "  key:            %s\n", key.Fingerprint())
+	}
+	if revoked, _ := dir.Revoked(); revoked {
+		sayTo(stdout, "  REMOVED by its owner: %v\n", hostagent.ErrRevoked)
 	}
 	st, err := dir.LoadStatus()
 	switch {
@@ -144,16 +163,16 @@ func runStatus(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "agent: never run")
 		return 0
 	case err != nil:
-		fmt.Fprintf(stderr, "status: %v\n", err)
+		sayTo(stderr, "status: %v\n", err)
 		return 1
 	}
 	control := st.Control
 	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !alive(st.PID) {
 		control = "not running (last state " + st.Control + ")"
 	}
-	fmt.Fprintf(stdout, "agent: pid %d\n  control channel: %s\n  connections:     %d\n", st.PID, control, st.Connections)
+	sayTo(stdout, "agent: pid %d\n  control channel: %s\n  connections:     %d\n", st.PID, control, st.Connections)
 	if st.LastError != "" {
-		fmt.Fprintf(stdout, "  last error:      %s\n", st.LastError)
+		sayTo(stdout, "  last error:      %s\n", st.LastError)
 	}
 	return 0
 }

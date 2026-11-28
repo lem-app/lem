@@ -60,6 +60,14 @@ type fakeCP struct {
 	confirms   []wire.EnrollmentConfirmRequest
 	sigOK      []bool
 	starts     int
+
+	verifyURI      string // overrides the verification URI
+	expiresIn      int    // overrides expires_in
+	exchID         string // overrides the exchange's enrollment_id
+	denyAt         int    // this exchange answers access_denied
+	replaces       string // the exchange's replaces_machine_id
+	confirmKV      uint32 // overrides the confirm response's key_version
+	confirmMachine string // overrides its machine_id
 }
 
 func newFakeCP(t *testing.T) *fakeCP {
@@ -109,10 +117,17 @@ func (f *fakeCP) start(w http.ResponseWriter, r *http.Request) {
 	f.starts++
 	f.devicePub, f.challenge = pub, bytes.Repeat([]byte{7}, 32)
 	f.mu.Unlock()
+	uri, exp := f.origin+"/enroll", 600
+	if f.verifyURI != "" {
+		uri = f.verifyURI
+	}
+	if f.expiresIn != 0 {
+		exp = f.expiresIn
+	}
 	f.write(w, http.StatusCreated, wire.EnrollmentStartResponse{
 		EnrollmentID: "enr_1", DeviceCode: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)),
-		UserCode: "BCDFGHJK", VerificationURI: f.origin + "/enroll",
-		EnrollChallenge: protocol.EncodeBase64URL(f.challenge), ExpiresIn: 600, Interval: 1,
+		UserCode: "BCDFGHJK", VerificationURI: uri,
+		EnrollChallenge: protocol.EncodeBase64URL(f.challenge), ExpiresIn: exp, Interval: 1,
 	})
 }
 
@@ -121,6 +136,10 @@ func (f *fakeCP) exchange(w http.ResponseWriter, r *http.Request) {
 	f.exchanges++
 	n := f.exchanges
 	f.mu.Unlock()
+	if n == f.denyAt {
+		f.problem(w, "access_denied")
+		return
+	}
 	if n <= f.slowDowns {
 		f.problem(w, "slow_down")
 		return
@@ -134,8 +153,13 @@ func (f *fakeCP) exchange(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(f.rawExch)
 		return
 	}
+	id := "enr_1"
+	if f.exchID != "" {
+		id = f.exchID
+	}
 	f.write(w, http.StatusOK, wire.EnrollmentExchangeResponse{
-		EnrollmentID: "enr_1", Approver: f.approver, Tenant: f.tenant, OwnerUserID: f.owner,
+		EnrollmentID: id, Approver: f.approver, Tenant: f.tenant, OwnerUserID: f.owner,
+		ReplacesMachineID: f.replaces,
 	})
 }
 
@@ -171,8 +195,15 @@ func (f *fakeCP) confirm(w http.ResponseWriter, r *http.Request) {
 	if f.ownerReply != nil {
 		owner = *f.ownerReply
 	}
+	kv, mid := uint32(1), "m_new"
+	if f.confirmKV != 0 {
+		kv = f.confirmKV
+	}
+	if f.confirmMachine != "" {
+		mid = f.confirmMachine
+	}
 	f.write(w, http.StatusOK, wire.EnrollmentConfirmResponse{
-		MachineID: "m_new", KeyVersion: 1, Owner: owner,
+		MachineID: mid, KeyVersion: kv, Owner: owner,
 		ContinuityToken: protocol.EncodeBase64URL(bytes.Repeat([]byte{9}, 32)),
 		PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
 	})
@@ -350,7 +381,7 @@ func TestN07UnattendedNeedsBothFlags(t *testing.T) {
 // through.
 func TestN07HostileApproverTextFailsClosed(t *testing.T) {
 	f := newFakeCP(t)
-	f.rawExch = []byte(`{"enrollment_id":"enr_1","approver":{"name":"\u001b[2J\u001b]0;pwn\u0007Mallory‮","email":"m@example.com","email_verified":true,"issuer":"https://accounts.google.com"},"tenant":{"id":"t_alice","name":"T"},"owner_user_id":"u_alice"}`)
+	f.rawExch = []byte(`{"enrollment_id":"enr_1","approver":{"name":"\u001b[2J\u001b]0;pwn\u0007Mallory\u202e","email":"m@example.com","email_verified":true,"issuer":"https://accounts.google.com"},"tenant":{"id":"t_alice","name":"T"},"owner_user_id":"u_alice"}`)
 	d := testDir(t)
 	var out bytes.Buffer
 	c := f.config(t, d, &out)
@@ -358,30 +389,8 @@ func TestN07HostileApproverTextFailsClosed(t *testing.T) {
 	if _, err := Run(context.Background(), c); err == nil {
 		t.Fatal("an exchange response with ESC and bidi characters was accepted")
 	}
-	if strings.ContainsAny(out.String(), "\x1b‮") {
+	if strings.ContainsAny(out.String(), "\x1b\u202e") {
 		t.Fatal("hostile characters reached the terminal")
-	}
-}
-
-func TestSanitize(t *testing.T) {
-	cases := map[string]string{
-		"Alice":                           "Alice",
-		"\x1b[31mRed\x1b[0m":              "Red",
-		"\x1b[2J\x1b[HClear":              "Clear",
-		"\x1b]0;title\x07Name":            "Name",
-		"\x1b]8;;https://x\x1b\\Link":     "Link",
-		"\u009b31mC1":                     "C1",
-		"Ev‮il⁦":                "Evil",
-		"a​b­c":                 "abc",
-		"tab\there\nnew\rline\x00\x7f":    "tabherenewline",
-		"\x1bc reset":                     " reset",
-		"Zoë 李":                           "Zoë 李",
-		"\x1bPq#0;2;0;0;0\x1b\\after DCS": "after DCS",
-	}
-	for in, want := range cases {
-		if got := Sanitize(in, 128); got != want {
-			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -478,5 +487,136 @@ func TestDefaultMatcherIsTheSharedRule(t *testing.T) {
 	a.EmailVerified = false
 	if expect.Matches(a, "https://accounts.google.com", "alice@example.com") {
 		t.Fatal("unverified email matched")
+	}
+}
+
+func unattended(f *fakeCP, d *devstate.Dir, out *bytes.Buffer) Config {
+	c := f.config(nil, d, out)
+	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
+	return c
+}
+
+// S3 (A2): an exchange naming another enrollment than the one started is
+// refused, and nothing is confirmed.
+func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
+	f := newFakeCP(t)
+	f.exchID = "enr_other"
+	d := testDir(t)
+	var out bytes.Buffer
+	if _, err := Run(context.Background(), unattended(f, d, &out)); err == nil || !strings.Contains(err.Error(), "another enrollment") {
+		t.Fatalf("got %v", err)
+	}
+	if len(f.confirms) != 0 {
+		t.Fatal("confirmed")
+	}
+}
+
+// S3 (A3): polling stops when the code expires.
+func TestPollingStopsAtExpiry(t *testing.T) {
+	f := newFakeCP(t)
+	f.expiresIn, f.pending = 1, 1<<30
+	d := testDir(t)
+	var out bytes.Buffer
+	c := unattended(f, d, &out)
+	c.Sleep = func(ctx context.Context, _ time.Duration) error { return sleep(ctx, 50*time.Millisecond) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := Run(ctx, c); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// S3 (A4): access_denied ends polling at once.
+func TestAccessDeniedEndsPolling(t *testing.T) {
+	f := newFakeCP(t)
+	f.pending, f.denyAt = 1<<30, 2
+	d := testDir(t)
+	var out bytes.Buffer
+	if _, err := Run(context.Background(), unattended(f, d, &out)); !errors.Is(err, ErrDenied) {
+		t.Fatalf("got %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.exchanges != 2 {
+		t.Fatalf("%d exchanges after access_denied at the second", f.exchanges)
+	}
+}
+
+// N3: typed-ahead input is flushed before the prompt reads.
+func TestTypedAheadInputIsFlushedBeforeThePrompt(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	var out bytes.Buffer
+	c := f.config(t, d, &out)
+	in := &typedAhead{pending: "yes\n"}
+	c.Interactive, c.In, c.Flush = true, in, in.flush
+	if _, err := Run(context.Background(), c); !errors.Is(err, ErrDenied) {
+		t.Fatalf("a typed-ahead yes answered the prompt: %v", err)
+	}
+	if !in.flushed {
+		t.Fatal("not flushed")
+	}
+}
+
+// typedAhead holds input "typed" before the prompt; flush discards it.
+type typedAhead struct {
+	pending string
+	flushed bool
+}
+
+func (r *typedAhead) flush() { r.pending, r.flushed = "", true }
+
+func (r *typedAhead) Read(p []byte) (int, error) {
+	if r.pending == "" {
+		return 0, io.EOF
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+// N4: a verification link that carries the code is refused (no pre-fill).
+func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
+	for _, q := range []string{"/enroll?code=BCDFGHJK", "/enroll/bcdf-ghjk"} {
+		f := newFakeCP(t)
+		f.verifyURI = f.origin + q
+		d := testDir(t)
+		var out bytes.Buffer
+		if _, err := Run(context.Background(), unattended(f, d, &out)); err == nil || !strings.Contains(err.Error(), "contains the code") {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if f.exchanges != 0 {
+			t.Fatal("polled")
+		}
+	}
+}
+
+// N4: key_version is 1 for a new machine; a replacement keeps the replaced
+// machine's ID with key_version 2 or more (ADR-0002 §11).
+func TestConfirmKeyVersion(t *testing.T) {
+	cases := []struct {
+		name              string
+		replaces, machine string
+		kv                uint32
+		ok                bool
+	}{
+		{"new machine, 1", "", "", 1, true},
+		{"new machine, 2", "", "", 2, false},
+		{"replacement, 2, same ID", "m_old", "m_old", 2, true},
+		{"replacement, 1", "m_old", "m_old", 1, false},
+		{"replacement, other ID", "m_old", "m_new", 2, false},
+	}
+	for _, c := range cases {
+		f := newFakeCP(t)
+		f.replaces, f.confirmMachine, f.confirmKV = c.replaces, c.machine, c.kv
+		d := testDir(t)
+		var out bytes.Buffer
+		_, err := Run(context.Background(), unattended(f, d, &out))
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if _, lerr := d.LoadEnrollment(); (lerr == nil) != c.ok {
+			t.Errorf("%s: persisted %v", c.name, lerr == nil)
+		}
 	}
 }

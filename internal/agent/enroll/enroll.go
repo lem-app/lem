@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/display"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
 	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/protocol"
@@ -60,6 +61,8 @@ type Config struct {
 	ExpectIssuer  string
 	ExpectAccount string
 	ExpectTenant  string // optional: the tenant ID must also match
+
+	Flush func() // discards typed-ahead input before the prompt (tcflush); nil: nothing to flush
 
 	HTTP  *http.Client                                     // nil: TLS verified by tlstrust, no redirects
 	Match MatchFunc                                        // nil: expect.Matches
@@ -129,6 +132,12 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if err != nil || len(challenge) != 32 {
 		return nil, fmt.Errorf("enroll: bad enroll_challenge")
 	}
+	// No pre-filled verification link (§6): a URI that carries the code
+	// would make approving one click for whoever is sent it.
+	if u := strings.ToUpper(start.VerificationURI); strings.Contains(u, start.UserCode) ||
+		strings.Contains(u, wire.FormatUserCode(start.UserCode)) {
+		return nil, fmt.Errorf("enroll: the control plane offered a verification link that contains the code; refusing")
+	}
 
 	// No pre-filled link (§6): the code is shown, never put in the URL.
 	fmt.Fprintf(c.Out, "\nTo enroll this machine, sign in at\n\n    %s\n\nand type this code:\n\n    %s\n\n",
@@ -149,6 +158,10 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if unattended {
 		accept = c.unattendedAccept(ex)
 	} else {
+		// Anything typed during the wait must not answer the question.
+		if c.Flush != nil {
+			c.Flush()
+		}
 		fmt.Fprint(c.Out, "Type yes to give this account control of this machine: ")
 		accept = readYes(c.In)
 	}
@@ -190,6 +203,15 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	want := wire.Principal{Iss: c.CPOrigin, Sub: ex.OwnerUserID, Ten: ex.Tenant.ID}
 	if res.Owner != want {
 		return nil, fmt.Errorf("enroll: the confirm response names an owner that was not approved")
+	}
+	// A new machine starts at key_version 1. A replacement (§11) keeps the
+	// replaced machine's ID and records the new key as key_version + 1, so
+	// it is at least 2. Anything else is not what was approved.
+	switch {
+	case ex.ReplacesMachineID == "" && res.KeyVersion != 1:
+		return nil, fmt.Errorf("enroll: the confirm response gives key_version %d for a new machine, want 1", res.KeyVersion)
+	case ex.ReplacesMachineID != "" && (res.KeyVersion < 2 || res.MachineID != ex.ReplacesMachineID):
+		return nil, fmt.Errorf("enroll: the confirm response does not replace the machine that was approved")
 	}
 	e := &devstate.Enrollment{
 		CPOrigin:        c.CPOrigin,
@@ -247,18 +269,18 @@ func (c *Config) show(ex wire.EnrollmentExchangeResponse) {
 	if ex.Approver.EmailVerified {
 		verified = "verified"
 	}
-	fmt.Fprintf(c.Out, "\nApproved by an account of %s\n", Sanitize(ex.Approver.Issuer, 500))
-	if email := Sanitize(ex.Approver.Email, 254); email != "" {
+	fmt.Fprintf(c.Out, "\nApproved by an account of %s\n", display.Sanitize(ex.Approver.Issuer, 500))
+	if email := display.Sanitize(ex.Approver.Email, 254); email != "" {
 		fmt.Fprintf(c.Out, "  email:  %s (%s)\n", email, verified)
 	} else {
 		// The contract is making email optional (feat/control-live): say
 		// so plainly rather than show a placeholder.
 		fmt.Fprintln(c.Out, "  WARNING: the approving account has no email address. Check the issuer and name below.")
 	}
-	fmt.Fprintf(c.Out, "  name:   %s\n", Sanitize(ex.Approver.Name, 128))
-	fmt.Fprintf(c.Out, "  tenant: %s (%s)\n", Sanitize(ex.Tenant.Name, 64), Sanitize(ex.Tenant.ID, 255))
+	fmt.Fprintf(c.Out, "  name:   %s\n", display.Sanitize(ex.Approver.Name, 128))
+	fmt.Fprintf(c.Out, "  tenant: %s (%s)\n", display.Sanitize(ex.Tenant.Name, 64), display.Sanitize(ex.Tenant.ID, 255))
 	if ex.ReplacesMachineID != "" {
-		fmt.Fprintf(c.Out, "  This replaces machine %s.\n", Sanitize(ex.ReplacesMachineID, 255))
+		fmt.Fprintf(c.Out, "  This replaces machine %s.\n", display.Sanitize(ex.ReplacesMachineID, 255))
 	}
 }
 
