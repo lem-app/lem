@@ -147,6 +147,30 @@ func (d *Dir) SaveEnrollment(e *Enrollment) error {
 	return d.WriteFile(EnrollmentFile, append(b, '\n'))
 }
 
+// RevokedFile records that the control plane closed a session with 4010:
+// the owner removed the machine. Its presence alone is the record; the
+// agent refuses to start, and the machine must be enrolled again with a
+// fresh state directory.
+const RevokedFile = "revoked"
+
+// MarkRevoked writes RevokedFile durably.
+func (d *Dir) MarkRevoked() error {
+	return d.WriteFile(RevokedFile, []byte("revoked by the control plane (4010)\n"))
+}
+
+// Revoked reports whether RevokedFile exists. A file that is there but
+// cannot be read safely is an error, not "not revoked".
+func (d *Dir) Revoked() (bool, error) {
+	_, err := d.ReadFile(RevokedFile, 4<<10)
+	switch {
+	case errors.Is(err, ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
+}
+
 // str16 is the ADR-0002 §5 ID alphabet: 1-255 printable ASCII.
 func str16(s string) bool {
 	if len(s) < 1 || len(s) > 255 {

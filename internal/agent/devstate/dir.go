@@ -158,7 +158,9 @@ var ErrNotExist = os.ErrNotExist
 // (it may hold key material), and more than max bytes.
 func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
 	path := d.file(name)
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK: a FIFO planted in the directory opens at once and is
+	// refused below, instead of blocking the agent's start.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

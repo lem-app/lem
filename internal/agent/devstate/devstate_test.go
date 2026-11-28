@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -293,6 +294,39 @@ func TestPolicyFailedWriteChangesNothing(t *testing.T) {
 	}
 	if p.PolicyEpochMax() != 0 || p.Revoked("z") {
 		t.Fatal("in-memory state changed although the write failed")
+	}
+}
+
+// A18: a state file that is not a regular file (here a FIFO) is refused,
+// and opening it does not block.
+func TestReadFileRefusesNonRegularFiles(t *testing.T) {
+	d := openTemp(t)
+	if err := syscall.Mkfifo(filepath.Join(d.Path(), EnrollmentFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := d.ReadFile(EnrollmentFile, 1024); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("FIFO read: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reading a FIFO blocked")
+	}
+}
+
+// N1: a revocation is durable.
+func TestRevokedMarker(t *testing.T) {
+	d := openTemp(t)
+	if r, err := d.Revoked(); r || err != nil {
+		t.Fatalf("%v %v", r, err)
+	}
+	if err := d.MarkRevoked(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := d.Revoked(); !r || err != nil {
+		t.Fatalf("%v %v", r, err)
 	}
 }
 
