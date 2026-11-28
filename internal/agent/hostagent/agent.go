@@ -105,7 +105,7 @@ type Agent struct {
 	streams   *session.Budget // every app connection's streams together (ADR-0004 §6.5)
 
 	resMu     sync.Mutex
-	resources map[string]*session.Budget // each resource's connections together
+	resources map[string]*resourceEntry // each connected resource's connections together
 }
 
 // maxOperations bounds operations in flight on the agent.
@@ -170,7 +170,7 @@ func New(cfg Config) (*Agent, error) {
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   agentBudget(cfg),
-		resources: map[string]*session.Budget{},
+		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
 	}, nil
 }
@@ -284,19 +284,47 @@ func agentBudget(cfg Config) *session.Budget {
 	return session.NewAgentBudget()
 }
 
+// resourceEntry is a resource's budget and how many connections hold it.
+type resourceEntry struct {
+	budget *session.Budget
+	conns  int
+}
+
 // resourceBudget is the budget every connection to resource id shares
-// (ADR-0004 §6.5): a resource open in many tabs exhausts only itself. One
-// per resource ever connected to, so at most resource.MaxResources.
+// (ADR-0004 §6.5): a resource open in many tabs exhausts only itself. The
+// caller holds it until releaseResourceBudget; the entry goes with the
+// resource's last connection, so the map holds only resources connected
+// now.
 func (a *Agent) resourceBudget(id string) *session.Budget {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
-	b, ok := a.resources[id]
+	e, ok := a.resources[id]
 	if !ok {
-		b = session.NewResourceBudget()
+		b := session.NewResourceBudget()
 		if f := a.cfg.hooks.resourceBudget; f != nil {
 			b = f()
 		}
-		a.resources[id] = b
+		e = &resourceEntry{budget: b}
+		a.resources[id] = e
 	}
-	return b
+	e.conns++
+	return e.budget
+}
+
+// releaseResourceBudget gives back a connection's hold on id's budget.
+func (a *Agent) releaseResourceBudget(id string) {
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	if e, ok := a.resources[id]; ok {
+		if e.conns--; e.conns <= 0 {
+			delete(a.resources, id)
+		}
+	}
+}
+
+// heldResourceBudgets is how many resources' budgets are held (tests).
+func (a *Agent) heldResourceBudgets() int {
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	return len(a.resources)
 }

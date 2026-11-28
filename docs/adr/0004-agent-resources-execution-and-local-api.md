@@ -753,22 +753,41 @@ one resource, so the host bounds what each connection, each resource and the app
 | Open streams per resource, all its connections | 128 | every resource | the SYN is refused |
 | Received, not yet taken, per resource | 16 MiB | every resource | the frame's stream is reset |
 | Open app streams per host agent | 512 | app connections only | a new app SYN is refused |
-| Received, not yet taken, all app connections | 64 MiB | app connections only | a new app SYN is refused; frames of admitted streams are not |
+| Received, not yet taken, all app connections | 64 MiB | app connections only | a new app SYN is refused |
+| … hard ceiling | 128 MiB | app connections only | a frame that would pass it resets its stream, unless the stream holds under 64 KiB |
 
 Why these: each stream runs a goroutine and, for an app, holds an upstream connection; 512 app
 streams keep the agent at half of the usual 1024 descriptors (`RLIMIT_NOFILE`'s default soft
 limit). The resource limits make a resource open in many tabs exhaust only itself: one app's tabs
 can hold at most 16 MiB, whatever their number. Terminal connections are outside the agent-wide
 limits, so no app traffic can refuse a terminal's new stream or its input; terminals are bounded by
-their connection and resource limits, and only the owner's permits open them. The agent-wide limits
-refuse only new app streams, never a frame of an admitted one, so app input is bounded at worst by
-512 windows (512 MiB) and in practice by 16 MiB per app. Several hostile apps together can still
-refuse each other's (and other apps') new streams; no app can refuse a terminal anything.
+their connection and resource limits, and only the owner's permits open them. The soft 64 MiB
+refuses new app streams; the hard ceiling bounds the total, because 32 of the owner's apps, each
+opening its 16 streams before filling them, would otherwise reach 512 windows (512 MiB). A frame
+is refused at the ceiling only once its stream holds 64 KiB, two full frames, so an admitted stream
+always has a floor (a request's headers and a first piece of body) and is never starved outright by
+other apps' input; a stream whose handler keeps taking its data stays under the floor and is never
+refused. App input is at most 128 MiB plus 512 floors of 64 KiB: 160 MiB. Several hostile apps
+together can still refuse each other's (and other apps') new streams; no app can refuse a terminal
+anything.
+
+Known and accepted for the alpha:
+
+- **`busy` is a weak cross-app activity signal.** Within one resource it reflects only that
+  resource's own tabs, but an app's script whose new streams get `busy` from the agent-wide limits
+  learns that the owner's apps together are near 512 streams or 64 MiB. It is between the owner's
+  own apps, and says nothing of what they are.
+- **Terminal attachments are bounded per terminal, not per person.** A terminal's streams hold at
+  most 8 live attachments (`MaxAttachments`) of up to 16 MiB each per connection, so 8 × 16 MiB per
+  terminal, up to `MaxResources` terminals, outside the agent-wide limits. Only the owner's permits
+  open terminals today; when sharing arrives (§6.4), a per-principal budget is needed, or a guest
+  with a terminal grant sits outside every agent-wide limit.
 
 A refused SYN is reset with `{code: "busy", message: "busy"}` before admission, so it costs no
 provider work and no upstream connection. A frame over a byte limit resets its own stream with the
-same `busy`. The reset names no limit and reveals nothing of other connections. Slots and bytes are
-given back when the stream ends, however it ends.
+same `busy`. The reset names no limit, and nothing of other connections beyond the signal above.
+Slots and bytes are given back when the stream ends, however it ends; a resource's budget exists
+only while one of its connections does.
 
 ## 7. Error taxonomy (ALPHA)
 

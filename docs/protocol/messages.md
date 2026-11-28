@@ -275,10 +275,10 @@ step 6).
 Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams and 16 MiB of received
 data not yet taken (1 MiB per stream, its window); all connections to one resource together at
 most 128 streams and 16 MiB; app connections of one host together at most 512 streams, and while
-they hold 64 MiB no new app stream is admitted. Terminal connections are outside the host-wide
-limits. A SYN beyond a limit is reset `{code: "busy", message: "busy"}` before admission; a
-frame beyond a connection's or resource's bytes resets its stream with the same `busy`. The reset
-names no limit and nothing of other connections.
+they hold 64 MiB no new app stream is admitted; past 128 MiB a frame is refused unless its stream
+holds under 64 KiB. Terminal connections are outside the host-wide limits. A SYN beyond a limit
+is reset `{code: "busy", message: "busy"}` before admission; a frame beyond a byte limit
+resets its stream with the same `busy`. The reset names no limit.
 
 ## Decoding
 
