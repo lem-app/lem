@@ -17,7 +17,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +26,6 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
-	"github.com/lem-app/lem/internal/agent/hostagent"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -222,32 +220,5 @@ func TestStatusAndAgentRunForAHostileOrRevokedState(t *testing.T) {
 	code, _, stderr := lem(t, "agent", "run")
 	if code != exitRevoked || !strings.Contains(stderr, "run lem enroll") {
 		t.Fatalf("agent run on a revoked machine: %d %q", code, stderr)
-	}
-}
-
-// The interim resource side serves nothing, within the wire contract.
-func TestNoResourcesIsInert(t *testing.T) {
-	r := newNoResources()
-	if r.Exists(protocol.Ref{Kind: protocol.KindTerminal, ID: "trm_01J0000000000000000000000A"}) {
-		t.Fatal("exists")
-	}
-	if _, err := r.OpenTerminalStream(protocol.Grant{}, protocol.Ref{}, hostagent.AttachControl); err == nil {
-		t.Fatal("opened")
-	}
-	var got []hostagent.OperationUpdate
-	r.ApplyOperation(context.Background(), protocol.Grant{}, hostagent.Operation{}, func(u hostagent.OperationUpdate) { got = append(got, u) })
-	if len(got) != 1 || got[0].State != "failed" {
-		t.Fatalf("%+v", got)
-	}
-	if _, err := wire.Encode(wire.ChanControl, &wire.OperationResult{
-		Envelope: wire.Envelope{ID: "01J00000000000000000000000"}, RequestID: "01J00000000000000000000000",
-		State: got[0].State, Error: got[0].Error,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := wire.Encode(wire.ChanControl, &wire.InventorySnapshot{
-		Envelope: wire.Envelope{ID: "01J00000000000000000000000"}, StateID: r.Snapshot().StateID, Resources: []wire.InventoryItem{},
-	}); err != nil {
-		t.Fatal(err)
 	}
 }

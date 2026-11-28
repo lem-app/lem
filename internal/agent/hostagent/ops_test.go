@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -61,10 +62,13 @@ func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 	if rs[0].State != "running" || rs[1].State != "succeeded" {
 		t.Fatalf("states %s, %s", rs[0].State, rs[1].State)
 	}
+	// The façade gets the sealed VerifiedOperation: the exact bytes the
+	// permit's rqh covers (its idempotency key) and the verifier's parse.
 	op := <-h.res.opsDone
-	if op.Key != "key-1" || op.Kind != protocol.ActTerminalCreate || op.Target != (protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}) ||
-		op.TerminalCreate == nil || op.TerminalCreate.Label != "work" || op.RequestHash != protocol.RequestHash([]byte(createDoc)) {
-		t.Fatalf("façade got %+v", op)
+	d := op.Document()
+	if !op.Valid() || d.Key != "key-1" || d.Kind != protocol.ActTerminalCreate || d.Target != (protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}) ||
+		!strings.Contains(string(d.Args), `"label":"work"`) || string(op.Request()) != createDoc {
+		t.Fatalf("façade got %+v %s", d, op.Request())
 	}
 }
 
@@ -95,17 +99,12 @@ func TestOperationRefusals(t *testing.T) {
 	}
 	for _, c := range cases {
 		r := h.results(h.operation(c.doc, c.permit), 1)[0]
-		if r.State != "failed" || r.Error == nil || *r.Error != *opNotFound || r.Key != "" || r.Reason != c.reason {
+		if r.State != "failed" || r.Error == nil || *r.Error != *resource.NotFound().Wire() || r.Key != "" || r.Reason != c.reason {
 			t.Errorf("%s: %+v (error %+v)", c.name, r, r.Error)
 		}
 	}
-	// Verified, but args the contract refuses: the owner learns it, with
-	// the key and no reason.
-	bad := `{"key":"key-3","kind":"terminal.create","target":{"kind":"machine","id":"m_test"},"args":{"label":"a#b","cols":80,"rows":24}}`
-	r := h.results(h.operation(bad, h.cp.opPermit(t, []byte(bad), "key-3", protocol.ActTerminalCreate, testMachine, nil)), 1)[0]
-	if r.Error == nil || r.Error.Code != "invalid_argument" || r.Key != "key-3" || r.Reason != "" {
-		t.Fatalf("invalid args: %+v", r)
-	}
+	// Args the contract refuses (a label with #) are the resource side's
+	// to refuse, with the key (internal/agent/resources T12, T24).
 	select {
 	case op := <-h.res.opsDone:
 		t.Fatalf("a refused operation reached the façade: %+v", op)

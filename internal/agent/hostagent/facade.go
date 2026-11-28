@@ -17,51 +17,87 @@ package hostagent
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/netip"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/streamtype"
+	"github.com/gorilla/websocket"
+
+	"github.com/lem-app/lem/internal/agent/resources"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Resources is what the transport needs from the resource side (ADR-0004
 // §4, §6.3, §8, §9): terminals, app routes, durable state and operations
-// live behind it. The transport authenticates, verifies permits, admits
-// streams and operations against the Grant, and only then calls in.
+// live behind it. In the agent it is the resources.Manager (FromManager);
+// this package's tests use a fake.
 //
-// Every method is called after the corresponding admission step passed,
-// except Exists, which is part of admission. None may call back into the
-// transport.
+// The transport authenticates, verifies permits and runs its own first
+// admission pass against the lease; the resource side admits again
+// (ADR-0004 §6.3 steps 1-6) with the verifier's own values, and its
+// refusals are resource.Error values: resource.NotFound() for steps 1-5,
+// whose code and message alone build the stream reset.
 type Resources interface {
 	// Hello is what hello reports about local state.
-	Hello() HelloInfo
+	Hello(ctx context.Context) HelloInfo
 	// Snapshot is the current inventory, already reduced to the ADR-0004
-	// §9 allowlist: nothing outside wire.InventoryItem leaves the agent.
-	Snapshot() Inventory
-	// Changed is signalled when the inventory changed; the transport then
-	// sends a snapshot, debounced to 1 s. Sends on it must not block.
+	// §9 allowlist. ok is false while degraded: no snapshot is sent.
+	Snapshot() (inv Inventory, ok bool)
+	// Changed is signalled (already debounced) when the inventory changed.
 	Changed() <-chan struct{}
 
 	// Exists reports whether ref names an existing, active resource of
-	// that kind (ADR-0002 §8.3 item 8, ADR-0004 §6.3 step 5). It runs with
-	// verifier locks held, so it must answer from memory and not block.
+	// that kind (ADR-0002 §8.3 item 8). It runs with verifier locks held,
+	// so it must answer from memory and not block.
 	Exists(ref protocol.Ref) bool
+	// Replay is VerifierConfig.Replay (ADR-0002 §8.3 item 8's exception):
+	// an exact resend of a finished operation on a resource now gone.
+	Replay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool
 
-	// OpenTerminalStream returns the handler for one admitted terminal
-	// stream (ADR-0004 §4.1.3): one attachment, its DAT, FIN and reset. It
-	// must not block; the attach itself runs in the handler's OnSYN. An
-	// error is a *StreamError with the step-6 code (unavailable, ...).
-	OpenTerminalStream(g protocol.Grant, ref protocol.Ref, mode AttachMode) (streamtype.StreamHandler, error)
-	// OpenAppStream is the same for one admitted http or websocket stream
-	// of an app route (ADR-0004 §4.2).
-	OpenAppStream(g protocol.Grant, ref protocol.Ref, typ StreamType) (streamtype.StreamHandler, error)
+	// SetOrigins takes hello_ack's origin_suffix and origin_port (the
+	// Origin rule's input, ADR-0003 §6.2).
+	SetOrigins(suffix string, port int) error
+	// HelloAck persists hello_ack.policy_epoch; it only ever raises it.
+	HelloAck(epoch uint64) error
+	// PolicyRevoke persists policy.revoke (ADR-0002 §10): the epoch, and
+	// each permit ID for 180 s of CP time from cpNow.
+	PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error
 
-	// ApplyOperation runs one admitted operation (ADR-0004 §3.4). It
-	// reports each state change, accept (queued or running) and finish,
-	// through report, which may be called from any goroutine; it may
-	// return before the operation finishes. g has passed AdmitOp's checks
-	// and op is the verified request document.
-	ApplyOperation(ctx context.Context, g protocol.Grant, op Operation, report func(OperationUpdate))
+	// OpenTerminalStream attaches to a terminal for one admitted
+	// "terminal" stream (ADR-0004 §4.1.3). It may block briefly (tmux).
+	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error)
+	// OpenAppStream binds one admitted "http" or "websocket" stream to the
+	// app's fixed upstream (ADR-0004 §4.2).
+	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
+
+	// ApplyOperation runs one verified operation (ADR-0004 §3.4) and
+	// returns its operation.result for the request whose envelope id is
+	// requestID; accepted, if called, carries the running result first.
+	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
+}
+
+// TerminalStream is one attachment (resources.TerminalStream): Read gives
+// output, Write sends input, Resize sets the PTY size; Close is what a
+// FIN, a reset or the end of the stream calls. Done is closed when the
+// attach client exited or the stream was closed (lease end, revocation,
+// terminal.stop); Exit is then the exit trailer.
+type TerminalStream interface {
+	io.ReadWriteCloser
+	Resize(cols, rows uint16)
+	Done() <-chan struct{}
+	Exit() []byte
+}
+
+// AppUpstream is one app stream's way to its fixed upstream
+// (resources.AppUpstream). The Origin rule lives there: RoundTrip and
+// DialWebSocket get the browser's Origin unchanged.
+type AppUpstream interface {
+	RoundTrip(req *http.Request) (*http.Response, error)
+	DialWebSocket(ctx context.Context, path, rawQuery string, h http.Header) (*websocket.Conn, *http.Response, error)
+	Done() <-chan struct{}
+	Close() error
 }
 
 // HelloInfo is the local-state part of hello (ADR-0004 §8, §9).
@@ -96,40 +132,61 @@ const (
 	StreamWebSocket StreamType = "websocket"
 )
 
-// StreamError is the resource side's refusal of an admitted stream: the
-// step-6 code that the owner may see (ADR-0004 §6.3, §7).
-type StreamError struct{ Code string }
+// FromManager is the agent's Resources: the resource side's façade.
+func FromManager(m *resources.Manager) Resources { return managerResources{m} }
 
-func (e *StreamError) Error() string { return "stream refused: " + e.Code }
+type managerResources struct{ m *resources.Manager }
 
-// Operation is a verified operation request (ADR-0004 §3.4, §9), built
-// only from what PermitVerifier.ForOperationRequest returned and the
-// contract's strict decoding of the same bytes. Exactly one of the args
-// pointers is set for the *.create kinds; neither for stop and delete.
-type Operation struct {
-	Key            string
-	Kind           protocol.Action
-	Target         protocol.Ref // the machine, for *.create
-	RequestHash    [32]byte
-	TerminalCreate *wire.TerminalCreateArgs
-	AppCreate      *wire.AppCreateArgs
+func (r managerResources) Hello(ctx context.Context) HelloInfo {
+	h := r.m.Hello(ctx)
+	return HelloInfo{StateID: h.StateID, InventorySeq: h.InventorySeq, Degraded: h.Degraded, Capabilities: h.Capabilities}
 }
 
-// OperationUpdate is one state change of an operation. Error.Message is
-// fixed text the resource side wrote; there is no detail member, so
-// nothing local can leak through it.
-type OperationUpdate struct {
-	OpID   string // "op_…"
-	State  string // queued, running, succeeded, failed
-	Target *wire.Ref
-	Error  *wire.OpError
+func (r managerResources) Snapshot() (Inventory, bool) {
+	s, ok := r.m.Snapshot()
+	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources}, ok
 }
 
-// PolicyStore is the persisted policy state (ADR-0004 §6.2): the verifier
-// reads it, the control channel changes it. Apply and Prune persist
-// before the read methods see the change.
-type PolicyStore interface {
-	protocol.PolicyState
-	Apply(epoch uint64, ids []string, notAfter time.Time) (changed bool, err error)
-	Prune(now time.Time) error
+func (r managerResources) Changed() <-chan struct{}     { return r.m.Changes() }
+func (r managerResources) Exists(ref protocol.Ref) bool { return r.m.ResourceExists(ref) }
+
+func (r managerResources) Replay(p protocol.Principal, key string, h [32]byte, res protocol.Ref) bool {
+	return r.m.OperationReplay(p, key, h, res)
+}
+
+func (r managerResources) SetOrigins(suffix string, port int) error {
+	return r.m.SetOrigins(resources.Origins{Suffix: suffix, Port: port})
+}
+
+func (r managerResources) HelloAck(epoch uint64) error { return r.m.HelloAck(epoch) }
+
+func (r managerResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Time) error {
+	return r.m.PolicyRevoke(epoch, ids, cpNow)
+}
+
+func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error) {
+	s, err := r.m.OpenTerminalStream(ctx, l, ref, "control", cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error) {
+	// No client address is passed, so the upstream never sees an
+	// X-Forwarded-For (ADR-0004 implementation notes C4).
+	u, err := r.m.OpenAppStream(ctx, l, ref, netip.Addr{})
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
+	o := r.m.ApplyOperation(ctx, op, func(o resources.Outcome) {
+		if accepted != nil {
+			accepted(o.Result(requestID))
+		}
+	})
+	return o.Result(requestID)
 }

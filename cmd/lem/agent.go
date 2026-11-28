@@ -17,25 +17,42 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/hostagent"
-	"github.com/lem-app/lem/internal/agent/streamtype"
-	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/wire"
+	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/agent/resources/state"
 )
 
+// runAgent is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
+// §11; the resources package doc): the state directory is checked (T36),
+// the identity is loaded, state.json is opened, the resource side is built
+// (restart reconciliation runs here), and only then is the permit
+// verifier made, over state.json as its policy state, the resource side's
+// ResourceExists and its Replay hook, and the control channel run.
 func runAgent(stderr io.Writer) int {
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
-	dir, err := openState()
+	path, err := devstate.DefaultPath()
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	// T36: refuse root and a directory that is not ours, and fix its mode,
+	// before anything in it is read.
+	if err := state.CheckDir(path, os.Geteuid()); err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	dir, err := devstate.Open(path)
 	if err != nil {
 		say(logger, "%v", err)
 		return 1
@@ -63,23 +80,55 @@ func runAgent(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	pol, err := dir.OpenPolicy()
+	// Enrolled, so key material is present: a missing or corrupt
+	// state.json is state loss (ADR-0004 §8).
+	store, opened, err := state.Open(path, true, time.Now())
 	if err != nil {
-		say(logger, "%v", err)
+		say(logger, "state: %v", err)
 		return 1
 	}
-	a, err := hostagent.New(hostagent.Config{
-		Dir: dir, Key: key, Enrollment: enr, Policy: pol,
-		Resources:    newNoResources(),
-		AgentVersion: "lem-" + version,
-		Logger:       logger,
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The resource side needs CP time (operation grants expire in it),
+	// which the verifier keeps; the verifier needs the resource side.
+	var agent atomic.Pointer[hostagent.Agent]
+	journal := state.OpenJournal(path)
+	defer journal.Close()
+	m, err := resources.New(ctx, resources.Config{
+		MachineID: enr.MachineID,
+		Owner:     enr.Principal(),
+		CPNow: func() (time.Time, bool) {
+			if a := agent.Load(); a != nil {
+				return a.CPNow()
+			}
+			return time.Time{}, false
+		},
+		Store: store, Opened: opened, Journal: journal,
+		AgentUID: uint32(os.Getuid()),
+		TmuxBin:  os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
 	})
 	if err != nil {
 		say(logger, "%v", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	defer m.Close()
+	a, err := hostagent.New(hostagent.Config{
+		Dir: dir, Key: key, Enrollment: enr,
+		Policy:       store,
+		Resources:    hostagent.FromManager(m),
+		AgentVersion: "lem-" + version,
+		Logger:       logger,
+	})
+	if err != nil {
+		say(logger, "%v", err)
+		if errors.Is(err, hostagent.ErrRevoked) {
+			return exitRevoked
+		}
+		return 1
+	}
+	agent.Store(a)
+	go m.Run(ctx)
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
 		say(logger, "%v", err)
@@ -94,43 +143,6 @@ func runAgent(stderr io.Writer) int {
 // exitRevoked is lem agent run's status when the machine was removed by
 // its owner, so a supervisor can be told not to restart it.
 const exitRevoked = 3
-
-// noResources is the resource side until the halves are joined.
-//
-// INTERIM (integration): the resource side's façade (tmux terminals,
-// app routes, state.json, operations) replaces this. It serves nothing:
-// an empty inventory, every stream unavailable, every operation failed.
-type noResources struct{ stateID string }
-
-func newNoResources() *noResources {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return &noResources{stateID: protocol.EncodeBase64URL(b)}
-}
-
-func (r *noResources) Hello() hostagent.HelloInfo { return hostagent.HelloInfo{StateID: r.stateID} }
-
-func (r *noResources) Snapshot() hostagent.Inventory {
-	return hostagent.Inventory{StateID: r.stateID}
-}
-
-func (r *noResources) Changed() <-chan struct{} { return nil }
-
-func (r *noResources) Exists(protocol.Ref) bool { return false }
-
-func (r *noResources) OpenTerminalStream(protocol.Grant, protocol.Ref, hostagent.AttachMode) (streamtype.StreamHandler, error) {
-	return nil, &hostagent.StreamError{Code: "unavailable"}
-}
-
-func (r *noResources) OpenAppStream(protocol.Grant, protocol.Ref, hostagent.StreamType) (streamtype.StreamHandler, error) {
-	return nil, &hostagent.StreamError{Code: "unavailable"}
-}
-
-func (r *noResources) ApplyOperation(_ context.Context, _ protocol.Grant, _ hostagent.Operation, report func(hostagent.OperationUpdate)) {
-	report(hostagent.OperationUpdate{State: "failed", Error: &wire.OpError{Code: "unavailable", Message: "unavailable", Retryable: true}})
-}
-
-var _ hostagent.Resources = (*noResources)(nil)
 
 func runStatus(stdout, stderr io.Writer) int {
 	dir, err := openState()

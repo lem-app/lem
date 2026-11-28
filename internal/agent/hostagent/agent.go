@@ -46,12 +46,14 @@ import (
 var ErrRevoked = errors.New("this machine was removed by its owner; to use it again, move the state directory aside and run lem enroll")
 
 // Config is everything the agent needs. Dir, Key, Enrollment, Policy and
-// Resources are required.
+// Resources are required. Policy is the read side of the persisted policy
+// state (ADR-0004 §6.2: the resource side's state.json, which Resources
+// writes through HelloAck and PolicyRevoke).
 type Config struct {
 	Dir          *devstate.Dir
 	Key          *devstate.DeviceKey
 	Enrollment   *devstate.Enrollment
-	Policy       PolicyStore
+	Policy       protocol.PolicyState
 	Resources    Resources
 	AgentVersion string // printable ASCII, at most 64 bytes
 
@@ -145,6 +147,7 @@ func New(cfg Config) (*Agent, error) {
 		Owner:      e.Principal(),
 		Policy:     cfg.Policy,
 		Resources:  cfg.Resources.Exists,
+		Replay:     cfg.Resources.Replay,
 		Clock:      cfg.Clock,
 	})
 	if err != nil {
@@ -218,6 +221,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		delay = min(delay*2, a.cfg.BackoffMax)
 	}
 }
+
+// CPNow is control-plane time (ADR-0002 §7.3), anchored at the last
+// hello_ack; false before the first one. The resource side reads it for
+// operation grants.
+func (a *Agent) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
 
 // jitter is d ±20 %.
 func jitter(d time.Duration) time.Duration {

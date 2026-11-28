@@ -19,91 +19,52 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// opNotFound is the error of every refused operation request: the same
-// fixed text whatever the reason, which goes only into the audit-only
-// reason member (ADR-0004 §6.3, §9).
-var opNotFound = &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}
-
-// onOperation handles operation.request (ADR-0002 §8.2, ADR-0004 §9): the
-// exact request bytes are hashed and the permit verified against that
-// hash by ForOperationRequest before anything parses them; the agent then
-// acts only on what that returned, with the args read by the contract's
-// strict decoder from the same bytes.
+// onOperation handles operation.request (ADR-0002 §8.2, ADR-0004 §9). The
+// exact request bytes are hashed and the permit verified against that hash
+// by VerifyOperationRequest before anything parses them; the resource side
+// then acts only on the VerifiedOperation, which carries those same bytes
+// (idempotency keys on their RequestHash) and the strictly decoded
+// document. A refused permit or document gets not_found with no key, and
+// the §8.3 code only in the audit-only reason member.
 func (a *Agent) onOperation(m *wire.OperationRequestMsg) {
-	refuse := func(reason protocol.Reason) {
-		a.send(&wire.OperationResult{
-			Envelope: env(), RequestID: m.ID, State: "failed", Error: opNotFound, Reason: string(reason),
-		})
+	refuse := func(err error) {
+		r := wire.OperationResult{RequestID: m.ID, State: "failed", Error: resource.NotFound().Wire(), Reason: string(protocol.ReasonMalformed)}
+		var re *protocol.RejectError
+		if errors.As(err, &re) {
+			r.Reason = string(re.Reason)
+			a.logf("operation %s: permit refused: %s (%s)", m.ID, re.Reason, re.Detail)
+		}
+		r.Envelope = env()
+		a.send(&r)
 	}
 	raw, err := protocol.DecodeBase64URL(m.Request)
 	if err != nil {
-		refuse(protocol.ReasonMalformed)
+		refuse(err)
 		return
 	}
-	g, doc, err := a.verifier.ForOperationRequest([]byte(m.Permit), raw)
+	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw)
 	if err != nil {
-		var re *protocol.RejectError
-		reason := protocol.ReasonMalformed
-		if errors.As(err, &re) {
-			reason = re.Reason
-			a.logf("operation %s: permit refused: %s (%s)", m.ID, re.Reason, re.Detail)
-		}
-		refuse(reason)
+		refuse(err)
 		return
 	}
-	op := Operation{Key: doc.Key, Kind: doc.Kind, Target: doc.Target, RequestHash: protocol.RequestHash(raw)}
-	v, err := wire.Decode(wire.ChanOperation, "", raw)
-	if err != nil {
-		a.send(&wire.OperationResult{
-			Envelope: env(), RequestID: m.ID, Key: doc.Key, State: "failed",
-			Error: &wire.OpError{Code: "invalid_argument", Message: "invalid argument"},
-		})
-		return
-	}
-	var key, kind string
-	var target wire.Ref
-	switch d := v.(type) {
-	case *wire.TerminalCreate:
-		key, kind, target, op.TerminalCreate = d.Key, d.Kind, d.Target, &d.Args
-	case *wire.AppCreate:
-		key, kind, target, op.AppCreate = d.Key, d.Kind, d.Target, &d.Args
-	case *wire.TerminalStop:
-		key, kind, target = d.Key, d.Kind, d.Target
-	case *wire.AppDelete:
-		key, kind, target = d.Key, d.Kind, d.Target
-	}
-	// The two readings of the same bytes must agree; the verified one is
-	// what the operation uses.
-	if key != doc.Key || protocol.Action(kind) != doc.Kind || target.Kind != string(doc.Target.Kind) || target.ID != doc.Target.ID {
-		refuse(protocol.ReasonOperation)
-		return
-	}
-	// AdmitOp step 1 (ADR-0004 §6.3; implementation notes N5): the policy
-	// state is read again immediately before the operation runs.
 	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
-		h(g)
-	}
-	pol := a.cfg.Policy
-	if pol.Revoked(g.PermitID) || g.PolicyEpoch < pol.PolicyEpochMax() {
-		refuse(protocol.ReasonRevoked)
-		return
-	}
-	if g.Principal != a.verifier.Owner() {
-		refuse(protocol.ReasonPrincipal)
-		return
+		h(op.Grant())
 	}
 	ctx := a.opsCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	a.cfg.Resources.ApplyOperation(ctx, g, op, func(u OperationUpdate) {
-		a.send(&wire.OperationResult{
-			Envelope: env(), RequestID: m.ID, Key: doc.Key,
-			OpID: u.OpID, State: u.State, Target: u.Target, Error: u.Error,
-		})
+	// The resource side re-reads the policy state, checks the principal,
+	// the scope and the resource (ADR-0004 §6.3 AdmitOp), and runs it.
+	final := a.cfg.Resources.ApplyOperation(ctx, op, m.ID, func(r wire.OperationResult) {
+		r.Envelope = env()
+		a.send(&r)
 	})
+	final.Envelope = env()
+	a.send(&final)
 }

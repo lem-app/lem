@@ -216,7 +216,9 @@ func (c *ctrl) handshake() error {
 		return err
 	}
 
-	hi := a.cfg.Resources.Hello()
+	hctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	hi := a.cfg.Resources.Hello(hctx)
+	cancel()
 	caps := hi.Capabilities
 	if caps == nil {
 		caps = []wire.Capability{}
@@ -245,7 +247,12 @@ func (c *ctrl) handshake() error {
 	if !slices.Contains(supportedProto, ack.Proto) {
 		return &protoError{code: wire.CloseVersion, reason: "hello_ack.proto was not offered"}
 	}
-	a.applyPolicy(ack.PolicyEpoch, nil)
+	// The resource-origin configuration comes before anything can be
+	// routed to this session, so every app stream it opens has it.
+	if err := a.cfg.Resources.SetOrigins(ack.OriginSuffix, ack.OriginPort); err != nil {
+		return violation("hello_ack origin configuration refused")
+	}
+	a.applyEpoch(ack.PolicyEpoch)
 	// Each session re-anchors CP time, in either direction (§7.3).
 	reg := a.verifier.SetSession(protocol.Session{
 		Anchors: set,
@@ -257,7 +264,6 @@ func (c *ctrl) handshake() error {
 			return err
 		}
 	}
-	a.pruneRevoked()
 	return nil
 }
 
@@ -419,7 +425,6 @@ func (c *ctrl) keepalive() {
 			if err != nil {
 				return
 			}
-			c.a.pruneRevoked()
 		}
 	}
 }
@@ -450,7 +455,10 @@ func (c *ctrl) inventory() {
 }
 
 func (c *ctrl) sendSnapshot() {
-	inv := c.a.cfg.Resources.Snapshot()
+	inv, ok := c.a.cfg.Resources.Snapshot()
+	if !ok {
+		return // degraded: the CP keeps its last view (ADR-0004 §8)
+	}
 	items := inv.Items
 	if items == nil {
 		items = []wire.InventoryItem{}
@@ -468,39 +476,29 @@ func (a *Agent) onRevoke(m *wire.PolicyRevoke) {
 	if !ok {
 		now = a.cfg.WallClock()
 	}
-	changed, err := a.cfg.Policy.Apply(m.Epoch, m.PermitIDs, now.Add(protocol.RevocationRetention))
-	if err != nil {
+	// The resource side persists it (state.json; entries past their
+	// retention are pruned on the same write) before the verifier re-reads.
+	if err := a.cfg.Resources.PolicyRevoke(m.Epoch, m.PermitIDs, now); err != nil {
 		// The revocation could not be made durable: fail closed on every
 		// connection rather than keep one that should have ended.
 		a.logf("policy.revoke: persist: %v; closing every connection", err)
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 		return
 	}
-	if changed {
-		a.policyGen.Add(1)
-		a.verifier.PolicyChanged()
-	}
+	a.policyGen.Add(1)
+	a.verifier.PolicyChanged()
 }
 
-// applyPolicy raises policy_epoch_max from hello_ack (never lowers it).
-func (a *Agent) applyPolicy(epoch uint64, ids []string) {
-	changed, err := a.cfg.Policy.Apply(epoch, ids, time.Time{})
-	if err != nil {
+// applyEpoch raises policy_epoch_max from hello_ack (never lowers it).
+func (a *Agent) applyEpoch(epoch uint64) {
+	before := a.cfg.Policy.PolicyEpochMax()
+	if err := a.cfg.Resources.HelloAck(epoch); err != nil {
 		a.logf("policy: persist epoch %d: %v; closing every connection", epoch, err)
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonEpoch})
 		return
 	}
-	if changed {
+	if a.cfg.Policy.PolicyEpochMax() != before {
 		a.policyGen.Add(1)
-		a.verifier.PolicyChanged()
 	}
-}
-
-// pruneRevoked drops revoked IDs past their retention, on CP time (§7.3).
-func (a *Agent) pruneRevoked() {
-	if now, ok := a.verifier.CPNow(); ok {
-		if err := a.cfg.Policy.Prune(now); err != nil {
-			a.logf("policy: prune: %v", err)
-		}
-	}
+	a.verifier.PolicyChanged()
 }

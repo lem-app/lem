@@ -17,8 +17,8 @@ package hostagent
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/agent/session"
 	"github.com/lem-app/lem/internal/agent/streamtype"
 	"github.com/lem-app/lem/internal/protocol"
@@ -27,18 +27,38 @@ import (
 // refuseNotFound is the one refusal for ADR-0004 §6.3 steps 1-5: a dead
 // lease, another principal, a resource or action outside the permit, a
 // missing resource, an unknown type or an unreadable SYN all reset the
-// stream with these exact bytes, indistinguishable from a resource that
-// does not exist.
-var refuseNotFound = &session.Refusal{Code: "not_found", Message: "not found"}
+// stream with these exact bytes, built only from resource.NotFound(), so
+// they are indistinguishable from a resource that does not exist (T1).
+var refuseNotFound = func() *session.Refusal {
+	e := resource.NotFound()
+	return &session.Refusal{Code: string(e.Code), Message: e.Message}
+}()
 
 // stepSixMessages are the fixed texts of the codes the owner may see
-// (step 6, and view mode in the alpha).
+// (step 6, view mode in the alpha, and the Origin rule's refusal of a
+// WebSocket open). Nothing the resource side wrote, and nothing from a
+// peer, reaches a reset.
 var stepSixMessages = map[string]string{
 	"unsupported":       "unsupported",
 	"unavailable":       "unavailable",
 	"not_resolvable":    "not resolvable",
 	"foreign_listener":  "foreign listener",
 	"state_unavailable": "state unavailable",
+	"invalid_argument":  "invalid argument",
+	"permission_denied": "permission denied",
+}
+
+// refusalFor maps a resource-side error to the stream reset: not_found
+// (and anything unrecognised as a step 1-5 refusal) is the uniform one.
+func refusalFor(err error) *session.Refusal {
+	code := string(resource.CodeOf(err))
+	if code == string(resource.ErrNotFound) {
+		return refuseNotFound
+	}
+	if msg, ok := stepSixMessages[code]; ok {
+		return &session.Refusal{Code: code, Message: msg}
+	}
+	return &session.Refusal{Code: "internal", Message: "internal error"}
 }
 
 // synHead is what admission reads from a SYN: its purpose, the resource
@@ -48,7 +68,10 @@ type synHead struct {
 	typ, resource, mode string
 }
 
-// admit is ADR-0004 §6.3 for one SYN, against this connection's lease.
+// admit is the transport's pass of ADR-0004 §6.3 for one SYN, against this
+// connection's lease. It runs on the data channel's receive path, so it
+// does not block: the resource side's own admission and the attach or
+// dial happen in the returned handler's OnSYN, on the stream's goroutine.
 func (hc *hostConn) admit(syn []byte) (streamtype.StreamHandler, *session.Refusal) {
 	a := hc.a
 	h, ref, act, r := hc.admitSteps(syn)
@@ -99,8 +122,6 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	if !a.cfg.Resources.Exists(ref) {
 		return nil, ref, act, refuseNotFound
 	}
-	var h streamtype.StreamHandler
-	var err error
 	if ref.Kind == protocol.KindTerminal {
 		switch AttachMode(head.mode) {
 		case AttachControl:
@@ -109,27 +130,12 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		default:
 			return nil, ref, act, refuseNotFound
 		}
-		h, err = a.cfg.Resources.OpenTerminalStream(g, ref, AttachControl)
-	} else {
-		h, err = a.cfg.Resources.OpenAppStream(g, ref, StreamType(head.typ))
+		return &terminalHandler{hc: hc, ref: ref}, ref, act, nil
 	}
-	// 6. The provider can attach or resolve it: its own code.
-	if err != nil {
-		var se *StreamError
-		if errors.As(err, &se) {
-			if msg, ok := stepSixMessages[se.Code]; ok {
-				return nil, ref, act, &session.Refusal{Code: se.Code, Message: msg}
-			}
-			if se.Code == "not_found" {
-				return nil, ref, act, refuseNotFound
-			}
-		}
-		return nil, ref, act, &session.Refusal{Code: "internal", Message: "internal error"}
+	if StreamType(head.typ) == StreamWebSocket {
+		return &wsHandler{hc: hc, ref: ref}, ref, act, nil
 	}
-	if h == nil {
-		return nil, ref, act, &session.Refusal{Code: "internal", Message: "internal error"}
-	}
-	return h, ref, act, nil
+	return &httpHandler{hc: hc, ref: ref}, ref, act, nil
 }
 
 func hasAction(as []protocol.Action, want protocol.Action) bool {

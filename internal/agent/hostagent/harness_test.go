@@ -50,7 +50,8 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	swsp "github.com/lem-app/lem/internal/agent/protocol"
-	"github.com/lem-app/lem/internal/agent/streamtype"
+	"github.com/lem-app/lem/internal/agent/resources/resource"
+	"github.com/lem-app/lem/internal/agent/resources/state"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -149,24 +150,34 @@ func (c *fakeClock) fire() {
 type openCall struct {
 	ref  protocol.Ref
 	kind string
-	mode AttachMode
+	cols uint16
+	rows uint16
 }
 
+// fakeResources is the resource side over a real state.Store (the policy
+// state, as in the agent), with in-memory resources: terminals that echo
+// their input as output, and an app whose upstream is an httptest server
+// (HTTP and a WebSocket echo at /ws) that records what reached it.
 type fakeResources struct {
 	mu      sync.Mutex
+	store   *state.Store
 	exists  map[protocol.Ref]bool
 	opens   []openCall
-	ops     []Operation
+	ops     []protocol.VerifiedOperation
 	openErr error
 	items   []wire.InventoryItem
 	seq     uint64
 	stateID string
+	suffix  string
+	port    int
 	changed chan struct{}
-	opsDone chan Operation
+	opsDone chan protocol.VerifiedOperation
 	block   chan struct{} // ApplyOperation waits on it when set
+	up      *fakeUpstreamServer
+	resizes [][2]uint16
 }
 
-func newFakeResources() *fakeResources {
+func newFakeResources(t *testing.T) *fakeResources {
 	return &fakeResources{
 		exists: map[protocol.Ref]bool{
 			{Kind: protocol.KindTerminal, ID: trmA}: true,
@@ -175,20 +186,21 @@ func newFakeResources() *fakeResources {
 		},
 		stateID: rand16(),
 		changed: make(chan struct{}, 1),
-		opsDone: make(chan Operation, 16),
+		opsDone: make(chan protocol.VerifiedOperation, 16),
+		up:      newFakeUpstreamServer(t),
 	}
 }
 
-func (r *fakeResources) Hello() HelloInfo {
+func (r *fakeResources) Hello(context.Context) HelloInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return HelloInfo{StateID: r.stateID, InventorySeq: r.seq}
 }
 
-func (r *fakeResources) Snapshot() Inventory {
+func (r *fakeResources) Snapshot() (Inventory, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...)}
+	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...)}, true
 }
 
 func (r *fakeResources) Changed() <-chan struct{} { return r.changed }
@@ -199,27 +211,56 @@ func (r *fakeResources) Exists(ref protocol.Ref) bool {
 	return r.exists[ref]
 }
 
-func (r *fakeResources) OpenTerminalStream(g protocol.Grant, ref protocol.Ref, mode AttachMode) (streamtype.StreamHandler, error) {
+func (r *fakeResources) Replay(protocol.Principal, string, [32]byte, protocol.Ref) bool { return false }
+
+func (r *fakeResources) SetOrigins(suffix string, port int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", mode: mode})
+	r.suffix, r.port = suffix, port
+	return nil
+}
+
+func (r *fakeResources) HelloAck(epoch uint64) error { return r.store.RaiseEpoch(epoch) }
+
+func (r *fakeResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Time) error {
+	return r.store.Revoke(epoch, ids, cpNow)
+}
+
+func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", cols: cols, rows: rows})
 	if r.openErr != nil {
 		return nil, r.openErr
 	}
-	return &echoHandler{typ: "terminal"}, nil
+	if _, live := l.Grant(); !live {
+		return nil, resource.NotFound()
+	}
+	ts := newEchoTerminal(r)
+	go func() {
+		select {
+		case <-l.Done():
+		case <-ts.Done():
+		}
+		_ = ts.Close()
+	}()
+	return ts, nil
 }
 
-func (r *fakeResources) OpenAppStream(g protocol.Grant, ref protocol.Ref, typ StreamType) (streamtype.StreamHandler, error) {
+func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.opens = append(r.opens, openCall{ref: ref, kind: string(typ)})
+	r.opens = append(r.opens, openCall{ref: ref, kind: "app"})
 	if r.openErr != nil {
 		return nil, r.openErr
 	}
-	return &echoHandler{typ: string(typ)}, nil
+	if _, live := l.Grant(); !live {
+		return nil, resource.NotFound()
+	}
+	return r.up.upstream(l), nil
 }
 
-func (r *fakeResources) ApplyOperation(_ context.Context, g protocol.Grant, op Operation, report func(OperationUpdate)) {
+func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block
@@ -227,10 +268,18 @@ func (r *fakeResources) ApplyOperation(_ context.Context, g protocol.Grant, op O
 	if block != nil {
 		<-block
 	}
+	doc := op.Document()
+	// The real resource side re-reads the policy state here (AdmitOp step
+	// 1); so does the fake, over the same store.
+	g := op.Grant()
+	if r.store.Revoked(g.PermitID) || g.PolicyEpoch < r.store.PolicyEpochMax() {
+		r.opsDone <- op
+		return wire.OperationResult{RequestID: requestID, Key: doc.Key, State: "failed", Error: resource.NotFound().Wire()}
+	}
 	target := &wire.Ref{Kind: "terminal", ID: trmB}
-	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
-	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target})
+	accepted(wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
 	r.opsDone <- op
+	return wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target}
 }
 
 func (r *fakeResources) openCount() int {
@@ -239,16 +288,154 @@ func (r *fakeResources) openCount() int {
 	return len(r.opens)
 }
 
-// echoHandler answers a SYN with a SYN carrying {"ok":true} and echoes DAT.
-type echoHandler struct{ typ string }
-
-func (h *echoHandler) Type() string           { return h.typ }
-func (h *echoHandler) OnConnect(string) error { return nil }
-func (h *echoHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
-	return s.WriteSYN([]byte(`{"ok":true}`))
+// echoTerminal is a terminal whose output is its input.
+type echoTerminal struct {
+	r      *fakeResources
+	out    chan []byte
+	done   chan struct{}
+	closed sync.Once
 }
-func (h *echoHandler) OnDAT(s streamtype.Stream, p []byte) error { return s.WriteDAT(p) }
-func (h *echoHandler) OnFIN(s streamtype.Stream, _ []byte) error { return s.WriteFIN(nil) }
+
+func newEchoTerminal(r *fakeResources) *echoTerminal {
+	return &echoTerminal{r: r, out: make(chan []byte, 64), done: make(chan struct{})}
+}
+
+func (e *echoTerminal) Read(p []byte) (int, error) {
+	select {
+	case b := <-e.out:
+		return copy(p, b), nil
+	case <-e.done:
+		return 0, io.EOF
+	}
+}
+
+func (e *echoTerminal) Write(p []byte) (int, error) {
+	select {
+	case e.out <- append([]byte(nil), p...):
+		return len(p), nil
+	case <-e.done:
+		return 0, io.ErrClosedPipe
+	}
+}
+
+func (e *echoTerminal) Resize(c, r uint16) {
+	e.r.mu.Lock()
+	e.r.resizes = append(e.r.resizes, [2]uint16{c, r})
+	e.r.mu.Unlock()
+}
+
+func (e *echoTerminal) Close() error           { e.closed.Do(func() { close(e.done) }); return nil }
+func (e *echoTerminal) Done() <-chan struct{}  { return e.done }
+func (e *echoTerminal) Exit() []byte           { return []byte(`{"exit_code":0}`) }
+
+// fakeUpstreamServer is the app: GET /hello answers "hello", POST /echo
+// echoes the body, /ws is a WebSocket echo that reports the Origin it saw.
+// Every request's Origin is recorded.
+type fakeUpstreamServer struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	origins []string
+}
+
+func newFakeUpstreamServer(t *testing.T) *fakeUpstreamServer {
+	f := &fakeUpstreamServer{}
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, Subprotocols: []string{"chat.v1"}}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.origins = append(f.origins, r.Header.Get("Origin"))
+		f.mu.Unlock()
+		switch r.URL.Path {
+		case "/ws":
+			c, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				mt, b, err := c.ReadMessage()
+				if err != nil {
+					return
+				}
+				if string(b) == "bye" {
+					_ = c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "bye"))
+					return
+				}
+				_ = c.WriteMessage(mt, b)
+			}
+		case "/echo":
+			http.SetCookie(w, &http.Cookie{Name: "a", Value: "1"})
+			http.SetCookie(w, &http.Cookie{Name: "b", Value: "2"})
+			w.Header().Set("Connection", "close")
+			_, _ = io.Copy(w, r.Body)
+		default:
+			_, _ = w.Write([]byte("hello " + r.URL.RequestURI()))
+		}
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeUpstreamServer) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.origins...)
+}
+
+// fakeUpstream is one app stream's upstream: it forwards to the server and
+// is closed with its lease. Origin passes through unchanged (the real
+// upstream's Origin rule is tested in internal/agent/resources).
+type fakeUpstream struct {
+	f    *fakeUpstreamServer
+	ctx  context.Context
+	stop context.CancelFunc
+}
+
+func (f *fakeUpstreamServer) upstream(l *protocol.ConnectionLease) *fakeUpstream {
+	ctx, cancel := context.WithCancel(context.Background())
+	u := &fakeUpstream{f: f, ctx: ctx, stop: cancel}
+	go func() {
+		select {
+		case <-l.Done():
+		case <-ctx.Done():
+		}
+		cancel()
+	}()
+	return u
+}
+
+func (u *fakeUpstream) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	out.URL.Scheme, out.URL.Host, out.Host, out.RequestURI = "http", strings.TrimPrefix(u.f.srv.URL, "http://"), "", ""
+	return http.DefaultTransport.RoundTrip(out)
+}
+
+func (u *fakeUpstream) DialWebSocket(ctx context.Context, path, query string, h http.Header) (*websocket.Conn, *http.Response, error) {
+	hdr := http.Header{}
+	var subs []string
+	for k, vs := range h {
+		switch strings.ToLower(k) {
+		case "origin", "cookie":
+			hdr[http.CanonicalHeaderKey(k)] = vs
+		case "sec-websocket-protocol":
+			for _, v := range vs {
+				subs = append(subs, strings.Split(v, ", ")...)
+			}
+		}
+	}
+	d := websocket.Dialer{Subprotocols: subs}
+	url := "ws" + strings.TrimPrefix(u.f.srv.URL, "http") + path
+	if query != "" {
+		url += "?" + query
+	}
+	c, resp, err := d.DialContext(ctx, url, hdr)
+	if err == nil {
+		go func() { <-u.ctx.Done(); _ = c.Close() }()
+	}
+	return c, resp, err
+}
+
+func (u *fakeUpstream) Done() <-chan struct{} { return u.ctx.Done() }
+func (u *fakeUpstream) Close() error          { u.stop(); return nil }
 
 // ---- fake control plane ----
 
@@ -431,7 +618,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 	if proto == 0 {
 		proto = 1
 	}
-	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch})
+	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch, OriginSuffix: "u.lem.test"})
 	if proto != 1 {
 		for {
 			if _, err := s.read(); err != nil {
@@ -647,7 +834,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{
-		t: t, o: o, cp: cp, res: newFakeResources(), dir: dir, key: key,
+		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key,
 		browsers: map[string]*browser{}, events: make(chan any, 4096),
 	}
 	if o.turn {
@@ -664,10 +851,16 @@ func (h *harness) start() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pol, err := h.dir.OpenPolicy()
+	// The policy state is the resource side's state.json, reopened on each
+	// start as the agent does.
+	store, _, err := state.Open(h.dir.Path(), true, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.res.mu.Lock()
+	h.res.store = store
+	h.res.mu.Unlock()
+	pol := store
 	hk := h.o.hooks
 	prevPC := hk.onNewPeerConnection
 	hk.onNewPeerConnection = func() {
@@ -1255,4 +1448,53 @@ func startTURN(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	return fmt.Sprintf("turn:127.0.0.1:%d?transport=udp", udp.LocalAddr().(*net.UDPAddr).Port)
+}
+
+// nextOn is the next frame on stream, skipping other streams' frames and
+// stream-0 control (window updates).
+func (b *browser) nextOn(stream uint32) swsp.Frame {
+	b.h.t.Helper()
+	for {
+		if f := b.next(); f.StreamID == stream {
+			return f
+		}
+	}
+}
+
+type responseMeta struct {
+	Status  int            `json:"status"`
+	Headers map[string]any `json:"headers"`
+}
+
+// response reads one HTTP response on stream: the SYN's metadata, then the
+// body to FIN.
+func (b *browser) response(stream uint32) (responseMeta, string) {
+	b.h.t.Helper()
+	var meta responseMeta
+	var body []byte
+	for {
+		f := b.nextOn(stream)
+		if f.IsSYN() {
+			if err := json.Unmarshal(f.Payload, &meta); err != nil {
+				b.h.t.Fatalf("response metadata %q: %v", f.Payload, err)
+			}
+		} else {
+			body = append(body, f.Payload...)
+		}
+		if f.IsFIN() {
+			return meta, string(body)
+		}
+	}
+}
+
+// waitFor polls cond until it holds, or fails the test after waitLong.
+func waitFor(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(waitLong)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

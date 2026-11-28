@@ -16,6 +16,7 @@
 package hostagent
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"regexp"
@@ -29,6 +30,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -40,12 +42,26 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	resp, reset := b.open(1, terminalSYN(trmA))
-	if reset != nil || !resp.IsSYN() || string(resp.Payload) != `{"ok":true}` {
+	if reset != nil || !resp.IsSYN() || len(resp.Payload) != 0 {
 		t.Fatalf("stream refused: %+v %s", reset, resp.Payload)
 	}
-	b.send(1, swsp.FlagDAT, []byte("echo me"))
-	if f := b.next(); f.StreamID != 1 || string(f.Payload) != "echo me" {
+	// [0 stdin][bytes] in, [1 stdout][bytes] out (term.js's framing).
+	b.send(1, swsp.FlagDAT, append([]byte{0}, "echo me"...))
+	if f := b.next(); f.StreamID != 1 || string(f.Payload) != "\x01echo me" {
 		t.Fatalf("echo: stream %d %q", f.StreamID, f.Payload)
+	}
+	// [4][cols u16 LE][rows u16 LE] is a resize.
+	b.send(1, swsp.FlagDAT, []byte{4, 132, 0, 50, 0})
+	waitFor(t, func() bool {
+		h.res.mu.Lock()
+		defer h.res.mu.Unlock()
+		return len(h.res.resizes) == 1 && h.res.resizes[0] == [2]uint16{132, 50}
+	}, "resize to 132x50")
+	// The browser's FIN ends the attachment; the host answers with its
+	// own FIN carrying the exit trailer.
+	b.send(1, swsp.FlagFIN, nil)
+	if f := b.next(); f.StreamID != 1 || !f.IsFIN() || string(f.Payload) != `{"exit_code":0}` {
+		t.Fatalf("after FIN: stream %d flags %d %q", f.StreamID, f.Flags, f.Payload)
 	}
 	got := h.sent(b.cid)
 	if got[0] != "offer" || !slices.Contains(got, "established") {
@@ -56,7 +72,7 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	}
 	h.res.mu.Lock()
 	defer h.res.mu.Unlock()
-	if c := h.res.opens[0]; c.ref != (protocol.Ref{Kind: protocol.KindTerminal, ID: trmA}) || c.mode != AttachControl {
+	if c := h.res.opens[0]; c.ref != (protocol.Ref{Kind: protocol.KindTerminal, ID: trmA}) || c.cols != 80 || c.rows != 24 {
 		t.Fatalf("façade call %+v", c)
 	}
 }
@@ -173,7 +189,7 @@ func TestN15InvalidPermitCreatesNoPeerConnection(t *testing.T) {
 		{"cid mismatch", func() (string, string) { p, _ := mint(trmA, nil)(); return p, rand16() }, "binding"},
 		{"other subject", mint(trmA, func(c *protocol.ConnectionClaims) { c.Subject = "u_mallory" }), "principal"},
 		{"old epoch", func() (string, string) {
-			if _, err := h.agent.cfg.Policy.Apply(3, nil, time.Time{}); err != nil {
+			if err := h.res.store.RaiseEpoch(3); err != nil {
 				t.Fatal(err)
 			}
 			return mint(trmA, nil)() // the fake CP still mints pev 0
@@ -318,10 +334,19 @@ func TestN18StreamAdmission(t *testing.T) {
 		t.Fatalf("view mode: %+v", reset)
 	}
 	h.res.mu.Lock()
-	h.res.openErr = &StreamError{Code: "unavailable"}
+	h.res.openErr = resource.Errorf(resource.ErrUnavailable, "terminal session is not running", "detail that must not leave")
 	h.res.mu.Unlock()
-	if _, reset := b.open(41, terminalSYN(trmA)); reset == nil || reset.Code != "unavailable" {
-		t.Fatalf("provider code: %+v", reset)
+	if f, reset := b.open(41, terminalSYN(trmA)); reset == nil || reset.Code != "unavailable" || reset.Message != "unavailable" ||
+		strings.Contains(string(f.Payload), "detail") || strings.Contains(string(f.Payload), "running") {
+		t.Fatalf("provider code: %+v %s", reset, f.Payload)
+	}
+	// The resource side's own step 1-5 refusal is the same uniform reset.
+	h.res.mu.Lock()
+	h.res.openErr = resource.NotFound()
+	h.res.mu.Unlock()
+	if f, reset := b.open(43, terminalSYN(trmA)); reset == nil ||
+		strings.Replace(string(f.Payload), `"stream_id":43`, `"stream_id":N`, 1) != string(first) {
+		t.Fatalf("resource-side not_found: %+v %s, want %s", reset, f.Payload, first)
 	}
 	h.res.mu.Lock()
 	h.res.openErr = nil
@@ -330,22 +355,89 @@ func TestN18StreamAdmission(t *testing.T) {
 	if _, reset := b.open(42, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" {
 		t.Fatalf("deleted resource: %+v", reset)
 	}
-	if n := h.res.openCount(); n != 1 {
-		t.Fatalf("façade opened %d streams, want 1 (the unavailable one)", n)
+	if n := h.res.openCount(); n != 2 {
+		t.Fatalf("façade opened %d streams, want 2 (the unavailable and the not_found one)", n)
 	}
 }
 
-// An app permit admits http and websocket streams for that app only.
+// An app permit admits http and websocket streams for that app only, and
+// both are framed as the runtime (connection.js) speaks them: the request
+// and its body out, {status, headers} and the body back; the WebSocket
+// open with its origin passed to the upstream unchanged (the Origin rule
+// is the resource side's), the subprotocol back, [type][message] both
+// ways, and the upstream's close code in the FIN.
 func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: appA})
-	for i, syn := range []string{
-		`{"type":"http","resource":"` + appA + `","method":"GET","pathname":"/","headers":{"accept":"*/*"}}`,
-		`{"type":"websocket","resource":"` + appA + `","pathname":"/ws","headers":{}}`,
-	} {
-		if _, reset := b.open(uint32(1+2*i), syn); reset != nil {
-			t.Fatalf("%s: %+v", syn, reset)
+
+	// GET, SYN|FIN: no body.
+	b.send(1, swsp.FlagSYN|swsp.FlagFIN, []byte(`{"type":"http","resource":"`+appA+`","method":"GET","pathname":"/x?y=1","headers":{"accept":"*/*"}}`))
+	meta, body := b.response(1)
+	if meta.Status != 200 || body != "hello /x?y=1" {
+		t.Fatalf("GET: %+v %q", meta, body)
+	}
+
+	// POST with a body in DAT frames, ended by FIN; Origin as the worker
+	// sends it for an attributed request.
+	b.send(3, swsp.FlagSYN, []byte(`{"type":"http","resource":"`+appA+`","method":"POST","pathname":"/echo","headers":{"origin":"https://own.example","content-type":"text/plain"},"contentLength":10}`))
+	b.send(3, swsp.FlagDAT, []byte("hello"))
+	b.send(3, swsp.FlagDAT, []byte("world"))
+	b.send(3, swsp.FlagFIN, nil)
+	meta, body = b.response(3)
+	if meta.Status != 200 || body != "helloworld" {
+		t.Fatalf("POST: %+v %q", meta, body)
+	}
+	if c, ok := meta.Headers["Set-Cookie"].([]any); !ok || len(c) != 2 {
+		t.Fatalf("two Set-Cookie values must stay a list: %#v", meta.Headers["Set-Cookie"])
+	}
+	if _, ok := meta.Headers["Connection"]; ok {
+		t.Fatal("a hop-by-hop header reached the browser")
+	}
+
+	// WebSocket.
+	resp, reset := b.open(5, `{"type":"websocket","resource":"`+appA+`","pathname":"/ws","headers":{"origin":"https://own.example","sec-websocket-protocol":"chat.v1, other"}}`)
+	if reset != nil || !resp.IsSYN() || string(resp.Payload) != `{"protocol":"chat.v1"}` {
+		t.Fatalf("websocket open: %+v %s", reset, resp.Payload)
+	}
+	b.send(5, swsp.FlagDAT, append([]byte{0}, "ping"...))
+	if f := b.nextOn(5); string(f.Payload) != "\x00ping" {
+		t.Fatalf("echo: %q", f.Payload)
+	}
+	big := make([]byte, 3*swsp.MaxChunkSize)
+	for i := range big {
+		big[i] = byte(i)
+	}
+	msg := append([]byte{1}, big...)
+	for off := 0; off < len(msg); off += swsp.MaxChunkSize {
+		end := min(off+swsp.MaxChunkSize, len(msg))
+		flags := uint16(swsp.FlagDAT)
+		if end < len(msg) {
+			flags |= swsp.FlagMORE
 		}
+		b.send(5, flags, msg[off:end])
+	}
+	var got []byte
+	for {
+		f := b.nextOn(5)
+		got = append(got, f.Payload...)
+		if !f.IsMORE() {
+			break
+		}
+	}
+	if !bytes.Equal(got, msg) {
+		t.Fatalf("a %d-byte binary message came back as %d bytes", len(msg), len(got))
+	}
+	b.send(5, swsp.FlagDAT, append([]byte{0}, "bye"...))
+	if f := b.nextOn(5); !f.IsFIN() || string(f.Payload) != `{"code":4001,"reason":"bye"}` {
+		t.Fatalf("close: flags %d %q", f.Flags, f.Payload)
+	}
+	for _, o := range h.res.up.seen() {
+		if o != "" && o != "https://own.example" {
+			t.Fatalf("the upstream saw Origin %q: the transport must pass it through", o)
+		}
+	}
+	if seen := h.res.up.seen(); len(seen) != 3 || seen[1] != "https://own.example" || seen[2] != "https://own.example" {
+		t.Fatalf("Origins at the upstream: %q", seen)
 	}
 	if _, reset := b.open(9, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" {
 		t.Fatalf("terminal under an app permit: %+v", reset)

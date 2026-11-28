@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -187,8 +188,7 @@ func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 		t.Fatalf("%d dials", n)
 	}
 	enr, _ := h.dir.LoadEnrollment()
-	pol, _ := h.dir.OpenPolicy()
-	if _, err := New(Config{Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: h.res}); !errors.Is(err, ErrRevoked) {
+	if _, err := New(Config{Dir: h.dir, Key: h.key, Enrollment: enr, Policy: h.res.store, Resources: h.res}); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("a revoked machine started again: %v", err)
 	}
 }
@@ -210,25 +210,23 @@ func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 	}
 }
 
-// S3 (A12): the policy is read again just before an operation runs, so a
-// revocation persisted after verification still stops it.
+// S3 (A12): a revocation persisted after verification still stops the
+// operation. The re-read itself is the resource side's (AdmitOp step 1;
+// internal/agent/resources); here the transport must hand the operation
+// over only after verification and relay the refusal, with no running
+// state and no key-less success.
 func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {
-	var pol atomic.Pointer[devstate.Policy]
+	var store atomic.Pointer[state.Store]
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeOpPolicyCheck: func(g protocol.Grant) {
-		if _, err := pol.Load().Apply(0, []string{g.PermitID}, time.Now().Add(time.Hour)); err != nil {
+		if err := store.Load().Revoke(0, []string{g.PermitID}, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}}})
-	pol.Store(h.agent.cfg.Policy.(*devstate.Policy))
+	store.Store(h.res.store)
 	permit := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
 	r := h.results(h.operation(createDoc, permit), 1)[0]
-	if r.Reason != "revoked" || r.Error == nil || r.Error.Code != "not_found" {
+	if r.State != "failed" || r.Error == nil || r.Error.Code != "not_found" {
 		t.Fatalf("%+v", r)
-	}
-	select {
-	case op := <-h.res.opsDone:
-		t.Fatalf("ran: %+v", op)
-	case <-time.After(200 * time.Millisecond):
 	}
 }
 

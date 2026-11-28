@@ -251,52 +251,6 @@ func TestEnrollmentRoundTripAndValidation(t *testing.T) {
 	}
 }
 
-func TestPolicyPersistsAndOnlyRaises(t *testing.T) {
-	d := openTemp(t)
-	p, err := d.OpenPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Unix(1_800_000_000, 0)
-	if ch, err := p.Apply(5, []string{"a", "b"}, now.Add(180*time.Second)); err != nil || !ch {
-		t.Fatalf("apply: %v %v", ch, err)
-	}
-	if ch, _ := p.Apply(3, nil, now); ch {
-		t.Fatal("a lower epoch counted as a change")
-	}
-	q, err := d.OpenPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if q.PolicyEpochMax() != 5 || !q.Revoked("a") || !q.Revoked("b") || q.Revoked("c") {
-		t.Fatal("policy state did not survive a reload")
-	}
-	if err := q.Prune(now.Add(180 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if q.Revoked("a") {
-		t.Fatal("prune kept an expired revocation")
-	}
-	r, _ := d.OpenPolicy()
-	if r.Revoked("a") || r.PolicyEpochMax() != 5 {
-		t.Fatal("prune was not persisted, or lost the epoch")
-	}
-}
-
-// A failed write leaves the in-memory state unchanged: a check never sees
-// what a crash could lose.
-func TestPolicyFailedWriteChangesNothing(t *testing.T) {
-	d := openTemp(t)
-	p, _ := d.OpenPolicy()
-	d.syncDir = func(string) error { return errors.New("injected") }
-	if _, err := p.Apply(9, []string{"z"}, time.Now()); err == nil {
-		t.Fatal("failed write not reported")
-	}
-	if p.PolicyEpochMax() != 0 || p.Revoked("z") {
-		t.Fatal("in-memory state changed although the write failed")
-	}
-}
-
 // A18: a state file that is not a regular file (here a FIFO) is refused,
 // and opening it does not block.
 func TestReadFileRefusesNonRegularFiles(t *testing.T) {
