@@ -658,6 +658,31 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 	return out, rows.Err()
 }
 
+// RevokeMachine removes a machine for good (ADR-0002 §10, §11): status
+// revoked, its policy epoch raised (every grant on it is void), its
+// continuity tokens cleared, and the audit event, in one transaction. Its
+// keys stay recorded, so they are refused at authentication (4010 with a
+// valid signature) and at any later enrollment start. It reports whether
+// the machine was active: revoking a revoked machine changes nothing.
+func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev audit.Event) (changed bool, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE machines SET status = 'revoked', revoked_at = ?,
+			policy_epoch = policy_epoch + 1, continuity_cur_hash = NULL, continuity_pending_hash = NULL
+			WHERE id = ? AND status = 'active'`, unix(now), id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		changed = true
+		ev.MachineID = id
+		return insertAudit(ctx, tx, now, ev)
+	})
+	return changed, err
+}
+
 // KeyEverRecorded reports whether any machine ever held pub.
 func (d *DB) KeyEverRecorded(ctx context.Context, pub []byte) (bool, error) {
 	var n int

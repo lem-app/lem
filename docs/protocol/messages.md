@@ -19,10 +19,10 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 |---|---|---|---|
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
-| [http](#http) | 18 | 256 KiB | `/v1/` in the path |
+| [http](#http) | 19 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 11 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 4 | 16 KiB | the carrying channel's |
-| **total** | **65** | | |
+| **total** | **66** | | |
 
 ## control
 
@@ -98,6 +98,7 @@ No envelope: the endpoint names the body.
 | `machine.list.response` | cp→browser | `GET /v1/machines → 200`. the dashboard's machine list | `machines` array of {machine_id: `str16`, alias: `label`, status: `"active"` \| `"revoked"`, online: boolean, key_version: `key_version`, last_seen?: `unix_ms`} (0..1000) | — | ADR-0002 §4; ADR-0004 §8 |
 | `resource.list.response` | cp→browser | `GET /v1/machines/{machine_id}/resources → 200 (409 not_reported before the machine's first snapshot)`. the CP's cached view of one machine; unknown lists resources absent since a state_id change. Labels come from the agent (format-checked on intake, as every agent message is): the dashboard renders them as text, never as markup | `machine_id` `str16`; `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `unknown` array of `resource_ref` (0..1000) | — | ADR-0004 §8, T37 |
 | `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin` | — | ADR-0002 §4 |
+| `machine.revoke.request` | browser→cp | `POST /v1/machines/{machine_id}/revoke (answers 204)`. the owner removes a machine (ADR-0002 §10, §11): step-up and the Origin check; idempotent, and the uniform not_found for anyone but the owner. The machine is revoked for good: its live connections close, its agent is closed with 4010 and its key is refused; it stays in machine.list with status revoked. The body is empty | empty body | — | ADR-0002 §10, §11 |
 | `auth.logout.request` | browser→cp | `POST /auth/logout (answers 204)`. sign-out, sent with keepalive before teardown; the body is empty | empty body | — | ADR-0002 §10; ADR-0003 §9.4 |
 | `problem` | cp→any | `4xx/5xx, application/problem+json`. every error; an unknown and an unauthorised resource get the identical not_found body | `type` `"about:blank"`; `title` string text 1..64 B; `status` integer 400..599; `code` `"bad_request"` \| `"unauthenticated"` \| `"reauth_required"` \| `"forbidden_origin"` \| `"not_found"` \| `"conflict"` \| `"too_large"` \| `"rate_limited"` \| `"unavailable"` \| `"not_reported"` \| `"internal"` \| `"authorization_pending"` \| `"slow_down"` \| `"expired_token"` \| `"access_denied"` | — | ADR-0002 §4; RFC 9457 |
 
@@ -205,7 +206,9 @@ agents upgrade apart from the CP. The dashboard and frames are served by the CP 
 
 - `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**:
   every version of either end sends and accepts them exactly as defined here, with `v: 1`.
-  `hello_ack` is included because it is sent before the chosen version takes effect.
+  `hello_ack` is included because it is sent before the chosen version takes effect. The freeze
+  takes effect at the first release; until then v1 may still be amended (`hello_ack` gained
+  `origin_suffix` and `origin_port` that way, ADR-0002 implementation notes N1).
 - `hello.proto` lists every version the agent speaks (1 to 8 of them) and always contains 1.
 - `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only
   that version's message types and members, with `v` equal to it. Anything else is still refused

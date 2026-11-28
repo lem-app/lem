@@ -958,9 +958,13 @@ types, generated vectors and catalogue together.
    (agent-transport review 2, note 2).
 9. **Defect found: an empty first inventory snapshot was not stored** (`internal/cp/live`,
    fixed with `TestEmptyFirstSnapshotIsStored`): a new machine stayed `not_reported`.
-10. **Gap, not built: removing a machine.** §10 and §11 have the owner remove a machine
-    (`status=revoked`, 4010); the hub's `MachineChanged` handles a revoked status, but neither
-    the contract nor the CP has a request that sets it, so "machine revoke closes live
-    terminals" cannot be exercised end to end. It needs a contract message (for example
-    `POST /v1/machines/{machine_id}/remove`, cookie-authenticated, owner, step-up, 204) and a
-    store method; left to the architect.
+10. **Contract: removing a machine** (the architect's ruling on the gap found here). §10 and §11
+    had the owner remove a machine, and the hub handled a revoked status, but no request set it.
+    The contract gains `machine.revoke.request` (`POST /v1/machines/{machine_id}/revoke`, empty
+    body, 204); §11 now gives the sequence. Choices: step-up is checked before the machine is
+    looked at, so the answer to a stranger does not depend on the machine; `authz.MachineRemove`
+    no longer needs an active machine, so a second revoke answers 204 and changes nothing; the
+    machine stays in `machine.list` with `status: revoked` (the contract's existing enum) rather
+    than disappearing, so the owner sees what happened. `TestMachineRevoke`,
+    `TestMachineRevokeByAnotherAccount` and `TestMachineRevokeChecks` (`internal/cp/live`) fail
+    without, in turn, the step-up check, the connection and session teardown, and the epoch raise.

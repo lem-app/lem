@@ -497,6 +497,9 @@ type ResourceListResponse struct {
 	Unknown   []Ref           `json:"unknown"`
 }
 
+// MachineRevokeRequest is the empty body of POST /v1/machines/{id}/revoke.
+type MachineRevokeRequest struct{}
+
 // LogoutRequest is the empty body of POST /auth/logout.
 type LogoutRequest struct{}
 

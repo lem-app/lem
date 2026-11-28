@@ -113,7 +113,7 @@ var actions = map[Action]struct {
 	MachineReplace: {KindMachine, true},
 	MachineConnect: {KindMachine, true},
 	MachineOperate: {KindMachine, true},
-	MachineRemove:  {KindMachine, true},
+	MachineRemove:  {KindMachine, false}, // idempotent: removing a removed machine answers as the first time
 }
 
 // Store is what Owner reads.

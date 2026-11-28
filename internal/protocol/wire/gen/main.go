@@ -460,8 +460,9 @@ func examples() map[string][]example {
 			ex("no-email", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://id.example", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin}),
 		},
-		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
-		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
+		"http/auth.logout.request":    {ex("ok", wire.LogoutRequest{})},
+		"http/machine.revoke.request": {ex("ok", wire.MachineRevokeRequest{})},
+		"http/problem":                {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
 
 		// frame
 		"frame/init": {
@@ -577,6 +578,7 @@ func handRejects(channel string) []Case {
 		return []Case{
 			rj("unknown-body", "enrollment.bypass", `{}`, "unknown body name"),
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
+			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),
 			rj("problem-forbidden", "problem", `{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}`, "there is no forbidden code for resources: not_found"),

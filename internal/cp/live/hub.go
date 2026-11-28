@@ -136,6 +136,7 @@ type Hub struct {
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
+	stepUpFresh      atomic.Pointer[func(store.Session) bool]
 
 	mu       sync.Mutex
 	agents   map[string]*agentSession // machine ID → its routable session
@@ -208,6 +209,7 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("POST /v1/operations", h.createOperation)
 	r.HandleCookie("GET /v1/machines", h.listMachines)
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
+	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
 }
 
 func ulidNow() string { return token.ULID(time.Now()) }

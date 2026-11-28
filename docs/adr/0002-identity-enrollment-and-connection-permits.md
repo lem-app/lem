@@ -745,7 +745,18 @@ a URL parameter**, and needs owner membership and step-up. In the confirm transa
 Audit and the UI record `machine.key_replaced` as "authorised by NAME, not by the old key". Browsers
 get the new key from the next `POST /v1/connections`.
 
-**Removing a machine:** `status=revoked`, socket closed with 4010.
+**Removing a machine:** `status=revoked`, socket closed with 4010. *Integration (the architect's
+ruling): the request is `POST /v1/machines/{machine_id}/revoke`, empty body, cookie session, the
+exact `Origin` and a fresh step-up (§4), checked before the machine is looked at; anyone but the owner
+gets the uniform `not_found`; a second revoke answers the same (204) and changes nothing. In one
+transaction the CP sets `status=revoked` and `revoked_at`, raises the machine's epoch (every grant on
+it is void), clears its continuity tokens and records `machine.revoked`. Then it ends the machine's
+connections (each browser gets `connection.closed{revoked}`) and closes its control session with
+4010. The keys stay recorded: authentication gets 4010 with a valid signature, and an enrollment
+start with the key gets 409. The agent records the revocation, closes every connection and exits
+with status 3, which `lem-agent.service` does not restart. The machine stays in the owner's list as
+`revoked`, the status `machine.list.response` already has; the same host enrols again only as a new
+machine, after its state directory is moved aside.*
 
 **Permit-signing keys** live in a file *(provisional)*.
 

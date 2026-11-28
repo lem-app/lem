@@ -320,3 +320,52 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 		Unknown   json.RawMessage `json:"unknown"`
 	}{id, inv.StateID, inv.Seq, inv.Resources, inv.Unknown})
 }
+
+// SetStepUp gives the hub the sign-in service's step-up rule (ADR-0002 §4:
+// a sensitive action needs a recent re-authentication). Until it is set,
+// no session counts as fresh.
+func (h *Hub) SetStepUp(fresh func(store.Session) bool) { h.stepUpFresh.Store(&fresh) }
+
+func (h *Hub) freshStepUp(s store.Session) bool {
+	f := h.stepUpFresh.Load()
+	return f != nil && (*f)(s)
+}
+
+// revokeMachine is POST /v1/machines/{machine_id}/revoke (ADR-0002 §10,
+// §11): the owner removes a machine for good. The body is empty; the
+// session needs a fresh step-up, checked before the machine is looked at
+// so the answer to a stranger does not depend on it; anyone but the owner
+// gets the uniform not_found. Revoked, the machine's epoch is raised, its
+// connections end (the browsers get connection.closed revoked), its agent
+// is closed with 4010 and its key is refused from then on. A second
+// revoke answers 204 and changes nothing.
+func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !httpx.EmptyBody(w, r, "machine.revoke.request") {
+		return
+	}
+	if !h.freshStepUp(p.Session) {
+		httpx.Problem(w, "reauth_required")
+		return
+	}
+	ctx, id := r.Context(), r.PathValue("machine_id")
+	t, err := h.az.Authorize(ctx, p, authz.MachineRemove, authz.Machine(id))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
+	changed, err := h.db.RevokeMachine(ctx, id, h.now(), audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID,
+		TenantID: t.Tenant.ID, SessionSID: p.Session.SID, ClientIP: ip})
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	if changed {
+		h.MachineChanged(ctx, id)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

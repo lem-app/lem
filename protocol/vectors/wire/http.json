@@ -677,6 +677,12 @@
       "ok": true
     },
     {
+      "id": "machine.revoke.request-ok",
+      "name": "machine.revoke.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "auth.logout.request-ok",
       "name": "auth.logout.request",
       "json": "",
@@ -757,6 +763,13 @@
       "json": "{}",
       "ok": false,
       "note": "the logout body is empty"
+    },
+    {
+      "id": "revoke-with-body",
+      "name": "machine.revoke.request",
+      "json": "{\"machine_id\":\"m\"}",
+      "ok": false,
+      "note": "the machine is in the path; the body is empty"
     },
     {
       "id": "user-code-dash",
