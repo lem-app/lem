@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package config_test
+
+import (
+	"errors"
+	"io/fs"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/config"
+)
+
+const goodFile = `{
+  "public_origin": "https://app.example.org",
+  "origin_suffix": "u.example.org",
+  "database_path": "/var/lib/lem/cp.db",
+  "permit_key_file": "/var/lib/lem/permit.key",
+  "session": {"idle": "24h", "absolute": "72h"},
+  "issuers": [
+    {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem",
+     "client_secret_file": "/run/secrets/corp", "email_verified_trusted": true}
+  ]
+}`
+
+func load(env map[string]string, files map[string]string) (*config.Config, error) {
+	return config.Load(
+		func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		func(p string) ([]byte, error) {
+			if v, ok := files[p]; ok {
+				return []byte(v), nil
+			}
+			return nil, fs.ErrNotExist
+		})
+}
+
+func withFile(extra map[string]string, file string) (*config.Config, error) {
+	env := map[string]string{config.EnvConfig: "/etc/lem/cp.json"}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return load(env, map[string]string{"/etc/lem/cp.json": file, "/run/secrets/corp": "s3cret\n"})
+}
+
+func TestLoadFile(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PublicOrigin != "https://app.example.org" || c.SessionIdle != 24*time.Hour || c.SessionAbsolute != 72*time.Hour ||
+		len(c.Issuers) != 1 || c.Issuers[0].ClientSecret != "s3cret" || !c.Issuers[0].EmailVerifiedTrusted {
+		t.Fatalf("%+v", c)
+	}
+	if c.RedirectURI("corp") != "https://app.example.org/auth/callback/corp" {
+		t.Fatal(c.RedirectURI("corp"))
+	}
+}
+
+func TestEnvOnlyAndDefaults(t *testing.T) {
+	f := `{"issuers":[{"slug":"g","issuer":"https://accounts.example.com","client_id":"x"}]}`
+	c, err := withFile(map[string]string{
+		config.EnvPublicOrigin: "https://lem.example.net:8443", config.EnvOriginSuffix: "lem.example.net",
+		config.EnvDatabasePath: "/d/cp.db", config.EnvPermitKeyFile: "/d/k.pem",
+		"LEM_OIDC_G_CLIENT_SECRET": "from-env",
+	}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SessionIdle != config.DefaultSessionIdle || c.SessionAbsolute != config.DefaultSessionAbsolute ||
+		c.Issuers[0].ClientSecret != "from-env" || c.Issuers[0].EmailVerifiedTrusted {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestDisabledWithoutSettings(t *testing.T) {
+	if _, err := load(map[string]string{"COTURN_HOST": "turn"}, nil); !errors.Is(err, config.ErrDisabled) {
+		t.Fatalf("%v", err)
+	}
+	// Any one LEM_ variable switches it on, and then everything is required.
+	if _, err := load(map[string]string{config.EnvPublicOrigin: "https://a.example.org"}, nil); err == nil || errors.Is(err, config.ErrDisabled) {
+		t.Fatalf("partial settings: %v", err)
+	}
+}
+
+func TestRefused(t *testing.T) {
+	edit := func(old, new string) string {
+		if !strings.Contains(goodFile, old) {
+			t.Fatalf("fixture lacks %q", old)
+		}
+		return strings.Replace(goodFile, old, new, 1)
+	}
+	cases := map[string]struct {
+		env  map[string]string
+		file string
+		want string
+	}{
+		"http origin":          {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
+		"origin with path":     {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
+		"origin upper case":    {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
+		"suffix is a PSL entry": {file: edit(`"u.example.org"`, `"github.io"`), want: "public suffix"},
+		"suffix is a TLD":      {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
+		"single-label suffix":  {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
+		"dashboard is a label": {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},
+		"relative db path":     {file: edit(`"/var/lib/lem/cp.db"`, `"cp.db"`), want: "absolute"},
+		"key equals db":        {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
+		"idle above absolute":  {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
+		"zero idle":            {file: edit(`"24h"`, `"0s"`), want: "positive"},
+		"no issuers":           {file: goodFile[:strings.Index(goodFile, `,
+  "issuers"`)] + "}", want: "at least one OIDC issuer"},
+		"http issuer":          {file: edit(`"https://idp.example.org"`, `"http://idp.example.org"`), want: "https"},
+		"issuer with query":    {file: edit(`"https://idp.example.org"`, `"https://idp.example.org?x=1"`), want: "https"},
+		"bad slug":             {file: edit(`"corp"`, `"Corp/1"`), want: "slug"},
+		"no client id":         {file: edit(`"client_id": "lem"`, `"client_id": ""`), want: "client_id"},
+		"secret twice":         {file: edit(`"client_secret_file"`, `"client_secret": "x", "client_secret_file"`), want: "more than once"},
+		"unknown field":        {file: edit(`"origin_suffix"`, `"orgin_suffix": "x", "origin_suffix"`), want: "unknown field"},
+		"trailing data":        {file: goodFile + "{}", want: "trailing"},
+		"env contradicts file": {env: map[string]string{config.EnvPublicOrigin: "https://other.example.org"}, file: goodFile, want: "disagree"},
+		"bad duration":         {file: edit(`"24h"`, `"a day"`), want: "session idle"},
+		"origin port 443":      {file: edit(`"origin_suffix"`, `"origin_port": 443, "origin_suffix"`), want: "origin port"},
+		"duplicate issuer":     {file: edit(`"email_verified_trusted": true}`, `"email_verified_trusted": true}, {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem", "client_secret": "y"}`), want: "twice"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := withFile(c.env, c.file)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+	// The same value from the file and the environment is not a contradiction.
+	if _, err := withFile(map[string]string{config.EnvPublicOrigin: "https://app.example.org"}, goodFile); err != nil {
+		t.Fatal(err)
+	}
+	// A missing config file is an error, not a fallback.
+	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
+		t.Fatal("missing config file accepted")
+	}
+}
