@@ -17,7 +17,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FRAME_CONTRACT, parseStrictJSON, validateFrameMessage, WireError } from '../lem-wire.js';
+import {
+    FRAME_CONTRACT, acceptFrameEvent, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, WireError,
+} from '../lem-wire.js';
 import { CHANNELS, computeWire, loadSchema, loadWireVectors } from './wire-vectors.mjs';
 
 const schema = loadSchema();
@@ -87,3 +89,58 @@ test('parseStrictJSON refuses what the Go decoder refuses', () => {
     assert.deepEqual({ ...parseStrictJSON(' {"a":[1,{"b":"\\u00e9\\ud83d\\ude00"}],"c":true,"d":null} ') },
         { a: [1, Object.assign(Object.create(null), { b: 'é\u{1f600}' })], c: true, d: null });
 });
+
+const frameOK = (name) => JSON.parse(vectors.frame.find((c) => c.ok && c.name === name).json);
+
+test('sparse arrays are refused (structured clone can carry holes)', () => {
+    const offer = frameOK('offer');
+    // eslint-disable-next-line no-sparse-arrays
+    assert.throws(() => validateFrameMessage({ ...offer, ice_servers: [, ] }), WireError);
+    // eslint-disable-next-line no-sparse-arrays
+    assert.throws(() => validateFrameMessage({ ...offer, ice_servers: [{ urls: [, ] }] }), WireError);
+});
+
+test('the frame cap applies to postMessage values (review W11)', () => {
+    const offer = frameOK('offer');
+    // Within the 64 KiB SDP cap, but CR LF take two bytes each in JSON.
+    const sdp = 'v=0\r\n' + '\r\n'.repeat(30000);
+    assert.ok(new TextEncoder().encode(sdp).length <= 65536);
+    assert.throws(() => validateFrameMessage({ ...offer, sdp }), WireError);
+});
+
+test('negative zero is refused where zero is allowed (review W14)', () => {
+    assert.throws(() => validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: -0 }), WireError);
+    assert.equal(validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: 0 }), 'heartbeat');
+});
+
+test('init: kind agrees with the resource prefix, upstream for apps only', () => {
+    const term = frameOK('init');
+    assert.equal(validateFrameMessage(term), 'init');
+    const app = JSON.parse(vectors.frame.find((c) => c.id === 'init-app').json);
+    assert.equal(validateFrameMessage(app), 'init');
+    assert.throws(() => validateFrameMessage({ ...term, kind: 'app' }), WireError);
+    assert.throws(() => validateFrameMessage({ ...term, upstream: { port: 80, family: 'v4' } }), WireError);
+    const { upstream, ...noUp } = app;
+    assert.ok(upstream);
+    assert.throws(() => validateFrameMessage(noUp), WireError);
+});
+
+test('acceptFrameEvent checks source, origin and ports before the schema', () => {
+    const win = {};
+    const origin = 'https://app.lem.example';
+    const data = frameOK('prepare');
+    assert.equal(acceptFrameEvent({ source: win, origin, ports: [], data }, { source: win, origin }), 'prepare');
+    for (const [what, ev] of [
+        ['other window', { source: {}, origin, ports: [], data }],
+        ['other origin', { source: win, origin: 'https://evil.example', ports: [], data }],
+        ['a port', { source: win, origin, ports: [{}], data }],
+        ['bad data', { source: win, origin, ports: [], data: { v: 1, t: 'open' } }],
+    ]) assert.throws(() => acceptFrameEvent(ev, { source: win, origin }), WireError, what);
+    assert.throws(() => acceptFrameEvent({ source: win, origin, ports: [], data }, {}), WireError, 'no expectations');
+});
+
+test('ICE candidates go to m-line 0', () => {
+    assert.deepEqual(iceCandidateInit('candidate:1 1 udp 1 192.0.2.1 1 typ host'),
+        { candidate: 'candidate:1 1 udp 1 192.0.2.1 1 typ host', sdpMid: '0', sdpMLineIndex: 0 });
+});
+

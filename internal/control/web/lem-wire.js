@@ -192,12 +192,17 @@ function utf8Length(s) {
     return n;
 }
 
-// C0, DEL, C1, bidi controls, line and paragraph separators (as Go's
-// forbiddenText).
+// C0, DEL, C1, bidi controls, line and paragraph separators, invisible
+// characters (soft hyphen, zero-width space and joiners, word joiner and
+// invisible operators, Mongolian vowel separator, BOM, tag characters) and
+// noncharacters: exactly Go's forbiddenText.
 function forbiddenText(cp) {
     return cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f) ||
         cp === 0x061c || cp === 0x200e || cp === 0x200f || (cp >= 0x202a && cp <= 0x202e) ||
-        (cp >= 0x2066 && cp <= 0x2069) || cp === 0x2028 || cp === 0x2029;
+        (cp >= 0x2066 && cp <= 0x2069) || cp === 0x2028 || cp === 0x2029 ||
+        cp === 0x00ad || cp === 0x180e || (cp >= 0x200b && cp <= 0x200d) || (cp >= 0x2060 && cp <= 0x2064) ||
+        cp === 0xfeff || (cp >= 0xe0000 && cp <= 0xe007f) ||
+        (cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xfffe) === 0xfffe;
 }
 
 function checkFormat(format, s, path) {
@@ -288,15 +293,38 @@ function check(contract, spec, v, path) {
             checkMembers(contract, spec.fields ?? {}, spec.optional ?? [], v, path);
             return;
         case 'array': {
-            if (!Array.isArray(v)) fail(path, 'not an array');
+            if (!Array.isArray(v) || (Object.getPrototypeOf(v) !== Array.prototype)) fail(path, 'not an array');
             const max = spec.max_items ?? Infinity;
             if (v.length < (spec.min_items ?? 0) || v.length > max) fail(path, `${v.length} items out of range`);
-            v.forEach((it, i) => check(contract, spec.items, it, `${path}[${i}]`));
+            // By index, refusing holes: forEach skips them, and a structured
+            // clone can carry a sparse array.
+            for (let i = 0; i < v.length; i++) {
+                if (!(i in v)) fail(`${path}[${i}]`, 'hole in a sparse array');
+                check(contract, spec.items, v[i], `${path}[${i}]`);
+            }
+            if ('contains' in spec && !v.some((x) => x === spec.contains)) fail(path, `must contain ${JSON.stringify(spec.contains)}`);
             return;
         }
         default:
             throw new Error(`lem-wire: schema has no type at ${path}`);
     }
+}
+
+// The message's members, with exactly one variant when it has variants.
+function checkMessage(contract, base, m, v, path) {
+    const fields = Object.assign(Object.create(null), base, m.fields);
+    if (!m.variants) return checkMembers(contract, fields, m.optional ?? [], v, path);
+    let n = 0;
+    for (const variant of m.variants) {
+        try {
+            checkMembers(contract, Object.assign(Object.create(null), fields, variant.fields),
+                [...(m.optional ?? []), ...(variant.optional ?? [])], v, path);
+            n++;
+        } catch (e) {
+            if (!(e instanceof WireError)) throw e;
+        }
+    }
+    if (n !== 1) fail(path, n === 0 ? 'matches no variant' : `matches ${n} variants, want exactly 1`);
 }
 
 function checkMembers(contract, fields, optional, v, path) {
@@ -329,7 +357,7 @@ export function validate(contract, channel, name, value) {
         if (m === undefined) fail(channel, `unknown body ${name}`);
         if (m.empty) fail(name, 'body must be empty');
         if (!isPlainObject(value)) fail(name, 'not an object');
-        checkMembers(contract, m.fields, m.optional ?? [], value, name);
+        checkMessage(contract, Object.create(null), m, value, name);
         return name;
     }
     if (!isPlainObject(value)) fail(channel, 'not an object');
@@ -338,10 +366,9 @@ export function validate(contract, channel, name, value) {
     if (typeof t !== 'string' || t === '') fail(`${channel}.${d}`, 'missing or not a string');
     if (!Object.prototype.hasOwnProperty.call(c.messages, t)) fail(`${channel}.${d}`, `unknown message type ${JSON.stringify(t)}`);
     const m = c.messages[t];
-    const fields = Object.assign(Object.create(null), { [d]: { type: 'string', min_len: 1 } });
-    for (const [k, s] of Object.entries(c.envelope.members)) if (k !== d) fields[k] = s;
-    Object.assign(fields, m.fields);
-    checkMembers(contract, fields, m.optional ?? [], value, t);
+    const base = Object.assign(Object.create(null), { [d]: { type: 'string', min_len: 1 } });
+    for (const [k, s] of Object.entries(c.envelope.members)) if (k !== d) base[k] = s;
+    checkMessage(contract, base, m, value, t);
     return t;
 }
 
@@ -380,4 +407,27 @@ export function validateFrameMessage(value) {
     const t = validate(FRAME_CONTRACT, 'frame', null, value);
     if (utf8Length(JSON.stringify(value)) > FRAME_CONTRACT.channels.frame.max_bytes) fail('frame', 'message over the cap');
     return t;
+}
+
+/**
+ * The whole ADR-0003 §5 check for a message event, so no listener can
+ * forget a part: the sender is exactly the expected window, from exactly
+ * the expected origin, with no transferred ports (no frame message carries
+ * any), and the value passes validateFrameMessage. Both expectations come
+ * from configuration, never from the message. Returns the message type.
+ */
+export function acceptFrameEvent(event, { source, origin }) {
+    if (source === undefined || source === null || typeof origin !== 'string') fail('frame', 'no expected source and origin');
+    if (event.source !== source) fail('frame', 'unexpected source');
+    if (event.origin !== origin) fail('frame', 'unexpected origin');
+    if (event.ports !== undefined && event.ports !== null && event.ports.length !== 0) fail('frame', 'unexpected ports');
+    return validateFrameMessage(event.data);
+}
+
+/**
+ * The contract's ICE rule: every candidate belongs to the single data
+ * m-line. Returns the RTCIceCandidateInit to pass to addIceCandidate.
+ */
+export function iceCandidateInit(candidate) {
+    return { candidate, sdpMid: '0', sdpMLineIndex: 0 };
 }
