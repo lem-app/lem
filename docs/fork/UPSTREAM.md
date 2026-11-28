@@ -128,6 +128,30 @@ loads anything from a third party.
 | `internal/control/web/bootstrap.html` | The `!debug` eruda loader (a jsDelivr script) removed. Nothing depends on it: it only opened a debugging panel. |
 | `internal/control/web/label-sw.js` | `pagePreamble` no longer injects eruda into device pages under `!debug`; `window.__bbDebug` is still set. |
 
+### `feat(runtime): ADR-0003 resource frames on the browser side`
+
+Reason: ADR-0003 (one origin per resource, the hardened dashboard↔frame
+channel, the worker rules) and ADR-0002 §9 (the frame owns the certificate
+and PeerConnection; the dashboard holds the permit and checks the host
+proof). Closes ADR-0001 defect 5 and narrows defect 6 as far as the alpha
+allows (the residual is stated in `app-frame.js`). The new Lem files beside
+them are `lem-config.js`, `lem-label.js`, `lem-frame.js`, `app-frame.js`,
+`term.js`/`term.html`/`term.css`, `clear.js`/`clear.html` and `vendor/`
+(xterm 5.5.0, byte-identical to the agent's copy).
+
+| Files | Change |
+|---|---|
+| `internal/control/web/connection.js` | Rewritten as an ES module library. Kept verbatim: `StreamCredit`, `SwspChannel` (now exported). Kept with edits: `ProxyRequests` (SYN built from the frame's own resource ID; `origin` set from the worker's attribution; header filter; path check; upload progress BroadcastChannel and the reconnect hook removed), `SocketBridge` (magic `/__bitbang/<type>` path deleted; `websocket` SYN carries `resource` and `headers` {cookie from the jar, origin = upstream authority, sec-websocket-protocol}; the selected subprotocol returned; page messages shape-checked), `ContentFrame` (Lem sandbox/allow; no title, icon or location reporting), worker registration and `waitForController` (no self-reload). Deleted: the RSA proof and PIN, `TOP_ORIGIN` from the first dot, `toTop`/`fromTop`, the signaling socket, routing by target, `Reconnector`, `RelayMonitor`, `PathReporter`, TURN renewal, `IconWatcher`, `TabTitle`, banners, video streams, the benchmark, the `__bitbang` and `__bitbangConnection` globals, and the bootstrap. `BUILD` moved to `lem-config.js`. |
+| `internal/control/web/label-sw.js` | `PARENT_HOST` (first dot) replaced by a spliced `CP_ORIGIN`; `/__bb/*` and `/__bitbang__/*` reserved (network only); top-level `document` navigations to the network kept; activation unregisters a worker whose scope is not `/`; unattributed frame navigations are GET only, without cookies, `Origin: null`, and their `Set-Cookie` dropped (upstream sent the jar's cookies); session-cookie sweep on the frame's `started` (after a valid init) instead of on the `/__bb/start` navigation; `wipe` message; cross-origin `Location` → "open in a new tab" page, upstream-literal `Location` → path; CSP kept except `frame-ancestors`, which becomes `'self' <CP_ORIGIN>`, with the shim admitted by nonce or by hash plus exact URLs; `Origin-Agent-Cluster: ?1` on documents; `config` message, device UI file cache (`deviceUIFile`, `UI_FILE`, `RUNTIME`, `isOurs`) and the `ui` build in `connection_state` removed. |
+| `internal/control/web/ws-shim.js` | Listener checks `event.origin === location.origin` as well as the source (ADR-0003 App. B); cookies no longer fetched or sent by the shim; subprotocols forwarded and `protocol` reports the selected one; Blob sends supported, in order. |
+| `internal/control/web/device-shim.js` | `bb-open` and `bb-location` deleted (no frame message opens a URL or reports a location); same-origin new-tab links and popups open in the frame; cross-origin links retargeted to `_blank` with `noopener noreferrer`. Cookie mirror, sync-XHR and worker-registration parts unchanged. |
+| `internal/control/web/runtime-common.js` | Fragment grammar (`parseFragment`, `parseUrlFlags`, `splitDeviceURL`, `targetPrefix`), `extractDTLSFingerprint` and `CandidateQueue` removed; only `UPLOAD_CREDIT` remains. |
+| `internal/control/web/label-start.html` | Bitba.ng's connection UI removed; loads `runtime-common.js` then the module `app-frame.js`. |
+
+`bootstrap.js`, `bootstrap.html` and `sw.js` (bitba.ng's top page and the
+retired shared worker) are unchanged: the dashboard (`web/dashboard`)
+replaces them, and they stay prune candidates.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

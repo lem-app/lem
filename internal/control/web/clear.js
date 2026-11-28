@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * https://a<core>.<suffix>/__bb/clear: sign-out cleanup of one app origin
+ * (ADR-0003 §9.4). The dashboard frames this page hidden, after every tab has
+ * torn its frames down, and posts `clear`. The page acts only when it is a
+ * direct child of the top window, the message comes from that window, from
+ * the dashboard origin, with no ports and in the schema. Opened top-level, or
+ * framed by anything else (frame-ancestors lists only the dashboard), it does
+ * nothing. The label worker reserves /__bb/*, so the app cannot answer here.
+ */
+
+import { acceptFrameEvent, WireError } from './lem-wire.js';
+import { CP_ORIGIN } from './lem-config.js';
+
+const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+
+async function wipe() {
+    // 1. The worker drops its in-memory jar and stops answering.
+    try {
+        const reg = await settle(navigator.serviceWorker.getRegistration('/'), 1000);
+        const w = reg?.active;
+        if (w) {
+            await settle(new Promise((resolve) => {
+                const ch = new MessageChannel();
+                ch.port1.onmessage = () => resolve();
+                w.postMessage({ type: 'wipe' }, [ch.port2]);
+            }), 1000);
+        }
+    } catch (e) { /* no worker: nothing to wipe */ }
+    // 2. Every registration goes.
+    try {
+        const regs = await settle(navigator.serviceWorker.getRegistrations(), 1000) ?? [];
+        await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
+    } catch (e) { /* none */ }
+    // 3. Cache and IndexedDB (indexedDB.databases(), B-7).
+    try {
+        for (const name of await caches.keys()) await caches.delete(name);
+    } catch (e) { /* none */ }
+    try {
+        const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
+        await Promise.all(dbs.map((db) => settle(new Promise((resolve) => {
+            const req = indexedDB.deleteDatabase(db.name);
+            req.onsuccess = req.onerror = req.onblocked = () => resolve();
+        }), 2000)));
+    } catch (e) { /* none */ }
+    // 4. Web storage, and the native cookies script can see.
+    try { localStorage.clear(); } catch (e) { /* blocked */ }
+    try { sessionStorage.clear(); } catch (e) { /* blocked */ }
+    try {
+        for (const part of document.cookie.split(';')) {
+            const name = part.split('=')[0].trim();
+            if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+        }
+    } catch (e) { /* blocked */ }
+}
+
+let done = false;
+window.addEventListener('message', async (event) => {
+    if (done || window.parent === window || window.parent !== window.top) return;
+    let t;
+    try {
+        t = acceptFrameEvent(event, { source: window.parent, origin: CP_ORIGIN });
+    } catch (e) {
+        if (e instanceof WireError) return;
+        throw e;
+    }
+    if (t !== 'clear') return;
+    done = true;
+    await wipe();
+    window.parent.postMessage({ v: 1, t: 'cleared' }, CP_ORIGIN);
+});

@@ -70,8 +70,8 @@ docker run --rm \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
-    echo "==> node --test (lem-protocol.js, lem-wire.js)"
-    node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
+    echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame)"
+    node --test "internal/control/web/test/*.test.mjs"
     echo "==> go test -race ./internal/protocol/..."
     go test -race -count=1 ./internal/protocol/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \

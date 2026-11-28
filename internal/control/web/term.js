@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * A terminal frame: https://r<core>.<suffix>/__bb/term (ADR-0003 §4). It
+ * holds this connection's certificate and PeerConnection and the vendored
+ * xterm.js, and nothing else: no worker, no storage, no host-supplied script.
+ * It parses hostile bytes (anything the shell prints), so (ADR-0003 §9.1):
+ *
+ *   - links (OSC 8) open only http: and https: URLs, on click, with
+ *     noopener,noreferrer; javascript:, data: and the rest do nothing;
+ *   - no clipboard addon, so OSC 52 writes nothing;
+ *   - windowOptions all false, so CSI 21 t and friends report no title;
+ *   - a title the shell sets (OSC 0/2) goes nowhere: the dashboard shows no
+ *     frame-supplied title;
+ *   - pasted text has ESC removed. xterm 5.5.0 wraps a paste in
+ *     ESC[200~ ... ESC[201~ in bracketed-paste mode but does not strip ESC
+ *     from the text (checked in the pinned lib/xterm.js), so a pasted
+ *     ESC[201~ would end the bracket early; this file strips it.
+ *
+ * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
+ *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
+ *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)][bytes]
+ *        in:  [1 stdout | 2 stderr][bytes]
+ *   FIN  the attachment ended
+ */
+
+import { ResourceFrame } from './lem-frame.js';
+import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX } from './lem-config.js';
+import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
+
+const TAG_STDIN = 0;
+const TAG_STDOUT = 1;
+const TAG_STDERR = 2;
+const TAG_RESIZE = 4;
+
+/** What the link handler opens: http and https only. */
+export function safeLink(uri) {
+    try {
+        const u = new URL(uri);
+        return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/** Pasted text without ESC (or the 8-bit CSI), so it cannot end a bracket. */
+export function cleanPaste(text) {
+    return String(text).replace(/[\x1b\x9b]/g, '');
+}
+
+function main() {
+    if (location.pathname !== '/__bb/term') return;
+    /* global Terminal, FitAddon */
+    const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: 'Menlo, Monaco, "DejaVu Sans Mono", monospace',
+        fontSize: 14,
+        scrollback: 5000,
+        convertEol: false,
+        windowOptions: {
+            restoreWin: false, minimizeWin: false, setWinPosition: false, setWinSizePixels: false,
+            raiseWin: false, lowerWin: false, refreshWin: false, setWinSizeChars: false,
+            maximizeWin: false, fullscreenWin: false, getWinState: false, getWinPosition: false,
+            getWinSizePixels: false, getScreenSizePixels: false, getCellSizePixels: false,
+            getWinSizeChars: false, getScreenSizeChars: false, getIconTitle: false,
+            getWinTitle: false, pushTitle: false, popTitle: false, setWinLines: false,
+        },
+        linkHandler: {
+            activate(event, uri) {
+                const href = safeLink(uri);
+                if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+            },
+        },
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    const el = document.getElementById('terminal');
+    term.open(el);
+    fit.fit();
+    term.write('Connecting…\r\n');
+
+    // Paste: taken before xterm sees it, ESC removed, then pasted by xterm,
+    // which adds the bracket when the shell asked for bracketed paste.
+    el.addEventListener('paste', (e) => {
+        const text = e.clipboardData?.getData('text/plain');
+        if (typeof text !== 'string') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        term.paste(cleanPaste(text));
+    }, true);
+
+    let stream = null;   // { id, swsp }
+    const send = (tag, bytes) => {
+        if (stream === null) return;
+        const buf = new Uint8Array(1 + bytes.length);
+        buf[0] = tag;
+        buf.set(bytes, 1);
+        stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
+    };
+    term.onData((data) => send(TAG_STDIN, new TextEncoder().encode(data)));
+    term.onBinary((data) => send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff)));
+    term.onResize(({ cols, rows }) => {
+        const b = new Uint8Array(4);
+        new DataView(b.buffer).setUint16(0, cols, true);
+        new DataView(b.buffer).setUint16(2, rows, true);
+        send(TAG_RESIZE, b);
+    });
+    window.addEventListener('resize', () => fit.fit());
+    el.addEventListener('click', () => term.focus());
+
+    const frame = new ResourceFrame({
+        kind: 'terminal',
+        win: window,
+        rtc: { RTCPeerConnection },
+        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD },
+        hooks: {
+            onSession(session) {
+                const swsp = session.swsp;
+                const id = swsp.newStreamId();
+                stream = { id, swsp };
+                swsp.openCredit(id);
+                swsp.send(id, FLAG_SYN, JSON.stringify({
+                    type: 'terminal', resource: frame.resourceId, mode: 'control', cols: term.cols, rows: term.rows,
+                }));
+                term.reset();
+                term.focus();
+            },
+            onStreamFrame(f) {
+                if (stream === null || f.streamId !== stream.id) return;
+                stream.swsp.onArrived(f, true);
+                if (f.flags & FLAG_SYN) return;
+                const view = new Uint8Array(f.payload);
+                if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) term.write(view.subarray(1));
+                if (f.flags & FLAG_FIN) {
+                    stream.swsp.dropCredit(f.streamId);
+                    stream = null;
+                    term.write('\r\n[session ended]\r\n');
+                }
+            },
+            onStreamReset(id) {
+                if (stream !== null && id === stream.id) {
+                    stream = null;
+                    term.write('\r\n[session ended]\r\n');
+                }
+            },
+            onSessionEnd() {
+                if (stream !== null) term.write('\r\n[disconnected]\r\n');
+                stream = null;
+            },
+        },
+    });
+    frame.start();
+}
+
+if (typeof window !== 'undefined') main();
