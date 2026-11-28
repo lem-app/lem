@@ -1,0 +1,9 @@
+# Tests expected to FAIL today, each waiting on an ADR-0001 defect
+# (docs/adr/0001-transport-fork-bitbang.md, "Defects the fork must close").
+#
+# The run passes only if exactly these fail, each on a [secure] assertion.
+# When a fix makes one pass, the run fails until its line is removed here, in
+# the same change. Never add a line to make a red run green: only a new
+# security test, written to fail before its fix lands, belongs here.
+#
+# Format: D<defect number> <project> › <describe> › <title>
