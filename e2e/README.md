@@ -179,14 +179,15 @@ those listed under *Skips*.
   WebKit run without such preferences.
 - **Storage checks read the app's own partition.** WebKit keeps a top-level
   page and a framed page of one origin in separate IndexedDB and CacheStorage
-  partitions (measured: a top-level probe saw neither), so the storage probe
-  is framed under the dashboard's origin, as the app is, on every engine: a
-  page on D's origin that runs no Lem code (Playwright serves it) frames the
-  app origin's `/__bb/clear`, which acts only on the dashboard's message. Each
-  storage check (O-03, O-15, O-15b, O-16) first asserts that the probe sees
-  what was planted in `localStorage`, CacheStorage and IndexedDB
-  (`expectProbeSees`), so a probe that cannot see a store fails instead of
-  passing.
+  partitions (measured: a top-level probe saw neither), so on WebKit the
+  storage probe is framed under the dashboard's origin, as the app is: a page
+  on D's origin that runs no Lem code (Playwright serves it) frames the app
+  origin's `/__bb/clear`, which acts only on the dashboard's message. On
+  Chromium and Firefox (where the app's origins and D are one site, one
+  partition) it is a top-level page of the origin. Each storage check (O-03,
+  O-15, O-15b, O-16) first asserts that the probe sees what was planted in
+  `localStorage`, CacheStorage and IndexedDB (`expectProbeSees`), so a probe
+  that cannot see a store fails instead of passing.
 
 ### Skips
 

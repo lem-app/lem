@@ -290,18 +290,22 @@ export async function storageOf(f: Frame): Promise<Storage> {
 }
 
 /** A same-origin document of r, outside the app's own frames, to read its
- * storage from. For an app it is framed under D, as the app is, so it reads
- * the same storage partition on every engine (WebKit keeps a top-level page
- * and a framed one apart): a page on D's origin that runs no Lem code (the
- * harness serves it) frames the app origin's /__bb/clear, which acts only on
- * a message and is never the app's. A terminal's origin has no such page;
- * its probe is the refusal page a top-level load gets. */
+ * storage from, in the app's own storage partition. On Chromium and Firefox
+ * that is a top-level page of the origin: the refusal page a top-level load
+ * gets, which runs no script (the app's origin and D are one site, so one
+ * partition). WebKit keeps a top-level page and a framed one apart (its
+ * IndexedDB and CacheStorage, measured), so there the probe is framed under
+ * D, as the app is: a page on D's origin that runs no Lem code (Playwright
+ * serves it) frames the origin's /__bb/clear, which acts only on D's
+ * message. (Chromium refuses that frame: the served page does not count as
+ * D for frame-ancestors.) A terminal's origin is always probed top-level. */
 export async function probe(context: BrowserContext, page: Page, r: Res): Promise<Frame> {
   const origin = await originOf(page, r);
   return r.kind === 'app' ? probeOrigin(context, origin) : probeTopLevel(context, origin);
 }
 
 export async function probeOrigin(context: BrowserContext, origin: string): Promise<Frame> {
+  if (context.browser()?.browserType().name() !== 'webkit') return probeTopLevel(context, origin);
   const p = await context.newPage();
   const host = `${D}/__e2e-probe-${Date.now()}`;
   await p.route(host, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>probe</title><body></body>' }));
