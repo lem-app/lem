@@ -613,8 +613,11 @@ and reports `connection.client_error`.
 - the RSA identity, `encrypted_request`, `verify_nonce_hash`;
 - the challenge-less verify form.
 
-The CP routes `connection.offer`, `connection.ice`, `connection.error` and `connection.established`
-from a host only for `cid`s it assigned to that machine.
+The CP routes `connection.offer`, `connection.ice`, `connection.error`, `connection.established` and
+`connection.closed` from a host only for `cid`s it assigned to that machine, and only to the signaling
+session that opened them. It routes a host's `operation.result` by (machine, `request_id`) to the
+request, and by (machine, key) to the requesting session. It never relays the host's audit `reason`
+from either message.
 
 **Why this suffices against a signaling-only attacker (§3):**
 
