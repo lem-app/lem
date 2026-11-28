@@ -197,12 +197,19 @@ self.addEventListener('message', async (event) => {
         // only signs this app out of itself.
         wiped = true;
         cookieJar.clear();
+        sandboxed.clear();
         keepAlive(event, (async () => {
             for (const name of await caches.keys()) await caches.delete(name);
         })().catch(() => {}).then(() => event.ports?.[0]?.postMessage({ wiped: true })));
         return;
     }
     if (wiped) return;
+    if (type === 'claim') {
+        // The connection frame, left uncontrolled by Firefox when this
+        // worker declined its navigation, asks to be claimed.
+        event.waitUntil(self.clients.claim());
+        return;
+    }
     if (type === 'started') {
         // Only after the connection frame accepted an init (ADR-0003 App. B),
         // never on the navigation to /__bb/start.
@@ -574,14 +581,13 @@ self.addEventListener('fetch', (event) => {
     if (req.mode === 'navigate' && req.destination === 'document') return;
 
     // Lem's own paths, from the network, never proxied and never from Cache.
-    // A navigation is answered, rather than left to fall through: Firefox
-    // leaves a page this worker declined to answer uncontrolled, and a
-    // connection frame that isn't controlled waits for a controller that
-    // never comes. Measured Nov 9; Chromium and WebKit control it either way.
-    if (isReserved(url.pathname)) {
-        if (req.mode === 'navigate') event.respondWith(fetch(req));
-        return;      // a subresource: the network, untouched
-    }
+    // Not answered at all, navigations included: the browser's own fetch
+    // carries Sec-Fetch-Dest: iframe, which the control plane requires of an
+    // entry page; a worker's fetch(req) would carry `empty` and be refused
+    // (internal/cp/serve page()). Upstream answered navigations because
+    // Firefox leaves a page this worker declined uncontrolled; the start page
+    // asks for a claim instead (the `claim` message).
+    if (isReserved(url.pathname)) return;
 
     if (wiped) {
         event.respondWith(new Response('Lem: signed out', { status: 503 }));
@@ -621,6 +627,19 @@ self.addEventListener('fetch', (event) => {
 //     same-origin, and so do device pages (proxyToDevice sets it), so this
 //     origin's own navigations name it. Another site's carry that site, or
 //     nothing.
+//   - Lem: a clientId the browser gave that is not a client of this worker
+//     (another origin, or an opaque-origin document: CSP sandbox) means
+//     the initiator is known and foreign: the referrer is not consulted.
+//   - Lem: a referrer is evidence only if it names a window this worker
+//     controls right now, and never a document this worker served with a
+//     CSP `sandbox` lacking allow-same-origin (an app's isolated untrusted
+//     HTML: its origin is opaque, its Origin would be null, and on Firefox,
+//     with no clientId, it could otherwise set an unsafe-url referrer and be
+//     attributed, cookies and all). RESIDUAL: such a document that trims its
+//     referrer to the origin while a page of the app at `/` is open is still
+//     attributed on Firefox, which trims it so (measured, O-21): such a
+//     document gets `form-action 'none'` added, so that is a GET only;
+//     navigation tokens (LATER) close it.
 //   - neither: a navigation that suppressed its referrer (rel=noreferrer,
 //     a no-referrer policy) and has no client. Lem (ADR-0003 §6.2): not
 //     attributed. The caller then allows it only as a GET, with no cookies
@@ -632,12 +651,54 @@ async function attributable(event) {
     const req = event.request;
     if (event.clientId) {
         const c = await self.clients.get(event.clientId);
-        if (c) return true;
+        return !!c;
     }
-    if (req.referrer) {
-        try { return new URL(req.referrer).origin === self.location.origin; } catch { return false; }
+    if (!req.referrer) return false;
+    let ref;
+    try { ref = new URL(req.referrer); } catch { return false; }
+    if (ref.origin !== self.location.origin) return false;
+    ref.hash = '';
+    await sandboxedReady;
+    if (sandboxed.has(ref.href)) return false;
+    const windows = await self.clients.matchAll({ type: 'window' });
+    return windows.some((c) => {
+        try {
+            const u = new URL(c.url);
+            u.hash = '';
+            return u.href === ref.href;
+        } catch { return false; }
+    });
+}
+
+// Documents this worker served with a CSP sandbox that lacks
+// allow-same-origin: never attributed by a referrer naming them. Kept with
+// the jar, so a worker restart between serving and the request keeps it.
+const {
+    map: sandboxed, ready: sandboxedReady, save: saveSandboxed,
+} = persistedMap('bitbang-cookies', '/__bitbang__/sandboxed');
+const MAX_SANDBOXED = 500;
+
+function opaqueSandbox(headers) {
+    for (const k of Object.keys(headers || {})) {
+        if (k.toLowerCase() !== 'content-security-policy') continue;
+        const value = Array.isArray(headers[k]) ? headers[k].join(', ') : String(headers[k]);
+        for (const policy of value.split(',')) {
+            for (const d of policy.split(';')) {
+                const parts = d.trim().toLowerCase().split(/\s+/);
+                if (parts[0] === 'sandbox' && !parts.includes('allow-same-origin')) return true;
+            }
+        }
     }
     return false;
+}
+
+function rememberSandboxed(event, url) {
+    const u = new URL(url);
+    u.hash = '';
+    sandboxed.delete(u.href);
+    sandboxed.set(u.href, Date.now());
+    while (sandboxed.size > MAX_SANDBOXED) sandboxed.delete(sandboxed.keys().next().value);
+    keepAlive(event, saveSandboxed());
 }
 
 // Session cookies end with the device's last tab -- but a reload is a tab
@@ -944,6 +1005,8 @@ async function proxyToDevice(event, attributed) {
                     || headers?.['content-disposition'] || '';
                 const isAttachment = /^\s*attachment\b/i.test(disposition);
                 const isNav = !isAttachment && request.mode === 'navigate';
+                const sealed = isNav && opaqueSandbox(headers);
+                if (sealed) rememberSandboxed(event, request.url);
                 const html = ct.includes('text/html') && isNav;
                 const nonce = html ? appNonce(headers) : null;
                 const script = html ? preambleScript(attributed) : '';
@@ -965,8 +1028,17 @@ async function proxyToDevice(event, attributed) {
                 const stream = encoding
                     ? prepend(body.stream(null).pipeThrough(new DecompressionStream(encoding)), preamble)
                     : body.stream(preamble);
-                resolve(new Response(nullBodyStatus ? null : stream,
-                    { status, headers: deviceResponseHeaders(headers, isNav, admit) }));
+                const outHeaders = deviceResponseHeaders(headers, isNav, admit);
+                // Lem (review 1): a document the app sandboxes without
+                // allow-same-origin submits no form. Without Lem its POST
+                // would carry Origin: null and no SameSite cookies; here it
+                // would be refused as unattributed -- unless it trimmed its
+                // referrer to the bare origin (Firefox does, measured in
+                // O-21) while a page of the app sits at /, which the
+                // referrer rule cannot tell apart. An added policy only
+                // restricts, so the app's own policy stands.
+                if (sealed) outHeaders.append('Content-Security-Policy', "form-action 'none'");
+                resolve(new Response(nullBodyStatus ? null : stream, { status, headers: outHeaders }));
             } else if (type === 'proxy_chunk') {
                 body.push(data);
             } else if (type === 'proxy_end') {

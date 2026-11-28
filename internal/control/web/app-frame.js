@@ -106,6 +106,10 @@ function main() {
                     sockets.onPageMessage(event.data, event.source);
                 });
                 const reg = await startLabelWorker();
+                // The worker leaves this page's navigation to the network
+                // (the control plane requires Sec-Fetch-Dest: iframe), and
+                // Firefox then leaves the page uncontrolled: ask for a claim.
+                if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
                 // Only now, after a valid init, may the worker sweep session
                 // cookies (ADR-0003 App. B): a navigation to another app's
                 // start page must not drop that app's sessions.
