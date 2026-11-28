@@ -88,11 +88,11 @@ export interface OpError {
 
 // ---- HTTP bodies ----
 
-export interface SessionResponse {
-  user_id: string;
-  tenant_id: string;
-  display_name: string;
-  auth_time: number;
+export interface MeResponse {
+  user: { id: string; issuer: string; email?: string; name: string };
+  tenant: { id: string; name: string };
+  step_up_fresh: boolean;
+  cp_origin: string;
 }
 
 export interface MachineSummary {
@@ -155,7 +155,7 @@ export interface EnrollmentApproveRequest {
   user_code: string;
   enrollment_id: string;
   tenant_id: string;
-  alias: string;
+  alias?: string;
   replaces_machine_id?: string;
 }
 
@@ -168,6 +168,7 @@ export type ProblemCode =
   | 'conflict'
   | 'too_large'
   | 'rate_limited'
+  | 'internal'
   | 'unavailable'
   | 'authorization_pending'
   | 'slow_down'
@@ -183,7 +184,7 @@ export interface Problem {
 
 /** The http messages api/client.ts decodes, by schema name. */
 export interface HttpBodies {
-  'session.response': SessionResponse;
+  'me.response': MeResponse;
   'machine.list.response': MachineListResponse;
   'resource.list.response': ResourceListResponse;
   'connection.create.response': ConnectionCreateResponse;

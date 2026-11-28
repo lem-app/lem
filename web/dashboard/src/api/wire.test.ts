@@ -33,7 +33,7 @@ const vectors = (channel: string): Case[] =>
   ).cases;
 
 const DECODED: (keyof HttpBodies)[] = [
-  'session.response',
+  'me.response',
   'machine.list.response',
   'resource.list.response',
   'connection.create.response',

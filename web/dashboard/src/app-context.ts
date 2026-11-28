@@ -16,7 +16,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { Api } from '@/api/client';
 import type { Signaling } from '@/api/signaling';
-import type { SessionResponse } from '@/api/types';
+import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { Workspace } from '@/runtime/workspace';
 
@@ -24,7 +24,7 @@ export interface Lem {
   cfg: DashboardConfig;
   api: Api;
   signaling: Signaling;
-  session: SessionResponse;
+  session: MeResponse;
   workspace: Workspace;
   signOut: () => void;
 }

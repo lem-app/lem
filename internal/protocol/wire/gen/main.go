@@ -449,7 +449,7 @@ func examples() map[string][]example {
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
-		"http/session.response":    {ex("ok", wire.SessionResponse{UserID: "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB", TenantID: tenantID, DisplayName: "Ada Lovelace", AuthTime: now})},
+		"http/me.response":         {ex("ok", meExample("ada@example.com")), ex("no-email", meExample(""))},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
 		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending"))},
 
@@ -607,4 +607,18 @@ func handRejects(channel string) []Case {
 		}
 	}
 	return nil
+}
+
+// meExample is a GET /v1/me body; an empty email is an account without one.
+func meExample(email string) wire.MeResponse {
+	var m wire.MeResponse
+	m.User.ID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"
+	m.User.Issuer = "https://accounts.example.com"
+	m.User.Email = email
+	m.User.Name = "Ada Lovelace"
+	m.Tenant.ID = tenantID
+	m.Tenant.Name = "Ada"
+	m.StepUpFresh = true
+	m.CPOrigin = "https://app.lem.example"
+	return m
 }

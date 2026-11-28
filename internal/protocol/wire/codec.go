@@ -111,7 +111,7 @@ func init() {
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
-		{"session.response", SessionResponse{}},
+		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"problem", Problem{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
@@ -266,7 +266,7 @@ func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDe
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
-func (*SessionResponse) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
@@ -354,6 +354,7 @@ func init() {
 		{"conflict", "Conflict", 409},
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
+		{"internal", "Internal error", 500},
 		{"unavailable", "Unavailable", 503},
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},

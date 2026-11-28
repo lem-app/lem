@@ -14,7 +14,7 @@
 // Public License for more details.
 
 import { describe, expect, it } from 'vitest';
-import { HttpApi, ProblemError, normaliseUserCode, signInUrl, type Fetch } from './client';
+import { HttpApi, ProblemError, normaliseUserCode, signInUrl, stepUpUrl, type Fetch } from './client';
 import { WireError } from './wire';
 
 function fake(
@@ -34,12 +34,13 @@ const problem = (status: number, code: string, title = 'Refused') =>
 describe('HttpApi', () => {
   it('signed out is a null session', async () => {
     const api = new HttpApi(fake(401, problem(401, 'unauthenticated')));
-    expect(await api.session()).toBeNull();
+    expect(await api.me()).toBeNull();
   });
 
   it('a session body with an unknown member is refused', async () => {
-    const body = '{"user_id":"u_1","tenant_id":"t_1","display_name":"Ada","auth_time":1,"is_admin":true}';
-    await expect(new HttpApi(fake(200, body)).session()).rejects.toThrow(WireError);
+    const body =
+      '{"user":{"id":"u_1","issuer":"https://id.example","name":"Ada"},"tenant":{"id":"t_1","name":"Ada"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","is_admin":true}';
+    await expect(new HttpApi(fake(200, body)).me()).rejects.toThrow(WireError);
   });
 
   it('machine list: accepted, and refused with an extra member', async () => {
@@ -51,7 +52,7 @@ describe('HttpApi', () => {
   });
 
   it('a refusal surfaces as a ProblemError with its code', async () => {
-    const api = new HttpApi(fake(403, problem(403, 'reauth_required')));
+    const api = new HttpApi(fake(401, problem(401, 'reauth_required')));
     const err = await api.lookupEnrollment('BCDFGHJK').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ProblemError);
     expect((err as ProblemError).problem.code).toBe('reauth_required');
@@ -101,7 +102,8 @@ describe('helpers', () => {
   });
 
   it('sign-in links carry only a local path', () => {
-    expect(signInUrl('/enroll', true)).toBe('/auth/login?return_to=%2Fenroll&max_age=0');
+    expect(stepUpUrl('/enroll')).toBe('/auth/step-up?return_to=%2Fenroll');
+    expect(signInUrl('/machines/m_1')).toBe('/auth/login?return_to=%2Fmachines%2Fm_1');
     expect(signInUrl('//evil.test')).toBe('/auth/login?return_to=%2F');
     expect(signInUrl('/\\evil')).toBe('/auth/login?return_to=%2F');
   });

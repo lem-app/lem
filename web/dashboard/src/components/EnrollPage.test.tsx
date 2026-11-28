@@ -18,18 +18,28 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { ProblemError, type Api } from '@/api/client';
 import type { EnrollmentApproveRequest } from '@/api/types';
-import { EnrollPage, needsStepUp } from './EnrollPage';
+import { EnrollPage } from './EnrollPage';
 
 const NOW = 1_800_000_000_000;
 
-function renderWith(api: Partial<Api>, authAgeMs: number) {
+function renderWith(api: Partial<Api>, fresh: boolean, email: string | null = 'ada@example.com') {
   const lem = {
     api: { machines: async () => ({ machines: [] }), ...api } as Api,
-    session: { user_id: 'u_1', tenant_id: 't_1', display_name: 'Ada', auth_time: NOW - authAgeMs },
+    session: {
+      user: {
+        id: 'u_1',
+        issuer: 'https://id.example',
+        name: 'Ada',
+        ...(email !== null ? { email } : {}),
+      },
+      tenant: { id: 't_1', name: 'Ada' },
+      step_up_fresh: fresh,
+      cp_origin: 'https://app.lem.test',
+    },
   } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>
-      <EnrollPage now={() => NOW} />
+      <EnrollPage />
     </LemContext.Provider>,
   );
 }
@@ -45,11 +55,6 @@ const lookup = async () => ({
 afterEach(cleanup);
 
 describe('enrollment approval', () => {
-  it('step-up after 10 minutes', () => {
-    expect(needsStepUp(NOW - 9 * 60_000, NOW)).toBe(false);
-    expect(needsStepUp(NOW - 11 * 60_000, NOW)).toBe(true);
-  });
-
   it('code, then what the machine is and what approving grants, then approve into the session tenant', async () => {
     const approved: EnrollmentApproveRequest[] = [];
     const codes: string[] = [];
@@ -63,7 +68,7 @@ describe('enrollment approval', () => {
           approved.push(r);
         },
       },
-      60_000,
+      true,
     );
     expect(screen.getByText(/Never type a code someone sent you/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'bcdf-ghjk' } });
@@ -75,6 +80,8 @@ describe('enrollment approval', () => {
     expect(screen.getByText('build-box')).toBeTruthy();
     expect(screen.getByText('203.0.113.0/24')).toBeTruthy();
     expect(screen.getByText(/gets no access to your account/)).toBeTruthy();
+    expect(screen.getByTestId('approver').textContent).toMatch(/Ada \(ada@example.com\)/);
+    expect(screen.queryByText(/No email on this account/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(approved.length).toBe(1));
     expect(approved[0]).toEqual({
@@ -87,9 +94,9 @@ describe('enrollment approval', () => {
   });
 
   it('an old sign-in asks for step-up before any code is typed', () => {
-    renderWith({ lookupEnrollment: lookup }, 30 * 60_000);
+    renderWith({ lookupEnrollment: lookup }, false);
     const link = screen.getByRole('link', { name: 'Confirm it is you' });
-    expect(link.getAttribute('href')).toBe('/auth/login?return_to=%2Fenroll&max_age=0');
+    expect(link.getAttribute('href')).toBe('/auth/step-up?return_to=%2Fenroll');
     expect(screen.queryByLabelText('Code')).toBeNull();
   });
 
@@ -106,7 +113,7 @@ describe('enrollment approval', () => {
           });
         },
       },
-      60_000,
+      true,
     );
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -125,11 +132,22 @@ describe('enrollment approval', () => {
           return lookup();
         },
       },
-      60_000,
+      true,
     );
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'AAAA-1111' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/8 letters/));
     expect(codes).toEqual([]);
+  });
+});
+
+describe('an account without an email', () => {
+  it('says so plainly, with no placeholder', async () => {
+    renderWith({ lookupEnrollment: lookup }, true, null);
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => screen.getByTestId('key-fingerprint'));
+    expect(screen.getByText(/No email on this account/)).toBeTruthy();
+    expect(screen.getByTestId('approver').textContent).toBe('Approving as Ada, into Ada.');
   });
 });

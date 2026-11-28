@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
-import type { SessionResponse } from '@/api/types';
+import type { MeResponse } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
 import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
@@ -50,7 +50,7 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out' }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: SessionResponse };
+  | { state: 'in'; session: MeResponse };
 
 function SignedOut() {
   return (
@@ -91,7 +91,10 @@ function SignedIn({ lem }: { lem: Lem }) {
           {link('/workspace', 'Workspace')}
           {link('/enroll', 'Enroll')}
         </nav>
-        <span className="ml-auto text-sm text-neutral-600">{lem.session.display_name}</span>
+        <span className="ml-auto text-sm text-neutral-600">
+          {lem.session.user.name}
+          {lem.session.user.email !== undefined ? ` (${lem.session.user.email})` : ''}
+        </span>
         <Button size="sm" variant="outline" onClick={lem.signOut}>
           Sign out
         </Button>
@@ -143,17 +146,20 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         if (live) setBoot({ state: 'signed-out' });
         return;
       }
-      const session = await api.session();
+      const session = await api.me();
       if (session === null) {
         if (live) setBoot({ state: 'signed-out' });
         return;
       }
+      // The labels and every signature use this origin; the CP must agree.
+      if (session.cp_origin !== cfg.cpOrigin)
+        throw new Error('This dashboard is served from the wrong origin.');
       // Another user's app origins in this profile are cleared before this
       // user's inventory renders (O-16).
-      if (readOrigins(localStorage).some((o) => o.user_id !== session.user_id)) {
-        await clearEntries(deps(channel), (o) => o.user_id !== session.user_id);
+      if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
+        await clearEntries(deps(channel), (o) => o.user_id !== session.user.id);
       }
-      workspace.current = new Workspace(cfg, api, signaling, session.user_id);
+      workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       if (live) setBoot({ state: 'in', session });
     };
     start().catch(

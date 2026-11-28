@@ -32,7 +32,7 @@ import type {
   OperationCreateResponse,
   Problem,
   ResourceListResponse,
-  SessionResponse,
+  MeResponse,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -48,7 +48,7 @@ export class ProblemError extends Error {
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface Api {
-  session(): Promise<SessionResponse | null>;
+  me(): Promise<MeResponse | null>;
   machines(): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
@@ -101,9 +101,9 @@ export class HttpApi implements Api {
     return decodeHttp(expect, text);
   }
 
-  async session(): Promise<SessionResponse | null> {
+  async me(): Promise<MeResponse | null> {
     try {
-      return await this.call('GET', '/v1/session', 'session.response', 200);
+      return await this.call('GET', '/v1/me', 'me.response', 200);
     } catch (e) {
       if (e instanceof ProblemError && e.problem.code === 'unauthenticated') return null;
       throw e;
@@ -167,10 +167,16 @@ function must<T>(v: T | null): T {
   return v;
 }
 
+const localPath = (p: string): string => (/^\/(?![/\\])/.test(p) ? p : '/');
+
 /** Where sign-in starts; return_to is a path on this origin. */
-export function signInUrl(returnTo: string, stepUp = false): string {
-  const path = /^\/(?![/\\])/.test(returnTo) ? returnTo : '/';
-  return `/auth/login?return_to=${encodeURIComponent(path)}${stepUp ? '&max_age=0' : ''}`;
+export function signInUrl(returnTo: string): string {
+  return `/auth/login?return_to=${encodeURIComponent(localPath(returnTo))}`;
+}
+
+/** Re-authentication for approvals (ADR-0002 §4 step-up). */
+export function stepUpUrl(returnTo: string): string {
+  return `/auth/step-up?return_to=${encodeURIComponent(localPath(returnTo))}`;
 }
 
 /** Normalises a typed user code: upper case, dashes and spaces removed. */

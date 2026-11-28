@@ -17,32 +17,26 @@
  * Enrollment approval (ADR-0002 §6, §11): enter the code the machine shows,
  * see what it is (hints, the key fingerprint, the network it started from)
  * and what approving grants, then approve with a recent sign-in (step-up:
- * auth_time within 10 minutes, else a fresh sign-in). The replaced machine,
+ * the CP says whether the sign-in is fresh enough, else /auth/step-up). The replaced machine,
  * if any, is chosen here from the list, never taken from the URL. The code
  * is never kept: after a step-up it is typed again.
  */
 
 import { useState, type FormEvent } from 'react';
 import { useLem, useLoad } from '@/app-context';
-import { normaliseUserCode, ProblemError, signInUrl } from '@/api/client';
+import { normaliseUserCode, ProblemError, stepUpUrl } from '@/api/client';
 import type { EnrollmentLookupResponse } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardHeader, CardTitle, Input, Label } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 
-export const STEP_UP_MS = 10 * 60 * 1000;
-
-export function needsStepUp(authTime: number, now: number = Date.now()): boolean {
-  return now - authTime > STEP_UP_MS;
-}
-
 type Phase =
   | { name: 'code' }
   | { name: 'review'; code: string; found: EnrollmentLookupResponse }
   | { name: 'done'; alias: string };
 
-export function EnrollPage({ now = Date.now }: { now?: () => number }) {
+export function EnrollPage() {
   const { api, session } = useLem();
   const [machines] = useLoad(() => api.machines(), 'machines');
   const [phase, setPhase] = useState<Phase>({ name: 'code' });
@@ -50,7 +44,7 @@ export function EnrollPage({ now = Date.now }: { now?: () => number }) {
   const [alias, setAlias] = useState('');
   const [replaces, setReplaces] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [stepUp, setStepUp] = useState(needsStepUp(session.auth_time, now()));
+  const [stepUp, setStepUp] = useState(!session.step_up_fresh);
   const [busy, setBusy] = useState(false);
 
   const fail = (e: unknown) => {
@@ -91,11 +85,19 @@ export function EnrollPage({ now = Date.now }: { now?: () => number }) {
       await api.approveEnrollment({
         user_code: phase.code,
         enrollment_id: phase.found.enrollment_id,
-        tenant_id: session.tenant_id,
-        alias: alias.trim(),
+        tenant_id: session.tenant.id,
+        // A replacement keeps the machine's alias unless a new one is given.
+        ...(alias.trim() !== '' ? { alias: alias.trim() } : {}),
         ...(replaces !== '' ? { replaces_machine_id: replaces } : {}),
       });
-      setPhase({ name: 'done', alias: alias.trim() });
+      setPhase({
+        name: 'done',
+        alias:
+          alias.trim() ||
+          (machines.state === 'ok'
+            ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
+            : ''),
+      });
     } catch (err) {
       fail(err);
     } finally {
@@ -114,7 +116,7 @@ export function EnrollPage({ now = Date.now }: { now?: () => number }) {
           <Alert>
             <p>Approving a machine needs a recent sign-in.</p>
             <Button asChild size="sm" className="mt-2">
-              <a href={signInUrl('/enroll', true)}>Confirm it is you</a>
+              <a href={stepUpUrl('/enroll')}>Confirm it is you</a>
             </Button>
           </Alert>
         )}
@@ -163,8 +165,19 @@ export function EnrollPage({ now = Date.now }: { now?: () => number }) {
               started the agent. The machine gets no access to your account or your other machines. The
               machine then asks for a final <code>yes</code> before it joins.
             </p>
+            <p className="text-sm" data-testid="approver">
+              Approving as {session.user.name}
+              {session.user.email !== undefined ? ` (${session.user.email})` : ''}, into {session.tenant.name}
+              .
+            </p>
+            {session.user.email === undefined && (
+              <Alert>
+                No email on this account. The machine will show your name and sign-in provider instead, so
+                check those before you answer yes there.
+              </Alert>
+            )}
             <div className="flex flex-col gap-1">
-              <Label htmlFor="alias">Name it</Label>
+              <Label htmlFor="alias">{replaces === '' ? 'Name it' : 'New name (optional)'}</Label>
               <Input id="alias" value={alias} maxLength={64} onChange={(e) => setAlias(e.target.value)} />
             </div>
             {machines.state === 'ok' && machines.value.machines.length > 0 && (
@@ -186,7 +199,10 @@ export function EnrollPage({ now = Date.now }: { now?: () => number }) {
               </div>
             )}
             <div className="flex gap-2">
-              <Button onClick={() => void approve()} disabled={busy || alias.trim() === ''}>
+              <Button
+                onClick={() => void approve()}
+                disabled={busy || (alias.trim() === '' && replaces === '')}
+              >
                 {busy ? 'Approving…' : 'Approve'}
               </Button>
               <Button variant="outline" onClick={() => setPhase({ name: 'code' })}>

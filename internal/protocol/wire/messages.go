@@ -426,7 +426,7 @@ type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
 	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias"`
+	Alias             string `json:"alias,omitempty"`
 	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
 }
 
@@ -467,12 +467,20 @@ type MachineSummary struct {
 	LastSeen   *int64 `json:"last_seen,omitempty"`
 }
 
-// SessionResponse is GET /v1/session: who the dashboard is signed in as.
-type SessionResponse struct {
-	UserID      string `json:"user_id"`
-	TenantID    string `json:"tenant_id"`
-	DisplayName string `json:"display_name"`
-	AuthTime    int64  `json:"auth_time"`
+// MeResponse is GET /v1/me: who the dashboard is signed in as.
+type MeResponse struct {
+	User struct {
+		ID     string `json:"id"`
+		Issuer string `json:"issuer"`
+		Email  string `json:"email,omitempty"`
+		Name   string `json:"name"`
+	} `json:"user"`
+	Tenant struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"tenant"`
+	StepUpFresh bool   `json:"step_up_fresh"`
+	CPOrigin    string `json:"cp_origin"`
 }
 
 type MachineListResponse struct {
