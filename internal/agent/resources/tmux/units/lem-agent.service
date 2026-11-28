@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# systemd --user unit for the Lem host agent (ADR-0004 §4.1.1, §11). A
+# template: the installer replaces @LEM_BIN@ with the absolute path of the
+# agent binary and places this file; nothing here installs it.
+#
+# Wants= and After= lem-tmux.service, but deliberately no PartOf= or
+# BindsTo=: restarting or upgrading the agent leaves the shells running
+# (T4). The agent's socket directory is its own RuntimeDirectory, separate
+# from lem-tmux's, so stopping one unit never deletes the other's socket.
+
+[Unit]
+Description=Lem host agent
+Wants=lem-tmux.service
+After=lem-tmux.service
+
+[Service]
+Type=simple
+ExecStart=@LEM_BIN@ agent run
+RuntimeDirectory=lem
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

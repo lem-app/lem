@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package tmux is the ADR-0004 §4.1 terminal provider: persistent
+// terminals are tmux sessions on a Lem-only server, run by
+// lem-tmux.service on a private socket with a Lem-only config (see
+// units/). The agent never starts a tmux server: every command carries -N
+// (ClientArgs), and an unreachable server is "unavailable", never a reason
+// to start one or to end a terminal.
+package tmux
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/lem-app/lem/internal/agent/resources/provider"
+	"github.com/lem-app/lem/internal/agent/resources/resource"
+)
+
+// SessionPrefix is the tmux session name prefix: sessions are "lem-<id>".
+const SessionPrefix = "lem-"
+
+// SessionName is a terminal's tmux session name.
+func SessionName(id string) string { return SessionPrefix + id }
+
+// exact is the exact-match session target: without '=' tmux prefix-matches,
+// and kill-session -t lem-trm_ab killed lem-trm_abc (§4.1.2, T8).
+func exact(id string) string { return "=" + SessionName(id) }
+
+// Config is what main supplies.
+type Config struct {
+	Runner Runner
+	Bin    string  // absolute tmux path, for attach argv
+	Sock   string  // %t/lem-tmux/tmux.sock
+	User   Account // the agent user's passwd entry
+	// Systemd reports whether a systemd --user manager is running; nil
+	// means SystemdUserRunning. Without one, terminals are unsupported:
+	// there is no setsid fallback (§4.1.1, T35).
+	Systemd func() error
+	// BootID reads the kernel boot ID; nil reads /proc.
+	BootID func() (string, error)
+	// Env is the agent's environment, from which the attach client's
+	// ForcedEnv is built; nil means os.Environ().
+	Env []string
+}
+
+// Provider implements provider.TerminalProvider on tmux.
+type Provider struct {
+	cfg Config
+
+	mu       sync.Mutex
+	seenDead map[string]bool // panes dead at the last Observe (Classify)
+}
+
+var _ provider.TerminalProvider = (*Provider)(nil)
+
+// New returns a provider. It does not touch tmux.
+func New(cfg Config) *Provider {
+	if cfg.Systemd == nil {
+		cfg.Systemd = SystemdUserRunning
+	}
+	if cfg.BootID == nil {
+		cfg.BootID = ReadBootID
+	}
+	if cfg.Env == nil {
+		cfg.Env = os.Environ()
+	}
+	return &Provider{cfg: cfg}
+}
+
+// DefaultSocket is lem-tmux.service's socket, %t/lem-tmux/tmux.sock, or
+// "" when XDG_RUNTIME_DIR is unset.
+func DefaultSocket() string {
+	rt := os.Getenv("XDG_RUNTIME_DIR")
+	if rt == "" {
+		return ""
+	}
+	return filepath.Join(rt, "lem-tmux", "tmux.sock")
+}
+
+// SystemdUserRunning reports whether a user manager is running: its
+// private socket exists under $XDG_RUNTIME_DIR.
+func SystemdUserRunning() error {
+	rt := os.Getenv("XDG_RUNTIME_DIR")
+	if rt == "" {
+		return fmt.Errorf("XDG_RUNTIME_DIR is not set")
+	}
+	fi, err := os.Stat(filepath.Join(rt, "systemd", "private"))
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("no user manager socket")
+	}
+	return nil
+}
+
+// ReadBootID returns /proc/sys/kernel/random/boot_id.
+func ReadBootID() (string, error) {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+var versionRe = regexp.MustCompile(`(\d+)\.(\d+)`)
+
+// Capabilities implements TerminalProvider.
+func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
+	c := provider.Capabilities{Provider: "tmux", Has: map[provider.Capability]bool{}}
+	if err := p.cfg.Systemd(); err != nil {
+		c.Reason = "systemd --user not running"
+		return c
+	}
+	v, err := p.cfg.Runner.Version(ctx)
+	if err != nil {
+		c.Reason = "tmux >= 3.2 not found"
+		return c
+	}
+	c.Version = strings.TrimPrefix(v, "tmux ")
+	if m := versionRe.FindStringSubmatch(v); m != nil {
+		major, _ := strconv.Atoi(m[1])
+		minor, _ := strconv.Atoi(m[2])
+		if major < 3 || (major == 3 && minor < 2) {
+			c.Reason = "tmux >= 3.2 not found"
+			return c
+		}
+	} else if !strings.Contains(v, "master") && !strings.Contains(v, "next") {
+		c.Reason = "tmux >= 3.2 not found"
+		return c
+	}
+	c.Available = true
+	c.Has[provider.CapTermPersistent] = true
+	c.Has[provider.CapTermSurvivesAgentRestart] = true
+	return c
+}
+
+func (p *Provider) requireAvailable(ctx context.Context) error {
+	if c := p.Capabilities(ctx); !c.Available {
+		return resource.Errorf(resource.ErrUnsupported, c.Reason, "")
+	}
+	return nil
+}
+
+func unavailable(err error) error {
+	return resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", err.Error())
+}
+
+// Create implements TerminalProvider (§4.1.2 Create).
+func (p *Provider) Create(ctx context.Context, id string, spec resource.TerminalSpec) (resource.TerminalStatus, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if spec.Cols < 2 || spec.Cols > 1000 || spec.Rows < 2 || spec.Rows > 1000 {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
+	}
+	if err := p.requireAvailable(ctx); err != nil {
+		return resource.TerminalStatus{}, err
+	}
+	cwd, err := ResolveCwd(spec.Cwd, p.cfg.User.UID, p.cfg.User.Home)
+	if err != nil {
+		return resource.TerminalStatus{}, err
+	}
+	shell := p.cfg.User.Shell
+	if shell == "" || unsafeForTmux(shell) {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInternal, "login shell unusable", shell)
+	}
+	boot, _ := p.cfg.BootID()
+	// argv has two elements after "--", so tmux execs the shell directly
+	// rather than through sh -c.
+	out, err := p.cfg.Runner.Run(ctx, "new-session", "-d", "-P", "-F", createFormat,
+		"-s", SessionName(id),
+		"-x", strconv.Itoa(int(spec.Cols)), "-y", strconv.Itoa(int(spec.Rows)),
+		"-c", cwd, "--", shell, "-l")
+	if err != nil {
+		if stderrIs(err, "duplicate session") {
+			return p.Adopt(ctx, id)
+		}
+		if Unreachable(err) {
+			return resource.TerminalStatus{}, unavailable(err)
+		}
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInternal, "terminal could not be created", err.Error())
+	}
+	pane, srv, err := ParseCreate(out)
+	if err != nil {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInternal, "terminal could not be created", err.Error())
+	}
+	// remain-on-exit on the initial pane only, so its exit code can be
+	// read; never globally, so a split that exits simply goes away.
+	if _, err := p.cfg.Runner.Run(ctx, "set-option", "-p", "-t", pane, "remain-on-exit", "on"); err != nil {
+		log.Printf("tmux: remain-on-exit on %s: %v", pane, err)
+	}
+	local := &resource.TerminalLocal{Session: SessionName(id), InitialPane: pane, ServerPID: srv.PID, ServerStart: srv.Start, BootID: boot}
+	return resource.TerminalStatus{State: resource.TermRunning, Local: local}, nil
+}
+
+// observeOnce runs the one observe call. ok=false with err means the
+// server could not be reached (or answered in a way that cannot be
+// trusted, which is treated the same: no state changes).
+func (p *Provider) observeOnce(ctx context.Context) (Server, []Pane, error) {
+	out, err := p.cfg.Runner.Run(ctx, observeArgs()...)
+	if err != nil && !stderrIs(err, "no current target") {
+		return Server{}, nil, unavailable(err)
+	}
+	srv, panes, perr := ParseObserve(out)
+	if perr != nil {
+		return Server{}, nil, unavailable(perr)
+	}
+	if err != nil && len(panes) > 0 {
+		return Server{}, nil, unavailable(err)
+	}
+	return srv, panes, nil
+}
+
+// Action is a side effect Observe decided on: killing a dead initial pane
+// beside live ones, or a session with no live pane.
+type Action struct {
+	KillPane    string // pane id
+	KillSession string // terminal id
+}
+
+// Classify applies the §4.1.2 state rules to one observation. It is pure:
+// Observe runs the actions it returns.
+//
+//   - boot ID differs from the one recorded: lost;
+//   - session with at least one live pane: running, never killed; a dead
+//     initial pane beside live ones is killed;
+//   - session with no live pane: exited with the initial pane's code, and
+//     the session is killed;
+//   - session absent from a server with the recorded PID and start time:
+//     exited, code unknown;
+//   - session absent from a different server: lost.
+//
+// tmux marks a pane dead when its PTY closes, which can be a moment before
+// it has reaped the process: pane_dead is 1 while pane_dead_status and
+// pane_dead_signal are still empty. A dead initial pane in that state is
+// not acted on (the terminal stays running for this pass) unless it was
+// already dead in the previous observation (seenDead), so its exit code is
+// not lost by killing the session too early.
+func Classify(boot string, srv Server, panes []Pane, recorded map[string]resource.TerminalLocal, seenDead map[string]bool) (map[string]resource.TerminalStatus, []Action, []string) {
+	bySession := map[string][]Pane{}
+	for _, pn := range panes {
+		bySession[pn.Session] = append(bySession[pn.Session], pn)
+	}
+	out := map[string]resource.TerminalStatus{}
+	var acts []Action
+	for id, l := range recorded {
+		if boot != "" && l.BootID != "" && boot != l.BootID {
+			out[id] = resource.TerminalStatus{State: resource.TermLost}
+			continue
+		}
+		ps, present := bySession[SessionName(id)]
+		if !present {
+			if srv.PID == l.ServerPID && srv.Start == l.ServerStart {
+				out[id] = resource.TerminalStatus{State: resource.TermExited}
+			} else {
+				out[id] = resource.TerminalStatus{State: resource.TermLost}
+			}
+			continue
+		}
+		live := 0
+		var initial *Pane
+		for i := range ps {
+			if !ps[i].Dead {
+				live++
+			}
+			if ps[i].ID == l.InitialPane {
+				initial = &ps[i]
+			}
+		}
+		st := resource.TerminalStatus{State: resource.TermRunning}
+		if initial != nil && initial.Dead {
+			st.ExitCode = initial.DeadStatus
+			if initial.DeadStatus == nil && initial.DeadSignal == nil && !seenDead[initial.ID] {
+				out[id] = st // not reaped yet: decide on the next pass
+				continue
+			}
+		}
+		if live > 0 {
+			if initial != nil && initial.Dead {
+				acts = append(acts, Action{KillPane: initial.ID})
+			}
+		} else {
+			st.State = resource.TermExited
+			acts = append(acts, Action{KillSession: id})
+		}
+		out[id] = st
+	}
+	var orphans []string
+	seen := map[string]bool{}
+	for name := range bySession {
+		id, ok := strings.CutPrefix(name, SessionPrefix)
+		if !ok || !resource.ParseID(resource.PrefixTerminal, id) || seen[id] {
+			continue
+		}
+		if _, known := recorded[id]; !known {
+			seen[id] = true
+			orphans = append(orphans, id)
+		}
+	}
+	return out, acts, orphans
+}
+
+// Observe implements TerminalProvider. With tmux unreachable it still
+// reports the terminals whose boot ID changed (positive evidence that
+// needs no tmux), alongside the unavailable error.
+func (p *Provider) Observe(ctx context.Context, recorded map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error) {
+	boot, _ := p.cfg.BootID()
+	srv, panes, err := p.observeOnce(ctx)
+	if err != nil {
+		lost := map[string]resource.TerminalStatus{}
+		for id, l := range recorded {
+			if boot != "" && l.BootID != "" && boot != l.BootID {
+				lost[id] = resource.TerminalStatus{State: resource.TermLost}
+			}
+		}
+		return lost, nil, err
+	}
+	p.mu.Lock()
+	seen := p.seenDead
+	p.seenDead = map[string]bool{}
+	for _, pn := range panes {
+		if pn.Dead {
+			p.seenDead[pn.ID] = true
+		}
+	}
+	p.mu.Unlock()
+	out, acts, orphans := Classify(boot, srv, panes, recorded, seen)
+	for _, a := range acts {
+		var err error
+		if a.KillPane != "" {
+			_, err = p.cfg.Runner.Run(ctx, "kill-pane", "-t", a.KillPane)
+		} else {
+			_, err = p.cfg.Runner.Run(ctx, "kill-session", "-t", exact(a.KillSession))
+		}
+		if err != nil {
+			log.Printf("tmux: reconcile %+v: %v", a, err)
+		}
+	}
+	return out, orphans, nil
+}
+
+// Stop implements TerminalProvider: kill-session on the exact name; an
+// absent session is success.
+func (p *Provider) Stop(ctx context.Context, id string) error {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	_, err := p.cfg.Runner.Run(ctx, "kill-session", "-t", exact(id))
+	switch {
+	case err == nil, stderrIs(err, "can't find session"):
+		return nil
+	case Unreachable(err):
+		return unavailable(err)
+	}
+	return resource.Errorf(resource.ErrInternal, "terminal could not be stopped", err.Error())
+}
+
+// Attach implements TerminalProvider: the forced attach argv (§4.1.3) and
+// its explicit environment (§4.1.1).
+func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMode) (provider.AttachCommand, error) {
+	if mode != provider.AttachControl {
+		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "view mode is not supported", string(mode))
+	}
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return provider.AttachCommand{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if err := p.requireAvailable(ctx); err != nil {
+		return provider.AttachCommand{}, err
+	}
+	if _, err := p.cfg.Runner.Run(ctx, "has-session", "-t", exact(id)); err != nil {
+		if Unreachable(err) {
+			return provider.AttachCommand{}, unavailable(err)
+		}
+		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnavailable, "terminal session is not running", err.Error())
+	}
+	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
+	argv = append(argv, "attach-session", "-t", exact(id))
+	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env)}, nil
+}
+
+// AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color
+// plus HOME, PATH, LANG and LC_* from the agent's (the user manager's)
+// environment. Nothing else, so no TMUX or TMUX_PANE either.
+func AttachEnv(base []string) []string {
+	out := []string{"TERM=xterm-256color"}
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// Adopt implements TerminalProvider: it records the session's first pane
+// as its initial pane, with the current server and boot ID.
+func (p *Provider) Adopt(ctx context.Context, id string) (resource.TerminalStatus, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	srv, panes, err := p.observeOnce(ctx)
+	if err != nil {
+		return resource.TerminalStatus{}, err
+	}
+	for _, pn := range panes {
+		if pn.Session != SessionName(id) {
+			continue
+		}
+		boot, _ := p.cfg.BootID()
+		l := resource.TerminalLocal{Session: SessionName(id), InitialPane: pn.ID, ServerPID: srv.PID, ServerStart: srv.Start, BootID: boot}
+		st, _, _ := Classify(boot, srv, panes, map[string]resource.TerminalLocal{id: l}, nil)
+		s := st[id]
+		s.Local = &l
+		return s, nil
+	}
+	return resource.TerminalStatus{}, resource.Errorf(resource.ErrNotFound, "no such session", id)
+}
