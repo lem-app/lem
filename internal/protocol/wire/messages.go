@@ -483,14 +483,6 @@ type MeResponse struct {
 	CPOrigin    string `json:"cp_origin"`
 }
 
-// SessionResponse is GET /v1/session: who the dashboard is signed in as.
-type SessionResponse struct {
-	UserID      string `json:"user_id"`
-	TenantID    string `json:"tenant_id"`
-	DisplayName string `json:"display_name"`
-	AuthTime    int64  `json:"auth_time"`
-}
-
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`
 }

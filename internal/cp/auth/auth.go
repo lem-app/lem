@@ -614,15 +614,3 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		CPOrigin:    s.cfg.PublicOrigin,
 	})
 }
-
-// Session handles GET /v1/session (session.response): auth_time is 0 when
-// the provider never sent one, which is never fresh.
-func (s *Service) Session(w http.ResponseWriter, r *http.Request, p Principal) {
-	var at int64
-	if p.Session.AuthTime != nil {
-		at = p.Session.AuthTime.UnixMilli()
-	}
-	httpx.Reply(w, r, http.StatusOK, "session.response", wire.SessionResponse{
-		UserID: p.User.ID, TenantID: p.Tenant.ID, DisplayName: p.User.Name(), AuthTime: at,
-	})
-}

@@ -459,7 +459,6 @@ func examples() map[string][]example {
 			ex("no-email", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://id.example", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin}),
 		},
-		"http/session.response":    {ex("ok", wire.SessionResponse{UserID: "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB", TenantID: tenantID, DisplayName: "Ada Lovelace", AuthTime: now})},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
 		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal"))},
 

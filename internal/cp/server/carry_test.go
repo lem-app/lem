@@ -54,20 +54,21 @@ func TestApproverWithoutEmail(t *testing.T) {
 	}
 }
 
-// GET /v1/me and GET /v1/session answer with their contract bodies.
-func TestMeAndSession(t *testing.T) {
+// GET /v1/me answers with its contract body; GET /v1/session is gone
+// (review control-live 1: me.response is the one "who is signed in").
+func TestMe(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
 	me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response")
-	if me.User.ID != user || me.User.Email != cptest.Alice.Email || !me.StepUpFresh || me.CPOrigin != cptest.Origin {
+	if me.User.ID != user || me.Tenant.ID != tenant || me.User.Email != cptest.Alice.Email || !me.StepUpFresh ||
+		me.CPOrigin != cptest.Origin {
 		t.Fatalf("me %+v", me)
 	}
-	ss := cptest.Body[wire.SessionResponse](t, b.Do(http.MethodGet, "/v1/session", nil), "session.response")
-	if ss.UserID != user || ss.TenantID != tenant || ss.DisplayName != cptest.Alice.Name || ss.AuthTime != h.Clock.Now().UnixMilli() {
-		t.Fatalf("session %+v", ss)
-	}
-	if r := h.NewBrowser().Do(http.MethodGet, "/v1/session", nil); r.Error() != "unauthenticated" {
+	if r := h.NewBrowser().Do(http.MethodGet, "/v1/me", nil); r.Error() != "unauthenticated" {
 		t.Fatalf("signed out: %d %s", r.Status, r.Body)
+	}
+	if r := b.Do(http.MethodGet, "/v1/session", nil); r.Status != http.StatusNotFound {
+		t.Fatalf("/v1/session: %d %s", r.Status, r.Body)
 	}
 }
 
