@@ -462,6 +462,9 @@ func (m *Manager) closeStreams(id string, gone bool) {
 	for ls := range m.streams[id] {
 		fs = append(fs, ls.close)
 	}
+	if gone {
+		delete(m.streams, id) // no stream can be registered on it again
+	}
 	if t := m.trans[id]; t != nil {
 		t.CloseIdleConnections()
 		delete(m.trans, id)
