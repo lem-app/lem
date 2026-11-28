@@ -45,6 +45,14 @@ type Session struct {
 	// listener to release the session's unauthenticated-slot reservation.
 	OnReady func()
 
+	// Admit, if set, decides every SYN on streams 1 and up before any
+	// handler sees it, in place of the dispatch on the SYN's type (Lem:
+	// ADR-0004 §6.3 admission against the connection's grant). It returns
+	// the handler that serves this one stream, or a refusal that is sent
+	// as the stream's reset. It runs on the data channel's receive path,
+	// so it must not block.
+	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
+
 	// State set during the stream-0 connect handshake.
 	mu            sync.Mutex
 	connectPath   string
@@ -168,20 +176,8 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 
-	// Peek at the type. SYNs without an explicit type default to "http"
-	// for backwards-compatibility with v2 wire format during transition.
-	var peek struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(frame.Payload, &peek)
-	if peek.Type == "" {
-		peek.Type = "http"
-	}
-
-	handler, ok := s.handlers[peek.Type]
+	handler, ok := s.dispatch(frame)
 	if !ok {
-		log.Printf("No handler for stream type %q (stream %d)", peek.Type, frame.StreamID)
-		s.rejectStream(frame.StreamID, "unsupported_stream", fmt.Sprintf("unsupported stream type: %s", peek.Type))
 		return
 	}
 
@@ -198,6 +194,43 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 	go s.runStream(st)
+}
+
+// Refusal is how Admit turns a SYN away: the code and message of the
+// stream reset.
+type Refusal struct{ Code, Message string }
+
+// dispatch picks the handler for a new stream, or refuses the stream.
+func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool) {
+	if s.Admit != nil {
+		handler, refusal := s.Admit(frame.Payload)
+		if refusal != nil || handler == nil {
+			if refusal == nil {
+				refusal = &Refusal{Code: "internal", Message: "internal error"}
+			}
+			s.rejectStream(frame.StreamID, refusal.Code, refusal.Message)
+			return nil, false
+		}
+		return handler, true
+	}
+
+	// Peek at the type. SYNs without an explicit type default to "http"
+	// for backwards-compatibility with v2 wire format during transition.
+	var peek struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(frame.Payload, &peek)
+	if peek.Type == "" {
+		peek.Type = "http"
+	}
+
+	handler, ok := s.handlers[peek.Type]
+	if !ok {
+		log.Printf("No handler for stream type %q (stream %d)", peek.Type, frame.StreamID)
+		s.rejectStream(frame.StreamID, "unsupported_stream", fmt.Sprintf("unsupported stream type: %s", peek.Type))
+		return nil, false
+	}
+	return handler, true
 }
 
 func (s *Session) runStream(st *streamState) {

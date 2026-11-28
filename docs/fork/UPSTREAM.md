@@ -128,6 +128,21 @@ loads anything from a third party.
 | `internal/control/web/bootstrap.html` | The `!debug` eruda loader (a jsDelivr script) removed. Nothing depends on it: it only opened a debugging panel. |
 | `internal/control/web/label-sw.js` | `pagePreamble` no longer injects eruda into device pages under `!debug`; `window.__bbDebug` is still set. |
 
+### `session: an admission hook and a stream-0 send for the host agent`
+
+Reason: ADR-0004 §6.3 admits every SYN against the connection's grant
+before any handler sees it, and ADR-0002 §9 has the host send
+`session.hello` as the first stream-0 frame. The SWSP v4 framing, flow
+control and resets are unchanged, so the fork's browser framing still
+applies.
+
+| Files | Change |
+|---|---|
+| `internal/agent/session/session.go` | New field `Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)` and type `Refusal`. When `Admit` is set it decides each new stream and returns that stream's handler, or a refusal sent as the stream's reset; the dispatch on the SYN's `type` (moved unchanged into `dispatch`) is not consulted. Unset, behaviour is as upstream. |
+| `internal/agent/session/control.go` | New `SendControl(payload)`: one stream-0 SYN+FIN control frame, as `ready` is sent. |
+
+New Lem file beside them: `internal/agent/session/admit_test.go`.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

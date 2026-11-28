@@ -263,6 +263,12 @@ func (s *Session) sendReady() {
 // its post-handshake control handler.
 func (s *Session) SendError(message string) { s.sendControlError(message) }
 
+// SendControl puts one stream-0 control message on the wire. Lem uses it
+// for the host's first frame, session.hello (ADR-0002 §9).
+func (s *Session) SendControl(payload []byte) error {
+	return s.sendFrame(0, protocol.FlagSYN|protocol.FlagFIN, payload)
+}
+
 // goodbyeGrace bounds how long a parting message may take to leave the
 // data channel. Long enough for a frame to clear an ordinary link, short
 // enough that a peer which has already vanished is not waited on.
