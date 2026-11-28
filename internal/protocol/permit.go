@@ -257,7 +257,9 @@ func (c PermitClaims) validateLifetime(max time.Duration) *RejectError {
 	if c.IssuedAt > c.NotBefore || c.NotBefore >= c.Expires {
 		return reject(ReasonTime, "need iat <= nbf < exp")
 	}
-	if time.Duration(c.Expires-c.IssuedAt)*time.Second > max {
+	// Compare in whole seconds: exp - iat can reach 2^53, and multiplying
+	// it into a Duration would overflow int64 and wrap negative.
+	if c.Expires-c.IssuedAt > int64(max/time.Second) {
 		return reject(ReasonTime, "exp - iat exceeds the permit lifetime")
 	}
 	return nil

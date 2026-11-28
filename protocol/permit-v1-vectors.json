@@ -1528,6 +1528,17 @@
       "note": "exp - iat > 120"
     },
     {
+      "id": "conn-lifetime-overflow",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxMTAxOTE3MjAzNywicGV2Ijo0LCJta3YiOjEsInJlcyI6InRybV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlWVyIsImFjdCI6InRlcm1pbmFsLmF0dGFjaCIsInB2IjoxLCJzaWQiOiJOTE5rVk1xeTU0UXNPSjk5aU95MzN3IiwiY2lkIjoiVkNSaWE1TXFMX25Sa2ZDWUpFZXBlUSIsInRybiI6InJlbGF5IiwiY25mIjp7Ing1dCNTMjU2IjoidEtnQkJSMHhMS3FQbFEwdk55Y01KeUNSQ2NmblEzMXMwV3hlcGw3V1NtayJ9fQ.l7u12hJql8Grc-smpACB11hSG_hQirZrNiGN0zGh5Zx8hDqatn_F31LlJkUWtbGoxkCF_OUdjTWvM_RD1HbPAw",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-conn+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"WxKIvbhszzPMAVjaGh9AXA\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":11019172037,\"pev\":4,\"mkv\":1,\"res\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"act\":\"terminal.attach\",\"pv\":1,\"sid\":\"NLNkVMqy54QsOJ99iOy33w\",\"cid\":\"VCRia5MqL_nRkfCYJEepeQ\",\"trn\":\"relay\",\"cnf\":{\"x5t#S256\":\"tKgBBR0xLKqPlQ0vNycMJyCRCcfnQ31s0Wxepl7WSmk\"}}",
+      "binding_cid": "VCRia5MqL_nRkfCYJEepeQ",
+      "ok": false,
+      "reason": "time",
+      "permit_hash_hex": "ff191d5c96a7e79b4131d4c7962b07edefa6c429d85d1f8cf9d19b42c5782d0d",
+      "note": "(exp - iat) * 1e9 overflows int64 to a negative Duration; must still be refused"
+    },
+    {
       "id": "conn-nbf-60-ahead",
       "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwNzAsIm5iZiI6MTc5NTgwMDA3MCwiZXhwIjoxNzk1ODAwMTMwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.j_mIVL1uo8q8ZZXJ6MID98K85dpces7gD5q76n2wL9aBu54e53ggutr_btIhx93GGIGx0swJcr3wqKKH3WWRAg",
       "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-conn+jwt\",\"kid\":\"cp-2026-11\"}",
@@ -1936,6 +1947,18 @@
       "reason": "time",
       "permit_hash_hex": "ce18fc9f003427d0bbc062ef97be5beca088c5249a654418f297eaec6cc13796",
       "note": "exp - iat > 60 for operations"
+    },
+    {
+      "id": "op-lifetime-overflow",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Im9lV1ozWUdaRllxUm9qTXNaXzZVR0EiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxMTAxOTE3MjAzNywicGV2Ijo0LCJta3YiOjEsInJlcyI6Im1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJhY3QiOiJ0ZXJtaW5hbC5jcmVhdGUiLCJwdiI6MSwib3BrIjoib3BrZXktdGVybWluYWwuY3JlYXRlIiwicnFoIjoicHJueFZnZDRaWEFUMG9rY2xyUmtzN21BVm8zalk5XzVtOTlKOWlTNWduTSJ9.8Vz6AD1RqTXdCJW5MAsxby3s87DFo4C2u9gChksmo86wyH3tKvrpx7a1DiwvN8UpRjwYCc9Dp3d3ImgGZbzxBQ",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"oeWZ3YGZFYqRojMsZ_6UGA\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":11019172037,\"pev\":4,\"mkv\":1,\"res\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"act\":\"terminal.create\",\"pv\":1,\"opk\":\"opkey-terminal.create\",\"rqh\":\"prnxVgd4ZXAT0okclrRks7mAVo3jY9_5m99J9iS5gnM\"}",
+      "op_key": "opkey-terminal.create",
+      "request_hash_hex": "a6b9f1560778657013d2891c96b464b3b980568de363dff99bdf49f624b98273",
+      "ok": false,
+      "reason": "time",
+      "permit_hash_hex": "f5d432f8371cd35d78b4a54454258d7756a150a002fd0e8fe676099dac02d83a",
+      "note": "Duration overflow"
     },
     {
       "id": "op-with-cnf",

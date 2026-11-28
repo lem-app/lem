@@ -35,8 +35,11 @@ const (
 	MaxOpPermitLifetime = 60 * time.Second
 	// RevocationRetention is how long, in CP time from receipt, a revoked
 	// permit ID must stay on the persisted list to outlive any permit that
-	// could carry it: a permit is accepted only while t < exp + 30 s, and
-	// exp <= iat + 120 s <= nbf + 120 s <= t + 30 s + 120 s.
+	// could carry it. A permit minted before the revoke has iat <= t_r (the
+	// CP's time at the revoke) and is accepted only while
+	// t < exp + 30 s <= iat + 150 s <= t_r + 150 s. The host's estimate of
+	// CP time may lag the CP by some delta (transit of hello_ack); 180 s
+	// covers a delta of up to 30 s, the same as the clock tolerance.
 	RevocationRetention = MaxConnPermitLifetime + 2*ClockTolerance
 )
 

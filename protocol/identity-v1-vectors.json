@@ -240,11 +240,6 @@
       "ok": true
     },
     {
-      "id": "origin-ipv6",
-      "input": "https://[2001:db8::1]:8443",
-      "ok": true
-    },
-    {
       "id": "origin-localhost",
       "input": "https://localhost",
       "ok": true
@@ -339,10 +334,27 @@
       "note": "not ASCII"
     },
     {
-      "id": "origin-ipv6-upper",
-      "input": "https://[2001:DB8::1]",
+      "id": "origin-ipv6",
+      "input": "https://[2001:db8::1]:8443",
       "ok": false,
-      "note": "not lower case"
+      "note": "IPv6 literals are not accepted"
+    },
+    {
+      "id": "origin-ipv6-junk",
+      "input": "https://[:::]",
+      "ok": false,
+      "note": "IPv6 literals are not accepted"
+    },
+    {
+      "id": "origin-label-64",
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+      "ok": false,
+      "note": "label over 63 characters"
+    },
+    {
+      "id": "origin-label-63",
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+      "ok": true
     }
   ],
   "messages": [

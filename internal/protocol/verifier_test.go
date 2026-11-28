@@ -337,7 +337,7 @@ func TestReplayCacheHorizon(t *testing.T) {
 		t.Fatalf("%d cache entries, want jti and cid", n)
 	}
 	fx.h.clock.Advance(5 * time.Minute)
-	fx.h.v.isUsed(fx.h.v.session.CPTime.Now(fx.h.clock.Now()), nil)
+	fx.h.v.isUsed(fx.h.clock.Now(), nil)
 	fx.h.v.mu.Lock()
 	n = len(fx.h.v.used)
 	fx.h.v.mu.Unlock()
@@ -478,5 +478,114 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 func TestHumanFingerprintLength(t *testing.T) {
 	if _, err := HumanFingerprint(make([]byte, 31)); err == nil {
 		t.Fatal("31-byte key accepted")
+	}
+}
+
+// Review finding: exp - iat near 2^53 must not overflow the lifetime
+// check into a negative Duration, on the CP or on the host.
+func TestLifetimeOverflowRefused(t *testing.T) {
+	c := PermitClaims{IssuedAt: 1795800000, NotBefore: 1795800000, Expires: 1795800000 + 9223372037}
+	for _, max := range []time.Duration{MaxConnPermitLifetime, MaxOpPermitLifetime} {
+		if err := c.validateLifetime(max); err == nil {
+			t.Fatalf("lifetime %d s accepted under %v", c.Expires-c.IssuedAt, max)
+		}
+	}
+}
+
+// revokeOnFirstCheck revokes the permit the moment the verifier first
+// reads it: after step 7 has passed, before the lease is registered.
+type revokeOnFirstCheck struct {
+	*fakePolicy
+	calls int
+}
+
+func (p *revokeOnFirstCheck) Revoked(id string) bool {
+	p.calls++
+	if p.calls == 1 {
+		p.fakePolicy.revoke(0, id)
+		return false
+	}
+	return p.fakePolicy.Revoked(id)
+}
+
+// Review finding: a revoke persisted mid-verification, which
+// PolicyChanged's snapshot would miss, still stops the connection before
+// any PeerConnection exists.
+func TestRevokeDuringVerification(t *testing.T) {
+	fx := newFixture(t)
+	cfg := fx.h.v.cfg
+	cfg.Policy = &revokeOnFirstCheck{fakePolicy: fx.h.policy}
+	v, err := NewPermitVerifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetSession(*fx.h.v.session)
+	if _, err := v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonRevoked) {
+		t.Fatalf("got %v", err)
+	}
+	if len(v.leases) != 0 {
+		t.Fatal("a revoked lease stayed registered")
+	}
+}
+
+// Review finding: a session replaced while a permit is being verified
+// does not let the old session's kid through.
+func TestSessionChangeDuringVerification(t *testing.T) {
+	fx := newFixture(t)
+	other := ed25519.NewKeyFromSeed(make([]byte, 32))
+	set, err := NewAnchorSet(map[string][]byte{"cp-next": other.Public().(ed25519.PublicKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := fx.h.v.cfg
+	var v *PermitVerifier
+	cfg.Resources = func(r Ref) bool {
+		v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(fx.f.Context.CPNow, 0), 0)})
+		return true
+	}
+	v, err = NewPermitVerifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetSession(*fx.h.v.session)
+	if _, err := v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonHeader) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Review finding: a new session whose server_time is behind the previous
+// estimate must not reopen a used permit's window after the replay cache
+// dropped it.
+func TestCPTimeNeverStepsBack(t *testing.T) {
+	fx := newFixture(t)
+	fx.connect(t)
+	// conn-ok: exp = cp_now + 50, so the cache drops it at cp_now + 80.
+	fx.h.clock.Advance(100 * time.Second)
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+60, 0), fx.h.clock.Now()) // 40 s behind
+	fx.h.v.SetSession(sess)
+	if now, _ := fx.h.v.CPNow(); now.Before(time.Unix(fx.f.Context.CPNow+100, 0)) {
+		t.Fatalf("CP time stepped back to %v", now)
+	}
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); err == nil {
+		t.Fatal("used permit accepted again after CP time stepped back")
+	}
+	// A forward step is taken as is.
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+1000, 0), fx.h.clock.Now())
+	fx.h.v.SetSession(sess)
+	if now, _ := fx.h.v.CPNow(); !now.Equal(time.Unix(fx.f.Context.CPNow+1000, 0)) {
+		t.Fatalf("forward step not taken: %v", now)
+	}
+}
+
+// Review finding: Grant returns copies; a caller cannot change the lease.
+func TestGrantIsACopy(t *testing.T) {
+	fx := newFixture(t)
+	l := fx.connect(t)
+	g, _ := l.Grant()
+	g.Scopes[0].Actions[0] = ActTerminalCreate
+	g2, _ := l.Grant()
+	if g2.Scopes[0].Actions[0] != ActTerminalAttach {
+		t.Fatal("grant shares the lease's actions")
 	}
 }

@@ -373,7 +373,7 @@ func identityVectors() (*identityFile, error) {
 		okO("origin-plain", cpOrigin),
 		okO("origin-port", "https://lem.example:8443"),
 		okO("origin-ipv4", "https://192.0.2.1"),
-		okO("origin-ipv6", "https://[2001:db8::1]:8443"),
+
 		okO("origin-localhost", "https://localhost"),
 		okO("origin-punycode", "https://xn--bcher-kva.example"),
 		bad("origin-trailing-slash", cpOrigin+"/", "path"),
@@ -390,7 +390,10 @@ func identityVectors() (*identityFile, error) {
 		bad("origin-empty-host", "https://", "no host"),
 		bad("origin-dot-end", "https://app.lem.example.", "trailing dot"),
 		bad("origin-unicode", "https://b\u00fccher.example", "not ASCII"),
-		bad("origin-ipv6-upper", "https://[2001:DB8::1]", "not lower case"),
+		bad("origin-ipv6", "https://[2001:db8::1]:8443", "IPv6 literals are not accepted"),
+		bad("origin-ipv6-junk", "https://[:::]", "IPv6 literals are not accepted"),
+		bad("origin-label-64", "https://"+strings.Repeat("a", 64)+".example", "label over 63 characters"),
+		okO("origin-label-63", "https://"+strings.Repeat("a", 63)+".example"),
 	}
 
 	if err := messageVectors(f); err != nil {
@@ -1239,6 +1242,8 @@ func connectionCases() []casePermit {
 	tm := func(id string, p obj, note string) casePermit { return rej(signed(id, hdr, p), "time", note) }
 	cs = append(cs,
 		tm("conn-lifetime-121", claims.set("exp", n(iat+121)), "exp - iat > 120"),
+		tm("conn-lifetime-overflow", claims.set("exp", n(iat+9223372037)),
+			"(exp - iat) * 1e9 overflows int64 to a negative Duration; must still be refused"),
 		tm("conn-nbf-60-ahead", claims.set("iat", n(cpNow+60)).set("nbf", n(cpNow+60)).set("exp", n(cpNow+120)), ""),
 		tm("conn-nbf-31-ahead", claims.set("iat", n(cpNow+31)).set("nbf", n(cpNow+31)).set("exp", n(cpNow+91)), "just outside tolerance"),
 		tm("conn-expired-30", claims.set("iat", n(cpNow-90)).set("nbf", n(cpNow-90)).set("exp", n(cpNow-30)), "t = exp + 30"),
@@ -1352,6 +1357,7 @@ func operationCases() []casePermit {
 	cs = append(cs,
 		rej(mk("op-typ-conn", header("lem-conn+jwt", anchorKid), create), "header", "connection typ on operation.request"),
 		rej(mk("op-lifetime-61", hdr, create.set("exp", n(iat+61))), "time", "exp - iat > 60 for operations"),
+		rej(mk("op-lifetime-overflow", hdr, create.set("exp", n(iat+9223372037))), "time", "Duration overflow"),
 		rej(mk("op-with-cnf", hdr, create.add("cnf", `{"x5t#S256":`+q(b64(fpB[:]))+`}`)), "claims", "no cnf in operation permits"),
 		rej(mk("op-with-sid", hdr, create.add("sid", q(sid))), "claims", ""),
 		rej(mk("op-with-cid", hdr, create.add("cid", q(cid))), "claims", ""),

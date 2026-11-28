@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // ADR-0002 §5 primitives:
@@ -126,11 +127,13 @@ func isB64URLChar(c byte) bool {
 
 // originRE is the ASCII serialization of an https origin: lower-case
 // scheme and host, an optional explicit non-default port, nothing after.
-// A host is a dotted name of LDH labels (which also covers dotted IPv4) or
-// a bracketed lower-case IPv6 literal.
+// A host is a dotted name of LDH labels of at most 63 characters (which
+// also covers dotted IPv4). IPv6 literals are not accepted: a grammar Go
+// and the browser could apply identically would be loose, and a CP origin
+// has no need for one.
 var originRE = regexp.MustCompile(
 	`^https://` +
-		`(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])` +
+		`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*` +
 		`(?::(?:[1-9][0-9]{0,4}))?$`)
 
 // ValidateOrigin checks that s is a control-plane origin as ADR-0002 §5
@@ -155,17 +158,10 @@ func ValidateOrigin(s string) error {
 }
 
 // lastColonPort returns the index of the colon that introduces the port,
-// or -1 when there is no port. A colon inside an IPv6 literal does not
-// count.
+// or -1 when there is no port.
 func lastColonPort(s string) int {
-	hostStart := len("https://")
-	for i := len(s) - 1; i >= hostStart; i-- {
-		switch s[i] {
-		case ':':
-			return i
-		case ']':
-			return -1
-		}
+	if i := strings.LastIndexByte(s, ':'); i >= len("https://") {
+		return i
 	}
 	return -1
 }

@@ -24,6 +24,10 @@ import (
 // PolicyState is the agent's persisted ADR-0004 §6.2 state, read live.
 // The agent persists policy.revoke and hello_ack epochs first and then
 // calls PermitVerifier.PolicyChanged.
+//
+// Its methods are called with a lease's lock held, so they must not call
+// back into the verifier, and the agent must not hold a lock they take
+// while it calls PolicyChanged.
 type PolicyState interface {
 	PolicyEpochMax() uint64
 	Revoked(permitID string) bool
@@ -60,7 +64,7 @@ type PermitVerifier struct {
 
 	mu      sync.Mutex
 	session *Session
-	used    map[string]time.Time        // "jti:"/"cid:" key -> drop after (CP time)
+	used    map[string]time.Duration    // "jti:"/"cid:" key -> drop at (monotonic)
 	leases  map[string]*ConnectionLease // by cid
 }
 
@@ -83,16 +87,29 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 	}
 	return &PermitVerifier{
 		cfg:    cfg,
-		used:   map[string]time.Time{},
+		used:   map[string]time.Duration{},
 		leases: map[string]*ConnectionLease{},
 	}, nil
 }
 
 // SetSession installs a new control session's anchors and CP time. Only
 // kids from the latest session are accepted (§11).
+//
+// CP time never steps backwards across sessions: if the new session's
+// server_time puts CP time behind the previous estimate, the previous
+// estimate is kept. Otherwise a permit already used and dropped from the
+// replay cache at exp + 30 s could fall back inside its validity window.
+// A CP clock that really went back more than the tolerance then fails
+// closed until it catches up.
 func (v *PermitVerifier) SetSession(s Session) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.session != nil {
+		mono := v.cfg.Clock.Now()
+		if prev := v.session.CPTime.Now(mono); s.CPTime.Now(mono).Before(prev) {
+			s.CPTime = NewCPTime(prev, mono)
+		}
+	}
 	v.session = &s
 }
 
@@ -164,7 +181,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 		return nil, rerr
 	}
 	keys := []string{"jti:" + c.PermitID, "cid:" + c.CID}
-	if v.isUsed(now, keys) {
+	if v.isUsed(mono, keys) {
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
 	scope, rerr := c.scope(TypConnection) // 8
@@ -197,17 +214,28 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	copy(l.cnf[:], cnf)
 
 	v.mu.Lock()
-	if v.usedLocked(now, keys) { // a concurrent verification won the race
+	if v.session != sess { // anchors replaced mid-verification (§11)
+		v.mu.Unlock()
+		return nil, reject(ReasonHeader, "control session changed during verification")
+	}
+	if v.usedLocked(mono, keys) { // a concurrent verification won the race
 		v.mu.Unlock()
 		return nil, reject(ReasonReplay, "jti or cid already used")
 	}
-	dropAfter := time.Unix(c.Expires, 0).Add(ClockTolerance)
+	dropAt := dropDeadline(mono, now, c.Expires)
 	for _, k := range keys {
-		v.used[k] = dropAfter
+		v.used[k] = dropAt
 	}
 	v.leases[c.CID] = l
 	v.mu.Unlock()
 
+	// A policy.revoke persisted after step 7 above but before the lease was
+	// registered is missed by PolicyChanged's snapshot; checking again now
+	// that the lease is registered closes that window.
+	if rerr := v.checkPolicy(c.PermitID, c.PolicyEpoch); rerr != nil {
+		l.Close()
+		return nil, rerr
+	}
 	l.mu.Lock()
 	l.armLocked()
 	l.mu.Unlock()
@@ -241,7 +269,8 @@ func (v *PermitVerifier) forOperation(evidence []byte, opKey string, reqHash [32
 	if rerr := v.checkBindings(c.PermitClaims); rerr != nil {
 		return Grant{}, rerr
 	}
-	now := sess.CPTime.Now(v.cfg.Clock.Now())
+	mono := v.cfg.Clock.Now()
+	now := sess.CPTime.Now(mono)
 	if rerr := checkTime(c.PermitClaims, MaxOpPermitLifetime, now); rerr != nil {
 		return Grant{}, rerr
 	}
@@ -249,7 +278,7 @@ func (v *PermitVerifier) forOperation(evidence []byte, opKey string, reqHash [32
 		return Grant{}, rerr
 	}
 	keys := []string{"jti:" + c.PermitID}
-	if v.isUsed(now, keys) {
+	if v.isUsed(mono, keys) {
 		return Grant{}, reject(ReasonReplay, "jti already used")
 	}
 	scope, rerr := c.scope(TypOperation)
@@ -268,10 +297,13 @@ func (v *PermitVerifier) forOperation(evidence []byte, opKey string, reqHash [32
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.usedLocked(now, keys) {
+	if v.session != sess {
+		return Grant{}, reject(ReasonHeader, "control session changed during verification")
+	}
+	if v.usedLocked(mono, keys) {
 		return Grant{}, reject(ReasonReplay, "jti already used")
 	}
-	v.used[keys[0]] = time.Unix(c.Expires, 0).Add(ClockTolerance)
+	v.used[keys[0]] = dropDeadline(mono, now, c.Expires)
 	g := grantFrom(c.PermitClaims, scope)
 	g.NotAfter = time.Unix(c.Expires, 0).Add(ClockTolerance)
 	return g, nil
@@ -359,17 +391,26 @@ func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	return nil
 }
 
-func (v *PermitVerifier) isUsed(now time.Time, keys []string) bool {
+func (v *PermitVerifier) isUsed(mono time.Duration, keys []string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.usedLocked(now, keys)
+	return v.usedLocked(mono, keys)
 }
 
-// usedLocked prunes the cache on CP time (§7.3) and reports whether any
-// key is in it. The cache keys both jti and cid (Appendix B).
-func (v *PermitVerifier) usedLocked(now time.Time, keys []string) bool {
-	for k, after := range v.used {
-		if !now.Before(after) {
+// dropDeadline converts the §8.3.7 horizon, exp + 30 s in CP time, into a
+// monotonic deadline at insertion. Pruning on it, rather than on the CP
+// time of whatever session is current, means a later session whose
+// server_time is behind the previous estimate cannot drop an entry early
+// and make a used permit acceptable again.
+func dropDeadline(mono time.Duration, now time.Time, exp int64) time.Duration {
+	return mono + time.Unix(exp, 0).Add(ClockTolerance).Sub(now)
+}
+
+// usedLocked prunes expired entries and reports whether any key is in the
+// cache. The cache keys both jti and cid (Appendix B).
+func (v *PermitVerifier) usedLocked(mono time.Duration, keys []string) bool {
+	for k, at := range v.used {
+		if mono >= at {
 			delete(v.used, k)
 		}
 	}
@@ -436,7 +477,10 @@ func (l *ConnectionLease) Grant() (Grant, bool) {
 		return Grant{}, false
 	}
 	g := l.grant
-	g.Scopes = append([]Scope(nil), g.Scopes...)
+	g.Scopes = make([]Scope, len(l.grant.Scopes))
+	for i, s := range l.grant.Scopes {
+		g.Scopes[i] = Scope{Resource: s.Resource, Actions: append([]Action(nil), s.Actions...)}
+	}
 	if now, ok := l.v.CPNow(); ok {
 		g.NotAfter = now.Add(l.until - l.v.cfg.Clock.Now())
 	}

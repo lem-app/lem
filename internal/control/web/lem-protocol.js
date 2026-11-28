@@ -30,8 +30,12 @@
  *
  * Ed25519 verification is strict in the same way as Go's: before WebCrypto
  * sees them, the public key and R must be canonical and not of small order,
- * and S must be below the group order. Engines differ on these edge cases;
- * the pre-checks make the answer the same everywhere.
+ * and S must be below the group order. Engines differ on these edge cases,
+ * and the pre-checks make the answers agree on them. One difference they do
+ * not remove: for a key or R of mixed order (a prime-order point plus a
+ * torsion component), an engine that verifies cofactored could accept a
+ * signature that Go (cofactorless) rejects. Only the key's holder can make
+ * such a signature, so it gives a forger nothing.
  *
  * WebCrypto features used: crypto.subtle.digest('SHA-256'), and
  * importKey('raw', ..., {name: 'Ed25519'}) with verify. Ed25519 in WebCrypto
@@ -91,9 +95,10 @@ export function encodeStr16(s) {
     return out;
 }
 
+// LDH labels of at most 63 characters; no IPv6 literals (as in Go).
 const ORIGIN_RE = new RegExp(
     '^https://' +
-    '(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\\[[0-9a-f:.]+\\])' +
+    '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*' +
     '(?::([1-9][0-9]{0,4}))?$');
 
 /**
