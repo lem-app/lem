@@ -131,6 +131,17 @@ Control-plane side:
   `internal/control/web/bootstrap.html` (bitba.ng's top page) and
   `internal/control/web/favicon.png` (BitBang's logo).
 
+## Existing gates
+
+`scripts/check-license-headers.sh` (the `license-headers` job in `ci.yml`)
+requires an AGPL SPDX header in every tracked `.py`/`.ts`/`.tsx`/`.js`/`.jsx`
+file. 29 imported MIT files have none and must not get one: the 8 browser
+runtime and device-page `.js` files and the 21 `.py` files of `tests/`. The
+gate therefore fails until it exempts them. That needs a change to the
+script, which this import did not make; an explicit list of those 29 paths
+(not a directory exemption, so new Lem files there still need the header)
+keeps the gate meaningful.
+
 ## Baseline test results
 
 `scripts/go-test.sh` builds the module in Docker and runs `go build`,
@@ -152,3 +163,15 @@ image would change the baseline and is left to the hardening work.
 The pion in-process e2e tests in `internal/agent/client` need a
 non-loopback interface: they pass on an `--internal` Docker network and time
 out (~15 s each) under `--network none`. That is expected.
+
+**Known flake, inherited from upstream.** `TestSession_ShellCommand_Piping`
+(`internal/agent/client`) failed once in a full-suite run and once in 30
+isolated repeats, logging `No bidirectional-verify nonce for e2e-client-1 —
+closing`; it then passed 300 repeats, as did 330 repeats of the unmodified
+upstream test image. The cause is in unchanged code:
+`internal/agent/peer/connection.go` `HandleAnswer` calls
+`SetRemoteDescription` before it decrypts the answer and stores the nonce,
+so on a fast loopback DTLS can open the data channel first, and
+`handleRequestOnOpen` closes the connection fail-closed. ADR-0002 already
+reorders this path; until then a red `go` job on this test is this race,
+not a regression.
