@@ -398,12 +398,17 @@ raises nothing.
 ### 7.3 Clock
 
 - On every authentication the agent records `server_time` from `hello_ack` and its **monotonic**
-  clock reading at receipt (`mono_at_receipt`).
+  clock reading at receipt (`mono_at_receipt`). Each authenticated session re-anchors CP time, in
+  either direction, so one bad `server_time` is corrected by the next session.
 - It evaluates permit `nbf`/`exp`/`iat` in **CP time**, with ±30 s tolerance:
   `cp_now = server_time + (mono_now − mono_at_receipt)`.
 - A step in the wall clock therefore cannot fail permits: for example an NTP correction after boot
   on a device with no hardware clock, or a WSL or VM resume.
-- The revoked list and the `jti` cache are pruned on the same `cp_now`.
+- The revoked list is pruned on the same `cp_now`. The `jti`/`cid` used-cache drops an entry only
+  when **both** its monotonic deadline (taken at insertion) and `cp_now` say `exp + 30 s` has
+  passed, so re-anchoring backwards never reopens a used permit's window.
+- The host's CP time is assumed to lag the CP by at most 30 s (the transit of `hello_ack`); the
+  revocation retention in §10 depends on that bound.
 - The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
 - **Leases use only the agent's monotonic clock** (§10). This is consistent with ADR-0004 §6.2: CP
   time is used for permit checks, never for leases.
