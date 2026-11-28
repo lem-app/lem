@@ -39,7 +39,7 @@ readonly SPDX_TAG='SPDX-License-Identifier: AGPL-3.0-or-later'
 readonly HEADER_SCAN_LINES=20
 
 # Source extensions that require a header, per CLAUDE.md.
-readonly -a SOURCE_GLOBS=('*.py' '*.ts' '*.tsx' '*.js' '*.jsx')
+readonly -a SOURCE_GLOBS=('*.py' '*.ts' '*.tsx' '*.js' '*.jsx' '*.go')
 
 # --- Exclusions: generated / vendored trees --------------------------------
 # `git ls-files` already skips anything gitignored (node_modules/, dist/,
@@ -142,12 +142,33 @@ has_header() {
   head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
 }
 
+# --- Exemption: files imported from upstream (MIT) ---------------------------
+# Files brought in from the BitBang fork keep upstream's MIT licence and must
+# NOT gain an AGPL header (see THIRD_PARTY_NOTICES.md, docs/fork/UPSTREAM.md).
+# The list is the import mapping itself, so it cannot drift: a NEW file is not
+# in the mapping and still needs the header.
+declare -A IMPORTED=()
+load_imported() {
+  local map_script lem_path
+  map_script="$(dirname "${BASH_SOURCE[0]}")/fork-upstream.sh"
+  [[ -x "$map_script" ]] || return 0
+  while IFS=$'\t' read -r _ _ _ lem_path; do
+    [[ -n "$lem_path" ]] && IMPORTED["$lem_path"]=1
+  done < <("$map_script" map)
+}
+
 main() {
+  load_imported
   local checked=0 skipped=0 file
   local -a missing=()
 
   while IFS= read -r -d '' file; do
     if is_excluded_dir "$file" || is_excluded_file "$file"; then
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    if [[ -n "${IMPORTED[$file]:-}" ]]; then
       skipped=$((skipped + 1))
       continue
     fi

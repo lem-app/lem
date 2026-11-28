@@ -17,7 +17,7 @@ Discovery reports and the spike live in `~/dev/lem-upstream/` (`p0-reports/`,
 
 | Repo | SHA |
 |---|---|
-| richlegrand/bitbang-cli | `4d1610a5d68041298fe20431e04834974aaa0b84` (tag 0.5.4) |
+| richlegrand/bitbang-cli | `4d1610a5d68041298fe20431e04834974aaa0b84` (two commits after tag 0.5.4) |
 | richlegrand/bitbang-server | `dbad2a72e5f661e756140c8d33cc77516e17b0e5` |
 | richlegrand/bitbang (docs) | `f25920642f5e927efebcc706396816b5873f831f` |
 
