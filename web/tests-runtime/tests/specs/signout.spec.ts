@@ -124,6 +124,8 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
     await setGlobalHooks([]);
   }
   const logouts = (await cpState()).logouts.length;
+  // As if the first retry's 30 s wait had passed.
+  await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
   await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
@@ -161,4 +163,74 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
   // The same message from D does clear: the frame was listening.
   await page.evaluate((o) => (window as Window & { rtclear?: Window }).rtclear?.postMessage({ v: 1, t: 'clear' }, o), a1o);
   await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
+});
+
+test('a bookmarked sign-in while a logout is pending keeps the new session', async ({ page, context }) => {
+  await signIn(page);
+  await setHooks(page, ['logout-503']);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible({ timeout: 10_000 });
+  // Not through the Sign in button: straight to /auth/login, a new session.
+  await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
+  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await context.request.get(`${D}/v1/machines`)).status(), `${SECURE} the new session was revoked`).toBe(200);
+  expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
+});
+
+test('a logout refused with a final 4xx is given up with a message, not a permanent sign-out', async ({ page }) => {
+  await signIn(page);
+  await setHooks(page, ['logout-404']);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), { message: `${SECURE} the marker stays for good` })
+    .toBeNull();
+  await expect(page.getByText('Lem did not confirm the sign-out (HTTP 404')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the dashboard stays signed out`).toBeVisible();
+});
+
+test('an origin that cannot clear does not hold up the dashboard', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).not.toBeNull();
+    // Due again now, and still failing.
+    await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
+    await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
+    await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the dashboard waited on a clear`).toBeVisible({ timeout: 2500 });
+  } finally {
+    await setGlobalHooks([]);
+  }
+});
+
+test('a clear that could not delete everything reports failure, and stays pending', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await plant(await contentFrame(page, RES.a1), 'held');
+  // Another page of A1 holds the database open: its deletion stays blocked.
+  const p = await probe(context, RES.a1);
+  await p.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const r = indexedDB.open('canary-held');
+        r.onsuccess = () => {
+          (window as unknown as { held: IDBDatabase }).held = r.result;
+          resolve();
+        };
+      }),
+  );
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), `${SECURE} an origin not cleared was reported cleared`).not.toBeNull();
+  // Released, the next load's background clear finishes it.
+  await p.evaluate(() => (window as unknown as { held: IDBDatabase }).held.close());
+  await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
+  expect((await storageOf(p)).idb).not.toContain('canary-held');
 });

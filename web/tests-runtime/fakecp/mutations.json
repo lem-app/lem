@@ -134,8 +134,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const sent = sendPendingLogout(deps);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps);\n  return sent;",
-        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps);\n  return sendPendingLogout(deps);"
+        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true });\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true });\n  return attempt(deps, marker);"
       }
     ]
   },
@@ -270,8 +270,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const wasLoggingOut = hasPendingLogout(deps.storage);",
-        "replace": "  const wasLoggingOut = hasPendingLogout(deps.storage) || pendingClears(deps.storage).length > 0;"
+        "find": "  const outcome = await sendPendingLogout(deps);",
+        "replace": "  const outcome = pendingClears(deps.storage).length > 0 ? await attempt(deps, { at: 0, session: null, attempts: 0 }) : await sendPendingLogout(deps);"
       }
     ]
   },
@@ -295,6 +295,61 @@
       {
         "find": "if (sealed) outHeaders.append('Content-Security-Policy', \"form-action 'none'\");",
         "replace": ""
+      }
+    ]
+  },
+  "logout-session-binding": {
+    "control": "ADR-0003 §9.4 / review 2: a pending logout is retried only for the session it was written for",
+    "spec": "a bookmarked sign-in while a logout is pending",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  if (probe.kind === \"session\" && m.session !== null && probe.id !== null && probe.id !== m.session) {",
+        "replace": "  if (false) {"
+      }
+    ]
+  },
+  "logout-retry-bound": {
+    "control": "ADR-0003 §9.4 / review 2: a final 4xx, or MAX_LOGOUT_ATTEMPTS failures, ends the retries",
+    "spec": "a logout refused with a final 4xx",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  if (status !== null && finalStatus(status) || attempts >= MAX_LOGOUT_ATTEMPTS) {",
+        "replace": "  if (false) {"
+      }
+    ]
+  },
+  "clears-in-background": {
+    "control": "ADR-0003 §9.4 / review 2: pending clears never hold up the dashboard",
+    "spec": "an origin that cannot clear does not hold up",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  const outcome = await sendPendingLogout(deps);",
+        "replace": "  await clearPending(deps, { force: true });\n  const outcome = await sendPendingLogout(deps);"
+      }
+    ]
+  },
+  "clear-reports-failure": {
+    "control": "ADR-0003 §9.4 / review 2: the clear page says cleared only when storage reads back empty",
+    "spec": "a clear that could not delete everything",
+    "target": "runtime:clear.js",
+    "edits": [
+      {
+        "find": "window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, CP_ORIGIN);",
+        "replace": "window.parent.postMessage({ v: 1, t: 'cleared' }, CP_ORIGIN);"
+      }
+    ]
+  },
+  "sw-reserved-network": {
+    "control": "ADR-0003 §6.1 / review 1 B1: the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
+    "spec": "reload:",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "    if (isReserved(url.pathname)) return;",
+        "replace": "    if (isReserved(url.pathname)) { if (req.mode === 'navigate') event.respondWith(fetch(req)); return; }"
       }
     ]
   }
