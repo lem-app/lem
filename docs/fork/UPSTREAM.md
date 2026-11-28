@@ -140,6 +140,34 @@ before the mux, so they never reach the core.
 |---|---|
 | `cmd/lem-control/main.go` | After the `/` static route, one call to `mountControlCore(mux, logger)` (exit 1 on error) and a deferred close. The function lives in the new Lem file `cmd/lem-control/core.go`. |
 
+### `cp: the live control plane; lem-control serves only the core`
+
+Reason: the control plane's live side (agent control channel, browser
+signaling, connections, operations, TURN, serving; `internal/cp/live`,
+`internal/cp/serve`, `internal/cp/turn`) replaces BitBang's signaling
+server. The core is no longer optional (control-core review 2).
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | Replaced by a Lem main: load the `LEM_*` configuration (refuse to start without it), open the core, serve with 1 MB header limits, structured logs without queries, graceful shutdown. Nothing of the upstream main remains. |
+| `cmd/lem-control/plugins_gen.go`, `cmd/lem-control/plugins_test.go` | Removed with the plugin host. |
+
+### `fork: retire the upstream control-plane surface`
+
+Reason: ADR-0001 defect 2 (unauthenticated device registration and
+listener eviction), defect 3 (24 h TURN credentials for any connector,
+the no-op rate limiter) and the review-1/2 notes on the upstream surface
+left on the control-plane origin. Nothing imports these after the new
+`lem-control` main; they are deleted with their tests rather than
+disabled.
+
+| Files | Change |
+|---|---|
+| `internal/control/handler/` (all, with tests) | Removed: `/ws/device`, `/ws/client`, `/ws/pair`, `/status`, `/install`, `/setup/`, `/firmware/`, the static SPA and label handlers. Label hosts are served by `internal/cp/serve`. |
+| `internal/control/identity/`, `internal/control/metrics/`, `internal/control/pairing/`, `internal/control/plugin/`, `internal/control/ratelimit/`, `internal/control/registry/`, `internal/control/releases/`, `internal/control/turn/`, `internal/control/wire/` (all, with tests) | Removed with the handlers that used them. `internal/cp/ratelimit` and `internal/cp/turn` replace the no-op limiter and the 24 h credentials. |
+| `cmd/plugingen/main.go` | Removed with the plugin host. |
+| `internal/control/web/bootstrap.html`, `internal/control/web/bootstrap.js`, `internal/control/web/sw.js`, `internal/control/web/favicon.png` | Removed: bitba.ng's top page, its shared worker and BitBang's logo. The dashboard (`web/dashboard`) replaces them. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -174,15 +202,8 @@ Agent side:
   `scripts/go-test.sh`, nor by the Lem harness (`e2e/`, `scripts/e2e.sh`),
   which leaves these files untouched.
 
-Control-plane side:
-
-- `internal/control/pairing` and `/ws/pair`; `internal/control/plugin`,
-  `cmd/plugingen`, `cmd/lem-control/plugins_gen.go` (the plugin host is
-  empty at the pin); `internal/control/releases` (GitHub release polling);
-  the `/setup/` and `/firmware/` handlers.
-- `internal/control/web/sw.js` (the retired shared worker),
-  `internal/control/web/bootstrap.html` (bitba.ng's top page) and
-  `internal/control/web/favicon.png` (BitBang's logo).
+Control-plane side: none left. Everything listed here before was removed by
+`fork: retire the upstream control-plane surface`.
 
 ## Existing gates
 

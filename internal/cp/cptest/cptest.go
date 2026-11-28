@@ -122,6 +122,8 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		SessionIdle:       config.DefaultSessionIdle,
 		SessionAbsolute:   config.DefaultSessionAbsolute,
 		TrustProxyHeaders: true,
+		LogLevel:          "info",
+		TURN:              config.TURN{TTL: config.DefaultTURNTTL},
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
 			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
@@ -140,7 +142,14 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	}
 	cp := httptest.NewServer(core)
 	h := &Harness{T: t, Clock: clock, IdP: idp, Other: other, Core: core, CP: cp, Dir: dir}
+	runCtx, stop := context.WithCancel(context.Background())
+	running := make(chan struct{})
+	go func() { core.Hub.Run(runCtx); close(running) }()
 	t.Cleanup(func() {
+		stop()
+		<-running
+		core.Hub.Close()
+		cp.CloseClientConnections()
 		cp.Close()
 		core.Close()
 		idp.Close()

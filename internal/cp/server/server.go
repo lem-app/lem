@@ -14,7 +14,9 @@
 // Public License for more details.
 
 // Package server assembles the control core: it opens the database and the
-// permit-signing key, builds the services, and routes /auth/ and /v1/.
+// permit-signing key, builds the services, and routes every host: the API
+// (/auth/, /v1/, /__lem/) and the dashboard on the public host, the
+// resource-frame runtime on label hosts (internal/cp/serve).
 //
 // Routing is where the browser rules are enforced, once, for every route:
 //
@@ -36,6 +38,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,17 +47,16 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
-	"github.com/lem-app/lem/internal/protocol/wire"
+	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Prefixes are the paths the core serves; cmd/lem-control mounts the core
-// on each, beside the upstream handlers.
-var Prefixes = []string{"/auth/", "/v1/"}
-
 // CookieHandler is a handler for a signed-in browser.
-type CookieHandler func(w http.ResponseWriter, r *http.Request, p auth.Principal)
+type CookieHandler = func(w http.ResponseWriter, r *http.Request, p auth.Principal)
 
 // Core is the assembled control core.
 type Core struct {
@@ -64,6 +66,8 @@ type Core struct {
 	Authz  authz.Authorizer
 	Signer signing.Service
 	Enroll *enroll.Handlers
+	Hub    *live.Hub
+	Serve  *serve.Server
 
 	now func() time.Time
 	mux *http.ServeMux
@@ -79,6 +83,8 @@ type Options struct {
 	OnSessionRevoked auth.RevocationListener
 	// Enroll tunes the enrollment limits (tests).
 	Enroll enroll.Options
+	// Timing tunes the live side (tests); nil = live.DefaultTiming.
+	Timing *live.Timing
 }
 
 // Open opens the database (running migrations) and the signing key, and
@@ -105,24 +111,48 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	for _, kid := range withdrawn {
 		slog.Warn("cp: permit-signing key withdrawn; every machine's epoch was raised", "kid", kid)
 	}
-	a := auth.New(auth.Options{
-		Config: cfg, DB: db, HTTPClient: o.HTTPClient, Now: now, OnSessionRevoked: o.OnSessionRevoked,
-	})
+	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
+		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	az := authz.Owner{DB: db}
+	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
+		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now)})
+	// Revocation fans out to the live side first, then to the caller's
+	// listener; neither blocks on a socket.
+	listener := func(ctx context.Context, s store.Session) {
+		hub.SessionRevoked(ctx, s)
+		if o.OnSessionRevoked != nil {
+			o.OnSessionRevoked(ctx, s)
+		}
+	}
+	a := auth.New(auth.Options{
+		Config: cfg, DB: db, HTTPClient: o.HTTPClient, Now: now, OnSessionRevoked: listener,
+	})
+	eo := o.Enroll
+	eo.OnMachineChanged = hub.MachineChanged
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll: enroll.New(cfg, db, az, a, signer, now, o.Enroll),
+		Enroll: enroll.New(cfg, db, az, a, signer, now, eo),
+		Hub:    hub,
+		Serve:  srv,
 		now:    now,
 		mux:    http.NewServeMux(),
 	}
 	c.routes()
+	hub.Mount(c)
 	slog.Info("cp: control core ready", "origin", cfg.PublicOrigin, "kid", signer.KID(),
 		"issuers", len(cfg.Issuers))
 	return c, nil
 }
 
-// Close closes the database.
-func (c *Core) Close() error { return c.DB.Close() }
+// Close ends the live sockets and closes the database.
+func (c *Core) Close() error {
+	c.Hub.Close()
+	return c.DB.Close()
+}
 
 // SweepInterval is how often Run ends expired sessions.
 const SweepInterval = time.Minute
@@ -130,6 +160,7 @@ const SweepInterval = time.Minute
 // Run ends expired and disabled users' sessions every SweepInterval, so
 // that OnSessionRevoked hears of expiry too (ADR-0002 §10), until ctx ends.
 func (c *Core) Run(ctx context.Context) {
+	go c.Hub.Run(ctx)
 	t := time.NewTicker(SweepInterval)
 	defer t.Stop()
 	for {
@@ -177,7 +208,8 @@ func (c *Core) routes() {
 
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/session", c.Auth.Session)
-	c.HandleCookie("GET /v1/machines", c.listMachines)
+	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
+	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
 	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
 	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
 
@@ -186,18 +218,79 @@ func (c *Core) routes() {
 	c.HandleAgent("POST /v1/enrollments/confirm", c.Enroll.Confirm)
 }
 
-// ServeHTTP implements http.Handler.
+// HealthPath answers 200 "ok" on any host and reveals nothing else.
+const HealthPath = "/healthz"
+
+// ServeHTTP routes by Host first (ADR-0003 §8.4): the public host gets the
+// API and the dashboard; a host matching the label regex under the suffix
+// gets the resource-frame runtime for its role; anything else the refusal
+// page. Nothing is derived from the first dot.
 func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Referrer-Policy", "no-referrer")
-	if !strings.EqualFold(r.Host, c.Config.PublicHost()) {
-		httpx.NotFound(w)
+	if r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("ok\n"))
 		return
 	}
-	c.mux.ServeHTTP(w, r)
+	switch {
+	case strings.EqualFold(r.Host, c.Config.PublicHost()):
+		if apiPath(r.URL.Path) {
+			h := w.Header()
+			h.Set("Cache-Control", "no-store")
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+			h.Set("Referrer-Policy", "no-referrer")
+			c.mux.ServeHTTP(w, r)
+			return
+		}
+		c.Serve.Dashboard(w, r)
+	case c.labelHost(r.Host):
+		c.Serve.Label(w, r, strings.ToLower(r.Host[:1]))
+	default:
+		serve.Refusal(w)
+	}
+}
+
+func apiPath(p string) bool {
+	return strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/__lem/")
+}
+
+// labelHost applies ADR-0003 §3's Host regex, and requires the configured
+// origin port (none for 443).
+func (c *Core) labelHost(host string) bool {
+	if !protocol.IsOriginHost(host, c.Config.OriginSuffix) {
+		return false
+	}
+	port := ""
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		port = host[i+1:]
+	}
+	if c.Config.OriginPort == 0 {
+		return port == "" || port == "443"
+	}
+	return port == strconv.Itoa(c.Config.OriginPort)
+}
+
+// clearCookiesPage is the confirm page of ADR-0003 §8.1's cookie recovery
+// (App. B): a GET changes nothing.
+func (c *Core) clearCookiesPage(w http.ResponseWriter, _ *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Clear cookies</title>` +
+		`<p>If pages on this site fail to load, clearing this site's cookies signs you out and may fix it.</p>` +
+		`<form method="post" action="/__lem/clear-cookies"><button>Clear cookies</button></form>` + "\n"))
+}
+
+// clearCookies answers the confirm page's POST, under the exact-Origin
+// rule, with Clear-Site-Data: only this POST clears, so a cross-site
+// navigation cannot sign anyone out.
+func (c *Core) clearCookies(w http.ResponseWriter, r *http.Request) {
+	if !c.browserChecks(w, r) {
+		return
+	}
+	w.Header().Set("Clear-Site-Data", `"cookies"`)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // HandleCookie registers a cookie-authenticated route. The next task's
@@ -307,31 +400,4 @@ func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, 
 		return auth.Principal{}, false
 	}
 	return p, true
-}
-
-// listMachines answers GET /v1/machines with machine.list.response: no key
-// material, no continuity state. online is false until the control channel
-// (the next task) reports sessions.
-func (c *Core) listMachines(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	t, err := c.Authz.Authorize(r.Context(), p, authz.TenantRead, authz.Tenant(p.Tenant.ID))
-	if errors.Is(err, authz.ErrNotFound) {
-		httpx.NotFound(w)
-		return
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	ms, err := c.DB.MachinesByTenant(r.Context(), t.Tenant.ID)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
-	for _, m := range ms {
-		out.Machines = append(out.Machines, wire.MachineSummary{
-			MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
-		})
-	}
-	httpx.Reply(w, r, http.StatusOK, "machine.list.response", out)
 }

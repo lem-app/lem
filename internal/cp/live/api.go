@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/authz"
+	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/signing"
+	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// createConnection is POST /v1/connections (ADR-0002 §9): authorise, check
+// the resource is on that machine, mint the one-resource permit bound to
+// the frame's certificate and the transport, mint TURN credentials for
+// this connection only, and keep the cid for the session's socket to open.
+func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	v, ok := httpx.Decode(w, r, "connection.create.request")
+	if !ok {
+		return
+	}
+	req := v.(*wire.ConnectionCreateRequest)
+	ctx, now := r.Context(), time.Now()
+	t, err := h.az.Authorize(ctx, p, authz.MachineConnect, authz.Machine(req.MachineID))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	kind := h.resourceKind(ctx, req.MachineID, req.Resource)
+	action := map[string]protocol.Action{"terminal": protocol.ActTerminalAttach, "app": protocol.ActAppOpen}[kind]
+	if action == "" {
+		httpx.NotFound(w) // not on that machine: the same answer as an unknown machine
+		return
+	}
+	if h.agent(req.MachineID) == nil {
+		httpx.Problem(w, "unavailable")
+		return
+	}
+	// Limits: per user, per machine, and the reconnect cap per resource
+	// (N-30: the first connect and 3 reconnects per 5 minutes).
+	if !h.connectsUser.Allow(p.User.ID, now) || !h.connectsMachine.Allow(req.MachineID, now) ||
+		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, now) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	if req.Transport == string(protocol.TransportRelay) && !h.turn.RelayAvailable() {
+		httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
+		return
+	}
+	fp, err := protocol.DecodeBase64URL(req.FPB)
+	if err != nil || len(fp) != 32 {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	issued, err := h.signer.IssueConnection(ctx, p, t, signing.ConnectionRequest{
+		Resource: req.Resource, Action: action, BrowserFP: protocol.Fingerprint(fp),
+		Transport: protocol.Transport(req.Transport),
+	}, h.now())
+	if errors.Is(err, signing.ErrNotAllowed) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	ice, err := h.turn.ICEServers(p.User.ID, req.MachineID, issued.CID)
+	if errors.Is(err, turn.ErrLimited) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	h.mu.Lock()
+	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
+		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now}
+	h.mu.Unlock()
+	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
+		CID: issued.CID, Permit: issued.Permit, ICEServers: ice,
+		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
+	})
+}
+
+var opActions = map[string]protocol.Action{
+	"terminal.create": protocol.ActTerminalCreate, "terminal.stop": protocol.ActTerminalStop,
+	"app.create": protocol.ActAppCreate, "app.delete": protocol.ActAppDelete,
+}
+
+// opTarget reads the key, kind and target of a decoded operation document.
+func opTarget(doc any) (key, kind string, target wire.Ref) {
+	switch d := doc.(type) {
+	case *wire.TerminalCreate:
+		return d.Key, d.Kind, d.Target
+	case *wire.TerminalStop:
+		return d.Key, d.Kind, d.Target
+	case *wire.AppCreate:
+		return d.Key, d.Kind, d.Target
+	case *wire.AppDelete:
+		return d.Key, d.Kind, d.Target
+	}
+	return "", "", wire.Ref{}
+}
+
+// createOperation is POST /v1/operations: parse the document with the
+// operation schema, authorise, mint the operation permit over the exact
+// bytes, relay those bytes unchanged, and answer 202 {key}; results come
+// over the session's signaling sockets.
+func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	v, ok := httpx.Decode(w, r, "operation.create.request")
+	if !ok {
+		return
+	}
+	req := v.(*wire.OperationCreateRequest)
+	ctx, now := r.Context(), time.Now()
+	raw, err := protocol.DecodeBase64URL(req.Request)
+	if err != nil {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	doc, err := wire.Decode(wire.ChanOperation, "", raw)
+	if err != nil {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	key, kind, target := opTarget(doc)
+	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(req.MachineID))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	resource := target.ID
+	if strings.HasSuffix(kind, ".create") {
+		if target.Kind != "machine" || target.ID != req.MachineID {
+			httpx.Problem(w, "bad_request")
+			return
+		}
+	} else if h.resourceKind(ctx, req.MachineID, target.ID) != target.Kind {
+		httpx.NotFound(w)
+		return
+	}
+	if !h.opsUser.Allow(p.User.ID, now) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	a := h.agent(req.MachineID)
+	if a == nil {
+		httpx.Problem(w, "unavailable")
+		return
+	}
+	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{
+		Resource: resource, Action: opActions[kind], OpKey: key, Request: raw,
+	}, h.now())
+	if errors.Is(err, signing.ErrNotAllowed) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	requestID := ulidNow()
+	h.mu.Lock()
+	h.ops[req.MachineID+"/"+requestID] = &op{requestID: requestID, machineID: req.MachineID, key: key,
+		jti: issued.PermitID, sid: p.Session.SID, created: now}
+	h.mu.Unlock()
+	// The exact bytes, as the strict base64url of what arrived.
+	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
+		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
+		httpx.Problem(w, "unavailable")
+		return
+	}
+	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
+}
+
+// operationResult routes an agent's result by (machine, request_id) to the
+// request, then to the sockets of the session that asked. reason goes to
+// the audit only and is never copied into anything relayed.
+func (h *Hub) operationResult(ctx context.Context, a *agentSession, m *wire.OperationResult) {
+	k := a.machineID + "/" + m.RequestID
+	h.mu.Lock()
+	o := h.ops[k]
+	if o != nil && (m.State == "succeeded" || m.State == "failed") {
+		delete(h.ops, k)
+	}
+	var socks []*browserSession
+	if o != nil {
+		for b := range h.browsers {
+			if b.p0.Session.SID == o.sid {
+				socks = append(socks, b)
+			}
+		}
+	}
+	h.mu.Unlock()
+	if o == nil || (m.Key != "" && m.Key != o.key) {
+		return
+	}
+	if m.Reason != "" {
+		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
+	}
+	out := &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, OpID: m.OpID,
+		State: m.State, Target: m.Target, Error: m.Error}
+	for _, b := range socks {
+		b.p.send(out)
+	}
+}
+
+// listMachines is GET /v1/machines: the tenant's machines with presence.
+func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	t, err := h.az.Authorize(r.Context(), p, authz.TenantRead, authz.Tenant(p.Tenant.ID))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	ms, err := h.db.MachinesByTenant(r.Context(), t.Tenant.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
+	for _, m := range ms {
+		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
+			Online: h.Online(m.ID)}
+		if m.LastSeenAt != nil {
+			ms := m.LastSeenAt.UnixMilli()
+			s.LastSeen = &ms
+		}
+		out.Machines = append(out.Machines, s)
+	}
+	httpx.Reply(w, r, http.StatusOK, "machine.list.response", out)
+}
+
+// listResources is GET /v1/machines/{machine_id}/resources: the stored
+// view. Before the machine's first snapshot there is none (unavailable).
+func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	id := r.PathValue("machine_id")
+	if _, err := h.az.Authorize(r.Context(), p, authz.MachineRead, authz.Machine(id)); err != nil {
+		if errors.Is(err, authz.ErrNotFound) {
+			httpx.NotFound(w)
+		} else {
+			httpx.Internal(w, r, err)
+		}
+		return
+	}
+	inv, err := h.db.InventoryOf(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.Problem(w, "unavailable")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	httpx.Reply(w, r, http.StatusOK, "resource.list.response", struct {
+		MachineID string          `json:"machine_id"`
+		StateID   string          `json:"state_id"`
+		Seq       uint64          `json:"seq"`
+		Resources json.RawMessage `json:"resources"`
+		Unknown   json.RawMessage `json:"unknown"`
+	}{id, inv.StateID, inv.Seq, inv.Resources, inv.Unknown})
+}

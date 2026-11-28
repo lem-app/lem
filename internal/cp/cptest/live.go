@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package cptest
+
+import (
+	"crypto/ed25519"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// FastTiming shortens the live side's timing for tests.
+var FastTiming = live.Timing{
+	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
+	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
+	LeaseExtend: 150 * time.Millisecond, OpRetention: 10 * time.Second,
+}
+
+// WithFastTiming applies FastTiming.
+func WithFastTiming(s *Setup) {
+	t := FastTiming
+	s.Server.Timing = &t
+}
+
+// Socket is a WebSocket speaking one wire channel, read in the background
+// so that pings are answered; messages arrive on a channel.
+type Socket struct {
+	t       testing.TB
+	ws      *websocket.Conn
+	channel string
+	in      chan any
+	paused  chan struct{} // closed when reading may proceed
+	mu      sync.Mutex
+	code    int // the close code received, once closed
+	closed  chan struct{}
+	frozen  atomic.Bool
+}
+
+func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
+	u := "ws" + strings.TrimPrefix(h.CP.URL, "http") + path
+	if hdr == nil {
+		hdr = http.Header{}
+	}
+	hdr.Set("Host", Host)
+	ws, resp, err := websocket.DefaultDialer.Dial(u, hdr)
+	if err != nil {
+		return nil, resp, err
+	}
+	s := &Socket{t: h.T, ws: ws, channel: channel, in: make(chan any, 1024), paused: make(chan struct{}),
+		closed: make(chan struct{})}
+	ws.SetPingHandler(func(data string) error {
+		if s.frozen.Load() {
+			return nil // a half-open socket: pings go unanswered
+		}
+		return ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
+	if read {
+		close(s.paused)
+	}
+	go s.readLoop()
+	return s, resp, nil
+}
+
+func (s *Socket) readLoop() {
+	<-s.paused
+	defer close(s.closed)
+	for {
+		_, b, err := s.ws.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			s.mu.Lock()
+			if errors.As(err, &ce) {
+				s.code = ce.Code
+			} else if s.code == 0 {
+				s.code = -1
+			}
+			s.mu.Unlock()
+			return
+		}
+		v, err := wire.Decode(s.channel, "", b)
+		if err != nil {
+			s.t.Errorf("the control plane sent a message the contract refuses: %v: %s", err, b)
+			continue
+		}
+		if _, hb := v.(*wire.Heartbeat); hb {
+			continue
+		}
+		s.in <- v
+	}
+}
+
+// Freeze stops answering pings, as a half-open socket would.
+func (s *Socket) Freeze() { s.frozen.Store(true) }
+
+// Resume starts reading on a socket dialled paused.
+func (s *Socket) Resume() { close(s.paused) }
+
+// Send encodes and sends msg (envelope filled, id set).
+func (s *Socket) Send(msg any) {
+	s.t.Helper()
+	b, err := wire.Encode(s.channel, msg)
+	if err != nil {
+		s.t.Fatalf("encode %T: %v", msg, err)
+	}
+	s.SendRaw(b)
+}
+
+// SendRaw sends bytes as one text message.
+func (s *Socket) SendRaw(b []byte) {
+	_ = s.ws.WriteMessage(websocket.TextMessage, b)
+}
+
+// Recv returns the next message within d, or nil.
+func (s *Socket) Recv(d time.Duration) any {
+	select {
+	case v := <-s.in:
+		return v
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// Expect returns the next message, which must be a T. lease.extend,
+// which the hub sends on its own schedule, is skipped unless asked for.
+func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		v := s.Recv(time.Until(deadline))
+		if _, le := v.(*wire.LeaseExtend); le {
+			var zero T
+			if _, want := any(&zero).(*wire.LeaseExtend); !want {
+				continue
+			}
+		}
+		m, ok := v.(*T)
+		if !ok {
+			var zero T
+			t.Fatalf("expected %T, got %T %+v", zero, v, v)
+		}
+		return m
+	}
+}
+
+// Quiet fails the test if any message other than lease.extend arrives
+// within d.
+func (s *Socket) Quiet(d time.Duration) {
+	s.t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return
+		}
+		v := s.Recv(left)
+		if v == nil {
+			return
+		}
+		if _, le := v.(*wire.LeaseExtend); le {
+			continue
+		}
+		s.t.Fatalf("unexpected %T %+v", v, v)
+	}
+}
+
+// CloseCode waits up to d for the control plane to close the socket and
+// returns its close code (-1: dropped without one, 0: still open).
+func (s *Socket) CloseCode(d time.Duration) int {
+	select {
+	case <-s.closed:
+	case <-time.After(d):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.code
+}
+
+// Drain discards queued messages.
+func (s *Socket) Drain() {
+	for {
+		select {
+		case <-s.in:
+		default:
+			return
+		}
+	}
+}
+
+// Close closes the socket from this end.
+func (s *Socket) Close() { _ = s.ws.Close() }
+
+// env is a fresh envelope.
+func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
+
+// Machine is an enrolled machine's agent state, as enrollment.json holds it.
+type Machine struct {
+	A               *Agent
+	ID              string
+	KeyVersion      uint32
+	ContinuityToken string
+	StateID         string
+}
+
+// EnrollMachine enrolls a for b's user and returns the agent's state.
+func EnrollMachine(t testing.TB, b *Browser, a *Agent) *Machine {
+	c := Enroll(t, b, a, nil)
+	return &Machine{A: a, ID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
+		StateID: token.RandomID16()}
+}
+
+// DialControl opens the control channel from the agent's address.
+func (h *Harness) DialControl(ip string, read bool) *Socket {
+	h.T.Helper()
+	hdr := http.Header{}
+	if ip != "" {
+		hdr.Set("X-Real-IP", ip)
+	}
+	s, _, err := h.dial("/v1/agent/control", hdr, wire.ChanControl, read)
+	if err != nil {
+		h.T.Fatalf("dial control: %v", err)
+	}
+	return s
+}
+
+// AuthResponse builds auth.response for a challenge.
+func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519.PrivateKey) *wire.AuthResponse {
+	t.Helper()
+	c, err := protocol.DecodeBase64URL(ch.Challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok []byte
+	if m.ContinuityToken != "" {
+		tok, _ = protocol.DecodeBase64URL(m.ContinuityToken)
+	}
+	msg, err := protocol.AgentAuth{CPOrigin: Origin, MachineID: m.ID, KeyVersion: m.KeyVersion,
+		Challenge: [32]byte(c), ContinuityToken: tok}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &wire.AuthResponse{Envelope: env(), MachineID: m.ID, KeyVersion: m.KeyVersion,
+		ContinuityToken: m.ContinuityToken, AgentTime: time.Now().UnixMilli(),
+		Sig: protocol.EncodeBase64URL(ed25519.Sign(key, msg))}
+}
+
+// Hello is the agent's hello.
+func (m *Machine) Hello() *wire.Hello {
+	return &wire.Hello{Envelope: env(), AgentVersion: "test-agent", Proto: []int{wire.Version}, MachineID: m.ID,
+		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
+}
+
+// Connect runs the whole handshake in the agent's order: auth.response,
+// auth.ok (token persisted), continuity.ack, hello, hello_ack.
+func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
+	t.Helper()
+	s := h.DialControl(m.A.IP, true)
+	ch := Expect[wire.AuthChallenge](t, s, 2*time.Second)
+	s.Send(m.AuthResponse(t, ch, m.A.Priv))
+	ok := Expect[wire.AuthOK](t, s, 2*time.Second)
+	m.ContinuityToken = ok.ContinuityNext
+	s.Send(&wire.ContinuityAck{Envelope: env()})
+	s.Send(m.Hello())
+	Expect[wire.HelloAck](t, s, 2*time.Second)
+	return s
+}
+
+// Snapshot sends an inventory snapshot and waits for its ack.
+func (m *Machine) Snapshot(t testing.TB, s *Socket, seq uint64, items ...wire.InventoryItem) {
+	t.Helper()
+	if items == nil {
+		items = []wire.InventoryItem{}
+	}
+	s.Send(&wire.InventorySnapshot{Envelope: env(), StateID: m.StateID, Seq: seq, Resources: items})
+	if a := Expect[wire.InventoryAck](t, s, 2*time.Second); a.Seq != seq {
+		t.Fatalf("ack seq %d, want %d", a.Seq, seq)
+	}
+}
+
+// Terminal is an inventory item for a running terminal.
+func Terminal(id string) wire.InventoryItem {
+	zero := 0
+	return wire.InventoryItem{Ref: wire.Ref{Kind: "terminal", ID: id}, Label: "shell", CreatedAt: 1, UpdatedAt: 1,
+		State: "running", Attached: &zero}
+}
+
+// Signal opens the browser's signaling socket with its cookie and Origin.
+func (b *Browser) Signal() *Socket {
+	b.H.T.Helper()
+	s, resp, err := b.DialSignal(http.Header{"Origin": {Origin}})
+	if err != nil {
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		b.H.T.Fatalf("dial signaling: %v (%d)", err, code)
+	}
+	return s
+}
+
+// DialSignal dials /v1/signaling with the jar's cookies and hdr.
+func (b *Browser) DialSignal(hdr http.Header) (*Socket, *http.Response, error) {
+	return b.DialSignalPath("/v1/signaling", hdr)
+}
+
+// DialSignalPath dials any path as the browser would a WebSocket.
+func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.Response, error) {
+	var cookies []string
+	for name, v := range b.Jar {
+		cookies = append(cookies, name+"="+v)
+	}
+	if len(cookies) > 0 {
+		hdr.Set("Cookie", strings.Join(cookies, "; "))
+	}
+	return b.H.dial(path, hdr, wire.ChanSignaling, true)
+}
+
+// Connections returns POST /v1/connections for a resource.
+func (b *Browser) Connections(machineID, resource, transport string) *Response {
+	b.H.T.Helper()
+	fp := token.Random(32)
+	return b.Do(http.MethodPost, "/v1/connections", map[string]string{"machine_id": machineID, "resource": resource,
+		"fp_b": protocol.EncodeBase64URL(fp), "transport": transport})
+}
+
+// Env is a fresh envelope, for tests that build messages.
+func Env() wire.Envelope { return env() }
