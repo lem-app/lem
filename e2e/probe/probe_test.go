@@ -335,13 +335,20 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	top.Ask(t, "restart edge-agent", 2*time.Minute)
-	Eventually(t, 2*time.Minute, "machine b online again", func() bool {
+	// The restart drops every machine's control channel, not only b's:
+	// wait for all of them, or the next test finds its machine offline
+	// (TestApp, on machine a, got 503 unavailable here).
+	Eventually(t, 2*time.Minute, "every machine online again", func() bool {
+		online := map[string]bool{}
 		for _, x := range aliceFor(t).Machines() {
-			if x.MachineID == m && x.Online {
-				return true
+			online[x.MachineID] = x.Online
+		}
+		for _, id := range world.machines {
+			if !online[id] {
+				return false
 			}
 		}
-		return false
+		return true
 	})
 	_ = term.Type("echo after-blip\r")
 	if o, err := term.Expect("after-blip", 20*time.Second); err != nil {
