@@ -69,9 +69,12 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(listed?.status).toBe('revoked');
   // The same host enrols again: its state directory moved aside, a new key,
   // a new approval, a new machine.
+  const CODE = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})/;
+  const before = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
   await ask('reenrol b-agent', 180_000);
-  await expect.poll(() => /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ-]{9})/.exec(log('b-enroll.log'))?.[1] ?? '', { timeout: 60_000 }).not.toBe('');
-  const code = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ-]{9})/.exec(log('b-enroll.log'))?.[1] ?? '';
+  // lem enroll rewrites the log: wait for a code that is not the first one.
+  await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
+  const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
   await page.goto(`${D}/enroll`);
   if (await page.getByRole('link', { name: 'Confirm it is you' }).isVisible()) {
     await page.getByRole('link', { name: 'Confirm it is you' }).click();
