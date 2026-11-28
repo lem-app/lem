@@ -688,3 +688,71 @@ Where the contract looks incomplete (not diverged from; listed for its owner):
   alias (§11); the core validates it and ignores it then.
 - The `problem` codes have no internal-error code; the core uses `unavailable` (503). A failed
   sign-in at `/auth/callback/*`, a top-level navigation, also answers with a problem body.
+
+**The live side (`internal/cp/live`, `serve`, `turn`; `feat/control-live`).** Readings where the ADRs
+or the contract are silent; **flagged** ones change or add to them.
+
+- **L25. Principals and decisions.** `auth.Principal` is authenticated only when `Authenticate` made
+  it (an unexported proof of user, tenant and sid); `Authorize` takes it and binds the `Target` to
+  its user and sid; issuance refuses another principal's decision and a session no longer live at
+  issue time (review 2, I2, I4).
+- **L26. Control-channel order** is the agent's (notes M.1): `auth.challenge` → `auth.response` →
+  `auth.ok` (the next continuity token persisted first) → `continuity.ack` (everything else before
+  it is dropped; none within 10 s closes with **4000**) → `hello` → `hello_ack` → routable. Nothing
+  is routed before `hello_ack`; `hello_ack.server_time` is stamped when it is sent.
+- **L27. Close codes.** Only the catalogue's codes are used: 4001 for every authentication failure
+  (stale challenge, unknown machine, other key, wrong `key_version`), 4010 for a revoked machine
+  with a valid signature, 4002 for oversized, refused, unknown, out-of-place or over-rate
+  messages and a `hello` for another machine, 4003 for no common version, 4009 for a superseded
+  session, 4000 for everything that asks the agent to come back (no ack, 24 h, a replaced key, an
+  overloaded queue, shutdown). Every close sends `disconnect` first and completes the close
+  handshake (1 s bound). The signaling socket reuses 4002 and 4000; the contract names no
+  signaling close codes **(contract gap)**.
+- **L28. The control channel refuses any `Origin` header** (agents send none; a page must not reach
+  it), and limits authentication attempts to 30 a minute per address or /64.
+- **L29. A replaced key's session** is closed with 4000 when the re-enrollment confirms; it then
+  fails with 4001. A revoked machine's session gets 4010. A raised epoch is pushed as
+  `policy.revoke{epoch, permit_ids: []}`, and connections to the machine end.
+- **L30. Connections** need the resource in the machine's stored inventory (review 2, I3): before
+  the first snapshot nothing can be connected, and `GET …/resources` answers `unavailable`
+  **(contract gap: no "not yet reported" body)**. A cid opens once, from a socket of the session
+  that created it, within the 30 s handshake deadline; otherwise `connection.error{rejected}`. The
+  permit goes to the agent exactly once.
+- **L31. The reconnect cap** (N-30, enforced by the top page) is mirrored by the CP as 4 permits per
+  user and resource per 5 minutes (the first connect and 3 reconnects), plus 30 connections a
+  minute per user and 60 per machine. **(flagged: the ADR puts the cap in the top page only.)**
+- **L32. A closed signaling socket ends its connections by not extending them** (≤ 300 s, N-28), not
+  by an active revoke, so a signaling blip does not kill terminals at once (R2-5). Lease extension
+  every 120 s checks the session, the user, ownership and the machine; any failure revokes.
+- **L33. Revocation fan-out** (sign-out, the sweep's expiry and disablement, machine changes) never
+  blocks: sends are queued per socket, and a socket whose queue is full is closed with 4000.
+- **L34. Operations.** The document is parsed with the operation schema before the permit is
+  minted; `*.create` must target the request's machine, other kinds a resource in its inventory.
+  Results are routed by (machine, `request_id`) to the requesting session's sockets with the key
+  the CP returned; a result naming another key is dropped. `reason` goes to the audit only.
+- **L35. Inventory** follows ADR-0004 §8 exactly; dismissing an `unknown` entry has no endpoint in
+  the contract **(contract gap)**.
+- **L36. TURN.** coturn REST credentials, username `<expiry>:<cid>`, default 10 minutes, at most an
+  hour (the harness caps 600 s), minted only in `POST /v1/connections` after the permit, the same
+  servers to both ends; 60 mints per user and 120 per machine per 10 minutes. `relay` without a
+  configured relay is refused (`unavailable`) rather than silently direct. **Open:** coturn checks a
+  REST credential's expiry on Refresh, so a relayed connection may need a fresh credential (an ICE
+  restart) after the TTL; the integration run must measure it.
+- **L37. Serving.** Label hosts must match the Host regex exactly and carry the configured origin
+  port (none for 443). Entry pages (`/__bb/start`, `/__bb/term`, `/__bb/clear`) need
+  `Sec-Fetch-Dest: iframe`; a top-level document, or no Fetch Metadata (fail closed), gets the
+  refusal page. An `a` host serves the start page for any non-reserved path asked for by a frame;
+  terminal code is never served on `a` hosts, nor the worker or app code on `r` hosts; a
+  `Service-Worker: script` request for anything but `/__bitbang__/label-sw.js` with no query is
+  refused. Runtime files are `no-cache` with the build stamp as ETag; dashboard `/assets/` are
+  immutable. The four placeholders are spliced into `.js` and `.html` files.
+- **L38. Operational.** `/healthz` answers `ok` on any host and reveals nothing. Logs carry method,
+  host, path, status and duration, never queries or bodies. No metrics endpoint: none was cheap
+  without a new surface to protect.
+- **L39. Contract duplication.** `me.response` (`GET /v1/me`, this branch, the dashboard's shape)
+  and `session.response` (`GET /v1/session`, the browser workstream) overlap; both are served.
+  Settle on one on the integration branch.
+- **L40. Agent interop items** (agent notes M): the CP never sends a `connection.request` near the
+  16 KiB cap, so the agent's 4002 on an oversized one cannot be caused by a well-formed CP;
+  handshake-phase ends arrive as `connection.error` and are relayed as `rejected`; the `hello_ack`
+  round trip is bounded on the CP side only by the 30 s handshake deadline.
