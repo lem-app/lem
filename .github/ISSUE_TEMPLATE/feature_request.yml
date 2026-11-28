@@ -31,14 +31,14 @@ body:
       label: Component
       description: Where would this live? Pick the closest match.
       options:
-        - "server/ — local FastAPI server"
-        - "cloud/signaling/ — WebRTC signaling"
-        - "cloud/relay/ — WebSocket relay"
-        - "web/local/ — local dashboard"
-        - "web/remote/ — remote dashboard"
-        - "Remote access / connectivity (WebRTC, relay, tunnel)"
-        - "Docker / Harbor service management"
-        - "Install, setup, or deployment"
+        - "Agent (cmd/lem, internal/agent)"
+        - "Control plane (cmd/lem-control, internal/cp)"
+        - "Browser runtime (internal/control/web)"
+        - "Dashboard (web/dashboard)"
+        - "Protocol (internal/protocol, protocol/)"
+        - "Connectivity (WebRTC, TURN)"
+        - "Test harnesses (e2e/, web/tests-runtime)"
+        - "Deployment templates (deploy/)"
         - "Documentation"
         - "Not sure / cross-cutting"
     validations:

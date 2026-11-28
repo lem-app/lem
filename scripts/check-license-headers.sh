@@ -56,13 +56,7 @@ readonly -a EXCLUDE_DIRS=(
 
 # --- Exclusions: build/tooling configuration -------------------------------
 # CLAUDE.md, "Configuration Files": config files generally do NOT need license
-# headers. These are tool configuration, not product source, and none of them
-# carry a header on main today:
-#   web/{local,remote}/eslint.config.js
-#   web/{local,remote}/postcss.config.js
-#   web/{local,remote}/tailwind.config.js
-#   web/{local,remote}/vite.config.ts
-#   web/remote/vitest.config.ts
+# headers. These are tool configuration, not product source.
 # This is a category exemption, not an allowlist of mistakes.
 readonly -a EXCLUDE_FILE_GLOBS=(
   '*.config.js'
@@ -73,28 +67,10 @@ readonly -a EXCLUDE_FILE_GLOBS=(
 )
 
 # --- Allowlist: pre-existing violations ------------------------------------
-# Real source files that are missing the header on main. This PR only adds CI
-# and is not allowed to touch the source trees, so these are grandfathered in
-# to keep the gate green on main. NEW files without a header still fail.
-#
-# Every entry here is a bug to be fixed, not a permanent exemption. Remove the
-# line as soon as the header is added.
-#
-#   web/local/src/components/ui/progress.tsx
-#     shadcn/ui-generated component committed without the SPDX header. The
-#     identical file at web/remote/src/components/ui/progress.tsx DOES have
-#     one, so this is an oversight rather than an intentional exemption.
-#     Fix: prepend the standard 14-line TypeScript header, then delete this
-#     entry. See https://github.com/lem-app/lem/blob/main/CLAUDE.md
-#
-#     OWNED ELSEWHERE: the `fix/frontend-correctness` branch is adding this
-#     header as part of its own change. When that lands, this entry becomes
-#     stale and MUST be deleted -- the script will print a
-#     "notice: ... remove it from ALLOWLIST" line on stderr (exit 0, never
-#     blocking) on every run until someone does.
-readonly -a ALLOWLIST=(
-  'web/local/src/components/ui/progress.tsx'
-)
+# Real source files that are missing the header, grandfathered in. NEW files
+# without a header still fail. Every entry here is a bug to be fixed, not a
+# permanent exemption: remove the line as soon as the header is added. Empty.
+readonly -a ALLOWLIST=()
 
 # Emit a GitHub Actions annotation when running in CI, otherwise stay quiet.
 annotate_error() {

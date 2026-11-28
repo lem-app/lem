@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Gate for the dashboard (web/dashboard), the top page of ADR-0003. Same
-# shape as the `web` job in ci.yml: install from the lockfile, then type
-# check (tsc --build: the tsconfig is solution-style), lint, format, unit
+# Gate for the dashboard (web/dashboard), the top page of ADR-0003: install
+# from the lockfile, then type check (tsc --build: the tsconfig is solution-style), lint, format, unit
 # tests, build. The dashboard imports internal/control/web's protocol
 # modules and internal/protocol/wire/schema.json as they are, so a change to
 # either is checked here too.
