@@ -143,6 +143,41 @@ applies.
 
 New Lem file beside them: `internal/agent/session/admit_test.go`.
 
+### `agent: lem enroll, lem agent run, lem status; remove the retired protocol`
+
+Reason: ADR-0002 §9 makes `connection.request` with a permit the only
+connection entry and deletes the RSA identity and `encrypted_request`,
+`verify_nonce_hash`, the access code, link codes and the `links` table,
+pairing, and the unauthenticated device registration (ADR-0001 defect 2).
+The replacement is Lem code in new packages: `internal/agent/devstate`,
+`internal/agent/enroll`, `internal/agent/hostagent` and a new `cmd/lem`.
+Code that no longer compiles without the removed packages went with them.
+
+Removed, every imported file in each directory (reproduce with
+`scripts/fork-upstream.sh status | grep ^absent`; 123 files):
+
+| Directory | Files | Why |
+|---|---|---|
+| `cmd/lem/` (upstream `cmd/bitbang/`) | 63 of 64; `main.go` is rewritten, below | The BitBang CLI (`serve`, `connect`, `cp`, `share`, `link`, `grant`, `devices`, `update`, the console): every command used the retired listener or connector. Its tests (including the 5 tmux-locale skips and the Lem helper `tmux_tabs_test.go`) went with it. |
+| `internal/agent/peer/` | 7 | `HandleRequest`/`HandleAnswer` (`SetRemoteDescription` before verification, the RSA payload, the access-code `Authorize`, the challenge-less form, `verify_nonce_hash`) and `HandlePairRequest`/`HandlePairAnswer`. Replaced by `hostagent/conn.go`, which keeps two tuning values (relay acceptance wait 8 s, 40 binding requests). |
+| `internal/agent/signaling/` | 7 | The device registration and its relay protocol (`/ws/device/`, `request`, `pair_request`, `offer`/`answer`/`candidate` maps). Replaced by `hostagent/control.go` on the wire contract. |
+| `internal/agent/identity/` | 2 | The RSA identity, UID and access code. Replaced by the Ed25519 device key (`devstate`). |
+| `internal/agent/pairing/` | 4 | Pairing (SAS commit/reveal). |
+| `internal/agent/links/`, `internal/agent/grant/` | 4, 2 | Link codes, the link table and grant specs; permits replace them (ADR-0004 §12). |
+| `internal/agent/sdp/` | 2 | `ExtractFingerprint` took the first `sha-256` line; replaced by `protocol.ParseSDPFingerprint` (§5 grammar). |
+| `internal/agent/icehelper/` | 2 | Conversions for the signaling maps above; the agent now uses `wire.ICEServer` and `wire.ConnectionICE`. |
+| `internal/agent/client/` | 18 | The Go connector (`lem connect`, `lem cp`): the browser-side RSA payload, nonce check and pairing. Its e2e harness is the model for `hostagent/harness_test.go`. This removes `TestSession_ShellCommand_Piping`, the recorded flake (see "Baseline test results"). |
+| `internal/agent/share/` | 11 | The tmux share worker; it served connections through `peer.HandleRequest` with the RSA identity and access codes. Sharing is post-alpha (PLAN decision 8). |
+| `cmd/bitbangbench/` | 1 | Built on `identity`, `signaling` and `peer`. |
+
+| Files | Change |
+|---|---|
+| `cmd/lem/main.go` | Rewritten as Lem code (AGPL header); no upstream line remains. It dispatches `lem enroll`, `lem agent run`, `lem status` and `lem version`. |
+
+New Lem files: `cmd/lem/{agent,enroll,main_test}.go`. Outside the ledger:
+`go.mod` and `go.sum` drop `github.com/skip2/go-qrcode`, which only the
+old CLI used.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -150,27 +185,24 @@ carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
 it needs logic changes. Remove each with the change that replaces it, and
 list the removal above.
 
-Agent side:
+Agent side (`links`, `grant`, `pairing`, `share`, the old `cmd/lem`,
+`internal/agent/client` and `cmd/bitbangbench` are removed; see the ledger
+entry above):
 
-- `internal/agent/links`, `internal/agent/grant` — replaced by permits
-  (ADR-0002, ADR-0004 §12).
-- `internal/agent/pairing`, and the pairing paths in `internal/agent/peer`
-  and `cmd/lem` — ADR-0002 deletes pairing.
-- `internal/agent/share` (tmux share workers) — Lem's tmux provider borrows
-  patterns only (ADR-0004 §4.1).
 - `internal/agent/localdns` (mDNS) — not carried (ADR-0004 §4.2, T23).
+  Still imported by `streamtype`.
 - `internal/agent/capbar`, `internal/agent/videohelper`,
   `internal/agent/proxyweb`, `internal/agent/fileshare`,
   `internal/agent/shellweb` — BitBang device pages and features outside the
   alpha slice. `shellweb` now serves a vendored xterm.js (ADR-0001 defect
-  7); ADR-0003 §9.1 moves xterm into the runtime bundle.
-- `cmd/lem` itself: 7.4k lines of `bitbang` CLI wiring (`serve`, `connect`,
-  `cp`, `share`, `link`, `grant`, `devices`); to be replaced by a thin agent
-  main. `internal/agent/client` (the Go connector) goes with `connect`/`cp`
-  unless Lem keeps a CLI connector.
-- `cmd/bitbangbench` — a standalone throughput benchmark, not shipped by
-  upstream's release workflow. Separable today, but possibly useful for
-  measuring the hardened transport; kept on doubt.
+  7); ADR-0003 §9.1 moves xterm into the runtime bundle. Since the old
+  `cmd/lem` went, nothing outside these packages (and `streamtype`'s file
+  and dynamic proxy handlers) imports them.
+- `internal/agent/bbhome`, `internal/agent/framequeue`,
+  `internal/agent/peerset`, `internal/agent/turnlog` — no importer left;
+  they compile and their tests run.
+- `internal/agent/auth` (the SWSP PIN) — the session still calls it; the
+  host agent passes no PIN.
 - `tests/e2e` — upstream's Playwright suite. It defaults to the hosted
   `test.bitba.ng` (`BITBANG_TEST_SERVER`), so it must be re-pointed at the
   Lem harness or replaced by it before anything runs it. Not run by
