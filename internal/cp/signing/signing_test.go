@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -190,28 +192,40 @@ func machineWithEpoch(t *testing.T, db *store.DB) {
 
 type policy struct{}
 
-func (policy) PolicyEpochMax() uint64   { return 0 }
-func (policy) Revoked(string) bool      { return false }
-func resources(protocol.Ref) bool       { return true }
-func owner() protocol.Principal         { return protocol.Principal{Issuer: origin, Subject: "u_1", Tenant: "t_1"} }
-func claims() protocol.PermitClaims {
-	return protocol.PermitClaims{
-		Audience: protocol.AudiencePrefix + "m_1", Subject: "u_1", Tenant: "t_1", PermitID: token.RandomID16(),
-		PolicyEpoch: 0, KeyVersion: 1, Version: protocol.PermitVersion,
+func (policy) PolicyEpochMax() uint64 { return 0 }
+func (policy) Revoked(string) bool    { return false }
+func resources(protocol.Ref) bool     { return true }
+
+// decided returns Alice's principal and an allowed decision on m_1.
+func decided(t *testing.T, db *store.DB, action authz.Action) (auth.Principal, authz.Target) {
+	t.Helper()
+	ctx := context.Background()
+	u, err := db.UserByID(ctx, "u_1")
+	if err != nil {
+		t.Fatal(err)
 	}
+	tn, _ := db.PersonalTenant(ctx, u.ID)
+	target, err := authz.Owner{DB: db}.Authorize(ctx, u, action, authz.Machine("m_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return auth.Principal{User: u, Tenant: tn, Session: store.Session{SID: token.RandomID16(), UserID: u.ID}}, target
 }
 
-// What the CP signs, the agent's verifier accepts: the service is complete
-// for the next task's permit issuance.
+// What the CP issues, the agent's verifier accepts: the service is complete
+// for the next task's permit issuance, and its claims come from the
+// decision, never from the request.
 func TestPermitsVerifyOnTheHost(t *testing.T) {
 	db, path := setup(t)
 	s, _, err := signing.Load(context.Background(), path, origin, db, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	machineWithEpoch(t, db)
 	clock := protocol.SystemClock()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
-		CPOrigin: origin, MachineID: "m_1", KeyVersion: 1, Owner: owner(),
+		CPOrigin: origin, MachineID: "m_1", KeyVersion: 1,
+		Owner:  protocol.Principal{Issuer: origin, Subject: "u_1", Tenant: "t_1"},
 		Policy: policy{}, Resources: resources, Clock: clock,
 	})
 	if err != nil {
@@ -223,45 +237,72 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	}
 	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(now, clock.Now())})
 
+	p, op := decided(t, db, authz.MachineOperate)
 	req := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"m_1"},"args":{}}`)
-	rqh := protocol.RequestHash(req)
-	op := protocol.OperationClaims{PermitClaims: claims(), OpKey: "op-1", RequestHash: protocol.EncodeBase64URL(rqh[:])}
-	op.Resource, op.Action = "m_1", protocol.ActTerminalCreate
-	permit, err := s.SignOperation(op, now)
+	issued, err := s.IssueOperation(p, op, signing.OperationRequest{
+		Resource: "m_1", Action: protocol.ActTerminalCreate, OpKey: "op-1", Request: req,
+	}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := v.ForOperationRequest([]byte(permit), req); err != nil {
+	g, _, err := v.ForOperationRequest([]byte(issued.Permit), req)
+	if err != nil {
 		t.Fatalf("host refused the CP's operation permit: %v", err)
 	}
+	if g.PermitID != issued.PermitID || g.Principal.Subject != "u_1" || g.Machine != "m_1" {
+		t.Fatalf("grant %+v", g)
+	}
 
+	p, conn := decided(t, db, authz.MachineConnect)
 	var fp protocol.Fingerprint
 	fp[0] = 1
-	conn := protocol.ConnectionClaims{
-		PermitClaims: claims(), SessionID: token.RandomID16(), CID: token.RandomID16(),
-		Transport: protocol.TransportAuto, Confirmation: protocol.Confirmation{X5tS256: fp.X5tS256()},
-	}
-	conn.Resource, conn.Action = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0", protocol.ActTerminalAttach
-	cp, err := s.SignConnection(conn, now)
+	ci, err := s.IssueConnection(p, conn, signing.ConnectionRequest{
+		Resource: "trm_01JABCDEFGHJKMNPQRSTVWXYZ0", Action: protocol.ActTerminalAttach, BrowserFP: fp,
+	}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := v.VerifyConnection([]byte(cp), protocol.ConnBinding{CID: conn.CID, LocalFP: fp})
+	lease, err := v.VerifyConnection([]byte(ci.Permit), protocol.ConnBinding{CID: ci.CID, LocalFP: fp})
 	if err != nil {
 		t.Fatalf("host refused the CP's connection permit: %v", err)
 	}
 	lease.Close()
 
-	// The signer refuses to sign for another issuer, and protocol's own
-	// validation still applies.
-	bad := op
-	bad.Issuer = "https://evil.test"
-	if _, err := s.SignOperation(bad, now); err == nil {
-		t.Error("signed for another issuer")
+	// Refused: a decision not made by authorize, a decision for another
+	// action, an action of the wrong permit type, a create for another
+	// machine, an invalid resource.
+	cases := map[string]func() error{
+		"forged target": func() error {
+			forged := authz.Target{Tenant: conn.Tenant, Machine: conn.Machine}
+			_, err := s.IssueConnection(p, forged, signing.ConnectionRequest{Resource: "trm_01JABCDEFGHJKMNPQRSTVWXYZ0", Action: protocol.ActTerminalAttach, BrowserFP: fp}, now)
+			return err
+		},
+		"operate decision for a connection": func() error {
+			_, err := s.IssueConnection(p, op, signing.ConnectionRequest{Resource: "trm_01JABCDEFGHJKMNPQRSTVWXYZ0", Action: protocol.ActTerminalAttach, BrowserFP: fp}, now)
+			return err
+		},
+		"operation action in a connection permit": func() error {
+			_, err := s.IssueConnection(p, conn, signing.ConnectionRequest{Resource: "m_1", Action: protocol.ActTerminalCreate, BrowserFP: fp}, now)
+			return err
+		},
+		"create for another machine": func() error {
+			_, err := s.IssueOperation(p, op, signing.OperationRequest{Resource: "m_2", Action: protocol.ActTerminalCreate, OpKey: "k", Request: req}, now)
+			return err
+		},
+		"bad resource grammar": func() error {
+			_, err := s.IssueConnection(p, conn, signing.ConnectionRequest{Resource: "trm_*", Action: protocol.ActTerminalAttach, BrowserFP: fp}, now)
+			return err
+		},
+		"another user's principal": func() error {
+			other := p
+			other.Tenant.ID = "t_other"
+			_, err := s.IssueConnection(other, conn, signing.ConnectionRequest{Resource: "trm_01JABCDEFGHJKMNPQRSTVWXYZ0", Action: protocol.ActTerminalAttach, BrowserFP: fp}, now)
+			return err
+		},
 	}
-	bad = op
-	bad.Resource = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0" // terminal.create targets the machine
-	if _, err := s.SignOperation(bad, now); err == nil {
-		t.Error("signed an invalid scope")
+	for name, f := range cases {
+		if f() == nil {
+			t.Errorf("%s: issued", name)
+		}
 	}
 }

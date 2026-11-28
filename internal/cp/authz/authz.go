@@ -37,13 +37,13 @@ type Action string
 // The alpha's actions. MachineConnect and MachineOperate are for the next
 // task's POST /v1/connections and operations.
 const (
-	TenantRead        Action = "tenant.read"
-	TenantEnroll      Action = "tenant.enroll_machine" // approve an enrollment into the tenant
-	MachineRead       Action = "machine.read"
-	MachineReplace    Action = "machine.replace" // approve a re-enrollment that replaces it (§11)
-	MachineConnect    Action = "machine.connect"
-	MachineOperate    Action = "machine.operate"
-	MachineRemove     Action = "machine.remove"
+	TenantRead     Action = "tenant.read"
+	TenantEnroll   Action = "tenant.enroll_machine" // approve an enrollment into the tenant
+	MachineRead    Action = "machine.read"
+	MachineReplace Action = "machine.replace" // approve a re-enrollment that replaces it (§11)
+	MachineConnect Action = "machine.connect"
+	MachineOperate Action = "machine.operate"
+	MachineRemove  Action = "machine.remove"
 )
 
 // Kind is a resource kind the control plane stores.
@@ -64,11 +64,19 @@ type Ref struct {
 func Tenant(id string) Ref  { return Ref{Kind: KindTenant, ID: id} }
 func Machine(id string) Ref { return Ref{Kind: KindMachine, ID: id} }
 
-// Target is the resource an allowed decision was about, loaded once.
+// Target is the resource an allowed decision was about, loaded once. Only
+// Authorize makes one that Allows anything: a Target built elsewhere is
+// refused by the permit issuer.
 type Target struct {
 	Tenant  store.Tenant
 	Machine *store.Machine // set for machine refs
+
+	action  Action
+	decided bool
 }
+
+// Allows reports whether this Target came from Authorize allowing a.
+func (t Target) Allows(a Action) bool { return t.decided && t.action == a }
 
 // ErrNotFound is the only refusal: unknown, forbidden and inapplicable all
 // look the same.
@@ -115,31 +123,44 @@ func (o Owner) Authorize(ctx context.Context, user store.User, action Action, re
 	if !ok || rule.kind != ref.Kind || ref.ID == "" || user.ID == "" || !user.Active() {
 		return Target{}, ErrNotFound
 	}
+	// The same lookups run whether the resource is missing, someone
+	// else's or the user's own, so unknown and forbidden are one timing
+	// class as well as one response (N-25): a miss carries on with an id
+	// that matches nothing.
 	var t Target
+	denied := false
 	tenantID := ref.ID
 	if ref.Kind == KindMachine {
 		m, err := o.DB.MachineByID(ctx, ref.ID)
-		if err != nil {
-			return Target{}, notFound(err)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			denied, tenantID = true, ""
+		case err != nil:
+			return Target{}, err
+		default:
+			denied = rule.needLive && m.Status != "active"
+			t.Machine = &m
+			tenantID = m.TenantID
 		}
-		if rule.needLive && m.Status != "active" {
-			return Target{}, ErrNotFound
-		}
-		t.Machine = &m
-		tenantID = m.TenantID
 	}
 	tenant, err := o.DB.TenantByID(ctx, tenantID)
-	if err != nil {
-		return Target{}, notFound(err)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
 	}
 	role, err := o.DB.Role(ctx, tenant.ID, user.ID)
-	if err != nil {
-		return Target{}, notFound(err)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
 	}
-	if role != "owner" {
+	if denied || role != "owner" {
 		return Target{}, ErrNotFound
 	}
-	t.Tenant = tenant
+	t.Tenant, t.action, t.decided = tenant, action, true
 	return t, nil
 }
 

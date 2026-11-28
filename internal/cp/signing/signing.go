@@ -37,28 +37,34 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Service signs permits. The next task's permit issuance uses it; the
-// control channel sends Anchors() in auth.ok.
+// Service holds the permit-signing key. Permits come only from the Issue
+// functions, whose claims are built from an authorisation decision and the
+// signed-in principal, never from request fields; the control channel
+// sends Anchors() in auth.ok.
 type Service interface {
 	// KID is the active key's id, the header kid of every permit.
 	KID() string
 	// Anchors is the current anchor set: kid → raw 32-byte public key.
 	// The map is a copy.
 	Anchors() map[string][]byte
-	// SignConnection signs a connection permit; iat, nbf and exp are set
-	// from now, and iss is the control-plane origin.
-	SignConnection(c protocol.ConnectionClaims, now time.Time) (string, error)
-	// SignOperation signs an operation permit likewise.
-	SignOperation(c protocol.OperationClaims, now time.Time) (string, error)
+	// IssueConnection mints a connection permit for an allowed
+	// authz.MachineConnect decision (issue.go).
+	IssueConnection(p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
+	// IssueOperation mints an operation permit for an allowed
+	// authz.MachineOperate decision.
+	IssueOperation(p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)
 }
 
 // KeyStore is the part of the database the service needs.
@@ -177,15 +183,26 @@ func Generate(path string) error {
 	return nil
 }
 
+// readKey opens the key file once, without following a symlink, and
+// checks the descriptor it reads from, so no check-then-use race remains.
 func readKey(path string) (ed25519.PrivateKey, error) {
-	fi, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("signing: %w", err)
+		}
+		// O_NOFOLLOW on a symlink fails with ELOOP.
+		return nil, fmt.Errorf("%w: %s: %v", ErrKeyFileMode, path, err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("signing: %w", err)
 	}
 	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 || fi.Mode().Perm()&0o400 == 0 || !ownedBySelf(fi) {
 		return nil, fmt.Errorf("%w: %s is %v", ErrKeyFileMode, path, fi.Mode())
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := io.ReadAll(io.LimitReader(f, 64<<10))
 	if err != nil {
 		return nil, fmt.Errorf("signing: %w", err)
 	}
@@ -227,8 +244,9 @@ func (s *FileSigner) issuer(iss string) (string, error) {
 	return s.origin, nil
 }
 
-// SignConnection implements Service.
-func (s *FileSigner) SignConnection(c protocol.ConnectionClaims, now time.Time) (string, error) {
+// signConnection signs claims as given. Unexported: handlers reach the key
+// only through the Issue functions.
+func (s *FileSigner) signConnection(c protocol.ConnectionClaims, now time.Time) (string, error) {
 	iss, err := s.issuer(c.Issuer)
 	if err != nil {
 		return "", err
@@ -237,8 +255,8 @@ func (s *FileSigner) SignConnection(c protocol.ConnectionClaims, now time.Time) 
 	return protocol.SignConnectionPermit(c, now, s.kid, s.priv)
 }
 
-// SignOperation implements Service.
-func (s *FileSigner) SignOperation(c protocol.OperationClaims, now time.Time) (string, error) {
+// signOperation is signConnection for operation permits.
+func (s *FileSigner) signOperation(c protocol.OperationClaims, now time.Time) (string, error) {
 	iss, err := s.issuer(c.Issuer)
 	if err != nil {
 		return "", err
