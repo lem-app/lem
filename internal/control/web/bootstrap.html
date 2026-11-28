@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- Static fallback title. The device flow overwrites this almost
+         immediately (_print() puts connection status in the tab, then
+         the proxied app's own title takes over), and the entry page sets
+         its own in bootstrap.js. This value is what a link-preview
+         scraper sees and what shows before any JS runs, so it must be
+         the product name rather than a status word. -->
+    <title>BitBang</title>
+    <meta name="description" content="Connect to any device from your browser. No account, no port forwarding, no client to install — end-to-end encrypted peer-to-peer links.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="BitBang">
+    <meta property="og:title" content="BitBang">
+    <meta property="og:description" content="Connect to any device from your browser. No account, no port forwarding, no client to install — end-to-end encrypted peer-to-peer links.">
+    <meta property="og:url" content="https://bitba.ng/">
+    <meta name="twitter:card" content="summary">
+    <!-- Explicit favicon link bypasses the browser's default
+         autodiscovery of /favicon.ico, which the SW intercepts and
+         tries to proxy through the device (where it 404s). The
+         /__bitbang__/* prefix is on isServerEndpoint's skip list, so
+         the request goes straight to bitbang-server's static.go,
+         which maps favicon.ico → favicon.png. -->
+    <link rel="icon" type="image/png" href="/__bitbang__/favicon.ico">
+    <script src="/__bitbang__/runtime-common.js"></script>
+    <script>
+        // !debug (fragment flag, see CONVENTIONS.md) loads eruda -- a floating
+        // console/network/storage panel for mobile, where browser DevTools
+        // aren't available. Loaded async so it doesn't block the connection
+        // sequence, and from here rather than bootstrap.js so it is up before
+        // anything there runs.
+        (function () {
+            if (!parseUrlFlags().debug) return;
+            const s = document.createElement('script');
+            // An exact version, with its hash: a changed file is refused
+            // rather than run with the access code in this page's URL.
+            // label-sw.js loads the same one into device pages.
+            s.src = 'https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.js';
+            s.integrity = 'sha384-weDBY9jeIj4NqaiZF9f6PMAMMY4lIu+0CAI+TjBIE73RctCQOxDoEHltYnstRszI';
+            s.crossOrigin = 'anonymous';
+            s.onload = () => {
+                if (!window.eruda) return;
+                eruda.init();
+                eruda.position({ x: window.innerWidth - 60, y: window.innerHeight - 60 });
+            };
+            document.head.appendChild(s);
+        })();
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #fff;
+            color: #333;
+            min-height: 100vh;
+        }
+
+        #connection-ui {
+            padding: 12px 16px;
+            font-family: "SF Mono", "Menlo", "Monaco", "Consolas", monospace;
+            font-size: 13px;
+            color: #333;
+            line-height: 1.6;
+        }
+
+        .error {
+            color: #c00;
+        }
+
+    </style>
+</head>
+<body>
+    <!-- Front page snippet. On `/`, bitbang-server splices FRONT_PAGE_PATH's
+         contents in at the marker below; the snippet may include a
+         `<div id="bb-pair-input"></div>` where bootstrap.js will render the
+         pair-code form. Empty splice (or no env var) leaves this div empty,
+         and showPairingInput falls back to rendering inside #connection-ui.
+         For non-`/` routes the splice never happens (server-side), so this
+         div stays empty regardless. -->
+    <div id="bb-front-page"><!-- FRONT_PAGE --></div>
+    <div id="connection-ui">
+        <div id="status">Loading...</div>
+    </div>
+    <script src="/__bitbang__/bootstrap.js"></script>
+</body>
+</html>
