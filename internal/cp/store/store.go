@@ -216,6 +216,18 @@ type User struct {
 	CreatedAt     time.Time
 }
 
+// Name is the name shown for the user: the provider's name, else the
+// email, else a fixed text (the wire contract requires a name).
+func (u User) Name() string {
+	switch {
+	case u.DisplayName != "":
+		return u.DisplayName
+	case len(u.Email) >= 3:
+		return u.Email
+	}
+	return "Unnamed account"
+}
+
 // Active reports whether the user may act.
 func (u User) Active() bool { return u.Status == "active" }
 
@@ -766,6 +778,23 @@ func (d *DB) PendingEnrollmentByUserCode(ctx context.Context, userCodeHash []byt
 func (d *DB) EnrollmentByDeviceCode(ctx context.Context, deviceCodeHash []byte) (Enrollment, error) {
 	return scanEnrollment(d.db.QueryRowContext(ctx, `SELECT `+enrollCols+` FROM enrollments
 		WHERE device_code_hash = ?`, deviceCodeHash))
+}
+
+// EnrollmentRetention is how long an expired enrollment is kept before the
+// sweep deletes it (review 2, N5): long enough to read it back in an
+// investigation, short enough that a start flood cannot grow the table, or
+// the user-code collision check, without bound.
+const EnrollmentRetention = 24 * time.Hour
+
+// PruneEnrollments deletes enrollments that expired more than
+// EnrollmentRetention before now, except one a machine was enrolled from.
+func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error) {
+	res, err := d.db.ExecContext(ctx, `DELETE FROM enrollments WHERE expires_at < ?
+		AND id NOT IN (SELECT enrollment_id FROM machines)`, unix(now.Add(-EnrollmentRetention)))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // RecordPoll stores the time of an exchange poll and the interval the

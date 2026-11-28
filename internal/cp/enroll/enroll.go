@@ -285,11 +285,6 @@ func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code str
 	return e, true
 }
 
-// noEmail stands in for an approver whose provider sent no email: the wire
-// contract requires one (3-254 bytes), and an unverified placeholder can
-// never match --expect-account.
-const noEmail = "(none)"
-
 func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.EnrollmentExchangeResponse, error) {
 	ctx := r.Context()
 	u, err := h.db.UserByID(ctx, e.ApproverUserID)
@@ -309,14 +304,13 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 			verified = u.EmailVerified
 		}
 	}
+	// No email from the provider: the member is absent (never a
+	// placeholder) and the agent warns and refuses unattended enrollment.
 	email := u.Email
 	if len(email) < 3 {
-		email, verified = noEmail, false
+		email, verified = "", false
 	}
-	name := u.DisplayName
-	if name == "" {
-		name = email
-	}
+	name := u.Name()
 	return wire.EnrollmentExchangeResponse{
 		EnrollmentID:      e.ID,
 		Approver:          wire.Approver{Name: name, Email: email, EmailVerified: verified, Issuer: u.Issuer},

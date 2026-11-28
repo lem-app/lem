@@ -136,6 +136,9 @@ func (c *Core) Run(ctx context.Context) {
 		if _, err := c.Auth.SweepSessions(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("cp: session sweep", "err", err)
 		}
+		if _, err := c.DB.PruneEnrollments(ctx, c.now()); err != nil && ctx.Err() == nil {
+			slog.Error("cp: enrollment prune", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -173,6 +176,7 @@ func (c *Core) routes() {
 	})
 
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
+	c.HandleCookie("GET /v1/session", c.Auth.Session)
 	c.HandleCookie("GET /v1/machines", c.listMachines)
 	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
 	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
@@ -259,18 +263,12 @@ func isUpgrade(r *http.Request) bool {
 // link restarts the flow from this origin, so a user who followed a
 // foreign link loses nothing but a click.
 func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
-	ok := false
+	// The browser floor is where this is enforced: every browser with
+	// WebCrypto Ed25519 (ADR-0002 Q4) sends Fetch Metadata, so a request
+	// without it is refused, fail closed (review 2, N1). Such a client
+	// cannot start a sign-in at all; the page below says so.
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
-		ok = true
-	case "":
-		if o := r.Header.Get("Origin"); o != "" {
-			ok = o == c.Config.PublicOrigin
-		} else if ref, err := url.Parse(r.Header.Get("Referer")); err == nil && ref.Host != "" {
-			ok = ref.Scheme+"://"+ref.Host == c.Config.PublicOrigin
-		}
-	}
-	if ok {
 		return true
 	}
 	q := url.Values{"return_to": {auth.SafeReturnTo(r.URL.Query().Get("return_to"))}}
@@ -284,7 +282,8 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	w.WriteHeader(http.StatusForbidden)
 	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Sign in</title>`+
-		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+"\n",
+		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+
+		`<p>If this page comes back, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n",
 		html.EscapeString(r.URL.Path+"?"+q.Encode()))
 	return false
 }

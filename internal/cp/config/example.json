@@ -4,7 +4,7 @@
   "database_path": "/var/lib/lem-control/control.db",
   "permit_key_file": "/var/lib/lem-control/permit-signing.key",
   "session": {"idle": "168h", "absolute": "720h"},
-  "trust_proxy_headers": true,
+  "trust_proxy_headers": false,
   "issuers": [
     {
       "slug": "google",

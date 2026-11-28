@@ -488,7 +488,10 @@ func (b *Browser) Lookup(userCode string) *Response {
 // "box"; "enrollment_id" skips the lookup).
 func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
 	b.H.T.Helper()
-	body := map[string]string{"user_code": userCode, "tenant_id": tenantID, "alias": "box"}
+	body := map[string]string{"user_code": userCode, "tenant_id": tenantID}
+	if _, replacing := extra["replaces_machine_id"]; !replacing {
+		body["alias"] = "box" // a replacement keeps its alias and sends none
+	}
 	for k, v := range extra {
 		body[k] = v
 	}

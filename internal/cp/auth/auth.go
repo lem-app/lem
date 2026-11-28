@@ -47,6 +47,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Cookie names (ADR-0002 §4). The __Host- prefix makes the browser refuse
@@ -584,27 +585,28 @@ func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	return len(ended), nil
 }
 
-// Me handles GET /v1/me.
-func (s *Service) Me(w http.ResponseWriter, _ *http.Request, p Principal) {
-	type user struct {
-		ID     string `json:"id"`
-		Issuer string `json:"issuer"`
-		Email  string `json:"email"`
-		Name   string `json:"name"`
+// Me handles GET /v1/me (me.response).
+func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
+	email := p.User.Email
+	if len(email) < 3 {
+		email = ""
 	}
-	type tenant struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	httpx.JSON(w, http.StatusOK, struct {
-		User        user   `json:"user"`
-		Tenant      tenant `json:"tenant"`
-		StepUpFresh bool   `json:"step_up_fresh"`
-		CPOrigin    string `json:"cp_origin"`
-	}{
-		User:        user{p.User.ID, p.User.Issuer, p.User.Email, p.User.DisplayName},
-		Tenant:      tenant{p.Tenant.ID, p.Tenant.Name},
+	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
+		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
+		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
+	})
+}
+
+// Session handles GET /v1/session (session.response): auth_time is 0 when
+// the provider never sent one, which is never fresh.
+func (s *Service) Session(w http.ResponseWriter, r *http.Request, p Principal) {
+	var at int64
+	if p.Session.AuthTime != nil {
+		at = p.Session.AuthTime.UnixMilli()
+	}
+	httpx.Reply(w, r, http.StatusOK, "session.response", wire.SessionResponse{
+		UserID: p.User.ID, TenantID: p.Tenant.ID, DisplayName: p.User.Name(), AuthTime: at,
 	})
 }
