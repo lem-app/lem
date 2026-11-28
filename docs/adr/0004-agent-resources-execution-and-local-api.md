@@ -261,7 +261,10 @@ Rules:
   - `(Principal, Key)` is unique.
   - Same key and same hash: the existing operation comes back, whatever state it is in, `failed` included.
   - Same key, different hash: `idempotency_mismatch`.
-  - To retry a failed operation, the client sends a **new** key. Transport-level resends reuse the key.
+  - To retry a failed operation, the client sends a **new** key. Transport-level resends reuse the key
+    and the request bytes, under a **fresh** operation permit: the earlier permit's `jti` is spent
+    and is refused as a replay (ADR-0002 §8.3). The same key and the same hash then return the
+    existing operation.
   - `Error.Retryable` means "a new request may succeed".
   - Finished operations are kept for 30 days (decision 9).
 - **Serialisation.**
@@ -784,18 +787,29 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 **Envelope.** `{"v":1,"type":…,"id":<ulid>}`. A message is at most 256 KiB, and a snapshot at most 1,000 resources.
 
 - An oversize message is dropped and the connection is closed with 4002.
-- Unknown types and fields are ignored. A different `v` closes with 4002.
-- Close codes: 4001 unknown machine, 4002 protocol, 4009 superseded, 4010 revoked.
+- Unknown types and unknown members are **rejected**: the connection is closed with 4002, as is a
+  message whose `v` is not the negotiated version. This matches ADR-0003 §5 and the wire contract
+  (`docs/protocol/messages.md`), and it is safe because the version is negotiated:
+  - `hello.proto` lists the versions the agent speaks and always contains 1;
+  - `hello_ack.proto` is the CP's choice;
+  - after `hello_ack`, both ends send only that version's types and members;
+  - `auth.*`, `hello` and `hello_ack` are frozen at v1 forever. `hello_ack` is included because it is
+    sent before the chosen version takes effect.
+- When no version is common, the CP closes with 4003 instead of sending `hello_ack`. An agent given a
+  version it did not list also closes with 4003. The agent then retries on its normal backoff, which
+  a 4003 session never resets.
+- Close codes: 4000 reauth, 4001 any authentication failure (unknown machine included),
+  4002 protocol, 4003 no common version, 4009 superseded, 4010 revoked.
 
 | Type | Direction | Fields (exhaustive) |
 |---|---|---|
-| `hello` | A→C | `agent_version`, `proto:[1]`, `machine_id`, `state_id`, `inventory_seq`, `degraded?`, `capabilities` |
-| `hello_ack` | C→A | `server_time` (informational), `policy_epoch` |
+| `hello` | A→C | `agent_version`, `proto` (versions spoken, always containing 1), `machine_id`, `state_id`, `inventory_seq`, `degraded?`, `capabilities` |
+| `hello_ack` | C→A | `proto` (the chosen version), `server_time` (anchors CP time for permit checks, ADR-0002 §7.3; never for leases), `policy_epoch` |
 | `heartbeat` | both | `ts` |
 | `inventory.snapshot` | A→C | `state_id`, `seq`, `resources:[InventoryItem]`. Replaces the control plane's *view*; it is never a delete instruction. |
 | `inventory.ack` | C→A | `seq` |
 | `operation.request` | C→A | `request`, `permit`. `request` carries the operation request document, which holds `key`, `kind`, `target` and `args` (below). |
-| `operation.result` | A→C | `key`, `op_id`, `state`, `target?`, `error?:{code,message,retryable}`. Sent on accept (`queued`/`running`) and on finish. |
+| `operation.result` | A→C | `request_id` (the `operation.request` envelope `id`), `key?` (absent when the request was refused before its key was known), `op_id?`, `state`, `target?`, `error?:{code,message,retryable,listener?}`, `reason?`. Sent on accept (`queued`/`running`) and on finish. `listener` is `{uid, user?}` or `"none"`, for `foreign_listener` only (§4.2). `reason` is the ADR-0002 §8.3 audit code of a refused permit or document, which the CP never relays. |
 | `policy.revoke` | C→A | `epoch`, `permit_ids[]` |
 | `disconnect` | both | `code`, `reason` |
 
@@ -807,11 +821,22 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 - It relays those exact bytes unchanged, as the base64url string `request`, so that no JSON
   re-serialisation can alter them.
 - The agent hashes the bytes it received and verifies the permit against that hash. Only then does
-  it parse the document, strictly: one object, duplicate members rejected, at most 16 KiB. The
-  document's `key` must equal the permit's `opk`.
+  it parse the document, strictly:
+  - one object, at most 16 KiB;
+  - no member duplicated, even under ASCII case folding (`"key"` and `"Key"` collide);
+  - exactly the members `key`, `kind`, `target` and `args`, with `target` exactly `{kind, id}` and
+    `args` an object.
+- The document must agree with the permit:
+  - `key == opk` and `kind == act`;
+  - `target == res`. For the two `*.create` kinds, the target is `{kind:"machine", id:<this machine>}`
+    and the agent generates the new resource's ID.
+- The agent acts only on the document as `ForOperationRequest` returns it, never on its own
+  decoding of the bytes. A struct decoder would match `"Key"` to `key`.
 - The idempotency key and the target live inside the document, so the hash covers them. There is no
-  canonical form, so "absent versus empty", lists, maps and Unicode need no rule. A resend reuses
-  the same bytes.
+  canonical form, so "absent versus empty", lists, maps and Unicode need no rule.
+- **A resend** carries the same request bytes and the same idempotency key under a fresh operation
+  permit with the same `rqh`. The old permit's `jti` is spent, so the agent refuses the old permit
+  as a replay. The new one returns the existing operation by key and hash (§3.4).
 - `internal/protocol` implements this as `RequestHash` and `PermitVerifier.ForOperationRequest`.
 
 `operation.request` `args` by kind:

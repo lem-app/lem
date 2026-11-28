@@ -31,9 +31,9 @@
 # host network. The tests run as an unprivileged user, with tmux installed,
 # so the permission and tmux share tests run instead of skipping.
 #
-# The image also carries a Node binary (no npm packages): the browser module
-# internal/control/web/lem-protocol.js is tested with `node --test` against
-# the same protocol/ vector files as the Go code.
+# The image also carries a Node binary (no npm packages): the browser modules
+# internal/control/web/lem-protocol.js and lem-wire.js are tested with
+# `node --test` against the same protocol/ vector files as the Go code.
 #
 # Usage:
 # internal/protocol (permit verification, leases, shared state) also runs
@@ -70,8 +70,8 @@ docker run --rm \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
-    echo "==> node --test (lem-protocol.js)"
-    node --test internal/control/web/test/lem-protocol.test.mjs
+    echo "==> node --test (lem-protocol.js, lem-wire.js)"
+    node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
     echo "==> go test -race ./internal/protocol/..."
     go test -race -count=1 ./internal/protocol/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \

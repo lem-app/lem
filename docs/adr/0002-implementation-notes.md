@@ -350,3 +350,178 @@ Go CI job (N3); `RejectError.Error()` carries the reason only, with `Detail` kep
 resource-ID claim with no list, and review 1 (A1) agreed with the code. The code keeps `res`/`act`,
 and the §8 commit replaces the erratum's text accordingly. Revert that commit if the one-entry list
 is wanted instead; the code would then need its claim parser changed.
+
+## H. Review-2 notes
+
+- **Replay after pruning.** Review 2 showed (T9, T10) that a used permit could be accepted again
+  once its cache entry was pruned and CP time re-anchored backwards, or had been ahead at first use
+  and was then corrected. Fixed with a **prune watermark**, which is simpler than bounding the
+  `hello_ack` round trip and sound without it:
+  - the host keeps the largest `exp + 30 s` of any pruned entry;
+  - it refuses as a replay any permit whose `exp + 30 s` is at or below the watermark;
+  - the value comes from the claims, so no clock reading can lower it;
+  - pruning now follows the monotonic deadline alone, because replay safety no longer depends on
+    which clock prunes.
+
+  The ADR-0002 §7.3 text and the `usedEntry` comment, which claimed re-anchoring "never reopens" a
+  window, are corrected. Tests: T9, T10, a forward glitch that must not prune (the CP-time-pruning
+  mutant R3), and a fresh permit after pruning.
+- **The 30 s CP-time lag bound** that §10's 180 s revocation retention relies on is still assumed,
+  not enforced. The agent could enforce it by re-authenticating when the `auth.response` →
+  `hello_ack` round trip exceeds 30 s. Nothing here does that yet.
+- **Operation documents.** `ForOperationRequest` refuses case-folded duplicate members (at every
+  level, since the strict reader now folds everywhere) and members other than
+  `key`/`kind`/`target`/`args`. It also checks `kind == act` and `target == res`. ADR-0004 §3.4 and
+  §9 now say a resend needs a fresh permit over the same bytes and key.
+- **Stale text** in ADR-0002 §8.3 item 3 (golang-jwt), N-16, N-17 and N-18 has been rewritten for
+  the code as it is.
+
+## I. Wire contract (`internal/protocol/wire`, `docs/protocol/messages.md`)
+
+The ADRs name messages but rarely their members, encodings or caps. The contract chooses as below.
+Each choice is in `schema.json`, so the catalogue shows it.
+
+**Conflicts between the ADRs and the contract rules** (flagged, not guessed):
+
+1. **ADR-0004 §9 says "Unknown types and fields are ignored."** The coordinator's contract rule says
+   they are rejected, and the merged permit code already rejects unknown claims. The contract
+   **rejects** them, with close 4002 on the control channel. ADR-0004 §9 should be amended; until
+   it is, it contradicts the contract.
+2. **Host-initiated close.** ADR-0002 §9 lists only `offer`, `ice`, `error` and `established` from a
+   host, while ADR-0003 §5 relies on "a CP-relayed host close". The contract adds
+   `connection.closed{cid, reason: lease|revoked|peer|failed}` on both the control and signaling
+   channels.
+3. **The browser fingerprint's name.** ADR-0002 writes `fp_B`, while every JSON member is lower
+   snake case. The wire name is `fp_b`, in `POST /v1/connections` and in the frame `fp` message.
+
+**Choices where the ADRs are silent:**
+
+- **Envelope.** Control and signaling messages are flat: `{"v":1,"type":…,"id":<ULID>}` beside the
+  message's own members. ADR-0002's `auth.*` and `continuity.ack` use the same envelope. Frames use
+  `{v:1, t}`, per ADR-0003. HTTP bodies are versioned by `/v1/` in the path. The operation document
+  has no version of its own; the carrying channel's `v` and the permit's `pv` cover it.
+- **Encodings.** Times are Unix milliseconds (`server_time`, `agent_time`, `ts`, `created_at`, …);
+  ADR-0004's Go types show `time.Time`. Binary values are unpadded base64url, with exact-length
+  patterns, so a 16-byte ID ends in one of `AQgw`. Lengths are UTF-8 bytes. Integers are never
+  negative.
+- **IDs.** `machine_id`, user, tenant and enrollment IDs have only the `str16` grammar, since no
+  stricter one is ratified. The envelope `id` is a ULID. `state_id` is 16 bytes in base64url.
+- **Caps.** The signaling message cap is 96 KiB and the frame cap 80 KiB (an SDP of up to 64 KiB plus
+  the envelope). HTTP request bodies are capped at 4 KiB, except `POST /v1/operations` (32 KiB) and
+  responses (256 KiB). Nesting is at most 4 levels. ICE servers ≤ 8, each with ≤ 4 URLs. Permit IDs
+  in `policy.revoke` ≤ 1,000. Anchors 1–8. Capabilities ≤ 8.
+- **`hello`.** `capabilities` is a list of `{provider, available, reason?, version?, has:[…]}`
+  rather than a map. The new capability `host.linger` reports linger, which ADR-0004 §11 says
+  `hello` reports.
+- **`connection.request`** carries `ice_servers`, because the host needs TURN credentials minted for
+  this connection (ADR-0001 owns them), and an optional unsigned `transport`. TURN credentials and
+  permits are the only secrets in any message, and both are the CP's own.
+- **`connection.error`.** The host's version carries the §8.3 audit `reason`. The browser's version
+  has no `reason` member, so the signaling schema refuses one that leaks through.
+- **`connection.client_error`** codes are `host_identity_check_failed` and
+  `answer_fingerprint_mismatch`.
+- **Operations from the browser.** `POST /v1/operations {machine_id, request}` answers
+  `202 {key}`. Results reach the requesting session as signaling `operation.result`, with
+  `machine_id`.
+- **Enrollment endpoints.**
+  - `POST /v1/enrollments`, `/exchange`, `/confirm`, `/lookup` and `/approve`.
+  - The **lookup** endpoint is added. The approval page must show the hints, the key fingerprint and
+    the start network before approving.
+  - Pending exchange states are problems with the RFC 8628 codes. A rejecting confirm answers 204.
+  - `hints` is `{hostname?, os?, agent_version?}`.
+  - The approval response repeats `replaces_machine_id`, so the agent can show "this replaces
+    machine X".
+- **Errors.** Every error body is an RFC 9457 (formerly 7807) problem:
+  - `{type:"about:blank", title, status, code}`, with title and status fixed by code;
+  - an unknown resource and an unauthorised one both get the one `not_found` body, and no
+    `forbidden` code exists for resources;
+  - `forbidden_origin` (403) is for the N-04 Origin rule.
+- **Listings.** `GET /v1/machines` and `GET /v1/machines/{id}/resources`. The latter adds `unknown`,
+  the resources absent since a `state_id` change (ADR-0004 T37).
+- **Text.** Labels, display names, tenant names and `reason` texts refuse C0, DEL and C1 controls,
+  bidi controls and the line and paragraph separators (ADR-0002 R2-2). Labels and paths also refuse
+  `#`, and paths `;` (ADR-0004 §3.2).
+- **Frames.**
+  - `init.upstream` is `{port, family}`.
+  - `close.reason` is `user|host|revoked|signout|error`, and `ready.build` is the 12-hex build stamp.
+  - ADR-0003 §9.4's `clear`/`cleared` are included.
+  - Excluded, as same-origin internals: the BroadcastChannel `signout`, the worker's `wipe`,
+    `keepalive` and `alive`, and `ws-shim`'s `ws_*`.
+  - `init` is checked by the schema itself: `kind` matches the `resource_id` prefix, and `upstream`
+    is present for an app and absent for a terminal (wire review N2).
+- **Not expressible in the schema, so the receivers enforce it:**
+  - at most 100 ICE candidates per `cid`;
+  - `event.source`, `event.origin` and `event.ports` on every listener;
+  - the reconnect cap;
+  - "one message type per state" (for example, `fp` only while awaited).
+
+## J. Wire review 1
+
+- **A1 (architect's ruling).** A backward re-anchor by more than 30 s is a CP clock regression. The
+  host then:
+  - lowers the prune watermark to the new CP time;
+  - keeps every entry not yet pruned;
+  - reports the regression: `SetSession` returns it, and the agent logs it and sends
+    `agent.notice{code: cp_clock_regression, value: ms}`.
+
+  ADR-0002 §7.3 states the trade. A permit used and pruned before the regression is acceptable again
+  until its `exp + 30 s` in corrected time, which needs re-delivery by a CP-equivalent.
+- **S1.** Version negotiation (`hello.proto` contains 1, `hello_ack.proto`), frozen `auth.*` and
+  `hello`, close 4003, and the backoff rule are in ADR-0004 §9 and the catalogue.
+- **S2.** The control `operation.result` has `request_id` (required), an optional `key` and an audit
+  `reason`. The relayed browser form has neither `request_id` nor `reason`.
+- **S3.** ADR-0004 §9 now rejects unknown types and members (4002).
+- **S4.** Candidates belong to m-line 0 (`sdpMid "0"`, index 0). `candidate` must be empty or start
+  with `candidate:`.
+- **S5.** Message types return `ErrUseDecode` to `encoding/json`, and `Decode` assigns members by
+  exact name after validation.
+- **Notes applied:**
+  - sparse arrays refused (N1);
+  - `init` variants and `acceptFrameEvent` (N2);
+  - invisible characters, the BOM, tag characters and noncharacters refused in display text (N3).
+    The cost is that emoji built with the zero-width joiner or tag characters are refused in labels
+    and names;
+  - `foreign_listener` carries `listener {uid, user?} | "none"` (N4);
+  - the routing rule includes `connection.closed`, and `operation.result` is routed by machine (N5);
+  - approve echoes `enrollment_id` (N6);
+  - the frame cap is measured on JSON text, and the catalogue says so (N9);
+  - tests for W11, W14 and W16.
+- **Recorded, unchanged:**
+  - TURN credentials reach an origin that app script shares, so they must be per-connection and
+    short-lived. This is stated beside `ice_servers` (N8).
+  - There is no browser-initiated `connection.close`. A disconnect relies on tearing down the frame
+    and on the lease (N7).
+  - The `hello_ack` round-trip bound is still not enforced.
+- **Equivalent mutants:**
+  - W5 and the Go canonical-integer regex: `ParseUint` already refuses every non-canonical form that
+    is valid JSON, and the `one_of` alternatives are disjoint by their `const` kinds.
+  - W9: in JS `checkMembers`, the unknown-member check catches any case-folded name.
+
+## K. Wire review 2
+
+- **A1, as ruled.** `SetSession` lowered the watermark before stale entries were pruned. Pruning is
+  lazy, so the next check raised the watermark again. It also never touched entries still in their
+  monotonic window, which raised it about 90 s later. Either way fresh permits were refused, and my
+  test hid this by pruning before `SetSession`. On a regression `SetSession` now does three things,
+  in order:
+  1. prunes the entries that are due;
+  2. lowers the watermark;
+  3. caps each kept entry's horizon at `next + (monoAt − mono)`.
+
+  The reviewer's two reproductions are tests with no explicit pruning, at +35 s, +1 h and +1 year. A
+  kept used permit is still refused: as `replay` while it is time-valid, as `time` when its `nbf` is
+  in the corrected future. Removing the cap or the lowering fails these tests. Removing the pre-prune
+  does not, because the cap already projects a due entry's horizon below the new CP time. The
+  pre-prune is kept as specified.
+- **`hello_ack` is frozen at v1** together with `auth.*` and `hello`, because it is sent before the
+  choice takes effect (schema, catalogue, ADR-0004 §9).
+- **For the CP workstream, stated in the catalogue's "Display text" and "Routing rules"
+  sections:**
+  - the CP never copies an audit `reason` into `error.message` or any relayed text;
+  - a refusal without `key` is relayed with the key the CP returned in `202 {key}`;
+  - text from an identity provider is sanitised with `wire.SanitizeText` (refused characters
+    stripped), never refused, while text a user types is refused.
+
+  The narrower rule (ZWJ only between emoji, tags only after U+1F3F4, ZWNJ only after a letter of a
+  joining script) is LATER; the alpha keeps the strict rule.
+

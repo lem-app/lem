@@ -301,8 +301,9 @@ func TestPermitVectorsOperationRequest(t *testing.T) {
 		if got := grantJSON(g, ""); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: grant\n got %v\nwant %v", c.ID, got, want)
 		}
-		if _, ok := doc["args"]; !ok {
-			t.Errorf("%s: document members not returned", c.ID)
+		if doc.Key != "opkey-terminal.create" || doc.Kind != ActTerminalCreate ||
+			doc.Target != (Ref{Kind: KindMachine, ID: f.Context.MachineID}) || len(doc.Args) == 0 {
+			t.Errorf("%s: document %+v", c.ID, doc)
 		}
 	}
 }
