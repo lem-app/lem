@@ -56,6 +56,11 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e-teardown-test.sh
 
+      # scripts/e2e-clean.sh refuses while a harness is live and without
+      # --yes, and lists nothing that is not Lem's (it removes nothing here).
+      - name: The clean script's guards (scripts/e2e-clean-test.sh)
+        run: ./scripts/e2e-clean-test.sh
+
       # On failure only: compose logs, the agents', enrolment and DNS logs,
       # each phase's output, and Playwright's traces and screenshots.
       - name: Upload logs

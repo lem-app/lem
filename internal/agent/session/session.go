@@ -54,11 +54,18 @@ type Session struct {
 	// so it must not block.
 	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
 
-	// Agent, if set, is the budget every session of one agent shares
-	// (Lem: AgentMaxStreams, AgentMaxQueuedBytes). Set before the data
-	// channel opens. Each session has its own as well (budget).
-	Agent  *Budget
-	budget *Budget
+	// Lem (ADR-0004 §6.5), set before the data channel opens. Each session
+	// has its own budget (MaxStreams, MaxQueuedBytes). Resource, if set, is
+	// the budget every session of the connection's one resource shares
+	// (ResourceMaxStreams, ResourceMaxQueuedBytes): a resource open in many
+	// tabs can exhaust only itself. Agent, if set, is the agent-wide budget
+	// of app sessions (AgentMaxStreams, AgentMaxQueuedBytes): it counts
+	// their streams and queued bytes, and refuses only a new stream, never
+	// a frame of one admitted. Terminal sessions are given none, so app
+	// traffic can never refuse a terminal's stream or its input.
+	Resource *Budget
+	Agent    *Budget
+	budget   *Budget
 
 	// State set during the stream-0 connect handshake.
 	mu            sync.Mutex
@@ -187,7 +194,7 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 	// Lem: the stream limits come before admission, so a SYN over them
 	// costs no provider work and no upstream connection (ADR-0004 §6.5).
 	// The slots are the stream's until stopNow.
-	slots := budgets{session: s.budget, agent: s.Agent}
+	slots := budgets{session: s.budget, resource: s.Resource, agent: s.Agent}
 	if !slots.takeStream() {
 		s.rejectStream(frame.StreamID, BusyCode, BusyMessage)
 		return

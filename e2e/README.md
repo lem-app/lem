@@ -253,8 +253,13 @@ cache 7.2 GB after a cold build, then about 80 MB more per source change,
 capped at 12 GiB. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
 it (every `lem-e2e-*` and `lem-rt` project, every `org.lem.harness` image
 and the harness's older per-run tags, the `lem` builder with its cache) and
-nothing else; `--dry-run` lists it first. It refuses while a run is in
-progress.
+nothing else. It prints exactly what it will remove and acts only after a
+typed `yes`, or with `--yes`; `--dry-run` only lists. It refuses while
+anything of a harness is live, possibly another checkout's (a running
+container of a `lem-e2e-*` or `lem-rt` project or with the harness label, a
+build running on the `lem` builder), unless given `--force`.
+[`scripts/e2e-clean-test.sh`](../scripts/e2e-clean-test.sh) checks those
+guards without removing anything.
 
 ## Debugging a failure
 

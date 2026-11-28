@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package hostagent
+
+import (
+	"encoding/json"
+	"testing"
+
+	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/session"
+)
+
+// stuckPOST opens an upload the upstream reads without end: no FIN, so the
+// stream stays open, holding its slot.
+func stuckPOST(b *browser, stream uint32) {
+	b.send(stream, swsp.FlagSYN, []byte(`{"type":"http","resource":"`+appA+`","method":"POST","pathname":"/echo"}`))
+}
+
+// resetOf waits for the stream_reset of stream.
+func resetOf(b *browser, stream uint32) swsp.StreamReset {
+	b.h.t.Helper()
+	for {
+		f := b.next()
+		if f.StreamID == 0 && controlType(f) == swsp.ControlStreamReset {
+			var r swsp.StreamReset
+			_ = json.Unmarshal(f.Payload, &r)
+			if r.StreamID == stream {
+				return r
+			}
+		}
+	}
+}
+
+// ADR-0004 §6.5 as the agent wires it (review integration-go-2, J14, F1):
+// the agent-wide app budget spans connections, so two app connections
+// together get no more streams than it allows; and a terminal connection is
+// outside it, so a full app budget refuses no terminal stream.
+func TestAgentBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
+	budget := session.NewBudget(3, session.AgentMaxQueuedBytes)
+	h := newHarness(t, harnessOpts{hooks: hooks{agentStreams: budget}})
+	b1 := h.establish(browserOpts{res: appA})
+	b2 := h.establish(browserOpts{res: appA})
+	stuckPOST(b1, 1)
+	stuckPOST(b1, 3)
+	waitUntil(t, "two app streams held", func() bool { n, _ := budget.Held(); return n == 2 })
+	stuckPOST(b2, 1)
+	waitUntil(t, "three app streams held", func() bool { n, _ := budget.Held(); return n == 3 })
+	stuckPOST(b2, 3)
+	if r := resetOf(b2, 3); r.Code != "busy" || r.Message != "busy" {
+		t.Fatalf("SECURE: a fourth app stream across two connections: %+v", r)
+	}
+	// The agent's app budget is full; a terminal still opens.
+	bt := h.establish(browserOpts{res: trmA})
+	if _, reset := bt.open(1, terminalSYN(trmA)); reset != nil {
+		t.Fatalf("SECURE: a full app budget refused a terminal: %+v", reset)
+	}
+	if n, _ := budget.Held(); n != 3 {
+		t.Fatalf("the terminal was counted in the app budget: %d", n)
+	}
+}
+
+// Every connection to one resource shares its budget: an app open in many
+// tabs exhausts only itself (ADR-0004 §6.5).
+func TestResourceBudgetSpansItsConnections(t *testing.T) {
+	rb := session.NewBudget(2, session.ResourceMaxQueuedBytes) // only appA connects
+	h := newHarness(t, harnessOpts{hooks: hooks{resourceBudget: func() *session.Budget { return rb }}})
+	b1 := h.establish(browserOpts{res: appA})
+	b2 := h.establish(browserOpts{res: appA})
+	stuckPOST(b1, 1)
+	stuckPOST(b1, 3)
+	waitUntil(t, "two streams of appA held", func() bool { n, _ := rb.Held(); return n == 2 })
+	stuckPOST(b2, 1)
+	if r := resetOf(b2, 1); r.Code != "busy" || r.Message != "busy" {
+		t.Fatalf("SECURE: a third stream of one app across two connections: %+v", r)
+	}
+}

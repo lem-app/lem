@@ -272,11 +272,13 @@ gets one stream-0 frame, `{"type":"error","message":"protocol: frame before sess
 and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9
 step 6).
 
-Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams, and every connection of
-one host at most 512 together; a SYN beyond either is reset `{code: "busy", message: "busy"}`
-before admission. Received data not yet taken by the host is bounded per stream by its 1 MiB
-window, per connection at 16 MiB and per host at 64 MiB; a frame beyond those resets its stream
-with the same `busy`. The reset names no limit and nothing of other connections.
+Stream limits (ADR-0004 §6.5): a connection holds at most 64 open streams and 16 MiB of received
+data not yet taken (1 MiB per stream, its window); all connections to one resource together at
+most 128 streams and 16 MiB; app connections of one host together at most 512 streams, and while
+they hold 64 MiB no new app stream is admitted. Terminal connections are outside the host-wide
+limits. A SYN beyond a limit is reset `{code: "busy", message: "busy"}` before admission; a
+frame beyond a connection's or resource's bytes resets its stream with the same `busy`. The reset
+names no limit and nothing of other connections.
 
 ## Decoding
 

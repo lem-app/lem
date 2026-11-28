@@ -192,3 +192,107 @@ func TestQueuedBytesAreBoundedPerSession(t *testing.T) {
 		t.Fatalf("budget held after close: %d streams, %d bytes", n, b)
 	}
 }
+
+// fill sends a window less one frame of data on each of streams (each stuck
+// in its SYN, so nothing is taken).
+func fill(s *Session, streams []uint32) {
+	chunk := make([]byte, protocol.MaxChunkSize)
+	for _, id := range streams {
+		for sent := len(chunk); sent < protocol.InitialStreamWindow; sent += len(chunk) {
+			s.HandleMessage(protocol.BuildFrame(id, protocol.FlagDAT, chunk))
+		}
+	}
+}
+
+func ids(from, n uint32) []uint32 {
+	out := make([]uint32, n)
+	for i := range out {
+		out[i] = from + uint32(i)
+	}
+	return out
+}
+
+// The review's fairness reproduction (integration-go-2, F1), as the agent
+// wires sessions (hostConn.newSession): an app open in four tabs whose
+// upstream never reads request bodies, each tab 16 stuck streams filled to
+// their windows; then four such apps. A terminal opened before keeps taking
+// input, and a new terminal opens: the app's tabs exhaust only that app,
+// and terminal sessions are outside the agent-wide app budget.
+func TestAppsCannotStarveTerminals(t *testing.T) {
+	for _, apps := range []int{1, 4} {
+		agent := NewAgentBudget()
+		trmBudget := NewResourceBudget()
+		term := &countingHandler{}
+		var nt atomic.Int64
+		existing, termResets := limitedSession(t, term, nil, &nt)
+		existing.Resource = trmBudget
+		syn(existing, 1)
+		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onSYN == 1 })
+
+		var held []*Session
+		for a := 0; a < apps; a++ {
+			app := NewResourceBudget()
+			for tab := 0; tab < 4; tab++ {
+				h := newStuck()
+				var na atomic.Int64
+				s, _ := limitedSession(t, h, agent, &na)
+				s.Resource = app
+				for _, id := range ids(1, 16) {
+					syn(s, id)
+				}
+				waitFor(t, func() bool { return h.syns.Load() == 16 || na.Load() < 16 && na.Load() == h.syns.Load() })
+				fill(s, ids(1, 16))
+				held = append(held, s)
+			}
+			total := 0
+			for _, s := range held[len(held)-4:] {
+				_, b := s.budget.Held()
+				total += b
+			}
+			if total > ResourceMaxQueuedBytes {
+				t.Fatalf("SECURE: one app's four tabs hold %d queued bytes, over %d", total, ResourceMaxQueuedBytes)
+			}
+		}
+		// The existing terminal's input is taken, and nothing resets it.
+		for i := 0; i < 8; i++ {
+			existing.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, []byte("keystroke")))
+		}
+		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onDAT == 8 })
+		// A new terminal opens.
+		syn(existing, 3)
+		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onSYN == 2 })
+		fresh, freshResets := limitedSession(t, term, nil, &nt)
+		fresh.Resource = trmBudget
+		syn(fresh, 1)
+		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onSYN == 3 })
+		if r := append(termResets(), freshResets()...); len(r) != 0 {
+			t.Fatalf("SECURE: %d apps' tabs got a terminal stream reset: %+v", apps, r)
+		}
+		for _, s := range held {
+			s.Close()
+		}
+		existing.Close()
+		fresh.Close()
+	}
+}
+
+// The agent-wide budget refuses a new app stream once it is full, and
+// never a frame of a stream it admitted (each stays within its window,
+// session and resource).
+func TestAgentBudgetRefusesOnlyNewStreams(t *testing.T) {
+	agent := NewBudget(AgentMaxStreams, 1<<20)
+	h := newStuck()
+	var n atomic.Int64
+	s, resets := limitedSession(t, h, agent, &n)
+	syn(s, 1)
+	syn(s, 3)
+	waitFor(t, func() bool { return h.syns.Load() == 2 })
+	fill(s, []uint32{1})
+	waitFor(t, func() bool { _, b := agent.Held(); return b >= 1<<20-2*protocol.MaxChunkSize })
+	fill(s, []uint32{3}) // over the agent's bytes, within its own window
+	syn(s, 5)
+	waitFor(t, func() bool { return len(resets()) == 1 })
+	if r := resets()[0]; r.StreamID != 5 || r.Code != "busy" {
+		t.Fatalf("SECURE: reset %+v, want only the new stream 5 refused busy", r)
+	}
+}

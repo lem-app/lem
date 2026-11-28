@@ -739,23 +739,36 @@ Facts that bind that design, from review 1:
 - **A read-only tmux client can still run `switch-client` key bindings** (`man tmux`, attach-session). Only the transport's `ViewOnly` confines a viewer to the granted session, so view mode needs `ViewOnly` plus a key table for view clients with no bindings.
 - **A shared `control` attachment is owner authority on that machine.** The shell runs as the owner's UID and can reach the tmux and agent sockets.
 
-### 6.5 Stream limits (ALPHA; added at integration)
+### 6.5 Stream limits (ALPHA; added at integration, made fair after it)
 
 Admission bounds *what* a connection may reach, not *how much* of it at once. A connection's peer
-can be hostile script in the app's own origin (ADR-0003 §7), so the host bounds what it holds:
+can be hostile script in the app's own origin (ADR-0003 §7), and every connection carries exactly
+one resource, so the host bounds what each connection, each resource and the apps together hold:
 
-| Limit | Value | Why |
-|---|---|---|
-| Open streams per connection | 64 | Each stream runs a goroutine and, for an app, holds an upstream connection; a browser needs far fewer at once. |
-| Open streams per host agent, all connections | 512 | Eight full connections. Each stream holds an upstream descriptor; this keeps the agent at half of the usual 1024 (`RLIMIT_NOFILE`'s default soft limit), the rest for its control channel, peers, tmux and state. |
-| Received, not yet taken, per stream | 1 MiB | The SWSP v4 window (unchanged). |
-| … per connection | 16 MiB | Sixteen full windows, so 64 windows cannot all be filled at once. |
-| … per host agent | 64 MiB | Bounds the agent's buffered input whatever the number of connections. |
+| Limit | Value | Applies to | Over it |
+|---|---|---|---|
+| Open streams per connection | 64 | every connection | the SYN is refused |
+| Received, not yet taken, per stream | 1 MiB | every stream | the SWSP v4 window (unchanged) |
+| … per connection | 16 MiB | every connection | the frame's stream is reset |
+| Open streams per resource, all its connections | 128 | every resource | the SYN is refused |
+| Received, not yet taken, per resource | 16 MiB | every resource | the frame's stream is reset |
+| Open app streams per host agent | 512 | app connections only | a new app SYN is refused |
+| Received, not yet taken, all app connections | 64 MiB | app connections only | a new app SYN is refused; frames of admitted streams are not |
 
-A SYN over a stream limit is reset with `{code: "busy", message: "busy"}` before admission, so it
-costs no provider work and no upstream connection. A frame over a byte limit resets its own stream
-with the same `busy`. The reset names no limit and reveals nothing of other connections. Slots and
-bytes are given back when the stream ends, however it ends.
+Why these: each stream runs a goroutine and, for an app, holds an upstream connection; 512 app
+streams keep the agent at half of the usual 1024 descriptors (`RLIMIT_NOFILE`'s default soft
+limit). The resource limits make a resource open in many tabs exhaust only itself: one app's tabs
+can hold at most 16 MiB, whatever their number. Terminal connections are outside the agent-wide
+limits, so no app traffic can refuse a terminal's new stream or its input; terminals are bounded by
+their connection and resource limits, and only the owner's permits open them. The agent-wide limits
+refuse only new app streams, never a frame of an admitted one, so app input is bounded at worst by
+512 windows (512 MiB) and in practice by 16 MiB per app. Several hostile apps together can still
+refuse each other's (and other apps') new streams; no app can refuse a terminal anything.
+
+A refused SYN is reset with `{code: "busy", message: "busy"}` before admission, so it costs no
+provider work and no upstream connection. A frame over a byte limit resets its own stream with the
+same `busy`. The reset names no limit and reveals nothing of other connections. Slots and bytes are
+given back when the stream ends, however it ends.
 
 ## 7. Error taxonomy (ALPHA)
 
