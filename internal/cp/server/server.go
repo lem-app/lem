@@ -215,6 +215,13 @@ func (c *Core) routes() {
 	c.HandleAgent("POST /v1/enrollments", c.Enroll.Start)
 	c.HandleAgent("POST /v1/enrollments/exchange", c.Enroll.Exchange)
 	c.HandleAgent("POST /v1/enrollments/confirm", c.Enroll.Confirm)
+
+	// Anything else under an API prefix, a wrong method included, gets the
+	// problem body rather than the mux's plain-text 404 (review
+	// control-live 1, N4). More specific patterns win over these.
+	for _, prefix := range []string{"/auth/", "/v1/", "/__lem/"} {
+		c.mux.HandleFunc(prefix, func(w http.ResponseWriter, _ *http.Request) { httpx.NotFound(w) })
+	}
 }
 
 // HealthPath answers 200 "ok" on any host and reveals nothing else.

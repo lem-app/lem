@@ -29,6 +29,21 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// Unknown API paths, and known ones with another method, answer with the
+// problem body (review control-live 1, N4).
+func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
+	h := cptest.New(t)
+	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/nope"}, {http.MethodGet, "/auth/nope"}, {http.MethodGet, "/__lem/nope"},
+		{http.MethodPost, "/v1/me"}, {http.MethodGet, "/v1/connections"},
+	} {
+		if r := b.Do(c.method, c.path, nil); r.Status != http.StatusNotFound || r.Error() != "not_found" {
+			t.Errorf("%s %s: %d %s", c.method, c.path, r.Status, r.Body)
+		}
+	}
+}
+
 // An approver whose provider sent no email is shown without one, never with
 // a placeholder (contract change: approver.email optional).
 func TestApproverWithoutEmail(t *testing.T) {

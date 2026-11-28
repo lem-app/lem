@@ -170,8 +170,8 @@ func TestPhishingDirections(t *testing.T) {
 		}
 		// A link cannot approve: approval is a POST under the Origin rule,
 		// and a GET carrying the code does nothing.
-		if r := victim.Do(http.MethodGet, "/v1/enrollments/approve?user_code="+s.UserCode, nil); r.Status != http.StatusMethodNotAllowed {
-			t.Fatalf("GET approve: %d", r.Status)
+		if r := victim.Do(http.MethodGet, "/v1/enrollments/approve?user_code="+s.UserCode, nil); r.Status != http.StatusNotFound || r.Error() != "not_found" {
+			t.Fatalf("GET approve: %d %s", r.Status, r.Body)
 		}
 		// What the victim is shown before approving (the page adds the
 		// warning text): the key fingerprint and the network the request
