@@ -49,10 +49,12 @@ test('O-17: host closes arriving again and again reconnect at most 3 times', asy
   await setHooks(page, ['closed-storm']);
   const before = (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length;
   await open(page, RES.termB, { expectOpen: false });
-  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited', { timeout: 60_000 });
-  await page.waitForTimeout(2000);
-  const made = (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length - before;
-  expect(made, `${SECURE} connections made`).toBe(4);
+  const made = async () => (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length - before;
+  await expect.poll(made, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
+  // Long enough for several more storm cycles, were there no cap.
+  await page.waitForTimeout(8000);
+  expect(await made(), `${SECURE} connections made`).toBe(4);
+  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited');
 });
 
 test('O-17: a frame that closes its own connection causes no reconnect', async ({ page }) => {

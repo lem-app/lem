@@ -30,6 +30,17 @@ async function hostile(page: Page): Promise<Frame> {
 
 test('O-13: javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
   const f = await hostile(page);
+  // Records what the frame asks to open: the browser would also refuse a
+  // javascript: or data: window, so the frame's own filter is checked here.
+  await f.evaluate(() => {
+    const w = window as unknown as { __opened: string[] };
+    w.__opened = [];
+    const orig = window.open.bind(window);
+    window.open = (u?: string | URL, target?: string, features?: string) => {
+      w.__opened.push(String(u));
+      return orig(u, target, features);
+    };
+  });
   for (const text of ['js-link', 'data-link']) {
     const opened = context.waitForEvent('page', { timeout: 2000 }).then(() => true, () => false);
     await f.locator('.xterm-rows span', { hasText: text }).first().hover();
@@ -37,6 +48,7 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
     expect(await opened, `${SECURE} ${text} opened a window`).toBe(false);
   }
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
+  expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), `${SECURE} the frame opened a non-http link`).toEqual([]);
   const popup = context.waitForEvent('page');
   await f.locator('.xterm-rows span', { hasText: 'https-link' }).first().hover();
   await f.locator('.xterm-rows span', { hasText: 'https-link' }).first().click();

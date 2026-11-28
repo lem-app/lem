@@ -17,7 +17,7 @@
 // in their own frames, direct and relay-only, sign out.
 
 import { expect, test } from '@playwright/test';
-import { D, RES, contentFrame, cpState, hostLog, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { D, RES, contentFrame, cpState, hostLog, open, originOf, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 // Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
@@ -76,7 +76,7 @@ test('an app: documents, cookies in the jar, WebSocket with subprotocol', async 
   );
   expect(echo).toEqual({ protocol: 'chat.v1', data: 'ping' });
   const syn = (await hostLog('syn')).filter((l) => l.type === 'websocket' && l.pathname === '/ws').at(-1);
-  expect(syn?.headers).toMatchObject({ cookie: expect.stringContaining('sid='), origin: 'http://127.0.0.1:8080', 'sec-websocket-protocol': 'chat.v1, other' });
+  expect(syn?.headers).toMatchObject({ cookie: expect.stringContaining('sid='), origin: await originOf(RES.a1), 'sec-websocket-protocol': 'chat.v1, other' });
 });
 
 test('relay only: the path is the relay, and only relay candidates leave the browser', async ({ page }) => {

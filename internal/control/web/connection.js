@@ -576,13 +576,16 @@ export class ProxyRequests {
         });
 
         // The SYN (ADR-0004 §6.3): type and resource are this frame's own.
-        // Origin is the worker's attribution turned into a header (ADR-0003
-        // §6.2): an attributed non-GET carries the upstream's own origin, an
-        // unattributed request (GET only, no cookies) carries "null", and an
-        // attributed GET none, as a browser would send it.
+        // Origin is the page's real one (ADR-0003 §6.2 as amended): the worker
+        // never sees the browser's Origin header, but an attributed request
+        // came from a page of this origin, so an attributed unsafe method
+        // carries location.origin, which the agent rewrites to the upstream's
+        // own; it refuses an unsafe method whose Origin is anything else. A
+        // GET carries none, as a browser's would; an unattributed request
+        // (GET only, no cookies) carries none either, since its true origin
+        // is unknown and nothing is synthesised.
         const synHeaders = filterRequestHeaders(headers);
-        if (!attributed) synHeaders.origin = 'null';
-        else if (method !== 'GET' && method !== 'HEAD') synHeaders.origin = this.hooks.upstreamOrigin();
+        if (attributed && method !== 'GET' && method !== 'HEAD') synHeaders.origin = location.origin;
         const requestMeta = { type: 'http', resource: this.hooks.resource(), method, pathname: fullPath, headers: synHeaders };
         if (hasBody) requestMeta.contentLength = contentLength;
 
@@ -863,9 +866,11 @@ export class SocketBridge {
         if (!this.swsp.open) return refuse(1006, '');
 
         if (this.debug) console.log(`[Connection] ws_open ${msg.pathname}, streamId=${streamId}`);
-        // ADR-0004 §6.3 as amended: cookie from the jar, origin the
-        // upstream's literal authority, and the page's subprotocols.
-        const headers = { origin: this.hooks.upstreamOrigin() };
+        // ADR-0004 §6.3 as amended: cookie from the jar, origin the page's
+        // real one (this origin: only this frame's content can reach this
+        // listener), which the agent rewrites to the upstream's, and the
+        // page's subprotocols.
+        const headers = { origin: location.origin };
         if (cookies) headers.cookie = cookies;
         if (msg.protocols.length > 0) headers['sec-websocket-protocol'] = msg.protocols.join(', ');
         const syn = { type: 'websocket', resource: this.hooks.resource(), pathname: msg.pathname, headers };

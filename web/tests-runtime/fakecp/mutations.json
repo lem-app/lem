@@ -114,24 +114,17 @@
     ]
   },
   "term-link-filter": {
-    "control": "ADR-0003 §9.1 / O-13: links open http(s) only",
+    "control": "ADR-0003 §9.1 / O-13: links open http(s) only (term.js's filter, and xterm's own refusal of non-http OSC 8 links, both removed)",
     "spec": "O-13: javascript",
     "target": "runtime:term.js",
     "edits": [
       {
         "find": "return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;",
         "replace": "return u.href;"
-      }
-    ]
-  },
-  "term-window-options": {
-    "control": "ADR-0003 §9.1 / O-13: windowOptions all false (no title report)",
-    "spec": "O-13: no title",
-    "target": "runtime:term.js",
-    "edits": [
+      },
       {
-        "find": "getWinTitle: false",
-        "replace": "getWinTitle: true"
+        "find": "activate(event, uri) {",
+        "replace": "allowNonHttpProtocols: true, activate(event, uri) {"
       }
     ]
   },
@@ -213,6 +206,17 @@
       {
         "find": "script-src 'self';",
         "replace": "script-src 'self' 'unsafe-inline';"
+      }
+    ]
+  },
+  "true-origin": {
+    "control": "ADR-0003 §6.2 as amended (coordinator ruling): an attributed unsafe request carries the page's real origin",
+    "spec": "Origin: unsafe methods",
+    "target": "runtime:connection.js",
+    "edits": [
+      {
+        "find": "if (attributed && method !== 'GET' && method !== 'HEAD') synHeaders.origin = location.origin;",
+        "replace": "if (attributed && method !== 'GET' && method !== 'HEAD') synHeaders.origin = this.hooks.upstreamOrigin();"
       }
     ]
   }

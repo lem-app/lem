@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/pion/turn/v4"
 )
 
@@ -89,11 +90,22 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 	path := str(st.syn, "pathname")
 	req := httptest.NewRequest(method, path, strings.NewReader(st.body.String()))
 	headers, _ := st.syn["headers"].(map[string]any)
+	unsafe := method != "GET" && method != "HEAD" && method != "OPTIONS"
+	sentOrigin, _ := headers["origin"].(string)
+	sentReferer, _ := headers["referer"].(string)
+	if !s.originAllowed(headers, unsafe) {
+		logbook.add("refused", map[string]any{"machine": s.c.m.id, "app": s.claims.Res, "method": method, "path": path, "origin": sentOrigin})
+		meta, _ := json.Marshal(map[string]any{"status": 403, "headers": map[string]any{"Content-Type": "text/plain"}})
+		s.send(id, flagSYN, meta)
+		s.sendBody(id, []byte("origin refused"), nil)
+		return
+	}
 	for k, v := range headers {
 		req.Header.Set(k, fmt.Sprint(v))
 	}
 	logbook.add("upstream", map[string]any{"machine": s.c.m.id, "app": s.claims.Res, "method": method, "path": path,
-		"cookie": req.Header.Get("Cookie"), "origin": req.Header.Get("Origin")})
+		"cookie": req.Header.Get("Cookie"), "origin": req.Header.Get("Origin"), "sent_origin": sentOrigin,
+		"referer": req.Header.Get("Referer"), "sent_referer": sentReferer})
 	rec := httptest.NewRecorder()
 	testApp(s.claims.Res).ServeHTTP(rec, req)
 	out := map[string]any{}
@@ -251,4 +263,36 @@ func main() {
 	})
 	log.Printf("fakehost: test API on :8091, TURN on :3478")
 	log.Fatal(http.ListenAndServe(":8091", mux))
+}
+
+// The agent's Origin rule (the coordinator's ruling on ADR-0003 §6.2): the
+// resource's own origin, computed from the permit's user and the machine,
+// is rewritten to the upstream's; an unsafe request or WebSocket open whose
+// Origin is present and anything else ("null" included) is refused. A
+// same-origin Referer has its origin rewritten. headers is edited in place.
+func (s *session) originAllowed(headers map[string]any, unsafe bool) bool {
+	own, err := protocol.OriginHost(s.c.cfg.cpOrigin, s.claims.Sub, s.c.m.id, s.claims.Res, env("ORIGIN_SUFFIX", "u.lem.test"))
+	if err != nil {
+		return false
+	}
+	ownOrigin := "https://" + own
+	upstream := fmt.Sprintf("http://127.0.0.1:%d", appPort)
+	if headers == nil {
+		return true
+	}
+	if o, ok := headers["origin"].(string); ok {
+		if o == ownOrigin {
+			headers["origin"] = upstream
+		} else if unsafe {
+			return false
+		}
+	}
+	if r, ok := headers["referer"].(string); ok {
+		if strings.HasPrefix(r, ownOrigin+"/") {
+			headers["referer"] = upstream + strings.TrimPrefix(r, ownOrigin)
+		} else {
+			delete(headers, "referer")
+		}
+	}
+	return true
 }

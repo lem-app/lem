@@ -12,9 +12,10 @@
  *     network, which answers with the refusal page;
  *   - App. B: /__bb/* and /__bitbang__/* are reserved: answered from the
  *     network, never proxied to the app, never from Cache;
- *   - §6.2 an unattributed frame navigation is GET only, with no cookies and
- *     Origin: null, and its Set-Cookie is not kept; an attributed non-GET
- *     carries the upstream's own Origin (set by the connection frame);
+ *   - §6.2 (as amended) an unattributed frame navigation is GET only, with
+ *     no cookies and no Origin, and its Set-Cookie is not kept; an
+ *     attributed unsafe request carries the page's real origin (set by the
+ *     connection frame), which the agent rewrites to the upstream's;
  *   - §6.3 the keepalive is carried;
  *   - §6.4 a cross-origin Location becomes an "open in a new tab" page, and a
  *     Location naming the upstream's literal address becomes a path;
@@ -590,7 +591,7 @@ self.addEventListener('fetch', (event) => {
     if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {
         event.respondWith(attributable(event).then((ok) => {
             if (ok) return proxyToDevice(event, true);
-            // §6.2: unattributed is GET only, with no cookies, Origin: null.
+            // §6.2: unattributed is GET only, with no cookies and no Origin.
             if (req.method === 'GET') return proxyToDevice(event, false);
             console.warn('[label-sw] refused a navigation from outside this origin:', url.pathname);
             return new Response('Lem: this page can only be opened from its own app.',
@@ -623,7 +624,7 @@ self.addEventListener('fetch', (event) => {
 //   - neither: a navigation that suppressed its referrer (rel=noreferrer,
 //     a no-referrer policy) and has no client. Lem (ADR-0003 §6.2): not
 //     attributed. The caller then allows it only as a GET, with no cookies
-//     and Origin: null, and keeps none of its Set-Cookie. (Upstream sent the
+//     and no Origin, and keeps none of its Set-Cookie. (Upstream sent the
 //     jar's cookies on it.) Firefox gives navigations an empty clientId, so
 //     an app that suppresses same-origin referrers appears logged out there
 //     (ADR-0003 §10, B-12).
@@ -1007,11 +1008,20 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     const headers = Object.fromEntries(request.headers);
     delete headers['cookie'];
     delete headers['origin'];
+    delete headers['referer'];
     if (!config.noCookieJar && attributed) {
         await cookieJarReady;
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
+    // A same-origin referrer goes on as Referer, which the agent rewrites to
+    // the upstream's origin; any other is dropped (the app's pages carry
+    // Referrer-Policy: same-origin anyway).
+    try {
+        if (attributed && request.referrer && new URL(request.referrer).origin === self.location.origin) {
+            headers['referer'] = request.referrer;
+        }
+    } catch { /* not a URL: none */ }
     return headers;
 }
 

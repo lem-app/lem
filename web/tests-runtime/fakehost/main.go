@@ -200,6 +200,7 @@ func (c *control) all() []*session {
 
 // claims is what the fake reads from the (unsigned) permit.
 type claims struct {
+	Sub string `json:"sub"`
 	JTI string `json:"jti"`
 	CID string `json:"cid"`
 	Res string `json:"res"`
@@ -496,8 +497,12 @@ func (s *session) frame(b []byte) {
 func (s *session) open(id uint32, st *stream, fin bool) {
 	res := str(st.syn, "resource")
 	headers, _ := st.syn["headers"].(map[string]any)
+	sent := map[string]any{}
+	for k, v := range headers {
+		sent[k] = v
+	}
 	logbook.add("syn", map[string]any{"machine": s.c.m.id, "cid": s.cid, "type": st.kind, "resource": res,
-		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": headers, "permit_res": s.claims.Res})
+		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": sent, "permit_res": s.claims.Res})
 	ok := res == s.claims.Res
 	switch st.kind {
 	case "http", "websocket":
@@ -517,6 +522,10 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			s.serveHTTP(id, st)
 		}
 	case "websocket":
+		if !s.originAllowed(headers, true) {
+			s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "origin"})
+			return
+		}
 		proto := ""
 		if p := fmt.Sprint(headers["sec-websocket-protocol"]); headers != nil && strings.Contains(p, "chat.v1") {
 			proto = "chat.v1"

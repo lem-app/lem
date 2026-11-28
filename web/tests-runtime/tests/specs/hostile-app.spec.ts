@@ -120,7 +120,7 @@ test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', a
   const got = (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id);
   const get = got.find((l) => String(l.path).startsWith('/whoami?o9'));
   expect(get?.cookie, `${SECURE} cookies on an unattributed GET`).toBe('');
-  expect(get?.origin, SECURE).toBe('null');
+  expect(get?.sent_origin, `${SECURE} an unattributed request carried an Origin`).toBe('');
   expect(got.filter((l) => String(l.path).startsWith('/post-target')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
 });
 
@@ -232,4 +232,37 @@ test('the shim enters apps with a strict CSP (nonce, self), and frame-busting he
   expect(await at('/csp-self')).toEqual({ shim: 'BitBangWebSocket', inline: 0 });
   expect((await at('/xfo')).shim).toBe('BitBangWebSocket');
   void D;
+});
+
+test('Origin: unsafe methods and WebSocket opens carry the app real origin, which the host rewrites', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  const own = await originOf(RES.a1);
+  const t0 = Date.now();
+  const status = await a1.evaluate(async () => {
+    const post = await fetch('/post-target?origin', { method: 'POST', body: 'x' });
+    await fetch('/whoami?origin-get');
+    return post.status;
+  });
+  expect(status, `${SECURE} the host refused the app's own POST`).toBe(200);
+  const up = (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id);
+  const post = up.find((l) => String(l.path).startsWith('/post-target?origin'));
+  expect(post?.sent_origin, SECURE).toBe(own);
+  expect(post?.origin).toBe('http://127.0.0.1:8080');
+  expect(String(post?.sent_referer)).toMatch(new RegExp(`^${own.replace(/[.]/g, '\\.')}/`));
+  expect(String(post?.referer)).toMatch(/^http:\/\/127\.0\.0\.1:8080\//);
+  const get = up.find((l) => String(l.path).startsWith('/whoami?origin-get'));
+  expect(get?.sent_origin, 'a GET carries no Origin').toBe('');
+  await a1.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`wss://${location.host}/ws-origin`);
+        ws.onopen = () => resolve();
+        ws.onclose = () => reject(new Error('closed'));
+        setTimeout(() => reject(new Error('timeout')), 10_000);
+      }),
+  );
+  const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/ws-origin').at(-1);
+  expect((syn?.headers as Record<string, string> | undefined)?.origin, SECURE).toBe(own);
 });
