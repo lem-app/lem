@@ -232,17 +232,29 @@ func TestS4RefusedOperationsAreBounded(t *testing.T) {
 		}
 		return time.Since(start) / time.Duration(n)
 	}
+	size := func() int64 {
+		fi, err := os.Stat(filepath.Join(e.dir, state.FileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
 	early := writeTime(100)
+	earlySize := size()
 	writeTime(1300)
 	late := writeTime(100)
-	fi, _ := os.Stat(filepath.Join(e.dir, state.FileName))
+	lateSize := size()
 	ops := e.m.cfg.Store.Snapshot().Operations
-	t.Logf("per refused create: first 100 %v, last 100 %v; state.json %d bytes, %d operations", early, late, fi.Size(), len(ops))
-	if len(ops) > resource.MaxRefusedOps || fi.Size() > 64<<10 {
-		t.Fatalf("%d operations, %d bytes", len(ops), fi.Size())
+	t.Logf("per refused create: first 100 %v, last 100 %v; state.json %d then %d bytes, %d operations", early, late, earlySize, lateSize, len(ops))
+	if len(ops) > resource.MaxRefusedOps || lateSize > 64<<10 {
+		t.Fatalf("%d operations, %d bytes", len(ops), lateSize)
 	}
-	if late > 3*early+5*time.Millisecond {
-		t.Fatalf("write time grew: %v -> %v", early, late)
+	// What each write costs is the file it rewrites: the same size after
+	// 1,500 refusals as after 100 means the cost is flat. (Integration:
+	// this used to compare wall-clock write times, which a loaded machine
+	// skews; it failed the gate while the e2e harness ran beside it.)
+	if lateSize > earlySize+earlySize/10 {
+		t.Fatalf("state.json grew from %d to %d bytes", earlySize, lateSize)
 	}
 	// The same key still returns its refusal while it is retained.
 	k := randomID()
