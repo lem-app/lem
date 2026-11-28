@@ -599,7 +599,10 @@ sequenceDiagram
 ```
 
 **Browser, on the offer.** Any failure aborts without answering, shows "host identity check failed"
-and reports `connection.client_error`.
+and reports `connection.client_error`. *Amended (browser runtime review 1):* the **top page** runs
+steps 1–3 on the offer as signaling delivered it, then posts that same offer to the frame; the frame
+applies only an `offer` from the top page (ADR-0003 §5 checks), once per connection, re-parses
+`fp_H` strictly and does step 4. The frame holds no permit and verifies nothing itself.
 
 1. The offer is for this tab's `cid`.
 2. `fp_H` is extracted by the §5 grammar.

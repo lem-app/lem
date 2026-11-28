@@ -91,41 +91,50 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   mode `navigate`; measured in the harness). Upstream answered top-level documents with
   `respondWith(fetch(req))`, so the server saw a frame-like request and served the start page, not
   the refusal page. The worker now leaves top-level documents to the browser's own fetch (§6.1
-  "goes to the network" read literally); the CP keys the refusal page on `Sec-Fetch-Dest: document`.
-- **An own `__proto__` does not survive `postMessage`** (structured clone, Chromium): that O-06 case
-  is tested on parsed values (`lem-frame.test.mjs`, wire vectors), not through a real frame.
-- **External popups are a weak sender for O-04/O-05.** D's COOP `same-origin` is expected to sever
-  the opener of a cross-origin popup even when an app frame opened it (not isolated by a test), so
-  the popup specs pass on two layers. The specs that carry the mutation evidence use another app's
-  frame (`window.top.frames`) as the cross-origin sender, which COOP does not stop.
-- **Firefox and WebKit raced init.** The frame dropped a `prepare` that arrived while init's
-  WebCrypto host check was still running; messages are now handled in order behind init.
-- **Harness limits on Firefox** (Playwright, this container): a second connection in one app origin
-  (after a reload, or a second tab) gathers no candidates, as `e2e/README.md` already records, so
-  O-12 and O-15 are `fixme` there; a synthetic paste event's `clipboardData` is ignored, so the paste
-  test is skipped there. On WebKit a frame refused by `frame-ancestors` keeps its URL, so O-10 checks
-  the document, not the URL.
-- **Defect 6 narrowed, residual stated** in `internal/control/web/app-frame.js`: the `__bitbang`
-  globals, the PC handed to the page and the magic stream path are gone; app script still shares the
-  connection frame's realm and can reach the PC (§7).
-- **The existing e2e harness (`e2e/`, `scripts/e2e.sh`) targets the old bitba.ng flow**
-  (`bootstrap.js`, per-device labels, fragment routing). This branch replaces the runtime that flow
-  ran, so those specs no longer describe it; the integration task rewrites them. Not run here.
-- **`internal/control/handler/label.go`** (upstream's label host) still serves upstream's 16-character
-  labels and its own asset list; the new CP replaces it. Its Go tests still pass against the edited
-  files (they check only script tags they can see).
+  "goes to the network" read literally). *Review 1 (B1):* the same held for Lem's own entry pages:
+  the real CP (`internal/cp/serve/serve.go`, `feat/control-live`) serves `/__bb/start`,
+  `/__bb/clear` and `/__bb/term` only with `Sec-Fetch-Dest: iframe`, and the worker answered those
+  navigations with `fetch(req)` (`dest=empty`), so every later visit and every sign-out clear was
+  refused. The worker now answers no reserved path at all; on Firefox, which leaves a navigation the
+  worker declined uncontrolled, the start page posts `claim` and the worker calls
+  `clients.claim()`. The fake CP mirrors `serve.go`, so the suite fails if the two drift.
+- **CSP-sandboxed app documents** (review 1): an app's own HTML served with `sandbox` lacking
+  `allow-same-origin` has an opaque origin, but on Firefox (navigations carry no `clientId`) its
+  form POST was attributed by referrer, cookies and all. Measured in O-21 with the old attribution
+  restored (fake CP log, `RT_DEBUG`): **Firefox** sends that navigation through the worker with the
+  referrer trimmed to the bare origin (`https://a<core>.<suffix>/`) even under
+  `<meta name=referrer content=unsafe-url>`; **WebKit** bypasses the worker and sends the POST to the
+  network, where the CP refuses it (non-GET on a label host); **Chromium** sends it through the
+  worker with nothing attributable (no upstream POST, nothing on the network), as the spec's "no
+  referrer from an opaque origin" predicts. So remembering sandboxed URLs alone does not close it on
+  Firefox: a bare-origin referrer cannot be told from a page of the app at `/`. The worker now:
+  (a) never falls back to the referrer when the browser gave a `clientId` that is not its client;
+  (b) counts a referrer only if it names a window it controls now; (c) never one naming a URL it
+  served with such a sandbox (kept with the jar, at most 500); and (d) adds a policy
+  `form-action 'none'` to such a document (without Lem its POST would carry `Origin: null` and no
+  SameSite cookies; here it would be refused as unattributed anyway, so nothing an app could rely
+  on is lost). O-21 passes on every engine; mutation `sw-sandbox-form-action` (Firefox) kills it;
+  `label-sw.test.mjs` covers (a) to (d) separately. **Residual:** a GET navigation from such a
+  document, on Firefox, while a page of the app at `/` is open, is attributed (cookies ride);
+  per-navigation tokens (LATER) close it.
 
 ## D. What the control plane must serve
 
-For `LEM_PUBLIC_ORIGIN` = D (e.g. `https://app.lem.gg`) and `LEM_ORIGIN_SUFFIX` (e.g. `u.lem.gg`);
-`web/tests-runtime/fakecp/server.mjs` is an executable reference.
+For `LEM_PUBLIC_ORIGIN` = D (e.g. `https://app.lem.gg`) and `LEM_ORIGIN_SUFFIX` (e.g. `u.lem.gg`).
+`internal/cp/serve/serve.go` on `feat/control-live` implements it; the fake CP
+(`web/tests-runtime/fakecp/server.mjs`) mirrors that file's rules, headers and refusal page (review
+1), and the text below is checked against both. Where the fake still differs: it has no OIDC (sign-in
+is one redirect), no database and no signed permits; its build stamp hashes file contents only; it
+has test hooks under `/__rt/`. It applies no Origin rule of its own: the fake **host** applies the
+agent's (rewrite exact, refuse unsafe-and-foreign).
 
-**D host:** `web/dashboard/dist` (index.html for `/`, `/machines/*`, `/enroll`, `/workspace`, spliced;
-`/assets/*` immutable), with `Content-Security-Policy: default-src 'self'; script-src 'self';
-style-src 'self'; connect-src 'self' wss://<D host>; frame-src https://*.<suffix>[:port];
-worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
-`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `nosniff`,
-and `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(),
+**D host:** `web/dashboard/dist` (a file if there is one; else `index.html`, spliced, for a path with
+no extension, 404 for one with; `/assets/*` immutable), with `Content-Security-Policy: default-src
+'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://<D host>;
+frame-src https://*.<suffix>[:port]; worker-src 'none'; object-src 'none'; base-uri 'none';
+form-action 'self'; frame-ancestors 'none'`, `Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Resource-Policy: same-origin`, `nosniff`, `Referrer-Policy: same-origin`, and
+`Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(),
 payment=()`. API used by D: `GET /v1/me`, `GET /v1/machines`, `GET /v1/machines/{id}/resources`,
 `POST /v1/connections` (201), `POST /v1/operations` (202, results as signaling `operation.result`
 by the document's key), `POST /v1/enrollments/lookup`, `POST /v1/enrollments/approve` (204;
@@ -134,9 +143,12 @@ by the document's key), `POST /v1/enrollments/lookup`, `POST /v1/enrollments/app
 (cookie + exact Origin).
 
 **Label hosts** (`^[ar][a-z2-7]{20}\.<suffix>$`, lowercased, port stripped; `protocol.IsOriginHost`):
-ignore cookies; a request with `Sec-Fetch-Dest: document` gets a static refusal page (no script); a
-request with `Service-Worker: script` gets a script only on an a-host, at exactly
-`/__bitbang__/label-sw.js`, no query, with `Service-Worker-Allowed: /`; everything else is 404 for it.
+ignore cookies; refuse (403, the static refusal page, `default-src 'none'; frame-ancestors 'none'`,
+`no-store`, `Referrer-Policy: no-referrer`) any method but GET and HEAD, any entry page requested
+without `Sec-Fetch-Dest: iframe`, and anything not listed below; a request with `Service-Worker:
+script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, no query, with
+`Service-Worker-Allowed: /`. Runtime files carry `Cross-Origin-Resource-Policy: same-origin`,
+`no-cache` and the build as `ETag`.
 
 - **a-hosts:** `/__bb/start` → `label-start.html` (`script-src 'self'; frame-src 'self';
   frame-ancestors <D>`, `Referrer-Policy: same-origin`, `Origin-Agent-Cluster: ?1`); `/__bb/clear` →
@@ -150,7 +162,8 @@ request with `Service-Worker: script` gets a script only on an a-host, at exactl
   vendor/xterm-5.5.0/lib/xterm.js vendor/xterm-5.5.0/css/xterm.css
   vendor/addon-fit-0.10.0/lib/addon-fit.js`; nothing else.
 
-Runtime files are served `no-cache`, spliced (A4). Relaying: by `cid` to the opening socket only,
+Entry pages carry `Origin-Agent-Cluster: ?1`, `nosniff`, `no-cache`, and the start page
+`Referrer-Policy: same-origin`. Runtime files are served spliced (A4). Relaying: by `cid` to the opening socket only,
 as `docs/protocol/messages.md` says; `connection.closed` from the host is relayed (D reconnects).
 
 ## E0. Against the agent-transport workstream's notes and the Origin ruling
@@ -170,6 +183,10 @@ WebSocket open whose `Origin` is present and different. The fake host applies th
 the `Origin:` spec (with mutation `true-origin`) checks it. This replaces this branch's first
 reading (the frame sent the upstream's literal authority, and `null` for unattributed requests).
 
+**Method overrides** (trunk's §6.2 amendment): the frame counts a request carrying
+`X-HTTP-Method-Override`, `X-Method-Override` or `X-HTTP-Method` as unsafe, so it carries `Origin`
+like any other unsafe request (spec `Origin:`, mutation `method-override-unsafe`).
+
 ## E. What the agent must do
 
 Speak the contract's `connection.*` messages; build the PC only after the permit checks, relay-only
@@ -180,21 +197,38 @@ against the lease (only the permit's resource, kind and action); reply to a webs
 `{protocol}`; send `connection.closed` when it ends an established connection. The fake host
 (`web/tests-runtime/fakehost`) does all of this except permit verification.
 
+## E1. Sign-out bookkeeping and the reconnect limiter
+
+- **Two markers** (review 1, B2). `lem.logout-pending.v1` is written first and removed only when
+  `POST /auth/logout` answers 204 or 401; anything else leaves it, and the logout is sent again on
+  the next load, `pageshow`, `resume` or `visibilitychange`, and before the Sign in link proceeds
+  (the old cookie is still there, so the old session ends revoked). `lem.clear-pending.v1` lists the
+  app origins still to clear; they are retried on later loads, never by logging anyone out, and an
+  entry leaves the list when it clears or when the same user opens that app again. `clear.js`'s
+  cache deletion is bounded as a whole (2 s), as its other steps are.
+- **The reconnect limiter** (3 per resource per 5 minutes, N-30, O-17) is in memory per
+  `Workspace`: a reload or a second tab starts with a fresh 3. Only D decides to reconnect, so a
+  hostile frame cannot reset it; the bound is per document, not per profile.
+
 ## F. O-rows: covered here, and left for the integration task
 
 Covered against the fakes (`web/tests-runtime/tests/specs/`, Chromium; most also on Firefox and
 WebKit), or in unit tests: O-01 (Go and Node vectors), O-02, O-03, O-04, O-05, O-06 (browser plus
 `lem-frame.test.mjs`), O-07 (frame-built SYNs), O-08, O-09, O-10, O-11, O-12, O-13, O-14, O-15,
-O-15b, O-16, O-17; ADR-0002 N-19 and N-30 (browser half), B-9 relay-only, and the shim under nonce
-and `'self'` CSPs.
+O-15b, O-16, O-17, O-21; ADR-0002 N-19 and N-30 (browser half), B-9 relay-only, the shim under nonce
+and `'self'` CSPs, a reload through the registered worker, the two sign-out failure paths (B2), the
+clear frame obeying only D, and the SYN header filter. O-14 collects `securitypolicyviolation`
+events in every frame (no `report-uri`, which WebKit did not deliver in this harness). Unit tests
+cover what the browser cannot isolate: the worker (`label-sw.test.mjs`: reserved paths never
+answered, unattributed `Set-Cookie` dropped, attribution rules, wipe, scope check, claim), the
+frame (`parent === top`, offer once), and D (ICE cap toward signaling, the `/v1/me` origin check).
 
 Left for integration, with what each needs:
 
 - **O-07, host half:** the real agent's per-SYN admission (ADR-0004 T1/T2, ADR-0002 N-18) behind
   the same frame; the fake host only checks the permit's resource.
-- **O-08, O-09, O-10, O-12 against the real CP:** its label-host rules (refusal on
-  `Sec-Fetch-Dest: document`, `Service-Worker: script` only for the exact worker path, cookies
-  ignored) and its headers; the fake CP is the reference.
+- **O-08, O-09, O-10, O-12 against the real CP:** `serve.go` itself behind the real binary; the
+  fake mirrors its rules (§D), so only wiring is left.
 - **O-14 end to end:** the real CP's CSP on every response, and egress checked on the whole
   topology (the e2e harness's DNS log).
 - **O-15/O-15b/O-16 with real revocation:** `POST /auth/logout` revoking the session and the CP
