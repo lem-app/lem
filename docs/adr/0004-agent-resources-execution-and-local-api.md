@@ -510,6 +510,9 @@ type UpstreamResolver interface {
 - The owner approves another UID by re-submitting with `listener_uid` set to the UID shown (a new key). The dashboard shows the UID before asking.
 - If a connect succeeds but no row matches (for example Docker DNAT with no userland proxy), the result reports `listener: none`. The owner can pin `listener_uid: "none"`, which then **requires** that no matching row exists.
 - From then on, a different UID — or a row appearing where `none` was pinned — fails `foreign_listener`.
+- With a UID pinned and **no** matching row, the dial is refused before connect (reported as
+  unavailable; reachability `unreachable`). The agent does not connect to something it cannot
+  attribute to the pinned UID. A Docker DNAT target, which has no row, needs the `none` pin.
 - A local user who binds a freed port therefore cannot receive the owner's cookies, while existing services owned by other UIDs remain publishable with explicit approval.
 
 **Row-matching rule.** Only `LISTEN` rows (`st == 0A`) on the same port count. For a dial to address `A`, the agent matches in this order, and the first precedence level with a match wins:
