@@ -43,6 +43,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 # The ADR golden vectors, read by the Go and the JavaScript tests.
 COPY protocol ./protocol
+# The wire catalogue, which a test checks against the contract.
+COPY docs/protocol ./docs/protocol
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.
