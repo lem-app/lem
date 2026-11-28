@@ -169,7 +169,9 @@ payment=()`. API used by D: `GET /v1/me`, `GET /v1/machines`, `GET /v1/machines/
 by the document's key), `POST /v1/enrollments/lookup`, `POST /v1/enrollments/approve` (204;
 `reauth_required` → step-up), `POST /auth/logout` (204, empty body, sent with `keepalive`),
 `GET /auth/login?return_to=`, `GET /auth/step-up?return_to=`, and `wss://<D>/v1/signaling`
-(cookie + exact Origin).
+(cookie + exact Origin). **New for the CP:** `me.response` should carry `session_id` (the store's
+`Session.SID`); until it does, a pending logout cannot be told from a newer session and is retried
+as before (bounded).
 
 **Label hosts** (`^[ar][a-z2-7]{20}\.<suffix>$`, lowercased, port stripped; `protocol.IsOriginHost`):
 ignore cookies; refuse (403, the static refusal page, `default-src 'none'; frame-ancestors 'none'`,
@@ -228,13 +230,30 @@ against the lease (only the permit's resource, kind and action); reply to a webs
 
 ## E1. Sign-out bookkeeping and the reconnect limiter
 
-- **Two markers** (review 1, B2). `lem.logout-pending.v1` is written first and removed only when
-  `POST /auth/logout` answers 204 or 401; anything else leaves it, and the logout is sent again on
-  the next load, `pageshow`, `resume` or `visibilitychange`, and before the Sign in link proceeds
-  (the old cookie is still there, so the old session ends revoked). `lem.clear-pending.v1` lists the
-  app origins still to clear; they are retried on later loads, never by logging anyone out, and an
-  entry leaves the list when it clears or when the same user opens that app again. `clear.js`'s
-  cache deletion is bounded as a whole (2 s), as its other steps are.
+- **Two markers** (reviews 1 and 2). `lem.logout-pending.v1` is written first, bound to the
+  session it is for: `me.response`'s new optional `session_id` (the CP's store session ID, never the
+  cookie nor derived from it). Before each retry D asks `/v1/me`: no session left → the marker goes;
+  a different `session_id` (a sign-in since, a bookmarked `/auth/login` included) → the marker goes
+  and nothing is sent, so a retry never ends a newer session; the same session (or a CP that sends
+  no `session_id`, where D cannot tell) → the logout is sent again. The marker also goes on 204 or
+  401, on a final 4xx (anything but 408 and 429), and after **5 attempts** in all
+  (`MAX_LOGOUT_ATTEMPTS`); a give-up shows "Lem did not confirm the sign-out (…)" and the next load
+  is signed in again. Retries run on load, `pageshow`, `resume`, `visibilitychange` and before the
+  Sign in link proceeds.
+- **Pending clears** (`lem.clear-pending.v1`) run in the background once D is interactive, never
+  ahead of `/v1/me`, at most 2 at a time (`CLEAR_PARALLEL`). An origin that fails waits 30 s before
+  the next try, doubling to at most an hour, across loads (`lem.clear-backoff.v1`); a sign-out
+  clears at once regardless. An entry leaves the list when it clears or when the same user opens
+  that app again; clearing never logs anyone out. Another user's recorded origins (O-16) are still
+  cleared before that user's inventory renders, 2 at a time.
+- **`clear.js` reports what it did:** `cleared` only when every deletion finished within its bound
+  and caches and `indexedDB.databases()` read back empty; otherwise the new frame message
+  `clear_failed`, and D keeps the origin pending. A deletion blocked by a connection still open in
+  another page counts as not done. The spec that holds A1's database open from a top-level page of
+  A1 is skipped on WebKit: there the top-level page and the framed one have separate IndexedDB
+  partitions (measured: the frame's clear succeeded while the probe still listed its own copy), so
+  on WebKit the probe-based IndexedDB checks of O-15, O-15b and O-16 see only the probe's partition;
+  their `localStorage` checks do see the frame's (the clear-frame spec shows it).
 - **The reconnect limiter** (3 per resource per 5 minutes, N-30, O-17) is in memory per
   `Workspace`: a reload or a second tab starts with a fresh 3. Only D decides to reconnect, so a
   hostile frame cannot reset it; the bound is per document, not per profile.

@@ -87,6 +87,48 @@ func TestMe(t *testing.T) {
 	}
 }
 
+// me.response's session_id (the dashboard's pending-logout binding) is
+// stable for a session, step-up included, differs across sessions of the
+// same user, is neither the SID permits carry nor in the cookie, and
+// cannot be used to look a session up or to authenticate.
+func TestMeSessionID(t *testing.T) {
+	h := cptest.New(t)
+	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	id := func(br *cptest.Browser) string {
+		return cptest.Body[wire.MeResponse](t, br.Do(http.MethodGet, "/v1/me", nil), "me.response").SessionID
+	}
+	first := id(b)
+	if first == "" || id(b) != first {
+		t.Fatalf("not stable: %q", first)
+	}
+	b.StepUp(cptest.Alice.Subject)
+	if id(b) != first {
+		t.Fatal("a step-up changed the session's id")
+	}
+	b2, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	if second := id(b2); second == "" || second == first {
+		t.Fatalf("two sessions share %q", first)
+	}
+	sid := b.Principal().Session.SID
+	for name, v := range b.Jar {
+		if v == first || bytes.Contains([]byte(v), []byte(first)) {
+			t.Fatalf("cookie %s carries the session id", name)
+		}
+	}
+	if first == sid || bytes.Contains([]byte(first), []byte(sid)) {
+		t.Fatal("session_id is the SID")
+	}
+	if _, err := h.Core.DB.LiveSessionBySID(context.Background(), first, time.Now()); err == nil {
+		t.Fatal("a session was found by its session_id")
+	}
+	// As a cookie it authenticates nothing.
+	forged := h.NewBrowser()
+	forged.Jar["__Host-lem_session"] = first
+	if r := forged.Do(http.MethodGet, "/v1/me", nil); r.Status != http.StatusUnauthorized {
+		t.Fatalf("session_id as a cookie: %d", r.Status)
+	}
+}
+
 // A replacement sends no alias; one that does is refused by the contract.
 func TestReplacementTakesNoAlias(t *testing.T) {
 	h := cptest.New(t)

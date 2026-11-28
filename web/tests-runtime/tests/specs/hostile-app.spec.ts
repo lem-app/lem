@@ -318,8 +318,12 @@ test('reload: D reloaded, the app reopens through its registered worker', async 
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   await page.reload();
-  await open(page, RES.a1);
-  const again = await contentFrame(page, RES.a1);
-  expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
-  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  const again = await (async () => {
+    await open(page, RES.a1);
+    return contentFrame(page, RES.a1);
+  })().catch((e: Error) => {
+    throw new Error(`${SECURE} the app did not reopen after a reload: ${e.message}`);
+  });
+  expect(await again.evaluate(() => document.getElementById('app')?.textContent), SECURE).toBe(RES.a1.id);
+  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null), SECURE).toBe(true);
 });

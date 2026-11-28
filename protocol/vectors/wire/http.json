@@ -677,6 +677,12 @@
       "ok": true
     },
     {
+      "id": "me.response-session-id",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
+      "ok": true
+    },
+    {
       "id": "machine.revoke.request-ok",
       "name": "machine.revoke.request",
       "json": "",

@@ -30,7 +30,9 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -612,5 +614,18 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
+		SessionID:   SessionDiscriminator(p.Session.SID),
 	})
+}
+
+// SessionDiscriminator is me.response's session_id: what tells one sign-in
+// session of a user from another (the dashboard binds a pending logout to
+// it, ADR-0003 §9.4). It is a truncated hash of the session's SID under a
+// domain tag: stable for the session (a step-up keeps the SID), different
+// across sessions, and neither the SID that permits carry nor anything
+// derived from the cookie. Nothing looks a session up by it, so it is
+// useless as a credential.
+func SessionDiscriminator(sid string) string {
+	sum := sha256.Sum256(append([]byte("lem-session-discriminator-v1\x00"), sid...))
+	return "sd_" + base64.RawURLEncoding.EncodeToString(sum[:15])
 }

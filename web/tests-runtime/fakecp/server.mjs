@@ -300,6 +300,8 @@ async function api(req, res, url) {
         log.logouts.push({ at: now(), had_session: s !== null, keepalive_tab: req.headers['sec-fetch-mode'] ?? '' });
         // A control plane that fails the logout (B2): the session stays.
         if (s && s.hooks.has('logout-503')) return problem(res, 503, 'unavailable', 'Unavailable');
+        // A control plane with a broken logout route: a final 4xx (review 2).
+        if (s && s.hooks.has('logout-404')) return problem(res, 404, 'not_found', 'Not found');
         if (s) revoke(s);
         return send(res, 204, '');
     }
@@ -310,7 +312,7 @@ async function api(req, res, url) {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
             if (user.email) u.email = user.email;
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
-                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP });
+                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: s.sid });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
@@ -560,7 +562,7 @@ async function testApi(req, res, url) {
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/sessions') {
-        return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, revoked: s.revoked }))), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, sid: s.sid, revoked: s.revoked }))), { 'Content-Type': 'application/json' });
     }
     return send(res, 404, 'not found');
 }

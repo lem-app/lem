@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 19 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 11 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 12 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 4 | 16 KiB | the carrying channel's |
-| **total** | **66** | | |
+| **total** | **67** | | |
 
 ## control
 
@@ -97,7 +97,7 @@ No envelope: the endpoint names the body.
 | `operation.create.response` | cp→browser | `202`. the request was relayed; results arrive as signaling operation.result | `key` `str16` | — | this contract |
 | `machine.list.response` | cp→browser | `GET /v1/machines → 200`. the dashboard's machine list | `machines` array of {machine_id: `str16`, alias: `label`, status: `"active"` \| `"revoked"`, online: boolean, key_version: `key_version`, last_seen?: `unix_ms`} (0..1000) | — | ADR-0002 §4; ADR-0004 §8 |
 | `resource.list.response` | cp→browser | `GET /v1/machines/{machine_id}/resources → 200 (409 not_reported before the machine's first snapshot)`. the CP's cached view of one machine; unknown lists resources absent since a state_id change. Labels come from the agent (format-checked on intake, as every agent message is): the dashboard renders them as text, never as markup | `machine_id` `str16`; `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `unknown` array of `resource_ref` (0..1000) | — | ADR-0004 §8, T37 |
-| `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin` | — | ADR-0002 §4 |
+| `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin. session_id tells this sign-in session apart from another of the same user: a truncated hash of the session's identifier under a domain tag, never the cookie, never the identifier permits or the store use, and useless as a credential; the dashboard binds a pending logout to it, so a retry never ends a newer session (ADR-0003 §9.4) | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin`; `session_id?` `str16` | — | ADR-0002 §4; ADR-0003 §9.4 |
 | `machine.revoke.request` | browser→cp | `POST /v1/machines/{machine_id}/revoke (answers 204)`. the owner removes a machine (ADR-0002 §10, §11): step-up and the Origin check; idempotent, and the uniform not_found for anyone but the owner. The machine is revoked for good: its live connections close, its agent is closed with 4010 and its key is refused; it stays in machine.list with status revoked. The body is empty | empty body | — | ADR-0002 §10, §11 |
 | `auth.logout.request` | browser→cp | `POST /auth/logout (answers 204)`. sign-out, sent with keepalive before teardown; the body is empty | empty body | — | ADR-0002 §10; ADR-0003 §9.4 |
 | `problem` | cp→any | `4xx/5xx, application/problem+json`. every error; an unknown and an unauthorised resource get the identical not_found body | `type` `"about:blank"`; `title` string text 1..64 B; `status` integer 400..599; `code` `"bad_request"` \| `"unauthenticated"` \| `"reauth_required"` \| `"forbidden_origin"` \| `"not_found"` \| `"conflict"` \| `"too_large"` \| `"rate_limited"` \| `"unavailable"` \| `"not_reported"` \| `"internal"` \| `"authorization_pending"` \| `"slow_down"` \| `"expired_token"` \| `"access_denied"` | — | ADR-0002 §4; RFC 9457 |
@@ -120,7 +120,8 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — | ADR-0003 §5 |
 | `state` | frame→D | display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate) | `cid` `id16`; `s` `"open"` \| `"closed"` \| `"failed"`; `path?` `"direct"` \| `"relay"` | — | ADR-0003 §5; path: 0003-implementation-notes.md |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — | ADR-0003 §9.4 |
-| `cleared` | clear page→D | the origin's storage was cleared | none | — | ADR-0003 §9.4 |
+| `cleared` | clear page→D | the origin's storage was cleared: caches and IndexedDB read back empty | none | — | ADR-0003 §9.4 |
+| `clear_failed` | clear page→D | a deletion timed out or storage did not read back empty; D keeps the origin pending | none | — | ADR-0003 §9.4 |
 
 ## operation
 

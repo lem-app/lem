@@ -27,6 +27,8 @@ import { acceptFrameEvent, WireError } from './lem-wire.js';
 import { CP_ORIGIN } from './lem-config.js';
 
 const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+// Like settle, but says whether p finished in time.
+const within = (p, ms) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 async function wipe() {
     // 1. The worker drops its in-memory jar and stops answering.
@@ -48,17 +50,21 @@ async function wipe() {
     } catch (e) { /* none */ }
     // 3. Cache and IndexedDB (indexedDB.databases(), B-7).
     // Bounded as a whole: an app can create caches without end.
-    await settle((async () => {
+    let complete = await within((async () => {
         const names = await caches.keys();
         await Promise.all(names.map((n) => caches.delete(n)));
     })(), 2000);
     try {
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
-        await Promise.all(dbs.map((db) => settle(new Promise((resolve) => {
+        // A blocked deletion (a connection still open elsewhere) waits
+        // for it; within the bound it counts as not done.
+        const done = await Promise.all(dbs.map((db) => within(new Promise((resolve, reject) => {
             const req = indexedDB.deleteDatabase(db.name);
-            req.onsuccess = req.onerror = req.onblocked = () => resolve();
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
         }), 2000)));
-    } catch (e) { /* none */ }
+        if (done.includes(false)) complete = false;
+    } catch (e) { complete = false; }
     // 4. Web storage, and the native cookies script can see.
     try { localStorage.clear(); } catch (e) { /* blocked */ }
     try { sessionStorage.clear(); } catch (e) { /* blocked */ }
@@ -68,6 +74,15 @@ async function wipe() {
             if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
         }
     } catch (e) { /* blocked */ }
+    // 5. Cleared means read back empty (review 2): otherwise D keeps the
+    // origin pending and tries again on a later load.
+    if (!complete) return false;
+    const left = await settle((async () => {
+        const names = await caches.keys();
+        const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
+        return names.length + dbs.length;
+    })(), 1000);
+    return left === 0;
 }
 
 let done = false;
@@ -82,6 +97,6 @@ window.addEventListener('message', async (event) => {
     }
     if (t !== 'clear') return;
     done = true;
-    await wipe();
-    window.parent.postMessage({ v: 1, t: 'cleared' }, CP_ORIGIN);
+    const ok = await wipe().catch(() => false);
+    window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, CP_ORIGIN);
 });

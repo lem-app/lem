@@ -93,6 +93,8 @@ export interface MeResponse {
   tenant: { id: string; name: string };
   step_up_fresh: boolean;
   cp_origin: string;
+  /** This sign-in session's ID (not the cookie); binds a pending logout. */
+  session_id?: string;
 }
 
 export interface MachineSummary {
@@ -238,7 +240,8 @@ export type FrameIn =
   | { v: 1; t: 'answer'; cid: string; sdp: string }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
-  | { v: 1; t: 'cleared' };
+  | { v: 1; t: 'cleared' }
+  | { v: 1; t: 'clear_failed' };
 
 export type FrameInit =
   | { v: 1; t: 'init'; kind: 'terminal'; user_id: string; machine_id: string; resource_id: string }

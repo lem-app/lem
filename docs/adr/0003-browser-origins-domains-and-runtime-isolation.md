@@ -402,6 +402,35 @@ code. §6.1 governs navigations only, and does not stop this.
 - **Cross-site layout:** it lands in an empty first-party partition.
 - **Impact:** only that app's own data, and only for the same user.
 
+**Untrusted documents an app sandboxes, on Firefox** (browser runtime reviews 1 and 2). An app may
+serve untrusted HTML (an upload, a notebook output) with a CSP `sandbox` lacking
+`allow-same-origin`, so that the HTML runs in an opaque origin. Such a document, inside the app's
+frame on Firefox, can make a **GET** navigation that the worker attributes and sends **with the
+app's cookies**:
+
+- **Why:** Firefox gives navigations no `clientId`, and sends this document's referrer trimmed to
+  the bare origin (`https://a<core>.<suffix>/`), even when the document asks for `unsafe-url`
+  (measured, O-21). That is indistinguishable from a real page of the app at `/`, and an app served
+  at `/` (every single-page app) makes "a page at `/` is open" the usual case, not a rare one.
+- **What it cannot do:**
+  - **read the response:** navigating itself replaces the document, and a child frame of it is
+    refused by `frame-ancestors 'self'`, because an opaque ancestor is not `'self'`;
+  - **submit a form:** the worker adds `form-action 'none'` to every document it serves with such a
+    sandbox, so no POST leaves it (without Lem, that POST would carry `Origin: null` and no
+    SameSite cookies);
+  - **name itself as referrer:** the worker never accepts a referrer naming a URL it served with
+    such a sandbox, nor any referrer past a foreign `clientId`.
+- **What is left:** blind GET-CSRF and load timing, as any site gets from a top-level link carrying
+  Lax cookies. Review 2's probe (`location.href` to the app) arrived with no cookies, so it may be
+  narrower than this; link clicks and meta refresh were not probed.
+- **Why the tighter fixes do not work:**
+  - a `Referrer-Policy: no-referrer` on such documents is overridden by the document's own `<meta>`;
+  - treating every bare-origin referrer as unattributed would sign every app at `/` out on Firefox;
+  - only per-navigation tokens (§12, LATER) tell the two apart.
+
+Chromium and WebKit are not affected: Chromium's navigation from that document carries nothing
+attributable, and WebKit sends it past the worker to the network, where the CP refuses it.
+
 **Pastejack.** An app's `copy` handler can put text on the clipboard that the user then pastes into
 a terminal on another machine. Multi-line paste confirmation is LATER.
 
