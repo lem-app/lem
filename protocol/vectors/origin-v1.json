@@ -287,6 +287,11 @@
       "note": "the port is stripped"
     },
     {
+      "host": "asm3vct53mexzblbhcgon.u.lem.test:",
+      "ok": false,
+      "note": "an empty port is not a port"
+    },
+    {
       "host": "xsm3vct53mexzblbhcgon.u.lem.test",
       "ok": false,
       "note": "unknown prefix"

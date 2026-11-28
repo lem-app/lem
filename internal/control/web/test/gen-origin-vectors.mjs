@@ -110,6 +110,7 @@ const hosts = [
     { host: `r${core}.${SUFFIX}`, ok: true },
     { host: `A${core.toUpperCase()}.U.LEM.TEST`, ok: true, note: 'lowercased before matching' },
     { host: `a${core}.${SUFFIX}:8443`, ok: true, note: 'the port is stripped' },
+    { host: `a${core}.${SUFFIX}:`, ok: false, note: 'an empty port is not a port' },
     { host: `x${core}.${SUFFIX}`, ok: false, note: 'unknown prefix' },
     { host: `a${core.slice(0, 19)}.${SUFFIX}`, ok: false, note: '19 characters' },
     { host: `a${core}a.${SUFFIX}`, ok: false, note: '21 characters' },

@@ -18,7 +18,6 @@ package protocol
 import (
 	"crypto/sha256"
 	"encoding/base32"
-	"net"
 	"regexp"
 	"strings"
 )
@@ -33,6 +32,8 @@ const DomainOrigin = "lem-origin-v1"
 
 // OriginCoreLength is the label core's length: 100 bits of base32.
 const OriginCoreLength = 20
+
+var portRE = regexp.MustCompile(`:[0-9]+$`)
 
 var b32lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
@@ -90,10 +91,9 @@ func IsOriginHost(host, suffix string) bool {
 	if suffix == "" {
 		return false
 	}
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
+	// The port is stripped only when there is one: "host:" (an empty port,
+	// which net.SplitHostPort accepts) is not a label host, as in JS.
+	name := portRE.ReplaceAllString(host, "")
 	re := regexp.MustCompile(`^[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(strings.ToLower(suffix)) + `$`)
 	return re.MatchString(strings.ToLower(name))
 }
