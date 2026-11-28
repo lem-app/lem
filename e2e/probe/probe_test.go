@@ -424,12 +424,16 @@ func TestApp(t *testing.T) {
 	if r == nil || r.State != "succeeded" {
 		t.Fatalf("app.delete: %+v", r)
 	}
-	st, rl := aliceFor(t).Resources(m)
-	for _, it := range rl.Resources {
-		if it.Ref.ID == app {
-			t.Fatalf("the deleted app is still listed (%d)", st)
+	// The inventory snapshot follows within the agent's 1 s debounce.
+	Eventually(t, 15*time.Second, "the deleted app gone from the inventory", func() bool {
+		_, rl := aliceFor(t).Resources(m)
+		for _, it := range rl.Resources {
+			if it.Ref.ID == app {
+				return false
+			}
 		}
-	}
+		return true
+	})
 	if st, code, _ := aliceFor(t).CreateConnection(m, app, "auto", protocol.Fingerprint{1}); st != http.StatusNotFound || code != "not_found" {
 		t.Fatalf("connection to a deleted app: %d %s", st, code)
 	}
