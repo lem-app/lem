@@ -7,7 +7,7 @@
 # The job runs scripts/go-test.sh, the same command contributors run
 # locally: it builds docker/go.Dockerfile (module download is the only step
 # with network access), then runs `go build`, `go vet`, the browser module's
-# `node --test`, `go test -race` for internal/protocol and `go test` in a
+# `node --test`, `go test -race` for internal/protocol and internal/cp, and `go test` in a
 # container on an `--internal` Docker network, so nothing under test can
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
