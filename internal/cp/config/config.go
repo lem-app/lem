@@ -121,8 +121,10 @@ type Config struct {
 	Issuers []Issuer
 }
 
-// TURN configures coturn's REST credentials (docs/operations: coturn runs
-// with use-auth-secret and static-auth-secret set to Secret).
+// TURN configures coturn's REST credentials (docs/operations/coturn.md and
+// deploy/coturn/turnserver.conf: coturn runs with use-auth-secret and
+// static-auth-secret set to Secret). TTL is configuration so that the
+// integration run can measure coturn at credential expiry with a short one.
 type TURN struct {
 	URLs   []string      // stun:, turn: and turns: URLs handed to both ends
 	Secret string        // shared with coturn; empty means no relay
