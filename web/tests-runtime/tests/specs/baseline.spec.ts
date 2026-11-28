@@ -23,7 +23,7 @@ import { D, RES, contentFrame, cpState, hostLog, open, originOf, resourceFrame, 
 test.beforeEach(({ page }) => {
   page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
   page.on('console', (m) => {
-    if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ${m.text()}`);
+    if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ${m.location().url}: ${m.text()}`);
   });
 });
 

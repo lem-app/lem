@@ -99,8 +99,8 @@ test('a failed logout POST keeps its marker, is retried, and the old session end
   await setHooks(page, ['logout-503']);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), `${SECURE} a failed logout was forgotten`).not.toBeNull();
+  await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible();
   // The control plane recovers; the next load sends the logout again.
   await setHooks(page, []);
   const before = (await cpState()).logouts.length;
@@ -124,7 +124,8 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
     await setGlobalHooks([]);
   }
   const logouts = (await cpState()).logouts.length;
-  await signIn(page);
+  await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
+  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
   await page.waitForTimeout(1000);
   await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();

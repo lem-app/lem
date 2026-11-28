@@ -85,22 +85,37 @@ export interface CspViolation {
   directive: string;
   blocked: string;
   source: string;
+  element: string;
 }
+
+/** Playwright's own: on WebKit its injected script adds this to a page the
+ * first time a locator runs (measured: an idle D logs nothing, and D's build
+ * makes no style element), and D's style-src rightly refuses it. */
+const PLAYWRIGHT_PROBE = '<style>body {}</style>';
 
 /** Collects every CSP violation in every frame of every page in the context
  * (the securitypolicyviolation event, which every engine fires), into the
- * returned list. Install before the pages load. */
+ * returned list, except Playwright's own probe. Install before pages load. */
 export async function watchCsp(context: BrowserContext): Promise<CspViolation[]> {
   const seen: CspViolation[] = [];
   await context.exposeBinding('__rtCsp', (_src, v: CspViolation) => {
+    if (v.directive === 'style-src-elem' && v.element === PLAYWRIGHT_PROBE) return;
     seen.push(v);
   });
   await context.addInitScript(() => {
-    const report = (window as unknown as { __rtCsp?: (v: unknown) => void }).__rtCsp;
     document.addEventListener(
       'securitypolicyviolation',
       (e) => {
-        report?.({ frame: location.href, directive: e.effectiveDirective, blocked: e.blockedURI, source: `${e.sourceFile}:${e.lineNumber}:${e.columnNumber} ${e.sample}` });
+        // Looked up per event: the binding may arrive after this script.
+        const report = (window as unknown as { __rtCsp?: (v: unknown) => void }).__rtCsp;
+        const element = e.target instanceof Element ? e.target.outerHTML.slice(0, 200) : '';
+        report?.({
+          frame: location.href,
+          directive: e.effectiveDirective,
+          blocked: e.blockedURI,
+          source: `${e.sourceFile}:${e.lineNumber}:${e.columnNumber} ${e.sample}`,
+          element,
+        });
       },
       true,
     );

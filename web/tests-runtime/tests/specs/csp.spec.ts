@@ -21,6 +21,14 @@ import { RES, SECURE, contentFrame, open, resourceFrame, signIn, watchCsp } from
 
 test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
+  // The engines' own console reports too: WebKit logs some refusals there.
+  const refused: string[] = [];
+  context.on('console', (m) => {
+    // WebKit's line for Playwright's style probe names no element; the
+    // event collector above still sees any real refused stylesheet.
+    if (/Content Security Policy|Refused to/i.test(m.text()) && !/^Refused to apply a stylesheet\b/.test(m.text()))
+      refused.push(`${m.location().url}: ${m.text()}`);
+  });
   const off: string[] = [];
   page.on('request', (r) => {
     const h = new URL(r.url()).hostname;
@@ -34,6 +42,7 @@ test('O-14: no CSP violation, no external request; injected inline script does n
   await contentFrame(page, RES.a1);
   await page.waitForTimeout(1500);
   expect(violations, `${SECURE} CSP violations`).toEqual([]);
+  expect(refused, `${SECURE} CSP refusals in the console`).toEqual([]);
   expect(off, `${SECURE} requests off the topology`).toEqual([]);
   // A hook injects markup with an inline handler into the dashboard.
   await page.evaluate(() => {
