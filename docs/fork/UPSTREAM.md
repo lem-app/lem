@@ -88,6 +88,16 @@ which it already was in the code.
 After these two commits `scripts/fork-upstream.sh status` reports 159 same,
 105 modified, 2 absent: the 107 import rewrites less the two pruned files.
 
+### `test: run the Go suite as an unprivileged user, with tmux`
+
+Reason: the 15 tmux integration tests and `TestPrepareDirRefusesUnwritable`
+skipped in the old image (no tmux; tests ran as root). Five of the tmux
+tests then fail on an upstream bug (see "Known upstream bugs").
+
+| Files | Change |
+|---|---|
+| `cmd/lem/share_test.go` | One line, `skipIfTmuxMangesTabs(...)`, after the tmux server starts in `TestEveryCommandTakesTheTargetLock`, `TestSweepLeavesWhatItCannotAccountFor`, `TestSweepReadsLivenessAfterTakingEachLock`, `TestSweepReapsRetainedHusk` and `TestSweepLeavesALiveShareOnTheSameServer`. The helper (new Lem file `cmd/lem/tmux_tabs_test.go`) skips only when this tmux turns a tab in format output into `_`. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -143,6 +153,22 @@ script, which this import did not make; an explicit list of those 29 paths
 (not a directory exemption, so new Lem files there still need the header)
 keeps the gate meaningful.
 
+## Known upstream bugs (found here, not fixed)
+
+- **tmux share code needs a UTF-8 locale.** tmux 3.3a (Debian 12's)
+  prints tab characters in `-F`/`display-message -p` output as `_` when
+  its client has no UTF-8 locale (`LANG`/`LC_*` unset or not UTF-8, no
+  `-u`, `TMUX` unset). `cmd/lem/share.go` (`paneListFormat`, `findPane`)
+  and `internal/agent/share/tmux.go` (`Discover`) split that output on
+  tabs, so in such an environment (the `scripts/go-test.sh` container; a
+  bare systemd unit or cron job) every share looks gone, and the sweep
+  deletes a live share's credentials. Five `cmd/lem` tests catch it and
+  skip, one by one, when tmux mangles tabs; with `LC_ALL=C.UTF-8` all five
+  pass (checked 2026-11-28). `TestDiscoverAgainstRealTmux` passes either
+  way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
+  assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
+  belongs with the code that replaces `share` (ADR-0004 §4.1).
+
 ## Baseline test results
 
 `scripts/go-test.sh` builds the module in Docker and runs `go build`,
@@ -176,3 +202,16 @@ so on a fast loopback DTLS can open the data channel first, and
 `handleRequestOnOpen` closes the connection fail-closed. ADR-0002 already
 reorders this path; until then a red `go` job on this test is this race,
 not a regression.
+
+Confirmed 2026-11-28 by widening the window (an experiment, not
+committed): a 3 s sleep right after `SetRemoteDescription` makes the test
+fail 3 runs out of 3 with that exact log line, each after `Connection
+connected ... via DIRECT in 1.01s (local=host remote=prflx)`. While
+`HandleAnswer` runs, the listener's signaling loop is blocked, so the
+connector's trickled candidates wait behind it; ICE still completes on a
+peer-reflexive candidate learned from the connector's own checks, and
+DTLS and SCTP follow. A 500 ms sleep did not reproduce it (3 of 3
+passed): the prflx path takes about a second. That confirms the
+mechanism; it does not show what stretches `HandleAnswer` (normally
+milliseconds) far enough in the real flake, presumably CPU contention in a
+parallel full-suite run.

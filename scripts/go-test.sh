@@ -28,7 +28,8 @@
 # after ~15 s each. That is expected, not a regression.
 #
 # The container gets no bind mounts, no Docker socket, no --privileged and no
-# host network.
+# host network. The tests run as an unprivileged user, with tmux installed,
+# so the permission and tmux share tests run instead of skipping.
 #
 # The image also carries a Node binary (no npm packages): the browser module
 # internal/control/web/lem-protocol.js is tested with `node --test` against
