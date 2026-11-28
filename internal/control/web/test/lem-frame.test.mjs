@@ -200,6 +200,14 @@ test('prepare reports the certificate fingerprint from a throwaway offer', async
     assert.ok(FakePC.instances[0].closed, 'the throwaway PC is closed');
 });
 
+test('a prepare sent right behind init waits for init, and is not dropped', async () => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(s.types().includes('fp'));
+});
+
 test('prepare before init is dropped', async () => {
     const s = setup();
     s.send({ v: 1, t: 'prepare' });

@@ -565,11 +565,12 @@ self.addEventListener('fetch', (event) => {
     // frame, another site or another app opening this origin. This origin is
     // only ever framed: the network answers with the refusal page, whatever
     // the path, and never with the app rendered with this jar's cookies.
-    if (req.mode === 'navigate' && req.destination === 'document') {
-        event.respondWith(fetch(req).catch(() => new Response(
-            'Open this app from the Lem dashboard.', { status: 404 })));
-        return;
-    }
+    // Lem: left to the browser's own network fetch rather than answered with
+    // fetch(req), as upstream did. Chromium sends a worker's re-fetch of a
+    // navigation with Sec-Fetch-Dest: empty (measured in web/tests-runtime),
+    // so the control plane could not tell it from a frame navigation and
+    // answered with the start page instead of the refusal page.
+    if (req.mode === 'navigate' && req.destination === 'document') return;
 
     // Lem's own paths, from the network, never proxied and never from Cache.
     // A navigation is answered, rather than left to fall through: Firefox

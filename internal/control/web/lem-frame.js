@@ -122,16 +122,23 @@ export class ResourceFrame {
         }
         if (!D_TO_F.has(t)) return null;
         const msg = event.data;
-        if (t === 'init') {
-            void this.onInit(msg);
-            return t;
-        }
-        if (this.state !== 'ready') return null;
-        if (t === 'prepare') void this.onPrepare();
+        // In arrival order, behind init's own check: D sends prepare right
+        // after init, and the host computation is asynchronous (WebCrypto),
+        // so a prepare must wait for it rather than be dropped. Measured: on
+        // Firefox and WebKit the digest is slower than the next message.
+        this.order = (this.order ?? Promise.resolve()).then(() => this.dispatch(t, msg))
+            .catch((e) => console.error('[lem-frame]', t, 'failed:', e));
+        return t;
+    }
+
+    async dispatch(t, msg) {
+        if (t === 'init') return this.onInit(msg);
+        if (this.state !== 'ready') return undefined;
+        if (t === 'prepare') void this.onPrepare().catch((e) => console.error('[lem-frame] prepare failed:', e));
         else if (t === 'offer') void this.onOffer(msg);
         else if (t === 'ice') this.onRemoteIce(msg);
         else if (t === 'close') this.onClose(msg);
-        return t;
+        return undefined;
     }
 
     // init: once. The frame recomputes its own host from the IDs and acts only
