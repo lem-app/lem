@@ -49,6 +49,13 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e.sh
 
+      # A run killed mid-phase (TERM, then KILL) leaves no container, volume
+      # or network behind; a few minutes on the images just built.
+      - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+        run: ./scripts/e2e-teardown-test.sh
+
       # On failure only: compose logs, the agents', enrolment and DNS logs,
       # each phase's output, and Playwright's traces and screenshots.
       - name: Upload logs

@@ -29,6 +29,15 @@ volumes, whatever happened.
 | `webkit` | `enroll`, `browsers` (WebKit), `egress` |
 | `probe` | `probe` (it enrols the machines itself, through the API), `egress` |
 
+**Teardown.** Each topology is torn down by its project's compose label
+(compose's own `down` by project name, then whatever still carries the
+label), and the run fails if anything is left. It happens on any exit,
+interrupts included; if the script is killed outright, a watcher it started
+outside its process group does it once the script is gone.
+[`scripts/e2e-teardown-test.sh`](../scripts/e2e-teardown-test.sh) kills a run
+mid-phase with TERM and with KILL and checks that nothing is left (CI runs it
+after the harness).
+
 Setting `E2E_PHASES` or `E2E_PROJECTS` runs one topology instead (default
 phases `enroll browsers probe revoke egress`). CI runs the same script
 (`.github/workflows/e2e.yml`) and uploads `e2e/out/` when it fails.

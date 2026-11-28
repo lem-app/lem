@@ -85,15 +85,45 @@ pick_subnet() {
 export E2E_NET="${E2E_NET:-$(pick_subnet)}"
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
+# Everything Docker holds for project $1, by its compose label, so it works
+# whatever state the run (or compose.yaml's interpolation) is in: compose's
+# own down by project name, then whatever still carries the label. Fails if
+# anything is left.
+teardown_project() {
+  local p="$1" label="label=com.docker.compose.project=$1" left
+  docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null 2>&1
+  docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null 2>&1
+  docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null 2>&1
+  left="$({ docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l)"
+  if [ "$left" != 0 ]; then
+    echo "e2e: $left containers, volumes or networks of $p are left" >&2
+    return 1
+  fi
+}
+
+# A watcher outside this script's process group: if the script dies without
+# tearing down (SIGKILL, a killed CI step, a lost terminal), it does, once
+# the script's PID is gone. After a normal exit it finds nothing to remove.
+start_reaper() {
+  local pid=$$ project="$E2E_PROJECT"
+  setsid bash -c '
+    trap "" INT TERM HUP
+    while kill -0 "$1" 2>/dev/null; do sleep 2; done
+    '"$(declare -f teardown_project)"'
+    teardown_project "$2"
+  ' reaper "$pid" "$project" </dev/null >/dev/null 2>&1 &
+}
+
 cleanup() {
   local rc=$?
   set +e
+  trap '' INT TERM
   say "collecting logs into $OUT"
-  "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
-  "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
-  docker rm -f "$RUNNER" >/dev/null 2>&1
+  timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
+  timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
-  "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
   exit "$rc"
 }
@@ -201,8 +231,10 @@ if [ -z "${E2E_SKIP_BUILD:-}" ]; then
 fi
 
 trap cleanup EXIT
-# A lane stopped by the full run still tears its topology down.
-trap 'exit 143' INT TERM
+# A lane stopped by the full run, or a run interrupted, still tears its
+# topology down (EXIT runs on these); one killed outright, by the reaper.
+trap 'exit 143' INT TERM HUP
+start_reaper
 
 say "starting the topology"
 "${COMPOSE[@]}" up --detach --quiet-pull
