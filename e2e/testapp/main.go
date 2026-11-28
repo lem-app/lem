@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Command testapp is the web app the end-to-end harness reaches through the
+// agent's proxy: cookie login, a WebSocket echo, an SSE stream, and upload
+// and download endpoints whose bytes come from a seeded generator so either
+// end can check them. It listens on every port given in PORTS (default
+// 8080), and reports the port and Host it was reached on, so a test can tell
+// which target a request really went to.
+//
+// Standard library only: the image builds with no module download.
+package main
+
+import (
+	"bufio"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+func main() {
+	ports := strings.Split(envOr("PORTS", "8080"), ",")
+	errs := make(chan error, len(ports))
+	for _, p := range ports {
+		p := strings.TrimSpace(p)
+		go func() {
+			log.Printf("testapp listening on :%s", p)
+			errs <- http.ListenAndServe(":"+p, newMux(p))
+		}()
+	}
+	log.Fatal(<-errs)
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func newMux(port string) *http.ServeMux {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok\n")
+	})
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><html><head><title>lem e2e testapp</title></head>
+<body><h1 id="app">lem e2e testapp</h1><p id="port">%s</p></body></html>`, port)
+	})
+
+	// whoami says which listener and Host a request reached: the proxy
+	// target-resolver test uses it to tell an allowed target from another.
+	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"host": r.Host, "port": port})
+	})
+
+	// Cookie login: POST sets a session cookie; GET /me reports it back.
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "e2e-" + port, Path: "/", HttpOnly: true})
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/me", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie("session"); err == nil && c.Value == "e2e-"+port {
+			writeJSON(w, map[string]any{"auth": true, "session": c.Value})
+			return
+		}
+		writeJSON(w, map[string]any{"auth": false})
+	})
+
+	// SSE: "tick N" every second until the client goes away.
+	mux.HandleFunc("/sse", func(w http.ResponseWriter, r *http.Request) {
+		fl, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "no flush", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		fmt.Fprint(w, "event: hello\ndata: start\n\n")
+		fl.Flush()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for n := 1; ; n++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tick.C:
+				fmt.Fprintf(w, "data: tick %d\n\n", n)
+				fl.Flush()
+			}
+		}
+	})
+
+	// Upload: hash the body, and compare it byte for byte with the
+	// generator stream for ?seed=, so corruption anywhere is caught.
+	mux.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+		seed := seedParam(r)
+		h := sha256.New()
+		gen := newGen(seed)
+		want := make([]byte, 64*1024)
+		got := make([]byte, 64*1024)
+		var total int64
+		firstBad := int64(-1)
+		br := bufio.NewReaderSize(r.Body, 256*1024)
+		for {
+			n, err := io.ReadFull(br, got)
+			if n > 0 {
+				h.Write(got[:n])
+				gen.fill(want[:n])
+				if firstBad < 0 {
+					for i := 0; i < n; i++ {
+						if got[i] != want[i] {
+							firstBad = total + int64(i)
+							break
+						}
+					}
+				}
+				total += int64(n)
+			}
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				break
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		writeJSON(w, map[string]any{
+			"bytes":     total,
+			"sha256":    hex.EncodeToString(h.Sum(nil)),
+			"first_bad": firstBad,
+		})
+	})
+
+	// Download: ?mb= mebibytes of the generator stream for ?seed=.
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		mb, err := strconv.Atoi(r.URL.Query().Get("mb"))
+		if err != nil || mb <= 0 {
+			mb = 1
+		}
+		size := mb * 1024 * 1024
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.Itoa(size))
+		w.Header().Set("Cache-Control", "no-store")
+		gen := newGen(seedParam(r))
+		buf := make([]byte, 64*1024)
+		for left := size; left > 0; left -= len(buf) {
+			gen.fill(buf)
+			if _, err := w.Write(buf); err != nil {
+				return
+			}
+		}
+	})
+
+	// A script a hostile page tries to register as its own service worker.
+	mux.HandleFunc("/evil-sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = io.WriteString(w, "self.addEventListener('fetch', e => e.respondWith(new Response('hijacked')));\n")
+	})
+
+	// WebSocket echo (RFC 6455: text and binary, no extensions). /ws-whoami
+	// first sends the same JSON as /whoami, then echoes.
+	ws := func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Sec-WebSocket-Key")
+		if key == "" {
+			http.Error(w, "not a websocket", http.StatusBadRequest)
+			return
+		}
+		sum := sha1.Sum([]byte(key + wsGUID))
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
+		}
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"+
+			"Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+			base64.StdEncoding.EncodeToString(sum[:]))
+		_ = rw.Flush()
+		if r.URL.Path == "/ws-whoami" {
+			who, _ := json.Marshal(map[string]string{"host": r.Host, "port": port})
+			writeFrame(rw, 0x1, who)
+		}
+		echoWS(rw)
+	}
+	mux.HandleFunc("/ws", ws)
+	mux.HandleFunc("/ws-whoami", ws)
+
+	return mux
+}
+
+func seedParam(r *http.Request) uint32 {
+	s, err := strconv.ParseUint(r.URL.Query().Get("seed"), 10, 32)
+	if err != nil || s == 0 {
+		return 1
+	}
+	return uint32(s)
+}
+
+// gen is xorshift32, emitted as little-endian 32-bit words. The browser
+// tests run the same generator (e2e/tests/lib/xorshift.ts); lengths are
+// always multiples of four.
+type gen struct{ x uint32 }
+
+func newGen(seed uint32) *gen { return &gen{x: seed} }
+
+func (g *gen) fill(b []byte) {
+	for i := 0; i+4 <= len(b); i += 4 {
+		g.x ^= g.x << 13
+		g.x ^= g.x >> 17
+		g.x ^= g.x << 5
+		binary.LittleEndian.PutUint32(b[i:], g.x)
+	}
+}
+
+// echoWS reads client frames and writes them straight back, unmasked.
+func echoWS(rw *bufio.ReadWriter) {
+	for {
+		var hdr [2]byte
+		if _, err := io.ReadFull(rw, hdr[:]); err != nil {
+			return
+		}
+		opcode := hdr[0] & 0x0f
+		masked := hdr[1]&0x80 != 0
+		length := uint64(hdr[1] & 0x7f)
+		switch length {
+		case 126:
+			var e [2]byte
+			if _, err := io.ReadFull(rw, e[:]); err != nil {
+				return
+			}
+			length = uint64(binary.BigEndian.Uint16(e[:]))
+		case 127:
+			var e [8]byte
+			if _, err := io.ReadFull(rw, e[:]); err != nil {
+				return
+			}
+			length = binary.BigEndian.Uint64(e[:])
+		}
+		if length > 16<<20 {
+			return
+		}
+		var mask [4]byte
+		if masked {
+			if _, err := io.ReadFull(rw, mask[:]); err != nil {
+				return
+			}
+		}
+		payload := make([]byte, length)
+		if _, err := io.ReadFull(rw, payload); err != nil {
+			return
+		}
+		if masked {
+			for i := range payload {
+				payload[i] ^= mask[i%4]
+			}
+		}
+		switch opcode {
+		case 0x8:
+			writeFrame(rw, 0x8, payload)
+			return
+		case 0x9:
+			writeFrame(rw, 0xA, payload)
+		case 0x1, 0x2:
+			writeFrame(rw, opcode, payload)
+		}
+	}
+}
+
+func writeFrame(rw *bufio.ReadWriter, opcode byte, payload []byte) {
+	hdr := []byte{0x80 | opcode}
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr = append(hdr, byte(n))
+	case n < 65536:
+		hdr = append(hdr, 126, byte(n>>8), byte(n))
+	default:
+		var e [8]byte
+		binary.BigEndian.PutUint64(e[:], uint64(n))
+		hdr = append(append(hdr, 127), e[:]...)
+	}
+	_, _ = rw.Write(hdr)
+	_, _ = rw.Write(payload)
+	_ = rw.Flush()
+}

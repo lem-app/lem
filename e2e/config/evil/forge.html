@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2025 Lem -->
+<!--
+  A hostile page on a foreign origin. A test navigates an app's content
+  frame here, so this page sits in the content frame's window: the right
+  message source for the connection frame, but the wrong origin. It then
+  posts the device-page messages the connection frame acts on.
+-->
+<html>
+<head><title>evil.test forge</title></head>
+<body>
+<h1 id="evil">evil.test forge</h1>
+<script>
+  window.parent.postMessage({ type: 'bb-open-cap', path: '/forged-by-evil', newTab: false }, '*');
+  document.getElementById('evil').dataset.sent = 'yes';
+</script>
+</body>
+</html>
