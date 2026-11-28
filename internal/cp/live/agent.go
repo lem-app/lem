@@ -267,7 +267,11 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 	if p.closed() {
 		return nil, errRefused // AuthTotal ran out
 	}
-	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch()})
+	// The resource-origin configuration rides here, on the authenticated
+	// channel: the agent needs it for the Origin rule (ADR-0003 §6.2), and
+	// enrollment does not carry it (ADR-0002 implementation notes, N1).
+	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
+		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.keepalive = true // authenticated: its pings keep it open from now on
 	if err := h.db.TouchMachine(ctx, m.ID, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)

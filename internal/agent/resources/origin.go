@@ -16,31 +16,25 @@
 package resources
 
 import (
-	"crypto/sha256"
-	"encoding/base32"
-	"encoding/binary"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // Origins is the agent's configuration of resource origins (ADR-0003 §3,
-// §8): the origin suffix, and the scheme and port the resource origins
-// are served on. It is configuration, like cp_origin; nothing in a stream
-// open or a permit changes it.
+// §8): the origin suffix and the explicit port the resource origins are
+// served on. The control plane delivers both in hello_ack (ADR-0002
+// implementation notes N1); nothing in a stream open or a permit changes
+// them. Resource origins are always https (ADR-0003 §8.4).
 type Origins struct {
-	Suffix string // e.g. "u.lem.gg"; "" disables the Origin rewrite (every Origin is then foreign)
-	Scheme string // "https" (default), or "http" for the development profile
-	Port   int    // 0 for the scheme's default
+	Suffix string // e.g. "u.lem.gg"; "" until hello_ack (every Origin is then foreign)
+	Port   int    // 0 for 443
 }
 
 func (o Origins) validate() error {
-	switch o.Scheme {
-	case "", "https", "http":
-	default:
-		return fmt.Errorf("resources: origin scheme %q", o.Scheme)
-	}
-	if o.Port < 0 || o.Port > 65535 {
+	if o.Port < 0 || o.Port > 65535 || o.Port == 443 {
 		return fmt.Errorf("resources: origin port %d", o.Port)
 	}
 	if o.Suffix != "" && (strings.ToLower(o.Suffix) != o.Suffix || strings.ContainsAny(o.Suffix, "/:@ ") || strings.HasPrefix(o.Suffix, ".")) {
@@ -49,14 +43,12 @@ func (o Origins) validate() error {
 	return nil
 }
 
-var base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
-
 // AppOrigin is an app resource's own origin for the viewing user (ADR-0003
-// §3):
+// §3): exactly the browser's location.origin in that app's frames
+// (lem-label.js resourceOrigin). Both sides are checked against
+// protocol/vectors/origin-v1.json:
 //
-//	core = base32lower(SHA-256(D("lem-origin-v1") ‖ str16(cp_origin) ‖
-//	       str16(user_id) ‖ str16(machine_id) ‖ str16(resource_id)))[0:20]
-//	app origin = <scheme>://a<core>.<origin_suffix>[:port]
+//	https://<protocol.OriginHost(cp_origin, user_id, machine_id, resource_id, suffix)>[:port]
 //
 // The inputs come from enrollment (cp_origin, machine_id), the lease's
 // verified principal (user_id) and the lease's single resource.
@@ -64,28 +56,33 @@ func (o Origins) AppOrigin(cpOrigin, userID, machineID, resourceID string) (stri
 	if o.Suffix == "" {
 		return "", nil
 	}
-	b := append([]byte("lem-origin-v1"), 0)
-	for _, s := range []string{cpOrigin, userID, machineID, resourceID} {
-		if len(s) < 1 || len(s) > 255 {
-			return "", fmt.Errorf("resources: origin input %q", s)
-		}
-		for i := 0; i < len(s); i++ {
-			if s[i] < 0x21 || s[i] > 0x7e {
-				return "", fmt.Errorf("resources: origin input %q", s)
-			}
-		}
-		b = binary.BigEndian.AppendUint16(b, uint16(len(s)))
-		b = append(b, s...)
+	host, err := protocol.OriginHost(cpOrigin, userID, machineID, resourceID, o.Suffix)
+	if err != nil {
+		return "", fmt.Errorf("resources: %w", err)
 	}
-	sum := sha256.Sum256(b)
-	core := base32Lower.EncodeToString(sum[:])[:20]
-	scheme := o.Scheme
-	if scheme == "" {
-		scheme = "https"
-	}
-	origin := scheme + "://a" + core + "." + o.Suffix
-	if o.Port != 0 && !(scheme == "https" && o.Port == 443) && !(scheme == "http" && o.Port == 80) {
+	origin := "https://" + host
+	if o.Port != 0 {
 		origin += ":" + strconv.Itoa(o.Port)
 	}
 	return origin, nil
+}
+
+// SetOrigins replaces the resource-origin configuration. The transport
+// calls it with each hello_ack's origin_suffix and origin_port, before any
+// connection of that session can open a stream; app streams opened after
+// it use the new values.
+func (m *Manager) SetOrigins(o Origins) error {
+	if err := o.validate(); err != nil {
+		return err
+	}
+	m.origMu.Lock()
+	m.origins = o
+	m.origMu.Unlock()
+	return nil
+}
+
+func (m *Manager) currentOrigins() Origins {
+	m.origMu.Lock()
+	defer m.origMu.Unlock()
+	return m.origins
 }

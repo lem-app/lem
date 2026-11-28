@@ -198,9 +198,11 @@ type Hello struct {
 
 type HelloAck struct {
 	Envelope
-	Proto       int    `json:"proto"`
-	ServerTime  int64  `json:"server_time"`
-	PolicyEpoch uint64 `json:"policy_epoch"`
+	Proto        int    `json:"proto"`
+	ServerTime   int64  `json:"server_time"`
+	PolicyEpoch  uint64 `json:"policy_epoch"`
+	OriginSuffix string `json:"origin_suffix"`
+	OriginPort   int    `json:"origin_port,omitempty"` // 0: absent (443)
 }
 
 // AgentNotice reports something the owner should see; Value's unit is

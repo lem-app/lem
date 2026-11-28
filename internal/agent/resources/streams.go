@@ -201,7 +201,7 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 	if err != nil {
 		return nil, resource.AsError(err)
 	}
-	origin, err := m.cfg.Origins.AppOrigin(m.cfg.Owner.Issuer, g.Principal.Subject, m.cfg.MachineID, ref.ID)
+	origin, err := m.currentOrigins().AppOrigin(m.cfg.Owner.Issuer, g.Principal.Subject, m.cfg.MachineID, ref.ID)
 	if err != nil {
 		return nil, resource.AsError(err)
 	}

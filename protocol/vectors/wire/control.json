@@ -283,65 +283,77 @@
     {
       "id": "hello_ack-ok",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": true
     },
     {
       "id": "hello_ack-unknown-member",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"x_unknown\":1}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\",\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "hello_ack-missing-v",
       "name": "hello_ack",
-      "json": "{\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false
     },
     {
       "id": "hello_ack-missing-type",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false
     },
     {
       "id": "hello_ack-missing-id",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false
     },
     {
       "id": "hello_ack-missing-proto",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false
     },
     {
       "id": "hello_ack-missing-server_time",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"policy_epoch\":4}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false
     },
     {
       "id": "hello_ack-missing-policy_epoch",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"origin_suffix\":\"u.lem.test\"}",
+      "ok": false
+    },
+    {
+      "id": "hello_ack-missing-origin_suffix",
+      "name": "hello_ack",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
       "ok": false
     },
     {
       "id": "hello_ack-case-folded-duplicate",
       "name": "hello_ack",
-      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"Policy_epoch\":4}",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\",\"Origin_suffix\":\"u.lem.test\"}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
     {
       "id": "hello_ack-other-version",
       "name": "hello_ack",
-      "json": "{\"v\":2,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4}",
+      "json": "{\"v\":2,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.test\"}",
       "ok": false,
       "note": "one version per channel"
+    },
+    {
+      "id": "hello_ack-with-port",
+      "name": "hello_ack",
+      "json": "{\"v\":1,\"type\":\"hello_ack\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1795800010000,\"policy_epoch\":4,\"origin_suffix\":\"u.lem.localhost\",\"origin_port\":8443}",
+      "ok": true
     },
     {
       "id": "agent.notice-clock-regression",
@@ -1575,7 +1587,40 @@
     {
       "id": "proto-zero",
       "name": "hello_ack",
-      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":0,\"server_time\":1,\"policy_epoch\":0}",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":0,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"u.lem.test\"}",
+      "ok": false
+    },
+    {
+      "id": "origin-suffix-upper",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"U.lem.test\"}",
+      "ok": false,
+      "note": "lower case only"
+    },
+    {
+      "id": "origin-suffix-one-label",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"test\"}",
+      "ok": false,
+      "note": "two or more labels"
+    },
+    {
+      "id": "origin-suffix-dot",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\".u.lem.test\"}",
+      "ok": false
+    },
+    {
+      "id": "origin-suffix-port",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"u.lem.test:443\"}",
+      "ok": false,
+      "note": "the port is its own member"
+    },
+    {
+      "id": "origin-port-zero",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"u.lem.test\",\"origin_port\":0}",
       "ok": false
     },
     {

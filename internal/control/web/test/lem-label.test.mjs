@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isOriginHost, originCore, originHost, prefixFor } from '../lem-label.js';
+import { isOriginHost, originCore, originHost, prefixFor, resourceOrigin } from '../lem-label.js';
 import { ProtocolError } from '../lem-protocol.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -39,6 +39,16 @@ test('every label vector matches', async () => {
     for (const v of vectors.labels) {
         assert.equal(await originCore(ids(v)), v.core, v.id);
         assert.equal(await originHost(ids(v), vectors.origin_suffix), v.host, v.id);
+    }
+});
+
+// The agent computes the same strings for the Origin rule
+// (internal/agent/resources TestAppOriginVectors).
+test('every full-origin vector matches resourceOrigin', async () => {
+    assert.ok(vectors.origins.length >= 4);
+    for (const o of vectors.origins) {
+        const v = vectors.labels.find((l) => l.id === o.label);
+        assert.equal(await resourceOrigin(ids(v), vectors.origin_suffix, o.origin_port), o.origin, `${o.label}:${o.origin_port}`);
     }
 });
 

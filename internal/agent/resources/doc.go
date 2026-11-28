@@ -35,8 +35,7 @@
 //		CPNow:     func() (time.Time, bool) { return v.CPNow() },
 //		Store:     store, Opened: opened, Journal: state.OpenJournal(dir),
 //		AgentUID:  uint32(os.Getuid()),          // tmux and its socket default to PATH and %t/lem-tmux/tmux.sock
-//		Origins:   resources.Origins{Suffix: cfg.OriginSuffix, Scheme: "https", Port: cfg.OriginPort},
-//	})
+//	})                                           // Origins: from each hello_ack, through SetOrigins
 //	v, err = protocol.NewPermitVerifier(protocol.VerifierConfig{
 //		..., Policy: store, Resources: m.ResourceExists, Replay: m.OperationReplay, Clock: protocol.SystemClock(),
 //	})
@@ -46,8 +45,9 @@
 //
 //   - hello: Manager.Hello gives state_id, inventory_seq, degraded and
 //     capabilities.
-//   - hello_ack: Manager.HelloAck(policy_epoch), then v.PolicyChanged().
-//     It only ever raises the persisted epoch (T31).
+//   - hello_ack: Manager.SetOrigins(origin_suffix, origin_port), then
+//     Manager.HelloAck(policy_epoch), then v.PolicyChanged(). HelloAck only
+//     ever raises the persisted epoch (T31).
 //   - policy.revoke: Manager.PolicyRevoke(epoch, permit_ids, cpNow), then
 //     v.PolicyChanged(); the verifier closes the affected leases, whose
 //     Done() closes every stream opened under them (T32).

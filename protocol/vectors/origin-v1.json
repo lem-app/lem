@@ -346,5 +346,37 @@
       "ok": false,
       "note": "the parent of the suffix"
     }
+  ],
+  "origins": [
+    {
+      "label": "base-app",
+      "origin_port": 0,
+      "origin": "https://asm3vct53mexzblbhcgon.u.lem.test"
+    },
+    {
+      "label": "base-app",
+      "origin_port": 8443,
+      "origin": "https://asm3vct53mexzblbhcgon.u.lem.test:8443"
+    },
+    {
+      "label": "other-app",
+      "origin_port": 0,
+      "origin": "https://atrglycis7uylhsh5sezv.u.lem.test"
+    },
+    {
+      "label": "other-app",
+      "origin_port": 8443,
+      "origin": "https://atrglycis7uylhsh5sezv.u.lem.test:8443"
+    },
+    {
+      "label": "terminal",
+      "origin_port": 0,
+      "origin": "https://ryprikqsh4o7bknx7j77q.u.lem.test"
+    },
+    {
+      "label": "terminal",
+      "origin_port": 8443,
+      "origin": "https://ryprikqsh4o7bknx7j77q.u.lem.test:8443"
+    }
   ]
 }
