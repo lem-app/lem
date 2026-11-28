@@ -470,3 +470,23 @@ func TestResourcesBeforeFirstSnapshot(t *testing.T) {
 		t.Fatalf("resources before the first snapshot: %d %s", r.Status, r.Body)
 	}
 }
+
+// A newly enrolled machine's first snapshot is empty, and it is stored:
+// the list is [] (integration: it was encoded as null and refused by the
+// store, so such a machine stayed not_reported until it had a resource).
+func TestEmptyFirstSnapshotIsStored(t *testing.T) {
+	w := enrolled(t)
+	ctl := w.m.Connect(t, w.h)
+	w.m.Snapshot(t, ctl, 0)
+	r := w.b.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/resources", nil)
+	if r.Status != http.StatusOK {
+		t.Fatalf("resources after an empty snapshot: %d %s", r.Status, r.Body)
+	}
+	var rl struct {
+		Resources []wire.InventoryItem `json:"resources"`
+		Unknown   []wire.Ref           `json:"unknown"`
+	}
+	if !strings.Contains(string(r.Body), `"resources":[]`) || !strings.Contains(string(r.Body), `"unknown":[]`) {
+		t.Fatalf("body %s (%+v)", r.Body, rl)
+	}
+}

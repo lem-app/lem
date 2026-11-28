@@ -39,7 +39,8 @@ import (
 //
 // It reports false for a stale snapshot.
 func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items []wire.InventoryItem, unknown []wire.Ref, ok bool, err error) {
-	items = append([]wire.InventoryItem(nil), snap.Resources...)
+	// Never nil: an empty snapshot is stored as [], not null.
+	items = append(make([]wire.InventoryItem, 0, len(snap.Resources)), snap.Resources...)
 	present := map[string]bool{}
 	for _, it := range items {
 		present[it.Ref.ID] = true
