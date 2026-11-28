@@ -1,0 +1,18 @@
+{
+  "public_origin": "https://app.lem.example",
+  "origin_suffix": "u.lem.example",
+  "database_path": "/var/lib/lem-control/control.db",
+  "permit_key_file": "/var/lib/lem-control/permit-signing.key",
+  "session": {"idle": "168h", "absolute": "720h"},
+  "trust_proxy_headers": true,
+  "issuers": [
+    {
+      "slug": "google",
+      "issuer": "https://accounts.google.com",
+      "client_id": "REPLACE-WITH-YOUR-CLIENT-ID.apps.googleusercontent.com",
+      "client_secret_file": "/run/secrets/lem-google-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "Google"
+    }
+  ]
+}

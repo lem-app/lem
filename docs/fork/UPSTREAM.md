@@ -178,6 +178,18 @@ New Lem files: `cmd/lem/{agent,enroll,main_test}.go`. Outside the ledger:
 `go.mod` and `go.sum` drop `github.com/skip2/go-qrcode`, which only the
 old CLI used.
 
+### `lem-control: mount the control core beside the upstream handlers`
+
+Reason: serve Lem's control core (`internal/cp`: OIDC sign-in, sessions,
+tenants, enrollment) from the same binary, under `/auth/` and `/v1/`. No
+upstream behaviour changes: with no `LEM_*` variable set the core is not
+mounted and the binary is the upstream server; label hosts are still routed
+before the mux, so they never reach the core.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | After the `/` static route, one call to `mountControlCore(mux, logger)` (exit 1 on error) and a deferred close. The function lives in the new Lem file `cmd/lem-control/core.go`. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

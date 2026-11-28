@@ -525,7 +525,171 @@ Each choice is in `schema.json`, so the catalogue shows it.
   The narrower rule (ZWJ only between emoji, tags only after U+1F3F4, ZWNJ only after a letter of a
   joining script) is LATER; the alpha keeps the strict rule.
 
-## L. Agent (`internal/agent/devstate`, `enroll`, `hostagent`, `cmd/lem`)
+## L. Control plane (`internal/cp`)
+
+Readings taken by the control core (sign-in, sessions, tenants, enrollment, signing keys; date
+2026-11-28). Not yet ruled on. **Flagged** items depart from, or add to, the ADR text.
+
+**Configuration (ADR-0002 §4, ADR-0003 §8.4).**
+
+- **L1. Off unless configured (flagged).** `cmd/lem-control` mounts the core only when `LEM_CONFIG`
+  or any `LEM_*` setting is present. With none, the binary is the upstream signaling server, which
+  keeps the end-to-end baseline unchanged. With any, every setting must validate or the server
+  exits: there is no partial start.
+- **L2. No default email-authoritative issuer (flagged).** §6 says Google is authoritative for email
+  "by default". The task rules out hard-coded domains and silent dependence on a hosted service, so
+  no issuer is trusted for email unless the operator sets `email_verified_trusted: true`. A Google
+  deployment must set it. Amend §6.
+- **L3.** A value given in both the file and the environment must be identical; otherwise startup is
+  refused rather than one silently winning. Issuer URLs must be `https`. The client secret comes
+  from exactly one of `client_secret`, `client_secret_file`, `LEM_OIDC_<SLUG>_CLIENT_SECRET`.
+- **L4.** The origin suffix must be a lower-case name of two or more labels that is not itself on the
+  PSL (`golang.org/x/net/publicsuffix`, private section included), and the dashboard host must not
+  match the label regex. The core answers only on the configured public host (404 otherwise).
+
+**Sign-in and sessions (§4).**
+
+- **L5.** `Identity(iss, sub)` and `User` are one table (`users`, unique on `(issuer, subject)`):
+  the alpha has one identity per user and no linking.
+- **L6.** "Capped per IP" is 20 live sign-in attempts per IPv4 address or IPv6 /64. The preauth
+  cookie, `state` and `nonce` are stored as SHA-256; the PKCE verifier is stored in clear for the
+  attempt's 10 minutes because it must be sent to the token endpoint. The row is deleted at the
+  callback whatever the outcome.
+- **L7.** Lem's claim checks go slightly beyond the six listed: `azp` must equal `client_id` whenever
+  it is present (not only with several audiences); `exp` must be in the future and `iat` no more
+  than 60 s ahead; NumericDates must be JSON numbers. Display email and name are stripped of C0/C1
+  and bidi controls and length-capped before storage.
+- **L8. Step-up keeps the session (flagged).** A successful step-up updates `auth_time` on the same
+  session row and does not rotate the cookie or `sid`: rotating `sid` would end the connections
+  whose leases are tied to that session (§10). The step-up is bound to the session that asked for
+  it, must return the same `(iss, sub)`, and its `auth_time` must itself be within 10 minutes (a
+  provider that ignores `max_age=0` fails). A session whose provider never sent `auth_time` is
+  never fresh (Q6).
+- **L9.** A sign-in always issues a new cookie (N-03) and revokes any session the browser still
+  presented, since it is being replaced.
+- **L10.** `Sec-Fetch-Site: same-site|cross-site` is refused on every cookie-authenticated route,
+  GET included (ADR-0003 §8.1). The document routes (`/auth/login`, `/auth/callback/*`,
+  `/auth/step-up`) are exempt: they are top-level navigations. Logout checks `Origin` but needs no
+  live session, so a repeated logout (ADR-0003 §9.4's marker) succeeds.
+
+**Enrollment (§6, §11).**
+
+- **L11.** The global limits the ADR names without numbers are 1000 starts per hour and 1000 wrong
+  user codes per 10 minutes. Every start attempt counts toward the 10/h per address, including
+  malformed ones. The counters are in memory: a restart resets them.
+- **L12.** The approval page needs a lookup before it can show hints, fingerprint and start network:
+  `POST /v1/enrollments/lookup` (session, `Origin`), which counts wrong codes like approval does. A
+  wrong code is `404 not_found`; a locked session gets `429 locked` even for a correct code.
+- **L13. A confirm with a bad signature ends the enrollment (flagged).** Only the holder of the
+  device code can send one, and that holder cannot sign with the bound key, so the enrollment is
+  marked denied (`enrollment.confirm_refused`) rather than left open for retries.
+- **L14.** Exchange answers follow RFC 8628 (`400` with `authorization_pending`, `slow_down` plus the
+  new `interval`, `expired_token`, `access_denied`, `invalid_grant`). The enrollment's whole life,
+  confirmation included, is the 600 s from start.
+- **L15.** Approval requires an explicit `tenant_id`; there is no default tenant. The alias follows
+  ADR-0004's label rule and defaults to the hostname hint. The personal tenant is named `Personal`.
+- **L16.** The approver's `email_verified` reaches the agent as true only if the issuer is marked
+  authoritative **and** the id_token said true. `--expect-issuer`/`--expect-account` matching is in
+  the dependency-free `internal/cp/enroll/expect`, for the agent to import.
+- **L17.** Replacement (§11) only targets an active machine in the approver's tenant. The confirm
+  transaction also sets the machine's owner to the approver, and the new continuity token becomes
+  `cur` (pending cleared).
+- **L18. Wire shapes (not in the ADR).** Confirm returns `{machine_id, key_version, cp_origin,
+  owner{issuer, subject, tenant}, continuity_token, permit_anchors{kid: base64url pub}}`; the
+  continuity token is base64url of 32 random bytes and is stored as SHA-256 of those bytes (the
+  `M_auth` hash input, D6). `verification_uri` is `<cp_origin>/enroll`. The parallel wire package
+  may supersede these.
+
+**Permit-signing keys (§11, Q5).**
+
+- **L19.** `kid` is base64url of the first 16 bytes of SHA-256 of the raw public key. The anchor set
+  is the one active key. The key file must be a regular file (not a symlink) owned by the process
+  user, mode 0600 or 0400, holding one PKCS#8 PEM block.
+- **L20.** The key file is generated only on a database that has never recorded a signing key; a
+  missing file on a used database refuses to start.
+- **L21. A different key in the file withdraws the old one (flagged).** At startup, any other key
+  still active is marked withdrawn and every machine's epoch is raised in the same transaction,
+  which is §11's withdrawal. A withdrawn `kid` can never be loaded again. There is no rotation API.
+
+**Storage and audit.**
+
+- **L22.** SQLite through `modernc.org/sqlite` (pure Go, BSD-3-Clause, already linked by the fork).
+  Migrations are forward-only and checksummed: a database newer than the binary, or one whose
+  applied history differs from the code, is refused. The database file is created 0600.
+- **L23.** ADR-0002 §3's `Connection` record is left to the next task, with the signaling it serves.
+  No sharing tables, no resource payloads, no provider tokens are stored.
+- **L24.** Audit events are a closed set of types with identifier fields and a fixed reason code,
+  validated on write. Events that accompany a state change are written in its transaction;
+  sign-in failures are written on their own, and a write failure is logged.
+
+**Changes after control-core review 1** (`control-core-review-1.md`):
+
+- **L2 ratified.** ADR-0002 §6 now says no issuer is marked by default and the example
+  configuration (`internal/cp/config/example.json`) marks Google.
+- **L11, L12 superseded (R1, R2).** Wrong user codes are counted per user, not per session. Only the
+  per-source limits refuse: starts per IPv4 address or IPv6 /64 (10/h) and per IPv6 /48 (100/h,
+  new), pending per address (3), wrong codes per user (10 per 10 min). The global counts (1000
+  well-formed starts per hour, 1000 wrong codes per 10 min) raise one audit alert per window
+  (`enrollment.start_flood`, `enrollment.user_code_flood`) and add a 1 s delay to each start or
+  lookup while passed; they never refuse. Malformed starts count only against their own source.
+  ADR-0002 §6 amended.
+- **L8 revised.** A step-up keeps the `sid` but rotates the cookie value.
+- **L9 revised (R5).** A sign-in revokes a presented live session only if it belongs to another
+  user; the same user's earlier session stays live (a new cookie is still issued, N-03). Starting a
+  sign-in or step-up requires `Sec-Fetch-Site: same-origin|none`, or, without Fetch Metadata, an
+  `Origin` or `Referer` of the dashboard origin; anything else, including no evidence at all, gets
+  a 403 page whose only link restarts the flow from the dashboard origin.
+- **L10 extended (R4).** On a cookie route, a request carrying `Upgrade: websocket` (or
+  `Connection: upgrade`) needs the exact `Origin` whatever its method.
+- **Session end.** `Core.Run` sweeps every minute: sessions past either expiry, or of a disabled
+  user, are marked revoked, audited (`expired`, `user_disabled`) and passed to `OnSessionRevoked`.
+- **Lookup** returns `start_network`, the IPv4 /24 or the IPv6 /48 (the wire design names the /24;
+  the IPv6 width is this implementation's), never the address.
+- **Replacement** shows and keeps the replaced machine's alias; an alias typed with a replacement
+  is validated and then ignored.
+- **Display text.** Names and emails from providers are sanitised (C0, C1, bidi stripped). Labels a
+  user types (aliases) are validated strictly and refused.
+- **Unknown versus forbidden** now run the same three lookups in `authorize()` (same timing class).
+- **Permit issuance.** `signing.Service` exposes only `IssueConnection`/`IssueOperation`, which
+  take the principal and an `authz.Target` that only `Authorize` can mark as allowing the action;
+  every claim except the requested resource, action, browser fingerprint, transport, operation
+  key and request bytes comes from them. The raw signers are unexported.
+- **Key file** is opened once with `O_NOFOLLOW` and checked through that descriptor. The database
+  path goes into the DSN as an escaped URI path. Audit timestamps use the injected clock. Unknown
+  `LEM_*` variables are logged at Warn, and so is running with the core disabled.
+- **User code at rest** is an unsalted SHA-256 of about 35 bits, reversible by a database reader.
+  Database compromise is already control-plane compromise (§12), so this changes nothing.
+- **ADR-0003 §8.4 is wrong about the development profile.** `http://lem.localhost` cannot be
+  `cp_origin`: ADR-0002 D2 (ratified) and `protocol.ValidateOrigin` require https, and `M_confirm`
+  is built over it, so the core refuses it. Amend ADR-0003 §8.4 to `https://lem.localhost` with a
+  local CA, as the harness does.
+
+**Wire alignment.** Every enrollment, machine-list and logout body is now the contract's
+(`internal/protocol/wire`): requests go through `wire.Decode` (4 KiB cap, strict), responses are
+checked with `wire.Validate` before they are sent, and every error is a `wire.Problem` with its
+fixed status. The hand-written body types are gone. Consequences: hints are
+`{hostname, os, agent_version}` (migration 2 renames the column and adds one), the confirm
+signature is `sig`, owner is `{iss, sub, ten}`, anchors are a list, user codes travel normalised
+with no dash, enrollment IDs are `enr_…`, approval echoes the lookup's `enrollment_id` and answers
+204, a reject answers 204, and `GET /v1/machines/{id}` is removed (the contract has no such body).
+Error codes map as: bad grant, bad signature, bad input → `bad_request`; Origin and Fetch Metadata
+→ `forbidden_origin`; step-up → `reauth_required` (401); lockout and pending caps →
+`rate_limited`; a known device key → `conflict`; internal errors → `unavailable`.
+
+Where the contract looks incomplete (not diverged from; listed for its owner):
+
+- `GET /v1/me` has no body in the contract, but the approval page needs the user's tenant ID for
+  `enrollment.approve.request`; the core keeps it as plain JSON.
+- `approver.name` (1..128 B) and `approver.email` (3..254 B) are required, but an OIDC provider
+  may send neither. The core sends the email as the name when there is no name, and the
+  placeholder `(none)`, unverified, when there is no email.
+- `start_network` gives the IPv4 /24; the IPv6 width is not stated. The core sends the /48.
+- `enrollment.approve.request.alias` is required even when replacing a machine, which keeps its
+  alias (§11); the core validates it and ignores it then.
+- The `problem` codes have no internal-error code; the core uses `unavailable` (503). A failed
+  sign-in at `/auth/callback/*`, a top-level navigation, also answers with a problem body.
+
+## M. Agent (`internal/agent/devstate`, `enroll`, `hostagent`, `cmd/lem`)
 
 Readings taken while building the agent's half. Where the ADR and the wire contract disagree on a
 message's shape, the contract wins; those items are marked **(wire)**.
@@ -596,4 +760,3 @@ message's shape, the contract wins; those items are marked **(wire)**.
 - `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
   there is no local socket (YAGNI).
 - pion's mDNS default is kept (ADR-0001's open item stays open).
-
