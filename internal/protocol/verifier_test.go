@@ -626,10 +626,13 @@ func cacheLen(fx *fixture) int {
 	return len(fx.h.v.used)
 }
 
-// S4 / review 2 T9: the entry is pruned on its monotonic deadline, then a
-// session re-anchors CP time 61 s back, which puts the used permit inside
-// its window again. The prune watermark refuses it.
-func TestReplayAfterPruneAndBackwardReanchor(t *testing.T) {
+// Wire review A1 (architect's ruling), the traded case: the entry is
+// pruned on its monotonic deadline, then CP time re-anchors 61 s back, more
+// than the tolerance. That is a CP clock regression: SetSession reports it
+// and lowers the watermark, so this used, pruned permit is accepted again
+// until its exp + 30 s in corrected time. Delivering it again takes the
+// control channel, i.e. a CP-equivalent (ADR-0002 §3, §7.3).
+func TestRegressionReopensPrunedPermit(t *testing.T) {
 	fx := newFixture(t) // conn-ok: exp = cp_now + 50, horizon cp_now + 80
 	fx.connect(t)
 	fx.h.clock.Advance(81 * time.Second)
@@ -639,9 +642,75 @@ func TestReplayAfterPruneAndBackwardReanchor(t *testing.T) {
 	}
 	sess := *fx.h.v.session
 	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+20, 0), fx.h.clock.Now())
-	fx.h.v.SetSession(sess)
+	if r := fx.h.v.SetSession(sess); r != 61*time.Second {
+		t.Fatalf("regression reported as %v, want 61s", r)
+	}
+	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); err != nil {
+		t.Fatalf("the ruling's traded case should be accepted: %v", err)
+	}
+}
+
+// Within the tolerance a backward re-anchor is not a regression: nothing
+// is reported and the watermark still refuses the pruned permit.
+func TestSmallBackwardStepKeepsWatermark(t *testing.T) {
+	fx := newFixture(t)
+	fx.connect(t)
+	fx.h.clock.Advance(81 * time.Second)
+	prune(fx)
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow+61, 0), fx.h.clock.Now()) // 20 s back
+	if r := fx.h.v.SetSession(sess); r != 0 {
+		t.Fatalf("a 20 s step reported as a regression: %v", r)
+	}
 	if _, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid}); reasonOf(err) != string(ReasonReplay) {
-		t.Fatalf("used permit after prune and backward re-anchor: %v", err)
+		t.Fatalf("used permit after a small backward step: %v", err)
+	}
+}
+
+// Wire review A1, the reviewer's lockout demonstration (R3-1): a CP clock
+// an hour ahead, one permit used and pruned, the clock corrected. Fresh
+// permits must be accepted at once, not an hour later.
+func TestNoLockoutAfterClockCorrection(t *testing.T) {
+	fx := newFixture(t)
+	key := ed25519.NewKeyFromSeed(unhex(t, fx.f.Keys.Anchor.Seed))
+	var claims ConnectionClaims
+	for _, c := range fx.f.Connection {
+		if c.ID == "conn-ok" {
+			if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mint := func(n byte, at int64) ([]byte, string) {
+		c := claims
+		id := make([]byte, 16)
+		id[0] = n
+		c.PermitID = EncodeBase64URL(id)
+		id[1] = 1
+		c.CID = EncodeBase64URL(id)
+		tok, err := SignConnectionPermit(c, time.Unix(at, 0), fx.f.Keys.Anchor.Kid, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(tok), c.CID
+	}
+	base := fx.f.Context.CPNow
+	sess := *fx.h.v.session
+	sess.CPTime = NewCPTime(time.Unix(base+3600, 0), fx.h.clock.Now())
+	fx.h.v.SetSession(sess)
+	tok, cid := mint(1, base+3600)
+	if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
+		t.Fatal(err)
+	}
+	fx.h.clock.Advance(100 * time.Second)
+	prune(fx)
+	sess.CPTime = NewCPTime(time.Unix(base+100, 0), fx.h.clock.Now())
+	if r := fx.h.v.SetSession(sess); r < time.Hour-time.Minute {
+		t.Fatalf("regression %v not reported", r)
+	}
+	tok2, cid2 := mint(2, base+100)
+	if _, err := fx.h.v.VerifyConnection(tok2, ConnBinding{CID: cid2}); err != nil {
+		t.Fatalf("fresh permit after the clock correction: %v", err)
 	}
 }
 
@@ -663,9 +732,11 @@ func TestReplayAfterAheadThenCorrected(t *testing.T) {
 	}
 }
 
-// Review 2 R3: pruning must not follow CP time. A session far ahead (as if
-// a glitch) must not prune an entry whose monotonic deadline has not
-// passed; the correct session that follows then still finds it.
+// Review 2 R3, and the ruling's other half: pruning must not follow CP
+// time, and a regression keeps every not-yet-pruned entry. A session far
+// ahead (as if a glitch) must not prune an entry whose monotonic deadline
+// has not passed; after the correction (a regression) the used permit is
+// still refused.
 func TestReplayAfterForwardGlitchThenCorrected(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)

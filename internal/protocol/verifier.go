@@ -113,10 +113,31 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 // kids from the latest session are accepted (§11). CP time re-anchors on
 // every session, forwards or backwards (§7.3); replay protection does not
 // depend on it (see usedEntry).
-func (v *PermitVerifier) SetSession(s Session) {
+//
+// A backward re-anchor by more than ClockTolerance is a CP clock regression
+// (the CP's clock was ahead, or it went back). The prune watermark may then
+// sit in the corrected future and refuse every fresh permit as a replay, so
+// it is lowered to the new CP time; not-yet-pruned cache entries are kept.
+// SetSession returns the regression, or 0; the agent logs it and reports it
+// to the CP (wire agent.notice, code cp_clock_regression). What this trades
+// is stated in ADR-0002 §7.3: a permit used and pruned before the
+// regression can be accepted again until its exp + 30 s in corrected time,
+// which needs it delivered again over the control channel.
+func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.session != nil {
+		mono := v.cfg.Clock.Now()
+		prev, next := v.session.CPTime.Now(mono), s.CPTime.Now(mono)
+		if d := prev.Sub(next); d > ClockTolerance {
+			regression = d
+			if v.pruneMark.After(next) {
+				v.pruneMark = next
+			}
+		}
+	}
 	v.session = &s
+	return regression
 }
 
 // Owner returns the principal pinned at enrollment.
