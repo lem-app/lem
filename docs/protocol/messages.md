@@ -35,8 +35,8 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `auth.challenge` | cp→agent | first message after the socket opens; single use, valid 30 s | `challenge` `b64_32` | — | ADR-0002 §7.1 step 2 |
 | `auth.response` | agent→cp | answer to auth.challenge; sig is Ed25519(M_auth) by the device key | `machine_id` `str16`; `key_version` `key_version`; `continuity_token?` `b64_32`; `agent_time` `unix_ms`; `sig` `b64_64` | — | ADR-0002 §7.1 step 3 |
 | `auth.ok` | cp→agent | after the checks of §7.1 step 4 pass; carries the session's permit anchors (a changed set closes every socket with 4000, there is no separate trust update) | `continuity_next` `b64_32`; `permit_anchors` `anchors` | — | ADR-0002 §7.1 step 5, §11 |
-| `hello` | agent→cp | after auth.ok; proto lists the versions the agent speaks and always holds 1. hello and auth.* are frozen at v1 forever | `agent_version` `printable64`; `proto` array of `proto_version` (1..8), containing `1`; `machine_id` `str16`; `state_id` `id16`; `inventory_seq` `u53`; `degraded?` `"state_lost"` \| `"newer_schema"`; `capabilities` array of {provider: string `^[a-z0-9_.-]{1,32}$`, available: boolean, reason?: string text 1..128 B, version?: `printable64`, has: array of `"terminal.persistent"` \| `"terminal.survives_agent_restart"` \| `"terminal.view_only"` \| `"app.upstream.loopback"` \| `"app.upstream.container"` \| `"host.linger"` (0..8)} (0..8) | — | ADR-0004 §9 |
-| `hello_ack` | cp→agent | answer to hello; proto is the chosen version, one the agent listed (else the agent closes 4003); from here on both sides send only that version's types and members. server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max | `proto` `proto_version`; `server_time` `unix_ms`; `policy_epoch` `u53` | — | ADR-0004 §9; ADR-0002 §7.3 |
+| `hello` | agent→cp | after auth.ok; proto lists the versions the agent speaks and always holds 1. auth.*, hello and hello_ack are frozen at v1 forever | `agent_version` `printable64`; `proto` array of `proto_version` (1..8), containing `1`; `machine_id` `str16`; `state_id` `id16`; `inventory_seq` `u53`; `degraded?` `"state_lost"` \| `"newer_schema"`; `capabilities` array of {provider: string `^[a-z0-9_.-]{1,32}$`, available: boolean, reason?: string text 1..128 B, version?: `printable64`, has: array of `"terminal.persistent"` \| `"terminal.survives_agent_restart"` \| `"terminal.view_only"` \| `"app.upstream.loopback"` \| `"app.upstream.container"` \| `"host.linger"` (0..8)} (0..8) | — | ADR-0004 §9 |
+| `hello_ack` | cp→agent | answer to hello, frozen at v1 forever because it is sent before the choice takes effect; proto is the chosen version, one the agent listed (else the agent closes 4003); from here on both sides send only that version's types and members. server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max | `proto` `proto_version`; `server_time` `unix_ms`; `policy_epoch` `u53` | — | ADR-0004 §9; ADR-0002 §7.3 |
 | `agent.notice` | agent→cp | the agent detected something the owner should see; cp_clock_regression: a re-anchor moved CP time back by value ms, more than the 30 s tolerance (ADR-0002 §7.3) | `code` `"cp_clock_regression"`; `value` `u53` | — | ADR-0002 §7.3 (ruling A1) |
 | `continuity.ack` | agent→cp | after continuity_next is persisted (fsync, rename, directory fsync); the CP routes nothing before it | none | — | ADR-0002 §7.1 step 6 |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | ADR-0004 §9 |
@@ -191,8 +191,9 @@ Envelope: `kind` (the message name), beside the message's own members.
 The control channel is the one hop across which the two ends upgrade independently: self-hosted
 agents upgrade apart from the CP. The dashboard and frames are served by the CP itself.
 
-- `auth.challenge`, `auth.response`, `auth.ok` and `hello` are **frozen at v1 forever**: every version
-  of either end sends and accepts them exactly as defined here, with `v: 1`.
+- `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**:
+  every version of either end sends and accepts them exactly as defined here, with `v: 1`.
+  `hello_ack` is included because it is sent before the chosen version takes effect.
 - `hello.proto` lists every version the agent speaks (1 to 8 of them) and always contains 1.
 - `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only
   that version's message types and members, with `v` equal to it. Anything else is still refused
@@ -212,10 +213,26 @@ agents upgrade apart from the CP. The dashboard and frames are served by the CP 
   (ADR-0002 §9, N-24).
 - A host's `operation.result` is routed by (machine, `request_id`) to the request, then by
   (machine, key) to the session that requested it. The relayed form carries `machine_id` and `key`
-  and never `reason`, which stays in the CP's audit, as does `connection.error.reason`.
+  and never `reason`, which stays in the CP's audit, as does `connection.error.reason`. The CP
+  never copies a `reason` into `error.message` or any other relayed text. A refusal without `key`
+  is relayed with the key the CP returned in `202 {key}` for that request.
 - The CP checks that `hello.machine_id` is the machine that authenticated, and parses an operation
   document with the operation channel's schema before minting its permit. It relays the document's
   bytes unchanged.
+
+## Display text
+
+The `text`, `label` and `path` formats refuse C0, DEL and C1 controls, bidi controls, the line and
+paragraph separators, invisible characters (soft hyphen, zero-width space, ZWNJ, ZWJ, word joiner
+and invisible operators, U+180E, the BOM), tag characters and noncharacters. `label` and `path`
+also refuse `#`, and `path` refuses `;`.
+
+- **Text a user types** (labels, aliases) is refused when it breaks the rule. The dashboard says why.
+- **Text from an identity provider** (approver and tenant names, emails) is **sanitised by the CP**:
+  refused characters are stripped (`wire.SanitizeText`), never refused. A name with ZWNJ (Persian)
+  or a ZWJ emoji must not break enrollment or sign-in.
+- LATER: a narrower rule, with ZWJ only between two emoji, tags only in a run after U+1F3F4, and ZWNJ
+  only after a letter of a joining script. The alpha keeps the strict rule.
 
 ## ICE candidates
 

@@ -732,7 +732,9 @@ func checkFormat(format, s string) error {
 	return fmt.Errorf("unknown format %q", format)
 }
 
-// forbiddenText: C0, DEL, C1, the bidi controls, the line and paragraph
+// forbiddenText is the display-text rule (catalogue "Display text"): user-
+// typed text that breaks it is refused, IdP-sourced text is passed through
+// SanitizeText. It refuses C0, DEL, C1, the bidi controls, the line and paragraph
 // separators, invisible characters (soft hyphen, zero-width space, joiners
 // and the word joiner, invisible operators, the Mongolian vowel separator,
 // the BOM, tag characters) and noncharacters. Display text from the CP is
@@ -756,4 +758,25 @@ func forbiddenText(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// SanitizeText makes text from an identity provider (an approver's or a
+// tenant's name, an email) fit the text format: every refused character is
+// dropped, invalid UTF-8 included, and the result is cut at a character
+// boundary to at most maxBytes. The CP uses it instead of refusing such a
+// name, so that a name with ZWNJ or a ZWJ emoji cannot break enrollment or
+// sign-in; text a user types is refused instead (docs/protocol/messages.md,
+// "Display text"). It may return "", which the schema then refuses.
+func SanitizeText(s string, maxBytes int) string {
+	var b []byte
+	for _, r := range s {
+		if r == utf8.RuneError || forbiddenText(r) {
+			continue
+		}
+		if len(b)+utf8.RuneLen(r) > maxBytes {
+			break
+		}
+		b = utf8.AppendRune(b, r)
+	}
+	return string(b)
 }

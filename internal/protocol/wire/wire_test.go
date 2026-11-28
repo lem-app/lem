@@ -309,3 +309,26 @@ func TestUserCode(t *testing.T) {
 		t.Fatal("format")
 	}
 }
+
+// IdP names are sanitised, not refused: refused characters dropped, the
+// result cut at a character boundary, and then valid text.
+func TestSanitizeText(t *testing.T) {
+	for in, want := range map[string]string{
+		"Ada Lovelace": "Ada Lovelace",
+		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": "\u0645\u06cc\u062e\u0648\u0627\u0647\u0645", // ZWNJ dropped
+		"A\u001b[31mB\u202e":                               "A[31mB",
+		"\U0001f469\u200d\U0001f4bb":                       "\U0001f469\U0001f4bb",
+		"bad\xffutf8":                                      "badutf8",
+	} {
+		got := SanitizeText(in, 128)
+		if got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+		if got != "" && checkFormat("text", got) != nil {
+			t.Errorf("%q: sanitised text still refused", in)
+		}
+	}
+	if got := SanitizeText("\u00e9\u00e9\u00e9", 5); got != "\u00e9\u00e9" {
+		t.Errorf("cut inside a character: %q", got)
+	}
+}
