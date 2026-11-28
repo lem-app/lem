@@ -1,0 +1,531 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package cptest runs the real control core against the fake OIDC
+// provider for tests: a Browser that keeps cookies and sends Origin, and an
+// Agent with an Ed25519 key that speaks the enrollment API.
+package cptest
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/enroll"
+	"github.com/lem-app/lem/internal/cp/oidctest"
+	"github.com/lem-app/lem/internal/cp/server"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// The harness's fixed names.
+const (
+	Origin       = "https://app.lem.test"
+	Host         = "app.lem.test"
+	Suffix       = "u.lem.test"
+	AppOrigin    = "https://aaaaaaaaaaaaaaaaaaaaa.u.lem.test" // a resource origin, same site
+	ClientID     = "lem-cp"
+	ClientSecret = "test-secret"
+)
+
+// Users the providers know.
+var (
+	Alice = oidctest.User{Subject: "alice-sub", Email: "alice@example.test", EmailVerified: true, Name: "Alice"}
+	Bob   = oidctest.User{Subject: "bob-sub", Email: "bob@example.test", EmailVerified: true, Name: "Bob"}
+)
+
+// Clock is a settable wall clock shared by the CP and the providers.
+type Clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+// Now returns the current time.
+func (c *Clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+// Advance moves the clock forward.
+func (c *Clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// Harness is one control core with its providers.
+type Harness struct {
+	T     testing.TB
+	Clock *Clock
+	// IdP is the trusted-for-email issuer "idp"; Other is a second issuer,
+	// "other", whose users have the same emails, not trusted for email.
+	IdP, Other *oidctest.Server
+	Core       *server.Core
+	CP         *httptest.Server
+	Dir        string
+}
+
+// Setup is what an option may adjust before the core starts.
+type Setup struct {
+	Config *config.Config
+	Server *server.Options
+}
+
+// New starts a harness. Its database and key live in t.TempDir(). By
+// default the core trusts X-Real-IP, which is how agents here choose their
+// address; an option can turn that off (as production defaults it).
+func New(t testing.TB, opts ...func(*Setup)) *Harness {
+	t.Helper()
+	clock := &Clock{t: time.Unix(1_800_000_000, 0)}
+	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []*oidctest.Server{idp, other} {
+		p.Set(func(s *oidctest.Settings) { s.Now = clock.Now })
+	}
+	dir := t.TempDir()
+	cfg := &config.Config{
+		PublicOrigin:      Origin,
+		OriginSuffix:      Suffix,
+		DatabasePath:      filepath.Join(dir, "cp.db"),
+		PermitKeyFile:     filepath.Join(dir, "permit.key"),
+		SessionIdle:       config.DefaultSessionIdle,
+		SessionAbsolute:   config.DefaultSessionAbsolute,
+		TrustProxyHeaders: true,
+		Issuers: []config.Issuer{
+			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
+			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
+		},
+	}
+	// One client trusting both test servers' certificates (httptest uses
+	// one certificate for every TLS server in the process).
+	client := idp.Client()
+	o := server.Options{HTTPClient: client, Now: clock.Now}
+	for _, f := range opts {
+		f(&Setup{Config: cfg, Server: &o})
+	}
+	core, err := server.Open(context.Background(), cfg, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := httptest.NewServer(core)
+	h := &Harness{T: t, Clock: clock, IdP: idp, Other: other, Core: core, CP: cp, Dir: dir}
+	t.Cleanup(func() {
+		cp.Close()
+		core.Close()
+		idp.Close()
+		other.Close()
+	})
+	return h
+}
+
+// Response is a finished request.
+type Response struct {
+	Status   int
+	Body     []byte
+	Header   http.Header
+	Location string
+}
+
+// JSON decodes a body the wire contract does not define (GET /v1/me).
+func (r *Response) JSON(t testing.TB, v any) {
+	t.Helper()
+	if err := json.Unmarshal(r.Body, v); err != nil {
+		t.Fatalf("decode %q: %v", r.Body, err)
+	}
+}
+
+// Body decodes the response as the wire body name, strictly, and fails
+// the test if it does not conform.
+func Body[T any](t testing.TB, r *Response, name string) T {
+	t.Helper()
+	v, err := wire.Decode(wire.ChanHTTP, name, r.Body)
+	if err != nil {
+		t.Fatalf("%s: %d %q: %v", name, r.Status, r.Body, err)
+	}
+	p, ok := v.(*T)
+	if !ok {
+		t.Fatalf("%s decodes to %T", name, v)
+	}
+	return *p
+}
+
+// Error is the problem code of an error response ("" otherwise). A body
+// that is not a conforming wire problem gives "not-a-problem".
+func (r *Response) Error() string {
+	if r.Status < 400 {
+		return ""
+	}
+	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
+	if err != nil {
+		return "not-a-problem"
+	}
+	p := v.(*wire.Problem)
+	if p.Status != r.Status || r.Header.Get("Content-Type") != "application/problem+json" {
+		return "problem-mismatch"
+	}
+	return p.Code
+}
+
+var noRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// Request is one request to the CP, as a browser or agent would send it.
+type Request struct {
+	Method  string
+	Path    string // path and query
+	Body    any    // JSON-encoded unless []byte
+	Header  http.Header
+	Cookies map[string]string
+}
+
+// Do sends r to the CP with Host set to the public host.
+func (h *Harness) Do(r Request) *Response {
+	h.T.Helper()
+	var body io.Reader
+	switch b := r.Body.(type) {
+	case nil:
+	case []byte:
+		body = bytes.NewReader(b)
+	default:
+		raw, err := json.Marshal(b)
+		if err != nil {
+			h.T.Fatal(err)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(r.Method, h.CP.URL+r.Path, body)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+	req.Host = Host
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, vs := range r.Header {
+		req.Header.Del(k)
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	for name, v := range r.Cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: v})
+	}
+	c := &http.Client{CheckRedirect: noRedirect}
+	resp, err := c.Do(req)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+	return &Response{Status: resp.StatusCode, Body: b, Header: resp.Header, Location: resp.Header.Get("Location")}
+}
+
+// Browser is a user agent with a cookie jar for the public host.
+type Browser struct {
+	H      *Harness
+	Jar    map[string]string
+	Origin string // sent as Origin on unsafe requests; "" sends none
+}
+
+// NewBrowser returns a browser with an empty jar.
+func (h *Harness) NewBrowser() *Browser {
+	return &Browser{H: h, Jar: map[string]string{}, Origin: Origin}
+}
+
+// Do sends a request with the jar's cookies, an Origin header on unsafe
+// methods, and records Set-Cookie.
+func (b *Browser) Do(method, path string, body any) *Response {
+	b.H.T.Helper()
+	hdr := http.Header{}
+	if method != http.MethodGet && method != http.MethodHead && b.Origin != "" {
+		hdr.Set("Origin", b.Origin)
+	}
+	return b.DoHeader(method, path, body, hdr)
+}
+
+// DoHeader is Do with explicit headers (no automatic Origin).
+func (b *Browser) DoHeader(method, path string, body any, hdr http.Header) *Response {
+	b.H.T.Helper()
+	resp := b.H.Do(Request{Method: method, Path: path, Body: body, Header: hdr, Cookies: b.Jar})
+	b.store(resp.Header)
+	return resp
+}
+
+func (b *Browser) store(h http.Header) {
+	for _, c := range (&http.Response{Header: h}).Cookies() {
+		if c.MaxAge < 0 || c.Value == "" {
+			delete(b.Jar, c.Name)
+			continue
+		}
+		b.Jar[c.Name] = c.Value
+	}
+}
+
+// StartLogin follows GET /auth/login and returns the provider's
+// authorization URL.
+func (b *Browser) StartLogin(issuer, returnTo string) string {
+	b.H.T.Helper()
+	q := url.Values{"issuer": {issuer}}
+	if returnTo != "" {
+		q.Set("return_to", returnTo)
+	}
+	// A navigation the user made: typed, or a link on this origin.
+	resp := b.DoHeader(http.MethodGet, "/auth/login?"+q.Encode(), nil, http.Header{"Sec-Fetch-Site": {"none"}})
+	if resp.Status != http.StatusFound {
+		b.H.T.Fatalf("login: %d %s", resp.Status, resp.Body)
+	}
+	return resp.Location
+}
+
+// StartStepUp follows GET /auth/step-up.
+func (b *Browser) StartStepUp() string {
+	b.H.T.Helper()
+	resp := b.DoHeader(http.MethodGet, "/auth/step-up?return_to=/enroll", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+	if resp.Status != http.StatusFound {
+		b.H.T.Fatalf("step-up: %d %s", resp.Status, resp.Body)
+	}
+	return resp.Location
+}
+
+// Authorize signs sub in at the provider behind authorizeURL and returns
+// the CP callback path and query the provider redirected to.
+func (b *Browser) Authorize(authorizeURL string, sub string) string {
+	b.H.T.Helper()
+	u, err := url.Parse(authorizeURL)
+	if err != nil {
+		b.H.T.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("login_hint", sub)
+	u.RawQuery = q.Encode()
+	c := *b.H.IdP.Client() // a copy: the CP uses the original
+	c.CheckRedirect = noRedirect
+	resp, err := c.Get(u.String())
+	if err != nil {
+		b.H.T.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		b.H.T.Fatalf("authorize: %d", resp.StatusCode)
+	}
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		b.H.T.Fatal(err)
+	}
+	if loc.Scheme+"://"+loc.Host != Origin {
+		b.H.T.Fatalf("provider redirected to %s", loc)
+	}
+	return loc.RequestURI()
+}
+
+// Callback delivers the provider's redirect to the CP.
+func (b *Browser) Callback(pathQuery string) *Response {
+	b.H.T.Helper()
+	return b.Do(http.MethodGet, pathQuery, nil)
+}
+
+// Login signs sub in at issuer and fails the test unless a session results.
+func (b *Browser) Login(issuer, sub string) {
+	b.H.T.Helper()
+	resp := b.Callback(b.Authorize(b.StartLogin(issuer, ""), sub))
+	if resp.Status != http.StatusFound || b.Jar["__Host-lem_session"] == "" {
+		b.H.T.Fatalf("login as %s at %s: %d %s", sub, issuer, resp.Status, resp.Body)
+	}
+}
+
+// StepUp re-authenticates the current session as sub and fails the test
+// unless it succeeds.
+func (b *Browser) StepUp(sub string) {
+	b.H.T.Helper()
+	if resp := b.Callback(b.Authorize(b.StartStepUp(), sub)); resp.Status != http.StatusFound {
+		b.H.T.Fatalf("step-up as %s: %d %s", sub, resp.Status, resp.Body)
+	}
+}
+
+// Me returns GET /v1/me.
+func (b *Browser) Me() (status int, tenantID, userID string) {
+	b.H.T.Helper()
+	resp := b.Do(http.MethodGet, "/v1/me", nil)
+	var me struct {
+		User   struct{ ID string } `json:"user"`
+		Tenant struct{ ID string } `json:"tenant"`
+	}
+	if resp.Status == http.StatusOK {
+		resp.JSON(b.H.T, &me)
+	}
+	return resp.Status, me.Tenant.ID, me.User.ID
+}
+
+// Agent is an enrolling agent: a device key and an address.
+type Agent struct {
+	H    *Harness
+	Pub  ed25519.PublicKey
+	Priv ed25519.PrivateKey
+	IP   string // sent as X-Real-IP (the harness trusts proxy headers)
+}
+
+// NewAgent makes an agent with a fresh key.
+func (h *Harness) NewAgent(ip string) *Agent {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+	return &Agent{H: h, Pub: pub, Priv: priv, IP: ip}
+}
+
+// Post sends an agent request (no cookie, no Origin).
+func (a *Agent) Post(path string, body any) *Response {
+	a.H.T.Helper()
+	hdr := http.Header{}
+	if a.IP != "" {
+		hdr.Set("X-Real-IP", a.IP)
+	}
+	return a.H.Do(Request{Method: http.MethodPost, Path: path, Body: body, Header: hdr})
+}
+
+// StartWith starts an enrollment with a given public key.
+func (a *Agent) StartWith(pub []byte) *Response {
+	a.H.T.Helper()
+	return a.Post("/v1/enrollments", map[string]any{
+		"device_pub": protocol.EncodeBase64URL(pub),
+		"hints":      map[string]string{"hostname": "box", "os": "linux", "agent_version": "0.1.0"},
+	})
+}
+
+// Start starts an enrollment with the agent's key and fails unless 201.
+func (a *Agent) Start() wire.EnrollmentStartResponse {
+	a.H.T.Helper()
+	resp := a.StartWith(a.Pub)
+	if resp.Status != http.StatusCreated {
+		a.H.T.Fatalf("start: %d %s", resp.Status, resp.Body)
+	}
+	return Body[wire.EnrollmentStartResponse](a.H.T, resp, "enrollment.start.response")
+}
+
+// Exchange polls once.
+func (a *Agent) Exchange(deviceCode string) *Response {
+	a.H.T.Helper()
+	return a.Post("/v1/enrollments/exchange", map[string]string{"device_code": deviceCode})
+}
+
+// Approved polls (advancing the clock past the interval) until approved.
+func (a *Agent) Approved(deviceCode string) wire.EnrollmentExchangeResponse {
+	a.H.T.Helper()
+	a.H.Clock.Advance(enroll.PollInterval + time.Second)
+	resp := a.Exchange(deviceCode)
+	if resp.Status != http.StatusOK {
+		a.H.T.Fatalf("exchange: %d %s", resp.Status, resp.Body)
+	}
+	return Body[wire.EnrollmentExchangeResponse](a.H.T, resp, "enrollment.exchange.response")
+}
+
+// SignConfirm signs M_confirm with key.
+func SignConfirm(t testing.TB, key ed25519.PrivateKey, start wire.EnrollmentStartResponse, devicePub []byte, decision, tenantID, ownerID string) string {
+	t.Helper()
+	challenge, err := protocol.DecodeBase64URL(start.EnrollChallenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := protocol.EnrollConfirm{
+		CPOrigin: Origin, EnrollmentID: start.EnrollmentID, DevicePub: [32]byte(devicePub),
+		EnrollChallenge: [32]byte(challenge), Decision: decision, TenantID: tenantID, OwnerUserID: ownerID,
+	}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return protocol.EncodeBase64URL(ed25519.Sign(key, msg))
+}
+
+// Confirm sends a signed decision.
+func (a *Agent) Confirm(deviceCode, decision, sig string) *Response {
+	a.H.T.Helper()
+	return a.Post("/v1/enrollments/confirm", map[string]string{
+		"device_code": deviceCode, "decision": decision, "sig": sig,
+	})
+}
+
+// Lookup is POST /v1/enrollments/lookup.
+func (b *Browser) Lookup(userCode string) *Response {
+	b.H.T.Helper()
+	return b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": userCode})
+}
+
+// Approve approves a user code into a tenant as the approval page does:
+// a lookup first, whose enrollment_id the approval echoes (a failed lookup
+// is returned as is). extra adds or overrides members (alias defaults to
+// "box"; "enrollment_id" skips the lookup).
+func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
+	b.H.T.Helper()
+	body := map[string]string{"user_code": userCode, "tenant_id": tenantID, "alias": "box"}
+	for k, v := range extra {
+		body[k] = v
+	}
+	if _, given := body["enrollment_id"]; !given {
+		lk := b.Lookup(userCode)
+		if lk.Status != http.StatusOK {
+			return lk
+		}
+		body["enrollment_id"] = Body[wire.EnrollmentLookupResponse](b.H.T, lk, "enrollment.lookup.response").EnrollmentID
+	}
+	return b.Do(http.MethodPost, "/v1/enrollments/approve", body)
+}
+
+// Enroll runs the whole flow for a signed-in browser and returns the
+// confirm response.
+func Enroll(t testing.TB, b *Browser, a *Agent, extra map[string]string) wire.EnrollmentConfirmResponse {
+	t.Helper()
+	_, tenant, _ := b.Me()
+	s := a.Start()
+	if resp := b.Approve(s.UserCode, tenant, extra); resp.Status != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
+	}
+	ex := a.Approved(s.DeviceCode)
+	sig := SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
+	resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig)
+	if resp.Status != http.StatusOK {
+		t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
+	}
+	return Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
+}
+
+// MachineCount counts machines in the database.
+func (h *Harness) MachineCount() int {
+	h.T.Helper()
+	var n int
+	if err := h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM machines`).Scan(&n); err != nil {
+		h.T.Fatal(err)
+	}
+	return n
+}

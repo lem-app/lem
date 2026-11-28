@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// migration is one forward-only schema step. Applied migrations are never
+// edited: Open compares each applied step's checksum with the code's, and
+// refuses a database whose history differs or that is newer than the code.
+type migration struct {
+	version int
+	name    string
+	sql     string
+}
+
+// migrations is the schema history. Append only.
+//
+// What the schema holds is ADR-0002 §3's list for the CP, less what the next
+// task adds (connections), and nothing else: no sharing tables, no resource
+// payloads, no provider tokens, no device private keys. Secrets the CP only
+// compares (session cookie, device code, user code, preauth cookie and
+// state, nonce, continuity tokens) are stored as SHA-256 hashes. The PKCE
+// verifier is the exception: it must be sent to the token endpoint, so it is
+// kept in clear for at most the 10 minutes of a sign-in attempt.
+var migrations = []migration{
+	{1, "control core: identity, tenants, sessions, machines, enrollment, audit, signing keys", `
+CREATE TABLE users (
+	id             TEXT PRIMARY KEY,
+	issuer         TEXT NOT NULL,
+	subject        TEXT NOT NULL,
+	email          TEXT NOT NULL DEFAULT '',
+	email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
+	display_name   TEXT NOT NULL DEFAULT '',
+	status         TEXT NOT NULL CHECK (status IN ('active', 'disabled')),
+	created_at     INTEGER NOT NULL,
+	UNIQUE (issuer, subject)
+) STRICT;
+
+CREATE TABLE tenants (
+	id          TEXT PRIMARY KEY,
+	kind        TEXT NOT NULL CHECK (kind = 'personal'),
+	name        TEXT NOT NULL,
+	personal_of TEXT NOT NULL UNIQUE REFERENCES users (id),
+	created_at  INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE memberships (
+	tenant_id  TEXT NOT NULL REFERENCES tenants (id),
+	user_id    TEXT NOT NULL REFERENCES users (id),
+	role       TEXT NOT NULL CHECK (role = 'owner'),
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (tenant_id, user_id)
+) STRICT;
+
+CREATE TABLE login_attempts (
+	cookie_hash    BLOB PRIMARY KEY,
+	state_hash     BLOB NOT NULL,
+	nonce_hash     BLOB NOT NULL,
+	pkce_verifier  TEXT NOT NULL,
+	issuer_slug    TEXT NOT NULL,
+	return_to      TEXT NOT NULL,
+	step_up_sid    TEXT,
+	client_net     TEXT NOT NULL,
+	created_at     INTEGER NOT NULL,
+	expires_at     INTEGER NOT NULL
+) STRICT;
+CREATE INDEX login_attempts_net ON login_attempts (client_net, expires_at);
+
+CREATE TABLE sessions (
+	token_hash          BLOB PRIMARY KEY,
+	sid                 TEXT NOT NULL UNIQUE,
+	user_id             TEXT NOT NULL REFERENCES users (id),
+	auth_time           INTEGER,
+	created_at          INTEGER NOT NULL,
+	last_seen_at        INTEGER NOT NULL,
+	idle_expires_at     INTEGER NOT NULL,
+	absolute_expires_at INTEGER NOT NULL,
+	revoked_at          INTEGER
+) STRICT;
+CREATE INDEX sessions_user ON sessions (user_id);
+
+CREATE TABLE enrollments (
+	id                  TEXT PRIMARY KEY,
+	device_code_hash    BLOB NOT NULL UNIQUE,
+	user_code_hash      BLOB NOT NULL UNIQUE,
+	device_pub          BLOB NOT NULL CHECK (length(device_pub) = 32),
+	enroll_challenge    BLOB NOT NULL CHECK (length(enroll_challenge) = 32),
+	hint_hostname       TEXT NOT NULL DEFAULT '',
+	hint_platform       TEXT NOT NULL DEFAULT '',
+	start_ip            TEXT NOT NULL,
+	start_net           TEXT NOT NULL,
+	status              TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'confirmed', 'denied')),
+	tenant_id           TEXT REFERENCES tenants (id),
+	approver_user_id    TEXT REFERENCES users (id),
+	alias               TEXT,
+	replaces_machine_id TEXT REFERENCES machines (id),
+	poll_interval       INTEGER NOT NULL,
+	last_poll_at        INTEGER,
+	created_at          INTEGER NOT NULL,
+	expires_at          INTEGER NOT NULL,
+	approved_at         INTEGER,
+	consumed_at         INTEGER
+) STRICT;
+CREATE INDEX enrollments_pending_net ON enrollments (start_net, status, expires_at);
+
+CREATE TABLE machines (
+	id                      TEXT PRIMARY KEY,
+	tenant_id               TEXT NOT NULL REFERENCES tenants (id),
+	owner_user_id           TEXT NOT NULL REFERENCES users (id),
+	alias                   TEXT NOT NULL,
+	public_key              BLOB NOT NULL CHECK (length(public_key) = 32),
+	key_version             INTEGER NOT NULL CHECK (key_version BETWEEN 1 AND 4294967295),
+	status                  TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+	policy_epoch            INTEGER NOT NULL DEFAULT 0 CHECK (policy_epoch >= 0),
+	continuity_cur_hash     BLOB,
+	continuity_pending_hash BLOB,
+	enrollment_id           TEXT NOT NULL REFERENCES enrollments (id),
+	enrolled_at             INTEGER NOT NULL,
+	revoked_at              INTEGER
+) STRICT;
+-- ADR-0002 §6: the unique index on Machine.pub is the second guard on confirm.
+CREATE UNIQUE INDEX machines_public_key ON machines (public_key);
+CREATE INDEX machines_tenant ON machines (tenant_id);
+
+-- Every key any machine ever held (§3): a recorded key is never admitted again.
+CREATE TABLE machine_keys (
+	public_key  BLOB PRIMARY KEY CHECK (length(public_key) = 32),
+	machine_id  TEXT NOT NULL REFERENCES machines (id),
+	key_version INTEGER NOT NULL,
+	state       TEXT NOT NULL CHECK (state IN ('current', 'replaced')),
+	added_at    INTEGER NOT NULL,
+	UNIQUE (machine_id, key_version)
+) STRICT;
+
+CREATE TABLE audit_events (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	at            INTEGER NOT NULL,
+	type          TEXT NOT NULL,
+	actor_user_id TEXT,
+	tenant_id     TEXT,
+	machine_id    TEXT,
+	enrollment_id TEXT,
+	session_sid   TEXT,
+	kid           TEXT,
+	client_ip     TEXT,
+	reason        TEXT
+) STRICT;
+CREATE INDEX audit_events_tenant ON audit_events (tenant_id, id);
+
+-- Metadata only: the private key lives in a file (ADR-0002 §3, Q5).
+CREATE TABLE signing_keys (
+	kid          TEXT PRIMARY KEY,
+	public_key   BLOB NOT NULL UNIQUE CHECK (length(public_key) = 32),
+	state        TEXT NOT NULL CHECK (state IN ('active', 'withdrawn')),
+	created_at   INTEGER NOT NULL,
+	withdrawn_at INTEGER
+) STRICT;
+`},
+	{2, "enrollment hints as the wire contract names them", `
+ALTER TABLE enrollments RENAME COLUMN hint_platform TO hint_os;
+ALTER TABLE enrollments ADD COLUMN hint_agent_version TEXT NOT NULL DEFAULT '';
+`},
+}
+
+func checksum(m migration) []byte {
+	h := sha256.Sum256([]byte(m.name + "\x00" + m.sql))
+	return h[:]
+}
+
+// ErrNewerSchema is returned for a database written by a newer binary.
+var ErrNewerSchema = errors.New("store: database schema is newer than this binary")
+
+// ErrSchemaHistory is returned when an applied migration differs from the
+// code's migration of the same version.
+var ErrSchemaHistory = errors.New("store: applied migration differs from this binary's")
+
+// migrate applies every missing migration, each in its own transaction.
+// Re-running it on an up-to-date database changes nothing.
+func migrate(ctx context.Context, db *sql.DB, steps []migration) error {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version    INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		checksum   BLOB NOT NULL,
+		applied_at INTEGER NOT NULL
+	) STRICT`); err != nil {
+		return fmt.Errorf("store: create schema_migrations: %w", err)
+	}
+	applied := map[int][]byte{}
+	rows, err := db.QueryContext(ctx, `SELECT version, checksum FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return fmt.Errorf("store: read schema_migrations: %w", err)
+	}
+	maxApplied := 0
+	for rows.Next() {
+		var v int
+		var sum []byte
+		if err := rows.Scan(&v, &sum); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: read schema_migrations: %w", err)
+		}
+		applied[v] = sum
+		maxApplied = max(maxApplied, v)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: read schema_migrations: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: read schema_migrations: %w", err)
+	}
+	if len(steps) > 0 && maxApplied > steps[len(steps)-1].version {
+		return ErrNewerSchema
+	}
+	for i, m := range steps {
+		if m.version != i+1 {
+			return fmt.Errorf("store: migration %d is numbered %d", i+1, m.version)
+		}
+		if sum, ok := applied[m.version]; ok {
+			if string(sum) != string(checksum(m)) {
+				return fmt.Errorf("%w: version %d", ErrSchemaHistory, m.version)
+			}
+			continue
+		}
+		if err := applyOne(ctx, db, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyOne(ctx context.Context, db *sql.DB, m migration) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: migration %d: %w", m.version, err)
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+		return fmt.Errorf("store: migration %d (%s): %w", m.version, m.name, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, unixepoch())`,
+		m.version, m.name, checksum(m)); err != nil {
+		return fmt.Errorf("store: migration %d: record: %w", m.version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: migration %d: commit: %w", m.version, err)
+	}
+	return nil
+}

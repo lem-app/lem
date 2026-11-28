@@ -152,6 +152,18 @@ them are `lem-config.js`, `lem-label.js`, `lem-frame.js`, `app-frame.js`,
 retired shared worker) are unchanged: the dashboard (`web/dashboard`)
 replaces them, and they stay prune candidates.
 
+### `lem-control: mount the control core beside the upstream handlers`
+
+Reason: serve Lem's control core (`internal/cp`: OIDC sign-in, sessions,
+tenants, enrollment) from the same binary, under `/auth/` and `/v1/`. No
+upstream behaviour changes: with no `LEM_*` variable set the core is not
+mounted and the binary is the upstream server; label hosts are still routed
+before the mux, so they never reach the core.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | After the `/` static route, one call to `mountControlCore(mux, logger)` (exit 1 on error) and a deferred close. The function lives in the new Lem file `cmd/lem-control/core.go`. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -239,7 +251,11 @@ connector's second attempt without it.
   pass (checked 2026-11-28). `TestDiscoverAgainstRealTmux` passes either
   way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
   assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
-  belongs with the code that replaces `share` (ADR-0004 §4.1).
+  belongs with the code that replaces `share` (ADR-0004 §4.1). Lem's
+  terminal provider (`internal/agent/resources/internal/tmux`, a new Lem package)
+  does both, and `TestObserveFormatSurvivesNoLocale` checks it.
+  It imports `internal/agent/streamtype.ShellHandler` unmodified; no
+  imported file is changed by it.
 
 ## Baseline test results
 

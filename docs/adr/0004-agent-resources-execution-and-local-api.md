@@ -266,7 +266,10 @@ Rules:
     and is refused as a replay (ADR-0002 §8.3). The same key and the same hash then return the
     existing operation.
   - `Error.Retryable` means "a new request may succeed".
-  - Finished operations are kept for 30 days (decision 9).
+  - Finished operations are kept for 30 days (decision 9), and at most 256 of them, of which at
+    most 32 refused ones (failed before they ran: invalid args, `busy`, `too_large`). Refused ones
+    are dropped first; running ones never. A resend whose operation was dropped runs again under
+    its key. The journal keeps the history.
 - **Serialisation.**
   - One worker per resource. Operations on different resources run concurrently.
   - A second mutating operation on a resource with one queued or running fails immediately with `busy`, carrying the active operation's ID.
@@ -339,13 +342,22 @@ type TerminalProvider interface {
     // Create is idempotent on id: if lem-<id> already exists on the current server, it returns its status.
     Create(ctx context.Context, id string, spec TerminalSpec) (TerminalStatus, error)
     // Observe uses one tmux call. Unreachable tmux gives err=unavailable and no state changes.
-    // orphans lists lem-trm_* sessions with no row.
-    Observe(ctx context.Context, ids []string) (map[string]TerminalStatus, []string /*orphans*/, error)
+    // recorded is what the agent recorded for each terminal, keyed by ID (session name, initial
+    // pane, server PID and start time, boot ID): the §4.1.2 positive-evidence rules compare
+    // against it. orphans lists lem-trm_* sessions with no entry.
+    Observe(ctx context.Context, recorded map[string]TerminalLocal) (map[string]TerminalStatus, []string /*orphans*/, error)
     // Stop is idempotent: an absent session returns nil.
     Stop(ctx context.Context, id string) error
     Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
+    // Adopt records a surviving session's local facts (its first pane as the initial pane, the
+    // current server, the boot ID): for adoption after state loss (§8) and for a terminal.create
+    // interrupted after new-session (§3.4 restart rule).
+    Adopt(ctx context.Context, id string) (TerminalStatus, error)
 }
 ```
+
+`Create` and `Adopt` return the local facts in `TerminalStatus.Local` (never sent) for the agent to
+persist.
 
 A later container provider returns `podman exec -it … tmux attach …` from `Attach`, and the interface does not change.
 
@@ -370,7 +382,10 @@ A later container provider returns `podman exec -it … tmux attach …` from `A
 
 **`tmux.conf`, which Lem owns.**
 
-- Set: `status off`, `history-limit 10000`, `update-environment ""`, `set-clipboard off`, `default-terminal tmux-256color`.
+- Set: `exit-empty off`, `status off`, `history-limit 10000`, `update-environment ""`, `set-clipboard off`, `default-terminal tmux-256color`.
+  `exit-empty off` keeps the server up when the last session ends: an exit with status 0 is not
+  restarted by `Restart=on-failure`. `-D` already behaves this way on tmux 3.3a; the line states
+  the intent (review 1).
 - The prefix and copy-mode stay at tmux defaults (decision 9).
 - `remain-on-exit` is **not** set globally (§4.1.2).
 
@@ -396,17 +411,33 @@ new-session -d -P -F '#{pane_id} #{pid}' -s lem-<id> -x C -y R -c <cwd> -- <shel
 - argv has at least two elements, so tmux execs it directly; a single-element argv runs through `sh -c` [V tmux 3.4].
 - The agent records the initial pane ID and the server PID, then runs `set-option -p -t <pane> remain-on-exit on` on that pane only [V tmux 3.4].
 
-**Observe.** One call:
+**Observe.** One client invocation of two commands, with `-u` like every client:
 
 ```text
-list-panes -a -F '#{session_name}\t#{pane_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pid}'
+display-message -p 'lem|S|#{pid}|#{start_time}' ;
+list-panes -a -F 'lem|P|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{session_name}'
 ```
+
+- **Format.** Fields are separated by `|`, which tmux prints unchanged in any locale. Every line
+  starts with a fixed tag, and the session name, the only free text, comes last. A tab is not
+  used: without a UTF-8 locale tmux prints it as `_` [V tmux 3.3a], which is how the fork's share
+  code came to misread live shares. tmux escapes control characters in `-F` output, so a session
+  name cannot inject a line (review 1).
+- **Server line.** On a server with no sessions, `list-panes -a` fails with `no current target`
+  and prints nothing. The server line is printed regardless, so the server PID and `start_time`
+  that the rules below need are always known.
 
 - **Session with at least one live pane:** `running`.
   - Users may open windows and splits (the prefix is enabled), and the agent **never kills a session that still has a live pane**.
   - If the initial pane is dead while other panes live, the agent kills that one dead pane [V tmux 3.4: the session survives].
 - **Session with no live pane:** `exited`, with the initial pane's code. The agent then kills the session, which holds no live work.
   - `#{pane_dead_status}` is empty when a shell dies by signal; the agent then reads `#{pane_dead_signal}`, and `ExitCode` stays nil [A].
+  - **Dead before reaped.** tmux can mark a pane dead (its PTY closed) before it has reaped the
+    process: `pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty,
+    sometimes for seconds [V tmux 3.3a]. A dead initial pane in that state is left alone for one
+    pass, so its exit code is not lost by killing the session too early. If it is still dead on the
+    next pass it is handled as dead, with `ExitCode` nil. No live work is touched; the cost is up to
+    one reconciler interval of delay.
 - **Session absent from a reachable server with the same PID:** `exited`, with the code unknown.
   - The user closed the last window or ran `kill-session`; or the dead initial pane was removed and then the last split exited, at which point tmux destroys the session itself [V tmux 3.4: `has-session` fails, server PID unchanged].
 - **`lost` only on positive evidence:**
@@ -482,6 +513,9 @@ type UpstreamResolver interface {
 - The owner approves another UID by re-submitting with `listener_uid` set to the UID shown (a new key). The dashboard shows the UID before asking.
 - If a connect succeeds but no row matches (for example Docker DNAT with no userland proxy), the result reports `listener: none`. The owner can pin `listener_uid: "none"`, which then **requires** that no matching row exists.
 - From then on, a different UID — or a row appearing where `none` was pinned — fails `foreign_listener`.
+- With a UID pinned and **no** matching row, the dial is refused before connect (reported as
+  unavailable; reachability `unreachable`). The agent does not connect to something it cannot
+  attribute to the pinned UID. A Docker DNAT target, which has no row, needs the `none` pin.
 - A local user who binds a freed port therefore cannot receive the owner's cookies, while existing services owned by other UIDs remain publishable with explicit approval.
 
 **Row-matching rule.** Only `LISTEN` rows (`st == 0A`) on the same port count. For a dial to address `A`, the agent matches in this order, and the first precedence level with a match wins:
@@ -649,6 +683,19 @@ needs, filtered as for `http` (§4.2): `cookie` (from the resource origin's jar)
 `sec-websocket-protocol`. The agent dials with them and returns the selected subprotocol to the
 browser. For `http` and `websocket`, the agent sends the route's literal upstream address
 (`Target.Addr`) as `Host`, as the fork already does [V `http.go:500`].
+
+*Ruling (architect, review 1): `Origin`.* For `http` and `websocket` the agent applies ADR-0003 §6.2's
+`Origin` rule, in `loopback.Upstream`:
+- **Own origin.** The app's own origin is computed from the agent's configuration and the lease's
+  principal and single resource, never from the stream open.
+- **Rewrite.** An exactly matching `Origin`, and the origin part of a same-origin `Referer`, become
+  the upstream's own origin, `http://<Target.Addr>`.
+- **Refuse.** An unsafe method or WebSocket upgrade with any other `Origin` present (`null`
+  included) is refused before the dial, with `permission_denied` (a 403 for the browser). A
+  method-override header (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`) makes
+  any method unsafe.
+- **Pass.** A safe method with a foreign `Origin`, and any request without one, are forwarded
+  unchanged.
 
 ```go
 func (r *Router) AdmitStream(l authz.Lease, typ string, res resource.Ref, mode AttachMode) (Binding, error)
@@ -853,7 +900,7 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 
 **Never sent:** cwd, argv, environment, tmux names, PIDs, terminal bytes, HTTP content or paths, stderr, `Error.Detail`.
 
-**Local journal.** `journal.log` (0600, kept 30 days) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
+**Local journal.** `journal.log` (0600, kept 30 days, rotated at 10 MiB to `.1` and `.2`, so at most 30 MiB) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. An admitted `app.open`, one per HTTP request, is journalled once per lease (permit and resource); every refusal is journalled. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
 
 ## 10. Local API and `lem` CLI (P5; not in the ALPHA)
 

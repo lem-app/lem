@@ -1,0 +1,366 @@
+# ADR-0004 implementation notes: the agent's resource side
+
+What `internal/agent/resources/...` (branch `feat/agent-resources`) reads differently from,
+or adds to, ADR-0004 revision 2 and the wire contract (`docs/protocol/messages.md`). Where the
+two disagree on a message shape, the wire contract wins. Each item says what the code does;
+items marked **[amend]** propose a change to the ADR text.
+
+Package layout: `resource` (model, IDs, §7 errors), `provider` (interfaces), `state`
+(`state.json`, journal), and the façade `resources` (`Manager`, see its package doc for the
+wiring). Since review 1 (F9) the providers are internal and cannot be imported from outside:
+`internal/tmux` (terminal provider, unit templates), `internal/attach` (§4.1.3 adapter over the
+fork's `ShellHandler`) and `internal/loopback` (app upstream, dial guard).
+
+## A. Interfaces
+
+**A1. `Observe` takes what was recorded.** §4.1 gives `Observe(ctx, ids []string)`, but the
+positive-evidence rules (§4.1.2) compare the boot ID, server PID and start time with the values
+recorded at creation, which only the agent has. The code takes
+`recorded map[id]TerminalLocal`; the IDs are its keys. **[amend]**
+
+**A2. `Adopt` is part of `TerminalProvider`.** State-loss adoption (§8) and the restart rule for an
+interrupted `terminal.create` (§3.4) both need the local facts of a surviving session (its first
+pane as the initial pane, the server identity). The ADR names the behaviour but no method.
+**[amend]**
+
+**A3. `Create` returns the local facts.** `TerminalStatus.Local` (`json:"-"`) carries the session
+name, initial pane, server PID and start time, and boot ID for the agent to persist; §3.2 lists
+them only as a comment.
+
+**A4. The façade takes a `Lease` for streams and a `Grant` for operations,** as §6.3's
+`AdmitStream`/`AdmitOp` do. Operation grants are checked for expiry against CP time, so the
+manager is given `PermitVerifier.CPNow` (ADR-0002 note C5: `NotAfter` is CP time).
+
+**A5. `ApplyOperation` takes the request bytes as well as the verified document.** Idempotency
+compares the agent's own `RequestHash` of the exact bytes (§3.4); `OperationRequest` does not
+carry it. The bytes must be the ones given to `ForOperationRequest`.
+
+## B. tmux
+
+**B1. Output format.** §4.1.2 writes the observe format with tabs. tmux prints a tab as `_` when
+its client has no UTF-8 locale (the fork's share bug, `docs/fork/UPSTREAM.md`); the test
+`TestTmuxTabsWithoutUTF8Locale` shows it on the image's tmux 3.3a. Lem's formats separate fields
+with `|`, start each line with a fixed tag, and put the session name (the only free text) last,
+and every client also runs with `-u`. `TestObserveFormatSurvivesNoLocale` parses the same output
+with and without a locale and without `-u`. **[amend]**
+
+**B2. "One tmux call" is one client invocation of two commands:** `display-message -p` for the
+server PID and start time, then `list-panes -a`. On a server with no sessions `list-panes -a`
+fails with `no current target` and prints nothing, so without the first command the PID, which
+the absent-with-same-PID rule needs, is unknown. The code treats that error, with the server line
+present, as "no sessions". `start_time` is part of the server identity as §4.1.2 says.
+
+**B3. `exit-empty off` in `tmux.conf`.** Not in the §4.1.1 list. Without it a server whose last
+session ends may exit with status 0, which `Restart=on-failure` does not restart, and every later
+`terminal.create` is unavailable. (tmux 3.3a under `-D` kept running in a quick check, but the
+option documents the intent and costs nothing.) **[amend]**
+
+**B4. Paths the ADR leaves open.** `<lem>/tmux.conf` is `%E/lem/tmux.conf`
+(`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/agent/resources/tmux/units/`
+(embedded as `tmux.Units`), with `@TMUX_BIN@` and `@LEM_BIN@` for the installer to fill in; the
+agent's `ExecStart` is `@LEM_BIN@ agent run`, the P5 CLI name.
+
+**B5. A pane can be dead before tmux has its status.** On tmux 3.3a in the test container,
+`pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty, sometimes for
+seconds. Acting on that would kill the session and lose the exit code, so a dead initial pane
+without either is left alone for one pass (`Classify`'s `seenDead`). On the next pass it is
+handled as dead, with `ExitCode` nil. This is not in the ADR. **[amend]**
+
+**B6. Exit code beside live panes.** When the initial pane is dead and other panes are still live,
+its code is recorded in `ExitCode` while the terminal stays `running`, and the pane is killed.
+
+**B7. `Attach` checks the session** with `has-session -t =lem-<id>`. An absent session is
+`unavailable` ("terminal session is not running"), the step-6 code. The reconciler then settles
+the state.
+
+**B8. Passwd lookup.** `getpwuid(3)` is read through `getent passwd <uid>` (so NSS sources count,
+without cgo), falling back to `/etc/passwd`. The home directory comes from the same entry.
+
+**B9. T8 cannot be written as stated.** Terminal IDs are fixed-length ULIDs, so a valid ID is
+never a prefix of another one. The test plants a raw session `lem-<id>X` and checks that
+`Stop(<id>)` leaves it alone and that `Attach` does not prefix-match it.
+
+## C. Apps
+
+**C1. A pinned UID with no matching row refuses the dial.** §4.2 does not say what happens when a
+UID is pinned and no listener row matches. The guard refuses before connect (`not_listening`,
+reported as unavailable or unreachable) rather than connect to something it cannot attribute. A
+Docker DNAT target needs the `none` pin.
+
+**C2. Approval cases left open.** If `listener_uid: U` is sent and a connect succeeds with no
+matching row, the result is `foreign_listener` with `listener: "none"`. With ambiguous rows
+(`SO_REUSEPORT`, different UIDs), `foreign_listener` carries no `listener`, because no single UID
+can be approved.
+
+**C3. Origin versus Host.** §6.3 forwards the browser's `origin` (the resource origin) on a
+WebSocket open, while `Host` is the literal upstream. An upstream that checks Origin against Host
+refuses the upgrade: gorilla's default `CheckOrigin` does, and so may dev servers' HMR sockets. The
+test sets `CheckOrigin` explicitly. Whether the agent should rewrite Origin is for ADR-0003 and the
+first real-app test (PLAN P4), not this code. **Flag.**
+
+**C4. X-Forwarded-For.** It is "kept" from the fork as follows: set from a client IP the
+integration passes to `OpenAppStream` (for example the ICE remote address), and otherwise removed.
+The browser's value is never forwarded.
+
+**C5. One HTTP transport per app,** shared by its streams, so connections are pooled. The guard
+runs on each new dial, and a pooled connection is reused only while the app exists: `app.delete`
+closes the idle connections and every stream.
+
+**C6. Framing is the integration task's.** The fork's HTTP and WebSocket handlers interleave SWSP
+framing with the probe, rebind, dynamic-target and Service-Worker header logic that §4.2 deletes,
+so they do not sit cleanly behind the façade. `loopback.Upstream` offers `RoundTrip` (an
+`http.RoundTripper` that follows nothing) and `DialWebSocket`.
+
+## D. Operations and state
+
+**D1. A create that never became a terminal leaves no row.** If `terminal.create` fails with
+`invalid_argument` (cwd) or `unsupported` (no tmux, no user manager), the `starting` row written
+ahead is removed in the final write, not kept as `failed` for 30 days. Any other failure (internal,
+unavailable) leaves the row `failed`, as §5 says.
+
+**D2. Early failures are persisted operations.** Invalid args, `busy` and `too_large` are recorded
+as failed operations under their key, so the same key returns the same failure (T24). A resend
+with a new key re-runs. `idempotency_mismatch` is not recorded, since the key is already taken.
+
+**D3. No `queued` state in practice.** Alpha operations run synchronously, so the accept callback
+reports `running`. The restart rule still fails any `queued` operation as interrupted.
+
+**D4. Busy carries the active operation** in `Error.ActiveOp`. The wire `op_error` has no member
+for it, so it stays local. **[amend wire or ADR]**
+
+**D5. Restart reconciliation can wait for tmux.** If tmux is unreachable at start, the pending
+terminal operations cannot be checked. New operations are then refused as unavailable ("agent is
+reconciling") until a reconciler pass completes the check.
+
+**D6. `state_lost` is reported for one agent run.** `hello.degraded:"state_lost"` comes from the
+`Opened` result of the run that found the loss. It is not persisted, because the new `state_id`
+already tells the control plane.
+
+**D7. Degraded (`newer_schema`).**
+- *Replaced by F8.* `hello.state_id` is the newer file's own `state_id`, peeked like the schema.
+  (This used to be a fresh random ID on every `hello`, which made each reconnect look like state
+  loss.)
+- `ResourceExists` answers true for any well-formed ID, so a stream reaches the façade and gets
+  `state_unavailable` (T29) instead of a verifier `resource` rejection.
+- The policy epoch and revocations are unknown in this state, so `PolicyEpochMax` reads as the
+  maximum and `Revoked` as true, and the verifier accepts nothing.
+
+**D8. Revocation retention.** §6.2 prunes on `not_after`. The code stores
+`not_after = cp_now + protocol.RevocationRetention` (180 s, ADR-0002 note B14), because a
+`policy.revoke` may name a permit the agent has never seen.
+
+**D9. Rows and fields.**
+- `state.json` stores each operation's `Error.Detail` locally; it never reaches a control message.
+- Ended terminals carry `ended_at` for the 30-day retention.
+- Inventory clamps `exit_code` to 0..255 and `attached` to the wire's 0..64.
+- Labels follow the wire `label` format, which also refuses bidi and invisible characters.
+
+**D10. `hello.capabilities` includes a `host` provider** with `host.linger` when
+`/var/lib/systemd/linger/<user>` exists (§11). The wire contract lists the capability; ADR-0004 §4
+does not.
+
+## E. Tests
+
+**E1. Where the T-rows are.**
+- In-package, against a real tmux on a private socket as uid 10001, or against loopback sockets:
+  T1, T2, T3, T6, T7, T8, T11, T12, T16, T17, T19, T20, T21, T24, T25, T26, T27, T29, T30, T31,
+  T35 and T38.
+- Run here at process level, with an ⊕ part left: T4 (agent restart: same shell PID, attachable),
+  T5, T9, T10 (with the unit's own `ExecStart`), T13 (tmux client counts), T14/T15 (journal,
+  `state.json` and encoded control messages) and T32 (lease end).
+- T18 uses a fake `/proc` root to stand in for a second UID, over real listeners. The real
+  second-UID run is ⊕.
+
+**E2. Left to the transport and integration tasks.**
+- T22's SYN routing: a SYN without `type` reaching the app wrapper.
+- T23: no TCP listener and no mDNS socket in the running agent.
+- T33: message caps and version on the control channel.
+- T34: `inventory.ack` changes nothing. The façade has no inbound inventory method at all.
+- T36's process exit (`CheckDir` returns the error).
+- T37: control-plane contract.
+- The ⊕ runs under a real user manager, including `journalctl --user` for T14 and
+  `policy.revoke` → `PolicyChanged` → `Lease.Done()` for T32.
+
+**E3. Mutation runs.** Each control was removed on its own, the named test was run in the test
+image, and it failed every time; the source was then restored. The driver was a scratch script,
+not committed. Here is what each run showed:
+
+| # | Control removed | Test | Failure observed |
+|---|---|---|---|
+| M1 | `-N` in `ClientArgs` | T9 | `create with no server` succeeded: the agent started a server |
+| M2 | `=` in session targets | T8 | `Stop(<id>)` killed `lem-<id>X` |
+| M3 | resolved-cwd check | T11 | a symlink to a `#(…)` directory accepted |
+| M4 | `#` in `ValidateLabel` | T12 | `has#hash` accepted |
+| M5 | owner check (step 2) | T3 | principal B attached |
+| M6 | kind check (step 5) | T2 | `trm` SYN naming `app_…` reached the provider (`invalid_argument`, not `not_found`) |
+| M7 | literal loopback set | T17 | dial to a tampered `127.0.0.2` row connected |
+| M8 | address:port equality | T17 | re-pointed port connected |
+| M9 | dual-stack precedence level | T18 | `[::]:P` not matched for `127.0.0.1:P` |
+| M10 | pinned-UID comparison | T18 | foreign listener connected |
+| M11 | schema peek | T29 | newer-schema file renamed aside as corrupt |
+| M12 | `fchmod` of the temp file | T30 | pre-existing tmp stayed 0644 |
+| M13 | swap after rename | T30 | in-memory state swapped despite a failed rename |
+| M14 | idempotency hash compare | T24 | same key with other args returned the old operation |
+| M15 | `busy` | T27 | a second operation ran concurrently on the same terminal |
+| M16 | live-pane rule | T7 | initial shell's exit ended a session with a live split |
+| M17 | FIN→reset (`OnReset`+`Close`) | T13 | tmux client still attached after 1 s |
+| M18 | persisted revocation lookup | T31 | revoked permit accepted after restart |
+| M19 | transient ≠ lost | T6 | `ECONNREFUSED` made a terminal `lost` |
+| M20 | `X-Lem-*`/`X-Forwarded-*` strip | T21 | upstream received `X-Lem-Token` |
+| M21 | reconcile-before-fail | T26 | a created session's operation became `interrupted` |
+| M22 | scope check (step 3) | T1 | a terminal outside the grant was attachable |
+
+## F. Review 1 (`agent-resources-review-1.md`) and the architect's ruling
+
+ADR-0004's text now matches A1/A2, B1, B3, B5 and C1, each amended in its own commit. D7 is
+replaced by F8.
+
+**F1. `app.delete` closes every stream (S1).**
+- `closeStreams` marks the resource gone under the stream lock. `register` and `transport` refuse a
+  gone resource (the new stream is closed and the open gets `not_found`) and never re-create its
+  transport. `terminal.stop` marks it the same way.
+- Tests:
+  - `TestS1DeleteRacesStreamOpen`, the reviewer's race: 40 cycles, 6 openers during each delete.
+    It now ends with zero surviving streams and zero leaked transports.
+  - `TestS1AdmittedBeforeDeleteRegisteredAfter` pins the window deterministically.
+
+**F2. Resends of finished operations (S2). The contract.**
+- **Façade.** `ApplyOperation` looks up (principal, key) right after §6.3 steps 1–4 and before
+  step 5. A resend whose RequestHash matches gets the existing operation back; a different hash
+  gets `idempotency_mismatch`. Step 5 now also requires the resource to be active, as §6.3 says,
+  so a new `terminal.stop` on an ended terminal is `not_found`.
+- **Verifier.** It has a new optional hook, `VerifierConfig.Replay` (`OperationReplay`).
+  - It is consulted only for an operation permit whose resource `ResourceExists` denies.
+  - It passes §8.3 item 8 only when the request is an exact replay of a *finished* operation: the
+    same principal (the enrolled owner), the same operation key, the same RequestHash and the same
+    target. That is `Manager.OperationReplay`.
+  - Everything else is refused at item 8 exactly as before. `ResourceExists` keeps its meaning
+    ("exists and active"), and nil `Replay` keeps today's behaviour.
+- **Retention.** A replay works for as long as the operation is retained: F4's caps and 30 days.
+
+**F3. `Close` (S3).**
+- `Close` marks the manager closed under the stream lock: no stream registers and nothing is
+  written after that. It then closes every stream and waits on a WaitGroup until every
+  attachment's release callback has run.
+- The detach write is kept, because the attachment count is part of the inventory and needs an
+  `inventory_seq` bump.
+- Tests: `TestCloseWaitsForReleases` makes a release outlast the fork's `ShellHandler.Close` wait.
+  T13 passed 200 of 200 runs under `-race`.
+
+**F4. Operation-log caps (S4).**
+- `MaxFinishedOps = 256` and `MaxRefusedOps = 32`, beside the 30 days. Running operations are never
+  dropped; refused ones are dropped first.
+- The reasoning:
+  - The log exists for idempotency and restart, and the journal keeps the history.
+  - A resend arrives within the 60 s permit lifetime plus the control plane's retries, so 256
+    finished operations reach back far beyond any resend.
+  - A refused operation (bad args, `busy`, `too_large`) is kept only so that the same key returns
+    the same refusal, and 32 is more than a dashboard has in flight.
+  - At about 600 bytes per operation, this keeps `state.json` under about 160 KB however long the
+    agent runs.
+- `State.Clone` is now a field-by-field copy, not a marshal and decode.
+- `TestS4RefusedOperationsAreBounded`, 1,500 refused creates under `-race`:
+  - per-write time 15.4 ms for the first 100, 16.6 ms for the last 100 (fsync included);
+  - `state.json` 20 KB, holding 32 operations.
+
+**F5. Journal bounds (S5).**
+- **Size.** `journal.log` rotates to `.1` and `.2` at `JournalMaxBytes` (10 MiB), so there are at
+  most 3 files and 30 MiB.
+- **Age.** Rotated files older than 30 days are removed; the live file is pruned by line age.
+- **Writes.** The file stays open; each entry marshals only itself (no state is re-marshalled per
+  line) and is capped at 64 KiB.
+- **Prune errors.** `Prune` checks the scanner's error and leaves the file untouched on failure.
+- **App opens.** An admitted `app.open`, one per HTTP request, is journalled once per (permit,
+  resource). Every refusal is journalled.
+
+**F6. Header names are normalised (S6).**
+- Every drop rule matches the name lowercased with `_` folded to `-`, as CGI, WSGI and Rack do for
+  `HTTP_*`. `X_Forwarded_For`, `x_lem_token`, `Keep_Alive` and the like are therefore **stripped**,
+  as their dashed forms are. The rest of the request is forwarded.
+- Stripping rather than refusing keeps one behaviour for both spellings.
+
+**F7. Approvals pin only what was observed (S7).**
+- `listener_uid: U` with U not the agent's UID needs a listener of exactly U right now.
+- `listener_uid: "none"` needs a connect that succeeds with no matching row.
+- Either one, with nothing listening at all, is `invalid_argument`.
+- The agent's own UID needs neither, as before.
+
+**F8. Degraded `hello` (S8).**
+- `state_id` is the newer file's own, peeked alongside the schema, when it is a well-formed id16.
+- Otherwise it is a sentinel: base64url of the first 16 bytes of
+  `SHA-256("lem-degraded-state-id-v1\0" ‖ machine_id)`.
+- Either way, every `hello` reports the same `state_id`.
+
+**F9. The façade is the only door (S9).**
+- The providers are under `resources/internal/`. `Config` takes the tmux binary and socket, and
+  `New` builds the providers itself. `resources.Units`, `TerminalStream` and `AppUpstream` re-export
+  what callers need.
+- **Streams.** `OpenTerminalStream` and `OpenAppStream` take `*protocol.ConnectionLease`. Only the
+  verifier makes a live one: a nil or zero `ConnectionLease` now grants nothing and is already done
+  (a minimal protocol change).
+- **Operations.** `ApplyOperation` takes `protocol.VerifiedOperation`. Its fields are unexported,
+  so only `VerifyOperationRequest` can make one, and it binds the grant, the exact bytes and the
+  document.
+- **Tests.** The tests in this package drive the unexported entry points with test grants, so that
+  the owner and scope checks themselves are exercised. The verifier refuses a non-owner before the
+  façade sees it (ADR-0002 note B10).
+
+**F10. The ruling on `Origin`** (ADR-0003 §6.2, ADR-0004 §6.3).
+- **Configuration.** `Config.Origins` carries the suffix, scheme and port. The app's own origin
+  is ADR-0003 §3's label, computed from cp_origin (`Owner.Issuer`), the lease's principal, the
+  machine ID and the lease's resource. Nothing in the stream open feeds it.
+- **Where the code lives.** The label computation is in the façade (`Origins.AppOrigin`) because
+  no shared implementation or vectors exist yet. It belongs in `internal/protocol`, with vectors,
+  once the control plane computes labels too.
+- **Gap: the agent has no source for the origin suffix.** Enrollment does not deliver it
+  (`enrollment.confirm.response` has no member for it), so the integration task must configure it
+  or the wire contract must add it.
+- **Conflict found in ADR-0003, now amended.** ADR-0003 §6.2 had the worker send
+  `Origin: http://<upstream literal authority>` on attributed non-GET requests, and the agent would
+  now refuse that value. The amendment has the worker send its own origin, which the agent
+  rewrites. The worker change belongs to the runtime task.
+- **Refusals.** A refused `Origin` is `permission_denied`, which the integration maps to a 403.
+
+**F11. Nits.**
+- **N1.** The restart gate now blocks only terminal operations while tmux cannot be asked;
+  app operations run.
+- **N2.** The verifier's check order (existence before principal) is unchanged, because the
+  vectors pin its reason codes. Only the control plane sees the reason.
+- **N3.** `state.json` is the write-ahead record; the journal is written afterwards, and
+  operations interrupted by a restart are journalled without args.
+- **N4.** `tmux -V` is read once per process, and a failure is not cached.
+
+**F12. Mutation runs for review 1.** Each control was removed on its own, and the named test
+failed each time:
+
+| # | Control removed | Test |
+|---|---|---|
+| N1, N2 | gone check in `register`, in `transport` | `TestS1DeleteRacesStreamOpen` |
+| N3 | idempotency before step 5 | `TestS2ResendAfterSuccess` |
+| N4 | the verifier's Replay hook | `TestS2ResendAfterSuccess` |
+| N5 | step 5 requires active | `TestS2ResendAfterSuccess` |
+| N6 | `Close` waits for releases | `TestCloseWaitsForReleases` |
+| N7 | cap on refused operations | `TestS4RefusedOperationsAreBounded` |
+| N8 | app.open journal dedupe | `TestS5AppOpenJournalledOncePerLease` |
+| N9, N10 | prune scanner error, rotation | `TestJournalRotationAndPruneError` |
+| N11 | `_`/`-` normalisation | `TestT21UnderscoreSpellings` |
+| N12 | pin only observed UIDs | `TestS7ApprovalMustMatchObservation` |
+| N13 | stored `state_id` | `TestS8DegradedHelloIsStable` |
+| N14 | nil-safe `ConnectionLease` | `TestS9OnlyVerifierValues` |
+| N15 (X7) | lease end closes app streams | `TestT32AppStreamsCloseOnRevocationAndLeaseEnd` |
+| N16 | Origin refusal for unsafe methods | `TestOriginRule` |
+| N17 | Origin rewrite | `TestOriginRuleWebSocket` |
+| N18 | origin computed from the lease's resource | `TestOriginComputedFromLeaseResource` |
+| N19 (X1) | grant machine check | `TestGrantForAnotherMachine` |
+| N20 (X4) | restart gate | `TestReadyGate` |
+| N21 (X5) | principal-scoped idempotency | `TestIdempotencyIsPerPrincipal` |
+| N22 (X12) | `start_time` in absent rule | `TestClassifyStartTimeDistinguishesPIDReuse` |
+| N23 (X13) | control characters in cwd | `TestCwdControlCharacters` |
+| N24 (X15) | session name on load | `TestSessionNameCheckedOnLoad` |
+| N25 (X18) | absolute path in `RoundTrip` | `TestRoundTripPathMustBeAbsolute` |
+| N26 (X26) | `MaxResources` | `TestMaxResources` |
+| N27 (X27) | `/proc/net` row slot | `TestProcNetRowStrictness` |
+
+**F13. Imported-code flake.** `internal/agent/peerset` `TestDeadlineDoneBeatsExpiry`, untouched
+since the verbatim import, failed in 2 of the 4 full gates run for this work and passed 30 of 30
+alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under load.
