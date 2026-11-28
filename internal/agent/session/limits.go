@@ -17,11 +17,13 @@ package session
 
 import "sync"
 
-// Lem: what one peer, and every peer of an agent together, may hold at
-// once (ADR-0004 §6.5). Without them one connection could open streams
-// without end, each admitted, each dialling its upstream and each queueing
-// up to a full receive window (1 MiB): hostile script in an app's own
-// origin shares that connection, and could exhaust the host.
+// Lem: what one peer, one resource and an agent's app peers together may
+// hold at once (ADR-0004 §6.5). Without them one connection could open
+// streams without end, each admitted, each dialling its upstream and each
+// queueing up to a full receive window (1 MiB): hostile script in an app's
+// own origin shares that connection, and could exhaust the host. The
+// resource budget makes that app's tabs exhaust only that app; terminals are
+// outside the agent-wide one, so no app can refuse a terminal anything.
 const (
 	// MaxStreams is the open streams of one session; a SYN beyond it is
 	// reset "busy" before admission, so it costs no provider work.
@@ -30,14 +32,22 @@ const (
 	// taken by its handlers, over all its streams: 16 full windows. A frame
 	// beyond it resets its stream "busy".
 	MaxQueuedBytes = 16 << 20
-	// AgentMaxStreams is the open streams of every session of one agent:
-	// eight full sessions. Each stream holds an upstream connection, so
+	// ResourceMaxStreams and ResourceMaxQueuedBytes bound every session of
+	// one resource together (its tabs): two full sessions' streams, one
+	// session's bytes. A SYN or a frame beyond them is refused as the
+	// session limits are.
+	ResourceMaxStreams     = 2 * MaxStreams
+	ResourceMaxQueuedBytes = MaxQueuedBytes
+	// AgentMaxStreams is the open streams of every app session of one
+	// agent: eight full sessions. Each holds an upstream connection, so
 	// this keeps the agent at half of the usual 1024 descriptors
 	// (RLIMIT_NOFILE's default soft limit), the rest for its control
-	// channel, peers, tmux and state.
+	// channel, peers, terminals, tmux and state.
 	AgentMaxStreams = 512
-	// AgentMaxQueuedBytes is what every session of one agent may hold
-	// queued together.
+	// AgentMaxQueuedBytes: while every app session together holds this much
+	// queued, a new app stream is refused. Frames of admitted streams are
+	// not (each stays within its window, its session and its resource), so
+	// app input is bounded by AgentMaxStreams windows, 512 MiB, at worst.
 	AgentMaxQueuedBytes = 64 << 20
 )
 
@@ -48,8 +58,8 @@ const (
 	BusyMessage = "busy"
 )
 
-// Budget counts streams and queued bytes against limits. One per session
-// (MaxStreams, MaxQueuedBytes) and one shared by every session of an agent
+// Budget counts streams and queued bytes against limits: one per session,
+// one per resource (Session.Resource), one for an agent's app sessions
 // (Session.Agent).
 type Budget struct {
 	mu                   sync.Mutex
@@ -62,8 +72,11 @@ func NewBudget(maxStreams, maxBytes int) *Budget {
 	return &Budget{maxStreams: maxStreams, maxBytes: maxBytes}
 }
 
-// NewAgentBudget is the budget every session of one agent shares.
+// NewAgentBudget is the budget an agent's app sessions share.
 func NewAgentBudget() *Budget { return NewBudget(AgentMaxStreams, AgentMaxQueuedBytes) }
+
+// NewResourceBudget is the budget the sessions of one resource share.
+func NewResourceBudget() *Budget { return NewBudget(ResourceMaxStreams, ResourceMaxQueuedBytes) }
 
 func (b *Budget) takeStream() bool {
 	if b == nil {
@@ -84,6 +97,31 @@ func (b *Budget) giveStream() {
 	}
 	b.mu.Lock()
 	b.streams--
+	b.mu.Unlock()
+}
+
+// admits takes a stream slot if there is one and the budget's bytes are
+// under their limit (the agent-wide check of a new stream).
+func (b *Budget) admits() bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.streams >= b.maxStreams || b.bytes >= b.maxBytes {
+		return false
+	}
+	b.streams++
+	return true
+}
+
+// addBytes counts n bytes without a limit (the agent-wide count).
+func (b *Budget) addBytes(n int) {
+	if b == nil || n == 0 {
+		return
+	}
+	b.mu.Lock()
+	b.bytes += n
 	b.mu.Unlock()
 }
 
@@ -116,15 +154,21 @@ func (b *Budget) Held() (streams, bytes int) {
 	return b.streams, b.bytes
 }
 
-// budgets is a stream's pair: its session's and its agent's (nil when the
-// session has no agent budget).
-type budgets struct{ session, agent *Budget }
+// budgets is a stream's three: its session's, its resource's and, for an
+// app, the agent's (nil ones are unlimited). Session and resource limits
+// refuse streams and frames; the agent's refuses only new streams.
+type budgets struct{ session, resource, agent *Budget }
 
 func (p budgets) takeStream() bool {
 	if !p.session.takeStream() {
 		return false
 	}
-	if !p.agent.takeStream() {
+	if !p.resource.takeStream() {
+		p.session.giveStream()
+		return false
+	}
+	if !p.agent.admits() {
+		p.resource.giveStream()
 		p.session.giveStream()
 		return false
 	}
@@ -133,6 +177,7 @@ func (p budgets) takeStream() bool {
 
 func (p budgets) giveStream() {
 	p.session.giveStream()
+	p.resource.giveStream()
 	p.agent.giveStream()
 }
 
@@ -140,14 +185,16 @@ func (p budgets) takeBytes(n int) bool {
 	if !p.session.takeBytes(n) {
 		return false
 	}
-	if !p.agent.takeBytes(n) {
+	if !p.resource.takeBytes(n) {
 		p.session.giveBytes(n)
 		return false
 	}
+	p.agent.addBytes(n)
 	return true
 }
 
 func (p budgets) giveBytes(n int) {
 	p.session.giveBytes(n)
+	p.resource.giveBytes(n)
 	p.agent.giveBytes(n)
 }
