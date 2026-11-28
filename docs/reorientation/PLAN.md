@@ -1,6 +1,6 @@
 # Lem reorientation plan
 
-**Status:** active · **Started:** 2026-11-27 · **Trunk:** `refactor/platform` (pre-reorientation state tagged `pre-reorientation`)
+**Status:** active — alpha slice merged to trunk 2026-11-28 (not released, not pushed) · **Started:** 2026-11-27 · **Trunk:** `refactor/platform` (pre-reorientation state tagged `pre-reorientation`)
 
 Lem is being rebuilt into an identity-centric, multi-machine, browser-native platform:
 install one agent per machine, sign in from any browser, and reach terminals, apps and
@@ -85,3 +85,26 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 | P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |
 | P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded |
 | P7 | Self-host and AWS deployment, backups, signed releases | Clean self-host with upstream domains blocked |
+
+## Status after the alpha slice (2026-11-28)
+
+On trunk and passing the end-to-end gate (`scripts/e2e.sh`, four lanes, known-failing list
+empty): sign-in, enrollment of two machines, persistent tmux terminals, one published app
+per machine, direct and forced-relay paths, machine revoke, sign-out.
+
+Still open before any outside user:
+
+- Installer and signed releases (P2 remainder), including a real `systemd --user` smoke
+  test of the unit templates — the harness only models them.
+- Per-resource fairness of the agent's stream budget (follow-up in progress).
+- Real-browser checks the harness cannot do: Safari and iOS, third-party storage
+  partitioning on a separate app domain (tests B-4, B-6, B-8), WebCrypto Ed25519 on
+  Safari. These inform whether to register a second domain for app content.
+- External review of the peer-binding protocol (ADR-0002).
+- Per-prefix share of the control-plane handshake cap.
+- Deployment (P7): nothing is deployed; `deploy/coturn` holds only a template.
+- Removal of the legacy trees (`server/`, `cloud/`, `web/local`, `web/remote`) and the
+  pre-reorientation backlog: awaiting the owner's go-ahead.
+
+Measured: coturn 4.6.2 checks a TURN credential's lifetime only at the first allocation, so
+a relayed session outlives its credential and no renewal is needed.
