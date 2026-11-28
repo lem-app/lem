@@ -44,11 +44,18 @@ const (
 // supportedProto is hello.proto: the control versions this agent speaks.
 var supportedProto = []int{wire.Version}
 
+// healthySession is how long a session must stay up after hello_ack before
+// its end resets the reconnect backoff. Shorter sessions, and sessions
+// ended by 4009 (superseded: a clone and its original would otherwise take
+// turns at the minimum delay), 4002 or 4003, back off like any failure.
+const healthySession = 60 * time.Second
+
 // sessionResult tells Run how a session ended.
 type sessionResult struct {
-	established bool // hello_ack was accepted: the backoff resets
+	established bool // hello_ack was accepted
+	healthy     bool // reset the backoff (see healthySession)
 	revoked     bool // 4010: stop retrying
-	version     bool // 4003: never resets the backoff
+	version     bool // 4003
 }
 
 // protoError is a protocol violation by the CP: the agent sends
@@ -106,23 +113,35 @@ func (a *Agent) runSession(ctx context.Context) (res sessionResult, err error) {
 	}()
 
 	err = c.handshake()
+	var lived time.Duration
 	if err == nil {
 		res.established = true
+		start := a.cfg.Clock.Now()
 		err = c.serve()
+		lived = a.cfg.Clock.Now() - start
 	}
+	code := 0 // how the session ended, by either side
 	var pe *protoError
 	if errors.As(err, &pe) {
 		c.fail(pe.code, pe.reason)
-		res.version = res.version || pe.code == wire.CloseVersion
+		code = pe.code
 	}
 	var ce *websocket.CloseError
 	if errors.As(err, &ce) {
-		res.revoked = ce.Code == wire.CloseRevoked
-		res.version = res.version || ce.Code == wire.CloseVersion
+		code = ce.Code
 	}
 	c.mu.Lock()
-	res.revoked = res.revoked || c.disconnect == wire.CloseRevoked
+	disc := c.disconnect
 	c.mu.Unlock()
+	res.revoked = code == wire.CloseRevoked || disc == wire.CloseRevoked
+	res.version = code == wire.CloseVersion || disc == wire.CloseVersion
+	switch {
+	case !res.established, lived < healthySession:
+	case code == wire.CloseSuperseded, code == wire.CloseProtocol, code == wire.CloseVersion,
+		disc == wire.CloseSuperseded, disc == wire.CloseProtocol, disc == wire.CloseVersion:
+	default:
+		res.healthy = true
+	}
 	return res, err
 }
 
@@ -233,7 +252,7 @@ func (c *ctrl) handshake() error {
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 	})
 	if reg > 0 {
-		a.log.Printf("control: control-plane clock regression of %v; reported", reg)
+		a.logf("control: control-plane clock regression of %v; reported", reg)
 		if err := c.send(&wire.AgentNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
 			return err
 		}
@@ -280,7 +299,7 @@ func (c *ctrl) dispatch(v any) error {
 		a.onRevoke(m)
 	case *wire.LeaseExtend:
 		if !a.verifier.ExtendLease(m.CID) {
-			a.log.Printf("lease.extend for %s: no live lease", m.CID)
+			a.logf("lease.extend for %s: no live lease", m.CID)
 		}
 	case *wire.ConnectionRequest:
 		a.onConnectionRequest(m)
@@ -289,7 +308,19 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.ConnectionICE:
 		a.onRemoteICE(m)
 	case *wire.OperationRequestMsg:
-		go a.onOperation(m)
+		// At most maxOperations run at once (ADR-0004 allows one active
+		// operation per resource; a resource side refuses a second with
+		// busy). Beyond that the request is refused busy, retryably.
+		select {
+		case a.opSlots <- struct{}{}:
+			go func() {
+				defer func() { <-a.opSlots }()
+				a.onOperation(m)
+			}()
+		default:
+			a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: "failed",
+				Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+		}
 	default:
 		// A valid control message, but not one the CP sends here.
 		return violation("unexpected %T", v)
@@ -425,7 +456,7 @@ func (c *ctrl) sendSnapshot() {
 		items = []wire.InventoryItem{}
 	}
 	if err := c.send(&wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}); err != nil {
-		c.a.log.Printf("control: inventory.snapshot: %v", err)
+		c.a.logf("control: inventory.snapshot: %v", err)
 	}
 }
 
@@ -441,7 +472,7 @@ func (a *Agent) onRevoke(m *wire.PolicyRevoke) {
 	if err != nil {
 		// The revocation could not be made durable: fail closed on every
 		// connection rather than keep one that should have ended.
-		a.log.Printf("policy.revoke: persist: %v; closing every connection", err)
+		a.logf("policy.revoke: persist: %v; closing every connection", err)
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 		return
 	}
@@ -455,7 +486,7 @@ func (a *Agent) onRevoke(m *wire.PolicyRevoke) {
 func (a *Agent) applyPolicy(epoch uint64, ids []string) {
 	changed, err := a.cfg.Policy.Apply(epoch, ids, time.Time{})
 	if err != nil {
-		a.log.Printf("policy: persist epoch %d: %v; closing every connection", epoch, err)
+		a.logf("policy: persist epoch %d: %v; closing every connection", epoch, err)
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonEpoch})
 		return
 	}
@@ -469,7 +500,7 @@ func (a *Agent) applyPolicy(epoch uint64, ids []string) {
 func (a *Agent) pruneRevoked() {
 	if now, ok := a.verifier.CPNow(); ok {
 		if err := a.cfg.Policy.Prune(now); err != nil {
-			a.log.Printf("policy: prune: %v", err)
+			a.logf("policy: prune: %v", err)
 		}
 	}
 }

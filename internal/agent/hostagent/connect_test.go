@@ -61,51 +61,57 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	}
 }
 
-// ADR-0002 §9 host step 5 and N-29: nothing reaches the session before
-// the post-DTLS certificate check, so frames a peer sends the moment the
-// data channel opens are dropped, and the first stream-0 frame the peer
-// sees is session.hello.
+// ADR-0002 §9 host step 5, N-29 and the data-plane rule (S4): nothing a
+// peer sends before session.hello reaches a session; the peer gets one
+// stream-0 error saying why and the connection ends, rather than hanging.
+// Sent here after the host's data channel opened but while its
+// certificate check is still running, so a session attached before the
+// check would answer instead.
 func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
 	release := make(chan struct{})
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { <-release }}})
 	b := h.newBrowser(browserOpts{res: trmA, onOpen: func(b *browser) {
 		go func() {
-			// After the host's data channel is open, before its check.
 			time.Sleep(100 * time.Millisecond)
 			b.connect()
 			b.send(9, swsp.FlagSYN, []byte(terminalSYN(trmA)))
-			time.Sleep(300 * time.Millisecond)
+			// The check then passes inside the grace before the close: the
+			// session must still not start.
+			time.Sleep(100 * time.Millisecond)
 			close(release)
 		}()
 	}})
-	b.handshake() // fails unless the first stream-0 frame is session.hello
-	if n := h.res.openCount(); n != 0 {
-		t.Fatalf("%d stream(s) opened before the certificate check", n)
+	b.waitOpen()
+	expectEarlyFrameRefusal(t, h, b)
+}
+
+// The fork's runtime sends connect the moment the data channel opens; under
+// the rule that is a protocol error, and it is reported, not hung on.
+func TestFrameBeforeSessionHelloClosesLoudly(t *testing.T) {
+	// The short stall keeps the order fixed: connect leaves before the
+	// host could have sent session.hello.
+	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { time.Sleep(200 * time.Millisecond) }}})
+	b := h.newBrowser(browserOpts{res: trmA, onOpen: func(b *browser) { b.connect() }})
+	b.waitOpen()
+	expectEarlyFrameRefusal(t, h, b)
+}
+
+func expectEarlyFrameRefusal(t *testing.T, h *harness, b *browser) {
+	t.Helper()
+	f := b.next()
+	if f.StreamID != 0 || string(f.Payload) != string(earlyFrameError) {
+		t.Fatalf("first frame: stream %d %s", f.StreamID, f.Payload)
 	}
-	resp, reset := b.open(1, terminalSYN(trmA))
-	if reset != nil || !resp.IsSYN() {
-		t.Fatalf("stream after the check: %+v", reset)
+	if end := h.waitClosed(b.cid); end != "error:lease" && end != "closed:failed" {
+		t.Fatalf("ended with %s", end)
 	}
 	select {
 	case f := <-b.frames:
-		t.Fatalf("unexpected frame on stream %d: %s", f.StreamID, f.Payload)
-	case <-time.After(200 * time.Millisecond):
+		t.Fatalf("a frame after the refusal: stream %d %s", f.StreamID, f.Payload)
+	case <-time.After(300 * time.Millisecond):
 	}
-	// The early connect and SYN were dropped, not answered: one ready (for
-	// the connect after session.hello) and no reset for stream 9.
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	readies := 0
-	for _, f := range b.seen {
-		switch controlType(f) {
-		case "ready":
-			readies++
-		case swsp.ControlStreamReset:
-			t.Fatalf("the early SYN was answered: %s", f.Payload)
-		}
-	}
-	if readies != 1 {
-		t.Fatalf("%d ready frames, want 1", readies)
+	if n := h.res.openCount(); n != 0 {
+		t.Fatalf("%d stream(s) opened", n)
 	}
 }
 
@@ -210,7 +216,7 @@ func TestN20AnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T)
 	_, otherDER, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(otherDER)
 	cases := map[string]browserOpts{
-		"signaling substitutes fp_B": {res: trmA, mangleAnswer: func(sdp string) string { return replaceFingerprint(sdp, other) }},
+		"signaling substitutes fp_B":       {res: trmA, mangleAnswer: func(sdp string) string { return replaceFingerprint(sdp, other) }},
 		"permit names another certificate": {res: trmA, permitFP: &other},
 		"two fingerprint values": {res: trmA, mangleAnswer: func(sdp string) string {
 			return strings.Replace(sdp, "a=fingerprint:", "a=fingerprint:sha-256 "+hexFP(other)+"\r\na=fingerprint:", 1)
@@ -281,14 +287,17 @@ func TestN18StreamAdmission(t *testing.T) {
 	b := h.establish(browserOpts{res: trmA})
 	refused := []string{
 		terminalSYN(trmB), // another terminal that exists
-		`{"type":"http","resource":"` + appA + `","method":"GET","pathname":"/"}`,      // app under a terminal permit
-		`{"type":"websocket","resource":"` + trmA + `","pathname":"/"}`,                // terminal ID as an app
-		`{"type":"shell","resource":"` + trmA + `"}`,                                   // fork stream type
-		`{"type":"file","op":"get","path":"/etc/passwd"}`,                              // no resource at all
-		`{"resource":"` + trmA + `","mode":"control"}`,                                 // no type (fork default http)
-		`{"type":"terminal","resource":"` + trmA + `","Resource":"` + trmB + `"}`,      // case-folded duplicate
-		`{"type":"terminal","resource":"` + trmA + `","mode":"admin"}`,                 // unknown mode
-		`{"type":"terminal","resource":["` + trmA + `"],"mode":"control"}`,             // not a string
+		`{"type":"http","resource":"` + appA + `","method":"GET","pathname":"/"}`,       // app under a terminal permit
+		`{"type":"websocket","resource":"` + trmA + `","pathname":"/"}`,                 // terminal ID as an app
+		`{"type":"shell","resource":"` + trmA + `"}`,                                    // fork stream type
+		`{"type":"file","op":"get","path":"/etc/passwd"}`,                               // no resource at all
+		`{"resource":"` + trmA + `","mode":"control"}`,                                  // no type (fork default http)
+		`{"type":"terminal","resource":"` + trmA + `","Resource":"` + trmB + `"}`,       // case-folded duplicate
+		`{"type":"terminal","Resource":"x","resource":"` + trmA + `","mode":"control"}`, // a lax parse would admit this one
+		`{"Type":"http","type":"terminal","resource":"` + trmA + `","mode":"control"}`,
+		`{"type":"terminal","resource":"` + trmA + `","mode":"control","mode":"control"}`,
+		`{"type":"terminal","resource":"` + trmA + `","mode":"admin"}`,     // unknown mode
+		`{"type":"terminal","resource":["` + trmA + `"],"mode":"control"}`, // not a string
 		`not json`,
 	}
 	var first []byte

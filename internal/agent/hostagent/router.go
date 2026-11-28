@@ -34,10 +34,10 @@ var refuseNotFound = &session.Refusal{Code: "not_found", Message: "not found"}
 // stepSixMessages are the fixed texts of the codes the owner may see
 // (step 6, and view mode in the alpha).
 var stepSixMessages = map[string]string{
-	"unsupported":      "unsupported",
-	"unavailable":      "unavailable",
-	"not_resolvable":   "not resolvable",
-	"foreign_listener": "foreign listener",
+	"unsupported":       "unsupported",
+	"unavailable":       "unavailable",
+	"not_resolvable":    "not resolvable",
+	"foreign_listener":  "foreign listener",
 	"state_unavailable": "state unavailable",
 }
 
@@ -60,7 +60,7 @@ func (hc *hostConn) admit(syn []byte) (streamtype.StreamHandler, *session.Refusa
 	if r != nil {
 		outcome = r.Code
 	}
-	a.log.Printf("admission: connection %s permit %s resource %s action %s: %s", hc.cid, permit, ref.ID, act, outcome)
+	a.logf("admission: connection %s permit %s resource %s action %s: %s", hc.cid, permit, ref.ID, act, outcome)
 	return h, r
 }
 

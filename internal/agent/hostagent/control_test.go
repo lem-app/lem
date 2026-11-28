@@ -163,19 +163,6 @@ func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	if gap := times[5].Sub(times[4]); gap < 250*time.Millisecond {
 		t.Fatalf("backoff did not grow: gap %v (dials at %v)", gap, times)
 	}
-
-	// Contrast: sessions that reach hello_ack reset it each time.
-	h2 := newHarness(t, harnessOpts{backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond})
-	for i := 0; i < 5; i++ {
-		h2.session().close(4000)
-		h2.nextSession()
-	}
-	h2.cp.mu.Lock()
-	t2 := append([]time.Time(nil), h2.cp.dialTimes...)
-	h2.cp.mu.Unlock()
-	if gap := t2[5].Sub(t2[4]); gap > 200*time.Millisecond {
-		t.Fatalf("backoff grew across successful sessions: %v", gap)
-	}
 }
 
 // ADR-0004 §9 and the contract: anything refused (oversize, malformed,
@@ -192,15 +179,15 @@ func TestProtocolViolationsClose4002(t *testing.T) {
 		typ int
 		msg []byte
 	}{
-		"over 256 KiB":            {websocket.TextMessage, bytes.Repeat([]byte("x"), maxControlBytes+1)},
+		"over 256 KiB":             {websocket.TextMessage, bytes.Repeat([]byte("x"), maxControlBytes+1)},
 		"connection.request 17KiB": {websocket.TextMessage, append(bigReq[:len(bigReq)-1], []byte(`,"transport":"auto"}`)...)},
-		"unknown type":            {websocket.TextMessage, []byte(`{"v":1,"type":"connection.steal","id":"01J00000000000000000000000"}`)},
-		"unknown member":          {websocket.TextMessage, []byte(`{"v":1,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `","extra":1}`)},
-		"other v":                 {websocket.TextMessage, []byte(`{"v":2,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `"}`)},
-		"duplicate member":        {websocket.TextMessage, []byte(`{"v":1,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `","CID":"x"}`)},
-		"binary":                  {websocket.BinaryMessage, []byte(`{"v":1,"type":"heartbeat","id":"01J00000000000000000000000","ts":1}`)},
-		"agent-only type":         {websocket.TextMessage, mustEncode(t, &wire.Hello{Envelope: env(), AgentVersion: "x", Proto: []int{1}, MachineID: "m", StateID: rand16(), Capabilities: []wire.Capability{}})},
-		"challenge mid-session":   {websocket.TextMessage, mustEncode(t, &wire.AuthChallenge{Envelope: env(), Challenge: protocol.EncodeBase64URL(rand32())})},
+		"unknown type":             {websocket.TextMessage, []byte(`{"v":1,"type":"connection.steal","id":"01J00000000000000000000000"}`)},
+		"unknown member":           {websocket.TextMessage, []byte(`{"v":1,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `","extra":1}`)},
+		"other v":                  {websocket.TextMessage, []byte(`{"v":2,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `"}`)},
+		"duplicate member":         {websocket.TextMessage, []byte(`{"v":1,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `","CID":"x"}`)},
+		"binary":                   {websocket.BinaryMessage, []byte(`{"v":1,"type":"heartbeat","id":"01J00000000000000000000000","ts":1}`)},
+		"agent-only type":          {websocket.TextMessage, mustEncode(t, &wire.Hello{Envelope: env(), AgentVersion: "x", Proto: []int{1}, MachineID: "m", StateID: rand16(), Capabilities: []wire.Capability{}})},
+		"challenge mid-session":    {websocket.TextMessage, mustEncode(t, &wire.AuthChallenge{Envelope: env(), Challenge: protocol.EncodeBase64URL(rand32())})},
 	}
 	if len(cases["connection.request 17KiB"].msg) <= protocol.MaxConnectionRequestBytes {
 		t.Fatalf("test message is only %d bytes", len(cases["connection.request 17KiB"].msg))

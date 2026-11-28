@@ -163,6 +163,7 @@ type fakeResources struct {
 	stateID string
 	changed chan struct{}
 	opsDone chan Operation
+	block   chan struct{} // ApplyOperation waits on it when set
 }
 
 func newFakeResources() *fakeResources {
@@ -221,7 +222,11 @@ func (r *fakeResources) OpenAppStream(g protocol.Grant, ref protocol.Ref, typ St
 func (r *fakeResources) ApplyOperation(_ context.Context, g protocol.Grant, op Operation, report func(OperationUpdate)) {
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
+	block := r.block
 	r.mu.Unlock()
+	if block != nil {
+		<-block
+	}
 	target := &wire.Ref{Kind: "terminal", ID: trmB}
 	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
 	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target})
@@ -259,22 +264,23 @@ type fakeCP struct {
 	device  ed25519.PublicKey
 	owner   protocol.Principal
 
-	mu            sync.Mutex
-	cur, pending  []byte
-	alerts        []string
-	epoch         uint64
-	serverSkew    time.Duration
-	helloAckProto int
-	authClose     int  // close with this code instead of auth.ok
-	dropAck       bool // drop the next ack and close the socket
-	onAck         func(next []byte)
-	rotateAnchors bool // a fresh anchor key and kid for every session
-	dials         atomic.Int32
-	dialTimes     []time.Time
-	skews         []time.Duration
-	closeCodes    []int
-	sessions      chan *cpSession
-	mintClock     func() time.Time
+	mu             sync.Mutex
+	cur, pending   []byte
+	alerts         []string
+	epoch          uint64
+	serverSkew     time.Duration
+	helloAckProto  int
+	authClose      int  // close with this code instead of auth.ok
+	authDisconnect int  // the disconnect message's code before that close (default authClose)
+	dropAck        bool // drop the next ack and close the socket
+	onAck          func(next []byte)
+	rotateAnchors  bool // a fresh anchor key and kid for every session
+	dials          atomic.Int32
+	dialTimes      []time.Time
+	skews          []time.Duration
+	closeCodes     []int
+	sessions       chan *cpSession
+	mintClock      func() time.Time
 }
 
 func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
@@ -300,10 +306,10 @@ func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 }
 
 type cpSession struct {
-	cp     *fakeCP
-	ws     *websocket.Conn
-	wmu    sync.Mutex
-	in     chan any
+	cp      *fakeCP
+	ws      *websocket.Conn
+	wmu     sync.Mutex
+	in      chan any
 	closed  chan struct{}
 	code    atomic.Int32 // the agent's close code
 	reading atomic.Bool  // the reader goroutine owns reads
@@ -362,9 +368,12 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 	cp.mu.Lock()
 	cp.skews = append(cp.skews, time.UnixMilli(resp.AgentTime).Sub(time.Now()))
 	if cp.authClose != 0 {
-		code := cp.authClose
+		code, disc := cp.authClose, cp.authDisconnect
 		cp.mu.Unlock()
-		s.send(&wire.Disconnect{Envelope: env(), Code: code, Reason: "test"})
+		if disc == 0 {
+			disc = code
+		}
+		s.send(&wire.Disconnect{Envelope: env(), Code: disc, Reason: "test"})
 		s.close(code)
 		return false
 	}
@@ -478,9 +487,11 @@ func (s *cpSession) sendRaw(typ int, b []byte) {
 // close runs the close handshake: the close frame, then the peer's reply,
 // then the socket. Closing the socket at once could reset the connection
 // and discard what the agent has not read yet (the close frame included).
-func (s *cpSession) close(code int) {
+func (s *cpSession) close(code int) { s.closeWith(code, "") }
+
+func (s *cpSession) closeWith(code int, text string) {
 	s.wmu.Lock()
-	_ = s.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
+	_ = s.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(time.Second))
 	s.wmu.Unlock()
 	if s.reading.Load() {
 		select { // the reader sees the reply and exits
@@ -578,6 +589,7 @@ type harnessOpts struct {
 	noSession   bool // do not wait for the first session
 	turn        bool
 	logToStderr bool
+	logTo       io.Writer // capture the agent's log (log.Logger serialises writes)
 }
 
 type harness struct {
@@ -677,7 +689,9 @@ func (h *harness) start() {
 		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
 		hooks: hk,
 	}
-	if !h.o.logToStderr && os.Getenv("LEM_TEST_LOG") == "" {
+	if h.o.logTo != nil {
+		cfg.Logger = log.New(h.o.logTo, "", 0)
+	} else if !h.o.logToStderr && os.Getenv("LEM_TEST_LOG") == "" {
 		cfg.Logger = log.New(io.Discard, "", 0)
 	}
 	if h.o.fakeClock {
@@ -933,14 +947,14 @@ type browserOpts struct {
 	res          string
 	transport    string // the unsigned request's transport
 	permitMut    func(*protocol.ConnectionClaims)
-	permitFP     *protocol.Fingerprint      // cnf other than this browser's certificate
-	mangleAnswer func(string) string        // signaling rewrites the answer
-	mangleOffer  func(string) string        // signaling rewrites the offer
-	onOpen       func(b *browser)           // runs at data channel open, before anything else
-	ice          []wire.ICEServer           // given to the host in connection.request
-	browserICE   []webrtc.ICEServer         // the browser's own
-	noAnswer     bool                       // never answer
-	relayOnly    bool                       // the browser gathers relay only
+	permitFP     *protocol.Fingerprint // cnf other than this browser's certificate
+	mangleAnswer func(string) string   // signaling rewrites the answer
+	mangleOffer  func(string) string   // signaling rewrites the offer
+	onOpen       func(b *browser)      // runs at data channel open, before anything else
+	ice          []wire.ICEServer      // given to the host in connection.request
+	browserICE   []webrtc.ICEServer    // the browser's own
+	noAnswer     bool                  // never answer
+	relayOnly    bool                  // the browser gathers relay only
 }
 
 type browser struct {

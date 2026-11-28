@@ -32,6 +32,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/agent/auth"
+	swsp "github.com/lem-app/lem/internal/agent/protocol"
 	"github.com/lem-app/lem/internal/agent/session"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -90,6 +91,7 @@ type hostConn struct {
 	sess        *session.Session
 	grant       protocol.Grant
 	closed      bool
+	early       bool // the peer sent before session.hello: closing
 }
 
 // onConnectionRequest is ADR-0002 §9 on the host, up to the offer. The
@@ -98,9 +100,12 @@ type hostConn struct {
 func (a *Agent) onConnectionRequest(m *wire.ConnectionRequest) {
 	cert, fp, err := newCertificate()
 	if err != nil {
-		a.log.Printf("connection %s: certificate: %v", m.CID, err)
+		a.logf("connection %s: certificate: %v", m.CID, err)
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
+	}
+	if a.cfg.hooks.bindOtherFingerprint {
+		_, fp, _ = newCertificate()
 	}
 	lease, err := a.verifier.VerifyConnection([]byte(m.Permit), protocol.ConnBinding{
 		CID: m.CID, LocalFP: fp, Transport: protocol.Transport(m.Transport),
@@ -110,15 +115,19 @@ func (a *Agent) onConnectionRequest(m *wire.ConnectionRequest) {
 		reason := protocol.ReasonMalformed
 		if errors.As(err, &re) {
 			reason = re.Reason
-			a.log.Printf("connection %s: permit refused: %s (%s)", m.CID, re.Reason, re.Detail)
+			a.logf("connection %s: permit refused: %s (%s)", m.CID, re.Reason, re.Detail)
 		}
 		a.sendConnError(m.CID, reason)
 		return
 	}
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load()}
 
+	limit := maxConns
+	if a.cfg.hooks.maxConns > 0 {
+		limit = a.cfg.hooks.maxConns
+	}
 	a.mu.Lock()
-	if len(a.conns) >= maxConns || a.conns[m.CID] != nil {
+	if len(a.conns) >= limit || a.conns[m.CID] != nil {
 		a.mu.Unlock()
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
@@ -128,7 +137,7 @@ func (a *Agent) onConnectionRequest(m *wire.ConnectionRequest) {
 	a.mu.Unlock()
 
 	if err := hc.start(cert, fp, m.ICEServers); err != nil {
-		a.log.Printf("connection %s: %v", m.CID, err)
+		a.logf("connection %s: %v", m.CID, err)
 		hc.close(closeFailed)
 		return
 	}
@@ -205,6 +214,9 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	if err := pc.SetLocalDescription(offer); err != nil {
 		return fmt.Errorf("local description: %w", err)
 	}
+	if h := a.cfg.hooks.beforeOffer; h != nil {
+		h()
+	}
 	proof, err := hc.lease.HostProof().Encode()
 	if err != nil {
 		return err
@@ -251,11 +263,11 @@ func (hc *hostConn) watch() {
 func (a *Agent) onAnswer(m *wire.ConnectionAnswer) {
 	hc := a.conn(m.CID)
 	if hc == nil {
-		a.log.Printf("connection.answer for %s: no pending connection", m.CID)
+		a.logf("connection.answer for %s: no pending connection", m.CID)
 		return
 	}
 	if err := hc.lease.AcceptAnswer(m.SDP); err != nil {
-		a.log.Printf("connection %s: answer refused: %v", m.CID, err)
+		a.logf("connection %s: answer refused: %v", m.CID, err)
 		hc.close(closeLease)
 		return
 	}
@@ -263,7 +275,7 @@ func (a *Agent) onAnswer(m *wire.ConnectionAnswer) {
 	pc := hc.pc
 	hc.mu.Unlock()
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {
-		a.log.Printf("connection %s: remote description: %v", m.CID, err)
+		a.logf("connection %s: remote description: %v", m.CID, err)
 		hc.close(closeFailed)
 		return
 	}
@@ -297,7 +309,7 @@ func (a *Agent) onRemoteICE(m *wire.ConnectionICE) {
 	hc.mu.Unlock()
 	switch {
 	case over:
-		a.log.Printf("connection %s: more than %d candidates", m.CID, maxICEPerConn)
+		a.logf("connection %s: more than %d candidates", m.CID, maxICEPerConn)
 		hc.close(closeFailed)
 	case set && m.Candidate != "":
 		hc.addRemote(m.Candidate)
@@ -307,7 +319,7 @@ func (a *Agent) onRemoteICE(m *wire.ConnectionICE) {
 func (hc *hostConn) addRemote(candidate string) {
 	mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
 	if err := hc.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: candidate, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
-		hc.a.log.Printf("connection %s: candidate: %v", hc.cid, err)
+		hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 	}
 }
 
@@ -320,7 +332,7 @@ func (hc *hostConn) onLocalCandidate(c *webrtc.ICECandidate) {
 	cand := ""
 	if c != nil {
 		if hc.relay && c.Typ != webrtc.ICECandidateTypeRelay {
-			hc.a.log.Printf("connection %s: dropping a %s candidate under trn=relay", hc.cid, c.Typ)
+			hc.a.logf("connection %s: dropping a %s candidate under trn=relay", hc.cid, c.Typ)
 			return
 		}
 		cand = c.ToJSON().Candidate
@@ -353,12 +365,12 @@ func (hc *hostConn) checkCertificate() {
 		}
 		der := hc.pc.SCTP().Transport().GetRemoteCertificate()
 		if err := hc.lease.CheckPeerCertificate(der); err != nil {
-			hc.a.log.Printf("connection %s: %v", hc.cid, err)
+			hc.a.logf("connection %s: %v", hc.cid, err)
 			hc.close(closeLease)
 			return
 		}
-		if hc.relay && !selectedPairIsRelay(hc.pc) {
-			hc.a.log.Printf("connection %s: trn=relay but the selected pair is not relayed", hc.cid)
+		if (hc.relay || hc.a.cfg.hooks.requireRelayPair) && !selectedPairIsRelay(hc.pc) {
+			hc.a.logf("connection %s: trn=relay but the selected pair is not relayed", hc.cid)
 			hc.close(closeFailed)
 			return
 		}
@@ -397,7 +409,7 @@ func (hc *hostConn) onDCOpen() {
 // check (§9 host step 5).
 func (hc *hostConn) attach() {
 	hc.mu.Lock()
-	if !hc.established || !hc.dcOpen || hc.sess != nil || hc.closed {
+	if !hc.established || !hc.dcOpen || hc.sess != nil || hc.closed || hc.early {
 		hc.mu.Unlock()
 		return
 	}
@@ -414,13 +426,36 @@ func (hc *hostConn) attach() {
 	}
 }
 
+// earlyFrameGrace is how long a peer that sent a frame before
+// session.hello has to read the error that says so, before the connection
+// closes.
+const earlyFrameGrace = 250 * time.Millisecond
+
+// earlyFrameError is the stream-0 error a peer gets for sending before
+// session.hello: the browser sends nothing until it has received it (the
+// data-plane rule beside session.hello in the contract).
+var earlyFrameError = []byte(`{"type":"error","message":"protocol: frame before session.hello"}`)
+
 func (hc *hostConn) onDCMessage(data []byte) {
 	hc.mu.Lock()
-	s := hc.sess
+	s, dc := hc.sess, hc.dc
+	first := s == nil && !hc.early
+	if s == nil {
+		hc.early = true // no session will start now
+	}
 	hc.mu.Unlock()
 	if s != nil {
 		s.HandleMessage(data)
+		return
 	}
+	if !first {
+		return
+	}
+	// Loud, not a hang: the peer is told why, and the connection ends.
+	// Nothing it sent is read.
+	hc.a.logf("connection %s: the peer sent a frame before session.hello; closing", hc.cid)
+	_ = dc.Send(swsp.BuildFrame(0, swsp.FlagSYN|swsp.FlagFIN, earlyFrameError))
+	time.AfterFunc(earlyFrameGrace, func() { hc.close(closeFailed) })
 }
 
 // close ends the connection once: the lease, the session (its streams'

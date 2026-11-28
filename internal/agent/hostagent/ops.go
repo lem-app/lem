@@ -50,7 +50,7 @@ func (a *Agent) onOperation(m *wire.OperationRequestMsg) {
 		reason := protocol.ReasonMalformed
 		if errors.As(err, &re) {
 			reason = re.Reason
-			a.log.Printf("operation %s: permit refused: %s (%s)", m.ID, re.Reason, re.Detail)
+			a.logf("operation %s: permit refused: %s (%s)", m.ID, re.Reason, re.Detail)
 		}
 		refuse(reason)
 		return
@@ -84,6 +84,9 @@ func (a *Agent) onOperation(m *wire.OperationRequestMsg) {
 	}
 	// AdmitOp step 1 (ADR-0004 §6.3; implementation notes N5): the policy
 	// state is read again immediately before the operation runs.
+	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
+		h(g)
+	}
 	pol := a.cfg.Policy
 	if pol.Revoked(g.PermitID) || g.PolicyEpoch < pol.PolicyEpochMax() {
 		refuse(protocol.ReasonRevoked)

@@ -37,12 +37,13 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/display"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
 // ErrRevoked is returned by Run when the control plane closed the session
 // with 4010: the machine was removed, and the agent stops retrying.
-var ErrRevoked = errors.New("hostagent: this machine was revoked by its owner")
+var ErrRevoked = errors.New("this machine was removed by its owner; to use it again, move the state directory aside and run lem enroll")
 
 // Config is everything the agent needs. Dir, Key, Enrollment, Policy and
 // Resources are required.
@@ -74,6 +75,12 @@ type hooks struct {
 	onDial                      func()                     // count control dials
 	onNewPeerConnection         func()                     // count PeerConnections (N-15)
 	onGathered                  func(*webrtc.ICECandidate) // every candidate pion gathered, before filtering (N-26)
+	maxOperations               int                        // overrides maxOperations
+	maxConns                    int                        // overrides maxConns
+	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
+	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
+	requireRelayPair            bool                       // demand a relayed pair whatever the transport
+	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 }
 
 // Agent is one running host agent.
@@ -89,7 +96,11 @@ type Agent struct {
 
 	policyGen atomic.Uint64 // bumped on every persisted policy change
 	opsCtx    context.Context
+	opSlots   chan struct{} // bounds operation goroutines
 }
+
+// maxOperations bounds operations in flight on the agent.
+const maxOperations = 16
 
 // New checks the configuration and builds the verifier.
 func New(cfg Config) (*Agent, error) {
@@ -98,6 +109,11 @@ func New(cfg Config) (*Agent, error) {
 	}
 	if err := cfg.Enrollment.Validate(); err != nil {
 		return nil, err
+	}
+	if revoked, err := cfg.Dir.Revoked(); err != nil {
+		return nil, err
+	} else if revoked {
+		return nil, ErrRevoked
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = protocol.SystemClock()
@@ -133,12 +149,17 @@ func New(cfg Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	ops := maxOperations
+	if cfg.hooks.maxOperations > 0 {
+		ops = cfg.hooks.maxOperations
+	}
 	return &Agent{
 		cfg:      cfg,
 		log:      cfg.Logger,
 		verifier: v,
 		enr:      *e,
 		conns:    map[string]*hostConn{},
+		opSlots:  make(chan struct{}, ops),
 	}, nil
 }
 
@@ -160,20 +181,28 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		}
 		if res.revoked {
-			a.log.Printf("control: %v", ErrRevoked)
+			a.logf("control: %v", ErrRevoked)
 			a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+			// Durable, so that a supervisor's restart does not authenticate
+			// into 4010 again: New refuses a revoked state directory.
+			if err := a.cfg.Dir.MarkRevoked(); err != nil {
+				a.logf("control: record the revocation: %v", err)
+			}
 			final, finalErr = devstate.ControlRevoked, ErrRevoked.Error()
 			return ErrRevoked
 		}
 		msg := ""
 		if err != nil {
-			msg = err.Error()
-			a.log.Printf("control: %v", err)
+			msg = display.Error(err)
+			a.logf("control: %v", err)
 		}
 		a.status(devstate.ControlDisconnected, msg)
-		// A session that reached hello_ack resets the backoff; a 4003
-		// session never does (ADR-0004 §9), so it settles at the maximum.
-		if res.established && !res.version {
+		// Only a healthy session resets the backoff (see healthySession):
+		// reaching hello_ack is not enough, so a control plane that closes
+		// right after it, or a clone and its original superseding each
+		// other, back off as any failure does. A 4003 never resets it
+		// (ADR-0004 §9), so a version mismatch settles at the maximum.
+		if res.healthy {
 			delay = a.cfg.BackoffMin
 		}
 		wait := jitter(delay)
@@ -198,9 +227,9 @@ func (a *Agent) status(control, lastErr string) {
 	a.mu.Unlock()
 	if err := a.cfg.Dir.SaveStatus(devstate.Status{
 		PID: os.Getpid(), Control: control, Since: a.cfg.WallClock().UnixMilli(),
-		LastError: lastErr, Connections: n,
+		LastError: display.Line(lastErr), Connections: n,
 	}); err != nil {
-		a.log.Printf("status: %v", err)
+		a.logf("status: %v", err)
 	}
 }
 
@@ -215,8 +244,14 @@ func (a *Agent) send(msg any) {
 		return
 	}
 	if err := c.send(msg); err != nil {
-		a.log.Printf("control: send %T: %v", msg, err)
+		a.logf("control: send %T: %v", msg, err)
 	}
 }
 
-func (a *Agent) logf(format string, args ...any) { a.log.Output(2, fmt.Sprintf(format, args...)) }
+// logf is the agent's one way to log. Every string and error argument is
+// sanitised (display.Args): errors and details can carry text from the
+// control plane or a peer (close reasons, member names, permit header
+// names, SDP fragments, resource IDs from a SYN).
+func (a *Agent) logf(format string, args ...any) {
+	_ = a.log.Output(2, fmt.Sprintf(format, display.Args(args)...))
+}
