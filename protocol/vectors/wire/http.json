@@ -349,6 +349,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "enrollment.lookup.response-ipv6",
+      "name": "enrollment.lookup.response",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"2001:db8:1::/48\",\"expires_at\":1795800610000}",
+      "ok": true
+    },
+    {
       "id": "enrollment.approve.request-ok",
       "name": "enrollment.approve.request",
       "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
