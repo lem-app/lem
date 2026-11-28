@@ -16,7 +16,7 @@
 #
 # ---------------------------------------------------------------------------
 # Removes each control in web/tests-runtime/fakecp/mutations.json in turn and
-# runs the spec that guards it (Chromium): every run must FAIL, on a
+# runs the spec that guards it (Chromium, or the entry's "project"): every run must FAIL, on a
 # [secure] assertion. Prints one line per mutation and exits non-zero if any
 # mutation survived.
 #
@@ -38,9 +38,15 @@ fi
 survived=0
 for name in "${names[@]}"; do
   spec="$(grep -A2 "^  \"$name\": {" "$FILE" | sed -nE 's/^    "spec": "(.*)",$/\1/p')"
+  # An entry may name the engine whose layer it guards ("project"); else Chromium.
+  block="$(awk -v n="  \"$name\": {" '$0 == n {f=1; next} f && /^  "/ {exit} f' "$FILE")"
+  project="$(sed -nE 's/^    "project": "([a-z]+)",?$/\1/p' <<<"$block")"
+  project="${project:-chromium}"
   out="$(mktemp)"
-  RT_MUTATE="$name" RT_OUT="$REPO_ROOT/web/tests-runtime/out/mutation-$name" \
-    scripts/runtime-e2e.sh --project=chromium -g "$spec" >"$out" 2>&1
+  env_engines=()
+  [ "$project" != chromium ] && env_engines=(RT_ALL_ENGINES=1)
+  env "${env_engines[@]}" RT_MUTATE="$name" RT_OUT="$REPO_ROOT/web/tests-runtime/out/mutation-$name" \
+    scripts/runtime-e2e.sh --project="$project" -g "$spec" >"$out" 2>&1
   rc=$?
   if [ "$rc" -ne 0 ] && grep -q '\[secure\]' "$out" && grep -q "MUTATION ACTIVE: $name\|mutations: $name" "$out"; then
     echo "killed   $name  ($spec)"

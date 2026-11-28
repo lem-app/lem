@@ -53,7 +53,6 @@ export interface CpState {
   connections: { cid: string; user: string; resource: string; fp_b: string; transport: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
-  csp: { at: number; body: string }[];
   signaling_in: { type: string; cid: string | null }[];
   hosts: string[];
   build: string;
@@ -79,6 +78,40 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
 export async function setHooks(page: Page, hooks: string[]): Promise<void> {
   const r = await page.request.post(`${D}/__rt/hooks`, { data: { hooks } });
   expect(r.status()).toBe(204);
+}
+
+export interface CspViolation {
+  frame: string;
+  directive: string;
+  blocked: string;
+  source: string;
+}
+
+/** Collects every CSP violation in every frame of every page in the context
+ * (the securitypolicyviolation event, which every engine fires), into the
+ * returned list. Install before the pages load. */
+export async function watchCsp(context: BrowserContext): Promise<CspViolation[]> {
+  const seen: CspViolation[] = [];
+  await context.exposeBinding('__rtCsp', (_src, v: CspViolation) => {
+    seen.push(v);
+  });
+  await context.addInitScript(() => {
+    const report = (window as unknown as { __rtCsp?: (v: unknown) => void }).__rtCsp;
+    document.addEventListener(
+      'securitypolicyviolation',
+      (e) => {
+        report?.({ frame: location.href, directive: e.effectiveDirective, blocked: e.blockedURI, source: `${e.sourceFile}:${e.lineNumber}:${e.columnNumber} ${e.sample}` });
+      },
+      true,
+    );
+  });
+  return seen;
+}
+
+/** Hooks for the whole fake CP (what label hosts do), not one session. */
+export async function setGlobalHooks(hooks: string[]): Promise<void> {
+  const r = await fetch(`${D}/__rt/global-hooks`, { method: 'POST', body: JSON.stringify({ hooks }) });
+  expect(r.status).toBe(204);
 }
 
 /** Opens a resource from its machine page; resolves once the tab says connected. */

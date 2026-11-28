@@ -78,6 +78,14 @@ func testApp(app string) http.Handler {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		page(w, "XFO", "")
 	})
+	// Untrusted HTML the app isolates with a CSP sandbox (an upload, a
+	// notebook output): it asks for a full referrer and posts to the app.
+	mux.HandleFunc("/sandboxed", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+		page(w, "Sandboxed", `<meta name=referrer content=unsafe-url>`+
+			`<form method=POST action="/post-target?sbx"><input name=x value=1></form>`+
+			`<script>document.forms[0].submit()</script>`)
+	})
 	mux.HandleFunc("/post-target", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"method":%q}`, r.Method)

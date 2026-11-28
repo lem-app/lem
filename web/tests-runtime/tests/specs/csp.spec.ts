@@ -17,10 +17,10 @@
 // topology; an injected inline script does not run in the dashboard.
 
 import { expect, test } from '@playwright/test';
-import { RES, SECURE, contentFrame, cpState, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, contentFrame, open, resourceFrame, signIn, watchCsp } from '../lib/rt.ts';
 
-test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page }) => {
-  const t0 = Date.now();
+test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
+  const violations = await watchCsp(context);
   const off: string[] = [];
   page.on('request', (r) => {
     const h = new URL(r.url()).hostname;
@@ -33,8 +33,7 @@ test('O-14: no CSP violation, no external request; injected inline script does n
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   await page.waitForTimeout(1500);
-  const reports = (await cpState()).csp.filter((r) => r.at >= t0);
-  expect(reports, `${SECURE} CSP violations`).toEqual([]);
+  expect(violations, `${SECURE} CSP violations`).toEqual([]);
   expect(off, `${SECURE} requests off the topology`).toEqual([]);
   // A hook injects markup with an inline handler into the dashboard.
   await page.evaluate(() => {
@@ -42,4 +41,6 @@ test('O-14: no CSP violation, no external request; injected inline script does n
   });
   await page.waitForTimeout(1000);
   expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), `${SECURE} inline script ran`).toBeUndefined();
+  // The collector sees what the policy refused: it would have seen a violation above.
+  expect(violations.some((v) => v.directive === 'script-src-attr' || v.directive === 'script-src')).toBe(true);
 });

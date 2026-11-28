@@ -79,5 +79,5 @@ test('pasted text loses its escapes, inside the bracket the shell asked for', as
   });
   await page.waitForTimeout(1000);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
+  expect(typed, `${SECURE} an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
 });

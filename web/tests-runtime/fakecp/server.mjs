@@ -23,8 +23,12 @@
  *                    contract's http and signaling channels, validated with
  *                    lem-wire.js against schema.json)
  *   a<core>.u.lem.test   /__bb/start, /__bb/clear, the label worker and the
- *                    runtime files, the refusal page for top-level loads
+ *                    runtime files; the refusal page for anything else
  *   r<core>.u.lem.test   /__bb/term and its files; no worker
+ *
+ * Label hosts and the dashboard's headers mirror the real control plane's
+ * internal/cp/serve/serve.go (branch feat/control-live): the same dest, host
+ * and path rules, headers and CSP per role, and the same refusal page.
  *   evil.test        hostile pages
  *
  * and it relays connection messages to the fake host over the control
@@ -100,11 +104,13 @@ function runtimeFile(name) {
     return splice(mutate(`runtime:${name}`, readFileSync(join(RUNTIME, name), 'utf8')));
 }
 
-// What each kind of label host serves under /__bitbang__/ (ADR-0003 §8.4).
+// What each kind of label host serves under /__bitbang__/ (ADR-0003 §8.4);
+// serve.go sharedFiles, roleFiles, rVendor.
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
-const A_FILES = new Set([...COMMON, 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
-const R_FILES = new Set([...COMMON, 'term.js', 'term.css', 'vendor/xterm-5.5.0/lib/xterm.js',
-    'vendor/xterm-5.5.0/css/xterm.css', 'vendor/addon-fit-0.10.0/lib/addon-fit.js']);
+const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
+const R_FILES = new Set([...COMMON, 'term.js', 'term.css']);
+const R_VENDOR = ['vendor/xterm-5.5.0/', 'vendor/addon-fit-0.10.0/'];
+const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
 
 // Startup: every edit of an active mutation must find its text where it is
 // served, or the run would test nothing.
@@ -121,9 +127,10 @@ for (const m of ACTIVE) {
 
 // ---- headers (ADR-0003 §9.2) -------------------------------------------------------
 
-const REPORT = ` report-uri ${CP}/__rt/csp`;
-const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss://${D_HOST}; `
-    + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';${REPORT}`;
+// serve.go New (dashCSP) and Label. No report-uri: O-14 observes violations
+// in every frame (tests/lib/rt.ts watchCsp), which works on every engine.
+const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${D_HOST}; `
+    + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 function cspMutate(where, text) {
     for (const m of ACTIVE.filter((x) => x.target === where)) {
         for (const e of m.edits) if (!text.includes(e.find)) throw new Error(`mutation ${m.name}: ${e.find} not in ${where}`);
@@ -132,10 +139,10 @@ function cspMutate(where, text) {
 }
 const CSP = {
     d: cspMutate('csp:d', D_CSP),
-    start: cspMutate('csp:start', `script-src 'self'; frame-src 'self'; frame-ancestors ${CP};${REPORT}`),
+    start: cspMutate('csp:start', `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`),
     term: cspMutate('csp:term', `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
-        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP};${REPORT}`),
-    clear: cspMutate('csp:clear', `script-src 'self'; frame-ancestors ${CP};${REPORT}`),
+        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`),
+    clear: cspMutate('csp:clear', `script-src 'self'; frame-ancestors ${CP}`),
 };
 
 function send(res, status, body, headers = {}) {
@@ -143,8 +150,13 @@ function send(res, status, body, headers = {}) {
     res.end(body);
 }
 
-const REFUSAL = '<!doctype html><meta charset="utf-8"><title>Lem</title><!-- top-level -->'
-    + '<p>This page only works inside the Lem dashboard. Open it from there.</p>';
+// serve.go Refusal.
+const REFUSAL = '<!doctype html><meta charset="utf-8"><title>Lem</title>'
+    + '<p>This address only works inside the Lem dashboard.</p>\n';
+function refuse(res) {
+    return send(res, 403, REFUSAL, { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+}
 
 // ---- state -------------------------------------------------------------------------
 
@@ -167,7 +179,9 @@ const hostKeys = {};          // machine -> base64url device key, from the fake 
 const hosts = {};             // machine -> control socket
 const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
-const log = { connections: [], logouts: [], client_errors: [], csp: [], signaling_in: [], operations: [], approvals: [] };
+// Hooks for the whole fake, not one session: what label hosts do.
+let globalHooks = new Set();
+const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [] };
 
 const id16 = () => encodeBase64Url(randomBytes(16));
 function ulid() {
@@ -242,10 +256,17 @@ function serveDashboard(req, res, url) {
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Resource-Policy': 'same-origin',
         'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()',
-        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Referrer-Policy': 'same-origin',
     };
+    // serve.go Dashboard: a file if there is one; else index.html for a path
+    // with no extension, 404 for one with.
     let rel = url.pathname.replace(/^\/+/, '');
-    if (rel === '' || !rel.startsWith('assets/')) rel = 'index.html';
+    let isFile = false;
+    try { isFile = rel !== '' && !rel.includes('..') && statSync(join(DASH, rel)).isFile(); } catch { isFile = false; }
+    if (!isFile) {
+        if (extname(rel) !== '') return send(res, 404, 'not found', headers);
+        rel = 'index.html';
+    }
     let body;
     try {
         body = readFileSync(join(DASH, rel), 'utf8');
@@ -277,6 +298,8 @@ async function api(req, res, url) {
     const s = session(req);
     if (p === '/auth/logout' && req.method === 'POST') {
         log.logouts.push({ at: now(), had_session: s !== null, keepalive_tab: req.headers['sec-fetch-mode'] ?? '' });
+        // A control plane that fails the logout (B2): the session stays.
+        if (s && s.hooks.has('logout-503')) return problem(res, 503, 'unavailable', 'Unavailable');
         if (s) revoke(s);
         return send(res, 204, '');
     }
@@ -471,32 +494,39 @@ function hostSocket(machine, ws) {
 
 // ---- label hosts ------------------------------------------------------------------------
 
+// serve.go Label, page and runtimeFile.
 function serveLabel(req, res, url, host) {
     const kind = host[0] === 'a' ? 'app' : 'terminal';
     const p = url.pathname;
     // Label hosts ignore cookies (ADR-0003 §8.1): nothing here reads them.
     if (process.env.RT_DEBUG) console.log('label', host.slice(0, 6), req.method, url.pathname + url.search, 'dest=' + req.headers['sec-fetch-dest'], 'mode=' + req.headers['sec-fetch-mode'], 'site=' + req.headers['sec-fetch-site'], 'sw=' + req.headers['service-worker']);
-    const swScript = req.headers['service-worker'] === 'script';
-    if (swScript) {
-        // ADR-0003 §6.5: only Lem's worker, at exactly this path, no query.
-        if (kind !== 'app' || p !== '/__bitbang__/label-sw.js' || url.search !== '') return send(res, 404, 'not found');
-        return send(res, 200, runtimeFile('label-sw.js'), { 'Content-Type': TYPES['.js'], 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
-    }
-    // §6.1 / §8.4: a top-level document gets the refusal page.
-    if (req.headers['sec-fetch-dest'] === 'document') {
-        return send(res, 200, REFUSAL, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" });
-    }
-    const files = kind === 'app' ? A_FILES : R_FILES;
+    if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(res);
+    // ADR-0003 §6.5: only Lem's worker, at exactly this path, no query.
+    if (req.headers['service-worker'] === 'script' && (p !== '/__bitbang__/label-sw.js' || url.search !== '' || kind !== 'app')) return refuse(res);
     if (p.startsWith('/__bitbang__/')) {
         const name = p.slice('/__bitbang__/'.length);
-        if (!files.has(name)) return send(res, 404, 'not found');
-        return send(res, 200, runtimeFile(name), { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
+        if (!allowed(kind, name) || (url.search !== '' && name === 'label-sw.js')) return refuse(res);
+        let body;
+        try { body = runtimeFile(name); } catch { return refuse(res); }
+        const etag = `"${BUILD}"`;
+        const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
+            'Cache-Control': 'no-cache', ETag: etag };
+        if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';
+        if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
+        return send(res, 200, body, headers);
     }
-    const page = (file, csp) => send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
-        'Referrer-Policy': 'same-origin', 'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache' });
-    if (kind === 'terminal') return p === '/__bb/term' ? page('term.html', CSP.term) : send(res, 404, 'not found');
-    if (p === '/__bb/clear') return page('clear.html', CSP.clear);
-    return page('label-start.html', CSP.start);
+    const page = (file, csp, start) => {
+        // An entry page only as a frame: a top-level load, or a worker's
+        // re-fetch (Sec-Fetch-Dest: empty), gets the refusal page.
+        if (req.headers['sec-fetch-dest'] !== 'iframe') return refuse(res);
+        return send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
+            'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache', ...(start ? { 'Referrer-Policy': 'same-origin' } : {}) });
+    };
+    if (kind === 'app' && p === '/__bb/clear' && globalHooks.has('clear-refuse')) return refuse(res);
+    if (kind === 'app' && p === '/__bb/clear') return page('clear.html', CSP.clear, false);
+    if (kind === 'terminal' && p === '/__bb/term') return page('term.html', CSP.term, false);
+    if (kind === 'app' && (!p.startsWith('/__bb/') || p === '/__bb/start')) return page('label-start.html', CSP.start, true);
+    return refuse(res);
 }
 
 // ---- evil.test --------------------------------------------------------------------------
@@ -515,11 +545,6 @@ function serveEvil(req, res, url) {
 // ---- test API (app.lem.test/__rt/) -------------------------------------------------------
 
 async function testApi(req, res, url) {
-    if (url.pathname === '/__rt/csp' && req.method === 'POST') {
-        const body = await readBody(req).catch(() => '');
-        log.csp.push({ at: now(), body });
-        return send(res, 204, '');
-    }
     if (url.pathname === '/__rt/state') {
         return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), mutations: ACTIVE.map((m) => m.name) }), { 'Content-Type': 'application/json' });
     }
@@ -528,6 +553,10 @@ async function testApi(req, res, url) {
         if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
         const body = JSON.parse(await readBody(req));
         s.hooks = new Set(body.hooks);
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/global-hooks' && req.method === 'POST') {
+        globalHooks = new Set(JSON.parse(await readBody(req)).hooks);
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/sessions') {

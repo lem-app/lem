@@ -265,4 +265,61 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
   );
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/ws-origin').at(-1);
   expect((syn?.headers as Record<string, string> | undefined)?.origin, SECURE).toBe(own);
+  // A method-override header makes a GET unsafe (ADR-0003 §6.2): it carries Origin.
+  const t1 = Date.now();
+  await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
+  const ov = (await hostLog('upstream')).filter((l) => l.at >= t1 && String(l.path).startsWith('/whoami?override')).at(-1);
+  expect(ov?.sent_origin, SECURE).toBe(own);
+});
+
+test('O-21: a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  await a1.evaluate(() => fetch('/login'));
+  const t0 = Date.now();
+  // The app frames its own untrusted HTML; that HTML asks for a full
+  // referrer and submits a POST to the app.
+  await a1.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.src = '/sandboxed';
+    document.body.appendChild(f);
+  });
+  await expect
+    .poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.path === '/sandboxed').length, { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  await page.waitForTimeout(2500);
+  const posts = (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).startsWith('/post-target?sbx'));
+  expect(posts, `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
+});
+
+test('the SYN carries none of the proxy or Lem headers app script sets', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const a1 = await contentFrame(page, RES.a1);
+  const t0 = Date.now();
+  await a1.evaluate(() =>
+    fetch('/whoami?hdr', {
+      method: 'POST',
+      body: 'x',
+      headers: { 'X-Forwarded-For': '10.0.0.1', 'X-Forwarded-Host': 'evil.test', 'X-Lem-Resource': 'trm_x', Forwarded: 'for=1', 'X-Ok': '1' },
+    }),
+  );
+  const mine = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && String(l.pathname).startsWith('/whoami?hdr'));
+  await expect.poll(async () => (await mine()).length).toBeGreaterThan(0);
+  const names = Object.keys(((await mine()).at(-1)?.headers as Record<string, string> | undefined) ?? {});
+  expect(names).toContain('x-ok');
+  expect(names.filter((n) => /^(x-forwarded-|x-lem-|forwarded$|host$|connection$)/.test(n)), SECURE).toEqual([]);
+});
+
+test('reload: D reloaded, the app reopens through its registered worker', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (known, e2e/README.md)');
+  await signIn(page);
+  await open(page, RES.a1);
+  await contentFrame(page, RES.a1);
+  await page.reload();
+  await open(page, RES.a1);
+  const again = await contentFrame(page, RES.a1);
+  expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
+  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 });
