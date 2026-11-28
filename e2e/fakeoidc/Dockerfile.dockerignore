@@ -1,0 +1,5 @@
+# Build context for e2e/fakeoidc/Dockerfile: the Go module only.
+*
+!go.mod
+!go.sum
+!internal/

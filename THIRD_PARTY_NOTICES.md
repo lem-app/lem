@@ -123,15 +123,18 @@ SOFTWARE.
 Linked into the binaries built from the root `go.mod`. Generated with
 `go-licenses csv ./...` (v1.6.0, linux/amd64) inside Docker at commit
 `bc7a306`; the module's own packages (the BitBang-derived code above) are
-omitted. Every entry is MIT, BSD-2-Clause or BSD-3-Clause; none is copyleft
-or restricts commercial use.
+omitted. Every entry is MIT, BSD-2-Clause, BSD-3-Clause or Apache-2.0; none
+is copyleft or restricts commercial use. Apache-2.0 is compatible with the
+AGPL v3; its NOTICE requirement is met in §2.1.
 
 | Module | Version | Licence |
 |---|---|---|
 | filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause (added for `internal/protocol`: Ed25519 point decoding for the small-order and canonical-encoding checks ADR-0002 §5 requires) |
 | github.com/aymanbagabas/go-pty | v0.2.3 | MIT |
+| github.com/coreos/go-oidc/v3 | v3.21.0 | Apache-2.0 (added for `internal/cp/auth`: OIDC discovery, provider keys, id_token signature and standard claim checks; NOTICE in §2.1) |
 | github.com/creack/pty | v1.1.24 | MIT |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |
+| github.com/go-jose/go-jose/v4 | v4.1.4 | Apache-2.0; its `json` package is a fork of Go's `encoding/json`, BSD-3-Clause (required by go-oidc; no NOTICE file) |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
 | github.com/gorilla/websocket | v1.5.4-0.20240701034025-d67f41855da4 | BSD-2-Clause |
 | github.com/pion/datachannel | v1.6.0 | MIT |
@@ -155,14 +158,34 @@ or restricts commercial use.
 | github.com/u-root/u-root (pkg/termios) | v0.16.0 | BSD-3-Clause |
 | github.com/wlynxg/anet | v0.0.5 | BSD-3-Clause |
 | golang.org/x/crypto | v0.54.0 | BSD-3-Clause |
-| golang.org/x/net | v0.57.0 | BSD-3-Clause |
+| golang.org/x/net | v0.57.0 | BSD-3-Clause (also `publicsuffix`, used by `internal/cp/config`) |
+| golang.org/x/oauth2 | v0.36.0 | BSD-3-Clause (added for `internal/cp/auth`: the authorization request, PKCE and the code exchange) |
 | golang.org/x/sys (unix) | v0.47.0 | BSD-3-Clause |
 | golang.org/x/term | v0.45.0 | BSD-3-Clause |
 | golang.org/x/time (rate) | v0.14.0 | BSD-3-Clause |
 | modernc.org/libc | v1.72.3 | MIT (contains code derived from musl, MIT) |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause (go-licenses reported Unknown; read from its LICENSE) |
 | modernc.org/memory | v1.11.0 | BSD-3-Clause |
-| modernc.org/sqlite | v1.52.0 | BSD-3-Clause |
+| modernc.org/sqlite | v1.52.0 | BSD-3-Clause (also the control core's database, `internal/cp/store`) |
+
+The control core (`internal/cp`) added `coreos/go-oidc/v3`, `go-jose/v4` and
+`golang.org/x/oauth2`, read from each module's LICENSE (and NOTICE) at the
+versions above rather than regenerated with `go-licenses`.
+
+### 2.1 Apache-2.0 NOTICE files
+
+`github.com/coreos/go-oidc/v3` v3.21.0 ships this NOTICE, reproduced as
+Apache-2.0 §4(d) requires:
+
+```text
+CoreOS Project
+Copyright 2014 CoreOS, Inc
+
+This product includes software developed at CoreOS, Inc.
+(http://www.coreos.com/).
+```
+
+`github.com/go-jose/go-jose/v4` v4.1.4 ships no NOTICE file.
 
 Compared with the P1-A spike's per-repo lists, the only change is that the
 server code now links the CLI's versions of `gorilla/websocket` and

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package ratelimit is a sliding-window event counter per key, in memory.
+// The upstream server's limiter is a no-op (internal/control/ratelimit);
+// this one is the control plane's own. A restart forgets the counts.
+package ratelimit
+
+import (
+	"sync"
+	"time"
+)
+
+// Window counts events per key over the last Per.
+type Window struct {
+	Limit int
+	Per   time.Duration
+
+	mu     sync.Mutex
+	events map[string][]time.Time
+}
+
+// New returns a Window allowing limit events per key per window.
+func New(limit int, per time.Duration) *Window {
+	return &Window{Limit: limit, Per: per, events: map[string][]time.Time{}}
+}
+
+// sweepAt bounds memory: past this many keys, a write drops every key
+// whose events have all aged out.
+const sweepAt = 10000
+
+func (w *Window) live(key string, now time.Time) []time.Time {
+	ev := w.events[key]
+	cut := 0
+	for cut < len(ev) && !ev[cut].After(now.Add(-w.Per)) {
+		cut++
+	}
+	if cut > 0 {
+		ev = append(ev[:0:0], ev[cut:]...)
+		if len(ev) == 0 {
+			delete(w.events, key)
+		} else {
+			w.events[key] = ev
+		}
+	}
+	return ev
+}
+
+// Count is the number of events for key within the window.
+func (w *Window) Count(key string, now time.Time) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.live(key, now))
+}
+
+// Exceeded reports whether key has reached the limit.
+func (w *Window) Exceeded(key string, now time.Time) bool { return w.Count(key, now) >= w.Limit }
+
+// Add records an event and returns the new count.
+func (w *Window) Add(key string, now time.Time) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ev := append(w.live(key, now), now)
+	w.events[key] = ev
+	if len(w.events) > sweepAt {
+		for k := range w.events {
+			w.live(k, now)
+		}
+	}
+	return len(ev)
+}
+
+// Allow records an event and returns true unless key is at the limit, in
+// which case nothing is recorded.
+func (w *Window) Allow(key string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ev := w.live(key, now)
+	if len(ev) >= w.Limit {
+		return false
+	}
+	w.events[key] = append(ev, now)
+	return true
+}
