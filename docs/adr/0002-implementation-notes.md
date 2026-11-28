@@ -525,3 +525,75 @@ Each choice is in `schema.json`, so the catalogue shows it.
   The narrower rule (ZWJ only between emoji, tags only after U+1F3F4, ZWNJ only after a letter of a
   joining script) is LATER; the alpha keeps the strict rule.
 
+## L. Agent (`internal/agent/devstate`, `enroll`, `hostagent`, `cmd/lem`)
+
+Readings taken while building the agent's half. Where the ADR and the wire contract disagree on a
+message's shape, the contract wins; those items are marked **(wire)**.
+
+**Gaps between the ADR and the contract:**
+
+1. **(wire) Order of `continuity.ack` and `hello`.** §7.1 steps 5–6 put `hello` after `auth.ok` and
+   the ack after the persist, without ordering the two; App. B R2-7 says the CP drops every agent
+   message before the ack except the ack, which would drop `hello`. The agent sends, in order:
+   persist (file fsync, rename, directory fsync), `continuity.ack`, `hello`. Before `hello_ack` it
+   accepts only `hello_ack` (and `heartbeat`, `disconnect`); anything else, a routed
+   `connection.request` included, is a protocol violation (4002). The CP must therefore route
+   nothing to a session before it has sent `hello_ack`, which is stricter than "before the ack".
+2. **(wire) Hostile approver text (N-07).** The ADR says such names "print with them stripped". The
+   contract's `text` format refuses control and bidi characters, so `wire.Decode` refuses an
+   exchange response carrying them and the enrollment fails closed. The CP must sanitise IdP text
+   with `wire.SanitizeText` (as the catalogue says). The agent also passes everything it prints
+   through `enroll.Sanitize`, which removes ESC/CSI/OSC/DCS sequences whole before applying the
+   display-text rule, so a looser decoder would still not reach the terminal.
+3. **(wire) Oversized `connection.request` (§8.3 item 1, N-29).** §8.3 implies a
+   `connection.error{size}`. The contract's 16 KiB cap is enforced by `wire.Decode`, so the `cid` of
+   a refused message is never read: the agent drops it and closes the session with 4002, as for any
+   refused message. Nothing is created.
+4. **`session.hello` is not in the contract.** It travels inside the data channel, not on a
+   contract channel. The agent sends it as the first stream-0 SWSP control frame, SYN|FIN,
+   `{"type":"session.hello","cid":"<cid>"}`, and only after the post-DTLS certificate check; the
+   fork's `connect`/`ready` exchange follows unchanged.
+5. **Handshake-phase ends.** The contract has `connection.error` (refusals, "closed during the
+   handshake") and `connection.closed` (established connections). The agent sends
+   `connection.error{code: rejected, reason}` for every end before establishment (deadline,
+   fingerprint, revocation, ICE failure, the 100-candidate cap) and `connection.closed{reason}`
+   after. The audit reasons it uses for handshake ends are `lease` and `revoked`.
+6. **`--expect-tenant`** (§6 "optional") is compared with the tenant ID, exactly.
+7. **The policy state** (`policy_epoch_max`, revoked IDs, ADR-0004 §6.2) is persisted in
+   `policy.json`, with the same member names and write sequence, until integration moves it into
+   the resource side's `state.json`.
+8. **A revocation that cannot be persisted** (ADR silent): the agent closes every connection, since
+   it can neither make the revocation durable nor trust the in-memory state to refuse it later.
+9. **Operations.** The agent hashes the received bytes, calls `ForOperationRequest`, then decodes
+   the same bytes with `wire.Decode` (the operation channel) for the typed args, and refuses the
+   request (`reason: operation`) if the two readings disagree on key, kind or target. A verified
+   request whose args the contract refuses gets `invalid_argument` with its `key` and no reason; every
+   permit or document refusal gets `not_found`, no `key`, and the §8.3 code only in `reason`.
+   Results produced while no control session is up are dropped (no resend; YAGNI).
+10. **Stream admission.** A SYN is read strictly (`protocol.ParseStrictObject`, so `Resource` cannot
+    shadow `resource`); `type`, `resource` and, for a terminal, `mode` are read by exact name. A
+    malformed SYN, an unknown or legacy type (`shell`, `file`, `tcp`, a missing type), another
+    resource, the wrong kind or a dead lease all get one reset, `{code: not_found, message: "not
+    found"}`. `mode: view` gets `unsupported`; a provider's step-6 code passes through with fixed
+    text.
+11. **The `hello_ack` round trip** is still not bounded (section H), so the 30 s CP-time lag bound
+    that the 180 s revocation retention relies on remains an assumption.
+
+**Choices where the ADRs are silent:**
+
+- The host's DTLS certificate is ECDSA P-256, self-signed, valid 24 h, generated per connection
+  before the permit is verified (its fingerprint is in the binding).
+- `trn=relay` (or a request saying `relay`) is enforced three ways: pion's relay-only ICE policy, a
+  filter that drops any non-relay local candidate, and a check that the selected pair's local
+  candidate is a relay before the connection is established (else it closes `failed`).
+- Candidates gathered before the offer is sent are held, so the offer is the first message for a
+  `cid`; candidates from the browser before the answer are buffered (they count towards the cap).
+- Keepalive is a WebSocket ping every 30 s with a 90 s idle deadline; the agent ignores `heartbeat`
+  and sends none. 4000, 4001 and 4009 are retried on the backoff; the backoff resets only after a
+  session reached `hello_ack`, never after 4003; 4010 stops the agent.
+- `lem enroll` makes a fresh device key for every attempt (a key the CP ever recorded is refused at
+  start) and sends the signed confirm once; a lost confirm response means enrolling again.
+- `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
+  there is no local socket (YAGNI).
+- pion's mDNS default is kept (ADR-0001's open item stays open).
+

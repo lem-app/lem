@@ -86,6 +86,22 @@ func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
 		t.Fatalf("unexpected frame on stream %d: %s", f.StreamID, f.Payload)
 	case <-time.After(200 * time.Millisecond):
 	}
+	// The early connect and SYN were dropped, not answered: one ready (for
+	// the connect after session.hello) and no reset for stream 9.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	readies := 0
+	for _, f := range b.seen {
+		switch controlType(f) {
+		case "ready":
+			readies++
+		case swsp.ControlStreamReset:
+			t.Fatalf("the early SYN was answered: %s", f.Payload)
+		}
+	}
+	if readies != 1 {
+		t.Fatalf("%d ready frames, want 1", readies)
+	}
 }
 
 // The recorded upstream flake (docs/fork/UPSTREAM.md): HandleAnswer called

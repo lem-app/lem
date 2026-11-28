@@ -940,6 +940,7 @@ type browser struct {
 	pending   []string
 	dc        *webrtc.DataChannel
 	frames    chan swsp.Frame
+	seen      []swsp.Frame // every frame next returned, in order
 	opened    chan struct{}
 	verifyErr chan error
 	answered  chan struct{}
@@ -1116,6 +1117,9 @@ func (b *browser) next() swsp.Frame {
 	b.h.t.Helper()
 	select {
 	case f := <-b.frames:
+		b.mu.Lock()
+		b.seen = append(b.seen, f)
+		b.mu.Unlock()
 		return f
 	case <-time.After(waitLong):
 		b.h.t.Fatal("no frame from the host")
