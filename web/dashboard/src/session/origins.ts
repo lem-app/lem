@@ -21,7 +21,6 @@
  */
 
 export const ORIGINS_KEY = 'lem.origins.v1';
-export const MARKER_KEY = 'lem.signout-pending.v1';
 
 export interface OriginEntry {
   user_id: string;
@@ -30,10 +29,10 @@ export interface OriginEntry {
 
 const CORE_RE = /^[a-z2-7]{20}$/;
 
-export function readOrigins(storage: Storage): OriginEntry[] {
+export function readOrigins(storage: Storage, key: string = ORIGINS_KEY): OriginEntry[] {
   let raw: unknown;
   try {
-    raw = JSON.parse(storage.getItem(ORIGINS_KEY) ?? '[]');
+    raw = JSON.parse(storage.getItem(key) ?? '[]');
   } catch {
     return [];
   }
@@ -47,9 +46,9 @@ export function readOrigins(storage: Storage): OriginEntry[] {
   return out;
 }
 
-export function writeOrigins(storage: Storage, list: OriginEntry[]): void {
-  if (list.length === 0) storage.removeItem(ORIGINS_KEY);
-  else storage.setItem(ORIGINS_KEY, JSON.stringify(list));
+export function writeOrigins(storage: Storage, list: OriginEntry[], key: string = ORIGINS_KEY): void {
+  if (list.length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(list));
 }
 
 export function recordOrigin(storage: Storage, entry: OriginEntry): void {

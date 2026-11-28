@@ -13,23 +13,38 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 §9.4 ordering: marker, then the keepalive logout, and only then
-// broadcast, local teardown, the lock wait and clearing; the marker stays
-// while anything is left; a later load finishes it.
+// ADR-0003 §9.4 with review 1's B2: two markers. The logout goes first and
+// its marker stays until a 204 or 401; pending clears are retried without
+// logging anyone out.
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MARKER_KEY, ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
-import { clearEntries, finishPendingSignOut, hasPendingSignOut, signOut, type SignOutDeps } from './signout';
+import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
+import {
+  CLEAR_KEY,
+  LOGOUT_KEY,
+  clearRecorded,
+  hasPendingLogout,
+  pendingClears,
+  resumeSignOut,
+  signOut,
+  unpend,
+  type SignOutDeps,
+} from './signout';
 
 const A = 'a'.repeat(20);
 const B = 'b'.repeat(20);
 
-function deps(log: string[], clearable: (e: OriginEntry) => boolean = () => true): SignOutDeps {
+interface Opts {
+  status?: number | null;
+  clearable?: (e: OriginEntry) => boolean;
+}
+
+function deps(log: string[], { status = 204, clearable = () => true }: Opts = {}): SignOutDeps {
   return {
     storage: localStorage,
     logout: () => {
-      log.push(`logout(marker=${localStorage.getItem(MARKER_KEY) !== null})`);
-      return Promise.resolve();
+      log.push(`logout(marker=${localStorage.getItem(LOGOUT_KEY) !== null})`);
+      return Promise.resolve(status);
     },
     broadcast: () => log.push('broadcast'),
     teardownLocal: () => log.push('teardown'),
@@ -46,14 +61,15 @@ function deps(log: string[], clearable: (e: OriginEntry) => boolean = () => true
 beforeEach(() => localStorage.clear());
 
 describe('sign-out', () => {
-  it('writes the marker, logs out first, then tears down, waits, clears, and removes the marker', async () => {
+  it('marker first, logout first, then teardown, the lock wait and clearing; both markers gone', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u1', core: B });
     const log: string[] = [];
-    await signOut(deps(log));
+    expect(await signOut(deps(log))).toBe(true);
     expect(log).toEqual(['logout(marker=true)', 'broadcast', 'teardown', 'locks', 'clear:a', 'clear:b']);
-    expect(readOrigins(localStorage)).toEqual([]);
-    expect(hasPendingSignOut(localStorage)).toBe(false);
+    expect(hasPendingLogout(localStorage)).toBe(false);
+    expect(pendingClears(localStorage)).toEqual([]);
+    expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
   });
 
   it('the logout is sent before anything is awaited (a tab closed at 100 ms has still revoked)', () => {
@@ -62,31 +78,61 @@ describe('sign-out', () => {
     expect(log[0]).toBe('logout(marker=true)');
   });
 
-  it('an origin that did not clear stays pending, and so does the marker', async () => {
+  it('a failed logout keeps its marker, and the next load sends it again', async () => {
+    const log: string[] = [];
+    expect(await signOut(deps(log, { status: 503 }))).toBe(false);
+    expect(hasPendingLogout(localStorage), '[secure] a failed logout was forgotten').toBe(true);
+    const again: string[] = [];
+    const r = await resumeSignOut(deps(again, { status: null }));
+    expect(r).toEqual({ wasLoggingOut: true, stillPending: true });
+    expect(hasPendingLogout(localStorage)).toBe(true);
+    const third: string[] = [];
+    expect(await resumeSignOut(deps(third, { status: 204 }))).toEqual({
+      wasLoggingOut: true,
+      stillPending: false,
+    });
+    expect(third[0]).toBe('logout(marker=true)');
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('401 means the session is already gone: the marker goes', async () => {
+    await signOut(deps([], { status: 401 }));
+    expect(hasPendingLogout(localStorage)).toBe(false);
+  });
+
+  it('a failed clear stays pending and is retried on load without logging anyone out', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u1', core: B });
-    await signOut(deps([], (e) => e.core === A));
-    expect(readOrigins(localStorage)).toEqual([{ user_id: 'u1', core: B }]);
-    expect(hasPendingSignOut(localStorage)).toBe(true);
-    // The next load finishes it, re-sending the logout.
+    await signOut(deps([], { clearable: (e) => e.core === A }));
+    expect(hasPendingLogout(localStorage)).toBe(false);
+    expect(pendingClears(localStorage)).toEqual([{ user_id: 'u1', core: B }]);
+    // A later load, signed in again: the clear is retried, no logout is sent.
     const log: string[] = [];
-    expect(await finishPendingSignOut(deps(log))).toBe(true);
-    expect(log).toEqual(['logout(marker=true)', 'broadcast', 'teardown', 'locks', 'clear:b']);
-    expect(hasPendingSignOut(localStorage)).toBe(false);
-    expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
+    const r = await resumeSignOut(deps(log));
+    expect(r.wasLoggingOut, '[secure] a pending clear logged the new session out').toBe(false);
+    expect(log).toEqual(['clear:b']);
+    expect(localStorage.getItem(CLEAR_KEY)).toBeNull();
+  });
+
+  it('the same user opening a pending origin again takes it off the list', async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    await signOut(deps([], { clearable: () => false }));
+    expect(pendingClears(localStorage).length).toBe(1);
+    unpend(localStorage, { user_id: 'u1', core: A });
+    expect(pendingClears(localStorage)).toEqual([]);
   });
 
   it('nothing pending: a load does nothing', async () => {
     const log: string[] = [];
-    expect(await finishPendingSignOut(deps(log))).toBe(false);
+    expect(await resumeSignOut(deps(log))).toEqual({ wasLoggingOut: false, stillPending: false });
     expect(log).toEqual([]);
   });
 
-  it('another user: only their entries are cleared (O-16)', async () => {
+  it('another user: only their recorded origins are cleared (O-16)', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u2', core: B });
     const log: string[] = [];
-    await clearEntries(deps(log), (e) => e.user_id !== 'u2');
+    await clearRecorded(deps(log), (e) => e.user_id !== 'u2');
     expect(log).toEqual(['clear:a']);
     expect(readOrigins(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
   });

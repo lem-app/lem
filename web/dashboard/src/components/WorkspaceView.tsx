@@ -194,8 +194,18 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                 view.split && view.focus === i ? 'border-neutral-900' : 'border-neutral-200',
                 i === 1 && !view.split ? 'hidden' : '',
               )}
-              onClick={() => workspace.setFocus(i === 0 ? 0 : 1)}
             >
+              {view.split && (
+                <button
+                  type="button"
+                  className="w-full px-2 pt-1 text-left text-xs font-medium focus-visible:outline-2"
+                  aria-pressed={view.focus === i}
+                  onClick={() => workspace.setFocus(i === 0 ? 0 : 1)}
+                >
+                  {i === 0 ? 'Left pane' : 'Right pane'}
+                  {view.focus === i ? ' (tabs open here)' : ': choose to open tabs here'}
+                </button>
+              )}
               {tab ? (
                 <PaneBar tab={tab} />
               ) : (

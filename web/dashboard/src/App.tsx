@@ -34,13 +34,16 @@ import { Alert, Card, CardContent, CardHeader, CardTitle } from '@/components/ui
 import type { DashboardConfig } from '@/lib/config';
 import { navigate, useRoute } from '@/lib/router';
 import { Workspace } from '@/runtime/workspace';
+import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
 import {
   SESSION_CHANNEL,
-  clearEntries,
   clearOriginInFrame,
-  finishPendingSignOut,
+  clearRecorded,
+  hasPendingLogout,
+  resumeSignOut,
   sendLogout,
+  sendPendingLogout,
   signOut,
   waitForFrameLocks,
   type SignOutDeps,
@@ -52,7 +55,12 @@ type Boot =
   | { state: 'error'; message: string }
   | { state: 'in'; session: MeResponse };
 
-function SignedOut() {
+// Signing in again first finishes a logout that never reached the control
+// plane, with the old cookie, so the old session ends revoked (review 1, B2).
+function SignedOut({ retryLogout }: { retryLogout: () => Promise<boolean> }) {
+  const [pending, setPending] = useState(hasPendingLogout(localStorage));
+  const [busy, setBusy] = useState(false);
+  const href = signInUrl(location.pathname);
   return (
     <Card className="mx-auto mt-16 max-w-md">
       <CardHeader>
@@ -60,8 +68,28 @@ function SignedOut() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <p className="text-sm text-neutral-700">You are signed out.</p>
+        {pending && (
+          <Alert variant="destructive">
+            Signing out has not reached Lem yet. It will be retried before you sign in again.
+          </Alert>
+        )}
         <Button asChild>
-          <a href={signInUrl(location.pathname)}>Sign in</a>
+          <a
+            href={href}
+            aria-disabled={busy}
+            onClick={(e) => {
+              if (!hasPendingLogout(localStorage)) return;
+              e.preventDefault();
+              setBusy(true);
+              void retryLogout().then((done) => {
+                setBusy(false);
+                setPending(!done);
+                if (done) location.assign(href);
+              });
+            }}
+          >
+            Sign in
+          </a>
         </Button>
       </CardContent>
     </Card>
@@ -141,8 +169,11 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       if (live) setBoot({ state: 'signed-out' });
     };
     const start = async () => {
-      // A sign-out that did not finish (tab closed, crashed): finish it.
-      if (await finishPendingSignOut(deps(channel))) {
+      // A sign-out that did not finish (tab closed, crashed, logout failed):
+      // the logout is sent again, and pending clears are retried, which
+      // never logs out a session that started after them.
+      const r = await resumeSignOut(deps(channel));
+      if (r.wasLoggingOut) {
         if (live) setBoot({ state: 'signed-out' });
         return;
       }
@@ -152,12 +183,11 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         return;
       }
       // The labels and every signature use this origin; the CP must agree.
-      if (session.cp_origin !== cfg.cpOrigin)
-        throw new Error('This dashboard is served from the wrong origin.');
+      assertOwnOrigin(session, cfg.cpOrigin);
       // Another user's app origins in this profile are cleared before this
       // user's inventory renders (O-16).
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
-        await clearEntries(deps(channel), (o) => o.user_id !== session.user.id);
+        await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
       workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       if (live) setBoot({ state: 'in', session });
@@ -169,8 +199,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     // A surviving tab that finds the marker finishes the sign-out too.
     const resume = () => {
       if (signingOut.current) return;
-      void finishPendingSignOut(deps(channel)).then((did) => {
-        if (did && live) {
+      void resumeSignOut(deps(channel)).then((r) => {
+        if (r.wasLoggingOut && live) {
           workspace.current = null;
           setBoot({ state: 'signed-out' });
         }
@@ -201,7 +231,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   }, [api, cfg, deps, signaling]);
 
   if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
-  if (boot.state === 'signed-out') return <SignedOut />;
+  const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout });
+  if (boot.state === 'signed-out') return <SignedOut retryLogout={retryLogout} />;
   if (boot.state === 'error')
     return (
       <Alert variant="destructive" className="m-4">
@@ -209,7 +240,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       </Alert>
     );
   const ws = workspace.current;
-  if (ws === null) return <SignedOut />;
+  if (ws === null) return <SignedOut retryLogout={retryLogout} />;
   return (
     <SignedIn
       lem={{ cfg, api, signaling, session: boot.session, workspace: ws, signOut: () => signOutRef.current() }}

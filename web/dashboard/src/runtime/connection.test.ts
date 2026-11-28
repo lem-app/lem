@@ -229,6 +229,20 @@ describe('ResourceConnection', () => {
     });
   });
 
+  it('ICE from the frame goes out only after the answer, and is capped (O-06)', async () => {
+    const s = await connected(base);
+    const iceOut = () => s.sent.filter((m) => m.type === 'connection.ice').length;
+    s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: '' });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    expect(iceOut(), 'before the answer').toBe(0);
+    for (let i = 0; i < 150; i++) s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: '' });
+    await flush();
+    expect(iceOut(), '[secure] the ICE cap toward signaling').toBe(100);
+  });
+
   it('an answer before the offer was sent is ignored', async () => {
     const s = await connected(base);
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });

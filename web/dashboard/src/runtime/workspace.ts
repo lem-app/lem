@@ -25,7 +25,7 @@ import type { Signaling } from '@/api/signaling';
 import type { InventoryItem, Transport } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { recordOrigin } from '@/session/origins';
-import { FRAMES_LOCK } from '@/session/signout';
+import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
@@ -94,7 +94,10 @@ export class Workspace {
     const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
     if (resource.ref.kind === 'app') {
       // Recorded before the frame exists, so sign-out clears it.
-      recordOrigin(localStorage, { user_id: this.userId, core: await originCore(ids) });
+      const entry = { user_id: this.userId, core: await originCore(ids) };
+      recordOrigin(localStorage, entry);
+      // Opened again by its own user: its data is theirs, no longer pending.
+      unpend(localStorage, entry);
     }
     const kind = resource.ref.kind;
     const host = new FrameHost(kind, origin, `${kind === 'app' ? 'App' : 'Terminal'}: ${resource.label}`);
