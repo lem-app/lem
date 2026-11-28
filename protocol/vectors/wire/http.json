@@ -179,6 +179,12 @@
       "ok": true
     },
     {
+      "id": "enrollment.exchange.response-no-email",
+      "name": "enrollment.exchange.response",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"approver\":{\"name\":\"Ada\",\"email_verified\":false,\"issuer\":\"https://id.example\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Ada\"},\"owner_user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\"}",
+      "ok": true
+    },
+    {
       "id": "enrollment.confirm.request-ok",
       "name": "enrollment.confirm.request",
       "json": "{\"device_code\":\"tYXBuPrcLfG5Xd64WeJV6dkpKF9xBxp4lBJty5_7lhk\",\"decision\":\"accept\",\"sig\":\"nmGUywWggQcovuDoqnT3RLH6xP8tZTRGCwF444D9dXpKtYQMJWu5mdxDH-AB72J643B8Ztd7p-XdK_EobBmCLw\"}",

@@ -378,7 +378,7 @@ type EnrollmentExchangeRequest struct {
 
 type Approver struct {
 	Name          string `json:"name"`
-	Email         string `json:"email"`
+	Email         string `json:"email,omitempty"` // absent when the provider sent none
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"issuer"`
 }
