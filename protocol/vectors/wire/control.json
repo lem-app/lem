@@ -1624,6 +1624,13 @@
       "ok": false
     },
     {
+      "id": "origin-port-443",
+      "name": "hello_ack",
+      "json": "{\"type\":\"hello_ack\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"proto\":1,\"server_time\":1,\"policy_epoch\":0,\"origin_suffix\":\"u.lem.test\",\"origin_port\":443}",
+      "ok": false,
+      "note": "443 is the absent port; agents close 4002 on it"
+    },
+    {
       "id": "proto-without-1",
       "name": "hello",
       "json": "{\"type\":\"hello\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"agent_version\":\"0.2.0\",\"proto\":[2,3],\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"inventory_seq\":0,\"capabilities\":[]}",

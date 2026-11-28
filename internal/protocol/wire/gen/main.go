@@ -558,6 +558,7 @@ func handRejects(channel string) []Case {
 			rj("origin-suffix-dot", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":".u.lem.test"}`, ""),
 			rj("origin-suffix-port", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test:443"}`, "the port is its own member"),
 			rj("origin-port-zero", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test","origin_port":0}`, ""),
+			rj("origin-port-443", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test","origin_port":443}`, "443 is the absent port; agents close 4002 on it"),
 			rj("proto-without-1", "hello", `{"type":"hello",`+e+`,"agent_version":"0.2.0","proto":[2,3],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, "hello.proto must contain 1"),
 			rj("candidate-a-prefix", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"a=`+candidate+`"}`, "the attribute value only, no a= prefix"),
 			rj("candidate-junk", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"1 udp 1 198.51.100.4 1 typ host"}`, "a candidate starts with candidate:"),

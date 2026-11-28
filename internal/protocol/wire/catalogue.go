@@ -274,7 +274,11 @@ func describeInline(sp *Spec) string {
 		if sp.Max != nil && *sp.Max != 9007199254740991 {
 			hi = fmt.Sprint(*sp.Max)
 		}
-		return "integer " + lo + ".." + hi
+		out := "integer " + lo + ".." + hi
+		for _, x := range sp.Except {
+			out += fmt.Sprintf(" except %d", x)
+		}
+		return out
 	case "boolean":
 		return "boolean"
 	case "array":

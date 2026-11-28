@@ -49,6 +49,7 @@ type Spec struct {
 	MinLen   int
 	MaxLen   int // 0: no cap beyond the message's
 	Min, Max *uint64
+	Except   []uint64 // integers: values refused although in range
 	Fields   []Field
 	Optional map[string]bool
 	Items    *Spec
@@ -295,6 +296,7 @@ func parseSpec(raw json.RawMessage) (*Spec, error) {
 		MaxLen   int               `json:"max_len"`
 		Min      *uint64           `json:"min"`
 		Max      *uint64           `json:"max"`
+		Except   []uint64          `json:"except"`
 		Fields   json.RawMessage   `json:"fields"`
 		Optional []string          `json:"optional"`
 		Items    json.RawMessage   `json:"items"`
@@ -308,7 +310,7 @@ func parseSpec(raw json.RawMessage) (*Spec, error) {
 		return nil, err
 	}
 	sp := &Spec{Type: j.Type, Const: j.Const, Enum: j.Enum, Format: j.Format, MinLen: j.MinLen, MaxLen: j.MaxLen,
-		Min: j.Min, Max: j.Max, MinItems: j.MinItems, MaxItems: -1, Contains: j.Contains, Doc: j.Doc, pattern: j.Pattern,
+		Min: j.Min, Max: j.Max, Except: j.Except, MinItems: j.MinItems, MaxItems: -1, Contains: j.Contains, Doc: j.Doc, pattern: j.Pattern,
 		Optional: map[string]bool{}}
 	if j.MaxItems != nil {
 		sp.MaxItems = *j.MaxItems
@@ -494,6 +496,11 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
 		n, err := strconv.ParseUint(string(raw), 10, 64)
 		if err != nil || (sp.Min != nil && n < *sp.Min) || (sp.Max != nil && n > *sp.Max) {
 			return errAt(path, "integer out of range")
+		}
+		for _, x := range sp.Except {
+			if n == x {
+				return errAt(path, "integer out of range")
+			}
 		}
 		return nil
 	case "boolean":
