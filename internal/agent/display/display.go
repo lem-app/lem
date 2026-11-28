@@ -22,6 +22,8 @@
 package display
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -107,18 +109,33 @@ type cleaned struct {
 func (c *cleaned) Error() string { return c.text }
 func (c *cleaned) Unwrap() error { return c.err }
 
-// Args sanitises every string and error among log arguments; other values
-// (numbers, durations) pass unchanged.
+// Args sanitises every log argument that is not a number or a boolean:
+// errors through Error, everything else as the text fmt would print for
+// it (fmt.Sprint) through Line. Named string types (protocol.Reason,
+// Action), Stringers and structs therefore cannot carry a control
+// character into a log however callers change. Numbers, durations and
+// booleans pass unchanged, so their verbs (%d, %x, %v) still apply.
 func Args(args []any) []any {
 	out := make([]any, len(args))
 	for i, a := range args {
 		switch v := a.(type) {
-		case string:
-			out[i] = Line(v)
+		case nil:
+			out[i] = a
 		case error:
 			out[i] = Error(v)
+		case string:
+			out[i] = Line(v)
 		default:
-			out[i] = a
+			switch reflect.ValueOf(a).Kind() {
+			case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+				reflect.Float32, reflect.Float64:
+				if _, ok := a.(fmt.Stringer); !ok || reflect.TypeOf(a).PkgPath() == "time" {
+					out[i] = a
+					continue
+				}
+			}
+			out[i] = Line(fmt.Sprint(a))
 		}
 	}
 	return out

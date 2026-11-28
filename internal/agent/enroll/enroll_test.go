@@ -267,6 +267,29 @@ func TestUnattendedEnrollmentPersists(t *testing.T) {
 	}
 }
 
+// A removed machine's state directory (the revoked marker, here with its
+// enrollment.json deleted by hand) is refused before anything is sent or
+// written: the agent would refuse to start in it anyway.
+func TestRevokedStateDirectoryIsRefused(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	if err := d.MarkRevoked(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	c := f.config(t, d, &out)
+	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "ALICE@example.com"
+	if _, err := Run(context.Background(), c); !errors.Is(err, ErrRevokedState) {
+		t.Fatalf("enrollment into a revoked directory: %v", err)
+	}
+	if len(f.confirms) != 0 || f.devicePub != nil {
+		t.Fatal("the control plane was contacted")
+	}
+	if _, err := d.LoadKey(); err == nil {
+		t.Fatal("a key was written")
+	}
+}
+
 func TestSlowDownAddsFiveSeconds(t *testing.T) {
 	f := newFakeCP(t)
 	f.slowDowns, f.pending = 2, 3

@@ -64,3 +64,25 @@ func TestArgs(t *testing.T) {
 		t.Fatalf("%#v", got)
 	}
 }
+
+type reason string
+
+type stringer struct{}
+
+func (stringer) String() string { return "s\x1b[31mt‮" }
+
+type code int
+
+func (code) String() string { return "c\x1b]0;x\x07d" }
+
+// Every non-numeric argument is sanitised: named string types, Stringers,
+// numeric Stringers outside package time, byte slices and structs.
+func TestArgsSanitisesEveryNonNumericArgument(t *testing.T) {
+	got := Args([]any{reason("r\x1b[2Jx"), stringer{}, code(1), []byte("b\x07y"), struct{ S string }{"\x1b[1m"}, true, uint8(3), 1.5, nil})
+	want := []any{"rx", "st", "cd", "[98 7 121]", "{}", true, uint8(3), 1.5, nil}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("arg %d: %#v, want %#v", i, got[i], want[i])
+		}
+	}
+}

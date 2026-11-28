@@ -46,6 +46,7 @@ var (
 	ErrAlreadyEnrolled = errors.New("enroll: this machine is already enrolled")
 	ErrNeedExpect      = errors.New("enroll: non-interactive enrollment needs both --expect-issuer and --expect-account")
 	ErrDenied          = errors.New("enroll: enrollment denied")
+	ErrRevokedState    = errors.New("enroll: this state directory belongs to a machine its owner removed; move it aside (for example to lem.removed) and run lem enroll again")
 )
 
 // Config is one enrollment.
@@ -87,6 +88,16 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	unattended, err := c.mode()
 	if err != nil {
 		return nil, err
+	}
+	// A machine its owner removed keeps its revoked marker, and the agent
+	// refuses to start while it exists: enrolling into that directory
+	// would succeed and then never run. The old state (state.json, the
+	// journal) belongs to the removed machine too, so the directory is
+	// moved aside rather than the marker cleared.
+	if revoked, err := c.Dir.Revoked(); err != nil {
+		return nil, err
+	} else if revoked {
+		return nil, ErrRevokedState
 	}
 	if _, err := c.Dir.LoadEnrollment(); err == nil {
 		return nil, ErrAlreadyEnrolled
