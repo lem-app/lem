@@ -264,15 +264,12 @@ export async function plant(f: Frame, tag: string): Promise<void> {
 
 /** Precondition for a storage check: the probe sees what plant() put in each
  * store, so a probe that cannot see a store fails here instead of making the
- * later "it is gone" vacuous. WebKit keeps a top-level page and a framed one
- * of one origin in separate IndexedDB partitions (measured), so there the
- * probe is blind to the app's IndexedDB and that store is no evidence
- * (e2e/README.md, "What the browser suite does not prove"). */
-export async function expectProbeSees(f: Frame, tag: string, browserName: string): Promise<void> {
+ * later "it is gone" vacuous. */
+export async function expectProbeSees(f: Frame, tag: string): Promise<void> {
   const s = await storageOf(f);
   expect(s.local, 'precondition: the probe sees localStorage').toContain(`canary-${tag}`);
   expect(s.caches, 'precondition: the probe sees CacheStorage').toContain(`canary-${tag}`);
-  if (browserName !== 'webkit') expect(s.idb, 'precondition: the probe sees IndexedDB').toContain(`canary-${tag}`);
+  expect(s.idb, 'precondition: the probe sees IndexedDB').toContain(`canary-${tag}`);
 }
 
 /** What a page on an origin sees in its storage. */
@@ -292,12 +289,39 @@ export async function storageOf(f: Frame): Promise<Storage> {
   }));
 }
 
-/** A same-origin page of r, outside Lem's frames, to read its storage: the
- * refusal page a top-level load gets is on that origin and runs no script,
- * so the probe evaluates in it directly. */
+/** A same-origin document of r, outside the app's own frames, to read its
+ * storage from. For an app it is framed under D, as the app is, so it reads
+ * the same storage partition on every engine (WebKit keeps a top-level page
+ * and a framed one apart): a page on D's origin that runs no Lem code (the
+ * harness serves it) frames the app origin's /__bb/clear, which acts only on
+ * a message and is never the app's. A terminal's origin has no such page;
+ * its probe is the refusal page a top-level load gets. */
 export async function probe(context: BrowserContext, page: Page, r: Res): Promise<Frame> {
+  const origin = await originOf(page, r);
+  return r.kind === 'app' ? probeOrigin(context, origin) : probeTopLevel(context, origin);
+}
+
+export async function probeOrigin(context: BrowserContext, origin: string): Promise<Frame> {
   const p = await context.newPage();
-  await p.goto(`${await originOf(page, r)}/__probe-${Date.now()}`);
+  const host = `${D}/__e2e-probe-${Date.now()}`;
+  await p.route(host, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>probe</title><body></body>' }));
+  await p.goto(host);
+  const src = `${origin}/__bb/clear`;
+  await p.evaluate((u) => {
+    const f = document.createElement('iframe');
+    f.src = u;
+    document.body.appendChild(f);
+  }, src);
+  await expect.poll(() => p.frames().some((f) => f.url() === src)).toBe(true);
+  const f = p.frames().find((x) => x.url() === src);
+  if (!f) throw new Error('no probe frame');
+  await f.waitForLoadState('load');
+  return f;
+}
+
+export async function probeTopLevel(context: BrowserContext, origin: string): Promise<Frame> {
+  const p = await context.newPage();
+  await p.goto(`${origin}/__probe-${Date.now()}`);
   await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   return p.mainFrame();
 }

@@ -57,14 +57,14 @@ async function slowCertificate(f: Frame): Promise<void> {
   });
 }
 
-test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context, browserName }) => {
+test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   await plant(a1, 'o3');
   expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
-  await expectProbeSees(await probe(context, page, w.a1), 'o3', browserName);
+  await expectProbeSees(await probe(context, page, w.a1), 'o3');
   for (const r of [w.a2, w.a3, w.t]) {
     expect(hasCanary(await storageOf(await probe(context, page, r)), 'o3'), `${SECURE} ${r.id} sees A1's canary`).toBe(false);
   }

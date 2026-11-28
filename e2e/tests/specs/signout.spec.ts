@@ -21,7 +21,7 @@
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
-  expectProbeSees, storageOf, typeIn,
+  expectProbeSees, probeOrigin, storageOf, typeIn,
 } from '../lib/lem.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
@@ -46,7 +46,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
 
-test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context, browserName }) => {
+test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await publishApp(t1, await machineId(t1, 'a'));
@@ -54,7 +54,7 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
   await open(t1, app);
   await plant(await contentFrame(t1, app), 'o15');
   const seer = await probe(context, t1, app);
-  await expectProbeSees(seer, 'o15', browserName);
+  await expectProbeSees(seer, 'o15');
   await seer.page().close();
   const t2 = await context.newPage();
   await t2.goto(D);
@@ -87,13 +87,10 @@ async function remember(page: import('@playwright/test').Page, app: import('../l
 async function probeSignedOut(context: import('@playwright/test').BrowserContext, app: import('../lib/lem.ts').Res) {
   const o = origins.get(app.id);
   if (!o) throw new Error('origin not remembered');
-  const p = await context.newPage();
-  await p.goto(`${o}/__probe-${Date.now()}`);
-  await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
-  return p.mainFrame();
+  return probeOrigin(context, o);
 }
 
-test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context, browserName }) => {
+test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await publishApp(t1, await machineId(t1, 'a'));
@@ -101,7 +98,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   await open(t1, app);
   await plant(await contentFrame(t1, app), 'o15b');
   const seer = await probe(context, t1, app);
-  await expectProbeSees(seer, 'o15b', browserName);
+  await expectProbeSees(seer, 'o15b');
   await seer.page().close();
   const order: string[] = [];
   t1.on('request', (r) => {
@@ -126,7 +123,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
 // session, a different user's, on bob's sign-in). Only the dashboard's
 // user-change rule (App.tsx: other users' recorded origins are cleared
 // before this user's inventory renders) can clear it.
-test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context, browserName }) => {
+test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   const app = await publishApp(p1, await machineId(p1, 'b'));
@@ -136,7 +133,7 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   await p1.close(); // no sign-out
   // Precondition: the probe sees alice's data, so an empty store cannot pass.
   const before = await probeSignedOut(context, app);
-  await expectProbeSees(before, 'o16', browserName);
+  await expectProbeSees(before, 'o16');
   await before.page().close();
   const p2 = await context.newPage();
   await p2.goto(`${D}/auth/login?return_to=%2F`);

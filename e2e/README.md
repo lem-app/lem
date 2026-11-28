@@ -177,15 +177,16 @@ those listed under *Skips*.
   pages. That suppresses only lookups the browser makes ahead of a click; every
   request a page actually makes still resolves and is logged, and Chromium and
   WebKit run without such preferences.
-- **WebKit IndexedDB.** WebKit keeps a top-level page and a framed page of one
-  origin in separate IndexedDB partitions (measured), and the storage probe is
-  a top-level page of the app's origin. So on WebKit the IndexedDB part of the
-  storage checks (O-03, O-15, O-15b, O-16) is not evidence; `localStorage` and
-  CacheStorage are, and each check first asserts that the probe sees every
-  store it relies on (`expectProbeSees`), so a blind probe fails rather than
-  passes. O-15 and O-15b still catch a leftover database on WebKit: `clear.js`
-  reads its own partition back and reports `clear_failed`, which keeps the
-  origin pending.
+- **Storage checks read the app's own partition.** WebKit keeps a top-level
+  page and a framed page of one origin in separate IndexedDB and CacheStorage
+  partitions (measured: a top-level probe saw neither), so the storage probe
+  is framed under the dashboard's origin, as the app is, on every engine: a
+  page on D's origin that runs no Lem code (Playwright serves it) frames the
+  app origin's `/__bb/clear`, which acts only on the dashboard's message. Each
+  storage check (O-03, O-15, O-15b, O-16) first asserts that the probe sees
+  what was planted in `localStorage`, CacheStorage and IndexedDB
+  (`expectProbeSees`), so a probe that cannot see a store fails instead of
+  passing.
 
 ### Skips
 
