@@ -550,6 +550,20 @@ func scanMachine(row rowScanner) (Machine, error) {
 	return m, nil
 }
 
+// MachineDirectory looks machines up; the next task's control channel
+// authenticates an agent through it (ADR-0002 §7.1: by machine_id, then
+// the signature with the current key).
+type MachineDirectory interface {
+	MachineByID(ctx context.Context, id string) (Machine, error)
+	MachineByPublicKey(ctx context.Context, pub []byte) (Machine, error)
+	MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, error)
+}
+
+var (
+	_ MachineDirectory = (*DB)(nil)
+	_ audit.Recorder   = (*DB)(nil)
+)
+
 // MachineByID returns a machine in any status.
 func (d *DB) MachineByID(ctx context.Context, id string) (Machine, error) {
 	return scanMachine(d.db.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE id = ?`, id))
