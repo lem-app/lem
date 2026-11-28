@@ -413,9 +413,7 @@ func (hc *hostConn) attach() {
 		hc.mu.Unlock()
 		return
 	}
-	s := session.New(hc.dc, auth.New(""), false)
-	s.Admit = hc.admit
-	s.Agent = hc.a.streams
+	s := hc.newSession()
 	hc.sess = s
 	hc.mu.Unlock()
 	hello, _ := json.Marshal(struct {
@@ -425,6 +423,24 @@ func (hc *hostConn) attach() {
 	if err := s.SendControl(hello); err != nil {
 		hc.close(closeFailed)
 	}
+}
+
+// newSession is the SWSP session of an established connection, with its
+// limits (ADR-0004 §6.5): its resource's budget, shared by every connection
+// to that resource, and for an app the agent-wide app budget. A terminal
+// connection is outside the agent-wide budget, so app traffic can never
+// refuse a terminal's stream or its input.
+func (hc *hostConn) newSession() *session.Session {
+	s := session.New(hc.dc, auth.New(""), false)
+	s.Admit = hc.admit
+	if len(hc.grant.Scopes) == 1 {
+		ref := hc.grant.Scopes[0].Resource
+		s.Resource = hc.a.resourceBudget(ref.ID)
+		if ref.Kind == protocol.KindApp {
+			s.Agent = hc.a.streams
+		}
+	}
+	return s
 }
 
 // earlyFrameGrace is how long a peer that sent a frame before

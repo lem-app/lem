@@ -82,6 +82,8 @@ type hooks struct {
 	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
 	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
+	agentStreams                *session.Budget            // overrides the agent-wide app budget
+	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 }
@@ -100,7 +102,10 @@ type Agent struct {
 	policyGen atomic.Uint64 // bumped on every persisted policy change
 	opsCtx    context.Context
 	opSlots   chan struct{}   // bounds operation goroutines
-	streams   *session.Budget // every connection's streams together (ADR-0004 §6.5)
+	streams   *session.Budget // every app connection's streams together (ADR-0004 §6.5)
+
+	resMu     sync.Mutex
+	resources map[string]*session.Budget // each resource's connections together
 }
 
 // maxOperations bounds operations in flight on the agent.
@@ -159,13 +164,14 @@ func New(cfg Config) (*Agent, error) {
 		ops = cfg.hooks.maxOperations
 	}
 	return &Agent{
-		cfg:      cfg,
-		log:      cfg.Logger,
-		verifier: v,
-		enr:      *e,
-		conns:    map[string]*hostConn{},
-		streams:  session.NewAgentBudget(),
-		opSlots:  make(chan struct{}, ops),
+		cfg:       cfg,
+		log:       cfg.Logger,
+		verifier:  v,
+		enr:       *e,
+		conns:     map[string]*hostConn{},
+		streams:   agentBudget(cfg),
+		resources: map[string]*session.Budget{},
+		opSlots:   make(chan struct{}, ops),
 	}, nil
 }
 
@@ -268,4 +274,29 @@ func (a *Agent) send(msg any) {
 // names, SDP fragments, resource IDs from a SYN).
 func (a *Agent) logf(format string, args ...any) {
 	_ = a.log.Output(2, display.Sprintf(format, args...))
+}
+
+// agentBudget is the agent-wide app budget, or the test's.
+func agentBudget(cfg Config) *session.Budget {
+	if b := cfg.hooks.agentStreams; b != nil {
+		return b
+	}
+	return session.NewAgentBudget()
+}
+
+// resourceBudget is the budget every connection to resource id shares
+// (ADR-0004 §6.5): a resource open in many tabs exhausts only itself. One
+// per resource ever connected to, so at most resource.MaxResources.
+func (a *Agent) resourceBudget(id string) *session.Budget {
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	b, ok := a.resources[id]
+	if !ok {
+		b = session.NewResourceBudget()
+		if f := a.cfg.hooks.resourceBudget; f != nil {
+			b = f()
+		}
+		a.resources[id] = b
+	}
+	return b
 }
