@@ -150,6 +150,9 @@ func grantJSON(g Grant, transport Transport) map[string]any {
 }
 
 func reasonOf(err error) string {
+	if err == nil {
+		return "accepted"
+	}
 	var re *RejectError
 	if errors.As(err, &re) {
 		return string(re.Reason)
