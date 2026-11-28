@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package provider holds the ADR-0004 §4 provider interfaces: one small
+// interface per kind, with explicit capabilities. A capability a provider
+// lacks is reported, never emulated. There is no registry and no
+// universal provider; main wires each concrete provider to its kind.
+package provider
+
+import (
+	"context"
+	"net/netip"
+	"sort"
+
+	"github.com/lem-app/lem/internal/agent/resources/resource"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Capability is one thing a provider can do.
+type Capability string
+
+const (
+	CapTermPersistent           Capability = "terminal.persistent"
+	CapTermSurvivesAgentRestart Capability = "terminal.survives_agent_restart"
+	CapTermViewOnly             Capability = "terminal.view_only" // false in the alpha (§6.4)
+	CapAppLoopback              Capability = "app.upstream.loopback"
+)
+
+// Capabilities is a provider's report for hello.capabilities.
+type Capabilities struct {
+	Provider  string              `json:"provider"`
+	Available bool                `json:"available"`
+	Reason    string              `json:"reason,omitempty"`
+	Version   string              `json:"version,omitempty"`
+	Has       map[Capability]bool `json:"has"` // a missing key means false
+}
+
+// Wire is the hello.capabilities entry: only the capabilities held.
+func (c Capabilities) Wire() wire.Capability {
+	has := []string{}
+	for k, v := range c.Has {
+		if v {
+			has = append(has, string(k))
+		}
+	}
+	sort.Strings(has)
+	return wire.Capability{Provider: c.Provider, Available: c.Available, Reason: c.Reason, Version: c.Version, Has: has}
+}
+
+// AttachMode is how a client attaches to a terminal.
+type AttachMode string
+
+const (
+	AttachControl AttachMode = "control"
+	AttachView    AttachMode = "view" // refused with unsupported in the alpha
+)
+
+// AttachCommand is the forced command an attachment runs.
+type AttachCommand struct {
+	Argv []string
+	Env  []string
+}
+
+// TerminalProvider is §4.1. One deliberate difference from the ADR text:
+// Observe takes what the agent recorded about each terminal, keyed by ID,
+// because the positive-evidence rules (boot ID, server PID and start time)
+// compare against it (implementation notes).
+type TerminalProvider interface {
+	Capabilities(ctx context.Context) Capabilities
+	// Create is idempotent on id: if lem-<id> already exists on the current
+	// server it returns its status. The returned status carries Local.
+	Create(ctx context.Context, id string, spec resource.TerminalSpec) (resource.TerminalStatus, error)
+	// Observe uses one tmux call. Unreachable tmux gives err=unavailable
+	// and no statuses. orphans lists well-formed lem-trm_* sessions with no
+	// entry in recorded.
+	Observe(ctx context.Context, recorded map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error)
+	// Stop is idempotent: an absent session returns nil.
+	Stop(ctx context.Context, id string) error
+	Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
+	// Adopt records a surviving session's local facts: after state loss
+	// (§8, the session is adopted as recovered) and when a terminal.create
+	// was interrupted after new-session (§3.4 restart rule).
+	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
+}
+
+// Target is a resolved upstream: always a literal address and port.
+type Target struct {
+	Addr netip.AddrPort
+}
+
+// UpstreamResolver is §4.2.
+type UpstreamResolver interface {
+	Kind() resource.UpstreamKind
+	Capabilities(ctx context.Context) Capabilities
+	Validate(u resource.Upstream) error // on create and on load
+	// Resolve returns not_resolvable for anything that is not exact; it
+	// never guesses.
+	Resolve(ctx context.Context, u resource.Upstream) (Target, error)
+}
