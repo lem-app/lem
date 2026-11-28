@@ -1,744 +1,703 @@
 # ADR-0003: Browser origins, domains and runtime isolation
 
-- **Status:** Proposed, revision 1
-- **Date:** 2026-11-27
+- **Status:** Proposed, revision 2. It answers `adr-0003-review-1.md`; Appendix A has the
+  disposition of every finding.
+- **Date:** 2026-11-28
 - **Deciders:** project owner, architect thread
-- **Depends on and is consistent with:**
-  - [`PLAN.md`](../reorientation/PLAN.md): one data plane (the fork's), owner-only alpha, YAGNI;
-  - ADR-0001: fork of BitBang; this ADR closes defect 5, narrows defect 6 and closes defect 7;
-  - ADR-0002 (merged, revision 2): the dashboard page holds the session and requests permits; the
-    runtime frame owns the RTCPeerConnection and the certificate that the permit's `cnf` binds;
-  - ADR-0004: resource IDs, owner-only admission on every SYN, fixed app upstreams, the
-    `unknown`-resource contract (§8, T37).
+- **Depends on:**
+  - [`PLAN.md`](../reorientation/PLAN.md);
+  - ADR-0001: this ADR closes defect 5 and defect 7, and narrows defect 6 to one resource;
+  - ADR-0002: the top page holds the session and requests permits; the resource frame owns the
+    PeerConnection, whose certificate the permit binds; permits name one resource;
+  - ADR-0004: resource IDs, owner-only admission on every SYN, fixed upstreams.
 
 Evidence marks:
 
-- **[V path:line]**: read in source at the pinned SHA. Pins: bitbang-server `dbad2a7` (paths under
-  `bitbang-server/`), bitbang-cli `4d1610a`, bitbang docs `f259206`.
-- **[M x]**: measured in the P1-A spike (`spike/p1a/REPORT.md`, claim x), upstream unmodified.
-- **[D]**: stated in upstream design docs, not checked by Lem.
-- **[A]**: assumed. Every [A] that matters names a browser test (§11.2).
+- **[V path:line]** means read in Lem's imported runtime at trunk `5909b9b`. These files are
+  byte-identical to the upstream pins (bitbang-server `dbad2a7`, bitbang-cli `4d1610a`; see
+  `docs/fork/UPSTREAM.md`). Paths are abbreviated as follows:
+  - `web/` is `internal/control/web/`;
+  - `label.go` is `internal/control/handler/label.go`;
+  - `http.go` and `websocket.go` are in `internal/agent/streamtype/`.
+- **[M x]** means measured in the P1-A spike, claim x. P1-A ran **Chromium only, in the same-site
+  layout** (`lem.test` with `*.lem.test`).
+- **[D]** means stated in upstream docs and not checked by Lem.
+- **[A]** means assumed. Each one names a browser test (§11.2).
 
-Scope tags: **ALPHA** is built for the alpha slice (owner-only; a terminal on each of two machines;
-one published app per machine). **LATER** is sketched only.
-
----
+Scope: **ALPHA** covers an owner-only alpha with a terminal on each of two machines and one
+published app per machine. **LATER** items are sketched only.
 
 ## 1. Context
 
-**What the fork's browser runtime does.**
+The fork's browser runtime works as follows.
 
-- **Labels.** The label is `base32(HMAC(secret, uid/target/code))[:16]`. The secret lives in the top
-  page's `localStorage` [V `web/bootstrap.js:650-661`, `:637-648`]. `target` is guessed from the
-  path's first segment unless a device once reported `routing: direct` [V `:675-680`]. A frame
-  message writes that report [V `:961-976`, `web/connection.js:3944`].
-- **Topology.** Three frames: the top page; a connection frame on the label origin, which holds the
-  signaling socket, the RTCPeerConnection and the service worker; and a content frame **on the same
-  origin** [V `connection.js:1-25`, `:439-442`, `:3162`, `:3199`; `bitbang/device-origins.md:11-37` D].
-- **Parent host by first dot.** Every component derives the parent host by cutting the first DNS
-  label, with no configuration [V `connection.js:37-40`, `web/label-sw.js:49`,
-  `internal/handler/label.go:48-61`].
+- **Frames.** A top page frames a connection frame on a label origin. The connection frame holds
+  the RTCPeerConnection and registers the service worker. It frames a content frame on the **same**
+  origin, where the device's pages render [V `web/connection.js:1-25`, `:439-442`].
+- **Labels.** `label = base32(HMAC(secret, uid/target/code))[:16]`. The secret is kept in the top
+  page's `localStorage` [V `web/bootstrap.js:637-661`]. The target is guessed from the path, and a
+  frame message can rewrite that guess [V `:675-680`, `:961-976`, `connection.js:3944`].
+- **Parent host by first dot.** Every component cuts the first DNS label to find the parent host
+  [V `connection.js:37-40`, `web/label-sw.js:49`, `label.go:48-61`].
 - **Message checks.**
-  - The top page and the connection frame check both source and origin [V `bootstrap.js:735-737`,
-    `connection.js:50-55`].
-  - The connection frame's content-frame listener checks **source only** [V `connection.js:3980-3981`,
-    `:2195`].
-  - The service worker takes `config` (debug, which loads eruda from a CDN, and cookie jar off) from
-    any client [V `label-sw.js:154-176`, `:1083-1085`].
-- **What app script can reach.** Device pages get `__bitbang.pc`, the raw RTCPeerConnection
-  [V `connection.js:4207-4215`]. A magic WebSocket path `/__bitbang/<type>?…` lets a page open a
-  stream of **any** type with page-chosen fields [V `connection.js:1781-1822`]. Device pages post to
-  `'*'` [V bitbang-cli `internal/capbar/capbar.go:132`, `internal/proxyweb/proxy.html:92`].
-- **What is already right.**
-  - A label host serves only runtime files and never device content, so device script cannot
-    register a worker of its own [V `label.go:63-75`, `:121-150`; M f].
-  - The worker answers only navigations it can attribute to its own origin [V `label-sw.js:574-629`].
-  - It replaces the app's framing headers and keeps the rest of the app's CSP [V `label-sw.js:774-787`].
-  - Labels are routed before any other server route [V `cmd/signaling/main.go:222-233`].
-- **Weaknesses that stay in the fork as is.**
-  - It adds `Access-Control-Allow-Origin: *` to every device response [V `label-sw.js:1139-1141`].
-  - The terminal page comes **from the device** and loads xterm.js from jsDelivr with no SRI
-    [V bitbang-cli `internal/shellweb/static/index.html:6,36-37`, `shell.js:56-61`].
-  - WebSocket SYNs carry cookies but drop subprotocols [V `connection.js:1787-1793`,
-    bitbang-cli `internal/streamtype/websocket.go:99,178`].
+  - Between the top page and the connection frame, both source and origin are checked
+    [V `bootstrap.js:736-737`, `connection.js:52`].
+  - The content-frame listener checks the source only [V `connection.js:3981`].
+  - App script can reach `__bitbang.pc` [V `:4207-4215`].
+  - App script can open a stream of any type through `/__bitbang/<type>` [V `:1781-1822`].
+- **What the worker does with navigations.**
+  - Top-level documents go to the network, which answers with a refusal page
+    [V `label-sw.js:552-556`, `label.go:115-117`].
+  - Frame navigations are served when attributable to the origin.
+  - A navigation without a referrer is served as a GET **with the jar's cookies**
+    [V `label-sw.js:619-629`, `:628`].
+- **What a label host serves.** Runtime files, and the start page for every other path. It never
+  serves device content, so device script cannot register a worker of its own [V `label.go:121-150`;
+  M f].
+- **The terminal page** is served by the device, and loads xterm.js from jsDelivr with no SRI
+  [V `internal/agent/shellweb/static/index.html:6,36-37`].
+- **WebSocket SYNs** carry cookies but no subprotocol [V `connection.js:1787-1793`,
+  `websocket.go:99,178`]. The shim reports `protocol` as `''` [V `web/ws-shim.js:209`].
 
-**What the spike measured [M].**
+**P1-A measured [M], Chromium, same-site only:**
 
-- Distinct label origins partition cookies, Cache and IndexedDB.
-- App script cannot read the top page and cannot install a service worker.
-- App script **can** reach the RTCPeerConnection and its same-origin connection frame (claim f).
-- The source-only listener and the routing poison are confirmed in source. Merging two apps' cookies
-  was **not** reproduced at runtime (claim e).
-- A self-hosted stack needed:
-  - wildcard DNS;
-  - one certificate covering `lem.test` and `*.lem.test`;
-  - a front end that passes `Host` and blanks `Cookie`;
-  - no code changes. The first-dot rule happened to fit that layout.
+- distinct labels partition cookies, Cache and IndexedDB;
+- app script cannot read the top page or install a worker, but **can** reach the PC (claim f);
+- the content-listener gap and the routing poison were confirmed in source, not at runtime
+  (claim e).
 
-**Lessons from Lem's own same-origin service worker** [V per `lem-dataplane.md` §3]:
+**Lem's own same-origin worker** teaches three lessons [V per `lem-dataplane.md` §3]:
 
-- **Keep:** its cookie-jar parser (prefixes, expiry checked on read), header filtering, `Location`
-  rewriting and per-layer unit tests.
-- **Drop:**
-  - the synchronous `parent.__lemWsBridge`, which only worked because the app frame was same-origin
-    with the dashboard;
-  - stripping the app's CSP wholesale;
-  - the single `activeDeviceId`.
-
-**Requirements:** brief §6.4 and its risk register, §8 ("malicious upstream app", "compromised
-bootstrap delivery"), and §10.1 ("Browser security", "HTTP/WS").
+- keep its cookie-jar rules and header tests;
+- drop the synchronous parent bridge;
+- drop wholesale stripping of the app's CSP.
 
 ## 2. Decision
 
-1. **One origin per resource, never per device.** Every resource gets a **runtime origin** `R`, which
-   runs only Lem code. An app also gets a **content origin** `A`, where the app's own documents run.
-   The label is a hash of `(cp_origin, user_id, machine_id, resource_id)` (§3). Labels are stable,
-   need no secret and never collide.
-2. **The PeerConnection never shares an origin with app content.** This is the decision that narrows
-   defect 6.
-   - `R` holds the RTCCertificate, the RTCPeerConnection and the SWSP session, as ADR-0002 requires
-     of the runtime frame.
-   - `A` reaches `R` only through a MessagePort. On that port `R` accepts HTTP and WebSocket requests
-     for **its own** resource, and nothing else.
-   - App script can therefore do nothing over Lem that `fetch()` would not already let it do.
-3. **Terminals render in their own runtime origin**, with vendored xterm.js. They never render on
-   the dashboard origin. Terminal origins have no service worker and no storage.
-4. **Message discipline.**
-   - Every window listener checks exact source **and** exact origin. Each expected value is computed
-     by the receiver from its own configuration.
-   - Every message type is on a per-boundary allowlist with field schemas and size limits.
-   - No message changes a label, opens a URL or causes a permit request.
-   - The BitBang vocabulary (`routing`, `open`, `bb-*`, `location`, `title`, `pin`, `prove`) is
-     deleted.
+1. **One origin per resource, never per device.**
+   - An app gets one origin, `a<core>`. It holds upstream's connection frame, content frame and
+     worker, in upstream's topology, applied per resource rather than per device.
+   - A terminal gets one runtime origin, `r<core>`. It runs only Lem code and vendored xterm.js, and
+     has no worker and no storage.
+2. **Fixed now, because changing them later resets every app's storage** (§3):
+   - the label derivation;
+   - the `a`/`r` prefixes and the length;
+   - the suffix layout;
+   - the Host regex.
+
+   They are chosen so that the LATER runtime/content split (§12) changes no app's storage key.
+3. **Upstream's top↔frame channel, hardened.**
+   - Exact source and origin checks on every listener.
+   - A per-boundary schema allowlist.
+   - Labels computed only from IDs.
+   - No routing state, and no frame message that can request a permit, change a label or open a URL.
+4. **Worker rules.** These are stated and tested:
+   - top-level navigations go to the network;
+   - unattributed requests carry no cookies;
+   - the keepalive is carried;
+   - frames are confined to their own origin;
+   - there are no worker scripts other than Lem's.
 5. **Domains.**
-   - The dashboard is the CP origin (`cp_origin`).
-   - Runtime and content origins are one DNS label under a configured `origin_suffix`, covered by one
-     single-level wildcard certificate (DNS-01).
-   - **Lem Cloud** puts the suffix on a separate registrable domain. **Self-hosters** may use the
-     same registrable domain, with weaker properties that are stated in §7.
-   - Nothing is derived "from the first dot".
-6. **Assets.** No third-party script anywhere. xterm.js is bundled. Strict CSP is set per origin
-   role. The service worker is build-stamped and never served from a cache.
-   - **Sign-out** clears every content origin used in this browser profile.
-   - **Deleting a resource** clears its content origin.
-7. **Compatibility.** The app's own service worker is refused. The app's CSP is kept, except for
-   framing. COOP/COEP-dependent apps and OAuth callbacks are unsupported in the alpha and get an
-   actionable error. The isolated top-level tab is LATER.
+   - The alpha runs on `lem.gg`: the dashboard at `app.lem.gg`, resources at `*.u.lem.gg`. This is
+     the same-site layout, which is also the measured one.
+   - A second registrable domain is recommended. It is not yet decided; §8.2 says what it adds and
+     which tests should decide it.
+   - Every value is configured. Nothing is derived from the first dot.
+6. **Assets and cleanup.**
+   - No third-party script.
+   - xterm is bundled.
+   - Every `frame-ancestors` lists each ancestor.
+   - Sign-out tears down every tab before it clears app data.
+7. **Compatibility.** The alpha non-goals are published as the supported-app matrix (§10).
 
-## 3. Origins and labels
-
-### 3.1 Derivation (ALPHA)
+## 3. Labels: fixed now
 
 ```
-core   = base32lower( SHA-256( D("lem-origin-v1") ‖ str16(cp_origin) ‖ str16(user_id)
-                               ‖ str16(machine_id) ‖ str16(resource_id) ) )[0:20]
-R host = "r" ‖ core ‖ "." ‖ origin_suffix            every resource
-A host = "a" ‖ core ‖ "." ‖ origin_suffix            app resources only
-origin = scheme_of(cp_origin) "://" host [":" origin_port]
+core = base32lower( SHA-256( D("lem-origin-v1") ‖ str16(cp_origin) ‖ str16(user_id)
+                             ‖ str16(machine_id) ‖ str16(resource_id) ) )[0:20]
+app origin       https://a<core>.<origin_suffix>      app_… resources
+terminal origin  https://r<core>.<origin_suffix>      trm_… resources
+Host regex       ^[ar][a-z2-7]{20}\.<origin_suffix>$  (lowercased, port stripped)
 ```
 
-**Encoding:**
+**Encoding and inputs.**
 
-- `D()` and `str16()` are ADR-0002 §5 exactly. `base32lower` is RFC 4648 lowercase, unpadded;
-  taking 20 characters keeps 100 bits.
-- `user_id` is the **viewing** user (ADR-0002 `sub`), `machine_id` is assigned by the CP, and
-  `resource_id` is the ADR-0004 ID (`trm_…`/`app_…`).
-- Vectors live in `protocol/origin-v1-vectors.json`, consumed by the TS tests (and by Go if the CP
-  ever needs labels).
-- The runtime host matches label hosts with exactly `^[ar][a-z2-7]{20}\.<origin_suffix>$`, after
-  lowercasing and stripping the port. Every other Host is not a label.
+- `D()` and `str16()` are ADR-0002 §5. `base32lower` is RFC 4648 lowercase, unpadded; 20 characters
+  carry 100 bits.
+- `user_id` is the **viewing** user (ADR-0002 `sub`). `machine_id` is assigned by the CP.
+  `resource_id` is the ADR-0004 ID.
+- Vectors live in `protocol/origin-v1-vectors.json`.
 
-**Properties:**
+**Properties.**
 
-| Requirement | How it holds |
-|---|---|
-| Stable per user and resource (the cookie jar persists) | All inputs are immutable IDs. The same origin every visit and every tab in a profile. Machine replacement keeps `machine_id` (ADR-0002 §11), so labels survive it. A deleted and re-created app gets a new ID, and so fresh storage |
-| Two resources never collide | `resource_id` is an input. `machine_id` is too, so a rogue machine that copies another machine's agent-generated resource ID still gets another label. Finding a 100-bit second preimage by grinding IDs is infeasible |
-| Two users on one profile never collide | `user_id` is an input. It is the viewer, so LATER sharing gives each viewer its own jar for the same resource |
-| Two control planes never collide | `cp_origin` is an input |
-| Runtime and content never collide | The `r`/`a` prefix |
-| Unguessable | **Not required.** No control depends on secrecy. BitBang leaned partly on label secrecy against navigation CSRF (`label-sw.js:613-618`). Lem replaces that with attribution plus cookieless unattributed requests (§5.4), storage partitioning, and `frame-ancestors` |
+- **Stable** for a user and a resource: all the inputs are immutable. Machine replacement keeps
+  `machine_id` (ADR-0002 §11).
+- **No collisions** across resources, machines, users or control planes, since each is an input. A
+  rogue machine that copies another machine's agent-chosen resource ID still differs by
+  `machine_id`.
+- **Prefixes.** `a` and `r` keep the two kinds apart, and the prefix is chosen by resource kind.
+- **Room for the LATER split.** An app's future runtime frame would be `r<core of that app>`. That
+  host is unused today and cannot collide with a terminal's, because resource IDs differ. The app's
+  storage stays on `a<core>`.
 
-**Verified pairing.**
+**Not secret.** Anyone holding the IDs can compute a label; a hostile upstream that runs as the
+owner can read them from the agent's state. These controls make secrecy unnecessary, and each has
+a test:
 
-- `R` recomputes `core` from the `init` message (§5.2) and refuses to run unless the result equals
-  its own hostname. A bug in the dashboard therefore cannot carry resource Y through `R_X`.
-- `R` and `A` derive each other's origin by swapping the prefix, so neither ever trusts a message
-  for it.
+- top-level navigations go to the network (§6.1, O-08);
+- unattributed requests carry no cookies (§6.2, O-09);
+- `frame-ancestors` lists every ancestor (§9.2, O-10);
+- receivers check both source and origin (§5, O-04, O-05).
 
-**Privacy (accepted).**
+Labels appear in DNS and SNI. Certificate Transparency sees only the wildcard.
 
-- Labels are not secret, but they are opaque. Anyone holding the three IDs can compute one.
-- DNS resolvers and the TLS front end see a stable name per user and resource.
-- Certificate Transparency sees only the wildcard.
+## 4. Topology and custody
 
-### 3.2 What each origin holds
+```
+tab https://app.lem.gg/…                         D   session cookie, signaling WSS, permits
+├─ iframe https://r<t>.u.lem.gg/__bb/term        R_t terminal: certificate, PC, xterm
+└─ iframe https://a<a>.u.lem.gg/__bb/start       A   connection frame: certificate, PC, SWSP
+   └─ iframe https://a<a>.u.lem.gg/<path>        A   content frame (app documents)
+                                                     + worker /__bitbang__/label-sw.js and cookie jar
+```
 
 | Origin | Holds | Never holds |
 |---|---|---|
-| `D`, the dashboard (= `cp_origin`) | The session cookie (HttpOnly; set by the CP). The signaling WSS. In memory, per connection: permit, host key, `cid`, the expected `fp_B` (ADR-0002 §3). Its own list of content labels opened in this profile, used for cleanup (§8.4) | An RTCPeerConnection or RTCCertificate. Any byte from a host other than SDP. Any terminal stream, app response, host-supplied HTML or script. A service worker |
-| `R`, the runtime (one per resource) | A fresh RTCCertificate per connection (non-extractable, **never persisted**: ADR-0002 App. B). The RTCPeerConnection and SWSP session. For terminals: xterm.js and the terminal stream. For apps: the port endpoint | The session, permit or host key. Host-supplied HTML or script. A service worker. Any persistent storage |
-| `A`, the app content (one per app) | The app's documents. Lem's service worker, shim and bridge. The cookie jar. The app's own storage | Any Lem credential. The PC, certificate or SWSP. Anything about another resource |
+| `D` (`cp_origin`) | The session cookie; the signaling WSS; per connection the permit, host key, `cid` and the expected `fp_B` (ADR-0002 §3); its list of app labels opened in this profile (§9.4) | An RTCPeerConnection or RTCCertificate; host-supplied HTML or script; terminal or app bytes; a worker |
+| `A`, per app | A fresh certificate per connection, never persisted (ADR-0002 App. B); the PC and SWSP; the app's documents; the worker and jar | The session, permit or host key; anything belonging to another resource |
+| `R_t`, per terminal | A fresh certificate, the PC, SWSP and xterm | The session or permit; host-supplied script; a worker; storage |
 
-Lem code in `A` (worker, shim, bridge) is **no stronger than the app**: app script shares its realm
-and storage. `A` is therefore treated as app-controlled throughout.
+**Terminals stay off `D`.**
 
-### 3.3 Terminals: in an isolated origin, not on the dashboard
+- A terminal frame types into the owner's shell. If compromised, it has **code execution as the
+  owner on that machine**.
+- It also parses hostile bytes routinely: anything the shell prints.
+- On `D`, a bug in that path would reach the session that mints permits for every machine.
+- In `R_t`, it reaches that one terminal's connection. It could exfiltrate through a second
+  RTCPeerConnection, because CSP does not govern WebRTC.
+- One origin per terminal: same-origin sibling frames can script each other.
 
-- **What a terminal frame can do.** A terminal frame holds a control attachment. That is owner
-  authority on that machine (ADR-0004 §6.4).
-- **Its input is hostile by routine.** The stream it parses carries bytes from any program, file or
-  remote host that the shell touches.
-- **On `D`,** a parser or link-handler bug in that path would escalate from "one shell's output" to
-  the origin that mints permits for every machine and holds the session.
-- **In `R`,** the same bug reaches one terminal's connection. That connection is already
-  influenced by the same bytes.
-- **Uniform with ADR-0002.** Putting terminals in `R` also keeps `D` free of PeerConnections, as
-  ADR-0002 §3 requires.
-- **Cost.** One frame and one PC per open terminal, about 1.1 s to connect directly and 2.6 s over
-  relay [M].
+**Sandbox and `allow`.** No frame gets `allow-top-navigation*`.
 
-**Per terminal, not per machine.** Same-origin sibling frames can script each other, so a shared
-terminal origin would let one terminal's bug type into every other terminal.
-
-**No device-served UI.** The terminal page is Lem's runtime asset, never device-served (ADR-0004
-builds no in-process HTTP handler).
-
-## 4. Frame and worker topology
-
-```
-tab: https://app.lem.example/…                         D  session, signaling WSS, permits
-├─ iframe R_t  https://r<t>.<sfx>/__lem/rt             R  terminal: cert, PC, xterm
-└─ iframe R_a  https://r<a>.<sfx>/__lem/rt             R  app: cert, PC, port endpoint
-   ├─ iframe (hidden) https://a<a>.<sfx>/__lem/bridge  A  registers the worker; holds the port to R
-   └─ iframe content  https://a<a>.<sfx>/<path>        A  app documents, controlled by sw(a<a>)
-
-app fetch ─▶ sw(a<a>) ─clients.matchAll─▶ bridge ─long-lived port─▶ R_a ─SWSP {http, app_a}─▶ host
-app WebSocket ─▶ shim ─▶ sw (attaches the jar's cookies) ─▶ same path ─▶ SWSP {websocket, app_a}
-```
-
-**Sandbox and `allow`** (set by the parent; nested frames inherit restrictions):
-
-| Frame | Sandbox | `allow` |
+| Frame | `sandbox` | `allow` |
 |---|---|---|
-| `R_t` | `allow-scripts allow-same-origin` | `clipboard-write` |
-| `R_a`, and the content frame | `allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals` | `clipboard-write; fullscreen` |
-| Bridge | `allow-scripts allow-same-origin` | — |
+| `R_t` | `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox` | `clipboard-write` |
+| `A` connection frame, and its content frame | `allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals` | `clipboard-write; fullscreen` |
 
-- There is never `allow-top-navigation*`.
-- `allow-same-origin` is kept so that each frame has a real origin. With an opaque origin,
-  `event.origin` would be `"null"` and the origin checks would be meaningless.
-- BitBang's camera, microphone and clipboard-read delegation [V `bootstrap.js:592`] is dropped.
+- **Dropped from upstream:** camera, microphone and clipboard-read [V `bootstrap.js:592`].
+- **`allow-modals` and `fullscreen`** enable `prompt()` and fullscreen phishing. That is listed in §7.
 
-**Why a bridge.** The worker needs a path to `R` before the content frame's first navigation exists,
-and after the browser restarts an idle worker. It asks a same-origin client per request, as
-`pickConnection` does today [V `label-sw.js:674-690`]. That client used to be the connection frame.
-Since the connection frame is now cross-origin, the bridge stands in for it. This is the pattern of
-BitBang's own device-origins spike, where the top page holds the channel and a start page hands the
-worker a port [V `spikes/device-origins/loader.html`; results D].
+**Several tabs.** Two tabs on one app means two connection frames in one origin.
 
-**Start-up for an app:**
+- The worker picks the connection frame per request: connected first, then focused, then visible
+  [V `label-sw.js:674-690`].
+- A request from one tab can therefore ride the other tab's PC, and fails if that tab closes
+  mid-request. The next request picks the remaining tab.
+- There is no security consequence: it is the same user and the same resource. Tagging requests by
+  tab is LATER.
 
-1. `D` creates `R_a`.
-2. `R_a` creates the bridge.
-3. The bridge registers `/__lem/sw.js` (scope `/`, `updateViaCache:'none'`) and waits for control.
-4. The bridge checks the worker's build stamp and posts `bridge.ready`.
-5. `R_a` transfers the port.
-6. `R_a` creates the content frame at `/`. Address-bar mirroring of the app path is LATER.
+## 5. Messages
 
-## 5. Message protocol
+**Rules for every window listener:**
 
-### 5.1 Rules for every boundary
+- It accepts a message only if `event.source` is the one expected window **and** `event.origin` is
+  the one expected origin. Both expected values come from configuration (§8.4) and §3, never from
+  the message, the first dot or storage.
+- The message is `{v:1, t, …}`. An unknown `t`, an unknown own key (`__proto__` included) or a wrong
+  type drops it. So does any `event.ports` the type does not expect.
+- Sizes are capped.
+- Sends name an exact `targetOrigin`.
+- No message causes a permit request (ADR-0002 N-30).
 
-- **Shape.** A message is a plain object `{v:1, t:<type>, …}`.
-  - The per-type field schema is exhaustive: an unknown field or a wrong type **drops** the message,
-    and an unknown `t` is ignored.
-  - Size limits are checked before acting.
-  - There is one shared TS validator module, unit-tested against forged cases.
-- **Window messages** are accepted only if `event.source` is the single expected WindowProxy **and**
-  `event.origin` is the single expected origin string.
-  - Both expected values come from the receiver's own deploy configuration (§7.3) and §3.1.
-  - They never come from the message, from `location` by first dot, or from storage.
-- **Sending.** Every send names the exact `targetOrigin`; `'*'` is never used.
-- **Ports are capabilities.** Whatever arrives on a port that `A` can reach is treated as app input.
-- **Permits.** No message from any frame causes a permit request. ADR-0002 N-30: permits come from
-  the top page's own decisions.
+**Top ↔ frame** (`D` ↔ connection frame or `R_t`). Upstream's vocabulary is tied to the RSA proof,
+the PIN, routing and `open`, all of which ADR-0002 deletes. It is replaced by this table:
 
-### 5.2 `D` ↔ `R` (window messages)
-
-| Dir | `t` | Fields | Accepted when |
-|---|---|---|---|
-| D→R | `init` | `kind` (`terminal`\|`app`), `user_id`, `machine_id`, `resource_id`, `upstream` (app: `{port, family}` from ADR-0004 inventory) | Once. `R` recomputes `core` (§3.1) and dies on a mismatch |
-| D→R | `prepare` | — | `R` makes a new certificate and a throwaway offer (ADR-0002 §9) |
-| D→R | `offer` | `cid`, `sdp` (≤ 64 KiB), `ice_servers` (≤ 8), `transport` (`auto`\|`relay`) | After `prepare`. `D` has already verified `HP`. With `relay`, `R` also sets `iceTransportPolicy:'relay'` |
-| D→R | `ice` | `cid`, `candidate` (≤ 2 KiB; ≤ 100 per `cid`) | `cid` is current |
-| D→R | `close` | `cid`, `reason` (enum) | Any time |
-| R→D | `ready` | `build` | Once per frame load. A `build` that differs from `D`'s reloads the frame once |
-| R→D | `fp` | `fp_B` (ADR-0002 §5 grammar) | Only while `D` is awaiting it, after **its own** decision to connect |
-| R→D | `answer` | `cid`, `sdp` (≤ 64 KiB) | `cid` is pending. `D` checks that the answer's fingerprint equals `fp_B` (ADR-0002 §9) |
-| R→D | `ice` | `cid`, `candidate` | As above |
-| R→D | `state` | `cid`, `s` (`open`\|`closed`\|`failed`), `code` (enum) | Display only. It **never** triggers a reconnect |
-
-**Checks.** `R` accepts only `event.source === window.parent` with `event.origin === DASHBOARD_ORIGIN`.
-`D` accepts only `event.source === frame.contentWindow` with `event.origin` equal to that frame's
-computed `R` origin.
-
-**Reconnect triggers**, under ADR-0002 N-30's rate limit (provisionally 3 per resource per 5 min):
-
-- a click on `D`'s own button;
-- a CP-relayed host close for that `cid` on the signaling WSS.
-
-**What `D` never shows.** `D` draws the resource chrome (machine, resource label, direct or relay
-path) outside the frame. It never shows a string supplied by a frame, so there is no title or icon
-mirroring.
-
-### 5.3 `R` ↔ `A`
-
-| Channel | Message | Rule |
+| Dir | `t` | Fields; when accepted |
 |---|---|---|
-| bridge → `R` (window) | `bridge.ready {build}` | `R` accepts only from `bridge.contentWindow` with origin `A` |
-| `R` → bridge (window) | `port` + [MessagePort] | The bridge accepts only from `window.parent` with origin `R` (its own host with `a`→`r`) |
-| worker → bridge → `R` (ports) | `open {id, kind: http\|ws, method?, path, query, headers:[[n,v]], protocols?}` + [stream port] | Then on the stream port: `body`, `end`, `cancel`, `ws_send {data, text}`, `ws_close {code, reason}`. `R` replies with `head {status, headers}`, `body`, `end`, `error {code}`, `ws_open {protocol}`, `ws_msg`, `ws_closed` |
-| shim → worker | `ws_open` + [port] | The worker attaches the jar's cookies and forwards to the bridge |
+| D→F | `init` | `kind`, `user_id`, `machine_id`, `resource_id`, `upstream` (app only: `{port, family}` from ADR-0004 inventory). Once. The frame recomputes `core` and does nothing unless it equals its own host |
+| D→F | `prepare` | The frame makes a new certificate and reports `fp` (ADR-0002 §9) |
+| D→F | `offer` | `cid`, `sdp` ≤ 64 KiB, `ice_servers` ≤ 8, `transport`. Sent only after `D` has verified `HP` |
+| D→F / F→D | `ice` | `cid`, `candidate` ≤ 2 KiB, at most 100 per `cid` |
+| D→F | `close` | `cid`, `reason` (enum) |
+| F→D | `ready` | `build`. On a mismatch `D` reloads that frame once |
+| F→D | `fp` | `fp_B`. Accepted only while `D` is awaiting it, after **its own** decision |
+| F→D | `answer` | `cid`, `sdp`. `D` checks that the answer's fingerprint equals `fp_B` |
+| F→D | `state` | `cid`, `s` (`open`\|`closed`\|`failed`). Display only. It never triggers a reconnect |
 
-**Limits**, taken from the tunnel v3 contract:
+**Reconnects** are `D`'s decision only: a click, or a CP-relayed host close. They are capped at
+3 per resource per 5 minutes (ADR-0002 N-30).
 
-- path plus query ≤ 8 KiB; headers ≤ 256 KiB;
-- ≤ 128 HTTP streams and ≤ 64 WebSockets in flight;
-- a WebSocket message ≤ 8 MiB;
-- method and header names match the RFC 9110 token grammar;
-- body flow uses the SWSP v4 credit the fork already implements [V `label-sw.js:1159-1249`].
+**What `D` displays.** `D` draws the resource chrome outside the frame. It shows no frame-supplied
+title, icon or location.
 
-**Nothing else crosses.**
+**A frame does nothing at top level.**
 
-- `R` has **no** window listener for the content frame. That deletes the defect-5 listener
-  [V `connection.js:3980-4004`] rather than patching it.
-- The worker has no security-relevant configuration: debug, eruda and the jar-off switch are gone.
+- A top-level load gets the network refusal page [V `label.go:115-117`].
+- The frame script also does nothing when `window.parent === window` [V `connection.js:4226-4242`].
+- Without an `init` from its parent with origin `D`, the frame never acts.
 
-### 5.4 SYN construction and request attribution in `R` and the worker
+**Connection frame ↔ content frame** (same origin):
 
-**SYNs.** `R` builds every SYN from its own state. Fields from `A` fill only `method`, `pathname` and
-filtered headers:
+- Only the `ws_*` vocabulary of `ws-shim.js` remains. It is accepted only with
+  `event.source === contentFrame.contentWindow` **and** `event.origin === location.origin`. That
+  closes defect 5's gap.
+- `bb-navigate`, `bb-open-cap`, `bb-open`, `bb-location`, the magic `/__bitbang/` path and the
+  `__bitbang` global are deleted.
 
-- `http`: `{type:"http", resource:<own id>, method, pathname, headers}`.
-- `websocket`: `{type:"websocket", resource:<own id>, pathname, headers}`. The headers include
-  `cookie` and `sec-websocket-protocol`; see open issue I-1.
-- `terminal`: `{type:"terminal", resource:<own id>, mode:"control", cols, rows}`, as ADR-0004 §6.3.
+**SYNs** are built by the frame from its own state: `{type, resource:<own id>, …}`.
 
-`type` and `resource` are not fields in the `A` schema. The host's per-SYN admission (ADR-0004
-§6.3) is the independent second layer.
+- An `http` SYN uses the content's method, path and filtered headers.
+- A `websocket` SYN uses its pathname and headers: `cookie` from the jar, `origin`, and
+  `sec-websocket-protocol`. The selected subprotocol is returned (ADR-0004 §6.3, as amended).
+- Paths must start with `/` and contain no CR, LF or whitespace.
+- The host's per-SYN admission is the independent second layer.
 
-**Request attribution in the worker.** The worker keeps `attributable()` [V `label-sw.js:619-629`].
-A navigation is attributed when either holds:
+Because app script shares the connection frame's origin, these checks bound only **other** origins.
+§7 states what app script itself can do.
+
+## 6. Worker rules (`label-sw.js`, kept and amended)
+
+### 6.1 Top-level navigation
+
+**Rule.** A navigation whose destination is `document` always goes to the network, never to the
+jar or to a connection. The network answers with the static refusal page, which runs no script
+[V `label-sw.js:552-556`, kept].
+
+This is what keeps a top-level window on `A` from rendering the app with the user's cookies. It
+matters most in the same-site alpha layout, where the top-level and embedded partitions are the
+same.
+
+### 6.2 Attribution
+
+A frame navigation or request is attributed when either holds:
 
 - its `clientId` is a client of this worker;
-- its referrer origin is `A` or the paired `R`.
+- its referrer origin is this origin [V `:619-627`].
 
-The difference from BitBang is in what follows:
+What follows from attribution:
 
-- **An unattributed request** is sent with **no cookies** and `Origin: null`, and is GET only. Lem
-  never relies on the label being hard to guess.
-- **An attributed** non-GET or WebSocket request carries `Origin: http://<upstream authority>`.
-  The browser never exposes the real `Origin` to a worker [A, B-12], and apps with their own CSRF
-  checks expect their own origin.
+- **Unattributed requests:** GET only, **with no cookies** and with `Origin: null`. This changes
+  upstream's cookie-carrying fallback [V `:628`].
+- **Attributed non-GET requests** carry `Origin: http://<upstream literal authority>`. The browser
+  never shows the worker the real `Origin`, and apps with their own CSRF checks expect their own
+  origin.
 
-## 6. Hostile app: what is closed and what remains
+**Firefox cost.** Firefox gives navigations an empty `clientId` [V `:606-607`]. Apps that suppress
+same-origin referrers (`<meta name=referrer content=no-referrer>`, or internal `rel=noreferrer`
+links) therefore lose cookies on navigation in Firefox, and appear logged out. That is a listed
+limitation (§10, B-12), with shim-issued navigation tokens as the LATER fix.
 
-**Hostile script in `A` cannot:**
+### 6.3 Keepalive (carried)
 
-- reach `D`, `R` or another resource's origin (DOM, globals, storage) [M f for distinct labels];
-- reach the PC, certificate, SWSP, permit, session or host key;
-- open another stream type or another resource;
-- make `D` request a permit, change a label or origin, open a URL, or change `D`'s title;
-- install a worker of its own (§8.3) [M f];
-- outlive sign-out or deletion of the resource in browser storage (§8.4).
+While a request is in flight, the connection frame posts `keepalive` every 10 s
+[V `connection.js:407-410`, `:1417-1426`]. Each post holds the worker for 25 s
+[V `label-sw.js:141`, `:156-166`].
 
-**It can:**
+Firefox stops a quiet worker within about 45 s, and a streamed response then ends short. That
+comment is upstream's. The `alive` message and the session-cookie sweep are kept
+[V `label-sw.js:631-666`].
 
-- do anything in its own origin: read the jar, HttpOnly cookies included; poison its Cache and
-  IndexedDB; unregister Lem's worker (self-DoS);
-- send HTTP and WebSocket requests to its own resource while a tab is open;
-- exfiltrate its own cookie values (useful only to someone with another route to the upstream:
-  Lem gives none without a permit);
-- spoof UI inside its own frame;
-- navigate itself away;
-- open popups;
-- make cookieless GET navigations into the user's other apps (§5.4).
+### 6.4 Frame confinement and external `Location`
 
-That is what script on an ordinarily hosted site can do to its own site.
+- **The rule.** The connection frame's CSP has `frame-src 'self'`, so the content frame can never
+  leave `A`. That holds for its own navigations, for redirects, and for an external popup holding
+  `opener`. It also stops tabnabbing the framed area with a fake page.
+- **External redirects.** A response with a cross-origin `Location` is turned by the worker into a
+  small page with an "open in a new tab" link. A `Location` equal to the upstream's literal
+  authority is rewritten to a path.
+- **External links.** The shim retargets cross-origin `<a>` elements to `_blank` with `noopener`.
 
-**Defect 5 (ADR-0001): closed.**
+### 6.5 Only Lem's worker
 
-- Every remaining listener checks exact source and origin (§5.1).
-- The content-frame listener no longer exists.
-- Routing poisoning has nothing to poison: labels have no routing input, no remembered state and no
-  frame-supplied input.
+- **No worker of the app's own.** The label host serves no app content [V `label.go:121-150`], and
+  a worker script must be JavaScript, which the start page is not.
+- **Refused script requests.** The host also refuses a request with `Service-Worker: script` for any
+  path other than exactly `/__bitbang__/label-sw.js` with no query [A B-10].
+- **Scope check.** On activation, the worker unregisters itself unless its scope is `origin + "/"`.
+- **Never from cache.** The worker never serves runtime code from Cache.
+- **Deleted from upstream:**
+  - device UI files cached from the device [V `label-sw.js:586-590`, `:738-765`];
+  - plugin files on label hosts [V `label.go:126-131`];
+  - `config`/`debug`/eruda taken from any client [V `label-sw.js:154-176`, `:1083-1085`].
+- **Versioning.** The build-stamped `no-cache` worker, `skipWaiting` and `clients.claim` are kept
+  [V `label-sw.js:44-45`].
 
-**Defect 6: narrowed to compromise of `R` itself.** That means a bug in Lem's runtime or vendored
-xterm, or a compromised runtime delivery, which ADR-0002 §12 already counts as bootstrap trust.
+## 7. Residuals
 
-- App content cannot drive the PC on any engine.
-- A compromised `R` can relay its connection outside, within the permit's single-resource scope,
-  while the tab is open plus ≤ 300 s (ADR-0002 §10). This is ADR-0002's "hostile frame relay",
-  moved from "any app script" to "Lem's own frame code".
+**Hostile script in an app's own origin (all engines, v1).** This is ADR-0002 §12's hostile-frame
+residual, unchanged. The script shares the connection frame's realm, so it can:
 
-| Residual | Chromium | Firefox | WebKit (Safari; every iOS browser) |
-|---|---|---|---|
-| App script reaches PC, certificate, permit, session or another resource's storage | No | No | No |
-| A compromised `R` relays its connection | Open. Closable by the dashboard generating the certificate (LATER, §12) | Open. Closable (LATER) | Open. Not closable: certificate transfer is refused [D `device-origins.md:304-316`; B-13] |
-| App content shares a process with `D` (Spectre-class reads) | No in the cross-site layout; possible in the same-site layout | Same as Chromium [A] | Not guaranteed in either layout [A] |
-| App content shares a process with `R` or with other apps of the profile | Possible (same site). Not if the suffix is on the PSL (§7.1) [A] | Same | Possible |
-| HttpOnly within the origin | Meaningless; the jar is origin storage [D `device-origins.md:323-327`] | Same | Same |
+- **Use its own resource.** It can drive the PC and SWSP, within the permit's single `app.open`
+  scope.
+- **Relay the connection outside.** On a legitimate `prepare`, it can substitute an external
+  `fp_B`, and relay the connection while the tab is open, plus ≤ 300 s.
+  - It can provoke a reconnect by closing its own PC. That is bounded by the 3-per-5-minute cap.
+  - It can also proxy its own upstream for an outsider using plain `fetch` while the tab is open.
+- **Read and rewrite everything in its origin:** the jar, HttpOnly cookies included
+  [D `device-origins.md:323-327`]; Cache; IndexedDB.
+- **Read the PC's stats**, which include the host's ICE addresses.
+- **Spoof UI inside its frame**, including `prompt()` and fullscreen. `D` never asks for credentials
+  inside a resource area; re-authentication is always a top-level IdP redirect.
 
-`Origin-Agent-Cluster: ?1` on `R` and `A` responses is set as a hint. It guarantees nothing.
+What it **cannot** do:
 
-## 7. Domains, DNS and TLS
+- reach `D`, `R_t` or another app (same-origin policy; [M f], Chromium, same-site);
+- open another stream type, or a stream to another resource (frame-built SYNs, host admission);
+- request a permit by message, or change a label;
+- install its own worker;
+- render the app at top level with cookies (§6.1);
+- send cookies to the user's other apps (§6.2).
 
-### 7.1 Lem Cloud (recommended layout)
+The deletions of `__bitbang.pc` and of the magic path remove invitations, not capabilities: the
+PC stays reachable through the shared realm.
+
+**A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no
+access to `D` or to other machines.
+
+**Process isolation:**
+
+- **Same-site layout:** apps and terminals may share a process with `D`, which exposes them to
+  Spectre-class reads.
+- **With a second domain:** separation from `D` on desktop Chromium and Firefox. Not guaranteed on
+  WebKit or on Firefox for Android.
+- **Between apps:** only with a PSL listing (LATER).
+
+## 8. Domains, DNS and TLS
+
+### 8.1 Alpha and Lem Cloud now: `lem.gg` only
 
 | Name | Serves | Certificate |
 |---|---|---|
-| `app.<brand domain>` | Dashboard, CP API, signaling (`cp_origin`) | Ordinary (HTTP-01 or DNS-01) |
-| `*.<usercontent domain>` | The runtime host: `R` and `A` labels only | One single-level wildcard, DNS-01 |
-| `turn.<brand domain>` | coturn (ADR-0001) | Ordinary |
+| `app.lem.gg` | Dashboard, CP API and signaling (`cp_origin`) | Ordinary |
+| `*.u.lem.gg` | Resource origins, served by the CP binary through Host routing [V `cmd/lem-control/main.go:228`] | One single-level wildcard, DNS-01 |
+| `turn.lem.gg` | coturn (ADR-0001) | Ordinary |
 
-**Why a separate registrable domain for the suffix:**
+**Same-site consequences, and their controls.**
 
-- `A` becomes cross-site to `D`. The dashboard's `SameSite=Lax` cookie is then not sent on
-  app-initiated requests. ADR-0002's `Origin` rule remains the load-bearing CSRF control in every
-  layout (ADR-0002 §4, N-04).
-- App script cannot toss or flood cookies onto `D`'s domain. `__Host-` already prevents fixation.
-  Flooding (a 431 on every dashboard request) is the remaining harm.
-- Chromium and Firefox put app content in a different process from the session-holding page.
+- **CSRF.** `D`'s `SameSite=Lax` session cookie is sent on requests that apps make to `D`. The
+  controls:
+  - ADR-0002's `Origin` rule for cookie-authenticated non-GET requests and WSS (N-04);
+  - `D`'s API rejects `Sec-Fetch-Site: same-site` and `cross-site` on non-document routes;
+  - `D` sends `Cross-Origin-Resource-Policy: same-origin`.
+- **Top-level equals embedded** for storage partitioning, hence the §6.1 rule.
 
-**Usercontent domain rules:**
+**Cookie flooding.** An app can set native cookies with `Domain=lem.gg`, using the native
+`document.cookie` setter (about 180 of 4 KB in Chrome). They are then sent with every request to
+`D` and to every label. A server with an 8 KB header limit then fails every page, terminals
+included. Mitigations by layout:
 
-- It hosts nothing else, ever.
-- HSTS with `includeSubDomains; preload`. A CAA record.
-- The apex serves nothing.
-
-**PSL (LATER, owner decision Q2).** Listing the usercontent domain on the Public Suffix List makes
-every label its own site:
-
-- gains: per-app process isolation, and no cookie tossing between labels;
-- costs: inclusion takes weeks and is near-irreversible; every `A` becomes cross-site to its `R`,
-  which must be re-run through B-4 to B-6.
-
-### 7.2 Self-host minimum
-
-- **DNS and certificate.**
-  - One dashboard host, plus one dedicated suffix with a wildcard record `*.<suffix>` pointing at
-    the CP.
-  - One certificate covering `<dashboard host>` and `*.<suffix>`, which needs DNS-01 for the
-    wildcard.
-  - The suffix may sit under the same registrable domain (`*.u.lem.example.org`), or be the
-    dashboard host itself (`*.lem.example.org`), as BitBang does.
-- **Weaker in that layout:**
-  - same-site with the dashboard, so cookie flooding can deny the dashboard;
-  - no process separation from `D`.
-  - The `Origin` rule, `__Host-` and the §8.2 resource-isolation headers still hold.
-- **Labels are single-level only.** A wildcard matches one label, so per-label or per-machine
-  certificates are not supported (no HTTP-01 per label).
-- **LAN-only deployments** use the owner's own CA, installed on every client (an iOS profile for
-  iPhones).
-- **Front end** (Caddy or nginx):
-  - pass `Host`;
-  - drop `Cookie` and never set cookies on label hosts;
-  - use header buffers large enough to drop flooded cookies rather than refuse the request
-    (BitBang `server_instructions.md` §4).
-
-### 7.3 Configuration
-
-The CP (and runtime host) reads:
-
-- `LEM_PUBLIC_ORIGIN`: the exact `cp_origin`, which is also `DASHBOARD_ORIGIN`;
-- `LEM_ORIGIN_SUFFIX`;
-- optional `LEM_ORIGIN_PORT`, for development.
-
-**Startup checks** reject:
-
-- a suffix that is itself a public suffix;
-- a suffix whose label shape could match the dashboard host.
-
-**Delivery to the browser.** The values are spliced into the served runtime at serve time, as
-BitBang stamps `BUILD` [V `label.go:140-143`]. `R`, the bridge and the worker read constants, never
-`location`.
-
-**Runtime host (ALPHA: the CP binary, routing by `Host` before any CP route)**
-[pattern V `main.go:222-233`]:
-
-- **`R` hosts serve:**
-  - `/__lem/rt` (no-cache, stamped);
-  - `/__lem/assets/<hash>.*` (immutable).
-- **`A` hosts serve:**
-  - `/__lem/bridge`, `/__lem/clear`, `/__lem/sw.js` (no-cache, stamped, `Service-Worker-Allowed: /`);
-  - `/__lem/assets/*`.
-- **Every other path:** a navigation (`Sec-Fetch-Dest: document`, or any navigation to an `A` path)
-  gets a static "open this from Lem" page; anything else gets 404.
-  - It is never proxied, and never the start page for any path. BitBang does serve that
-    [V `label.go:148-150`]; Lem does not need it, because `R` frames content only after the worker
-    controls (§4).
-- **Worker scripts.** A request carrying `Service-Worker: script` gets 403 for any path other than
-  exactly `/__lem/sw.js` on an `A` host.
-
-### 7.4 Local development and the end-to-end harness
-
-**Development:**
-
-- Dashboard at `http://lem.localhost:<port>`, suffix `lemuc.localhost`.
-- `*.localhost` resolves to loopback and counts as a secure context. Under the PSL default rule,
-  `lem.localhost` and `lemuc.localhost` are different sites, so development mirrors the cross-site
-  layout. Chromium and Firefox [A]; WebKit [A, B-4].
-
-**Harness** (PLAN's Docker topology):
-
-- dnsmasq, a local CA, egress blocked.
-- Profile X (default): `app.lem.test` and `*.lemuc.test`.
-- Profile S (the self-host minimum): `app.lem.test` and `*.u.lem.test`.
-- `evil.test`, a foreign site for framing and CSRF tests.
-- `turn.lem.test`.
-- Playwright runs Chromium, Firefox and WebKit. The full suite runs on X; §11.1 runs on both X and
-  S.
-- iOS Safari is checked by hand against a staging deployment, not in CI.
-
-## 8. Runtime assets, CSP, worker lifecycle and cleanup
-
-### 8.1 Assets (closes ADR-0001 defect 7)
-
-- One runtime bundle (`web/runtime/`, TS, pnpm) produces content-hashed assets.
-- `@xterm/xterm` and `@xterm/addon-fit` are pinned in the lockfile and recorded in
-  `THIRD_PARTY_NOTICES.md`.
-- Not carried from BitBang: eruda, web fonts, and the device-served pages `shellweb`, `fileshare`,
-  `proxyweb` and `capbar`.
-- **xterm configuration:**
-  - links open only for `http:`/`https:`, with `noopener`;
-  - OSC 52 clipboard writes are off (matching ADR-0004's `set-clipboard off`).
-- CI fails if any built asset of `D` or of the runtime references an external origin (O-18).
-
-### 8.2 Headers
-
-| Response | Content-Security-Policy | Other |
+| Layout | Who can be flooded | Mitigation |
 |---|---|---|
-| `D` | `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss://<cp host>; img-src 'self' data:; frame-src https://*.<suffix>; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | `COOP: same-origin`; `CORP: same-origin`. The API rejects `Sec-Fetch-Site` other than `same-origin` when present. `nosniff`. `Permissions-Policy` denies camera, microphone, geolocation, USB, serial, HID and payment |
-| `/__lem/rt` on `R` | `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'` (xterm inserts style elements [A]); `font-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src <paired A origin>` (`'none'` for terminals); `worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <DASHBOARD_ORIGIN>` | `Referrer-Policy: strict-origin` (the worker uses it for attribution); `Origin-Agent-Cluster: ?1` |
-| `/__lem/bridge` | `default-src 'none'; script-src 'self'; frame-ancestors <paired R origin>` | `Origin-Agent-Cluster: ?1` |
-| `/__lem/clear` | As the bridge, but `frame-ancestors <DASHBOARD_ORIGIN>` | — |
-| App documents (built by the worker) | The app's CSP **minus** `frame-ancestors`, plus Lem's own header `frame-ancestors <R origin> <DASHBOARD_ORIGIN>`. `X-Frame-Options` is removed. The shim tag reuses the response's nonce when `script-src` has one; otherwise the exact shim URL is appended to `script-src`/`script-src-elem`. Nothing else is widened | `Referrer-Policy: same-origin` on navigations (as BitBang [V `label-sw.js:1155`]). No added `Access-Control-Allow-Origin` |
+| Same-site (alpha, self-host minimum) | `D` and every label | Every server accepts request headers up to 1 MB and ignores cookies it does not use (Go's default `MaxHeaderBytes`; nginx needs `large_client_header_buffers`); the CP reads only `__Host-lem_session`. Label hosts strip `Cookie`. `https://app.lem.gg/__lem/clear-cookies` returns `Clear-Site-Data: "cookies"` for recovery |
+| Second registrable domain | Labels only; `D` is out of reach | The same label-host rules |
+| Domain on the PSL | Nobody, across labels | — |
 
-### 8.3 Worker lifecycle
+`__Host-lem_session` cannot be shadowed through `Domain` in any layout.
 
-- **Install and activate.** `skipWaiting` on install, `clients.claim` on activate
-  [V `label-sw.js:44-45`].
-- **Scope check.** On activation the worker checks `registration.scope === origin + "/"`, and
-  otherwise unregisters itself and throws.
-- **Script guard.** Every non-worker Lem script begins with a guard that throws inside a
-  `ServiceWorkerGlobalScope`, so it cannot be installed as a worker. This is the second layer behind
-  the `Service-Worker: script` refusal [A, B-10].
-- **Versioning.**
-  - `sw.js` and the entry documents are build-stamped and `no-cache`.
-  - The bridge compares `get_build` with its own stamp. On a mismatch it calls `update()`, waits for
-    the new worker, then reloads the content frame.
-  - Protocol `v` mismatches close with an error.
-- **Caching.** The worker never serves Lem code from Cache and never caches app responses in the
-  alpha.
-- **Cookie jar.** The jar is the worker's only state. It keeps `label-sw.js`'s parser and session
-  sweep [V `:631-666`], with Lem's prefix rules.
+### 8.2 What a second registrable domain adds (recommended, not decided)
 
-### 8.4 Cleanup
+**Gains:**
 
-**Bookkeeping.** `D` records `{user_id, core}` in its own `localStorage` (`lem.origins.v1`) for every
-content origin it creates. `R` origins store nothing, so they need no cleanup (checked by O-15).
+- `A` becomes cross-site to `D`, so the session cookie is not sent on requests that apps make;
+- cookie flooding cannot reach `D`;
+- process separation from `D` on desktop Chromium and Firefox;
+- top-level and embedded storage become different partitions (B2 becomes moot).
 
-**`/__lem/clear`.** `D` frames it hidden.
+**Costs:**
 
-1. The page acts only after a `clear {v:1}` message from `window.parent`, which must be
-   `window.top`, with origin `DASHBOARD_ORIGIN`. Framed anywhere else, it does nothing.
-2. It removes, in this origin's partition:
-   - worker registrations;
-   - Cache API caches;
-   - every IndexedDB database (`indexedDB.databases()` [A, B-7]);
-   - `localStorage` and `sessionStorage`;
-   - script-visible native cookies.
-3. It replies `cleared {ok}`.
+- frames become third-party. Partitioned workers and storage in a third-party context have not been
+  measured on any engine;
+- moving the suffix later resets every app's jar, so decide before public sign-up.
 
-`Clear-Site-Data` is not used: it cannot tell who framed the request.
+**Tests that should decide the purchase**, each in profile X (cross-site):
 
-**When cleanup runs:**
+- **B-4:** worker registration and control in a cross-site frame;
+- **B-6:** persistence of the jar and IndexedDB, including WebKit ITP;
+- **B-8:** private and strict modes;
 
-| Event | What is cleared |
-|---|---|
-| Sign-out | Before `POST /auth/logout`, bounded at 5 s: close every `R` (the PCs end), then clear every recorded entry. Failures stay pending |
-| Signing in as a different user | Before rendering, clear entries recorded for any other `user_id`. This covers a crash, or a closed browser, without sign-out |
-| Successful `app.delete`, or the owner dismissing an `unknown` app | That app's entry. An `unknown` resource (ADR-0004 §8, T37) is never cleared, since its ID may come back |
-| Every `D` load | Pending retries |
+each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox Strict and Brave.
 
-## 9. Compatibility policy
+### 8.3 Self-host minimum
 
-| App behaviour | Alpha behaviour | Known or test |
+- **Names and certificate.** One dashboard host plus a dedicated suffix: `*.u.<domain>`, or the
+  dashboard host itself. One certificate with `<dashboard>` and `*.<suffix>`, which needs DNS-01.
+- **Labels are single-level only.** A wildcard covers one level.
+- **LAN-only deployments** use the owner's own CA.
+- **Weaker properties** are those of §8.1: same-site CSRF exposure carried by the controls, cookie
+  flooding, process sharing.
+- **Front end:** pass `Host`; strip `Cookie` on label hosts; 1 MB header limits.
+
+### 8.4 Configuration, runtime host, development and harness
+
+**Configuration.**
+
+- The CP reads `LEM_PUBLIC_ORIGIN` (= `cp_origin` = the dashboard origin), `LEM_ORIGIN_SUFFIX`,
+  and optionally `LEM_ORIGIN_PORT`.
+- **Startup refuses:**
+  - a suffix that is itself a public suffix;
+  - a dashboard host that matches the label regex.
+- **Delivery to the browser.** The values are spliced into the served runtime, as upstream stamps
+  `BUILD` [V `label.go:140-143`]. The runtime reads constants, never `location`'s first dot.
+
+**Runtime host rules.**
+
+- Label hosts match the §3 regex exactly; every other Host is not a label.
+- `a` hosts serve upstream's start page, worker and runtime files, plus `/__bb/clear`.
+- `r` hosts serve `/__bb/term` and hashed assets only, with no worker script.
+- A top-level document gets the refusal page.
+
+**Development.**
+
+- The dashboard runs at `http://lem.localhost:<port>`, with suffix `u.lem.localhost`. This is the
+  same-site layout, and `*.localhost` counts as a secure context: Chromium and Firefox [A], WebKit
+  [A, B-4].
+
+**Harness.**
+
+- Docker with dnsmasq and a local CA, egress blocked.
+- **Profile S** (default, as alpha): `app.lem.test` and `*.u.lem.test`.
+- **Profile X**: `*.lemuc.test`.
+- `evil.test` as the foreign site.
+- Playwright on Chromium, Firefox and WebKit; iOS by hand.
+
+## 9. Assets, headers and cleanup
+
+### 9.1 Assets (closes defect 7)
+
+**The runtime bundle** (TS, pnpm) carries `@xterm/xterm` and `@xterm/addon-fit`, pinned and recorded
+in `THIRD_PARTY_NOTICES.md`.
+
+**Not carried from upstream:** eruda, web fonts, the device-served pages (`shellweb`, `fileshare`,
+`proxyweb`, `capbar`).
+
+**xterm settings:**
+
+- `linkHandler` opens only `http:`/`https:` URLs, on click, with `noopener,noreferrer`;
+- no clipboard addon, so OSC 52 does nothing;
+- `windowOptions` all false, so there are no title reports;
+- multi-line paste confirmation is LATER.
+
+**CI** fails when any built asset references an external origin.
+
+### 9.2 Headers
+
+Every `frame-ancestors` lists **each** ancestor, because CSP checks the whole chain.
+
+| Response | CSP (essentials) | Other |
 |---|---|---|
-| Registers its own worker | Refused (§7.3, §8.3). PWA offline features are absent | Known [M f]; O-05 |
-| Sets CSP | Kept, except `frame-ancestors`; minimal shim allowance (§8.2) | B-12 (nonce, `strict-dynamic`, hash-only) |
-| `X-Frame-Options` | Replaced by Lem's `frame-ancestors` | Known [V `label-sw.js:774-787`] |
-| COOP | No effect in a frame | Known |
-| Needs `crossOriginIsolated` (COOP+COEP, SharedArrayBuffer) | Unsupported. The worker detects both headers on the top app document, and `D` shows "needs a top-level tab (not yet supported)" | B-12 |
-| Absolute redirect to its own upstream authority (`127.0.0.1:P`, `[::1]:P`, `localhost:P`) | Rewritten to the `A` origin, keeping path, query and fragment. Any other `Location` is passed through, and the frame leaves the app. The host never follows redirects (ADR-0004 T19) | Unit test plus B-12 |
-| Absolute URLs built from `Host` in bodies | Not rewritten. They break as mixed content | Known [A on the agent's `Host`, I-5] |
-| Cookies | The jar implements Path, Expires/Max-Age, HttpOnly (hidden from the `document.cookie` mirror), Secure (kept; the origin is https), Domain (dropped) and the prefixes. Unattributed requests carry none (§5.4) | Unit tests ported from `lem-app-sw.js` |
-| WebSocket, SSE, uploads, ranges, large bodies | Shim plus worker streaming. Subprotocols need I-1 | Measured on BitBang's worker: SSE > 60 s, 100 MB each way [M]; Vite HMR in B-12 |
-| OAuth/OIDC against an external IdP (redirect or popup callback) | Unsupported. The callback lands at top level, outside `D`'s storage partition, where there is no worker | Known |
-| Frame-busting, `top !== self`, `window.opener` popups to its own origin | Break, or get the "open from Lem" page | Known |
-| Camera, microphone, geolocation, WebAuthn, payment | Denied | Known |
-| Windows without service workers (private modes; policy) | Apps show an actionable error; terminals still work | B-8 |
-| Safari/iOS | Partitioned worker and storage in a frame under `D` [A, B-4, B-6]; ITP eviction of partitioned data [A, B-6]. A backgrounded tab ends the PC within the lease (ADR-0002 Q2) | B-4, B-6; manual iOS |
+| `D` | `default-src 'self'; script-src 'self'; connect-src 'self' wss://app.lem.gg; frame-src https://*.u.lem.gg; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. `style-src 'self'`, adding `'unsafe-inline'` only if the UI kit needs it [A, O-14] | `COOP: same-origin`; `CORP: same-origin`; the `Sec-Fetch-Site` rule (§8.1); `nosniff`; `Permissions-Policy` denying camera, microphone, geolocation, USB, serial, HID and payment. Sign-in is a navigation, not a form post |
+| `/__bb/start` on `A` | `script-src 'self'; frame-src 'self'; frame-ancestors <D>` | `Referrer-Policy: same-origin`; `Origin-Agent-Cluster: ?1` |
+| App documents (built by the worker) | The app's own CSP minus `frame-ancestors`, plus Lem's `frame-ancestors 'self' <D>` (ancestors: the connection frame and `D`). `X-Frame-Options` removed [V `label-sw.js:774-787`]. The shim is admitted through the app's nonce, else through a hashed inline loader | `Referrer-Policy: same-origin`; `Origin-Agent-Cluster: ?1` |
+| `/__bb/term` on `R_t` | `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'` (xterm [A]); `font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors <D>` | `Origin-Agent-Cluster: ?1` |
+| `/__bb/clear` on `A` | `script-src 'self'; frame-ancestors <D>` | — |
 
-**Isolated top-level tab** (LATER). It is offered when the worker detects the cross-origin-isolation,
-OAuth or frame-busting cases above, or the engine refuses the framed worker.
+### 9.3 Worker, assets and caching
 
-- **Sketch:** `D` (with `COOP: same-origin-allow-popups`) opens `R` at top level with an opener.
-  `R` keeps the §5.2 protocol over `window.opener`, and frames `A` as today.
-- **Consequence:** `A` storage then sits in a different partition, so it is a separate cookie jar.
+**Entry documents and the worker** are build-stamped and served `no-cache`.
 
-There is no fallback to a cloud reverse proxy, ever (brief §6.4).
+**Assets** are hashed and `immutable`.
 
-## 10. Changes to the forked runtime
+**App responses** are never cached in the alpha.
 
-| Upstream | Change |
+### 9.4 Sign-out cleanup
+
+The owner has decided that sign-out clears all app data in that browser profile.
+
+**Bookkeeping.** `D` records `{user_id, core}` in its own `localStorage` (`lem.origins.v1`) for each
+app origin it frames. `R_t` stores nothing.
+
+**Tear down every tab first:**
+
+1. Every `D` tab holds a shared Web Lock, `lem-frames`, while it has frames.
+2. Sign-out in any tab broadcasts `signout` on `BroadcastChannel('lem-session')`.
+3. Every tab then removes all its frames, which closes their PCs and stops app script, and releases
+   the lock.
+4. The signing-out tab waits up to 3 s for the exclusive lock.
+
+**Then clear each recorded origin.**
+
+1. `D` frames `/__bb/clear` hidden.
+2. The page acts only on a `clear` message from `window.parent === window.top` with origin `D`.
+3. It posts `wipe` to the active worker, which drops its in-memory jar and stops answering.
+4. It unregisters the worker, deletes Cache and every IndexedDB database
+   (`indexedDB.databases()` [A, B-7]), clears `localStorage` and `sessionStorage`, and expires the
+   native cookies that script can see.
+5. It replies `cleared`.
+
+**Order.** `D` then calls `POST /auth/logout`; revocation is ADR-0002 §10's. Entries that did not
+clear, including those behind a tab that did not release in time, stay pending and are retried on
+the next `D` load.
+
+**A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
+are cleared before the inventory renders.
+
+**Deletion cleanup is deferred.** IDs are never reused, stale storage is inert, and sign-out clears
+it.
+
+## 10. Supported-app matrix (alpha)
+
+| App behaviour | Alpha |
 |---|---|
-| `bootstrap.js` HMAC label and secret, `targetFor`, `bb-routing`, `onRouting`, `onOpen`, `onLocation`, PIN, `prove`/`encryptVerifyPayload`, challenge memory [V `:602-680`, `:735-976`] | Deleted. Rewritten as the dashboard's runtime-frame controller: §3.1 labels, §5.2 protocol, the ADR-0002 permit flow |
-| First-dot `TOP_ORIGIN`, `PARENT_HOST`, `LabelHost`, and `label + '.' + location.host` [V `connection.js:37-40`, `label-sw.js:49`, `label.go:48-61`, `bootstrap.js:711`] | Configured constants (§7.3) and the exact Host regex |
-| Signaling socket and PC in the connection frame; no `certificates` [V `connection.js:3162-3199`, `:3232-3240`] | Signaling moves to `D` (ADR-0002). `R` creates the PC with `certificates:[fresh ECDSA P-256]` |
-| Content frame same-origin with the PC; `__bitbang.pc`; source-only listener; magic `/__bitbang/<type>`; `bb-*` "never rename" vocabulary [V `connection.js:4207-4215`, `:3967-4004`, `:1781-1822`] | `R`/`A` split; no globals; no content listener; SYNs fixed by `R` (§5.4) |
-| Worker `config`/`debug`/eruda from any client [V `label-sw.js:154-176`, `:1083-1085`]; device UI files from the device, cached in Cache [V `:586-590`, `:738-765`]; `ACAO *` [V `:1139-1141`] | Deleted |
-| `attributable` GET fallback with cookies [V `label-sw.js:613-628`] | Cookieless, with `Origin: null` (§5.4) |
-| `frame-ancestors 'self' <parent>` [V `label.go:101`, `label-sw.js:786`] | Exact `R` plus `D` (§8.2) |
-| Start page for every label path; plugin files on label hosts [V `label.go:126-131`, `:148-150`] | Fixed allowlist per role; the rest gets a refusal page or 404 (§7.3) |
-| xterm from jsDelivr; device-served terminal page [V cli `shellweb/static/index.html:6,36-37`] | Bundled into `R` (§8.1) |
-| WebSocket subprotocols dropped [V `connection.js:1787-1793`] | Forwarded (I-1) |
+| Registers its own worker | Refused |
+| Sets CSP or `X-Frame-Options` | CSP kept except `frame-ancestors`; XFO replaced (§9.2). Nonce, `strict-dynamic` and hash-only cases in B-12 |
+| Needs `crossOriginIsolated` (COOP+COEP) | Unsupported. The worker detects it and `D` explains |
+| Redirects to its own literal upstream address | Rewritten to a path |
+| Redirects elsewhere | Shown as a "new tab" page (§6.4) |
+| Builds absolute URLs from `Host` | Breaks (the agent sends the literal upstream as `Host`) |
+| Cookies | Kept in the jar; HttpOnly hidden from `document.cookie`. Lost on Firefox navigations when the app suppresses same-origin referrers (§6.2) |
+| WebSocket, SSE, uploads, large downloads | Supported. Subprotocols come with the ADR-0004 amendment. Measured on upstream (Chromium only): SSE beyond 60 s, 100 MB each way [M] |
+| OAuth/OIDC callbacks to the app, frame-busting, `window.opener` to its own origin | Unsupported |
+| Camera, microphone, geolocation, WebAuthn, payment | Denied. Only `clipboard-write` and `fullscreen` are granted |
+| Windows without service workers | Apps show an error; terminals work |
+| Safari and iOS | Same-site embedded frames under `D` [A, B-4, B-6]. A backgrounded tab ends the PC within the lease (ADR-0002 Q2) |
 
 ## 11. Required tests
 
-### 11.1 Hostile app and isolation
+### 11.1 Hostile app and controls
 
-The hostile test app runs on both agent containers. Each row plants the attack and **fails when the
-named control is removed**. Where a listener has two checks, each check is disabled in turn by a
-test hook, and the case built to pass only the other check must then fail (the ADR-0002 N-30 style).
+A hostile test app runs on both agent containers. Each row **fails when its control is removed**.
+Where a listener has two checks, each is disabled in turn by a hook, and the case built to pass only
+the other check must fail.
 
 | ID | Attack, with expected result | Control removed to show failure |
 |---|---|---|
-| O-01 | Label vectors, including pairs that differ only in `cp_origin`, `user_id`, `machine_id`, `resource_id` or role, plus str16 reject cases → every label distinct and matching | Drop any input: a pair collides |
-| O-02 | `D` (hook) sends `R_X` an `init` for resource Y → `R` refuses and opens nothing | `R`'s label recomputation |
-| O-03 | App script reads `parent`/`top`/`opener` documents, `__lem*` and `__bitbang*` on every reachable window, and walks IndexedDB for an RTCCertificate → SecurityError, undefined or none. The bridge, same-origin by design, holds only the port | Serve content in `R`'s origin (the BitBang layout): `R`'s globals are reachable [M f] |
-| O-04 | App A1 plants canaries in jar cookies, Cache, IndexedDB and `localStorage`; probes run from A2 (same machine), A3 (other machine), a terminal's `R` and `D` → none visible | Drop `resource_id` from the derivation: A1 = A2 |
-| O-05 | App registers `/evil-sw.js`, `/__lem/shim.<h>.js` (scope `/__lem/`) and `/__lem/sw.js` (scope `/x/`), and plants a forged bridge and `sw.js` in Cache; then reload → only Lem's `sw.js` at `/`, and the bridge's build stamp matches the network | Each separately: the `Service-Worker: script` refusal; the script guard; the scope self-check; never-from-cache |
-| O-06 | Every R→D type posted from app content to `top`, from a popup it opened, from a hook-navigated `R` frame on `evil.test` (right source, wrong origin), and from an extra frame on `R`'s origin (right origin, wrong source) → no state change, and no `POST /v1/connections` | `D`'s origin check; `D`'s source check |
-| O-07 | Every D→R type posted to `R` from the content frame, and from the content frame navigated to `evil.test` → no `setRemoteDescription`, no close | `R`'s source and origin checks (hook as in O-06) |
-| O-08 | A hook-compromised `R` posts `fp` and `state:closed` unprompted → no permit request, no reconnect. A click, or a host close relayed by the CP, does reconnect, up to the rate limit | "No frame message causes a permit" (ADR-0002 N-30) |
-| O-09 | Through its port the app sends `open` with extra `type:"terminal"`, `resource:"trm_…"` or `resource:<other app>`, or a path of `/__bitbang/shell`; and calls `new WebSocket('/__bitbang/shell')` → the host's SYN log shows only `{http\|websocket, own app_…}`, with the path as a literal | `R` taking fields from the message (the host-admission layer is ADR-0004 T1/T2 and ADR-0002 N-18, tested alone) |
-| O-10 | Every BitBang message (`routing`, `open`, `bb-open`, `bb-open-cap`, `bb-navigate`, `navigate`, `location`, `title`) posted to every reachable window; reload `D`, open A1 and A2 → origins equal the vectors, A1 ≠ A2, `D`'s URL and title unchanged | Reintroduce any frame-supplied label or routing input |
-| O-11 | A2 POSTs a form into a frame of an A1 URL, makes a `rel=noreferrer` GET, and runs `fetch`/`img` against A1 → A1's upstream sees no POST and a GET with no cookies and `Origin: null`; the fetch never reaches it (404 from the runtime host) | The worker's attribution check |
-| O-12 | `evil.test` frames `D`, `R`, the bridge, `/__lem/clear` and an `A` path, and opens them at top level → `D` and `R` are blocked; the rest show the refusal page; no connection; no worker in evil's partition; `clear` deletes nothing | `frame-ancestors` on each; the parent/top check in `clear` |
-| O-13 | App content calls `D`'s API: credentialed GET, `no-cors` script and img, POST, a WSS upgrade → POST and WSS refused (ADR-0002 N-04); the GETs refused by the `Sec-Fetch-Site` rule; run in profiles X and S | The `Sec-Fetch-Site` rule (`Origin` is N-04's) |
-| O-14 | Hostile terminal output: OSC 52 set-clipboard, OSC 8 links to `javascript:` and `data:`; the user clicks → clipboard unchanged, no script, no navigation | xterm link-scheme filter; OSC 52 off |
-| O-15 | U1 opens A1 and plants canaries, then signs out → within 5 s A1 has no jar, Cache, IndexedDB, `localStorage` or worker (probed by a hook bridge), and `R`'s storage is empty. Variant: U1 closes the browser without signing out, U2 signs in → U1's entries are cleared before U2's inventory renders | Cleanup on sign-out; cleanup on a user change |
-| O-16 | Delete an app → its origin is cleared. An `unknown` app is not cleared until dismissed | Deletion cleanup; the ADR-0004 T37 rule |
-| O-17 | Header snapshot for every `D`, `R`, bridge, `clear`, `sw.js` and app-document response matches §8.2. A hook-injected inline script in `D` does not run | CSP and header emission |
-| O-18 | Egress blocked and CSP reports collected → zero violations and zero external requests over the full alpha flow; the static scan of built assets is clean | Vendoring (point xterm at a CDN: the terminal fails to load and the scan fails) |
-| O-19 | Runtime host configured with the two-label suffix `a.b.lem.test`: Hosts `r<core>.b.lem.test`, `r<core>.a.b.lem.test.evil.test` and `x<core>.a.b.lem.test` → 404. `R`'s `DASHBOARD_ORIGIN` equals the configuration, not the first-dot result | Configuration in place of first-dot derivation |
+| O-01 | Label vectors, with pairs that differ in exactly one input, and str16 reject cases → every label distinct and matching | Drop any input: a pair collides |
+| O-02 | `D` (through a hook) sends `init` for another resource → the frame does nothing | The frame's `core` recomputation |
+| O-03 | App A1 plants canaries in its jar, Cache, IndexedDB and `localStorage`; A2 (same machine), A3 (other machine), `R_t` and `D` probe for them → none visible. A1 reads `top.document` → SecurityError | Drop `resource_id` from the derivation: A1 = A2 |
+| O-04 | Every F→D type posted to `D`: from app content; from a popup that content opened; from a hooked frame navigated to `evil.test` (right source, wrong origin); from an extra frame on A1's origin (right origin, wrong source) → no state change and no `POST /v1/connections` | `D`'s origin check; `D`'s source check |
+| O-05 | A popup on `evil.test` holding `opener` posts `ws_open` to the connection frame (wrong source, wrong origin). A hook gives the right source with the wrong origin → ignored | The connection frame's source and origin checks (the defect-5 fix) |
+| O-06 | Schema: an unknown key, an own `__proto__`, extra `ports`, an SDP over the cap, a never-ending ICE stream → dropped; memory stays bounded | Schema and size checks |
+| O-07 | App script sends `ws_open` and HTTP with `type:"terminal"`, a path of `/__bitbang/shell`, and a `resource` naming another app → the host's SYN log shows only `{http\|websocket, own app_…}` (the host-admission layer is tested alone in ADR-0004 T1/T2 and ADR-0002 N-18) | Frame-built SYNs |
+| O-08 | **Profile S.** With A1 open in another tab, `evil.test` and A2 (through `allow-popups-to-escape-sandbox`) open an A1 URL top-level → the refusal page; A1's upstream records no request | The §6.1 rule (send `document` navigations to the worker) |
+| O-09 | With A1 open and connected in another tab, A2 frames A1 URLs with `referrerpolicy=no-referrer` (GET) and submits a POST into an A1 frame → the upstream sees the GET with no cookies and `Origin: null`, and no POST | Cookieless unattributed requests; the attribution check |
+| O-10 | A2 frames A1's `/__bb/start`, an app path and `/__bb/clear`, and frames `R_t`'s `/__bb/term` → nothing renders; A1's canaries survive. In profile S, A1's `/__bb/clear` opened top-level → inert, canaries survive | `frame-ancestors` lists; `clear`'s parent/top/origin check |
+| O-11 | App content navigates its frame to `evil.test`, redirects there via `Location`, and is navigated by an external popup holding `opener` → the frame stays on A1; the redirect shows the "new tab" page | `frame-src 'self'`; the worker's external-`Location` page |
+| O-12 | App registers `/evil-sw.js`, `/__bitbang__/connection.js` (scope `/__bitbang__/`), `/__bitbang__/label-sw.js?x` and `label-sw.js` at scope `/x/`, and plants runtime files in Cache → after reload, only Lem's worker at `/`, with the build stamp from the network | Each separately: the `Service-Worker: script` refusal; the query refusal; the scope check; never-from-cache |
+| O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged, no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
+| O-14 | Egress blocked, CSP reports collected, the full alpha flow → zero violations and zero external requests. A hook-injected inline script in `D` does not run | Vendoring; `D`'s CSP |
+| O-15 | Tabs T1 and T2 both show A1; T2 keeps writing to its jar and IndexedDB in a loop; sign out in T1 → T2's frames are gone first; within 5 s A1 has no jar, Cache, IndexedDB, `localStorage` or worker; T2's PC is closed | Cross-tab teardown (BroadcastChannel and lock); `clear` |
+| O-16 | U1 plants canaries and closes the browser without signing out; U2 signs in on the same profile → U1's origins are cleared before U2's inventory renders | Cleanup on a change of user |
+| O-17 | Through a hook, a CP-relayed close arrives for a `cid` ten times in a minute → at most 3 reconnects per 5 minutes; a `state:closed` from the frame alone → none | `D`'s reconnect cap; no frame-caused reconnects |
+| O-18 | A 10-minute SSE stream and a 2 GB download, on Firefox and Chromium → complete | Keepalive (§6.3) |
+| O-19 | Two tabs on A1; close one in the middle of a download → only in-flight requests fail; the next request succeeds | `pickConnection` fallback |
+| O-20 | 700 KB of `Domain=lem.gg` cookies planted by app script → `D`, `R_t` and A1 still load. Startup with a suffix that is a public suffix, or with a dashboard host matching the regex → refused. Host `r<core>.u.lem.test.evil.test` → not a label | 1 MB header acceptance; startup checks; exact regex |
 
 ### 11.2 Browser tests
 
-These run in Playwright on Chromium, Firefox and WebKit, in profiles X and S. A manual pass on iOS
-Safari covers B-4, B-6 and B-8. ADR-0002's B-1 to B-3 also apply.
+These run in Playwright on Chromium, Firefox and WebKit, in profile S and in profile X. A manual
+pass on iOS Safari and on one other iOS browser covers B-4, B-6 and B-8. ADR-0002's B-1 to B-3 also
+apply.
 
-- **B-4:** worker registration and control in `A` under `R` under `D`.
-- **B-5:** the port chain from worker to bridge to `R` survives a worker restart mid-session. It is
-  forced via CDP on Chromium and by idling on Firefox; WebKit cannot be forced, so it is time-based.
-- **B-6:** the jar and IndexedDB survive a reload and a browser restart in the partitioned context.
-  WebKit's ITP after 7 days is checked by hand.
-- **B-7:** `/__lem/clear` empties the partition, and `indexedDB.databases()` exists.
-- **B-8:** service-worker availability in private windows, and the actionable error.
-- **B-9:** `generateCertificate`, the PC and DTLS work in a sandboxed cross-site frame, relay-only
-  included.
+- **B-4:** worker registration and control in `A` under `D`.
+- **B-6:** the jar and IndexedDB persist across a reload and a restart; ITP by hand.
+- **B-7:** `indexedDB.databases()` exists, and `clear` empties the partition.
+- **B-8:** service-worker availability in private and strict modes, Brave included.
+- **B-9:** `generateCertificate` and DTLS in a sandboxed frame, relay-only included.
 - **B-10:** each engine sends `Service-Worker: script`.
-- **B-11:** the `Origin` and `Sec-Fetch-Site` values on requests from `A` to `D`, in each layout.
-- **B-12:** the compatibility apps: strict CSP (nonce, `strict-dynamic`, hash-only), `X-Frame-Options:
-  DENY`, COOP+COEP, the Vite dev server with HMR, absolute redirects, cookie login, and an upstream
-  `Origin` check.
-- **B-13** (for the LATER pinning): `postMessage` of an RTCCertificate from `D` to `R`, per engine.
+- **B-11:** `Sec-Fetch-Site` and `Origin` on requests from apps to `D`.
+- **B-12:** compatibility apps: strict CSP variants, XFO DENY, COOP+COEP, Vite dev-server HMR, an
+  app that checks `Origin`, absolute redirects, cookie login, and a no-referrer app on Firefox.
 
 ## 12. LATER
 
-- **The isolated top-level tab** (§9).
-- **Certificate pinning.** `D` generates the certificate and transfers it to `R` on Chromium and
-  Firefox. It is defence in depth against a compromised `R` (§6). WebKit refuses it.
-- **Public Suffix List** listing for the usercontent domain (§7.1).
-- **Per-app permissions** (camera and microphone). The prompt names `D`, so one grant covers every
-  app; that has to be designed first.
-- **Possible features:**
-  - address-bar mirroring of the app path, and new tabs for app links;
-  - HTTP caching in the worker;
-  - Trusted Types on `D`;
-  - a CDN for the runtime host;
-  - custom app domains;
-  - MediaStream and video.
-- **Sharing.** It needs no label change: `user_id` is already the viewer.
+**Runtime/content split for apps.** A Lem-only `r<core>` runtime origin per app would hold the PC.
+The app would keep `a<core>`, reached only through a MessagePort carrying its own resource's HTTP
+and WebSocket traffic.
+
+- **What it buys:**
+  - app script loses DTLS-level access to the connection;
+  - the ≤ 300 s relay tail after the tab closes ends;
+  - together with certificate pinning on Chromium and Firefox (WebKit refuses
+    [D `device-origins.md:304-316`]), it closes ADR-0002 §12's relay residual.
+
+  App script could still proxy its own resource while the tab is open.
+- **What must be measured first:**
+  - the cross-origin worker path (worker → same-origin bridge → port → `R`), including
+    `frame-ancestors` listing `D` on the bridge;
+  - multi-tab routing of requests to the right tab;
+  - keepalive across the extra hop;
+  - third-party partitioned workers on each engine.
+- **Why adding it later loses no app state.**
+  - The storage key is (origin `a<core>`, top-level site, cross-site-ancestor bit). That key is the
+    same for `D > A > A` and for `D > R > A`.
+  - `r<core>` is stateless.
+  - The change is code only, delivered by the build-stamped worker update.
+
+**Other LATER items:**
+
+- an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps;
+- PSL listing of the suffix (after the alpha, by owner decision);
+- per-app permissions;
+- tagging requests by tab;
+- navigation tokens for no-referrer apps;
+- address-bar mirroring;
+- caching in the worker;
+- deletion cleanup;
+- multi-line paste confirmation;
+- a CDN for the runtime host.
 
 ## 13. Alternatives rejected
 
 | Alternative | Why rejected |
 |---|---|
-| Origin per device (the brief's starting point), or per device plus target (BitBang) | One machine's apps and terminals would share cookies and storage, and the target came from a guess the frame could poison |
-| App content on the PC's origin (BitBang today) | That is defect 6: app script drives the PC and speaks to the top page as the runtime frame [M f] |
-| PC in `D`, with the worker given ports from the top page (BitBang's spike model) | It contradicts ADR-0002 §3's custody split, and puts host-fed SWSP parsing in the session origin. It is stronger only against a compromised `R`; pinning (LATER) covers most of that |
-| Terminals on `D` | §3.3 |
-| A per-browser HMAC secret in labels | It protects nothing that Lem relies on. If storage is evicted or cleared, every label changes and every app logs out. It cannot be tested with fixed vectors |
-| Nested labels (`<res>.<machine>.<suffix>`) | They need a certificate per machine; a wildcard covers one level |
-| Stripping the app's CSP (Lem's current worker) | It removes the app's own XSS defences |
-| A same-site suffix as the only Lem Cloud layout | No process separation from `D`, and cookie flooding against the dashboard |
+| An origin per device, or per device plus target (upstream) | Apps and terminals on one machine would share storage; the target came from a guess a frame could poison |
+| The split in the alpha (revision 1) | Its cost (B1, the bridge, multi-tab routing, an unmeasured path) is out of proportion to what it closes in an owner-only alpha (§12) |
+| Terminals on `D` | §4 |
+| A per-browser HMAC secret in labels | Protects nothing Lem relies on (§3); eviction resets every app; no fixed vectors |
+| Nested labels | A certificate per machine |
+| Stripping the app's CSP | Removes the app's own XSS defences |
 
-## 14. Consistency notes and open issues for the architect
+## 14. Cross-ADR changes made on this branch
 
-- **I-1. ADR-0004 §6.3: the `websocket` SYN lists only `{type, resource, pathname}`.**
-  - Upstreams need the jar's `cookie`, which the fork already sends [V cli `websocket.go:99,178`].
-  - They also need `sec-websocket-protocol`, which the fork drops [V `connection.js:1787-1793`].
-    Vite HMR selects on the `vite-hmr` subprotocol [A].
-  - Proposal: a `headers` field filtered like `http`'s, and the selected subprotocol returned in the
-    response.
-- **I-2. ADR-0002 §3 table and §12 "Hostile script in a resource origin".** Both assume app script
-  shares the PC's origin, and §9 names certificate pinning as "ADR-0003's step".
-  - Under §4 here, app content runs in `A` and cannot relay. The relay needs script in `R` (Lem
-    code). Pinning becomes LATER defence in depth.
-  - No protocol change. The table should list `R` and `A` separately, and the §12 line should be
-    restated as in §6 here.
-- **I-3. ADR-0002 §8.1 allows 1–16 terminal scopes per connection permit.** One origin per resource
-  means one scope per permit, so the multi-scope form is unused in the alpha. Keeping it or dropping
-  it is ADR-0002's call.
-- **I-4. ADR-0002 N-30 reconnects.** They are implemented as top-page decisions only: a click, or a
-  host close relayed by the CP. The "3 per 5 min" limit is provisional here; ADR-0002 names none.
-- **I-5. ADR-0004 does not state the `Host` header the agent sends upstream.** §9's redirect rule and
-  `Origin` value assume the upstream literal authority [A].
-- **I-6. ADR-0004 §8 and T37.** Cleanup (§8.4) never clears an `unknown` resource. This is consistent
-  with ADR-0004; it is noted because §8.4 depends on that contract.
+Each is a separate commit that changes nothing else.
 
-## 15. Open questions for the owner
+- **ADR-0004 §6.3.**
+  - The `websocket` SYN carries `headers`: the jar's `cookie`, `origin` and
+    `sec-websocket-protocol`. The reply returns the selected subprotocol.
+  - The agent sends the route's literal upstream address as `Host` [V `http.go:500`].
+- **ADR-0002.**
+  - A connection permit names exactly one resource. §2.4, §8.1 and N-17 are updated.
+  - The reconnect limit is 3 per resource per 5 minutes (N-30, §12).
+  - Errata lines on the last bullet of §9 and on §12: certificate pinning is LATER in ADR-0003, so
+    the v1 residual stands as written, on every engine.
 
-1. **Q1: Lem Cloud domains.** A dedicated usercontent registrable domain, used for nothing else, next
-   to `app.<brand domain>`.
-   *Recommend:* yes; register it now, so that the alpha harness and cloud layouts match.
-2. **Q2: Public Suffix List** listing for that domain.
-   *Recommend:* defer until after the alpha, and decide before public sign-up. It is near-irreversible
-   and needs B-4 to B-6 re-run.
-3. **Q3: Sign-out clears all Lem app data in that browser profile**, logging the user out of their
-   apps.
-   *Recommend:* yes by default. A "keep app data on this device" option is LATER.
-4. **Q4: Self-host minimum.** Support the same-site layout, documented as the minimum with its
-   weaker properties; cross-site is recommended.
-   *Recommend:* yes.
-5. **Q5: App permissions in the alpha.** `clipboard-write` and `fullscreen` only.
-   *Recommend:* yes. Camera and microphone wait for a per-app design, because the prompt names the
-   dashboard.
-6. **Q6: Alpha non-goals.** Apps that need their own service worker, cross-origin isolation, OAuth
-   callbacks or top-level context get an actionable error. The top-level tab is LATER.
-   *Recommend:* accept, and publish the §9 table as the supported-app matrix.
-7. **Q7: Runtime host.** Served by the CP binary (Host routing) in the alpha; a CDN later.
-   *Recommend:* yes. One binary, as PLAN decision 2 says.
+## 15. Owner questions
+
+All the earlier questions are decided:
+
+- sign-out clears app data;
+- the same-site layout is the self-host minimum;
+- apps get only clipboard and fullscreen;
+- the supported-app matrix is published;
+- the CP binary serves the resource origins;
+- PSL listing is deferred.
+
+One remains:
+
+1. **The second registrable domain for app content.**
+   *Recommend:* decide after B-4, B-6 and B-8 in profile X (§8.2), and before public sign-up,
+   because moving the suffix resets every app's jar. Until then, run on `*.u.lem.gg`.
+
+---
+
+## Appendix A. Response to review 1
+
+| Finding | Disposition |
+|---|---|
+| B1 (bridge `frame-ancestors`) | Gone with the split. Every remaining `frame-ancestors` lists each ancestor (§9.2) and is tested by O-10 |
+| B2 (top-level navigation) | Stated as §6.1, added to §8.1, tested by O-08 in profile S. The §3 secrecy claim now names its controls |
+| B3 (second tab at sign-out) | Cross-tab teardown before clearing (§9.4); O-15 runs with two tabs |
+| S1 (keepalive) | Carried (§6.3); O-18 |
+| S2 (multi-tab routing) | Behaviour stated (§4); O-19; tagging is LATER |
+| S3 (`frame-src` versus `Location`) | `frame-src 'self'` is the rule; external `Location` becomes a "new tab" page (§6.4); O-11 |
+| S4 (no-referrer on Firefox) | Listed limitation (§6.2, §10); B-12 |
+| S5 (relay overclaim) | §7 states ADR-0002's residual as is; §12 claims only what the split buys |
+| S6 (evidence base) | [M] is qualified as Chromium only, same-site. The second domain waits on B-4, B-6 and B-8 (§8.2) |
+| S7 (cookie flooding) | §8.1 table; O-20 |
+| S8 (tests) | O-08, O-09 and O-10 rewritten with their preconditions; links made testable (`R_t` gets popups, O-13); controls that had no test now have one (O-05, O-06, O-11, O-17 to O-20) |
+| S9, I-1 to I-6 | ADR-0004 and ADR-0002 errata (§14). I-6 is moot, since deletion cleanup is deferred |
+| NITs | Citations corrected (§1). `ACAO *` is no longer called a weakness. `D`'s style and sign-in notes (§9.2). The xterm `linkHandler` and `windowOptions` (§9.1). OAC on app documents. `allow-modals` and fullscreen listed as spoofing (§7). `Sec-Fetch-Site` excludes document routes. Worker-script query refused. Desktop-only process separation (§7) |
+
+**One partial disagreement.** The review suggests that `R` also check `location.ancestorOrigins`. It
+is not added. A frame acts only on an `init` from `window.parent` with origin `D`, and is inert at
+top level (§5). `ancestorOrigins` is absent in Firefox and would add nothing those checks lack.
