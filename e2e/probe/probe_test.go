@@ -364,6 +364,24 @@ func ownOrigin(t *testing.T, machine, app string) string {
 	return "https://" + host
 }
 
+// otherID is a resource ID of the same kind and shape as id that is never
+// id: its last character, Crockford base32 like every ULID character,
+// becomes the next one in that alphabet. (Replacing it with a fixed
+// character is a no-op for 1 ID in 32.)
+func otherID(t *testing.T, id string) string {
+	t.Helper()
+	const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	i := strings.IndexByte(crockford, id[len(id)-1])
+	if i < 0 {
+		t.Fatalf("precondition: %q does not end in Crockford base32", id)
+	}
+	other := id[:len(id)-1] + string(crockford[(i+1)%len(crockford)])
+	if other == id {
+		t.Fatalf("precondition: %q unchanged", id)
+	}
+	return other
+}
+
 func publish(t *testing.T, sig *Signal, machine string) string {
 	t.Helper()
 	return publishPort(t, sig, machine, appPort)
@@ -648,7 +666,7 @@ func TestPeerConnectionReachesOnlyItsOwnApp(t *testing.T) {
 		`{"type":"tcp","host":"127.0.0.1","port":22}`,
 		`{"type":"file","op":"get","path":"/etc/passwd"}`,
 		`{"resource":"` + app + `","method":"GET","pathname":"/"}`,
-		`{"type":"http","resource":"` + strings.Replace(app, app[len(app)-1:], "Z", 1) + `","method":"GET","pathname":"/"}`,
+		`{"type":"http","resource":"` + otherID(t, app) + `","method":"GET","pathname":"/"}`,
 	} {
 		st := c.Open(syn, true)
 		_, err := st.Next(10 * time.Second)
@@ -677,6 +695,9 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	m := world.machines["a"]
 	ghost := "m_" + strings.Repeat("0", len(m)-2)
+	if ghost == m {
+		t.Fatal("precondition: the ghost machine is machine a")
+	}
 	cmp := func(what string, a, b func(string) (int, []byte)) {
 		sa, ba := a(m)
 		sg, bg := b(ghost)
@@ -967,6 +988,16 @@ func TestZZEgress(t *testing.T) {
 			if !allowed.MatchString(m[1]) {
 				t.Errorf("SECURE: %s: a lookup of %q, outside the topology", log, m[1])
 			}
+		}
+	}
+}
+
+// otherID differs from its input for every last character, Z included.
+func TestOtherIDIsNeverTheSameID(t *testing.T) {
+	for _, c := range "0123456789ABCDEFGHJKMNPQRSTVWXYZ" {
+		id := "app_01M8HM6Y7RYRGB51QBQR3S4G8" + string(c)
+		if o := otherID(t, id); o == id || len(o) != len(id) || o[:len(o)-1] != id[:len(id)-1] {
+			t.Fatalf("%s -> %s", id, o)
 		}
 	}
 }
