@@ -739,6 +739,12 @@
       "ok": true
     },
     {
+      "id": "problem-not-reported",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Not reported yet\",\"status\":409,\"code\":\"not_reported\"}",
+      "ok": true
+    },
+    {
       "id": "unknown-body",
       "name": "enrollment.bypass",
       "json": "{}",

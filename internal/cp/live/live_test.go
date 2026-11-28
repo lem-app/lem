@@ -440,3 +440,14 @@ func TestReplacementEndsOldSession(t *testing.T) {
 		t.Fatalf("old key: %d", code)
 	}
 }
+
+// Before a machine's first snapshot its resources are not_reported (409),
+// which is not the outage code unavailable.
+func TestResourcesBeforeFirstSnapshot(t *testing.T) {
+	w := enrolled(t)
+	w.m.Connect(t, w.h)
+	r := w.b.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/resources", nil)
+	if r.Status != http.StatusConflict || r.Error() != "not_reported" {
+		t.Fatalf("resources before the first snapshot: %d %s", r.Status, r.Body)
+	}
+}

@@ -460,7 +460,7 @@ func examples() map[string][]example {
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin}),
 		},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
-		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal"))},
+		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
 
 		// frame
 		"frame/init": {

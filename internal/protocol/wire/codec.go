@@ -355,6 +355,7 @@ func init() {
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
 		{"unavailable", "Unavailable", 503}, // an outage: retry later
+		{"not_reported", "Not reported yet", 409}, // the machine has sent no inventory yet
 		{"internal", "Internal error", 500}, // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},

@@ -268,7 +268,8 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 }
 
 // listResources is GET /v1/machines/{machine_id}/resources: the stored
-// view. Before the machine's first snapshot there is none (unavailable).
+// view. Before the machine's first snapshot there is none (409
+// not_reported, distinct from unavailable, which is an outage).
 func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	id := r.PathValue("machine_id")
 	if _, err := h.az.Authorize(r.Context(), p, authz.MachineRead, authz.Machine(id)); err != nil {
@@ -281,7 +282,7 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 	inv, err := h.db.InventoryOf(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		httpx.Problem(w, "unavailable")
+		httpx.Problem(w, "not_reported")
 		return
 	}
 	if err != nil {
