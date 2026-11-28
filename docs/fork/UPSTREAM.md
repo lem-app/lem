@@ -275,6 +275,9 @@ connector's second attempt without it.
   way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
   assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
   belongs with the code that replaces `share` (ADR-0004 §4.1).
+  *Since `agent: lem enroll, lem agent run, lem status; remove the retired
+  protocol` the affected code and its five skipping tests are gone; the
+  lesson stands for the tmux terminal provider.*
 
 ## Baseline test results
 
@@ -332,3 +335,20 @@ passed): the prflx path takes about a second. That confirms the
 mechanism; it does not show what stretches `HandleAnswer` (normally
 milliseconds) far enough in the real flake, presumably CPU contention in a
 parallel full-suite run.
+
+**Since `agent: lem enroll, lem agent run, lem status; remove the retired
+protocol`** (`feat/agent-transport`, merged with trunk's control core):
+**488 pass, 0 fail, 1 skip** (top-level tests of `go test ./...`; the skip
+is `TestEveryPluginComesUpAgainstTheRealWeb`). The removed packages took
+their tests, the tmux-locale skips and `TestIntegration_RealServer_Connect`
+with them; the agent's 69 new tests replace them, and run under `-race`
+too. The flake above is gone with its cause: the host now runs
+`AcceptAnswer` before `SetRemoteDescription`, and a session exists only
+after the post-DTLS certificate check, so no data-channel event can find
+the verification state missing. Checked 2026-11-28 under `-race`: the
+handshake tests `TestConnectTerminalEndToEnd` and
+`TestStreamBeforeCertificateCheckIsNotAdmitted` passed 300 repeats each,
+`TestHandshakeOrderingSurvivesAStallAfterSetRemote` (the 3 s stall right
+after `SetRemoteDescription` that made upstream fail 3 of 3) passed 20 of
+20, and the whole `internal/agent/hostagent` package passed 10 further
+repeats without `-race`, alongside a parallel run of the same package.
