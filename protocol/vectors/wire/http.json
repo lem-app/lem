@@ -727,6 +727,12 @@
       "ok": true
     },
     {
+      "id": "problem-internal",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Internal error\",\"status\":500,\"code\":\"internal\"}",
+      "ok": true
+    },
+    {
       "id": "unknown-body",
       "name": "enrollment.bypass",
       "json": "{}",

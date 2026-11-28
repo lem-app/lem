@@ -354,7 +354,8 @@ func init() {
 		{"conflict", "Conflict", 409},
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
-		{"unavailable", "Unavailable", 503},
+		{"unavailable", "Unavailable", 503}, // an outage: retry later
+		{"internal", "Internal error", 500},  // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},

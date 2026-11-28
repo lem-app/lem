@@ -455,7 +455,7 @@ func examples() map[string][]example {
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
 		"http/session.response":    {ex("ok", wire.SessionResponse{UserID: "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB", TenantID: tenantID, DisplayName: "Ada Lovelace", AuthTime: now})},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
-		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending"))},
+		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal"))},
 
 		// frame
 		"frame/init": {
