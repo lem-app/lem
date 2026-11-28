@@ -447,11 +447,53 @@ Each choice is in `schema.json`, so the catalogue shows it.
   - ADR-0003 §9.4's `clear`/`cleared` are included.
   - Excluded, as same-origin internals: the BroadcastChannel `signout`, the worker's `wipe`,
     `keepalive` and `alive`, and `ws-shim`'s `ws_*`.
-  - The `init` check that `kind` matches the `resource_id` prefix is the frame's own (ADR-0003
-    App. B); the schema cannot express it.
+  - `init` is checked by the schema itself: `kind` matches the `resource_id` prefix, and `upstream`
+    is present for an app and absent for a terminal (wire review N2).
 - **Not expressible in the schema, so the receivers enforce it:**
   - at most 100 ICE candidates per `cid`;
   - `event.source`, `event.origin` and `event.ports` on every listener;
   - the reconnect cap;
   - "one message type per state" (for example, `fp` only while awaited).
+
+## J. Wire review 1
+
+- **A1 (architect's ruling).** A backward re-anchor by more than 30 s is a CP clock regression. The
+  host then:
+  - lowers the prune watermark to the new CP time;
+  - keeps every entry not yet pruned;
+  - reports the regression: `SetSession` returns it, and the agent logs it and sends
+    `agent.notice{code: cp_clock_regression, value: ms}`.
+
+  ADR-0002 §7.3 states the trade. A permit used and pruned before the regression is acceptable again
+  until its `exp + 30 s` in corrected time, which needs re-delivery by a CP-equivalent.
+- **S1.** Version negotiation (`hello.proto` contains 1, `hello_ack.proto`), frozen `auth.*` and
+  `hello`, close 4003, and the backoff rule are in ADR-0004 §9 and the catalogue.
+- **S2.** The control `operation.result` has `request_id` (required), an optional `key` and an audit
+  `reason`. The relayed browser form has neither `request_id` nor `reason`.
+- **S3.** ADR-0004 §9 now rejects unknown types and members (4002).
+- **S4.** Candidates belong to m-line 0 (`sdpMid "0"`, index 0). `candidate` must be empty or start
+  with `candidate:`.
+- **S5.** Message types return `ErrUseDecode` to `encoding/json`, and `Decode` assigns members by
+  exact name after validation.
+- **Notes applied:**
+  - sparse arrays refused (N1);
+  - `init` variants and `acceptFrameEvent` (N2);
+  - invisible characters, the BOM, tag characters and noncharacters refused in display text (N3).
+    The cost is that emoji built with the zero-width joiner or tag characters are refused in labels
+    and names;
+  - `foreign_listener` carries `listener {uid, user?} | "none"` (N4);
+  - the routing rule includes `connection.closed`, and `operation.result` is routed by machine (N5);
+  - approve echoes `enrollment_id` (N6);
+  - the frame cap is measured on JSON text, and the catalogue says so (N9);
+  - tests for W11, W14 and W16.
+- **Recorded, unchanged:**
+  - TURN credentials reach an origin that app script shares, so they must be per-connection and
+    short-lived. This is stated beside `ice_servers` (N8).
+  - There is no browser-initiated `connection.close`. A disconnect relies on tearing down the frame
+    and on the lease (N7).
+  - The `hello_ack` round-trip bound is still not enforced.
+- **Equivalent mutants:**
+  - W5 and the Go canonical-integer regex: `ParseUint` already refuses every non-canonical form that
+    is valid JSON, and the `one_of` alternatives are disjoint by their `const` kinds.
+  - W9: in JS `checkMembers`, the unknown-member check catches any case-folded name.
 
