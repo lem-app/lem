@@ -591,26 +591,27 @@ type Machine struct {
 	EnrollmentID          string
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
+	LastSeenAt            *time.Time
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
-	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at`
+	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanMachine(row rowScanner) (Machine, error) {
 	var m Machine
 	var enrolled int64
-	var revoked sql.NullInt64
+	var revoked, seen sql.NullInt64
 	err := row.Scan(&m.ID, &m.TenantID, &m.OwnerUserID, &m.Alias, &m.PublicKey, &m.KeyVersion, &m.Status,
-		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked)
+		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, ErrNotFound
 	}
 	if err != nil {
 		return Machine{}, err
 	}
-	m.EnrolledAt, m.RevokedAt = fromUnix(enrolled), nullUnix(revoked)
+	m.EnrolledAt, m.RevokedAt, m.LastSeenAt = fromUnix(enrolled), nullUnix(revoked), nullUnix(seen)
 	return m, nil
 }
 
