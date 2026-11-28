@@ -464,9 +464,11 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
 
 **Development.**
 
-- The dashboard runs at `http://lem.localhost:<port>`, with suffix `u.lem.localhost`. This is the
-  same-site layout, and `*.localhost` counts as a secure context: Chromium and Firefox [A], WebKit
-  [A, B-4].
+- The dashboard runs at `https://lem.localhost:<port>`, with suffix `u.lem.localhost`, served with
+  a certificate from a local CA (as the harness does with `lem.test`). This is the same-site
+  layout; `*.localhost` resolves to loopback in browsers. *Amended (control-core review 2, N6): it
+  was `http://`, but the dashboard origin is `cp_origin`, which ADR-0002 §5 (D2) signs into every
+  layout and requires to be `https`; the control plane refuses an `http` origin.*
 
 **Harness.**
 
