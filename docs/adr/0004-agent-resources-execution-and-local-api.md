@@ -261,7 +261,10 @@ Rules:
   - `(Principal, Key)` is unique.
   - Same key and same hash: the existing operation comes back, whatever state it is in, `failed` included.
   - Same key, different hash: `idempotency_mismatch`.
-  - To retry a failed operation, the client sends a **new** key. Transport-level resends reuse the key.
+  - To retry a failed operation, the client sends a **new** key. Transport-level resends reuse the key
+    and the request bytes, under a **fresh** operation permit: the earlier permit's `jti` is spent
+    and is refused as a replay (ADR-0002 §8.3). The same key and the same hash then return the
+    existing operation.
   - `Error.Retryable` means "a new request may succeed".
   - Finished operations are kept for 30 days (decision 9).
 - **Serialisation.**
@@ -807,11 +810,22 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 - It relays those exact bytes unchanged, as the base64url string `request`, so that no JSON
   re-serialisation can alter them.
 - The agent hashes the bytes it received and verifies the permit against that hash. Only then does
-  it parse the document, strictly: one object, duplicate members rejected, at most 16 KiB. The
-  document's `key` must equal the permit's `opk`.
+  it parse the document, strictly:
+  - one object, at most 16 KiB;
+  - no member duplicated, even under ASCII case folding (`"key"` and `"Key"` collide);
+  - exactly the members `key`, `kind`, `target` and `args`, with `target` exactly `{kind, id}` and
+    `args` an object.
+- The document must agree with the permit:
+  - `key == opk` and `kind == act`;
+  - `target == res`. For the two `*.create` kinds, the target is `{kind:"machine", id:<this machine>}`
+    and the agent generates the new resource's ID.
+- The agent acts only on the document as `ForOperationRequest` returns it, never on its own
+  decoding of the bytes. A struct decoder would match `"Key"` to `key`.
 - The idempotency key and the target live inside the document, so the hash covers them. There is no
-  canonical form, so "absent versus empty", lists, maps and Unicode need no rule. A resend reuses
-  the same bytes.
+  canonical form, so "absent versus empty", lists, maps and Unicode need no rule.
+- **A resend** carries the same request bytes and the same idempotency key under a fresh operation
+  permit with the same `rqh`. The old permit's `jti` is spent, so the agent refuses the old permit
+  as a replay. The new one returns the existing operation by key and hash (§3.4).
 - `internal/protocol` implements this as `RequestHash` and `PermitVerifier.ForOperationRequest`.
 
 `operation.request` `args` by kind:
