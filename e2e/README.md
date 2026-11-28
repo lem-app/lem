@@ -5,19 +5,32 @@ real control plane and agents, built from this checkout, on a self-contained
 Docker network, with machines enrolled through the real flow.
 
 ```bash
-scripts/e2e.sh                                          # everything; non-zero on any failure
-E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # some phases, one browser
-PW_ARGS="-g O-12" E2E_PHASES="enroll browsers" scripts/e2e.sh       # extra Playwright arguments
-E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'  # extra arguments go to the probe
-E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=1 E2E_PHASES="enroll probe" \
+scripts/e2e.sh                                          # everything (four lanes); non-zero on any failure
+E2E_LANES="chromium probe" scripts/e2e.sh               # some lanes
+E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # one topology: some phases, one browser
+PW_ARGS="-g O-12" E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # PW_ARGS: browsers phase only
+E2E_PHASES="probe" scripts/e2e.sh -test.run 'TestTerminals'         # extra arguments go to the probe
+E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=1 E2E_PHASES="probe" \
   scripts/e2e.sh -test.run TestTURNExpiry                           # 1-minute TURN credentials
 ```
 
-The script picks a project name (`lem-e2e-<random>`) and a free `172.30.x.0/24`
-for the run, so two checkouts can run it at once; builds the images (the only
-step with network access); starts the topology; checks containment; runs the
-phases below in order; copies logs to `e2e/out/` (or `$E2E_OUT`) and tears down containers,
-network and volumes, whatever happened. CI runs the same script
+The script builds the images once (the only step with network access), then
+runs the **lanes** at once, each on its own topology with its own project name
+(`lem-e2e-<random>-<lane>`) and free `172.30.x.0/24`, so lanes and checkouts
+never meet. Each lane starts its topology, checks containment, runs its phases
+in order, copies its logs to `e2e/out/<lane>/` (or `$E2E_OUT/<lane>/`; its
+output is `<lane>.log` beside it) and tears down its containers, network and
+volumes, whatever happened.
+
+| Lane | Phases |
+|---|---|
+| `chromium` | `enroll`, `browsers` (Chromium), `revoke`, `egress` |
+| `firefox` | `enroll`, `browsers` (Firefox), `egress` |
+| `webkit` | `enroll`, `browsers` (WebKit), `egress` |
+| `probe` | `probe` (it enrols the machines itself, through the API), `egress` |
+
+Setting `E2E_PHASES` or `E2E_PROJECTS` runs one topology instead (default
+phases `enroll browsers probe revoke egress`). CI runs the same script
 (`.github/workflows/e2e.yml`) and uploads `e2e/out/` when it fails.
 
 ## Topology
@@ -51,7 +64,9 @@ processes of one user session do:
 - **`*-agent`** enrols (first start only) and then runs `lem-agent.service`
   ([`config/machine-agent.sh`](config/machine-agent.sh));
 - **`*-app`** is the test app ([`testapp/`](testapp/main.go)) on `127.0.0.1:8080`,
-  as the same user.
+  as the same user; machine a's also on `127.0.0.1:8081`, a second loopback
+  service that no page may make the proxy reach (`upstream.test` names it in the
+  agents' resolver).
 
 **Standing in for `systemd --user`.** Containers have no user manager, so
 [`userd/`](userd/main.go) runs each unit the way systemd would, from the unit
@@ -63,6 +78,13 @@ at `%E/lem/tmux.conf` and binds `%t/systemd/private`, the socket by which the
 tmux provider decides that a user manager runs. Because tmux is a sibling
 container, restarting a machine's agent container leaves its shells running
 (ADR-0004 T4), which is what "restart the agent and reattach" tests.
+
+What `userd` does **not** model, so the harness proves nothing about it:
+`StartLimitBurst`/`StartLimitIntervalSec` (systemd stops a unit that crash-loops),
+removal of the `RuntimeDirectory` when a unit stops, `NoNewPrivileges`,
+`Wants=`/`After=` ordering, `KillMode`, and linger (units outliving the
+login session). Those need a real `systemd --user`, which the P2 installer work
+must smoke-test (`docs/reorientation/PLAN.md`).
 
 **Enrolment.** Machine a runs `lem enroll` under `script(1)`, so it has a
 terminal and prompts; its output goes to `/logs/a-enroll.log` and its input
@@ -78,9 +100,10 @@ phase, the probe enrols the same way through the API.)
 bind mounts, no Docker socket, no `--privileged`, no host networking; the
 machines' agent and app containers join their tmux container's network
 (`container:` mode). `scripts/e2e.sh` checks all of that on the containers
-Docker actually created. The probe's `TestZZEgress` then checks that nothing
-got out and that no container asked either resolver for a name outside the
-topology.
+Docker actually created. Each lane's last phase, `egress` (the probe's
+`TestZZEgress`), checks that nothing gets out and that no container of that
+topology asked either resolver for a name outside it, over everything the lane
+ran (so every engine, and `revoke`, are covered).
 
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
@@ -89,13 +112,12 @@ only `restart|stop|start` of `a-agent`, `b-agent`, `edge-agent` and
 the agent's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
-**Phases.** One runner container at a time, on one topology:
-
-1. `enroll` (Playwright): both machines enrol through the dashboard;
-2. `browsers` (Playwright `chromium`, `firefox`, `webkit`): the browser suite;
-3. `probe`: the protocol suite;
-4. `revoke` (Playwright): machine b is removed and enrols again; last,
-   because it ends machine b.
+**Phases.** One runner container at a time per topology: `enroll`
+(Playwright: both machines enrol through the dashboard), `browsers`
+(Playwright, the engines of `E2E_PROJECTS`), `probe` (the protocol suite, all
+but the egress check), `revoke` (Playwright: machine b is removed and enrols
+again; after the browser and protocol suites, because it ends machine b), and
+`egress`, last.
 
 ## The suites
 
@@ -116,13 +138,13 @@ message starts with `SECURE:`.
 | `TestControlChannelBlipKeepsTheTerminal` | `edge-agent` restarts (the agents' control channel drops and comes back); the live terminal connection carries on |
 | `TestApp` | the test app published by port, direct and relayed: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB upload and download byte-exact; then deleted |
 | `TestForeignOriginIsRefusedByTheAgent` | a POST and a WebSocket upgrade with a foreign Origin (another site, `null`, another app's origin) are refused by the agent and never reach the app; the app's own origin reaches it rewritten to `http://127.0.0.1:8080` |
-| `TestProxyTargetCannotBeChosen` | ADR-0001 #4: paths naming another host and a `Host` header reach only the route's own upstream; a SYN for another app gets `not_found` |
+| `TestProxyTargetCannotBeChosen` | ADR-0001 #4: machine a's second loopback listener (8081) answers when published (precondition), but under an app published on 8080 no path naming it (`/127.0.0.1:8081/…`, `/http://…`, `//…`, `localhost`, `[::1]`, `upstream.test`, …) and no `Host`/`X-Forwarded-*`/`Forwarded` header reaches it: `/whoami` always reports port 8080 and Host `127.0.0.1:8080`; a SYN for another app gets `not_found` |
 | `TestPeerConnectionReachesOnlyItsOwnApp` | ADR-0001 #6 / ADR-0003 §7: with an app's connection, its own app only; terminals, other machines, fork stream types: the uniform `not_found` |
 | `TestSecondAccountGetsUniformNotFound` | bob sees no machine; alice's machine and a nonexistent one get byte-identical 404s for resources, connections and operations |
-| `TestControlChannelCannotBeTakenOver` | ADR-0001 #2: forged `auth.response` for machine a → 4001, a control socket with an Origin header refused; machine a stays online with its terminal |
+| `TestControlChannelCannotBeTakenOver` | ADR-0001 #2: forged `auth.response` for machine a → 4001, a control socket with an Origin header refused; machine a's agent logs no control-session end (no superseded close, no reconnect) during the attempts, stays online and keeps its terminal |
 | `TestTURNCredentials` | ADR-0001 #3: no credential without an authorised connection; each lives ≤ 600 s and is per connection; connection requests are rate limited |
 | `TestSignOutClosesLiveTerminals` | sign-out: the live terminal closes within seconds, the signaling socket gets 4001, the cookie is dead |
-| `TestZZEgress` | no route out; no out-of-topology DNS lookup |
+| `TestZZEgress` | no route out; no out-of-topology DNS lookup by any container of the topology, over the whole lane (its own `egress` phase, last) |
 
 **Browser (`e2e/tests`, Playwright 1.65, `--project` chromium, firefox,
 webkit).** The real dashboard (`web/dashboard`, built into the control
@@ -141,6 +163,29 @@ those listed under *Skips*.
 | `signout` | the host closes the live terminal within seconds; O-15, O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
 | `revoke` | the owner removes machine b with a terminal open: the terminal closes within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+
+### What the browser suite does not prove
+
+- **Firefox certificates.** Playwright's Firefox cannot be made to trust the
+  run's CA, so it runs with `ignoreHTTPSErrors`: Firefox proves nothing about
+  certificate handling (Chromium and WebKit trust the run's CA and check it).
+- **Firefox service workers** run under `dom.serviceWorkers.testing.enabled`
+  (needed with certificate errors overridden): their behaviour is shown only
+  under that testing preference.
+- **Firefox speculation is off** (DNS prefetch, the predictor, speculative
+  connections): it resolved the `support.mozilla.org` links on its own error
+  pages. That suppresses only lookups the browser makes ahead of a click; every
+  request a page actually makes still resolves and is logged, and Chromium and
+  WebKit run without such preferences.
+- **WebKit IndexedDB.** WebKit keeps a top-level page and a framed page of one
+  origin in separate IndexedDB partitions (measured), and the storage probe is
+  a top-level page of the app's origin. So on WebKit the IndexedDB part of the
+  storage checks (O-03, O-15, O-15b, O-16) is not evidence; `localStorage` and
+  CacheStorage are, and each check first asserts that the probe sees every
+  store it relies on (`expectProbeSees`), so a blind probe fails rather than
+  passes. O-15 and O-15b still catch a leftover database on WebKit: `clear.js`
+  reads its own partition back and reports `clear_failed`, which keeps the
+  origin pending.
 
 ### Skips
 
@@ -170,11 +215,12 @@ The protocol suite has no list: every test must pass.
 
 ## Debugging a failure
 
-- `e2e/out/<phase>.log`: each phase's output; `e2e/out/playwright-<phase>/`:
-  Playwright's traces, screenshots and the HTML report of failed tests.
-- `e2e/out/logs/`: the enrolment transcripts, each agent's log (`*-agent.log`),
+- `e2e/out/<lane>.log`: a lane's output; `e2e/out/<lane>/<phase>.log`: each
+  phase's; `e2e/out/<lane>/playwright-<phase>/`: Playwright's traces,
+  screenshots and the HTML report of failed tests.
+- `e2e/out/<lane>/logs/`: the enrolment transcripts, each agent's log (`*-agent.log`),
   the DNS query logs.
-- `e2e/out/compose.log`: control plane (debug), edges, coturn, tmux, apps.
+- `e2e/out/<lane>/compose.log`: control plane (debug), edges, coturn, tmux, apps.
 - Keep a topology up and poke at it (pick any free /24):
 
   ```bash

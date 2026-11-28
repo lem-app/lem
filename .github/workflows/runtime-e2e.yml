@@ -5,7 +5,9 @@
 # the dashboard against a fake control plane and a fake host, in Docker,
 # driven by Playwright. Runs scripts/runtime-e2e.sh, the same command
 # contributors run locally; images are built with network access, the run
-# has none. Scoped to the reorientation trunk, like e2e.yml.
+# has none. Every spec on every engine (RT_ALL_ENGINES=1); the mutation
+# evidence runs nightly (runtime-mutations.yml). Scoped to the reorientation
+# trunk, like e2e.yml.
 
 name: Runtime E2E
 
@@ -26,7 +28,8 @@ jobs:
   runtime-e2e:
     name: runtime-e2e
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # About 10 minutes for every spec on three engines, plus the builds.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,6 +37,7 @@ jobs:
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
+          RT_ALL_ENGINES: "1"
         run: ./scripts/runtime-e2e.sh
 
       - name: Upload logs and Playwright traces
