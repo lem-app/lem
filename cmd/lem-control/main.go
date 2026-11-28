@@ -219,6 +219,14 @@ func main() {
 
 	mux.Handle("/", handler.Static(stamps, cfg.FrontPagePath, plugins))
 
+	// Lem: the control core (internal/cp), off unless LEM_* is configured.
+	closeCore, err := mountControlCore(mux, logger)
+	if err != nil {
+		logger.Error("control core failed to start", "err", err)
+		os.Exit(1)
+	}
+	defer closeCore()
+
 	// A device origin, <label>.<this host>, gets only its start page and the
 	// assets a device page loads -- never signaling, /status or a bootstrap
 	// page. Decided by Host before any route, so nothing above is reachable
