@@ -4,7 +4,16 @@
   "database_path": "/var/lib/lem-control/control.db",
   "permit_key_file": "/var/lib/lem-control/permit-signing.key",
   "session": {"idle": "168h", "absolute": "720h"},
-  "trust_proxy_headers": true,
+  "trust_proxy_headers": false,
+  "listen": "127.0.0.1:8082",
+  "log_level": "info",
+  "dashboard_dir": "/usr/share/lem-control/dashboard",
+  "runtime_dir": "/usr/share/lem-control/runtime",
+  "turn": {
+    "urls": ["stun:turn.lem.example:3478", "turn:turn.lem.example:3478?transport=udp", "turns:turn.lem.example:5349?transport=tcp"],
+    "secret_file": "/run/secrets/lem-turn-secret",
+    "ttl": "10m"
+  },
   "issuers": [
     {
       "slug": "google",

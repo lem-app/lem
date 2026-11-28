@@ -59,10 +59,12 @@ Go import paths moved with the files: `github.com/richlegrand/bitbang-cli/intern
 became `github.com/lem-app/lem/internal/agent/…`, and
 `bitbang-server-go/internal/…` became `github.com/lem-app/lem/internal/control/…`.
 
-`internal/control/web/favicon.png` is BitBang's logo. It is kept verbatim
-for now because the server code and its tests reference it; it is a
-trademark matter, not a licence one, and must be replaced before Lem ships
-the control plane.
+`internal/control/web/favicon.png`, BitBang's logo (a trademark matter, not
+a licence one), was removed with the rest of the upstream control-plane
+surface (`docs/fork/UPSTREAM.md`, `fork: retire the upstream control-plane
+surface`); so were most of the server's imported files. The files still
+imported from bitbang-server are the browser runtime in
+`internal/control/web/`.
 
 ### 1.3 Licence texts
 

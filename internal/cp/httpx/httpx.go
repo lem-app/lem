@@ -38,20 +38,6 @@ import (
 // the wire contract's 4 KiB cap on every HTTP request body.
 const MaxBody = 4 << 10
 
-// JSON writes v with status. Only for bodies the wire contract does not
-// define (GET /v1/me); every other response goes through Reply.
-func JSON(w http.ResponseWriter, status int, v any) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("cp: encode response", "err", err)
-		Problem(w, "unavailable")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(append(b, '\n'))
-}
-
 // Reply sends v as the wire body name, after checking it against the
 // contract: a response the contract would refuse is never sent.
 func Reply(w http.ResponseWriter, r *http.Request, status int, name string, v any) {
@@ -63,6 +49,10 @@ func Reply(w http.ResponseWriter, r *http.Request, status int, name string, v an
 		Internal(w, r, err)
 		return
 	}
+	writeBody(w, status, b)
+}
+
+func writeBody(w http.ResponseWriter, status int, b []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(b)
@@ -73,7 +63,7 @@ func Problem(w http.ResponseWriter, code string) {
 	p, err := wire.NewProblem(code)
 	if err != nil {
 		slog.Error("cp: unknown problem code", "code", code)
-		p, _ = wire.NewProblem("unavailable")
+		p, _ = wire.NewProblem("internal")
 	}
 	b, _ := json.Marshal(p)
 	w.Header().Set("Content-Type", "application/problem+json")
@@ -84,10 +74,10 @@ func Problem(w http.ResponseWriter, code string) {
 // NotFound is the one response for unknown and forbidden resources.
 func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 
-// Internal logs err and answers without detail.
+// Internal logs err and answers 500 internal without detail.
 func Internal(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("cp: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
-	Problem(w, "unavailable")
+	Problem(w, "internal")
 }
 
 // Decode reads the request body as the wire body name (Content-Type

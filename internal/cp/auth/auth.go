@@ -47,6 +47,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Cookie names (ADR-0002 §4). The __Host- prefix makes the browser refuse
@@ -71,10 +72,26 @@ const (
 
 // Principal is an authenticated browser request: the user, their personal
 // tenant and the session.
+//
+// Only Authenticate makes a Principal that is Authenticated: the proof
+// field is unexported and records the user, tenant and sid it was made
+// for, so a Principal built from request input, or one whose fields were
+// changed afterwards, authorises nothing (control-core review 2, I2).
 type Principal struct {
 	User    store.User
 	Tenant  store.Tenant
 	Session store.Session
+
+	proof *proof
+}
+
+type proof struct{ userID, tenantID, sid string }
+
+// Authenticated reports whether Authenticate made p and its identity
+// fields are still the ones it was made with.
+func (p Principal) Authenticated() bool {
+	return p.proof != nil && p.User.ID != "" && p.proof.userID == p.User.ID &&
+		p.proof.tenantID == p.Tenant.ID && p.proof.sid == p.Session.SID
 }
 
 // ErrUnauthenticated means no live session.
@@ -256,7 +273,7 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 			return Principal{}, err
 		}
 	}
-	return Principal{User: u, Tenant: t, Session: sess}, nil
+	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
 // StepUpFresh reports whether the session authenticated within
@@ -584,26 +601,15 @@ func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	return len(ended), nil
 }
 
-// Me handles GET /v1/me.
-func (s *Service) Me(w http.ResponseWriter, _ *http.Request, p Principal) {
-	type user struct {
-		ID     string `json:"id"`
-		Issuer string `json:"issuer"`
-		Email  string `json:"email"`
-		Name   string `json:"name"`
+// Me handles GET /v1/me (me.response).
+func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
+	email := p.User.Email
+	if len(email) < 3 {
+		email = ""
 	}
-	type tenant struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	httpx.JSON(w, http.StatusOK, struct {
-		User        user   `json:"user"`
-		Tenant      tenant `json:"tenant"`
-		StepUpFresh bool   `json:"step_up_fresh"`
-		CPOrigin    string `json:"cp_origin"`
-	}{
-		User:        user{p.User.ID, p.User.Issuer, p.User.Email, p.User.DisplayName},
-		Tenant:      tenant{p.Tenant.ID, p.Tenant.Name},
+	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
+		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
+		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
 	})

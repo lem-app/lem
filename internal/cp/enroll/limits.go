@@ -58,6 +58,10 @@ var DefaultLimits = Limits{
 type Options struct {
 	// Limits replaces DefaultLimits when non-nil.
 	Limits *Limits
+	// OnMachineChanged hears of a machine whose key or epoch changed (a
+	// re-enrollment that replaced it, ADR-0002 §11), so live sessions holding
+	// the old key end and the new epoch is pushed.
+	OnMachineChanged func(ctx context.Context, machineID string)
 	// Sleep waits for the slowdown; nil waits on the wall clock, returning
 	// early if the request ends.
 	Sleep func(ctx context.Context, d time.Duration)

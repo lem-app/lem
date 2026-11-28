@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package live
+
+import (
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Size caps per channel (docs/protocol/messages.md).
+const (
+	maxControlBytes   = 256 << 10
+	maxSignalingBytes = 96 << 10
+	outQueue          = 256
+	writeTimeout      = 10 * time.Second
+)
+
+var (
+	errOversize = errors.New("live: message over the channel cap")
+	errRefused  = errors.New("live: message refused by the contract")
+)
+
+// peer is one WebSocket speaking one wire channel. Sends are queued and
+// never block the caller: a peer whose queue is full is closed, so a slow
+// or stuck socket cannot stall the hub (review 2, I6).
+type peer struct {
+	ws      *websocket.Conn
+	channel string
+	max     int
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
+	wmu     sync.Mutex
+	pong    chan struct{}
+	// keepalive lets the other end's pings push the read deadline back.
+	// It is off for the agent until hello_ack (review control-live 1, S2:
+	// pings must not hold an unauthenticated socket open). Only the
+	// reading goroutine touches it.
+	keepalive bool
+}
+
+func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer {
+	p := &peer{ws: ws, channel: channel, max: max, out: make(chan []byte, outQueue),
+		done: make(chan struct{}), pong: make(chan struct{}, 1), keepalive: keepalive}
+	ws.SetPongHandler(func(string) error {
+		select {
+		case p.pong <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	go p.writeLoop()
+	return p
+}
+
+func (p *peer) writeLoop() {
+	for {
+		select {
+		case <-p.done:
+			return
+		case b := <-p.out:
+			p.wmu.Lock()
+			_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+			err := p.ws.WriteMessage(websocket.TextMessage, b)
+			p.wmu.Unlock()
+			if err != nil {
+				p.close(wire.CloseReauth, "write failed")
+				return
+			}
+		}
+	}
+}
+
+// send encodes msg for the peer's channel and queues it. It reports false
+// if the message could not be queued (the peer is then closing).
+func (p *peer) send(msg any) bool {
+	b, err := wire.Encode(p.channel, msg)
+	if err != nil {
+		return false
+	}
+	select {
+	case <-p.done:
+		return false
+	default:
+	}
+	select {
+	case p.out <- b:
+		return true
+	default:
+		p.close(wire.CloseReauth, "too slow")
+		return false
+	}
+}
+
+// close sends disconnect (control channel only), then the close frame with
+// the same code, and closes the socket. It is idempotent.
+func (p *peer) close(code int, reason string) {
+	p.once.Do(func() {
+		close(p.done)
+		if p.channel == wire.ChanControl {
+			if b, err := wire.Encode(p.channel, &wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
+				p.wmu.Lock()
+				_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+				_ = p.ws.WriteMessage(websocket.TextMessage, b)
+				p.wmu.Unlock()
+			}
+		}
+		p.wmu.Lock()
+		_ = p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+		p.wmu.Unlock()
+		// Complete the close handshake: the reader sees the other end's
+		// close frame and calls finish; the timer covers an end that never
+		// answers.
+		_ = p.ws.SetReadDeadline(time.Now().Add(closeWait))
+		time.AfterFunc(closeWait, p.finish)
+	})
+}
+
+// closeWait bounds how long a close waits for the other end's close frame.
+const closeWait = time.Second
+
+// finish drops the TCP connection; callers run it when their read loop ends.
+func (p *peer) finish() { _ = p.ws.Close() }
+
+// drain reads until the other end's close frame (or closeWait), then
+// drops the connection: the end of a closed peer's read loop.
+func (p *peer) drain() {
+	for {
+		if _, err := p.read(closeWait); err != nil && !errors.Is(err, errRefused) && !errors.Is(err, errOversize) {
+			break
+		}
+	}
+	p.finish()
+}
+
+func (p *peer) closed() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// ping sends a WebSocket ping and reports whether a pong came back in time.
+func (p *peer) ping(wait time.Duration) bool {
+	select {
+	case <-p.pong:
+	default:
+	}
+	p.wmu.Lock()
+	err := p.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+	p.wmu.Unlock()
+	if err != nil {
+		return false
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-p.pong:
+		return true
+	case <-p.done:
+		return false
+	case <-t.C:
+		return false
+	}
+}
+
+// read returns the next message, decoded strictly, within the deadline
+// (0: none). With keepalive, pings from the other end extend the deadline
+// (the agent pings every 30 s); without it the deadline is absolute.
+func (p *peer) read(deadline time.Duration) (any, error) {
+	if p.closed() {
+		deadline = closeWait // only the other end's close frame is still awaited
+	}
+	if deadline > 0 {
+		_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
+	}
+	extend := p.keepalive && deadline > 0
+	p.ws.SetPingHandler(func(data string) error {
+		if extend && !p.closed() {
+			_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
+		}
+		p.wmu.Lock()
+		defer p.wmu.Unlock()
+		return p.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
+	typ, r, err := p.ws.NextReader()
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(io.LimitReader(r, int64(p.max)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > p.max {
+		return nil, errOversize
+	}
+	if typ != websocket.TextMessage {
+		return nil, errRefused
+	}
+	v, err := wire.Decode(p.channel, "", b)
+	if err != nil {
+		return nil, errRefused
+	}
+	return v, nil
+}

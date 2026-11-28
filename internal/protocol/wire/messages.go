@@ -378,7 +378,7 @@ type EnrollmentExchangeRequest struct {
 
 type Approver struct {
 	Name          string `json:"name"`
-	Email         string `json:"email"`
+	Email         string `json:"email,omitempty"` // absent when the provider sent none
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"issuer"`
 }
@@ -426,8 +426,8 @@ type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
 	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias"`
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+	Alias             string `json:"alias,omitempty"`               // a new machine only
+	ReplacesMachineID string `json:"replaces_machine_id,omitempty"` // a replacement only
 }
 
 type ConnectionCreateRequest struct {
@@ -465,6 +465,22 @@ type MachineSummary struct {
 	Online     bool   `json:"online"`
 	KeyVersion uint32 `json:"key_version"`
 	LastSeen   *int64 `json:"last_seen,omitempty"`
+}
+
+// MeUser is the signed-in user as GET /v1/me shows it.
+type MeUser struct {
+	ID     string `json:"id"`
+	Issuer string `json:"issuer"`
+	Email  string `json:"email,omitempty"`
+	Name   string `json:"name"`
+}
+
+// MeResponse is GET /v1/me: the dashboard's view of who is signed in.
+type MeResponse struct {
+	User        MeUser `json:"user"`
+	Tenant      Tenant `json:"tenant"`
+	StepUpFresh bool   `json:"step_up_fresh"`
+	CPOrigin    string `json:"cp_origin"`
 }
 
 type MachineListResponse struct {
@@ -547,8 +563,9 @@ type FrameAnswer struct {
 
 type FrameState struct {
 	FrameEnvelope
-	CID string `json:"cid"`
-	S   string `json:"s"`
+	CID  string `json:"cid"`
+	S    string `json:"s"`
+	Path string `json:"path,omitempty"`
 }
 
 type FrameClear struct{ FrameEnvelope }

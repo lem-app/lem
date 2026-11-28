@@ -91,6 +91,7 @@ type Handlers struct {
 	now    func() time.Time
 	limits Limits
 	sleep  func(context.Context, time.Duration)
+	onMach func(context.Context, string)
 
 	startsPerNet     *ratelimit.Window
 	startsPerWideNet *ratelimit.Window
@@ -113,7 +114,7 @@ func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service,
 		sleep = sleepCtx
 	}
 	return &Handlers{
-		cfg: cfg, db: db, authz: az, auth: a, signer: signer, now: now, limits: l, sleep: sleep,
+		cfg: cfg, db: db, authz: az, auth: a, signer: signer, now: now, limits: l, sleep: sleep, onMach: o.OnMachineChanged,
 		startsPerNet:     ratelimit.New(l.StartsPerNet, time.Hour),
 		startsPerWideNet: ratelimit.New(l.StartsPerWideNet, time.Hour),
 		startsGlobal:     newFlood(l.StartsGlobal, time.Hour, audit.EnrollmentStartFlood),
@@ -285,11 +286,6 @@ func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code str
 	return e, true
 }
 
-// noEmail stands in for an approver whose provider sent no email: the wire
-// contract requires one (3-254 bytes), and an unverified placeholder can
-// never match --expect-account.
-const noEmail = "(none)"
-
 func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.EnrollmentExchangeResponse, error) {
 	ctx := r.Context()
 	u, err := h.db.UserByID(ctx, e.ApproverUserID)
@@ -309,14 +305,13 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 			verified = u.EmailVerified
 		}
 	}
+	// No email from the provider: the member is absent (never a
+	// placeholder) and the agent warns and refuses unattended enrollment.
 	email := u.Email
 	if len(email) < 3 {
-		email, verified = noEmail, false
+		email, verified = "", false
 	}
-	name := u.DisplayName
-	if name == "" {
-		name = email
-	}
+	name := u.Name()
 	return wire.EnrollmentExchangeResponse{
 		EnrollmentID:      e.ID,
 		Approver:          wire.Approver{Name: name, Email: email, EmailVerified: verified, Issuer: u.Issuer},
@@ -431,6 +426,9 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
+	if e.ReplacesMachineID != "" && h.onMach != nil {
+		h.onMach(context.WithoutCancel(ctx), m.ID)
+	}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
 		anchors = append(anchors, wire.Anchor{Kid: kid, Pub: protocol.EncodeBase64URL(pub)})
@@ -538,7 +536,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	ctx, now := r.Context(), h.now()
-	target, err := h.authz.Authorize(ctx, p.User, authz.TenantEnroll, authz.Tenant(req.TenantID))
+	target, err := h.authz.Authorize(ctx, p, authz.TenantEnroll, authz.Tenant(req.TenantID))
 	if errors.Is(err, authz.ErrNotFound) {
 		httpx.NotFound(w)
 		return
@@ -549,7 +547,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 	alias := req.Alias // a label, already checked by the contract
 	if req.ReplacesMachineID != "" {
-		mt, err := h.authz.Authorize(ctx, p.User, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
+		mt, err := h.authz.Authorize(ctx, p, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
 		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
 			httpx.NotFound(w)
 			return

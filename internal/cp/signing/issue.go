@@ -16,6 +16,7 @@
 package signing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -65,13 +66,19 @@ var (
 	}
 )
 
-// common builds the shared claims from the decision and the principal.
-func common(p auth.Principal, t authz.Target, a authz.Action) (protocol.PermitClaims, error) {
+// common builds the shared claims from the decision and the principal. The
+// principal must come from authentication, the decision must have been made
+// for it, and its session must still be live now.
+func (s *FileSigner) common(ctx context.Context, p auth.Principal, t authz.Target, a authz.Action, now time.Time) (protocol.PermitClaims, error) {
 	m := t.Machine
 	switch {
-	case !t.Allows(a), m == nil:
+	case !p.Authenticated(), !t.Allows(a), !t.For(p), m == nil:
 		return protocol.PermitClaims{}, ErrNotAllowed
-	case m.Status != "active", m.TenantID != t.Tenant.ID, p.User.ID == "", p.Tenant.ID != t.Tenant.ID:
+	case m.Status != "active", m.TenantID != t.Tenant.ID, p.Tenant.ID != t.Tenant.ID:
+		return protocol.PermitClaims{}, ErrNotAllowed
+	}
+	sess, err := s.keys.LiveSessionBySID(ctx, p.Session.SID, now)
+	if err != nil || sess.UserID != p.User.ID {
 		return protocol.PermitClaims{}, ErrNotAllowed
 	}
 	return protocol.PermitClaims{
@@ -86,8 +93,8 @@ func common(p auth.Principal, t authz.Target, a authz.Action) (protocol.PermitCl
 }
 
 // IssueConnection implements Service.
-func (s *FileSigner) IssueConnection(p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error) {
-	c, err := common(p, t, authz.MachineConnect)
+func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error) {
+	c, err := s.common(ctx, p, t, authz.MachineConnect, now)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -112,8 +119,8 @@ func (s *FileSigner) IssueConnection(p auth.Principal, t authz.Target, req Conne
 }
 
 // IssueOperation implements Service.
-func (s *FileSigner) IssueOperation(p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error) {
-	c, err := common(p, t, authz.MachineOperate)
+func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error) {
+	c, err := s.common(ctx, p, t, authz.MachineOperate, now)
 	if err != nil {
 		return Issued{}, err
 	}

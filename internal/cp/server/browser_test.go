@@ -101,7 +101,7 @@ func TestOnlyThePublicHost(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
+		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("Host %s: %d", host, resp.StatusCode)
 		}
 	}

@@ -48,7 +48,9 @@ const (
 // message with any other v is refused (control: close 4002).
 const Version = 1
 
-// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B).
+// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
+// signaling channel uses three of them, with the meanings in its own table
+// of the catalogue: 4000 reconnect, 4001 the session ended, 4002 protocol.
 const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
@@ -56,6 +58,13 @@ const (
 	CloseVersion    = 4003 // no common version: the agent retries on its normal backoff, never resetting it
 	CloseSuperseded = 4009 // a newer session of the same machine
 	CloseRevoked    = 4010 // the machine is revoked: stop retrying
+)
+
+// Close codes of the signaling channel (catalogue, "Signaling close codes").
+const (
+	SignalingReconnect    = 4000 // the CP is restarting, or the socket fell behind
+	SignalingSessionEnded = 4001 // sign-out, expiry, revocation: sign in again
+	SignalingProtocol     = 4002 // a contract violation or the message rate
 )
 
 type key struct{ channel, name string }
@@ -111,6 +120,7 @@ func init() {
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
+		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"problem", Problem{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
@@ -265,6 +275,7 @@ func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDe
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
@@ -352,7 +363,9 @@ func init() {
 		{"conflict", "Conflict", 409},
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
-		{"unavailable", "Unavailable", 503},
+		{"unavailable", "Unavailable", 503}, // an outage: retry later
+		{"not_reported", "Not reported yet", 409}, // the machine has sent no inventory yet
+		{"internal", "Internal error", 500}, // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},

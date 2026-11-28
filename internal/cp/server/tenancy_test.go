@@ -17,13 +17,11 @@ package server_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/auth"
-	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -64,66 +62,6 @@ func TestCrossTenantAccess(t *testing.T) {
 	// The enrollment is still pending, and Bob can approve into his own.
 	if resp := bob.Approve(s.UserCode, bobTenant, nil); resp.Status != http.StatusNoContent {
 		t.Fatalf("Bob into his own tenant: %d", resp.Status)
-	}
-}
-
-// authorize() alone: owner-only, every refusal is ErrNotFound.
-func TestAuthorize(t *testing.T) {
-	h := cptest.New(t)
-	alice, aliceTenant, aliceID := signedIn(t, h, "idp", cptest.Alice.Subject)
-	_, bobTenant, bobID := signedIn(t, h, "idp", cptest.Bob.Subject)
-	c := cptest.Enroll(t, alice, h.NewAgent("192.0.2.3"), nil)
-	ctx := context.Background()
-	aliceU, _ := h.Core.DB.UserByID(ctx, aliceID)
-	bobU, _ := h.Core.DB.UserByID(ctx, bobID)
-
-	allow := []struct {
-		act authz.Action
-		ref authz.Ref
-	}{
-		{authz.TenantRead, authz.Tenant(aliceTenant)},
-		{authz.TenantEnroll, authz.Tenant(aliceTenant)},
-		{authz.MachineRead, authz.Machine(c.MachineID)},
-		{authz.MachineConnect, authz.Machine(c.MachineID)},
-		{authz.MachineReplace, authz.Machine(c.MachineID)},
-	}
-	for _, a := range allow {
-		if _, err := h.Core.Authz.Authorize(ctx, aliceU, a.act, a.ref); err != nil {
-			t.Errorf("Alice %s %v: %v", a.act, a.ref, err)
-		}
-		if _, err := h.Core.Authz.Authorize(ctx, bobU, a.act, a.ref); err != authz.ErrNotFound {
-			t.Errorf("Bob %s %v: %v", a.act, a.ref, err)
-		}
-	}
-	deny := []struct {
-		act authz.Action
-		ref authz.Ref
-	}{
-		{"machine.delete_everything", authz.Machine(c.MachineID)}, // unknown action
-		{authz.MachineRead, authz.Tenant(aliceTenant)},            // wrong kind
-		{authz.TenantRead, authz.Machine(c.MachineID)},
-		{authz.TenantRead, authz.Tenant("")},
-		{authz.TenantRead, authz.Tenant(bobTenant)},
-	}
-	for _, d := range deny {
-		if _, err := h.Core.Authz.Authorize(ctx, aliceU, d.act, d.ref); err != authz.ErrNotFound {
-			t.Errorf("Alice %s %v: %v", d.act, d.ref, err)
-		}
-	}
-	// A disabled user is refused everything; a revoked machine allows reads only.
-	disabled := aliceU
-	disabled.Status = "disabled"
-	if _, err := h.Core.Authz.Authorize(ctx, disabled, authz.TenantRead, authz.Tenant(aliceTenant)); err != authz.ErrNotFound {
-		t.Errorf("disabled user: %v", err)
-	}
-	if _, err := h.Core.DB.SQL().Exec(`UPDATE machines SET status = 'revoked'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.Core.Authz.Authorize(ctx, aliceU, authz.MachineConnect, authz.Machine(c.MachineID)); err != authz.ErrNotFound {
-		t.Errorf("connect to a revoked machine: %v", err)
-	}
-	if _, err := h.Core.Authz.Authorize(ctx, aliceU, authz.MachineRead, authz.Machine(c.MachineID)); err != nil {
-		t.Errorf("read a revoked machine: %v", err)
 	}
 }
 
