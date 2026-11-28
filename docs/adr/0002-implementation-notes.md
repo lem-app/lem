@@ -497,3 +497,31 @@ Each choice is in `schema.json`, so the catalogue shows it.
     is valid JSON, and the `one_of` alternatives are disjoint by their `const` kinds.
   - W9: in JS `checkMembers`, the unknown-member check catches any case-folded name.
 
+## K. Wire review 2
+
+- **A1, as ruled.** `SetSession` lowered the watermark before stale entries were pruned. Pruning is
+  lazy, so the next check raised the watermark again. It also never touched entries still in their
+  monotonic window, which raised it about 90 s later. Either way fresh permits were refused, and my
+  test hid this by pruning before `SetSession`. On a regression `SetSession` now does three things,
+  in order:
+  1. prunes the entries that are due;
+  2. lowers the watermark;
+  3. caps each kept entry's horizon at `next + (monoAt − mono)`.
+
+  The reviewer's two reproductions are tests with no explicit pruning, at +35 s, +1 h and +1 year. A
+  kept used permit is still refused: as `replay` while it is time-valid, as `time` when its `nbf` is
+  in the corrected future. Removing the cap or the lowering fails these tests. Removing the pre-prune
+  does not, because the cap already projects a due entry's horizon below the new CP time. The
+  pre-prune is kept as specified.
+- **`hello_ack` is frozen at v1** together with `auth.*` and `hello`, because it is sent before the
+  choice takes effect (schema, catalogue, ADR-0004 §9).
+- **For the CP workstream, stated in the catalogue's "Display text" and "Routing rules"
+  sections:**
+  - the CP never copies an audit `reason` into `error.message` or any relayed text;
+  - a refusal without `key` is relayed with the key the CP returned in `202 {key}`;
+  - text from an identity provider is sanitised with `wire.SanitizeText` (refused characters
+    stripped), never refused, while text a user types is refused.
+
+  The narrower rule (ZWJ only between emoji, tags only after U+1F3F4, ZWNJ only after a letter of a
+  joining script) is LATER; the alpha keeps the strict rule.
+
