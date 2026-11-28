@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -667,50 +668,88 @@ func TestSmallBackwardStepKeepsWatermark(t *testing.T) {
 	}
 }
 
-// Wire review A1, the reviewer's lockout demonstration (R3-1): a CP clock
-// an hour ahead, one permit used and pruned, the clock corrected. Fresh
-// permits must be accepted at once, not an hour later.
+// Wire review A1 and review 2: a CP clock ahead by delta, one permit used,
+// the clock corrected. Fresh permits must be accepted at once and stay
+// accepted, with no explicit pruning anywhere (pruning is lazy, which is
+// what hid the lockout before):
+//
+//	case 1: the used entry is due but unpruned when the correction arrives;
+//	case 2: the used entry is still inside its monotonic window at the
+//	        correction, and is pruned 90 s later.
+//
+// In case 2 the used permit, not yet pruned, is still refused after the
+// regression.
 func TestNoLockoutAfterClockCorrection(t *testing.T) {
-	fx := newFixture(t)
-	key := ed25519.NewKeyFromSeed(unhex(t, fx.f.Keys.Anchor.Seed))
-	var claims ConnectionClaims
-	for _, c := range fx.f.Connection {
-		if c.ID == "conn-ok" {
-			if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
-				t.Fatal(err)
-			}
+	for _, delta := range []int64{35, 3600, 365 * 24 * 3600} {
+		for _, tc := range []struct {
+			name          string
+			before, after time.Duration
+		}{
+			{"due at correction", 100 * time.Second, 0},
+			{"pruned after correction", 10 * time.Second, 90 * time.Second},
+		} {
+			t.Run(fmt.Sprintf("%ds/%s", delta, tc.name), func(t *testing.T) {
+				fx := newFixture(t)
+				key := ed25519.NewKeyFromSeed(unhex(t, fx.f.Keys.Anchor.Seed))
+				var claims ConnectionClaims
+				for _, c := range fx.f.Connection {
+					if c.ID == "conn-ok" {
+						if err := json.Unmarshal([]byte(c.Payload), &claims); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				mint := func(n byte, at int64) ([]byte, string) {
+					c := claims
+					id := make([]byte, 16)
+					id[0] = n
+					c.PermitID = EncodeBase64URL(id)
+					id[1] = 1
+					c.CID = EncodeBase64URL(id)
+					tok, err := SignConnectionPermit(c, time.Unix(at, 0), fx.f.Keys.Anchor.Kid, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return []byte(tok), c.CID
+				}
+				base := fx.f.Context.CPNow
+				sess := *fx.h.v.session
+				sess.CPTime = NewCPTime(time.Unix(base+delta, 0), fx.h.clock.Now())
+				fx.h.v.SetSession(sess)
+				used, usedCID := mint(1, base+delta)
+				if _, err := fx.h.v.VerifyConnection(used, ConnBinding{CID: usedCID}); err != nil {
+					t.Fatal(err)
+				}
+				fx.h.clock.Advance(tc.before)
+				now := base + int64(tc.before/time.Second)
+				sess.CPTime = NewCPTime(time.Unix(now, 0), fx.h.clock.Now())
+				if r := fx.h.v.SetSession(sess); r < time.Duration(delta-60)*time.Second {
+					t.Fatalf("regression %v not reported", r)
+				}
+				tok, cid := mint(2, now)
+				if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
+					t.Fatalf("fresh permit right after the correction: %v", err)
+				}
+				if tc.after > 0 {
+					// Refused: by replay when it is still time-valid (a step
+					// just past the tolerance), by time when its nbf now lies
+					// in the corrected future.
+					want := string(ReasonTime)
+					if delta <= 40 {
+						want = string(ReasonReplay)
+					}
+					if _, err := fx.h.v.VerifyConnection(used, ConnBinding{CID: usedCID}); reasonOf(err) != want {
+						t.Fatalf("a used, not yet pruned permit after the regression: %v, want %s", err, want)
+					}
+					fx.h.clock.Advance(tc.after)
+					now += int64(tc.after / time.Second)
+					tok, cid := mint(3, now)
+					if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
+						t.Fatalf("fresh permit after the old entry was pruned: %v", err)
+					}
+				}
+			})
 		}
-	}
-	mint := func(n byte, at int64) ([]byte, string) {
-		c := claims
-		id := make([]byte, 16)
-		id[0] = n
-		c.PermitID = EncodeBase64URL(id)
-		id[1] = 1
-		c.CID = EncodeBase64URL(id)
-		tok, err := SignConnectionPermit(c, time.Unix(at, 0), fx.f.Keys.Anchor.Kid, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return []byte(tok), c.CID
-	}
-	base := fx.f.Context.CPNow
-	sess := *fx.h.v.session
-	sess.CPTime = NewCPTime(time.Unix(base+3600, 0), fx.h.clock.Now())
-	fx.h.v.SetSession(sess)
-	tok, cid := mint(1, base+3600)
-	if _, err := fx.h.v.VerifyConnection(tok, ConnBinding{CID: cid}); err != nil {
-		t.Fatal(err)
-	}
-	fx.h.clock.Advance(100 * time.Second)
-	prune(fx)
-	sess.CPTime = NewCPTime(time.Unix(base+100, 0), fx.h.clock.Now())
-	if r := fx.h.v.SetSession(sess); r < time.Hour-time.Minute {
-		t.Fatalf("regression %v not reported", r)
-	}
-	tok2, cid2 := mint(2, base+100)
-	if _, err := fx.h.v.VerifyConnection(tok2, ConnBinding{CID: cid2}); err != nil {
-		t.Fatalf("fresh permit after the clock correction: %v", err)
 	}
 }
 

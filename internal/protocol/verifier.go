@@ -131,8 +131,20 @@ func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
 		prev, next := v.session.CPTime.Now(mono), s.CPTime.Now(mono)
 		if d := prev.Sub(next); d > ClockTolerance {
 			regression = d
+			// Order matters: pruning is otherwise lazy, and an entry due now
+			// would raise the mark again at the next check. So prune first,
+			// then lower the mark, then project every kept entry's horizon
+			// onto the corrected clock, so that pruning it later raises the
+			// mark no further than corrected time (wire review 2).
+			v.usedLocked(mono, time.Time{}, nil)
 			if v.pruneMark.After(next) {
 				v.pruneMark = next
+			}
+			for k, e := range v.used {
+				if h := next.Add(e.monoAt - mono); h.Before(e.horizon) {
+					e.horizon = h
+					v.used[k] = e
+				}
 			}
 		}
 	}
