@@ -23,13 +23,20 @@
 #   3. bring up e2e/compose.yaml on its internal network;
 #   4. check containment: the network is internal, nothing is published,
 #      privileged, host-networked or bind-mounted;
-#   5. run the protocol suite (e2e/probe), answering its requests to act on
-#      the topology (restart a container) from a fixed list;
+#   5. run the suites in phases, answering their requests to act on the
+#      topology (restart a container) from a fixed list:
+#        a. Playwright "enroll": both machines enrol, approved on the dashboard;
+#        b. Playwright chromium, firefox, webkit: the browser suite;
+#        c. the protocol suite (e2e/probe);
+#        d. Playwright "revoke": a machine is removed and enrols again;
 #   6. copy logs to e2e/out/ (or $E2E_OUT), then tear down containers,
 #      network and volumes, whatever happened.
 #
-# Exits non-zero on any failure. Extra arguments go to the probe's test
-# binary, e.g.  scripts/e2e.sh -test.run 'TestTerminals'
+# Exits non-zero on any failure. E2E_PHASES picks phases (default
+# "enroll browsers probe revoke"); E2E_PROJECTS the browser projects
+# (default "chromium firefox webkit"); PW_ARGS extra Playwright arguments;
+# extra script arguments go to the probe's test binary, e.g.
+#   E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'
 # E2E_CONTROL_CONFIG=control-ttl1m.json runs the control plane with 1-minute
 # TURN credentials (the TURN expiry measurement).
 # ---------------------------------------------------------------------------
@@ -41,7 +48,9 @@ cd "$REPO_ROOT"
 
 export E2E_PROJECT="${E2E_PROJECT:-lem-e2e-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
 OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}"
-RUNNER="$E2E_PROJECT-probe-run"
+RUNNER="$E2E_PROJECT-run"
+PHASES="${E2E_PHASES:-enroll browsers probe revoke}"
+PROJECTS="${E2E_PROJECTS:-chromium firefox webkit}"
 started=$SECONDS
 
 say() { printf '==> %s\n' "$*"; }
@@ -70,7 +79,6 @@ cleanup() {
   say "collecting logs into $OUT"
   "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
-  docker logs "$RUNNER" >"$OUT/probe.log" 2>&1
   docker rm -f "$RUNNER" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
   "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
@@ -118,8 +126,15 @@ serve_requests() {
       case "$action" in
         "restart a-agent" | "restart b-agent" | "restart edge-agent" | "restart control" | \
         "stop a-agent" | "start a-agent" | "stop b-agent" | "start b-agent")
-          say "probe asks: $action"
+          say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+        "reenrol b-agent")
+          # A removed machine enrols again: its state directory moved aside,
+          # as ErrRevoked tells the user, then the agent's container restarts
+          # and machine-agent.sh runs lem enroll.
+          say "asked: $action"
+          if "${COMPOSE[@]}" exec -T b-agent sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
+            "${COMPOSE[@]}" restart b-agent >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       "${COMPOSE[@]}" exec -T dns sh -c "echo '$res' >/logs/ctl/$id.done && rm -f /logs/ctl/$req"
@@ -143,9 +158,34 @@ say "starting the topology"
 say "checking containment"
 check_containment
 
-say "running the protocol suite"
-"${COMPOSE[@]}" run --detach --name "$RUNNER" probe -test.v -test.timeout 45m "$@" >/dev/null
-serve_requests
-rc="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
-docker logs "$RUNNER" 2>&1 | grep -E '^(=== RUN|--- (PASS|FAIL|SKIP)|PASS|FAIL|ok)' | grep -v '=== RUN' || true
+# One phase: a runner container, the requests it makes, its exit status.
+phase() {
+  local name="$1" code
+  shift
+  say "phase $name"
+  docker rm -f "$RUNNER" >/dev/null 2>&1 || true
+  "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null
+  serve_requests
+  code="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
+  docker logs "$RUNNER" >"$OUT/$name.log" 2>&1
+  docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || true
+  grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)' "$OUT/$name.log" | tail -80 || true
+  say "phase $name: exit $code"
+  [ "$code" = "0" ] || rc=1
+}
+
+rc=0
+projects=()
+for p in $PROJECTS; do projects+=(--project="$p"); done
+for ph in $PHASES; do
+  case "$ph" in
+    enroll) phase enroll playwright pnpm exec playwright test --project=enroll ${PW_ARGS:-} ;;
+    browsers) phase browsers playwright pnpm exec playwright test "${projects[@]}" ${PW_ARGS:-} ;;
+    probe) phase probe probe -test.v -test.timeout 45m "$@" ;;
+    revoke) phase revoke playwright pnpm exec playwright test --project=revoke ${PW_ARGS:-} ;;
+    *) echo "e2e: unknown phase $ph" >&2; rc=1 ;;
+  esac
+  # A failed enrolment leaves nothing for the rest to test.
+  if [ "$ph" = enroll ] && [ "$rc" != 0 ]; then break; fi
+done
 exit "$rc"

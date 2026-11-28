@@ -8,6 +8,7 @@
   "listen": "0.0.0.0:8082",
   "log_level": "debug",
   "runtime_dir": "/usr/share/lem-control/runtime",
+  "dashboard_dir": "/usr/share/lem-control/dashboard",
   "turn": {
     "urls": ["turn:turn.test:3478?transport=udp"],
     "secret": "e2e-turn-secret-not-a-real-one-0123456789",

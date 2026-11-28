@@ -13,84 +13,169 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Baseline behaviour: what must work today and keep working through the
-// hardening. Terminals on both machines, a proxied app (cookies, WebSocket,
-// SSE, large transfers), over the direct path and with relay forced.
+// The alpha slice through the real dashboard, on every engine: the machine
+// list, a persistent terminal on each machine, the test app published by
+// port, direct and with relay forced (the path read from the frame's
+// connection statistics, which the tab shows), deleting the app.
 
-import { expect, test } from '../lib/fixtures.ts';
-import { login, me, terminalRoundTrip, wsEcho } from '../lib/app.ts';
-import { openApp, openShell, selectedPath } from '../lib/browser.ts';
-import { listener } from '../lib/topology.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
+import {
+  D, MACHINES, ask, contentFrame, createTerminal, machineId, open, publishApp, resourceFrame, signIn, tab, typeIn,
+  type Res,
+} from '../lib/lem.ts';
 
 const MB = 100;
-const SEED = 20261127;
+const SEED = 0x1e2e;
 
-test.describe('baseline', () => {
-  for (const name of ['agent-a-shell', 'agent-b-shell'] as const) {
-    test(`terminal on ${name}: echo round trip and resize`, async ({ page }) => {
-      const frame = await openShell(page, listener(name));
-      const r = await terminalRoundTrip(frame);
-      expect(r.echo, `command output never came back; tail: ${r.tail}`).toBe(true);
-      expect(r.resize, `stty size did not report 41 123; tail: ${r.tail}`).toBe(true);
-    });
-  }
+test('signed out, then signed in: both machines listed online', async ({ page }) => {
+  await page.goto(D);
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await signIn(page);
+  const list = page.getByRole('list', { name: 'Machines' });
+  for (const m of [MACHINES.a, MACHINES.b]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
+});
 
-  test('app: loads, and a cookie login persists across a reload', async ({ page, browserName }) => {
-    // Firefox: the second peer connection a reloaded (or re-opened) device
-    // tab makes gathers no local candidates and fails ICE at once, so the
-    // app never comes back. Not yet known whether that is the runtime or
-    // headless Firefox under Playwright (whose page.reload() also trips an
-    // assertion in its Firefox driver here). Tracked in e2e/README.md.
-    test.fixme(browserName === 'firefox', 'second connection in a Firefox tab fails ICE (see e2e/README.md)');
-    let frame = await openApp(page, listener('agent-a-app'));
-    expect(await me(frame)).toEqual({ auth: false });
-    expect(await login(frame)).toBe(true);
-    expect(await me(frame)).toMatchObject({ auth: true });
-    await page.reload({ waitUntil: 'load' });
-    frame = await openApp(page, listener('agent-a-app'));
-    expect(await me(frame)).toMatchObject({ auth: true });
+async function sttySize(page: import('@playwright/test').Page, f: import('@playwright/test').Frame): Promise<string> {
+  const mark = `sz${Date.now() % 100000}`;
+  await typeIn(page, f, `echo ${mark} $(stty size) ${mark}\r`, new RegExp(`${mark} \\d+ \\d+ ${mark}`));
+  const text = await f.locator('.xterm-rows').innerText();
+  const all = [...text.matchAll(new RegExp(`${mark} (\\d+ \\d+) ${mark}`, 'g'))];
+  return all.at(-1)?.[1] ?? '';
+}
+
+async function closeTab(page: import('@playwright/test').Page, r: Res): Promise<void> {
+  await page.getByRole('button', { name: `Close ${r.label}` }).click();
+  await expect(tab(page, r)).toHaveCount(0);
+}
+
+for (const transport of ['direct', 'relay'] as const) {
+  test(`a terminal on each machine (${transport}): input, resize, close the tab and reattach to the same shell`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await signIn(page);
+    for (const m of ['a', 'b'] as const) {
+      const t = await createTerminal(page, await machineId(page, m));
+      await open(page, t);
+      if (transport === 'relay') {
+        await page.getByRole('button', { name: 'Relay only' }).click();
+        await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      }
+      await expect(tab(page, t)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
+      const f = await resourceFrame(page, t);
+      const mark = `m${Date.now() % 1000000}`;
+      await typeIn(page, f, `export MARK=${mark}; echo got-$MARK\r`, `got-${mark}`);
+      // Resize: the frame fits xterm to its slot and sends the PTY size.
+      const before = await sttySize(page, f);
+      const vp = page.viewportSize() ?? { width: 1280, height: 720 };
+      await page.setViewportSize({ width: vp.width - 300, height: vp.height - 200 });
+      await expect.poll(() => sttySize(page, f), { timeout: 20_000 }).not.toBe(before);
+      await page.setViewportSize(vp);
+      // Close the tab, open it again: the same shell.
+      await closeTab(page, t);
+      await open(page, t);
+      const g = await resourceFrame(page, t);
+      await typeIn(page, g, 'echo again-$MARK\r', `again-${mark}`);
+      await closeTab(page, t);
+    }
   });
+}
 
-  test('app: WebSocket echo', async ({ page }) => {
-    const frame = await openApp(page, listener('agent-b-app'));
-    const r = await wsEcho(frame);
-    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
-  });
+test('the agent restarts: the terminal reattaches to the same shell', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'one restart per run is enough; Chromium is the required engine');
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  await open(page, t);
+  const f = await resourceFrame(page, t);
+  const mark = `r${Date.now() % 1000000}`;
+  await typeIn(page, f, `export SURVIVOR=${mark}-$$; echo pid-$SURVIVOR\r`, `pid-${mark}-`);
+  const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.xterm-rows').innerText())?.[1];
+  await ask('restart a-agent');
+  await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open', { timeout: 60_000 });
+  await expect.poll(async () => (await page.request.get(`${D}/v1/machines`)).ok() && JSON.stringify(await (await page.request.get(`${D}/v1/machines`)).json()).includes('"online":true'), { timeout: 60_000 }).toBe(true);
+  await closeTab(page, t);
+  await open(page, t);
+  const g = await resourceFrame(page, t);
+  await typeIn(page, g, 'echo same-$SURVIVOR\r', `same-${mark}-${pid}`);
+});
 
-  test('app: SSE stream runs past 60 s', async ({ page }) => {
-    test.setTimeout(150_000);
-    const frame = await openApp(page, listener('agent-a-app'));
-    const r = await frame.evaluate(
-      (secs: number) =>
-        new Promise<{ ticks: number; last: string | null; elapsed: number }>((resolve) => {
-          const t0 = performance.now();
-          let ticks = 0;
-          let last: string | null = null;
-          const es = new EventSource('/sse');
-          es.onmessage = (ev) => {
-            ticks++;
-            last = String(ev.data);
-          };
-          setTimeout(() => {
-            es.close();
-            resolve({ ticks, last, elapsed: (performance.now() - t0) / 1000 });
-          }, secs * 1000);
+for (const transport of ['direct', 'relay'] as const) {
+  test(`the test app (${transport}): cookie login across a reload, WebSocket echo`, async ({ page }) => {
+    await signIn(page);
+    const app = await publishApp(page, await machineId(page, 'b'));
+    await open(page, app);
+    if (transport === 'relay') {
+      await page.getByRole('button', { name: 'Relay only' }).click();
+      await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    }
+    await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
+    let f = await contentFrame(page, app);
+    expect(await f.evaluate(async () => (await (await fetch('/login', { method: 'POST' })).json()) as unknown)).toEqual({ ok: true });
+    expect(await f.evaluate(async () => (await (await fetch('/me')).json()) as { auth: boolean })).toMatchObject({ auth: true });
+    // HttpOnly stays out of document.cookie; the other is mirrored.
+    expect(await f.evaluate(() => document.cookie)).toBe('pref=visible');
+    await page.reload();
+    await open(page, app);
+    f = await contentFrame(page, app);
+    expect(await f.evaluate(async () => (await (await fetch('/me')).json()) as { auth: boolean }), 'the session survives a reload').toMatchObject({ auth: true });
+    const echo = await f.evaluate(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const ws = new WebSocket(`wss://${location.host}/ws`);
+          ws.onopen = () => ws.send('ping over lem');
+          ws.onmessage = (e) => resolve(String(e.data));
+          ws.onerror = () => reject(new Error('ws error'));
+          setTimeout(() => reject(new Error('ws timeout')), 15_000);
         }),
-      65,
     );
-    expect(r.elapsed).toBeGreaterThanOrEqual(65);
-    expect(r.ticks, JSON.stringify(r)).toBeGreaterThanOrEqual(60);
-    expect(r.last).toMatch(/^tick (6\d|7\d)$/);
+    expect(echo).toBe('ping over lem');
   });
+}
 
-  test(`app: ${MB} MB upload and download, byte-exact`, async ({ page }) => {
-    test.setTimeout(150_000);
-    const frame = await openApp(page, listener('agent-b-app'));
+test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const app = await publishApp(page, await machineId(page, 'a'));
+  await open(page, app);
+  const f = await contentFrame(page, app);
+  const last = await f.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const es = new EventSource('/sse');
+        let got = '';
+        es.onmessage = (e) => {
+          got = String(e.data);
+          if (got === 'tick 65') {
+            es.close();
+            resolve(got);
+          }
+        };
+        es.onerror = () => {
+          es.close();
+          reject(new Error(`SSE ended after ${got}`));
+        };
+        setTimeout(() => reject(new Error(`SSE stalled at ${got}`)), 100_000);
+      }),
+  );
+  expect(last).toBe('tick 65');
+});
+
+for (const transport of ['direct', 'relay'] as const) {
+  test(`the test app (${transport}): ${MB} MB upload and download, byte-exact, then the app is deleted`, async ({ page }) => {
+    // Over the relay the coturn template's max-bps (10 Mbit/s per session,
+    // docs/operations/coturn.md) makes 100 MB take about 80 s each way.
+    test.setTimeout(transport === 'relay' ? 600_000 : 240_000);
+    await signIn(page);
+    const app = await publishApp(page, await machineId(page, 'a'));
+    await open(page, app);
+    if (transport === 'relay') {
+      await page.getByRole('button', { name: 'Relay only' }).click();
+      await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    }
+    await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
+    const f = await contentFrame(page, app);
     const size = MB * 1024 * 1024;
-
-    const up = await frame.evaluate(
-      async ({ size, seed }: { size: number; seed: number }) => {
+    const up = await f.evaluate(
+      async ({ size, seed }) => {
         const buf = new Uint8Array(size);
         const view = new DataView(buf.buffer);
         let x = seed >>> 0;
@@ -110,33 +195,31 @@ test.describe('baseline', () => {
     expect(up.bytes).toBe(size);
     expect(up.first_bad, 'the app saw a byte that differs from what was sent').toBe(-1);
     expect(up.sha256).toBe(xorshiftSha256(SEED, size));
-
-    const down = await frame.evaluate(
-      async ({ mb, seed }: { mb: number; seed: number }) => {
+    const down = await f.evaluate(
+      async ({ mb, seed }) => {
         const r = await fetch(`/download?mb=${mb}&seed=${seed}`, { cache: 'no-store' });
         if (r.body === null) return { bytes: 0, firstBad: -2 };
         const reader = r.body.getReader();
         let x = seed >>> 0;
         let word = 0;
-        let wordPos = 4;
+        let pos = 4;
         let bytes = 0;
         let firstBad = -1;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           for (let i = 0; i < value.length; i++) {
-            if (wordPos === 4) {
+            if (pos === 4) {
               x ^= x << 13;
               x >>>= 0;
               x ^= x >>> 17;
               x ^= x << 5;
               x >>>= 0;
               word = x;
-              wordPos = 0;
+              pos = 0;
             }
-            const want = (word >>> (8 * wordPos)) & 0xff;
-            wordPos++;
-            if (firstBad < 0 && value[i] !== want) firstBad = bytes + i;
+            if (firstBad < 0 && value[i] !== ((word >>> (8 * pos)) & 0xff)) firstBad = bytes + i;
+            pos++;
           }
           bytes += value.length;
         }
@@ -146,34 +229,10 @@ test.describe('baseline', () => {
     );
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
+    // Delete it from the machine page: it leaves the list and its tab ends.
+    await page.goto(`${D}/machines/${app.machine}`);
+    const row = page.getByRole('list', { name: 'Apps' }).getByRole('listitem').filter({ hasText: app.label });
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await expect(row).toHaveCount(0, { timeout: 30_000 });
   });
-
-  test('direct path: the selected candidate pair is not TURN', async ({ page }) => {
-    await openApp(page, listener('agent-a-app'));
-    const p = await selectedPath(page);
-    expect(p.localType, JSON.stringify(p)).not.toBeNull();
-    expect(p.localType, JSON.stringify(p)).not.toBe('relay');
-    expect(p.remoteType, JSON.stringify(p)).not.toBe('relay');
-  });
-});
-
-test.describe('baseline relay', () => {
-  test('relay forced: the selected pair is TURN, and the terminal works', async ({ page }) => {
-    const frame = await openShell(page, listener('agent-b-shell'), { relay: true });
-    const p = await selectedPath(page);
-    expect(p.localType, JSON.stringify(p)).toBe('relay');
-    const r = await terminalRoundTrip(frame);
-    expect(r.echo, `tail: ${r.tail}`).toBe(true);
-    expect(r.resize, `tail: ${r.tail}`).toBe(true);
-  });
-
-  test('relay forced: app loads, cookie login and WebSocket echo work', async ({ page }) => {
-    const frame = await openApp(page, listener('agent-a-app'), { relay: true });
-    const p = await selectedPath(page);
-    expect(p.localType, JSON.stringify(p)).toBe('relay');
-    expect(await login(frame)).toBe(true);
-    expect(await me(frame)).toMatchObject({ auth: true });
-    const r = await wsEcho(frame);
-    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
-  });
-});
+}

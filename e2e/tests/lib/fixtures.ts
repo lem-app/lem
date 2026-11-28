@@ -13,15 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The `test` every spec imports. Two automatic behaviours:
-//
-// - A test listed in e2e/known-failing.txt is marked expected-to-fail, so
-//   Playwright fails the run if it passes. The ratchet reporter adds the
-//   message and the checks Playwright cannot make (see ratchet-reporter.ts).
-// - Every browser context gets the peer-connection hook (browser.ts).
+// The `test` every spec imports. A test listed in e2e/known-failing.txt is
+// marked expected-to-fail, so Playwright fails the run if it passes; the
+// ratchet reporter adds the message and the checks Playwright cannot make
+// (see ratchet-reporter.ts). Every page's errors go to the test's output.
 
 import { test as base, expect } from '@playwright/test';
-import { installPeerHook } from './browser.ts';
 import { loadKnownFailing, testKey } from './ratchet.ts';
 
 const known = loadKnownFailing();
@@ -31,16 +28,19 @@ export const test = base.extend<{ ratchet: void }>({
     async ({}, use, testInfo) => {
       const entry = known.get(testKey(testInfo.project.name, testInfo.titlePath.slice(1)));
       if (entry !== undefined) {
-        testInfo.annotations.push({ type: 'known-failing', description: `ADR-0001 ${entry.defect}` });
+        testInfo.annotations.push({ type: 'known-failing', description: entry.defect });
         testInfo.fail();
       }
       await use();
     },
     { auto: true },
   ],
-  context: async ({ context }, use) => {
-    await installPeerHook(context);
-    await use(context);
+  page: async ({ page }, use) => {
+    page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error') console.log(`[console error] ${m.location().url}: ${m.text()}`);
+    });
+    await use(page);
   },
 });
 

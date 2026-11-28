@@ -188,6 +188,23 @@ services:
     depends_on: { b-tmux: { condition: service_started } }
 
   # ---- the suites ---------------------------------------------------------------
+  playwright:
+    <<: *common
+    build: { <<: *image, target: playwright }
+    image: ${E2E_PROJECT}-playwright:local
+    profiles: [ "run" ]
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+    # Read-write: the enrolment FIFO and the harness requests are there.
+    volumes: [ "certs:/certs:ro", "logs:/logs" ]
+    depends_on:
+      a-agent: { condition: service_started }
+      b-agent: { condition: service_started }
+      coturn: { condition: service_started }
+      idp: { condition: service_started }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.30" } }
+
   probe:
     <<: *common
     build: { <<: *image, target: probe }

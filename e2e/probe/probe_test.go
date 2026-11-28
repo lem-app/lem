@@ -394,11 +394,15 @@ func TestApp(t *testing.T) {
 				t.Fatalf("login: %v %+v", err, lr)
 			}
 			_, _ = lr.ReadAll()
-			cookies := lr.SetCookies()
-			if len(cookies) != 1 || !strings.HasPrefix(cookies[0], "session=") {
-				t.Fatalf("Set-Cookie: %q", cookies)
+			jar := ""
+			for _, c := range lr.SetCookies() {
+				if strings.HasPrefix(c, "session=") {
+					jar = strings.SplitN(c, ";", 2)[0]
+				}
 			}
-			jar := strings.SplitN(cookies[0], ";", 2)[0]
+			if jar == "" {
+				t.Fatalf("Set-Cookie: %q", lr.SetCookies())
+			}
 			c.Close()
 			// The reload: a new connection, the jar's cookie.
 			c = connect(t, sig, m, app, transport)
@@ -912,7 +916,11 @@ func TestZZEgress(t *testing.T) {
 	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|turn\.test|evil\.test)$`)
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
 	for _, log := range []string{"dnsmasq.log", "dnsmasq-agent.log"} {
-		for _, m := range query.FindAllStringSubmatch(top.Log(log), -1) {
+		ms := query.FindAllStringSubmatch(top.Log(log), -1)
+		if len(ms) == 0 {
+			t.Fatalf("precondition: no query in %s (unreadable?)", log)
+		}
+		for _, m := range ms {
 			if !allowed.MatchString(m[1]) {
 				t.Errorf("SECURE: %s: a lookup of %q, outside the topology", log, m[1])
 			}

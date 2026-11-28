@@ -26,6 +26,20 @@ RUN go build -trimpath -o /out/lem ./cmd/lem \
 COPY e2e/testapp /testapp
 RUN cd /testapp && go build -trimpath -o /out/testapp .
 
+# --- the dashboard, built as web/dashboard/Dockerfile builds it ----------------
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS dashboard
+RUN npm install -g --silent pnpm@10.34.9
+WORKDIR /src/web/dashboard
+COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile --silent
+WORKDIR /src
+COPY internal/control/web ./internal/control/web
+COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
+COPY protocol ./protocol
+COPY web/dashboard ./web/dashboard
+WORKDIR /src/web/dashboard
+RUN pnpm exec vite build
+
 # --- control plane ------------------------------------------------------------
 # lem-control with a real configuration (e2e/config/control.json): the
 # public origin under the run's CA, wildcard resource hosts, SQLite, the
@@ -34,6 +48,7 @@ RUN cd /testapp && go build -trimpath -o /out/testapp .
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS control
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
+COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 COPY e2e/config/control.json e2e/config/control-ttl1m.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
@@ -88,6 +103,26 @@ FROM coturn/coturn:4.6.2@sha256:4873c54f213ec81f6b4c4c4938b69c922f50b2293ded427f
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
 COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
+
+# --- Playwright: the browser suite and its browsers -----------------------------
+# The image bundles the browsers for exactly this Playwright version, so
+# @playwright/test in e2e/tests/package.json must match it.
+FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g --silent pnpm@10.34.9
+WORKDIR /e2e/tests
+COPY e2e/tests/package.json e2e/tests/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile --silent
+COPY e2e/tests ./
+COPY e2e/known-failing.txt /e2e/known-failing.txt
+# The label derivation, for computing resource origins in the specs.
+COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /e2e/runtime/
+COPY e2e/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
+RUN pnpm exec tsc --noEmit -p .
+ENTRYPOINT ["playwright-entry.sh"]
+CMD ["pnpm", "exec", "playwright", "test"]
 
 # --- the protocol-level suite (e2e/probe) --------------------------------------
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS probe

@@ -32,4 +32,7 @@ address=/lem.test/${EDGE_IP}
 address=/evil.test/${NET}.10
 host-record=turn.test,${NET}.12
 EOF
+# Readable by the suites (dnsmasq would create it 0640).
+touch "/logs/${DNS_LOG}"
+chmod 0644 "/logs/${DNS_LOG}"
 exec dnsmasq --keep-in-foreground --user=root --conf-file=/etc/dnsmasq.conf

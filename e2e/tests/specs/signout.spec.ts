@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Sign-out against the real control plane and agents (ADR-0002 §10,
+// ADR-0003 §9.4): the live terminal is closed by the host within seconds,
+// O-15 (two tabs), O-15b (tab closed at 100 ms), O-16 (another user on the
+// same profile), and the clear frame obeying only D.
+
+import { test, expect, SECURE } from '../lib/fixtures.ts';
+import {
+  D, contentFrame, createTerminal, log, machineId, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
+  storageOf, typeIn,
+} from '../lib/lem.ts';
+
+const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
+const empty = { local: [], idb: [], caches: [], workers: [] };
+
+test('sign-out: the live terminal is closed by its host within seconds, and the session is dead', async ({ page }) => {
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'b'));
+  await open(page, t);
+  await typeIn(page, await resourceFrame(page, t), 'echo before-signout\r', 'before-signout');
+  const before = log('b-agent.log').length;
+  const start = Date.now();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  // The terminal's attachment on the host ended (the probe suite shows the
+  // host closing on policy.revoke with no browser teardown at all).
+  await expect.poll(() => log('b-agent.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
+    /Shell exited/,
+  );
+  expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), SECURE).toEqual([]);
+  console.log(`host closed the connection within ${Date.now() - start} ms of sign-out`);
+  expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
+});
+
+test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
+  const t1 = await context.newPage();
+  await signIn(t1);
+  const app = await publishApp(t1, await machineId(t1, 'a'));
+  await remember(t1, app);
+  await open(t1, app);
+  await plant(await contentFrame(t1, app), 'o15');
+  const t2 = await context.newPage();
+  await t2.goto(D);
+  await open(t2, app);
+  const c2 = await contentFrame(t2, app);
+  await c2.evaluate(() => {
+    setInterval(() => {
+      localStorage.setItem('canary-loop', String(Date.now()));
+      const r = indexedDB.open('canary-loop', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('s');
+      r.onsuccess = () => r.result.close();
+      void fetch('/login');
+    }, 50);
+  });
+  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
+  expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
+  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  const p = await probeSignedOut(context, app);
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
+  expect(await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)).toEqual([null, null, null]);
+});
+
+// After sign-out /v1/me answers 401, so each app's origin is computed
+// while signed in and kept for the probe.
+const origins = new Map<string, string>();
+async function remember(page: import('@playwright/test').Page, app: import('../lib/lem.ts').Res): Promise<void> {
+  origins.set(app.id, await originOf(page, app));
+}
+async function probeSignedOut(context: import('@playwright/test').BrowserContext, app: import('../lib/lem.ts').Res) {
+  const o = origins.get(app.id);
+  if (!o) throw new Error('origin not remembered');
+  const p = await context.newPage();
+  await p.goto(`${o}/__probe-${Date.now()}`);
+  await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+  return p.mainFrame();
+}
+
+test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
+  const t1 = await context.newPage();
+  await signIn(t1);
+  const app = await publishApp(t1, await machineId(t1, 'a'));
+  await remember(t1, app);
+  await open(t1, app);
+  await plant(await contentFrame(t1, app), 'o15b');
+  const order: string[] = [];
+  t1.on('request', (r) => {
+    if (r.url().endsWith('/auth/logout')) order.push('logout');
+    else if (r.url().endsWith('/__bb/clear')) order.push('clear');
+  });
+  await t1.getByRole('button', { name: 'Sign out' }).click({ noWaitAfter: true });
+  await t1.waitForTimeout(100);
+  expect(order[0], `${SECURE} the first request after Sign out (${order.join(',')})`).toBe('logout');
+  await t1.close();
+  await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status(), { message: SECURE }).toBe(401);
+  const t2 = await context.newPage();
+  await t2.goto(D);
+  await expect(t2.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect.poll(() => t2.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS), { timeout: 15_000 }).toEqual([null, null, null]);
+  expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
+});
+
+test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
+  const p1 = await context.newPage();
+  await signIn(p1);
+  const app = await publishApp(p1, await machineId(p1, 'b'));
+  await remember(p1, app);
+  await open(p1, app);
+  await plant(await contentFrame(p1, app), 'o16');
+  await p1.close(); // no sign-out
+  const p2 = await context.newPage();
+  await p2.goto(D);
+  await p2.getByRole('button', { name: 'Sign out' }).click();
+  await expect(p2.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await signIn(p2, 'bob');
+  await expect(p2.getByRole('heading').first()).toBeVisible();
+  expect((await storageOf(await probeSignedOut(context, app))).local, SECURE).not.toContain('canary-o16');
+});
+
+test('the clear frame obeys only D: another app cannot make it clear', async ({ page, context }) => {
+  await signIn(page);
+  const a1 = await publishApp(page, await machineId(page, 'a'));
+  const a2 = await publishApp(page, await machineId(page, 'a'));
+  await open(page, a1);
+  await plant(await contentFrame(page, a1), 'clr');
+  await open(page, a2);
+  const f2 = await contentFrame(page, a2);
+  const a1o = await originOf(page, a1);
+  await page.evaluate((o) => {
+    const f = document.createElement('iframe');
+    f.name = 'e2eclear';
+    f.src = `${o}/__bb/clear`;
+    document.body.appendChild(f);
+  }, a1o);
+  await expect.poll(() => page.frames().some((f) => f.url() === `${a1o}/__bb/clear`)).toBe(true);
+  await page.waitForTimeout(1000);
+  await f2.evaluate((o) => {
+    const w = (window.top as Window & { e2eclear?: Window }).e2eclear;
+    w?.postMessage({ v: 1, t: 'clear' }, o);
+  }, a1o);
+  await page.waitForTimeout(1500);
+  const p = await probe(context, page, a1);
+  expect((await storageOf(p)).local, `${SECURE} another app made A1 clear`).toContain('canary-clr');
+  await page.evaluate((o) => (window as Window & { e2eclear?: Window }).e2eclear?.postMessage({ v: 1, t: 'clear' }, o), a1o);
+  await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
+});
