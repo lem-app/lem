@@ -309,12 +309,21 @@ func TestT18DualStack(t *testing.T) {
 	if r := reason(dial(g, target.String())); r != "connected" {
 		t.Fatalf("own dual-stack listener: %s", r)
 	}
+	// The accept loop counts that connection on its own goroutine: wait for
+	// it, or it can land after `before` and look like the foreign dial.
+	for deadline := time.Now().Add(5 * time.Second); l.n.Load() < 1; {
+		if time.Now().After(deadline) {
+			t.Fatal("own dual-stack listener: the connection was never accepted")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	wildcard := netip.AddrPortFrom(netip.IPv6Unspecified(), port(l))
 	g.ProcRoot = fakeProc(t, nil, []sock{{wildcard.String(), 0x0A, other}})
 	before := l.n.Load()
 	if r := reason(dial(g, target.String())); r != ReasonForeign {
 		t.Fatalf("foreign dual-stack listener: %s", r)
 	}
+	time.Sleep(100 * time.Millisecond) // an accept, had there been one, is counted by now
 	if l.n.Load() != before {
 		t.Fatal("foreign dual-stack listener reached")
 	}
