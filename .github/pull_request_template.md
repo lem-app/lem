@@ -22,20 +22,21 @@ Everything below mirrors the pre-commit checklist in CLAUDE.md.
 
 ## Components touched
 
-- [ ] `server/` — local FastAPI server
-- [ ] `cloud/signaling/` — WebRTC signaling
-- [ ] `cloud/relay/` — WebSocket relay
-- [ ] `web/local/` — local dashboard
-- [ ] `web/remote/` — remote dashboard
-- [ ] `deploy/` — deployment / infrastructure
+- [ ] `cmd/lem`, `internal/agent/` — agent
+- [ ] `cmd/lem-control`, `internal/cp/` — control plane
+- [ ] `internal/control/web/` — browser runtime
+- [ ] `internal/protocol/`, `protocol/` — protocol and vectors
+- [ ] `web/dashboard/` — dashboard
+- [ ] `e2e/`, `web/tests-runtime/` — test harnesses
+- [ ] `deploy/` — deployment templates
 - [ ] Docs only
 
 ## How was this tested?
 
 <!--
-Describe what you actually ran, and on what. Include the platform, since Lem
-supports macOS, Linux, and Windows (WSL2). Screenshots or a short clip are
-very welcome for UI changes.
+Describe what you actually ran, and on what, including the platform and,
+for browser changes, the browsers. Screenshots or a short clip are very
+welcome for UI changes.
 -->
 
 - Platform(s):
@@ -48,36 +49,25 @@ very welcome for UI changes.
 From [CLAUDE.md](../blob/main/CLAUDE.md). CI enforces all of these, so running
 them locally first saves you a round trip.
 
-- [ ] **License headers** — every new `.py` / `.ts` / `.tsx` / `.js` / `.jsx`
+- [ ] **License headers** — every new `.go` / `.ts` / `.tsx` / `.js` / `.jsx`
       file starts with the SPDX header (`./scripts/check-license-headers.sh`)
-- [ ] **Types** — all functions have type annotations
-- [ ] **Tests** — new code has tests (target >80% coverage)
-- [ ] **Linting** — `ruff check` / `eslint` passes
-- [ ] **Formatting** — `ruff format` / `prettier` applied
-- [ ] **Type check** — `mypy` / `tsc --noEmit` passes
-- [ ] **No `Any` / `any`** unless there is a comment explaining why
+- [ ] **Patch ledger** — every change to an imported BitBang file is listed in
+      `docs/fork/UPSTREAM.md`, in the same commit
+- [ ] **Tests** — new code has tests; every security control has a test that
+      fails without it
+- [ ] **Gates** — the commands below pass (all of them run in containers)
+- [ ] **No `any`** unless there is a comment explaining why
 
 <details>
 <summary>Commands (click to expand)</summary>
 
 ```bash
-# Python — run in server/, cloud/signaling/, or cloud/relay/
-uv sync --locked --all-extras
-uv run ruff format app/
-uv run ruff check app/ tests/
-uv run mypy app/
-uv run pytest --cov=app --cov-report=term-missing
-
-# TypeScript — run in web/local/ or web/remote/
-pnpm install --frozen-lockfile
-pnpm exec tsc --noEmit
-pnpm exec eslint .
-pnpm exec prettier --write .
-pnpm run build
-pnpm exec vitest run   # web/remote only
-
-# Repo-wide
-./scripts/check-license-headers.sh
+scripts/go-test.sh                 # Go: build, vet, node --test, go test (-race where race-clean)
+docker build -f web/dashboard/Dockerfile --target check -t lem-dashboard:local . \
+  && docker run --rm --network none lem-dashboard:local   # dashboard: tsc -b, eslint, prettier, vitest, build
+scripts/runtime-e2e.sh             # browser runtime against fakes
+scripts/e2e.sh                     # the merge gate: real control plane and agents, four lanes
+scripts/check-license-headers.sh
 ```
 
 </details>

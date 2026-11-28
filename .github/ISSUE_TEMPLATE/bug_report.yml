@@ -30,14 +30,14 @@ body:
       label: Component
       description: Which part of Lem is affected? Pick the closest match.
       options:
-        - "server/ — local FastAPI server"
-        - "cloud/signaling/ — WebRTC signaling"
-        - "cloud/relay/ — WebSocket relay"
-        - "web/local/ — local dashboard"
-        - "web/remote/ — remote dashboard"
-        - "Remote access / connectivity (WebRTC, relay, tunnel)"
-        - "Docker / Harbor service management"
-        - "Install, setup, or deployment"
+        - "Agent (cmd/lem, internal/agent)"
+        - "Control plane (cmd/lem-control, internal/cp)"
+        - "Browser runtime (internal/control/web)"
+        - "Dashboard (web/dashboard)"
+        - "Protocol (internal/protocol, protocol/)"
+        - "Connectivity (WebRTC, TURN)"
+        - "Test harnesses (e2e/, web/tests-runtime)"
+        - "Deployment templates (deploy/)"
         - "Documentation"
         - "Not sure"
     validations:
@@ -49,8 +49,8 @@ body:
       label: What happened?
       description: A clear description of the bug.
       placeholder: |
-        Clicking "Start" on Open WebUI spins forever and the service never
-        reaches the running state.
+        After the agent restarts, the terminal tab reconnects to a new shell
+        instead of the one that was open.
     validations:
       required: true
 
@@ -67,10 +67,10 @@ body:
       label: Steps to reproduce
       description: Be as specific as you can — exact commands help enormously.
       placeholder: |
-        1. Run `uv run uvicorn app.main:app --port 5142` in server/
-        2. Open http://localhost:5174
-        3. Click "Start" on the Open WebUI card
-        4. Observe the spinner never resolves
+        1. Enrol a machine with `lem enroll` and start `lem agent run`
+        2. Open a terminal on it from the dashboard
+        3. Restart the agent
+        4. Observe the tab reconnects to a new shell
       value: |
         1.
         2.
@@ -106,8 +106,8 @@ body:
       label: Environment details
       description: |
         Versions of the relevant tooling. Paste the output of whichever apply:
-        `python3 --version`, `uv --version`, `node --version`, `pnpm --version`,
-        `docker --version`.
+        `lem version`, `tmux -V`, `docker --version`, and the browser and its
+        version.
       render: shell
     validations:
       required: false
@@ -117,10 +117,10 @@ body:
     attributes:
       label: Relevant logs
       description: |
-        Server output, browser console errors, or `docker logs` for the failing
-        container. This is automatically formatted as code — no backticks needed.
+        Agent or control-plane output, or browser console errors. This is
+        automatically formatted as code — no backticks needed.
 
-        Please redact tokens, JWTs, and device keys before pasting.
+        Please redact tokens, cookies, permits and keys before pasting.
       render: shell
     validations:
       required: false
