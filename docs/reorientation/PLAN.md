@@ -40,7 +40,15 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 3. **One data plane:** the fork's protocol. Tunnel v3 and the current Service Worker are
    retired as shipped code; their vectors and limits become hardening tests.
 4. **Dashboard:** stays React/TypeScript, rebuilt around a machine/resource inventory.
-5. **Harbor:** one provider over generic Compose execution, not the execution model.
+5. **Harbor: removed** (decided 2026-11-27, superseding "one provider"). It is an
+   AI-stack-only catalog and Lem's wrapper only works with an old layout. Apps run through
+   generic Compose/OCI execution; any catalog is Lem's own recipes, later. Rewriting
+   existing code from scratch is acceptable wherever it serves the new goals.
+8. **Sharing** is post-alpha and will be enabled from the dashboard, not by a local-only
+   command. Until then every resource is owner-only.
+9. **Agent defaults:** tmux prefix and copy-mode stay enabled; the installer runs
+   `loginctl enable-linger` only after explicit consent; same local user = owner authority
+   on the local socket; 30-day retention for the operation journal and ended terminals.
 6. **Branching:** long-lived trunk `refactor/platform`; parallel workstreams in worktrees
    merge into it. New code goes in new top-level directories; old components are deleted
    when their replacement passes its gate.
@@ -75,5 +83,5 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 | P3 | Dashboard and persistent terminals | Shell survives browser disconnect; read-only share cannot type |
 | P4 | App publishing on isolated origins | Real app works direct and via TURN; hostile-app tests pass |
 | P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |
-| P6 | Harbor provider, custom Compose, sharing, revocation, audit | Two catalog apps and one custom; revocation bounded |
+| P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded |
 | P7 | Self-host and AWS deployment, backups, signed releases | Clean self-host with upstream domains blocked |
