@@ -1,0 +1,8 @@
+# Build context for web/dashboard/Dockerfile: the dashboard and what it imports.
+*
+!internal/control/web/
+!internal/protocol/wire/schema.json
+!protocol/
+!web/dashboard/
+web/dashboard/node_modules
+web/dashboard/dist
