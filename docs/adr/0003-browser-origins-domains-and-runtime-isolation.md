@@ -248,8 +248,8 @@ title, icon or location.
 **SYNs** are built by the frame from its own state: `{type, resource:<own id>, …}`.
 
 - An `http` SYN uses the content's method, path and filtered headers.
-- A `websocket` SYN uses its pathname and headers: `cookie` from the jar, `origin`, and
-  `sec-websocket-protocol`. The selected subprotocol is returned (ADR-0004 §6.3, as amended).
+- A `websocket` SYN uses its pathname and headers: `cookie` from the jar, `origin` (the app's
+  own origin, under §6.2's `Origin` rule), and `sec-websocket-protocol`. The selected subprotocol is returned (ADR-0004 §6.3, as amended).
 - Paths must start with `/` and contain no CR, LF or whitespace.
 - The host's per-SYN admission is the independent second layer.
 
@@ -793,8 +793,12 @@ These bind the implementation. They are not merge holds for this ADR.
 - **`ws-shim.js`** adds `event.origin === location.origin` to its listener, which checks the source
   only [V `ws-shim.js:62`].
 - **WebSocket `origin`.** The connection frame sets the WebSocket SYN's `origin` itself, to the
-  literal upstream authority. It never takes a value from the shim. Cookies come from the worker's
-  jar.
+  app's own origin (the app frame's `location.origin`). It never takes a value from the shim.
+  Cookies come from the worker's jar. The agent applies §6.2's `Origin` rule: it rewrites an exact
+  match to the upstream's own origin, and refuses an upgrade whose `origin` is present and
+  different.
+  - *Amended by the architect's ruling on ADR-0004 review 1.* This bullet used to say "the literal
+    upstream authority", which the agent now refuses.
 - **`init` check.** It compares the **full host**, `prefix(kind) ‖ core`, and checks that `kind`
   agrees with the prefix of `resource_id`.
 - **Terminal paste.** xterm strips ESC from pasted text in bracketed-paste mode (test with the
