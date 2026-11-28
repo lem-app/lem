@@ -27,7 +27,7 @@ func TestDial_DirectConnect_Success(t *testing.T) {
 	}
 	id := ephemeralID(t)
 
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	defer relay.Close()
 	startListener(relay.host(), id)
 	waitRegistered(t, relay)

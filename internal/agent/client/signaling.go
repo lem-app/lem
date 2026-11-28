@@ -10,7 +10,6 @@
 package client
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/lem-app/lem/internal/agent/signaling"
+	"github.com/lem-app/lem/internal/agent/tlstrust"
 )
 
 // Message is the wire-level JSON envelope used by the signaling server.
@@ -128,12 +128,15 @@ func (s *Signaling) Connect() error {
 		fmt.Fprintf(stderr, "[client] dialing %s\n", url)
 	}
 
+	// The server certificate is verified (ADR-0001 defect 1): system
+	// roots plus LEM_CA_FILE, for a self-hosted server's private CA. Same
+	// posture as the listener-side dialer.
+	tlsConfig, err := tlstrust.ClientConfig()
+	if err != nil {
+		return fmt.Errorf("dial signaling: %w", err)
+	}
 	dialer := &websocket.Dialer{
-		// Self-signed certs are common on dev servers; the production
-		// server has a real cert and benefits nothing from cert pinning
-		// here either — bidirectional verify on the data channel is the
-		// real authenticator. Same posture as the listener-side dialer.
-		TLSClientConfig:  &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:  tlsConfig,
 		HandshakeTimeout: 10 * time.Second,
 	}
 	conn, _, err := dialer.Dial(url, nil)

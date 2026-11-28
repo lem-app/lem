@@ -21,7 +21,7 @@ func TestDial_WrongAccessCode_FailsFast(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: spins up real pion peer connections")
 	}
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	defer relay.Close()
 
 	id := ephemeralID(t)

@@ -110,11 +110,12 @@ services:
     networks:
       e2e: { ipv4_address: 172.30.231.13 }
 
-  # Machine A: a terminal and one app.
+  # Machine A: a terminal and one app. Agents trust the run's CA through
+  # LEM_CA_FILE, on top of the image's system store (ADR-0001 #1).
   agent-a:
     <<: *agent
     environment:
-      SSL_CERT_FILE: /certs/ca.crt
+      LEM_CA_FILE: /certs/ca.crt
     command:
       - sh
       - -c
@@ -131,7 +132,7 @@ services:
   agent-b:
     <<: *agent
     environment:
-      SSL_CERT_FILE: /certs/ca.crt
+      LEM_CA_FILE: /certs/ca.crt
     command:
       - sh
       - -c
@@ -156,6 +157,18 @@ services:
     networks:
       e2e: { ipv4_address: 172.30.231.23 }
 
+  # A third machine that only connects: `lem connect` to agent-a's
+  # terminal, with and without the CA (e2e/config/connector.sh). The
+  # results land in /logs/connector-*.log (ADR-0001 #1, connector side).
+  connector:
+    <<: *agent
+    command: ["connector.sh"]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+      agent-a: { condition: service_started }
+    networks:
+      e2e: { ipv4_address: 172.30.231.24 }
+
   playwright:
     <<: *common
     build: { <<: *image, target: playwright }
@@ -171,6 +184,7 @@ services:
       agent-a: { condition: service_started }
       agent-b: { condition: service_started }
       agent-untrusted: { condition: service_started }
+      connector: { condition: service_started }
       coturn: { condition: service_started }
     networks:
       e2e: { ipv4_address: 172.30.231.30 }

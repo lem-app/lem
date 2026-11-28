@@ -1,0 +1,12 @@
+# Third-party files vendored verbatim into this repository (sha256sum
+# format; check with `sha256sum -c third_party/vendored.sha256` after
+# dropping these comment lines). Provenance and licences:
+# THIRD_PARTY_NOTICES.md section 3. scripts/check-license-headers.sh
+# exempts a path listed here from the AGPL header only while its content
+# matches the hash, and fails on a mismatch: a vendored file that was
+# edited, or a new file beside them, does not inherit the exemption.
+1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495  internal/agent/shellweb/static/vendor/xterm-5.5.0/lib/xterm.js
+ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6  internal/agent/shellweb/static/vendor/xterm-5.5.0/css/xterm.css
+b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  internal/agent/shellweb/static/vendor/xterm-5.5.0/LICENSE
+bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089  internal/agent/shellweb/static/vendor/addon-fit-0.10.0/lib/addon-fit.js
+e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  internal/agent/shellweb/static/vendor/addon-fit-0.10.0/LICENSE

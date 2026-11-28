@@ -171,14 +171,87 @@ required but not linked on linux/amd64 (for example `mattn/go-isatty`,
 `ncruces/go-strftime`, test-only modules) are not listed; regenerate the
 list for each release target when binaries are published.
 
-## 3. Browser libraries loaded at runtime (not redistributed)
+## 3. Vendored browser libraries (redistributed)
 
-The imported browser pages load these from cdn.jsdelivr.net; no copy is in
-this repository. ADR-0001 requires xterm.js to be vendored; its notice then
-becomes a redistributed component and must be listed with its licence text.
+The terminal page (`internal/agent/shellweb/static/index.html`) loads
+xterm.js from the agent itself, not from a CDN (ADR-0001 defect 7). The
+files are copied byte for byte from the npm packages, at the versions the
+upstream page referenced on jsDelivr, into
+`internal/agent/shellweb/static/vendor/<package>-<version>/` at their
+package paths, and embedded in the agent binary. No runtime page loads
+anything from a third-party origin; eruda (a debugging panel upstream
+loaded from jsDelivr under the `!debug` URL flag) was removed, not
+vendored.
 
-| Library | Version | Licence | Loaded by |
-|---|---|---|---|
-| @xterm/xterm | 5.5.0 | MIT | `internal/agent/shellweb/static/index.html` |
-| @xterm/addon-fit | 0.10.0 | MIT | `internal/agent/shellweb/static/index.html` |
-| eruda | 3.4.3 | MIT | `internal/control/web/bootstrap.html`, `internal/control/web/label-sw.js` (debug flag only) |
+Each tarball was fetched inside a `node:24-bookworm-slim` container on
+2026-11-28 and checked against the registry's published `dist.integrity`
+(SHA-512) and `dist.shasum` (SHA-1); both matched. The licence is the
+package's own `LICENSE` file (and its `package.json` says `MIT`).
+`third_party/vendored.sha256` lists the same file hashes, and the
+licence-header gate holds the files to them.
+
+| Package | Version | Source | Tarball SHA-256 | Licence |
+|---|---|---|---|---|
+| @xterm/xterm | 5.5.0 | `https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz` (integrity `sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==`) | `bd954fa721872170188cc5d7e83e88db3c83c9a18a4e8d24c2783d26491f59d2` | MIT |
+| @xterm/addon-fit | 0.10.0 | `https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz` (integrity `sha512-UFYkDm4HUahf2lnEyHvio51TNGiLK66mqP2JoATy7hRZeXaGMRDr00JiSF7m63vR5WKATF605yEggJKsw0JpMQ==`) | `917ac44972453d5eed52edc1e50260c76398ce48cf2290c2e60671102bba0b33` | MIT |
+
+| Vendored file (under `internal/agent/shellweb/static/vendor/`) | Package path | SHA-256 |
+|---|---|---|
+| `xterm-5.5.0/lib/xterm.js` | `lib/xterm.js` | `1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495` |
+| `xterm-5.5.0/css/xterm.css` | `css/xterm.css` | `ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6` |
+| `xterm-5.5.0/LICENSE` | `LICENSE` | `b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd` |
+| `addon-fit-0.10.0/lib/addon-fit.js` | `lib/addon-fit.js` | `bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089` |
+| `addon-fit-0.10.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
+
+The `LICENSE` files are kept beside the code they cover (and served with
+it). Their texts:
+
+#### @xterm/xterm 5.5.0 (`vendor/xterm-5.5.0/LICENSE`)
+
+```text
+Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+#### @xterm/addon-fit 0.10.0 (`vendor/addon-fit-0.10.0/LICENSE`)
+
+```text
+Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```

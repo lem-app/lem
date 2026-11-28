@@ -26,25 +26,38 @@ FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d8
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
+# tmux, so the tmux-backed share tests run instead of skipping (they need
+# tmux >= 3.2; bookworm has 3.3a). The tests run as an unprivileged user:
+# root writes through any file mode and connects to any socket, so the
+# permission tests skip under root.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends tmux >/dev/null \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 10001 --create-home --home-dir /home/lem lem \
+ && install -d -o lem -g lem /src
+
 # Never download a different toolchain because of a go.mod `toolchain` line.
 # LEM_REQUIRE_NODE turns TestGoAndJSAgree's skip-without-node into a failure.
 ENV GOTOOLCHAIN=local \
     GOFLAGS=-mod=readonly \
     LEM_REQUIRE_NODE=1
 
+# Everything from here, the module cache and build cache included, belongs
+# to the test user ($GOPATH, /go, is world-writable in the golang image).
+USER lem
 WORKDIR /src
 
 # Module download first, as its own cacheable layer. `go mod verify` checks
 # the downloaded modules against go.sum.
-COPY go.mod go.sum ./
+COPY --chown=lem:lem go.mod go.sum ./
 RUN go mod download && go mod verify
 
-COPY cmd ./cmd
-COPY internal ./internal
+COPY --chown=lem:lem cmd ./cmd
+COPY --chown=lem:lem internal ./internal
 # The ADR golden vectors, read by the Go and the JavaScript tests.
-COPY protocol ./protocol
+COPY --chown=lem:lem protocol ./protocol
 # The wire catalogue, which a test checks against the contract.
-COPY docs/protocol ./docs/protocol
+COPY --chown=lem:lem docs/protocol ./docs/protocol
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.

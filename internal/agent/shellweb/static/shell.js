@@ -22,7 +22,7 @@
 (function () {
   if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
     document.getElementById("boot-msg").textContent =
-      "Failed to load xterm.js from CDN. Check internet connectivity.";
+      "Failed to load the bundled xterm.js.";
     return;
   }
 
