@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/oidctest"
@@ -372,6 +373,21 @@ func (b *Browser) StepUp(sub string) {
 	if resp := b.Callback(b.Authorize(b.StartStepUp(), sub)); resp.Status != http.StatusFound {
 		b.H.T.Fatalf("step-up as %s: %d %s", sub, resp.Status, resp.Body)
 	}
+}
+
+// Principal authenticates the browser's session cookie the way a handler
+// does, for tests that call authorize() or the issuer directly.
+func (b *Browser) Principal() auth.Principal {
+	b.H.T.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	for name, v := range b.Jar {
+		r.AddCookie(&http.Cookie{Name: name, Value: v})
+	}
+	p, err := b.H.Core.Auth.Authenticate(r)
+	if err != nil {
+		b.H.T.Fatalf("authenticate: %v", err)
+	}
+	return p
 }
 
 // Me returns GET /v1/me.

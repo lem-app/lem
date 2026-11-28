@@ -313,7 +313,7 @@ func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, 
 // material, no continuity state. online is false until the control channel
 // (the next task) reports sessions.
 func (c *Core) listMachines(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	t, err := c.Authz.Authorize(r.Context(), p.User, authz.TenantRead, authz.Tenant(p.Tenant.ID))
+	t, err := c.Authz.Authorize(r.Context(), p, authz.TenantRead, authz.Tenant(p.Tenant.ID))
 	if errors.Is(err, authz.ErrNotFound) {
 		httpx.NotFound(w)
 		return

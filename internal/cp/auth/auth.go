@@ -72,10 +72,26 @@ const (
 
 // Principal is an authenticated browser request: the user, their personal
 // tenant and the session.
+//
+// Only Authenticate makes a Principal that is Authenticated: the proof
+// field is unexported and records the user, tenant and sid it was made
+// for, so a Principal built from request input, or one whose fields were
+// changed afterwards, authorises nothing (control-core review 2, I2).
 type Principal struct {
 	User    store.User
 	Tenant  store.Tenant
 	Session store.Session
+
+	proof *proof
+}
+
+type proof struct{ userID, tenantID, sid string }
+
+// Authenticated reports whether Authenticate made p and its identity
+// fields are still the ones it was made with.
+func (p Principal) Authenticated() bool {
+	return p.proof != nil && p.User.ID != "" && p.proof.userID == p.User.ID &&
+		p.proof.tenantID == p.Tenant.ID && p.proof.sid == p.Session.SID
 }
 
 // ErrUnauthenticated means no live session.
@@ -257,7 +273,7 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 			return Principal{}, err
 		}
 	}
-	return Principal{User: u, Tenant: t, Session: sess}, nil
+	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
 // StepUpFresh reports whether the session authenticated within

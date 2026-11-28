@@ -532,7 +532,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	ctx, now := r.Context(), h.now()
-	target, err := h.authz.Authorize(ctx, p.User, authz.TenantEnroll, authz.Tenant(req.TenantID))
+	target, err := h.authz.Authorize(ctx, p, authz.TenantEnroll, authz.Tenant(req.TenantID))
 	if errors.Is(err, authz.ErrNotFound) {
 		httpx.NotFound(w)
 		return
@@ -543,7 +543,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 	alias := req.Alias // a label, already checked by the contract
 	if req.ReplacesMachineID != "" {
-		mt, err := h.authz.Authorize(ctx, p.User, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
+		mt, err := h.authz.Authorize(ctx, p, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
 		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
 			httpx.NotFound(w)
 			return
