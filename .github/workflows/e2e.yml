@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# End-to-end gate: the merge gate of docs/reorientation/PLAN.md.
+#
+# The job runs scripts/e2e.sh, the same command contributors run locally. It
+# builds every image from this checkout (the only step with network access),
+# brings up e2e/compose.yaml on an internal Docker network (control server,
+# coturn, two agents, a test app, DNS, TLS, Playwright), runs the suite and
+# tears it all down. The suite passes only if exactly the tests listed in
+# e2e/known-failing.txt fail (see e2e/README.md, "The ratchet").
+#
+# Scoped to the reorientation trunk, like go.yml. No path filtering, for the
+# reason given in ci.yml. No `continue-on-error`: a red gate must be red.
+
+name: E2E
+
+on:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    # Measured locally: ~100 s with warm images, plus the image builds
+    # (Go module download, the Playwright image) on a cold runner.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the end-to-end harness (scripts/e2e.sh)
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+        run: ./scripts/e2e.sh
+
+      # On failure only: compose logs, the agents' and DNS logs, and
+      # Playwright's report with traces, screenshots and results.json.
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out
+          retention-days: 14
+          if-no-files-found: warn

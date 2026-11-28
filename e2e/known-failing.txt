@@ -1,0 +1,22 @@
+# Tests expected to FAIL today, each waiting on an ADR-0001 defect
+# (docs/adr/0001-transport-fork-bitbang.md, "Defects the fork must close").
+#
+# The run passes only if exactly these fail, each on a [secure] assertion.
+# When a fix makes one pass, the run fails until its line is removed here, in
+# the same change. Never add a line to make a red run green: only a new
+# security test, written to fail before its fix lands, belongs here.
+#
+# Format: D<defect number> <project> › <describe> › <title>
+
+D1 protocol › ADR-0001 #1 signaling TLS › an agent that does not trust the signaling certificate never registers
+D2 protocol › ADR-0001 #2 listener registration › an unauthenticated connector cannot evict a registered listener
+D3 protocol › ADR-0001 #3 TURN credentials › TURN credentials live at most 600 s
+D3 protocol › ADR-0001 #3 TURN credentials › an unauthenticated connector is given no TURN credential
+D3 protocol › ADR-0001 #3 TURN credentials › the connector endpoint rate-limits one address
+D4 chromium › ADR-0001 #4 proxy target resolver › a page cannot make the proxy reach a target outside its allowlist
+D5 chromium › ADR-0001 #5 content-frame messages and routing › a foreign origin in the content frame cannot post device-page messages
+D5 chromium › ADR-0001 #5 content-frame messages and routing › app script cannot poison a device's routing so its apps share one origin
+D6 chromium › ADR-0001 #6 peer connection exposure › app script cannot reach its session's RTCPeerConnection
+D7 chromium › ADR-0001 #7 third-party runtime assets › the terminal renders with no request outside the topology
+D7 chromium › ADR-0001 #7 third-party runtime assets › runtime and device pages reference no third-party script or stylesheet
+D7 egress › egress › the browser resolved no name outside the topology
