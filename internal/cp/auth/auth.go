@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Package auth is sign-in and sessions (ADR-0002 §4, ADR-0003 §9.4):
+// OIDC Authorization Code with PKCE, state and nonce, the CP as a
+// confidential client; a server-side session behind a __Host- cookie;
+// idle and absolute lifetimes; step-up re-authentication; sign-out that
+// revokes the session server-side before anything else.
+//
+// Libraries: golang.org/x/oauth2 (BSD-3-Clause) for the authorization
+// request, PKCE and the code exchange, and github.com/coreos/go-oidc/v3
+// (Apache-2.0) for discovery, the provider's keys and id_token signature,
+// issuer, audience and expiry checks. Both are the ADR's choice, widely
+// used and maintained; Apache-2.0 is permissive and compatible with the
+// AGPL. Lem runs its own claim checks on top (idtoken.go), so a library
+// default never decides alone.
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
+	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/token"
+)
+
+// Cookie names (ADR-0002 §4). The __Host- prefix makes the browser refuse
+// them unless Secure, Path=/ and host-only.
+const (
+	SessionCookie = "__Host-lem_session"
+	PreauthCookie = "__Host-lem_preauth"
+)
+
+// Lifetimes and limits.
+const (
+	// StepUpMaxAge is how recent auth_time must be for approvals (§4).
+	StepUpMaxAge = 10 * time.Minute
+	// LoginAttemptLifetime is the preauth row's lifetime (§4).
+	LoginAttemptLifetime = 10 * time.Minute
+	// MaxLoginAttemptsPerNet caps live preauth rows per IPv4 address or
+	// IPv6 /64 (§4 "capped per IP"; the number is this implementation's).
+	MaxLoginAttemptsPerNet = 20
+	// touchEvery throttles the idle-expiry write.
+	touchEvery = time.Minute
+)
+
+// Principal is an authenticated browser request: the user, their personal
+// tenant and the session.
+type Principal struct {
+	User    store.User
+	Tenant  store.Tenant
+	Session store.Session
+}
+
+// ErrUnauthenticated means no live session.
+var ErrUnauthenticated = errors.New("auth: no live session")
+
+// SessionAuthenticator turns a request's session cookie into a principal.
+// The next task's signaling WSS and POST /v1/connections use it.
+type SessionAuthenticator interface {
+	Authenticate(r *http.Request) (Principal, error)
+}
+
+// RevocationListener hears about revoked sessions, to send
+// policy.revoke{permit_ids} for that session's connections (ADR-0002 §10).
+// It is called after the revocation is committed.
+type RevocationListener func(ctx context.Context, s store.Session)
+
+// Options configure a Service.
+type Options struct {
+	Config *config.Config
+	DB     *store.DB
+	// HTTPClient reaches the OIDC providers; nil means http.DefaultClient.
+	HTTPClient *http.Client
+	// Now is the wall clock; nil means time.Now.
+	Now func() time.Time
+	// OnSessionRevoked, if set, is called after a session is revoked.
+	OnSessionRevoked RevocationListener
+}
+
+// Service is sign-in, sessions and step-up.
+type Service struct {
+	cfg       *config.Config
+	db        *store.DB
+	client    *http.Client
+	now       func() time.Time
+	onRevoked RevocationListener
+
+	mu        sync.Mutex
+	providers map[string]*provider
+
+	// libVerify is the OIDC library's id_token check (signature, iss, aud,
+	// exp). A variable so that N-01 can swap in a permissive stub and show
+	// that Lem's own checks refuse each bad token by themselves.
+	libVerify func(ctx context.Context, p *provider, raw string) error
+}
+
+var _ SessionAuthenticator = (*Service)(nil)
+
+type provider struct {
+	iss              config.Issuer
+	oauth            oauth2.Config
+	verifier         *oidc.IDTokenVerifier
+	issParamRequired bool
+}
+
+// New returns a Service. Providers are discovered on first use, so an
+// unreachable provider makes its sign-in fail, not the server's start.
+func New(o Options) *Service {
+	s := &Service{
+		cfg:       o.Config,
+		db:        o.DB,
+		client:    o.HTTPClient,
+		now:       o.Now,
+		onRevoked: o.OnSessionRevoked,
+		providers: map[string]*provider{},
+	}
+	if s.client == nil {
+		s.client = http.DefaultClient
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	s.libVerify = func(ctx context.Context, p *provider, raw string) error {
+		_, err := p.verifier.Verify(oidc.ClientContext(ctx, s.client), raw)
+		return err
+	}
+	return s
+}
+
+func (s *Service) provider(ctx context.Context, slug string) (*provider, error) {
+	s.mu.Lock()
+	p := s.providers[slug]
+	s.mu.Unlock()
+	if p != nil {
+		return p, nil
+	}
+	iss, ok := s.cfg.Issuer(slug)
+	if !ok {
+		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
+	}
+	op, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), iss.URL)
+	if err != nil {
+		return nil, fmt.Errorf("auth: discover %s: %w", iss.URL, err)
+	}
+	var meta struct {
+		IssParam bool `json:"authorization_response_iss_parameter_supported"`
+	}
+	if err := op.Claims(&meta); err != nil {
+		return nil, fmt.Errorf("auth: discovery document of %s: %w", iss.URL, err)
+	}
+	p = &provider{
+		iss: iss,
+		oauth: oauth2.Config{
+			ClientID:     iss.ClientID,
+			ClientSecret: iss.ClientSecret,
+			Endpoint:     op.Endpoint(),
+			RedirectURL:  s.cfg.RedirectURI(slug),
+			Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
+		},
+		verifier: op.Verifier(&oidc.Config{
+			ClientID:             iss.ClientID,
+			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.EdDSA},
+			Now:                  s.now,
+		}),
+		issParamRequired: meta.IssParam,
+	}
+	s.mu.Lock()
+	if existing := s.providers[slug]; existing != nil {
+		p = existing
+	} else {
+		s.providers[slug] = p
+	}
+	s.mu.Unlock()
+	return p, nil
+}
+
+// ---- cookies ---------------------------------------------------------------
+
+func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, MaxAge: int(maxAge / time.Second),
+	})
+}
+
+func clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
+}
+
+func cookieValue(r *http.Request, name string) (string, bool) {
+	c, err := r.Cookie(name)
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	return c.Value, true
+}
+
+// ---- sessions --------------------------------------------------------------
+
+// Authenticate implements SessionAuthenticator.
+func (s *Service) Authenticate(r *http.Request) (Principal, error) {
+	v, ok := cookieValue(r, SessionCookie)
+	if !ok {
+		return Principal{}, ErrUnauthenticated
+	}
+	ctx, now := r.Context(), s.now()
+	sess, err := s.db.LiveSession(ctx, token.HashString(v), now)
+	if errors.Is(err, store.ErrNotFound) {
+		return Principal{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	u, err := s.db.UserByID(ctx, sess.UserID)
+	if err != nil {
+		return Principal{}, err
+	}
+	if !u.Active() {
+		return Principal{}, ErrUnauthenticated
+	}
+	t, err := s.db.PersonalTenant(ctx, u.ID)
+	if err != nil {
+		return Principal{}, err
+	}
+	if now.Sub(sess.LastSeenAt) >= touchEvery {
+		if err := s.db.TouchSession(ctx, sess.SID, now, s.cfg.SessionIdle); err != nil {
+			return Principal{}, err
+		}
+	}
+	return Principal{User: u, Tenant: t, Session: sess}, nil
+}
+
+// StepUpFresh reports whether the session authenticated within
+// StepUpMaxAge. A session whose provider never sent auth_time is never
+// fresh (Q6: fail closed).
+func (s *Service) StepUpFresh(sess store.Session) bool {
+	if sess.AuthTime == nil {
+		return false
+	}
+	age := s.now().Sub(*sess.AuthTime)
+	return age <= StepUpMaxAge && age >= -clockLeeway
+}
+
+// StepUpURL is where a browser goes to re-authenticate.
+func StepUpURL(returnTo string) string {
+	return "/auth/step-up?return_to=" + url.QueryEscape(SafeReturnTo(returnTo))
+}
+
+// ---- handlers --------------------------------------------------------------
+
+// Login handles GET /auth/login?issuer=<slug>&return_to=<path>.
+func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
+	slug := r.URL.Query().Get("issuer")
+	if slug == "" && len(s.cfg.Issuers) == 1 {
+		slug = s.cfg.Issuers[0].Slug
+	}
+	if _, ok := s.cfg.Issuer(slug); !ok {
+		httpx.Fail(w, http.StatusBadRequest, "unknown_issuer")
+		return
+	}
+	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "")
+}
+
+// StepUp handles GET /auth/step-up?return_to=<path> for a signed-in user:
+// a new authorization request with max_age=0 at the user's own issuer.
+func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
+	slug := ""
+	for _, iss := range s.cfg.Issuers {
+		if iss.URL == p.User.Issuer {
+			slug = iss.Slug
+		}
+	}
+	if slug == "" {
+		httpx.Fail(w, http.StatusForbidden, "issuer_not_configured")
+		return
+	}
+	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), p.Session.SID)
+}
+
+func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slug, returnTo, stepUpSID string) {
+	ctx, now := r.Context(), s.now()
+	p, err := s.provider(ctx, slug)
+	if err != nil {
+		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
+		httpx.Fail(w, http.StatusServiceUnavailable, "issuer_unavailable")
+		return
+	}
+	cookie, state, nonce := token.Secret(), token.Secret(), token.Secret()
+	verifier := oauth2.GenerateVerifier()
+	_, netKey := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	err = s.db.CreateLoginAttempt(ctx, store.LoginAttempt{
+		CookieHash:   token.HashString(cookie),
+		StateHash:    token.HashString(state),
+		NonceHash:    token.HashString(nonce),
+		PKCEVerifier: verifier,
+		IssuerSlug:   slug,
+		ReturnTo:     returnTo,
+		StepUpSID:    stepUpSID,
+		ClientNet:    netKey,
+		CreatedAt:    now,
+		ExpiresAt:    now.Add(LoginAttemptLifetime),
+	}, MaxLoginAttemptsPerNet)
+	if errors.Is(err, store.ErrTooManyPending) {
+		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
+	if stepUpSID != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	setCookie(w, PreauthCookie, cookie, LoginAttemptLifetime)
+	http.Redirect(w, r, p.oauth.AuthCodeURL(state, opts...), http.StatusFound)
+}
+
+// Callback handles GET /auth/callback/{slug}: the provider's redirect.
+func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	ctx, now := r.Context(), s.now()
+	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+
+	fail := func(typ audit.Type, reason string, actor, sid string) {
+		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
+			slog.Error("cp: audit", "err", err)
+		}
+		httpx.Fail(w, http.StatusBadRequest, "sign_in_failed")
+	}
+
+	clearCookie(w, PreauthCookie)
+	pre, ok := cookieValue(r, PreauthCookie)
+	if !ok {
+		fail(audit.SignInFailed, "preauth.missing", "", "")
+		return
+	}
+	// Single use: the row is deleted now, whatever happens next.
+	a, err := s.db.ConsumeLoginAttempt(ctx, token.HashString(pre), now)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(audit.SignInFailed, "preauth.unknown", "", "")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	failType := audit.SignInFailed
+	if a.StepUpSID != "" {
+		failType = audit.StepUpFailed
+	}
+	q := r.URL.Query()
+	// The callback path names the issuer the attempt was started for
+	// (one redirect_uri per issuer against mix-up).
+	if a.IssuerSlug != slug {
+		fail(failType, "issuer.path", "", a.StepUpSID)
+		return
+	}
+	if subtle.ConstantTimeCompare(token.HashString(q.Get("state")), a.StateHash) != 1 {
+		fail(failType, "state", "", a.StepUpSID)
+		return
+	}
+	if q.Get("error") != "" {
+		fail(failType, "provider_error", "", a.StepUpSID)
+		return
+	}
+	p, err := s.provider(ctx, slug)
+	if err != nil {
+		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
+		httpx.Fail(w, http.StatusServiceUnavailable, "issuer_unavailable")
+		return
+	}
+	// RFC 9207: an iss parameter must equal the issuer, and is required
+	// when the provider advertises it.
+	if iss, present := q["iss"]; present {
+		if len(iss) != 1 || iss[0] != p.iss.URL {
+			fail(failType, "issuer.param", "", a.StepUpSID)
+			return
+		}
+	} else if p.issParamRequired {
+		fail(failType, "issuer.param_missing", "", a.StepUpSID)
+		return
+	}
+	code := q.Get("code")
+	if code == "" {
+		fail(failType, "code.missing", "", a.StepUpSID)
+		return
+	}
+	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
+		oauth2.VerifierOption(a.PKCEVerifier))
+	if err != nil {
+		slog.Info("cp: code exchange failed", "issuer", slug, "err", err)
+		fail(failType, "code.exchange", "", a.StepUpSID)
+		return
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	if raw == "" {
+		fail(failType, "id_token.missing", "", a.StepUpSID)
+		return
+	}
+	s.mu.Lock()
+	libVerify := s.libVerify
+	s.mu.Unlock()
+	if err := libVerify(ctx, p, raw); err != nil {
+		slog.Info("cp: id_token refused by the OIDC library", "issuer", slug, "err", err)
+		fail(failType, "id_token.library", "", a.StepUpSID)
+		return
+	}
+	claims, err := checkIDToken(raw, tokenExpect{
+		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash,
+		MaxAgeSent: a.StepUpSID != "", Now: now,
+	})
+	if err != nil {
+		fail(failType, reasonOf(err), "", a.StepUpSID)
+		return
+	}
+	// Provider tokens are discarded here: nothing of tok is kept.
+	if a.StepUpSID != "" {
+		s.finishStepUp(w, r, a, claims, ipAddr, fail)
+		return
+	}
+	s.finishLogin(w, r, a, claims, ipAddr, fail)
+}
+
+func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
+	fail func(audit.Type, string, string, string)) {
+	ctx, now := r.Context(), s.now()
+	u, _, _, err := s.db.SignInUser(ctx, store.Identity{
+		Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: c.EmailVerified, DisplayName: c.Name,
+	}, token.NewID("u", now), token.NewID("t", now), "Personal", now)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	if !u.Active() {
+		fail(audit.SignInFailed, "user.disabled", u.ID, "")
+		return
+	}
+	// A sign-in always gets a new session (N-03). A session the browser
+	// still presents is revoked: it is being replaced.
+	if old, ok := cookieValue(r, SessionCookie); ok {
+		if err := s.revoke(ctx, token.HashString(old), now, ip, "replaced"); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
+	value := token.Secret()
+	sess := store.Session{
+		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt:    now.Add(s.cfg.SessionIdle),
+		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
+	}
+	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
+		sess.IdleExpiresAt = sess.AbsoluteExpireAt
+	}
+	if err := s.db.CreateSession(ctx, token.HashString(value), sess, audit.Event{
+		Type: audit.SignInSucceeded, ActorID: u.ID, SessionSID: sess.SID, ClientIP: ip,
+	}); err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)
+	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
+}
+
+func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
+	fail func(audit.Type, string, string, string)) {
+	ctx, now := r.Context(), s.now()
+	// The step-up must come back to the session that asked for it, for the
+	// same (iss, sub), with an auth_time inside the step-up window.
+	p, err := s.Authenticate(r)
+	if err != nil || p.Session.SID != a.StepUpSID {
+		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
+		return
+	}
+	if p.User.Issuer != c.Issuer || p.User.Subject != c.Subject {
+		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
+		return
+	}
+	if c.AuthTime == nil {
+		fail(audit.StepUpFailed, "id_token.auth_time", p.User.ID, a.StepUpSID)
+		return
+	}
+	if age := now.Sub(*c.AuthTime); age > StepUpMaxAge || age < -clockLeeway {
+		fail(audit.StepUpFailed, "auth_time.stale", p.User.ID, a.StepUpSID)
+		return
+	}
+	if err := s.db.SetSessionAuthTime(ctx, a.StepUpSID, *c.AuthTime, now, audit.Event{
+		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip,
+	}); err != nil {
+		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
+		return
+	}
+	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
+}
+
+// Logout handles POST /auth/logout (the caller has checked Origin). It
+// revokes the session server-side first, then clears the cookie; it is
+// idempotent, so a re-sent logout (ADR-0003 §9.4's marker) succeeds.
+func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
+	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	if v, ok := cookieValue(r, SessionCookie); ok {
+		if err := s.revoke(r.Context(), token.HashString(v), s.now(), ipAddr, "sign_out"); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
+	clearCookie(w, SessionCookie)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) revoke(ctx context.Context, tokenHash []byte, now time.Time, ip, reason string) error {
+	sess, err := s.db.RevokeSession(ctx, tokenHash, now, audit.Event{
+		Type: audit.SessionRevoked, ClientIP: ip, Reason: reason,
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if s.onRevoked != nil {
+		s.onRevoked(ctx, sess)
+	}
+	return nil
+}
+
+// Me handles GET /v1/me.
+func (s *Service) Me(w http.ResponseWriter, _ *http.Request, p Principal) {
+	type user struct {
+		ID     string `json:"id"`
+		Issuer string `json:"issuer"`
+		Email  string `json:"email"`
+		Name   string `json:"name"`
+	}
+	type tenant struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	httpx.JSON(w, http.StatusOK, struct {
+		User        user   `json:"user"`
+		Tenant      tenant `json:"tenant"`
+		StepUpFresh bool   `json:"step_up_fresh"`
+		CPOrigin    string `json:"cp_origin"`
+	}{
+		User:        user{p.User.ID, p.User.Issuer, p.User.Email, p.User.DisplayName},
+		Tenant:      tenant{p.Tenant.ID, p.Tenant.Name},
+		StepUpFresh: s.StepUpFresh(p.Session),
+		CPOrigin:    s.cfg.PublicOrigin,
+	})
+}
