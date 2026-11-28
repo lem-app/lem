@@ -27,7 +27,7 @@ func fileSession(t *testing.T, shareDir string, uploadEnabled bool) *Session {
 	}
 	share.UploadEnabled = uploadEnabled // mirrors the listener's --upload flag
 
-	relay := newFakeSignaling()
+	relay := newFakeSignaling(t)
 	t.Cleanup(relay.Close)
 	startListener(relay.host(), id, streamtype.NewFile(share, false))
 	waitRegistered(t, relay)

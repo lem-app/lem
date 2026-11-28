@@ -1,8 +1,8 @@
 package client
 
 // Shared end-to-end test harness for the connector. It stands up an in-process
-// signaling server (httptest TLS, matching the wss:// + InsecureSkipVerify
-// dialer the real connector/listener use) that relays offer/answer/candidate
+// signaling server (httptest TLS, whose certificate the test trusts through
+// LEM_CA_FILE, as the real dialers verify it) that relays offer/answer/candidate
 // between a real internal/peer listener and client.Dial. pion gathers host
 // candidates on loopback, so no real network is touched — this exercises the
 // whole handshake: request → offer (+ device_pubkey stamp) → answer → trickle
@@ -94,7 +94,11 @@ func candidateType(msg map[string]interface{}) string {
 
 var candTypeRe = regexp.MustCompile(`(?:^| )typ (\S+)`)
 
-func newFakeSignaling() *fakeSignaling {
+// newFakeSignaling starts the relay and points LEM_CA_FILE at its
+// certificate for the rest of the test, so both the listener and the
+// connector verify it.
+func newFakeSignaling(t *testing.T) *fakeSignaling {
+	t.Helper()
 	f := &fakeSignaling{
 		deviceReady: make(chan struct{}),
 		clientID:    "e2e-client-1",
@@ -104,11 +108,12 @@ func newFakeSignaling() *fakeSignaling {
 	mux.HandleFunc("/ws/device/", f.handleDevice)
 	mux.HandleFunc("/ws/client/", f.handleClient)
 	f.srv = httptest.NewTLSServer(mux)
+	t.Setenv("LEM_CA_FILE", writeServerCA(t, f.srv))
 	return f
 }
 
 // host returns the "127.0.0.1:port" the connector/listener dial (the dialers
-// prepend wss:// and skip cert verification).
+// prepend wss://).
 func (f *fakeSignaling) host() string {
 	return strings.TrimPrefix(f.srv.URL, "https://")
 }

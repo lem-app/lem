@@ -88,6 +88,46 @@ which it already was in the code.
 After these two commits `scripts/fork-upstream.sh status` reports 159 same,
 105 modified, 2 absent: the 107 import rewrites less the two pruned files.
 
+### `test: run the Go suite as an unprivileged user, with tmux`
+
+Reason: the 15 tmux integration tests and `TestPrepareDirRefusesUnwritable`
+skipped in the old image (no tmux; tests ran as root). Five of the tmux
+tests then fail on an upstream bug (see "Known upstream bugs").
+
+| Files | Change |
+|---|---|
+| `cmd/lem/share_test.go` | One line, `skipIfTmuxMangesTabs(...)`, after the tmux server starts in `TestEveryCommandTakesTheTargetLock`, `TestSweepLeavesWhatItCannotAccountFor`, `TestSweepReadsLivenessAfterTakingEachLock`, `TestSweepReapsRetainedHusk` and `TestSweepLeavesALiveShareOnTheSameServer`. The helper (new Lem file `cmd/lem/tmux_tabs_test.go`) skips only when this tmux turns a tab in format output into `_`. |
+
+### `fix(agent): verify every outbound TLS connection (ADR-0001 #1)`
+
+Reason: ADR-0001 defect 1. Every `InsecureSkipVerify` in the module is
+gone; the new Lem package `internal/agent/tlstrust` is the one trust
+decision (system store plus `LEM_CA_FILE`, see "Agent TLS trust").
+
+| Files | Change |
+|---|---|
+| `internal/agent/signaling/client.go` | The listener's signaling dialer uses `tlstrust.ClientConfig()` instead of `InsecureSkipVerify: true`; an unusable `LEM_CA_FILE` fails the dial. |
+| `internal/agent/client/signaling.go` | The same for the connector's dialer (`lem connect`, `lem cp`, the pair flow); the comment defending the skip is replaced. |
+| `internal/agent/streamtype/http.go` | HTTPS proxy targets are verified whatever their address: `transport()` always returns `localdns.Transport()`; `skipVerify`, `SkipVerify` and `isLocalHost` (used only by them) removed; the verbose connect log no longer mentions skipping. |
+| `internal/agent/streamtype/websocket.go` | `wsDialerSecure`/`wsDialerInsecure` replaced by a copy of `wsDialer` with `tlstrust.ClientConfig()` for `wss://`; the `SkipVerify` interface is no longer consulted. |
+| `internal/agent/localdns/localdns.go` | `InsecureTransport` removed; `Transport()` sets `tlstrust.ClientConfig()` (or, if `LEM_CA_FILE` is unusable, a `DialTLSContext` that fails with that error). `ProbeTLS` verifies too and counts a certificate verification error as "speaks TLS", so scheme detection is unchanged. |
+| `internal/agent/streamtype/https_target_test.go` | The two `SkipVerify` assertions and `TestIsLocalHost` removed with the code they tested; the self-signed-target test now says the target is detected but not trusted. |
+| `internal/agent/client/e2e_harness_test.go` | `newFakeSignaling(t)` writes the relay's certificate to a temp file and sets `LEM_CA_FILE` to it, so listener and connector verify it; the comments that described the skip are updated. |
+| `internal/agent/client/{cp,dial,reject,shell,tcp}_e2e_test.go` | `newFakeSignaling()` → `newFakeSignaling(t)` (8 call sites). |
+
+### `fix(web): vendor xterm.js, drop eruda (ADR-0001 #7)`
+
+Reason: ADR-0001 defect 7 and ADR-0003 §9.1. No runtime or device page
+loads anything from a third party.
+
+| Files | Change |
+|---|---|
+| `internal/agent/shellweb/static/index.html` | The jsDelivr `xterm.min.css`, `xterm.min.js` and `addon-fit.min.js` tags point at the vendored package files under `vendor/` (same versions; the package's own `lib/xterm.js`, `css/xterm.css`, `lib/addon-fit.js`, not jsDelivr's re-minified copies). |
+| `internal/agent/shellweb/static/shell.js` | The load-failure message no longer blames the CDN. |
+| `internal/agent/shellweb/shellweb.go` | Package comment: xterm.js is vendored, not loaded from a CDN. |
+| `internal/control/web/bootstrap.html` | The `!debug` eruda loader (a jsDelivr script) removed. Nothing depends on it: it only opened a debugging panel. |
+| `internal/control/web/label-sw.js` | `pagePreamble` no longer injects eruda into device pages under `!debug`; `window.__bbDebug` is still set. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -107,8 +147,8 @@ Agent side:
 - `internal/agent/capbar`, `internal/agent/videohelper`,
   `internal/agent/proxyweb`, `internal/agent/fileshare`,
   `internal/agent/shellweb` — BitBang device pages and features outside the
-  alpha slice. `shellweb` loads xterm.js from a CDN without SRI (ADR-0001
-  defect 7).
+  alpha slice. `shellweb` now serves a vendored xterm.js (ADR-0001 defect
+  7); ADR-0003 §9.1 moves xterm into the runtime bundle.
 - `cmd/lem` itself: 7.4k lines of `bitbang` CLI wiring (`serve`, `connect`,
   `cp`, `share`, `link`, `grant`, `devices`); to be replaced by a thin agent
   main. `internal/agent/client` (the Go connector) goes with `connect`/`cp`
@@ -135,13 +175,47 @@ Control-plane side:
 ## Existing gates
 
 `scripts/check-license-headers.sh` (the `license-headers` job in `ci.yml`)
-requires an AGPL SPDX header in every tracked `.py`/`.ts`/`.tsx`/`.js`/`.jsx`
-file. 29 imported MIT files have none and must not get one: the 8 browser
-runtime and device-page `.js` files and the 21 `.py` files of `tests/`. The
-gate therefore fails until it exempts them. That needs a change to the
-script, which this import did not make; an explicit list of those 29 paths
-(not a directory exemption, so new Lem files there still need the header)
-keeps the gate meaningful.
+requires an AGPL SPDX header in every tracked `.py`/`.ts`/`.tsx`/`.js`/`.jsx`/`.go`
+file. Two explicit lists are exempt, neither by directory, so a new Lem
+file anywhere still needs the header:
+
+- imported MIT files: exactly the paths `scripts/fork-upstream.sh map`
+  prints;
+- vendored third-party files: exactly the paths in
+  `third_party/vendored.sha256`, and only while each still matches its
+  hash. A mismatch (an edited vendored file) fails the gate.
+
+## Agent TLS trust
+
+Every outbound TLS connection the agent makes (signaling as listener or
+connector, HTTPS/WSS proxy targets) verifies the peer's chain and host
+name. There is no option that turns this off. Trust is the system store
+plus, when set, `LEM_CA_FILE`: a PEM file of extra CA certificates, for a
+self-hosted control plane with a private CA or a home device with a
+self-signed certificate (`internal/agent/tlstrust`). If `LEM_CA_FILE` is
+set but unreadable or holds no certificate, connections fail with that
+error instead of falling back to the system store. The signaling dialers
+read it on every dial; the proxy's shared transport reads it once per
+process. Go's own `SSL_CERT_FILE`/`SSL_CERT_DIR` still work, but replace
+the system store rather than add to it. The e2e harness gives its agents
+the run's CA through `LEM_CA_FILE` and leaves `agent-untrusted` and the
+connector's second attempt without it.
+
+## Known upstream bugs (found here, not fixed)
+
+- **tmux share code needs a UTF-8 locale.** tmux 3.3a (Debian 12's)
+  prints tab characters in `-F`/`display-message -p` output as `_` when
+  its client has no UTF-8 locale (`LANG`/`LC_*` unset or not UTF-8, no
+  `-u`, `TMUX` unset). `cmd/lem/share.go` (`paneListFormat`, `findPane`)
+  and `internal/agent/share/tmux.go` (`Discover`) split that output on
+  tabs, so in such an environment (the `scripts/go-test.sh` container; a
+  bare systemd unit or cron job) every share looks gone, and the sweep
+  deletes a live share's credentials. Five `cmd/lem` tests catch it and
+  skip, one by one, when tmux mangles tabs; with `LC_ALL=C.UTF-8` all five
+  pass (checked 2026-11-28). `TestDiscoverAgainstRealTmux` passes either
+  way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
+  assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
+  belongs with the code that replaces `share` (ADR-0004 §4.1).
 
 ## Baseline test results
 
@@ -161,6 +235,16 @@ through any mode), `TestIntegration_RealServer_Connect` (needs
 tmux-backed share code is therefore untested here; installing tmux in the
 image would change the baseline and is left to the hardening work.
 
+**Since `test: run the Go suite as an unprivileged user, with tmux`** the
+image has tmux 3.3a and the tests run as uid 10001. At the end of the
+first hardening batch (`fix/hardening-1`): **636 pass, 0 fail, 7 skip**
+(top-level tests, internal/protocol included). Of the 16 tests that used
+to skip for tmux or root, 11 now run and pass and 5 skip on the tmux
+locale bug above, each individually. The other two skips are unchanged
+(`TestIntegration_RealServer_Connect`,
+`TestEveryPluginComesUpAgainstTheRealWeb`). The batch added 8 TLS tests
+and removed `TestIsLocalHost`.
+
 The pion in-process e2e tests in `internal/agent/client` need a
 non-loopback interface: they pass on an `--internal` Docker network and time
 out (~15 s each) under `--network none`. That is expected.
@@ -176,3 +260,16 @@ so on a fast loopback DTLS can open the data channel first, and
 `handleRequestOnOpen` closes the connection fail-closed. ADR-0002 already
 reorders this path; until then a red `go` job on this test is this race,
 not a regression.
+
+Confirmed 2026-11-28 by widening the window (an experiment, not
+committed): a 3 s sleep right after `SetRemoteDescription` makes the test
+fail 3 runs out of 3 with that exact log line, each after `Connection
+connected ... via DIRECT in 1.01s (local=host remote=prflx)`. While
+`HandleAnswer` runs, the listener's signaling loop is blocked, so the
+connector's trickled candidates wait behind it; ICE still completes on a
+peer-reflexive candidate learned from the connector's own checks, and
+DTLS and SCTP follow. A 500 ms sleep did not reproduce it (3 of 3
+passed): the prflx path takes about a second. That confirms the
+mechanism; it does not show what stretches `HandleAnswer` (normally
+milliseconds) far enough in the real flake, presumably CPU contention in a
+parallel full-suite run.

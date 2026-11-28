@@ -1080,12 +1080,8 @@ function keepSetCookies(event, headers) {
 // into a page, when settings-panel.js already had the first one.
 function pagePreamble() {
     const cookieSync = config.noCookieJar ? [] : mirrorStrings();
-    const eruda = config.debug
-        ? '<script src="https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.js" integrity="sha384-weDBY9jeIj4NqaiZF9f6PMAMMY4lIu+0CAI+TjBIE73RctCQOxDoEHltYnstRszI" crossorigin="anonymous" onload="eruda.init();eruda.position({x:innerWidth-60,y:innerHeight-60})"></script>'
-        : '';
     return '<!DOCTYPE html>'
         + `<script>window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=${!!config.debug};window.__bbCookies=${jsonForScript(cookieSync)};</script>`
-        + eruda
         + '<script src="/__bitbang__/device-shim.js"></script>'
         + '<script src="/__bitbang__/ws-shim.js"></script>';
 }

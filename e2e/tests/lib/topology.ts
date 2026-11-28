@@ -33,6 +33,7 @@ export const IP = {
   agentA: '172.30.231.21',
   agentB: '172.30.231.22',
   agentUntrusted: '172.30.231.23',
+  connector: '172.30.231.24',
   playwright: '172.30.231.30',
 } as const;
 

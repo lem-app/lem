@@ -44,6 +44,8 @@ import (
 	"github.com/pion/mdns/v2"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+
+	"github.com/lem-app/lem/internal/agent/tlstrust"
 )
 
 const (
@@ -211,9 +213,6 @@ func queryMDNS(ctx context.Context, host string) (netip.Addr, time.Duration, err
 var (
 	transportOnce sync.Once
 	transport     *http.Transport
-
-	insecureOnce      sync.Once
-	insecureTransport *http.Transport
 )
 
 // Transport returns a process-wide http.Transport that resolves ".local"
@@ -222,6 +221,9 @@ var (
 //
 // Shared deliberately: callers construct an http.Client per request, and
 // giving each one its own Transport would discard the connection pool.
+//
+// HTTPS targets are verified (ADR-0001 defect 1) against the system roots
+// plus LEM_CA_FILE, read once, when the transport is first made.
 func Transport() *http.Transport {
 	transportOnce.Do(func() {
 		transport = newTransport()
@@ -229,41 +231,21 @@ func Transport() *http.Transport {
 	return transport
 }
 
-// InsecureTransport is Transport with certificate verification disabled.
-//
-// For HTTPS targets on the local network only -- see streamtype.isLocalHost.
-// Home devices (NAS boxes, printers, Frigate, OctoPrint) universally serve
-// self-signed certificates, so verification cannot succeed and refusing to
-// connect buys nothing: the leg being protected is one hop, on a LAN the
-// user deliberately reached into, and the internet hop is already covered
-// by bitbang's own DTLS. Encryption without authentication still defeats
-// passive eavesdropping; it does not defeat an active on-path attacker.
-//
-// A SEPARATE singleton rather than mutating Transport's TLS config: public
-// targets must keep verifying, and a shared mutable config would silently
-// disable that for every session in the process. Two pools instead of one
-// is the price; correctness is worth more than pool sharing here.
-func InsecureTransport() *http.Transport {
-	insecureOnce.Do(func() {
-		t := newTransport()
-		if t.TLSClientConfig == nil {
-			t.TLSClientConfig = &tls.Config{}
-		} else {
-			t.TLSClientConfig = t.TLSClientConfig.Clone()
-		}
-		t.TLSClientConfig.InsecureSkipVerify = true
-		insecureTransport = t
-	})
-	return insecureTransport
-}
-
 func newTransport() *http.Transport {
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return &http.Transport{DialContext: Default.DialContext}
+	var t *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = base.Clone()
+	} else {
+		t = &http.Transport{}
 	}
-	t := base.Clone()
 	t.DialContext = Default.DialContext
+	cfg, err := tlstrust.ClientConfig()
+	if err != nil {
+		// Unusable LEM_CA_FILE: every HTTPS dial fails, saying why.
+		t.DialTLSContext = func(context.Context, string, string) (net.Conn, error) { return nil, err }
+		return t
+	}
+	t.TLSClientConfig = cfg
 	return t
 }
 
@@ -283,8 +265,9 @@ func ProbeTCP(ctx context.Context, hostPort string, timeout time.Duration) bool 
 }
 
 // ProbeTLS reports whether host (a "host:port" target) answers a TLS
-// handshake. Verification is skipped: the question is only "does this
-// speak TLS", and a self-signed answer is still a yes.
+// handshake. The question is only "does this speak TLS", so a certificate
+// that fails verification is still a yes; but verification is not
+// skipped (ADR-0001 defect 1), and nothing is sent after the handshake.
 //
 // Used as a fallback after a plaintext probe fails, so the common case
 // (plaintext) never pays for it.
@@ -297,7 +280,22 @@ func ProbeTLS(ctx context.Context, hostPort string, timeout time.Duration) bool 
 	if err != nil {
 		return false
 	}
-	tlsConn := tls.Client(rawConn, &tls.Config{InsecureSkipVerify: true})
+	cfg, err := tlstrust.ClientConfig()
+	if err != nil {
+		_ = rawConn.Close()
+		return false
+	}
+	cfg.ServerName = hostOf(hostPort)
+	tlsConn := tls.Client(rawConn, cfg)
 	defer tlsConn.Close()
-	return tlsConn.HandshakeContext(ctx) == nil
+	err = tlsConn.HandshakeContext(ctx)
+	var verr *tls.CertificateVerificationError
+	return err == nil || errors.As(err, &verr)
+}
+
+func hostOf(hostPort string) string {
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return hostPort
 }

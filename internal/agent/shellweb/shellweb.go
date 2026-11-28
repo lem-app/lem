@@ -7,10 +7,10 @@
 // ~/bitbang-server/web/ recognizes that path and routes the WebSocket
 // to a SWSP shell stream over the existing data channel.
 //
-// xterm.js itself is loaded from a CDN rather than vendored, to keep
-// the binary small. The page degrades gracefully if the CDN is
-// unreachable — the user gets a visible error in the iframe rather
-// than a silent hang.
+// xterm.js and its fit addon are vendored under static/vendor/ and
+// served from here like shell.js, so the page loads nothing from a
+// third party (ADR-0001 defect 7). Versions, hashes and licences:
+// THIRD_PARTY_NOTICES.md and third_party/vendored.sha256.
 //
 // Launcher mode: when constructed with capbar.Item entries, the shared
 // strip (internal/capbar) is spliced into index.html at its CAP_BAR

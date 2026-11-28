@@ -805,6 +805,7 @@ func TestEveryCommandTakesTheTargetLock(t *testing.T) {
 		t.Skipf("cannot start an isolated tmux server: %v", err)
 	}
 	t.Cleanup(func() { _ = tmux("kill-server").Run() })
+	skipIfTmuxMangesTabs(t, tmux)
 
 	// Derive the same lock path the CLI will, from the server's own
 	// answers, so this fails loudly if that derivation ever changes.
@@ -949,6 +950,7 @@ func TestSweepLeavesWhatItCannotAccountFor(t *testing.T) {
 		t.Skipf("cannot start an isolated tmux server: %v", err)
 	}
 	t.Cleanup(func() { _ = tmux("kill-server").Run() })
+	skipIfTmuxMangesTabs(t, tmux)
 
 	live := filepath.Join(shares, "live")
 	if err := share.SaveState(live, &share.State{
@@ -1111,6 +1113,7 @@ func (f *sweepFixture) writeState(t *testing.T, name, mgmt string) string {
 // after the sweep takes that target's lock.
 func TestSweepReadsLivenessAfterTakingEachLock(t *testing.T) {
 	f := newSweepFixture(t)
+	skipIfTmuxMangesTabs(t, f.tmux)
 
 	// Processed first, and genuinely stale: nothing by that name runs.
 	stale := f.writeState(t, "aaa", "_bbshare_aaa")
@@ -1148,6 +1151,7 @@ func TestSweepReadsLivenessAfterTakingEachLock(t *testing.T) {
 // back for it, so the state and the husk both sit there permanently.
 func TestSweepReapsRetainedHusk(t *testing.T) {
 	f := newSweepFixture(t)
+	skipIfTmuxMangesTabs(t, f.tmux)
 	if err := f.tmux("set", "-g", "remain-on-exit", "on").Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -1182,6 +1186,7 @@ func TestSweepReapsRetainedHusk(t *testing.T) {
 // something else entirely.
 func TestSweepLeavesALiveShareOnTheSameServer(t *testing.T) {
 	f := newSweepFixture(t)
+	skipIfTmuxMangesTabs(t, f.tmux)
 	if err := f.tmux("new-session", "-d", "-s", "_bbshare_live", "cat").Run(); err != nil {
 		t.Fatal(err)
 	}

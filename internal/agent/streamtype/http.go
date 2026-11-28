@@ -212,8 +212,7 @@ func (h *HTTPHandler) OnConnect(path string) error {
 		}
 
 		if h.Verbose {
-			log.Printf("Connect: scheme=%s target=%s%s", h.connScheme, h.connTarget,
-				map[bool]string{true: " (cert verification skipped: local target)", false: ""}[h.skipVerify()])
+			log.Printf("Connect: scheme=%s target=%s", h.connScheme, h.connTarget)
 		}
 	}
 	return nil
@@ -241,15 +240,6 @@ func (h *HTTPHandler) scheme() string {
 // Scheme implements the optional interface WSHandler type-asserts for, so
 // a WebSocket on an HTTPS session dials wss:// rather than ws://.
 func (h *HTTPHandler) Scheme() string { return h.scheme() }
-
-// SkipVerify reports whether TLS certificate verification should be
-// skipped for this session's target. Exposed for WSHandler, which needs
-// the same trust decision for its own dialer.
-func (h *HTTPHandler) SkipVerify() bool { return h.skipVerify() }
-
-func (h *HTTPHandler) skipVerify() bool {
-	return h.scheme() == "https" && isLocalHost(h.connTarget)
-}
 
 // allowRebind reports whether a redirect to host may repoint this session.
 //
@@ -293,53 +283,12 @@ func hostOnly(hostPort string) string {
 	return strings.Trim(host, "[]")
 }
 
-// httpClient returns a client for this session, with the transport chosen
-// by the trust decision: local HTTPS targets skip verification, everything
-// else verifies normally.
+// transport returns the transport for this session's upstream requests.
+// An HTTPS target is verified like any TLS peer, local or not (ADR-0001
+// defect 1): system roots plus LEM_CA_FILE. A home device with a
+// self-signed certificate is reached by adding its certificate there.
 func (h *HTTPHandler) transport() *http.Transport {
-	if h.skipVerify() {
-		return localdns.InsecureTransport()
-	}
 	return localdns.Transport()
-}
-
-// isLocalHost reports whether a "host[:port]" target is on the local
-// network: loopback, RFC1918, CGNAT, link-local, or an mDNS ".local" name.
-//
-// Only these skip certificate verification. A PUBLIC host failing
-// verification is genuinely suspicious and still errors -- the exemption
-// exists because home devices universally self-sign, not because
-// certificates are inconvenient.
-func isLocalHost(target string) bool {
-	host := target
-	if h, _, err := net.SplitHostPort(target); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if host == "" {
-		return false
-	}
-	lower := strings.ToLower(host)
-	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
-		return true
-	}
-	if localdns.IsLocalName(host) {
-		return true
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		// A bare hostname with no dots is a LAN name in practice
-		// ("nas", "octopi"); anything dotted is treated as public.
-		return !strings.Contains(host, ".")
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
-		return true
-	}
-	// 100.64.0.0/10 -- CGNAT, used by Tailscale and similar overlays.
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
-		return true
-	}
-	return false
 }
 
 // OnSYN handles the start of a new HTTP stream — parses the request, kicks

@@ -7,7 +7,6 @@ package signaling
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/identity"
 	"github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/tlstrust"
 )
 
 // Message is a generic signaling message.
@@ -216,8 +216,14 @@ func (c *Client) connectOnce(handler func(msg Message)) error {
 		log.Printf("Connecting to %s...", c.ServerWS)
 	}
 
+	// The server certificate is verified (ADR-0001 defect 1): system
+	// roots plus LEM_CA_FILE.
+	tlsConfig, err := tlstrust.ClientConfig()
+	if err != nil {
+		return err
+	}
 	dialer := &websocket.Dialer{
-		TLSClientConfig:  &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:  tlsConfig,
 		HandshakeTimeout: 10 * time.Second,
 	}
 	conn, _, err := dialer.DialContext(c.ctx, c.ServerWS, nil)
