@@ -23,7 +23,7 @@ import type { Frame, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, admissions, contentFrame, createTerminal, machineId, open, originOf, plant, probe, publishApp, resourceFrame, seen,
-  signIn, storageOf, type Res,
+  signIn, storageOf, expectProbeSees, type Res,
 } from '../lib/lem.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
@@ -57,14 +57,14 @@ async function slowCertificate(f: Frame): Promise<void> {
   });
 }
 
-test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
+test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context, browserName }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   await plant(a1, 'o3');
   expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
-  expect((hasCanary(await storageOf(await probe(context, page, w.a1)), 'o3')), 'precondition: the probe sees A1').toBe(true);
+  await expectProbeSees(await probe(context, page, w.a1), 'o3', browserName);
   for (const r of [w.a2, w.a3, w.t]) {
     expect(hasCanary(await storageOf(await probe(context, page, r)), 'o3'), `${SECURE} ${r.id} sees A1's canary`).toBe(false);
   }

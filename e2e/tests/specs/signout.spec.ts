@@ -21,7 +21,7 @@
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
-  storageOf, typeIn,
+  expectProbeSees, storageOf, typeIn,
 } from '../lib/lem.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
@@ -46,13 +46,16 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
 
-test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
+test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context, browserName }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await publishApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
   await plant(await contentFrame(t1, app), 'o15');
+  const seer = await probe(context, t1, app);
+  await expectProbeSees(seer, 'o15', browserName);
+  await seer.page().close();
   const t2 = await context.newPage();
   await t2.goto(D);
   await open(t2, app);
@@ -90,13 +93,16 @@ async function probeSignedOut(context: import('@playwright/test').BrowserContext
   return p.mainFrame();
 }
 
-test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
+test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context, browserName }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await publishApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
   await plant(await contentFrame(t1, app), 'o15b');
+  const seer = await probe(context, t1, app);
+  await expectProbeSees(seer, 'o15b', browserName);
+  await seer.page().close();
   const order: string[] = [];
   t1.on('request', (r) => {
     const u = new URL(r.url());
@@ -115,7 +121,12 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
 });
 
-test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
+// O-16 without any sign-out: alice leaves an app origin with data in this
+// profile, and bob signs in from a fresh navigation (the CP revokes alice's
+// session, a different user's, on bob's sign-in). Only the dashboard's
+// user-change rule (App.tsx: other users' recorded origins are cleared
+// before this user's inventory renders) can clear it.
+test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context, browserName }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   const app = await publishApp(p1, await machineId(p1, 'b'));
@@ -123,13 +134,18 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   await open(p1, app);
   await plant(await contentFrame(p1, app), 'o16');
   await p1.close(); // no sign-out
+  // Precondition: the probe sees alice's data, so an empty store cannot pass.
+  const before = await probeSignedOut(context, app);
+  await expectProbeSees(before, 'o16', browserName);
+  await before.page().close();
   const p2 = await context.newPage();
-  await p2.goto(D);
-  await p2.getByRole('button', { name: 'Sign out' }).click();
-  await expect(p2.getByRole('link', { name: 'Sign in' })).toBeVisible();
-  await signIn(p2, 'bob');
+  await p2.goto(`${D}/auth/login?return_to=%2F`);
+  await p2.locator('button[data-sub="bob"]').click();
+  await expect(p2.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
+  // The machine list is bob's view: by now the rule has run, or never will.
   await expect(p2.getByRole('heading').first()).toBeVisible();
-  expect((await storageOf(await probeSignedOut(context, app))).local, SECURE).not.toContain('canary-o16');
+  const after = await storageOf(await probeSignedOut(context, app));
+  expect([...after.local, ...after.caches, ...after.idb], SECURE).not.toContain('canary-o16');
 });
 
 test('the clear frame obeys only D: another app cannot make it clear', async ({ page, context }) => {

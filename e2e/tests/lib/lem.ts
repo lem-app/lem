@@ -262,6 +262,19 @@ export async function plant(f: Frame, tag: string): Promise<void> {
   }, tag);
 }
 
+/** Precondition for a storage check: the probe sees what plant() put in each
+ * store, so a probe that cannot see a store fails here instead of making the
+ * later "it is gone" vacuous. WebKit keeps a top-level page and a framed one
+ * of one origin in separate IndexedDB partitions (measured), so there the
+ * probe is blind to the app's IndexedDB and that store is no evidence
+ * (e2e/README.md, "What the browser suite does not prove"). */
+export async function expectProbeSees(f: Frame, tag: string, browserName: string): Promise<void> {
+  const s = await storageOf(f);
+  expect(s.local, 'precondition: the probe sees localStorage').toContain(`canary-${tag}`);
+  expect(s.caches, 'precondition: the probe sees CacheStorage').toContain(`canary-${tag}`);
+  if (browserName !== 'webkit') expect(s.idb, 'precondition: the probe sees IndexedDB').toContain(`canary-${tag}`);
+}
+
 /** What a page on an origin sees in its storage. */
 export interface Storage {
   local: string[];
