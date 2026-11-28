@@ -339,13 +339,22 @@ type TerminalProvider interface {
     // Create is idempotent on id: if lem-<id> already exists on the current server, it returns its status.
     Create(ctx context.Context, id string, spec TerminalSpec) (TerminalStatus, error)
     // Observe uses one tmux call. Unreachable tmux gives err=unavailable and no state changes.
-    // orphans lists lem-trm_* sessions with no row.
-    Observe(ctx context.Context, ids []string) (map[string]TerminalStatus, []string /*orphans*/, error)
+    // recorded is what the agent recorded for each terminal, keyed by ID (session name, initial
+    // pane, server PID and start time, boot ID): the §4.1.2 positive-evidence rules compare
+    // against it. orphans lists lem-trm_* sessions with no entry.
+    Observe(ctx context.Context, recorded map[string]TerminalLocal) (map[string]TerminalStatus, []string /*orphans*/, error)
     // Stop is idempotent: an absent session returns nil.
     Stop(ctx context.Context, id string) error
     Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
+    // Adopt records a surviving session's local facts (its first pane as the initial pane, the
+    // current server, the boot ID): for adoption after state loss (§8) and for a terminal.create
+    // interrupted after new-session (§3.4 restart rule).
+    Adopt(ctx context.Context, id string) (TerminalStatus, error)
 }
 ```
+
+`Create` and `Adopt` return the local facts in `TerminalStatus.Local` (never sent) for the agent to
+persist.
 
 A later container provider returns `podman exec -it … tmux attach …` from `Attach`, and the interface does not change.
 
