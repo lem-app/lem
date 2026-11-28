@@ -405,11 +405,21 @@ new-session -d -P -F '#{pane_id} #{pid}' -s lem-<id> -x C -y R -c <cwd> -- <shel
 - argv has at least two elements, so tmux execs it directly; a single-element argv runs through `sh -c` [V tmux 3.4].
 - The agent records the initial pane ID and the server PID, then runs `set-option -p -t <pane> remain-on-exit on` on that pane only [V tmux 3.4].
 
-**Observe.** One call:
+**Observe.** One client invocation of two commands, with `-u` like every client:
 
 ```text
-list-panes -a -F '#{session_name}\t#{pane_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pid}'
+display-message -p 'lem|S|#{pid}|#{start_time}' ;
+list-panes -a -F 'lem|P|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{session_name}'
 ```
+
+- **Format.** Fields are separated by `|`, which tmux prints unchanged in any locale. Every line
+  starts with a fixed tag, and the session name, the only free text, comes last. A tab is not
+  used: without a UTF-8 locale tmux prints it as `_` [V tmux 3.3a], which is how the fork's share
+  code came to misread live shares. tmux escapes control characters in `-F` output, so a session
+  name cannot inject a line (review 1).
+- **Server line.** On a server with no sessions, `list-panes -a` fails with `no current target`
+  and prints nothing. The server line is printed regardless, so the server PID and `start_time`
+  that the rules below need are always known.
 
 - **Session with at least one live pane:** `running`.
   - Users may open windows and splits (the prefix is enabled), and the agent **never kills a session that still has a live pane**.
