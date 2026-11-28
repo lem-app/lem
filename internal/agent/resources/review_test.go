@@ -525,6 +525,64 @@ func TestIdempotencyIsPerPrincipal(t *testing.T) {
 	}
 }
 
+// Y1 (review 2): OperationReplay matches the request hash, the target, the
+// key and the finished state, not just the key.
+func TestOperationReplayClauses(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	raw, _ := doc(t, "RK", resource.OpTerminalStop, trm(id), `{}`)
+	if o := e.op("RK", resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
+		t.Fatalf("stop: %+v", o)
+	}
+	h := protocol.RequestHash(raw)
+	if !e.m.OperationReplay(owner, "RK", h, trm(id)) {
+		t.Fatal("exact replay refused")
+	}
+	other := h
+	other[0] ^= 1
+	for name, ok := range map[string]bool{
+		"other hash":   e.m.OperationReplay(owner, "RK", other, trm(id)),
+		"other key":    e.m.OperationReplay(owner, "RX", h, trm(id)),
+		"other target": e.m.OperationReplay(owner, "RK", h, trm(resource.NewID(resource.PrefixTerminal, time.Now()))),
+	} {
+		if ok {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// R1 (review 2): attachments opened while Close runs neither race its
+// WaitGroup nor outlive it.
+func TestCloseVsAttach(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if s, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, 80, 24); err == nil {
+					_ = s.Close()
+				}
+			}
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	e.m.Close()
+	close(stop)
+	wg.Wait()
+	if n := e.m.Attached(id); n != 0 {
+		t.Fatalf("%d attachments after Close", n)
+	}
+}
+
 // X26: the resource cap refuses a create with too_large.
 func TestMaxResources(t *testing.T) {
 	e := newEnv(t)

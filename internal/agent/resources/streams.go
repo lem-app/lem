@@ -122,13 +122,23 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 // every release.
 func (m *Manager) acquire(id string) func() (func(), string) {
 	return func() (func(), string) {
+		// The closed check and attWG.Add share the lock under which Close
+		// sets closed before it waits, so no Add can race Close's Wait
+		// (review 2 R1).
+		m.strMu.Lock()
+		if m.closed {
+			m.strMu.Unlock()
+			return nil, "agent is closing"
+		}
+		m.attWG.Add(1)
+		m.strMu.Unlock()
 		m.attMu.Lock()
 		if m.attached[id] >= m.cfg.MaxAttachments {
 			m.attMu.Unlock()
+			m.attWG.Done()
 			return nil, "attachment limit reached"
 		}
 		m.attached[id]++
-		m.attWG.Add(1)
 		m.attMu.Unlock()
 		m.touchAttached(id, true)
 		return func() {

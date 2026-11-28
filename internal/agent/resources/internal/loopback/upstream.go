@@ -155,7 +155,8 @@ func (u *Upstream) applyOrigin(h http.Header, method string, upgrade bool) error
 		h.Set("Origin", up)
 		return nil
 	}
-	safe := !upgrade && (method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions)
+	safe := !upgrade && (method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions) &&
+		!methodOverride(h)
 	if safe && len(vals) == 1 {
 		return nil
 	}
@@ -308,6 +309,20 @@ func headerValues(h http.Header, name string) []string {
 // hopByHop are the RFC 9110 §7.6.1 connection-specific headers.
 var hopByHop = []string{"connection", "proxy-connection", "keep-alive", "proxy-authenticate",
 	"proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
+
+// methodOverride reports whether h carries a method-override header,
+// which Express, Rails or Laravel would turn into another method: such a
+// request is unsafe for the Origin rule whatever its method (review 2).
+// Names are matched like every drop rule (normHeader).
+func methodOverride(h http.Header) bool {
+	for k := range h {
+		switch normHeader(k) {
+		case "x-http-method-override", "x-method-override", "x-http-method":
+			return true
+		}
+	}
+	return false
+}
 
 // normHeader folds a header name the way CGI, WSGI and Rack servers do
 // when they map it to HTTP_*: case-insensitively, with '_' equal to '-'.

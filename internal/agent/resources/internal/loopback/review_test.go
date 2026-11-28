@@ -150,6 +150,33 @@ func TestOriginRule(t *testing.T) {
 	}
 }
 
+// A safe method carrying a method-override header is unsafe for the
+// Origin rule (review 2): with a foreign Origin it is refused; with the
+// app's own origin it is rewritten and forwarded.
+func TestOriginRuleMethodOverride(t *testing.T) {
+	hits := make(chan string, 4)
+	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { hits <- r.Header.Get("Origin") })
+	for _, k := range []string{"X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method", "x_http_method_override"} {
+		req, _ := http.NewRequest("GET", "http://x/", nil)
+		req.Header[k] = []string{"DELETE"}
+		req.Header.Set("Origin", "https://evil.test")
+		if _, err := u.RoundTrip(req); resource.CodeOf(err) != resource.ErrPermissionDenied {
+			t.Fatalf("GET with %s and a foreign Origin: %v", k, err)
+		}
+	}
+	req, _ := http.NewRequest("GET", "http://x/", nil)
+	req.Header.Set("X-HTTP-Method-Override", "DELETE")
+	req.Header.Set("Origin", testAppOrigin)
+	resp, err := u.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("own origin with an override: %v", err)
+	}
+	_ = resp.Body.Close()
+	if o := <-hits; o != "http://"+target.String() || len(hits) != 0 {
+		t.Fatalf("upstream saw Origin %q", o)
+	}
+}
+
 // The Origin rule on WebSocket upgrades: a gorilla upgrader with its
 // default same-origin CheckOrigin accepts the app's own origin through
 // the agent; a foreign or null Origin is refused before the dial.
