@@ -81,6 +81,7 @@ type hooks struct {
 	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
+	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 }
 
 // Agent is one running host agent.
@@ -204,6 +205,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		// (ADR-0004 §9), so a version mismatch settles at the maximum.
 		if res.healthy {
 			delay = a.cfg.BackoffMin
+		}
+		if h := a.cfg.hooks.onBackoff; h != nil {
+			h(delay)
 		}
 		wait := jitter(delay)
 		select {

@@ -60,50 +60,63 @@ func noControl(t *testing.T, what, s string) {
 	}
 }
 
-// dialGaps closes n sessions, each after act, and returns the gaps
-// between the dials that followed.
-func dialGaps(h *harness, n int, act func(s *cpSession)) []time.Duration {
+// backoffDelays closes n sessions, each after act, and returns the
+// reconnect delay the agent chose after each (before jitter). Asserting on
+// the chosen delays, not on dial timing, keeps the test independent of how
+// long the fsynced status and enrollment writes take under load.
+func backoffDelays(t *testing.T, n int, act func(h *harness, s *cpSession)) []time.Duration {
+	var mu sync.Mutex
+	var delays []time.Duration
+	h := newHarness(t, harnessOpts{fakeClock: true, backoffMin: 10 * time.Millisecond, backoffMax: 160 * time.Millisecond,
+		hooks: hooks{onBackoff: func(d time.Duration) { mu.Lock(); delays = append(delays, d); mu.Unlock() }}})
 	for i := 0; i < n; i++ {
 		// The session's snapshot follows the point where the agent starts
 		// timing it, so a clock advance after it counts.
 		h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot")
-		act(h.session())
+		act(h, h.session())
 		h.nextSession()
 	}
-	h.cp.mu.Lock()
-	defer h.cp.mu.Unlock()
-	var gaps []time.Duration
-	for i := 1; i < len(h.cp.dialTimes); i++ {
-		gaps = append(gaps, h.cp.dialTimes[i].Sub(h.cp.dialTimes[i-1]))
-	}
-	return gaps
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]time.Duration(nil), delays...)
 }
 
-func backoffHarness(t *testing.T) *harness {
-	return newHarness(t, harnessOpts{fakeClock: true, backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond})
+func sameDelays(got, want []time.Duration) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // S1: a control plane that closes right after hello_ack is backed off
 // from, not redialled at the minimum forever.
 func TestBackoffIsNotResetByShortSessions(t *testing.T) {
-	h := backoffHarness(t)
-	gaps := dialGaps(h, 5, func(s *cpSession) { s.close(wire.CloseReauth) })
-	if last := gaps[len(gaps)-1]; last < 250*time.Millisecond {
-		t.Fatalf("backoff did not grow across sessions that closed at once: %v", gaps)
+	got := backoffDelays(t, 5, func(_ *harness, s *cpSession) { s.close(wire.CloseReauth) })
+	// Without a reset the n-th reconnect waits min * 2^(n-1), capped.
+	want := []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond, 160 * time.Millisecond}
+	if !sameDelays(got, want) {
+		t.Fatalf("delays %v, want %v", got, want)
 	}
 }
 
 // S1: a session that stayed up for healthySession resets the backoff.
 func TestBackoffIsResetByAHealthySession(t *testing.T) {
-	h := backoffHarness(t)
-	gaps := dialGaps(h, 5, func(s *cpSession) {
+	got := backoffDelays(t, 5, func(h *harness, s *cpSession) {
 		h.clock.Advance(healthySession + time.Second)
 		s.close(wire.CloseReauth)
 	})
-	for _, g := range gaps {
-		if g > 200*time.Millisecond {
-			t.Fatalf("healthy sessions did not reset the backoff: %v", gaps)
+	for _, d := range got {
+		if d != 10*time.Millisecond {
+			t.Fatalf("healthy sessions did not reset the backoff: %v", got)
 		}
+	}
+	if len(got) != 5 {
+		t.Fatalf("delays %v", got)
 	}
 }
 
@@ -111,13 +124,12 @@ func TestBackoffIsResetByAHealthySession(t *testing.T) {
 // never reset it, however long the session lived.
 func TestBackoffIsNotResetBySupersedeOrProtocolCloses(t *testing.T) {
 	for _, code := range []int{wire.CloseSuperseded, wire.CloseProtocol} {
-		h := backoffHarness(t)
-		gaps := dialGaps(h, 5, func(s *cpSession) {
+		got := backoffDelays(t, 5, func(h *harness, s *cpSession) {
 			h.clock.Advance(healthySession + time.Second)
 			s.close(code)
 		})
-		if last := gaps[len(gaps)-1]; last < 250*time.Millisecond {
-			t.Fatalf("close %d reset the backoff: %v", code, gaps)
+		if got[len(got)-1] != 160*time.Millisecond {
+			t.Fatalf("close %d reset the backoff: %v", code, got)
 		}
 	}
 }
