@@ -247,7 +247,7 @@ type Operation struct {
     Principal   string     `json:"principal"` // "<iss>|<sub>" or "local:uid=N" (P5)
     Kind        OpKind     `json:"kind"`
     Target      Ref        `json:"target"`   // the resource; for *.create, the new resource's Ref
-    RequestHash [32]byte   `json:"-"`        // SHA-256 of the canonical args, computed by the agent
+    RequestHash [32]byte   `json:"-"`        // SHA-256(D("lem-op-request-v1") ‖ request bytes as received), computed by the agent (§9)
     State       OpState    `json:"state"`
     Error       *Error     `json:"error,omitempty"`
     CreatedAt   time.Time  `json:"created_at"`
@@ -613,7 +613,7 @@ type Verifier interface {
     // ForConnection is a new hook replacing peer.Connection.Authorize(code) (connection.go:93-103).
     ForConnection(evidence []byte, binding ConnBinding) (Lease, error)
     // ForOperation must check that the permit binds exactly this key and this RequestHash.
-    // The agent computes reqHash itself from the canonical args it will execute.
+    // The agent computes reqHash itself over the request bytes it received (§9), before parsing them.
     ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error)
     Owner() Principal // pinned at enrollment
 }
@@ -794,10 +794,25 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 | `heartbeat` | both | `ts` |
 | `inventory.snapshot` | A→C | `state_id`, `seq`, `resources:[InventoryItem]`. Replaces the control plane's *view*; it is never a delete instruction. |
 | `inventory.ack` | C→A | `seq` |
-| `operation.request` | C→A | `key`, `kind`, `target`, `args`, `permit`. `args` per kind is listed below the table. |
+| `operation.request` | C→A | `request`, `permit`. `request` carries the operation request document, which holds `key`, `kind`, `target` and `args` (below). |
 | `operation.result` | A→C | `key`, `op_id`, `state`, `target?`, `error?:{code,message,retryable}`. Sent on accept (`queued`/`running`) and on finish. |
 | `policy.revoke` | C→A | `epoch`, `permit_ids[]` |
 | `disconnect` | both | `code`, `reason` |
+
+**Operation request document and RequestHash** (ADR-0002 §8.2):
+
+- The operation request is one JSON document, `{key, kind, target, args}`. The control plane treats
+  it as opaque bytes. It computes `rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)` and
+  puts `rqh` in the operation permit.
+- It relays those exact bytes unchanged, as the base64url string `request`, so that no JSON
+  re-serialisation can alter them.
+- The agent hashes the bytes it received and verifies the permit against that hash. Only then does
+  it parse the document, strictly: one object, duplicate members rejected, at most 16 KiB. The
+  document's `key` must equal the permit's `opk`.
+- The idempotency key and the target live inside the document, so the hash covers them. There is no
+  canonical form, so "absent versus empty", lists, maps and Unicode need no rule. A resend reuses
+  the same bytes.
+- `internal/protocol` implements this as `RequestHash` and `PermitVerifier.ForOperationRequest`.
 
 `operation.request` `args` by kind:
 
