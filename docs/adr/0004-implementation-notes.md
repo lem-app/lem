@@ -364,3 +364,28 @@ failed each time:
 **F13. Imported-code flake.** `internal/agent/peerset` `TestDeadlineDoneBeatsExpiry`, untouched
 since the verbatim import, failed in 2 of the 4 full gates run for this work and passed 30 of 30
 alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under load.
+*Integration: `peerset` had no importer and was removed with its test (docs/fork/UPSTREAM.md).*
+
+## G. Integration (`integration/alpha-slice`)
+
+- **G1. Origins come from `hello_ack`** (ADR-0002 notes N1, a contract change): `SetOrigins`
+  replaces F10's configuration gap. Until the first `hello_ack` the suffix is empty and every
+  `Origin` is foreign, which fails closed. `Origins.Scheme` is gone (always https); `AppOrigin`
+  is `protocol.OriginHost` plus the port, checked against the shared vectors (N2).
+- **G2. C6 is done.** The framing lives in `internal/agent/hostagent/streams.go`; nothing of
+  the fork's `streamtype` HTTP, WebSocket, TCP or file handlers is left (they and `localdns`
+  were deleted, so T23's mDNS resolver is gone too; the agent opens no TCP listener).
+- **G3. C3 is settled by the ruling:** the app's own origin is rewritten to the upstream's, and
+  gorilla's default `CheckOrigin` passes (`TestOriginRuleWebSocket`; end to end,
+  `TestForeignOriginIsRefusedByTheAgent` in `e2e/probe`).
+- **G4. E2 items now covered:** T22 (a SYN without `type` gets the uniform `not_found`,
+  `hostagent` `TestN18StreamAdmission`), T23 (above), T32 through the transport (`policy.revoke`
+  → `PolicyRevoke` → `PolicyChanged` → `Lease.Done()` closes the streams; `hostagent`
+  `TestRevocationMidSessionSurvivesRestart`). T4's process-level ⊕ run is the harness's
+  `TestTerminalSurvivesAgentRestart`, with lem-tmux and the agent in sibling containers as two
+  units of one user session.
+- **G5. The unit template** `lem-agent.service` has `RestartPreventExitStatus=3` (`TestUnits`).
+- **G6. The harness's stand-in for `systemd --user`** is `e2e/userd`: it runs each unit from the
+  embedded templates (`ExecStart`, `RuntimeDirectory`, `Restart`, `RestartSec`,
+  `RestartPreventExitStatus`, with `%t`, `%E`, `@TMUX_BIN@`, `@LEM_BIN@` filled in), places
+  `tmux.conf`, and binds `%t/systemd/private`, which is all `tmux.SystemdUserRunning` checks.

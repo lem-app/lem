@@ -905,3 +905,62 @@ message's shape, the contract wins; those items are marked **(wire)**.
 - `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
   there is no local socket (YAGNI).
 - pion's mDNS default is kept (ADR-0001's open item stays open).
+
+## N. Integration (`integration/alpha-slice`)
+
+Readings and changes made while joining the agent's transport and resource sides with the live
+control plane. **Contract** marks a change to the wire contract; each was made in schema, Go
+types, generated vectors and catalogue together.
+
+1. **Contract: `hello_ack` carries the resource-origin configuration.** The agent needs the
+   origin suffix, and the resource origins' explicit port if there is one, to compute an app's
+   own origin for ADR-0003 §6.2's `Origin` rule; enrollment delivers neither (ADR-0004 notes
+   F10's gap). `hello_ack` gains `origin_suffix` (required; the CP's own LDH rule, at most 200
+   bytes) and `origin_port` (optional; 1–65535, never 443, which the CP refuses). It is the
+   smallest change that keeps the values on the authenticated channel and before anything is
+   routed. `hello_ack` is frozen at v1; this amends v1 itself, which is acceptable only because
+   nothing has been released: from the first release on, a change like this is a new version.
+   The agent applies them (`Manager.SetOrigins`) before it raises the epoch, so every app
+   stream of the session has them, and does not persist them: no connection exists before a
+   session's `hello_ack`, and an established one keeps the values it had.
+2. **One derivation of an app's origin.** `resources.Origins.AppOrigin` is now
+   `"https://" + protocol.OriginHost(…)` plus `:origin_port` when set, the same string as
+   `lem-label.js` `resourceOrigin`. `protocol/vectors/origin-v1.json` gains full-origin cases
+   (`origins`), checked by `TestAppOriginVectors` (Go, the agent) and `lem-label.test.mjs`
+   (JavaScript, the browser), which the Go gate now runs. The `http` scheme option is gone: the
+   CP refuses an `http` origin (ADR-0003 §8.4 as amended).
+3. **The policy store is `state.json`.** M.7's interim `policy.json` is gone: the verifier reads
+   the resource side's `state.Store`, and the control channel writes it through
+   `Manager.HelloAck` and `Manager.PolicyRevoke` (which also prunes expired entries), each
+   followed by `PolicyChanged()`.
+4. **Operations.** M.9 is replaced: `VerifyOperationRequest` over the decoded bytes, then
+   `ApplyOperation` with the sealed `VerifiedOperation` (the same bytes; idempotency keys on
+   their RequestHash). The transport no longer decodes the document a second time; args the
+   contract refuses are the resource side's `invalid_argument`, with the key (ADR-0004 T12).
+5. **Streams.** The SWSP v4 framing that joins the router to the resource side is
+   `internal/agent/hostagent/streams.go`; its header comment gives the frames. Every step 1–5
+   refusal, the transport's or the resource side's, resets with the bytes of
+   `resource.NotFound()`; step-6 codes reset with fixed text (`unavailable`, `invalid
+   argument`, `permission denied` for the `Origin` rule's refusal of a WebSocket open). An HTTP
+   request the `Origin` rule refuses is a 403 response, an unreachable or foreign listener a
+   502, both with fixed bodies. `Origin` is passed to the loopback upstream unchanged; the
+   transport adds nothing (no `X-Forwarded-For`: no client address is passed, ADR-0004 notes
+   C4). The attach and the dial run on the stream's own goroutine, never on the data channel's
+   receive path.
+6. **`lease.extend` right after `hello_ack`** for connections of the previous session extends
+   them: leases are keyed by `cid` (control-live review 2). The harness's control-channel blip
+   test (`TestControlChannelBlipKeepsTheTerminal`) shows it end to end.
+7. **`lem enroll` refuses a removed machine's directory** (`ErrRevokedState`) before it makes a
+   key: the agent would refuse to start in it, and its `state.json` belongs to the removed
+   machine. The directory is moved aside, not cleared. `lem-agent.service` gains
+   `RestartPreventExitStatus=3`, the status M's revocation rule relies on.
+8. **`display.Args`** sanitises every argument that is not a number, boolean or time value
+   (agent-transport review 2, note 2).
+9. **Defect found: an empty first inventory snapshot was not stored** (`internal/cp/live`,
+   fixed with `TestEmptyFirstSnapshotIsStored`): a new machine stayed `not_reported`.
+10. **Gap, not built: removing a machine.** §10 and §11 have the owner remove a machine
+    (`status=revoked`, 4010); the hub's `MachineChanged` handles a revoked status, but neither
+    the contract nor the CP has a request that sets it, so "machine revoke closes live
+    terminals" cannot be exercised end to end. It needs a contract message (for example
+    `POST /v1/machines/{machine_id}/remove`, cookie-authenticated, owner, step-up, 204) and a
+    store method; left to the architect.
