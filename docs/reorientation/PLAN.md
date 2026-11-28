@@ -103,8 +103,14 @@ Still open before any outside user:
 - External review of the peer-binding protocol (ADR-0002).
 - Per-prefix share of the control-plane handshake cap.
 - Deployment (P7): nothing is deployed; `deploy/coturn` holds only a template.
-- Removal of the legacy trees (`server/`, `cloud/`, `web/local`, `web/remote`) and the
-  pre-reorientation backlog: awaiting the owner's go-ahead.
+- Done 2026-11-28 with the owner's go-ahead: the legacy trees (`server/`, `cloud/`,
+  `web/local`, `web/remote`) are removed and the pre-reorientation backlog is closed.
+  `README.md`, `CLAUDE.md`, `NOTICE` and `CONTRIBUTING.md` still describe the old stack
+  and await the owner's rewrite.
+- Tunnel v3's golden vectors (`protocol/tunnel-v3.json`) were removed with the legacy
+  code and were NOT turned into hardening tests against the fork, contrary to decision 3
+  and ADR-0001. They remain available at the tag `pre-reorientation` if that work is
+  wanted.
 
 Measured: coturn 4.6.2 checks a TURN credential's lifetime only at the first allocation, so
 a relayed session outlives its credential and no renewal is needed.

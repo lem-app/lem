@@ -125,12 +125,28 @@ has_header() {
 # in the mapping and still needs the header.
 declare -A IMPORTED=()
 load_imported() {
-  local map_script lem_path
-  map_script="$(dirname "${BASH_SOURCE[0]}")/fork-upstream.sh"
-  [[ -x "$map_script" ]] || return 0
-  while IFS=$'\t' read -r _ _ _ lem_path; do
+  # The list is committed (third_party/bitbang/imported-paths.txt) so the gate
+  # works without the upstream checkouts, e.g. on a CI runner. When the
+  # checkouts ARE present, the list is compared with the import mapping and
+  # any drift fails the gate, so the committed list cannot rot unnoticed.
+  local root list map_script lem_path
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  list="$root/third_party/bitbang/imported-paths.txt"
+  [[ -f "$list" ]] || { echo "missing $list" >&2; exit 1; }
+  while IFS= read -r lem_path; do
     [[ -n "$lem_path" ]] && IMPORTED["$lem_path"]=1
-  done < <("$map_script" map)
+  done < "$list"
+
+  map_script="$root/scripts/fork-upstream.sh"
+  if [[ -x "$map_script" ]] && "$map_script" map >/dev/null 2>&1; then
+    local expected
+    expected="$("$map_script" map | cut -f4 | while IFS= read -r lem_path; do
+      [[ -e "$root/$lem_path" ]] && printf '%s\n' "$lem_path"; done | sort)"
+    if [[ "$expected" != "$(sort "$list")" ]]; then
+      echo "third_party/bitbang/imported-paths.txt is out of date; regenerate it from scripts/fork-upstream.sh map" >&2
+      exit 1
+    fi
+  fi
 }
 
 # --- Exemption: vendored third-party files ---------------------------------
