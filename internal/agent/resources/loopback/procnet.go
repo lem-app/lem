@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package loopback
+
+import (
+	"encoding/binary"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// stListen is the TCP_LISTEN state as /proc/net/tcp prints it.
+const stListen = 0x0A
+
+// Socket is one row of /proc/net/tcp or /proc/net/tcp6.
+type Socket struct {
+	Addr  netip.Addr
+	Port  uint16
+	State uint8
+	UID   uint32
+}
+
+// ParseProcNet parses a /proc/net/tcp (v6=false) or tcp6 (v6=true) table.
+// The format is strict: a header line beginning "sl", then rows of at
+// least eight fields. Any malformed row fails the whole table, so the dial
+// guard refuses rather than decide on a partial view.
+func ParseProcNet(data []byte, v6 bool) ([]Socket, error) {
+	lines := strings.Split(string(data), "\n")
+	if len(lines) == 0 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "sl") {
+		return nil, fmt.Errorf("procnet: no header")
+	}
+	var out []Socket
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) < 8 || !strings.HasSuffix(f[0], ":") {
+			return nil, fmt.Errorf("procnet: malformed row %q", l)
+		}
+		addr, port, err := parseHexAddrPort(f[1], v6)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err := parseHexAddrPort(f[2], v6); err != nil {
+			return nil, err
+		}
+		st, err := strconv.ParseUint(f[3], 16, 8)
+		if err != nil || len(f[3]) != 2 {
+			return nil, fmt.Errorf("procnet: state %q", f[3])
+		}
+		uid, err := strconv.ParseUint(f[7], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("procnet: uid %q", f[7])
+		}
+		out = append(out, Socket{Addr: addr, Port: port, State: uint8(st), UID: uint32(uid)})
+	}
+	return out, nil
+}
+
+// parseHexAddrPort decodes "0100007F:1F90". The kernel prints each 32-bit
+// word of the address in host byte order.
+func parseHexAddrPort(s string, v6 bool) (netip.Addr, uint16, error) {
+	a, p, ok := strings.Cut(s, ":")
+	want := 8
+	if v6 {
+		want = 32
+	}
+	if !ok || len(a) != want || len(p) != 4 {
+		return netip.Addr{}, 0, fmt.Errorf("procnet: address %q", s)
+	}
+	port, err := strconv.ParseUint(p, 16, 16)
+	if err != nil {
+		return netip.Addr{}, 0, fmt.Errorf("procnet: port %q", p)
+	}
+	var b [16]byte
+	for i := 0; i < want/8; i++ {
+		w, err := strconv.ParseUint(a[8*i:8*i+8], 16, 32)
+		if err != nil {
+			return netip.Addr{}, 0, fmt.Errorf("procnet: address %q", a)
+		}
+		binary.NativeEndian.PutUint32(b[4*i:], uint32(w))
+	}
+	if v6 {
+		return netip.AddrFrom16(b), uint16(port), nil
+	}
+	return netip.AddrFrom4([4]byte(b[:4])), uint16(port), nil
+}
+
+// Tables is the pair of listener tables a lookup reads.
+type Tables struct {
+	TCP  []Socket
+	TCP6 []Socket
+}
+
+// ReadTables reads <procRoot>/net/tcp and tcp6. A missing tcp6 (IPv6
+// disabled) is an empty table; any other error fails.
+func ReadTables(procRoot string) (Tables, error) {
+	var t Tables
+	b, err := os.ReadFile(filepath.Join(procRoot, "net", "tcp"))
+	if err != nil {
+		return t, err
+	}
+	if t.TCP, err = ParseProcNet(b, false); err != nil {
+		return t, err
+	}
+	b, err = os.ReadFile(filepath.Join(procRoot, "net", "tcp6"))
+	if os.IsNotExist(err) {
+		return t, nil
+	}
+	if err != nil {
+		return t, err
+	}
+	t.TCP6, err = ParseProcNet(b, true)
+	return t, err
+}
+
+// Listener is the result of a lookup: no matching row (Found false), one
+// UID, or several different UIDs at the winning level (Ambiguous).
+type Listener struct {
+	Found     bool
+	UID       uint32
+	Ambiguous bool
+}
+
+var (
+	any4      = netip.IPv4Unspecified()
+	any6      = netip.IPv6Unspecified()
+	mapped127 = netip.MustParseAddr("::ffff:127.0.0.1")
+)
+
+// FindListener applies the §4.2 row-matching rule for a dial to a. Only
+// LISTEN rows on a's port count, and the first precedence level with a
+// match wins:
+//
+//  1. a row with exactly a, in the table for a's family;
+//  2. that family's wildcard (0.0.0.0 in tcp, :: in tcp6);
+//  3. only for IPv4: tcp6 rows for :: or ::ffff:127.0.0.1, because a
+//     dual-stack [::]:P socket serves 127.0.0.1:P but appears only in tcp6.
+//
+// Several rows at the winning level with different UIDs (SO_REUSEPORT)
+// are ambiguous.
+func FindListener(t Tables, a netip.AddrPort) Listener {
+	addr := a.Addr()
+	fam, wildcard := t.TCP, any4
+	if addr.Is6() {
+		fam, wildcard = t.TCP6, any6
+	}
+	levels := []func(Socket) bool{
+		func(s Socket) bool { return s.Addr == addr },
+		func(s Socket) bool { return s.Addr == wildcard },
+	}
+	tables := [][]Socket{fam, fam}
+	if addr.Is4() {
+		levels = append(levels, func(s Socket) bool { return s.Addr == any6 || s.Addr == mapped127 })
+		tables = append(tables, t.TCP6)
+	}
+	for i, match := range levels {
+		var l Listener
+		for _, s := range tables[i] {
+			if s.State != stListen || s.Port != a.Port() || !match(s) {
+				continue
+			}
+			if l.Found && s.UID != l.UID {
+				l.Ambiguous = true
+			}
+			l.Found, l.UID = true, s.UID
+		}
+		if l.Found {
+			return l
+		}
+	}
+	return Listener{}
+}
