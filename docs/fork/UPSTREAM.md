@@ -1,0 +1,154 @@
+# The BitBang fork: upstream tracking and patch ledger
+
+Lem's Go agent (`cmd/lem`, `internal/agent/`), control plane (`cmd/lem-control`,
+`internal/control/`) and browser runtime (`internal/control/web/`) are a fork
+of BitBang (ADR-0001). This file says how to compare them with upstream, and
+records every change Lem makes to an imported file. Licences and the path
+mapping are in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md).
+
+## Pins
+
+| Repository | Commit |
+|---|---|
+| richlegrand/bitbang-cli | `4d1610a5d68041298fe20431e04834974aaa0b84` (`0.5.4-2-g4d1610a`) |
+| richlegrand/bitbang-server | `dbad2a72e5f661e756140c8d33cc77516e17b0e5` |
+
+Upstream changes are pulled deliberately, never automatically. Moving a pin
+is its own reviewed change: update the SHAs here, in `THIRD_PARTY_NOTICES.md`
+and in `scripts/fork-upstream.sh`, and add a ledger entry for every file the
+sync touches.
+
+## Comparing with upstream
+
+`scripts/fork-upstream.sh` holds the executable path mapping. It reads the
+upstream checkouts with `git cat-file` at the pinned SHAs (their working
+trees do not matter) and never builds or runs upstream code. It expects the
+checkouts under `$LEM_UPSTREAM_DIR` (default `$HOME/dev/lem-upstream`):
+
+```bash
+git clone https://github.com/richlegrand/bitbang-cli    "$HOME/dev/lem-upstream/bitbang-cli"
+git clone https://github.com/richlegrand/bitbang-server "$HOME/dev/lem-upstream/bitbang-server"
+```
+
+```bash
+scripts/fork-upstream.sh map                 # every imported file: repo, sha, upstream path, Lem path
+scripts/fork-upstream.sh status              # which imported files differ from upstream at HEAD
+scripts/fork-upstream.sh diff internal/agent/peer/connection.go   # one file vs upstream
+scripts/fork-upstream.sh verify <rev>        # all imported files byte-identical at <rev>
+```
+
+`verify` passes only on the verbatim-import commit (`fork: import BitBang cli
+and server verbatim`; find it with `git log --grep 'import BitBang cli and
+server verbatim'`). It prints `files: 266  mismatches: 0` there.
+
+To review an upstream commit for cherry-picking, diff it in the upstream
+checkout, then map each path with `scripts/fork-upstream.sh map`.
+
+## Patch-ledger rule
+
+**Every change to an imported file is listed below with its reason**, in the
+same commit as the change. "Imported file" means any Lem path printed by
+`scripts/fork-upstream.sh map`. A change without a ledger entry is incomplete
+and should not pass review. The set of files `status` reports as modified or
+absent must equal the set the ledger accounts for.
+
+Group entries by commit. Name files individually unless a single mechanical
+rule covers the whole group, in which case state the rule and how to
+reproduce it.
+
+## Ledger
+
+### `fork: mechanical build fixes for the github.com/lem-app/lem module`
+
+Reason: build the imported code as one module, `github.com/lem-app/lem`, at
+the repository root. No behaviour change.
+
+| Files | Change |
+|---|---|
+| 107 `.go` files under `cmd/` and `internal/` (`git diff --name-only` of the commit) | Import paths: `github.com/richlegrand/bitbang-cli/internal/X` → `github.com/lem-app/lem/internal/agent/X`; `bitbang-server-go/internal/X` → `github.com/lem-app/lem/internal/control/X`. For 103 of them this is the only change. |
+| `internal/agent/peer/connection.go` | The rewritten local imports are placed above `github.com/pion/webrtc/v4`, where gofmt sorts them. |
+| `cmd/lem-control/main.go` | `//go:generate` directive: `-dir ../../internal/control/web/plugins -import github.com/lem-app/lem/internal/control/web/plugins`, because `web/` moved. |
+| `cmd/plugingen/main.go` | The usage comment repeating that directive, updated to match. |
+| `cmd/lem-control/plugins_test.go` | `webDir` → `../../internal/control/web`; the plugin import prefix passed to `GenerateImports` → `github.com/lem-app/lem/internal/control/web/plugins`. |
+| `internal/control/handler/static_stamp_test.go` | The real `web/` is now `../web`, not `../../web`, from the package directory. |
+
+Not imported files, created here: the root `go.mod` and `go.sum`, merged
+from both upstream modules and written by `go mod tidy`. Consequences for
+the server code: `gorilla/websocket` v1.5.3 → v1.5.4-0.20240701034025-d67f41855da4
+and `golang.org/x/sys` v0.42.0 → v0.47.0 (the CLI's versions; one module,
+higher version wins). `modernc.org/sqlite` becomes a direct requirement,
+which it already was in the code.
+
+### `fork: prune cmd/bitbang-metrics-dump`
+
+| Files | Change |
+|---|---|
+| `cmd/bitbang-metrics-dump/main.go`, `cmd/bitbang-metrics-dump/main_test.go` | Removed. The report's vertical slice drops metrics-dump; it is a standalone command nothing imports. Its 14 tests tested only it. |
+
+After these two commits `scripts/fork-upstream.sh status` reports 159 same,
+105 modified, 2 absent: the 107 import rewrites less the two pruned files.
+
+## Prune candidates (kept for now)
+
+Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
+carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
+it needs logic changes. Remove each with the change that replaces it, and
+list the removal above.
+
+Agent side:
+
+- `internal/agent/links`, `internal/agent/grant` — replaced by permits
+  (ADR-0002, ADR-0004 §12).
+- `internal/agent/pairing`, and the pairing paths in `internal/agent/peer`
+  and `cmd/lem` — ADR-0002 deletes pairing.
+- `internal/agent/share` (tmux share workers) — Lem's tmux provider borrows
+  patterns only (ADR-0004 §4.1).
+- `internal/agent/localdns` (mDNS) — not carried (ADR-0004 §4.2, T23).
+- `internal/agent/capbar`, `internal/agent/videohelper`,
+  `internal/agent/proxyweb`, `internal/agent/fileshare`,
+  `internal/agent/shellweb` — BitBang device pages and features outside the
+  alpha slice. `shellweb` loads xterm.js from a CDN without SRI (ADR-0001
+  defect 7).
+- `cmd/lem` itself: 7.4k lines of `bitbang` CLI wiring (`serve`, `connect`,
+  `cp`, `share`, `link`, `grant`, `devices`); to be replaced by a thin agent
+  main. `internal/agent/client` (the Go connector) goes with `connect`/`cp`
+  unless Lem keeps a CLI connector.
+- `cmd/bitbangbench` — a standalone throughput benchmark, not shipped by
+  upstream's release workflow. Separable today, but possibly useful for
+  measuring the hardened transport; kept on doubt.
+- `tests/e2e` — upstream's Playwright suite. It defaults to the hosted
+  `test.bitba.ng` (`BITBANG_TEST_SERVER`), so it must be re-pointed at the
+  Lem harness or replaced by it before anything runs it. Not run by
+  `scripts/go-test.sh`.
+
+Control-plane side:
+
+- `internal/control/pairing` and `/ws/pair`; `internal/control/plugin`,
+  `cmd/plugingen`, `cmd/lem-control/plugins_gen.go` (the plugin host is
+  empty at the pin); `internal/control/releases` (GitHub release polling);
+  the `/setup/` and `/firmware/` handlers.
+- `internal/control/web/sw.js` (the retired shared worker),
+  `internal/control/web/bootstrap.html` (bitba.ng's top page) and
+  `internal/control/web/favicon.png` (BitBang's logo).
+
+## Baseline test results
+
+`scripts/go-test.sh` builds the module in Docker and runs `go build`,
+`go vet` and `go test -count=1 ./...` with no route out of the container.
+At `fork: prune cmd/bitbang-metrics-dump`: **566 pass, 0 fail, 18 skip**
+(top-level tests; 32 packages with tests, 9 without). Before the prune it
+was 580 / 0 / 18, the same tests with the same outcomes as the P1-A spike's
+unmodified upstream runs (CLI 477 / 17, server 103 / 1). The 14 tests
+removed with metrics-dump account for the difference.
+
+The 18 skips: 15 tmux integration tests (no tmux in the image),
+`TestPrepareDirRefusesUnwritable` (the tests run as root, and root writes
+through any mode), `TestIntegration_RealServer_Connect` (needs
+`BITBANG_TEST_SERVER`, never set here) and
+`TestEveryPluginComesUpAgainstTheRealWeb` (no plugins at the pin). The
+tmux-backed share code is therefore untested here; installing tmux in the
+image would change the baseline and is left to the hardening work.
+
+The pion in-process e2e tests in `internal/agent/client` need a
+non-loopback interface: they pass on an `--internal` Docker network and time
+out (~15 s each) under `--network none`. That is expected.
