@@ -681,6 +681,17 @@ needs, filtered as for `http` (§4.2): `cookie` (from the resource origin's jar)
 browser. For `http` and `websocket`, the agent sends the route's literal upstream address
 (`Target.Addr`) as `Host`, as the fork already does [V `http.go:500`].
 
+*Ruling (architect, review 1): `Origin`.* For `http` and `websocket` the agent applies ADR-0003 §6.2's
+`Origin` rule, in `loopback.Upstream`:
+- **Own origin.** The app's own origin is computed from the agent's configuration and the lease's
+  principal and single resource, never from the stream open.
+- **Rewrite.** An exactly matching `Origin`, and the origin part of a same-origin `Referer`, become
+  the upstream's own origin, `http://<Target.Addr>`.
+- **Refuse.** An unsafe method or WebSocket upgrade with any other `Origin` present (`null`
+  included) is refused before the dial, with `permission_denied` (a 403 for the browser).
+- **Pass.** A safe method with a foreign `Origin`, and any request without one, are forwarded
+  unchanged.
+
 ```go
 func (r *Router) AdmitStream(l authz.Lease, typ string, res resource.Ref, mode AttachMode) (Binding, error)
 func (r *Router) AdmitOp(g authz.Grant, kind OpKind, target resource.Ref) error

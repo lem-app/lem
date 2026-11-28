@@ -279,9 +279,42 @@ What follows from attribution:
 
 - **Unattributed requests:** GET only, **with no cookies** and with `Origin: null`. This changes
   upstream's cookie-carrying fallback [V `:628`].
-- **Attributed non-GET requests** carry `Origin: http://<upstream literal authority>`. The browser
-  never shows the worker the real `Origin`, and apps with their own CSRF checks expect their own
-  origin.
+- **Attributed non-GET requests** carry `Origin: <this app origin>`, the worker's own origin. The
+  browser never shows the worker the real `Origin`. The agent then rewrites that exact value to the
+  upstream's own origin, because apps with their own CSRF checks expect their own origin (the
+  `Origin` rule below).
+  - *Amended by the architect's ruling on ADR-0004 review 1.* This bullet used to have the worker
+    send the upstream's literal authority itself. Under the rule below the agent would refuse that
+    value as foreign, so the worker sends its own origin instead.
+
+**The `Origin` rule** (architect's ruling, ADR-0004 review 1). It is applied by the agent
+(`loopback.Upstream`) to every `http` and `websocket` stream:
+
+1. **The app's own origin.** The agent computes it with §3 from its own configuration (cp_origin,
+   origin suffix, scheme, port), the lease's verified principal and the lease's single resource. It
+   is never taken from the stream open or from anything the browser sends.
+2. **Rewrites.** An `Origin` that is exactly that origin is rewritten to the upstream's own origin,
+   `http://<literal address>:<port>`. So is the origin part of a `Referer` that is exactly that
+   origin, or that origin followed by `/`. Only exact matches are rewritten.
+3. **Refusals.** For unsafe methods (anything other than GET, HEAD and OPTIONS) and for WebSocket
+   upgrades, a request whose `Origin` is present and different is **refused** before it reaches the
+   upstream. That includes `null` and another Lem app's origin. The browser gets a 403.
+4. **Pass-through.**
+   - A GET, HEAD or OPTIONS request with a foreign `Origin` (for example an unattributed
+     `Origin: null` GET) is forwarded with `Origin` unchanged.
+   - A request with no `Origin` is forwarded as it is.
+   - `Sec-Fetch-*` is left untouched.
+
+Why this is safe:
+- The rewrite fires only for requests this app's own documents made.
+- Other origins' requests go through their own workers or the network, never through this
+  connection.
+- Navigations are never forwarded (§6.1).
+
+The refusals are defence in depth for upstreams, typically dev servers, that have no CSRF check of
+their own. Tests: `internal/agent/resources/internal/loopback` `TestOriginRule`,
+`TestOriginRuleWebSocket` (gorilla's default same-origin check passes through the agent), and
+`internal/agent/resources` `TestOriginComputedFromLeaseResource`.
 
 **Firefox cost.** Firefox gives navigations an empty `clientId` [V `:606-607`]. Apps that suppress
 same-origin referrers (`<meta name=referrer content=no-referrer>`, or internal `rel=noreferrer`
