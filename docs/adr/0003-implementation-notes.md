@@ -118,6 +118,35 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   document, on Firefox, while a page of the app at `/` is open, is attributed (cookies ride);
   per-navigation tokens (LATER) close it.
 
+- **An own `__proto__` does not survive `postMessage`** (structured clone, Chromium): that O-06 case
+  is tested on parsed values (`lem-frame.test.mjs`, wire vectors), not through a real frame.
+- **External popups are a weak sender for O-04/O-05.** D's COOP `same-origin` is expected to sever
+  the opener of a cross-origin popup even when an app frame opened it (not isolated by a test), so
+  the popup specs pass on two layers. The specs that carry the mutation evidence use another app's
+  frame (`window.top.frames`) as the cross-origin sender, which COOP does not stop.
+- **Firefox and WebKit raced init.** The frame dropped a `prepare` that arrived while init's
+  WebCrypto host check was still running; messages are now handled in order behind init.
+- **Harness limits on Firefox** (Playwright, this container): a second connection in one app origin
+  (after a reload, or a second tab) gathers no candidates, as `e2e/README.md` already records, so
+  O-12, O-15 and the reload spec are `fixme` there; a synthetic paste event's `clipboardData` is ignored, so the paste
+  test is skipped there. On WebKit a frame refused by `frame-ancestors` keeps its URL, so O-10 checks
+  the document, not the URL.
+- **WebKit's style-src refusal on D** (review 1) is Playwright's own: its injected script adds
+  `<style>body {}</style>` to the page the first time a locator runs on WebKit (measured: an idle D
+  logs nothing for 3 s, a bare `evaluate` adds nothing, the first locator adds it, with no source
+  file; D's build creates no style element). D's `style-src 'self'` refuses it, as it should. O-14
+  now collects `securitypolicyviolation` in every frame (the event's target names the element) and
+  the engines' console lines, and leaves out exactly that element.
+- **Defect 6 narrowed, residual stated** in `internal/control/web/app-frame.js`: the `__bitbang`
+  globals, the PC handed to the page and the magic stream path are gone; app script still shares the
+  connection frame's realm and can reach the PC (§7).
+- **The existing e2e harness (`e2e/`, `scripts/e2e.sh`) targets the old bitba.ng flow**
+  (`bootstrap.js`, per-device labels, fragment routing). This branch replaces the runtime that flow
+  ran, so those specs no longer describe it; the integration task rewrites them. Not run here.
+- **`internal/control/handler/label.go`** (upstream's label host) still serves upstream's 16-character
+  labels and its own asset list; the new CP replaces it. Its Go tests still pass against the edited
+  files (they check only script tags they can see).
+
 ## D. What the control plane must serve
 
 For `LEM_PUBLIC_ORIGIN` = D (e.g. `https://app.lem.gg`) and `LEM_ORIGIN_SUFFIX` (e.g. `u.lem.gg`).
@@ -152,9 +181,9 @@ script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, 
 
 - **a-hosts:** `/__bb/start` → `label-start.html` (`script-src 'self'; frame-src 'self';
   frame-ancestors <D>`, `Referrer-Policy: same-origin`, `Origin-Agent-Cluster: ?1`); `/__bb/clear` →
-  `clear.html` (`script-src 'self'; frame-ancestors <D>`); `/__bitbang__/` + `runtime-common.js
+  `clear.html` (`script-src 'self'; frame-ancestors <D>`); `/__bitbang__/` + `label-sw.js runtime-common.js
   app-frame.js connection.js lem-frame.js lem-label.js lem-config.js lem-protocol.js lem-wire.js
-  lem-wire-frame.js device-shim.js ws-shim.js clear.js`; any other path → the start page.
+  lem-wire-frame.js device-shim.js ws-shim.js clear.js`; any other path outside `/__bb/` → the start page.
 - **r-hosts:** `/__bb/term` → `term.html` (`default-src 'none'; script-src 'self'; style-src 'self'
   'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors <D>`,
   `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js term.css connection.js lem-frame.js
