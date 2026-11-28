@@ -324,9 +324,9 @@ func (e *echoTerminal) Resize(c, r uint16) {
 	e.r.mu.Unlock()
 }
 
-func (e *echoTerminal) Close() error           { e.closed.Do(func() { close(e.done) }); return nil }
-func (e *echoTerminal) Done() <-chan struct{}  { return e.done }
-func (e *echoTerminal) Exit() []byte           { return []byte(`{"exit_code":0}`) }
+func (e *echoTerminal) Close() error          { e.closed.Do(func() { close(e.done) }); return nil }
+func (e *echoTerminal) Done() <-chan struct{} { return e.done }
+func (e *echoTerminal) Exit() []byte          { return []byte(`{"exit_code":0}`) }
 
 // fakeUpstreamServer is the app: GET /hello answers "hello", POST /echo
 // echoes the body, /ws is a WebSocket echo that reports the Origin it saw.

@@ -263,8 +263,10 @@ contract channel above carries them and the control plane never sees or relays t
 | `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `"session.hello"`; `cid` `id16` |
 
 The browser sends nothing on the data channel before it has received `session.hello` with its own
-`cid`, and closes the connection if the first frame is anything else. The host closes a
-connection whose peer speaks first (ADR-0002 §9 step 6).
+`cid`, and closes the connection if the first frame is anything else. A peer that speaks first
+gets one stream-0 frame, `{"type":"error","message":"protocol: frame before session.hello"}`,
+and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9
+step 6).
 
 ## Decoding
 

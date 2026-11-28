@@ -194,8 +194,10 @@ func Catalogue() []byte {
 	w("| Name | Direction | When | Fields |\n|---|---|---|---|\n")
 	w("| `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `\"session.hello\"`; `cid` `id16` |\n\n")
 	w("The browser sends nothing on the data channel before it has received `session.hello` with its own\n")
-	w("`cid`, and closes the connection if the first frame is anything else. The host closes a\n")
-	w("connection whose peer speaks first (ADR-0002 §9 step 6).\n")
+	w("`cid`, and closes the connection if the first frame is anything else. A peer that speaks first\n")
+	w("gets one stream-0 frame, `{\"type\":\"error\",\"message\":\"protocol: frame before session.hello\"}`,\n")
+	w("and the host closes the connection 250 ms later; nothing that peer sent is read (ADR-0002 §9\n")
+	w("step 6).\n")
 
 	w("\n## Decoding\n\n")
 	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")
