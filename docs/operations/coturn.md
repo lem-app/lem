@@ -42,7 +42,7 @@ the cid, so it cannot tell that the use is not the connection's. The template bo
 |---|---|---|
 | `user-quota` | 4 | One username is one connection. Each end allocates once per TURN URL: 2 ends × 2 relay URLs. A harvested credential holds at most 4 relays. Raise it if you list more relay URLs. |
 | `total-quota` | 1000 | The whole server's concurrent allocations. Size it for your users. |
-| `max-bps` | 1 250 000 B/s per session | About 10 Mbit/s: ample for a terminal and most app UIs, and a ceiling on a stolen session. |
+| `max-bps` | 1 250 000 B/s per session | About 10 Mbit/s: ample for a terminal and most app UIs, and a ceiling on a stolen session. It is also the ceiling on a relayed transfer: measured in the e2e harness, 100 MB takes about 80 s each way over a forced relay. Raise it (and `bps-capacity`) for users who move large files over relayed connections. |
 | `bps-capacity` | set it | The server's total. |
 | `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, mapped, NAT64, ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** |
 | `no-multicast-peers`, `no-tcp-relay` | on | No multicast; no TCP relaying (RFC 6062) to arbitrary TCP services. WebRTC needs neither. |
