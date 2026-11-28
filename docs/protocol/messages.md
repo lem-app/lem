@@ -19,10 +19,10 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 |---|---|---|---|
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
-| [http](#http) | 18 | 256 KiB | `/v1/` in the path |
+| [http](#http) | 19 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 11 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 4 | 16 KiB | the carrying channel's |
-| **total** | **65** | | |
+| **total** | **66** | | |
 
 ## control
 
@@ -97,6 +97,7 @@ No envelope: the endpoint names the body.
 | `operation.create.response` | cp→browser | `202`. the request was relayed; results arrive as signaling operation.result | `key` `str16` | — | this contract |
 | `machine.list.response` | cp→browser | `GET /v1/machines → 200`. the dashboard's machine list | `machines` array of {machine_id: `str16`, alias: `label`, status: `"active"` \| `"revoked"`, online: boolean, key_version: `key_version`, last_seen?: `unix_ms`} (0..1000) | — | ADR-0002 §4; ADR-0004 §8 |
 | `resource.list.response` | cp→browser | `GET /v1/machines/{machine_id}/resources → 200`. the CP's cached view of one machine; unknown lists resources absent since a state_id change | `machine_id` `str16`; `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `unknown` array of `resource_ref` (0..1000) | — | ADR-0004 §8, T37 |
+| `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin` | — | ADR-0002 §4 |
 | `session.response` | cp→browser | `GET /v1/session → 200 (401 unauthenticated when signed out)`. the dashboard asks who is signed in: user_id is the viewing user (the ADR-0003 §3 label input), tenant_id the personal tenant an approval names, auth_time decides whether approval needs step-up first | `user_id` `str16`; `tenant_id` `str16`; `display_name` string text 1..128 B; `auth_time` `unix_ms` | — | ADR-0002 §4; ADR-0003 §3; 0003-implementation-notes.md |
 | `auth.logout.request` | browser→cp | `POST /auth/logout (answers 204)`. sign-out, sent with keepalive before teardown; the body is empty | empty body | — | ADR-0002 §10; ADR-0003 §9.4 |
 | `problem` | cp→any | `4xx/5xx, application/problem+json`. every error; an unknown and an unauthorised resource get the identical not_found body | `type` `"about:blank"`; `title` string text 1..64 B; `status` integer 400..599; `code` `"bad_request"` \| `"unauthenticated"` \| `"reauth_required"` \| `"forbidden_origin"` \| `"not_found"` \| `"conflict"` \| `"too_large"` \| `"rate_limited"` \| `"unavailable"` \| `"internal"` \| `"authorization_pending"` \| `"slow_down"` \| `"expired_token"` \| `"access_denied"` | — | ADR-0002 §4; RFC 9457 |

@@ -111,6 +111,7 @@ func init() {
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
+		{"me.response", MeResponse{}},
 		{"session.response", SessionResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"problem", Problem{}},
 	} {
@@ -267,6 +268,7 @@ func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDe
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*SessionResponse) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
@@ -355,7 +357,7 @@ func init() {
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
 		{"unavailable", "Unavailable", 503}, // an outage: retry later
-		{"internal", "Internal error", 500},  // a bug: retrying will not help
+		{"internal", "Internal error", 500}, // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},

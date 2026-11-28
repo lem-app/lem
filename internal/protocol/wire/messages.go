@@ -467,6 +467,22 @@ type MachineSummary struct {
 	LastSeen   *int64 `json:"last_seen,omitempty"`
 }
 
+// MeUser is the signed-in user as GET /v1/me shows it.
+type MeUser struct {
+	ID     string `json:"id"`
+	Issuer string `json:"issuer"`
+	Email  string `json:"email,omitempty"`
+	Name   string `json:"name"`
+}
+
+// MeResponse is GET /v1/me: the dashboard's view of who is signed in.
+type MeResponse struct {
+	User        MeUser `json:"user"`
+	Tenant      Tenant `json:"tenant"`
+	StepUpFresh bool   `json:"step_up_fresh"`
+	CPOrigin    string `json:"cp_origin"`
+}
+
 // SessionResponse is GET /v1/session: who the dashboard is signed in as.
 type SessionResponse struct {
 	UserID      string `json:"user_id"`
