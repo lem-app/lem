@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The end-to-end topology. Run it through scripts/e2e.sh, which builds the
+# images from this checkout, brings this up, runs the Playwright service and
+# tears everything down (containers, network, volumes).
+#
+# Containment: one `internal` network (no route to the internet), no
+# published ports, no bind mounts, no Docker socket, no --privileged, no
+# host networking. Every container resolves through `dns`, which has no
+# upstream and logs every query for the egress tests. Certificates are made
+# fresh by `certs` into a volume on every run.
+
+name: lem-e2e
+
+networks:
+  e2e:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.231.0/24
+
+volumes:
+  certs: {}
+  logs: {}
+
+x-image: &image
+  context: ..
+  dockerfile: e2e/images/Dockerfile
+
+x-common: &common
+  dns: [172.30.231.2]
+  # No search domains: Docker would otherwise copy the host's (a tailnet
+  # name, say) into every container, and each unqualified miss would then
+  # be retried as <name>.<host's domain>.
+  dns_search: ["."]
+  security_opt: ["no-new-privileges:true"]
+
+# Each listener is one `lem serve` process with its own identity (-home),
+# logging to /logs/<container>-<listener>.log. The tests read the device URL
+# from those logs.
+x-agent: &agent
+  <<: *common
+  build: { <<: *image, target: agent }
+  image: lem-e2e-agent:local
+  init: true
+  volumes: ["certs:/certs:ro", "logs:/logs"]
+  depends_on:
+    certs: { condition: service_completed_successfully }
+    dns: { condition: service_started }
+    nginx: { condition: service_started }
+    control: { condition: service_started }
+    testapp: { condition: service_started }
+
+services:
+  certs:
+    build: { <<: *image, target: certs }
+    image: lem-e2e-certs:local
+    network_mode: none
+    volumes: ["certs:/certs", "logs:/logs"]
+
+  dns:
+    <<: *common
+    build: { <<: *image, target: dns }
+    image: lem-e2e-dns:local
+    volumes: ["logs:/logs"]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    networks:
+      e2e: { ipv4_address: 172.30.231.2 }
+
+  nginx:
+    <<: *common
+    build: { <<: *image, target: nginx }
+    image: lem-e2e-nginx:local
+    volumes: ["certs:/certs:ro"]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    networks:
+      e2e: { ipv4_address: 172.30.231.10 }
+
+  control:
+    <<: *common
+    build: { <<: *image, target: control }
+    image: lem-e2e-control:local
+    environment:
+      COTURN_HOST: turn.test
+      COTURN_SECRET: e2e-turn-secret
+      # COTURN_TTL and TURN_MAX_ACTIVE are left unset on purpose: the TURN
+      # tests check what the binary does by default.
+      TRUST_PROXY_HEADERS: "true"
+      LOG_LEVEL: DEBUG
+      VERSION_REPOS: ""
+    networks:
+      e2e: { ipv4_address: 172.30.231.11 }
+
+  coturn:
+    <<: *common
+    build: { <<: *image, target: coturn }
+    image: lem-e2e-coturn:local
+    networks:
+      e2e: { ipv4_address: 172.30.231.12 }
+
+  testapp:
+    <<: *common
+    build: { <<: *image, target: testapp }
+    image: lem-e2e-testapp:local
+    environment:
+      PORTS: "8080,8081"
+    networks:
+      e2e: { ipv4_address: 172.30.231.13 }
+
+  # Machine A: a terminal and one app.
+  agent-a:
+    <<: *agent
+    environment:
+      SSL_CERT_FILE: /certs/ca.crt
+    command:
+      - sh
+      - -c
+      - |
+        serve() { name=$$1; shift; lem serve "$$@" -home /data/$$name -server lem.test -nocode -noqr >/logs/agent-a-$$name.log 2>&1 & }
+        serve shell shell -disable-shell-mirror
+        serve app proxy app.local:8080
+        wait
+    networks:
+      e2e: { ipv4_address: 172.30.231.21 }
+
+  # Machine B: a terminal, the same app, a two-target proxy (for the target
+  # resolver and routing tests) and a victim terminal for the eviction test.
+  agent-b:
+    <<: *agent
+    environment:
+      SSL_CERT_FILE: /certs/ca.crt
+    command:
+      - sh
+      - -c
+      - |
+        serve() { name=$$1; shift; lem serve "$$@" -home /data/$$name -server lem.test -nocode -noqr >/logs/agent-b-$$name.log 2>&1 & }
+        serve shell shell -disable-shell-mirror
+        serve app proxy app.local:8080
+        serve multi proxy app.local:8080,app.local:8081
+        serve victim shell -disable-shell-mirror
+        wait
+    networks:
+      e2e: { ipv4_address: 172.30.231.22 }
+
+  # An agent that has NOT been given the CA. A verifying agent must refuse
+  # the signaling server's certificate and never register (ADR-0001 #1).
+  agent-untrusted:
+    <<: *agent
+    command:
+      - sh
+      - -c
+      - lem serve shell -home /data/untrusted -server lem.test -nocode -noqr -disable-shell-mirror >/logs/agent-untrusted-shell.log 2>&1
+    networks:
+      e2e: { ipv4_address: 172.30.231.23 }
+
+  playwright:
+    <<: *common
+    build: { <<: *image, target: playwright }
+    image: lem-e2e-playwright:local
+    profiles: ["run"]
+    init: true
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      E2E_PROJECTS: ${E2E_PROJECTS:-}
+    volumes: ["certs:/certs:ro", "logs:/logs:ro"]
+    depends_on:
+      agent-a: { condition: service_started }
+      agent-b: { condition: service_started }
+      agent-untrusted: { condition: service_started }
+      coturn: { condition: service_started }
+    networks:
+      e2e: { ipv4_address: 172.30.231.30 }

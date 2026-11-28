@@ -1,0 +1,16 @@
+{
+  "name": "lem-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Lem end-to-end harness: Playwright specs run inside the e2e topology (see e2e/README.md).",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "test": "playwright test",
+    "type-check": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "26.6.5",
+    "typescript": "5.9.3"
+  }
+}

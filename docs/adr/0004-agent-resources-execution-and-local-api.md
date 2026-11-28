@@ -639,7 +639,13 @@ Rules:
 
 - `terminal`: `{type:"terminal", resource:"trm_…", mode:"control", cols, rows}`;
 - `http`: `{type:"http", resource:"app_…", method, pathname, headers}`;
-- `websocket`: `{type:"websocket", resource:"app_…", pathname}`.
+- `websocket`: `{type:"websocket", resource:"app_…", pathname, headers}`.
+
+*Erratum (ADR-0003 revision 2).* The `websocket` open carries the request headers the upstream
+needs, filtered as for `http` (§4.2): `cookie` (from the resource origin's jar), `origin` and
+`sec-websocket-protocol`. The agent dials with them and returns the selected subprotocol to the
+browser. For `http` and `websocket`, the agent sends the route's literal upstream address
+(`Target.Addr`) as `Host`, as the fork already does [V `http.go:500`].
 
 ```go
 func (r *Router) AdmitStream(l authz.Lease, typ string, res resource.Ref, mode AttachMode) (Binding, error)

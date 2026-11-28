@@ -119,7 +119,8 @@ Agent side:
 - `tests/e2e` — upstream's Playwright suite. It defaults to the hosted
   `test.bitba.ng` (`BITBANG_TEST_SERVER`), so it must be re-pointed at the
   Lem harness or replaced by it before anything runs it. Not run by
-  `scripts/go-test.sh`.
+  `scripts/go-test.sh`, nor by the Lem harness (`e2e/`, `scripts/e2e.sh`),
+  which leaves these files untouched.
 
 Control-plane side:
 
