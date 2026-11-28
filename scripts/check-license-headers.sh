@@ -157,10 +157,45 @@ load_imported() {
   done < <("$map_script" map)
 }
 
+# --- Exemption: vendored third-party files ---------------------------------
+# Files copied verbatim from a third-party package (xterm.js, say) keep their
+# own licence (THIRD_PARTY_NOTICES.md section 3) and must NOT gain an AGPL
+# header. The list is third_party/vendored.sha256, which pins each file's
+# content: a listed file is exempt only while it matches its hash, and a
+# mismatch fails the gate. An edited vendored file, or a new file beside
+# them, therefore gets no exemption until a reviewed manifest change says so.
+readonly VENDORED_MANIFEST='third_party/vendored.sha256'
+declare -A VENDORED=()
+vendored_drift=()
+load_vendored() {
+  local want path got
+  [[ -f "$VENDORED_MANIFEST" ]] || return 0
+  while read -r want path; do
+    [[ -z "$want" || "$want" == '#'* ]] && continue
+    got="$(sha256sum -- "$path" 2>/dev/null | cut -d' ' -f1)"
+    if [[ "$got" == "$want" ]]; then
+      VENDORED["$path"]=1
+    else
+      vendored_drift+=("$path")
+    fi
+  done <"$VENDORED_MANIFEST"
+}
+
 main() {
   load_imported
+  load_vendored
   local checked=0 skipped=0 file
   local -a missing=()
+
+  if [[ ${#vendored_drift[@]} -gt 0 ]]; then
+    printf '\n%s\n' "Vendored file(s) missing or not matching $VENDORED_MANIFEST:"
+    for file in "${vendored_drift[@]}"; do
+      printf '  %s\n' "$file"
+      annotate_error "$file"
+    done
+    printf '\n%s\n' "Re-vendor the pinned version, or record the change there and in THIRD_PARTY_NOTICES.md."
+    return 1
+  fi
 
   while IFS= read -r -d '' file; do
     if is_excluded_dir "$file" || is_excluded_file "$file"; then
@@ -168,7 +203,7 @@ main() {
       continue
     fi
 
-    if [[ -n "${IMPORTED[$file]:-}" ]]; then
+    if [[ -n "${IMPORTED[$file]:-}" || -n "${VENDORED[$file]:-}" ]]; then
       skipped=$((skipped + 1))
       continue
     fi

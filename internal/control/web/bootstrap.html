@@ -25,29 +25,6 @@
          which maps favicon.ico → favicon.png. -->
     <link rel="icon" type="image/png" href="/__bitbang__/favicon.ico">
     <script src="/__bitbang__/runtime-common.js"></script>
-    <script>
-        // !debug (fragment flag, see CONVENTIONS.md) loads eruda -- a floating
-        // console/network/storage panel for mobile, where browser DevTools
-        // aren't available. Loaded async so it doesn't block the connection
-        // sequence, and from here rather than bootstrap.js so it is up before
-        // anything there runs.
-        (function () {
-            if (!parseUrlFlags().debug) return;
-            const s = document.createElement('script');
-            // An exact version, with its hash: a changed file is refused
-            // rather than run with the access code in this page's URL.
-            // label-sw.js loads the same one into device pages.
-            s.src = 'https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.js';
-            s.integrity = 'sha384-weDBY9jeIj4NqaiZF9f6PMAMMY4lIu+0CAI+TjBIE73RctCQOxDoEHltYnstRszI';
-            s.crossOrigin = 'anonymous';
-            s.onload = () => {
-                if (!window.eruda) return;
-                eruda.init();
-                eruda.position({ x: window.innerWidth - 60, y: window.innerHeight - 60 });
-            };
-            document.head.appendChild(s);
-        })();
-    </script>
     <style>
         * {
             margin: 0;

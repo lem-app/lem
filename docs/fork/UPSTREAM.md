@@ -115,6 +115,19 @@ decision (system store plus `LEM_CA_FILE`, see "Agent TLS trust").
 | `internal/agent/client/e2e_harness_test.go` | `newFakeSignaling(t)` writes the relay's certificate to a temp file and sets `LEM_CA_FILE` to it, so listener and connector verify it; the comments that described the skip are updated. |
 | `internal/agent/client/{cp,dial,reject,shell,tcp}_e2e_test.go` | `newFakeSignaling()` → `newFakeSignaling(t)` (8 call sites). |
 
+### `fix(web): vendor xterm.js, drop eruda (ADR-0001 #7)`
+
+Reason: ADR-0001 defect 7 and ADR-0003 §9.1. No runtime or device page
+loads anything from a third party.
+
+| Files | Change |
+|---|---|
+| `internal/agent/shellweb/static/index.html` | The jsDelivr `xterm.min.css`, `xterm.min.js` and `addon-fit.min.js` tags point at the vendored package files under `vendor/` (same versions; the package's own `lib/xterm.js`, `css/xterm.css`, `lib/addon-fit.js`, not jsDelivr's re-minified copies). |
+| `internal/agent/shellweb/static/shell.js` | The load-failure message no longer blames the CDN. |
+| `internal/agent/shellweb/shellweb.go` | Package comment: xterm.js is vendored, not loaded from a CDN. |
+| `internal/control/web/bootstrap.html` | The `!debug` eruda loader (a jsDelivr script) removed. Nothing depends on it: it only opened a debugging panel. |
+| `internal/control/web/label-sw.js` | `pagePreamble` no longer injects eruda into device pages under `!debug`; `window.__bbDebug` is still set. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -134,8 +147,8 @@ Agent side:
 - `internal/agent/capbar`, `internal/agent/videohelper`,
   `internal/agent/proxyweb`, `internal/agent/fileshare`,
   `internal/agent/shellweb` — BitBang device pages and features outside the
-  alpha slice. `shellweb` loads xterm.js from a CDN without SRI (ADR-0001
-  defect 7).
+  alpha slice. `shellweb` now serves a vendored xterm.js (ADR-0001 defect
+  7); ADR-0003 §9.1 moves xterm into the runtime bundle.
 - `cmd/lem` itself: 7.4k lines of `bitbang` CLI wiring (`serve`, `connect`,
   `cp`, `share`, `link`, `grant`, `devices`); to be replaced by a thin agent
   main. `internal/agent/client` (the Go connector) goes with `connect`/`cp`
@@ -162,13 +175,15 @@ Control-plane side:
 ## Existing gates
 
 `scripts/check-license-headers.sh` (the `license-headers` job in `ci.yml`)
-requires an AGPL SPDX header in every tracked `.py`/`.ts`/`.tsx`/`.js`/`.jsx`
-file. 29 imported MIT files have none and must not get one: the 8 browser
-runtime and device-page `.js` files and the 21 `.py` files of `tests/`. The
-gate therefore fails until it exempts them. That needs a change to the
-script, which this import did not make; an explicit list of those 29 paths
-(not a directory exemption, so new Lem files there still need the header)
-keeps the gate meaningful.
+requires an AGPL SPDX header in every tracked `.py`/`.ts`/`.tsx`/`.js`/`.jsx`/`.go`
+file. Two explicit lists are exempt, neither by directory, so a new Lem
+file anywhere still needs the header:
+
+- imported MIT files: exactly the paths `scripts/fork-upstream.sh map`
+  prints;
+- vendored third-party files: exactly the paths in
+  `third_party/vendored.sha256`, and only while each still matches its
+  hash. A mismatch (an edited vendored file) fails the gate.
 
 ## Agent TLS trust
 
@@ -219,6 +234,16 @@ through any mode), `TestIntegration_RealServer_Connect` (needs
 `TestEveryPluginComesUpAgainstTheRealWeb` (no plugins at the pin). The
 tmux-backed share code is therefore untested here; installing tmux in the
 image would change the baseline and is left to the hardening work.
+
+**Since `test: run the Go suite as an unprivileged user, with tmux`** the
+image has tmux 3.3a and the tests run as uid 10001. At the end of the
+first hardening batch (`fix/hardening-1`): **636 pass, 0 fail, 7 skip**
+(top-level tests, internal/protocol included). Of the 16 tests that used
+to skip for tmux or root, 11 now run and pass and 5 skip on the tmux
+locale bug above, each individually. The other two skips are unchanged
+(`TestIntegration_RealServer_Connect`,
+`TestEveryPluginComesUpAgainstTheRealWeb`). The batch added 8 TLS tests
+and removed `TestIsLocalHost`.
 
 The pion in-process e2e tests in `internal/agent/client` need a
 non-loopback interface: they pass on an `--internal` Docker network and time

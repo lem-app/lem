@@ -34,9 +34,13 @@ Needs Docker with Compose v2, and the subnet `172.30.231.0/24` free.
 | `agent-a` | `cmd/lem`: a terminal and the app | .21 |
 | `agent-b` | a terminal, the app, a two-target proxy (`app.local:8080,app.local:8081`) and a victim terminal for the eviction test | .22 |
 | `agent-untrusted` | a terminal on an agent that was not given the CA | .23 |
+| `connector` | [`config/connector.sh`](config/connector.sh): `lem connect` to agent-a's terminal and run one command, once with the CA and once without; results in `/logs/connector-{trusted,untrusted}.log` | .24 |
 | `playwright` | the runner, Chromium, Firefox, WebKit | .30 |
 
-Each listener is one `lem serve` process with its own `-home`, logging to
+Agents verify TLS like any shipped agent (system store, plus
+`LEM_CA_FILE`, see [`docs/fork/UPSTREAM.md`](../docs/fork/UPSTREAM.md)); the
+trusted ones get `LEM_CA_FILE=/certs/ca.crt`. Each listener is one
+`lem serve` process with its own `-home`, logging to
 `/logs/<container>-<listener>.log` in a shared volume. The tests read the device
 URL from those logs and treat the `Ready` line (printed after the server
 acknowledges registration) as "registered".
@@ -85,10 +89,10 @@ in the DNS log.
 | Spec | What | Today |
 |---|---|---|
 | `baseline` | a terminal on each agent (echo, resize); the app: load, cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact; the direct path is not TURN; with relay forced the path is TURN and terminal, cookies and WebSocket work | pass |
-| `signaling` | ADR-0001 #1 TLS verification, #2 listener eviction, #3 TURN lifetime, minting to unauthenticated connectors, rate limiting | fail (listed) |
-| `security` | #4 target-resolver bypass, #5 content-frame origin check and routing poison, #6 the peer connection reachable from app script, #7 third-party runtime assets | fail (listed) |
+| `signaling` | ADR-0001 #1 TLS verification (listener and `lem connect`), #2 listener eviction, #3 TURN lifetime, minting to unauthenticated connectors, rate limiting | #1 passes; the rest fail (listed) |
+| `security` | #4 target-resolver bypass, #5 content-frame origin check and routing poison, #6 the peer connection reachable from app script, #7 third-party runtime assets | #7 passes; the rest fail (listed) |
 | `isolation` | from app script: top page DOM and storage, forged messages to the top page, another machine's cookies/Cache/IndexedDB/storage, registering a service worker | pass (guards) |
-| `egress` | no route out; no server-side name lookup outside the topology; the browser's lookups | pass, except the browser's (#7: it asks for `cdn.jsdelivr.net`) |
+| `egress` | no route out; no server-side name lookup outside the topology; the browser's lookups | pass |
 
 ADR-0001 #8 (installer signatures) has no test: there is no installer here yet.
 
