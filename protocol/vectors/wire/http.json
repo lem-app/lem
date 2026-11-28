@@ -615,6 +615,50 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "session.response-ok",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"display_name\":\"Ada Lovelace\",\"auth_time\":1795800010000}",
+      "ok": true
+    },
+    {
+      "id": "session.response-unknown-member",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"display_name\":\"Ada Lovelace\",\"auth_time\":1795800010000,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "session.response-missing-user_id",
+      "name": "session.response",
+      "json": "{\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"display_name\":\"Ada Lovelace\",\"auth_time\":1795800010000}",
+      "ok": false
+    },
+    {
+      "id": "session.response-missing-tenant_id",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"display_name\":\"Ada Lovelace\",\"auth_time\":1795800010000}",
+      "ok": false
+    },
+    {
+      "id": "session.response-missing-display_name",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"auth_time\":1795800010000}",
+      "ok": false
+    },
+    {
+      "id": "session.response-missing-auth_time",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"display_name\":\"Ada Lovelace\"}",
+      "ok": false
+    },
+    {
+      "id": "session.response-case-folded-duplicate",
+      "name": "session.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"display_name\":\"Ada Lovelace\",\"auth_time\":1795800010000,\"Auth_time\":1795800010000}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "auth.logout.request-ok",
       "name": "auth.logout.request",
       "json": "",
