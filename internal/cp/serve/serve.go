@@ -24,7 +24,8 @@
 // placeholders __BB_BUILD__, __LEM_PUBLIC_ORIGIN__, __LEM_ORIGIN_SUFFIX__
 // and __LEM_ORIGIN_PORT__ (lem-config.js, the entry pages) get the build
 // stamp and the configured values spliced in: the runtime never derives
-// them from location.
+// them from location. The dashboard's index.html gets the same values (its
+// meta tags), so that D and the frames agree on the build.
 package serve
 
 import (
@@ -67,6 +68,7 @@ type Server struct {
 	runtime map[string][]byte // path below the runtime dir → spliced content
 	dashCSP string
 	frameD  string // the dashboard origin, as frame-ancestors names it
+	splice  *strings.Replacer
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
@@ -78,6 +80,8 @@ func New(o Options) (*Server, error) {
 		if err := s.loadRuntime(); err != nil {
 			return nil, err
 		}
+	} else {
+		s.splice = s.replacer()
 	}
 	if o.DashboardDir != "" {
 		if fi, err := os.Stat(filepath.Join(o.DashboardDir, "index.html")); err != nil || fi.IsDir() {
@@ -131,19 +135,26 @@ func (s *Server) loadRuntime() error {
 		h.Write(files[n])
 	}
 	s.build = hex.EncodeToString(h.Sum(nil))[:12]
-	port := ""
-	if s.o.Port != 0 {
-		port = strconv.Itoa(s.o.Port)
-	}
-	splice := strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
-		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port)
+	s.splice = s.replacer()
 	for n, b := range files {
 		if ext := path.Ext(n); ext == ".js" || ext == ".html" {
-			b = []byte(splice.Replace(string(b)))
+			b = []byte(s.splice.Replace(string(b)))
 		}
 		s.runtime[n] = b
 	}
 	return nil
+}
+
+// replacer splices the build stamp and the configuration. Every value is
+// validated configuration (an https origin, an LDH suffix, a port number,
+// hex), so none needs escaping in HTML or a JS string.
+func (s *Server) replacer() *strings.Replacer {
+	port := ""
+	if s.o.Port != 0 {
+		port = strconv.Itoa(s.o.Port)
+	}
+	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
+		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port)
 }
 
 // Build is the runtime's build stamp.
@@ -228,17 +239,50 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, 
 	_, _ = w.Write(b)
 }
 
-// runtimeFile serves one runtime file to the role allowed to load it:
-// terminals get no worker and no app runtime; apps get no terminal code.
+// The runtime files each role loads (ADR-0003 §8.4: an r host serves its
+// page and the terminal's assets only; review control-live 1, N1). Each
+// list is the closure of its pages' scripts, styles and module imports;
+// a file on no list is never served, whatever is in the runtime directory.
+var (
+	sharedFiles = []string{"connection.js", "lem-config.js", "lem-frame.js", "lem-label.js", "lem-protocol.js",
+		"lem-wire.js", "lem-wire-frame.js"}
+	roleFiles = map[string]map[string]bool{
+		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
+			"ws-shim.js"}, sharedFiles...)),
+		"r": fileSet(append([]string{"term.js", "term.css"}, sharedFiles...)),
+	}
+	// rVendor is the terminal's third-party code, served under vendor/ to r
+	// hosts only.
+	rVendor = []string{"vendor/xterm-5.5.0/", "vendor/addon-fit-0.10.0/"}
+)
+
+func fileSet(names []string) map[string]bool {
+	m := map[string]bool{}
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// allowed reports whether a role serves a runtime file.
+func allowed(prefix, name string) bool {
+	if roleFiles[prefix][name] {
+		return true
+	}
+	if prefix == "r" {
+		for _, v := range rVendor {
+			if strings.HasPrefix(name, v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// runtimeFile serves one runtime file to the role allowed to load it.
 func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string) {
 	b, ok := s.runtime[name]
-	if !ok || strings.HasSuffix(name, ".html") || r.URL.RawQuery != "" && name == "label-sw.js" {
-		Refusal(w)
-		return
-	}
-	term := strings.HasPrefix(name, "term.")
-	worker := name == "label-sw.js"
-	if (prefix == "r" && (worker || name == "app-frame.js" || name == "clear.js")) || (prefix == "a" && term) {
+	if !ok || !allowed(prefix, name) || r.URL.RawQuery != "" && name == "label-sw.js" {
 		Refusal(w)
 		return
 	}
@@ -246,6 +290,11 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	h.Set("Content-Type", contentType(name))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if name == "label-sw.js" {
+		// The worker lives under /__bitbang__/ but controls the whole
+		// label origin: its scope is / (ADR-0003 §6.5).
+		h.Set("Service-Worker-Allowed", "/")
+	}
 	h.Set("Cache-Control", "no-cache") // build-stamped content under fixed names
 	h.Set("ETag", `"`+s.build+`"`)
 	if r.Header.Get("If-None-Match") == `"`+s.build+`"` {
@@ -296,6 +345,9 @@ func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if clean == "/index.html" {
+		b = []byte(s.splice.Replace(string(b)))
 	}
 	h := w.Header()
 	h.Set("Content-Type", contentType(clean))

@@ -53,9 +53,17 @@ func serving(t *testing.T) *cptest.Harness {
 		"term.js":                         "// terminal",
 		"clear.js":                        "// clear",
 		"vendor/xterm-5.5.0/lib/xterm.js": "// xterm",
+		"connection.js":                   "// connection",
+		"lem-frame.js":                    "// frame",
+		"runtime-common.js":               "// common",
+		"ws-shim.js":                      "// ws shim",
+		"device-shim.js":                  "// device shim",
+		"sw.js":                           "// a file on no list",
 		"test/lem-frame.test.mjs":         "// not served",
 	})
-	write(t, dash, map[string]string{"index.html": "<!doctype html>dashboard", "assets/app-1a2b3c.js": "// app"})
+	write(t, dash, map[string]string{"index.html": `<!doctype html><meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__">` +
+		`<meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__"><meta name="lem-build" content="__BB_BUILD__">dashboard`,
+		"assets/app-1a2b3c.js": "// app __BB_BUILD__"})
 	return cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
 }
 
@@ -127,6 +135,16 @@ func TestHeadersPerRole(t *testing.T) {
 	if r := get(t, h, cptest.Host, "/enroll", nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
 		t.Errorf("client route: %d %q", r.status, r.body)
 	}
+	// The dashboard's entry document gets the same configuration and build
+	// stamp as the frames; its assets are served as built.
+	cfgD := get(t, h, cptest.Host, "/", nil)
+	if strings.Contains(cfgD.body, "__") || !strings.Contains(cfgD.body, `content="u.lem.test"`) ||
+		!strings.Contains(cfgD.body, `content="`+h.Core.Serve.Build()+`"`) {
+		t.Errorf("dashboard placeholders not spliced: %q", cfgD.body)
+	}
+	if a := get(t, h, cptest.Host, "/assets/app-1a2b3c.js", nil); a.body != "// app __BB_BUILD__" {
+		t.Errorf("hashed asset changed: %q", a.body)
+	}
 
 	start := get(t, h, app, "/__bb/start", iframe)
 	if start.status != 200 || start.h.Get("Content-Security-Policy") != "script-src 'self'; frame-src 'self'; frame-ancestors "+cptest.Origin ||
@@ -164,6 +182,11 @@ func TestLabelHostRules(t *testing.T) {
 	}
 	refused("top-level start page", get(t, h, app, "/__bb/start", document))
 	refused("start page without Fetch Metadata", get(t, h, app, "/__bb/start", nil))
+	// A worker's re-fetch is not a frame navigation: entry pages stay
+	// iframe-only.
+	for _, pg := range []struct{ host, path string }{{app, "/__bb/start"}, {app, "/__bb/clear"}, {term, "/__bb/term"}} {
+		refused("entry page as an empty fetch "+pg.path, get(t, h, pg.host, pg.path, http.Header{"Sec-Fetch-Dest": {"empty"}}))
+	}
 	refused("top-level app path", get(t, h, app, "/inbox", document))
 	refused("top-level term page", get(t, h, term, "/__bb/term", document))
 	refused("worker on a terminal host", get(t, h, term, "/__bitbang__/label-sw.js", nil))
@@ -171,6 +194,22 @@ func TestLabelHostRules(t *testing.T) {
 	refused("start page on a terminal host", get(t, h, term, "/__bb/start", iframe))
 	refused("terminal code on an app host", get(t, h, app, "/__bitbang__/term.js", nil))
 	refused("app code on a terminal host", get(t, h, term, "/__bitbang__/app-frame.js", nil))
+	for _, f := range []string{"ws-shim.js", "device-shim.js", "runtime-common.js", "clear.js"} {
+		refused("app runtime on a terminal host: "+f, get(t, h, term, "/__bitbang__/"+f, nil))
+	}
+	refused("xterm on an app host", get(t, h, app, "/__bitbang__/vendor/xterm-5.5.0/lib/xterm.js", nil))
+	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
+	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
+	for host, files := range map[string][]string{
+		term: {"term.js", "connection.js", "lem-frame.js", "vendor/xterm-5.5.0/lib/xterm.js"},
+		app:  {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
+	} {
+		for _, f := range files {
+			if r := get(t, h, host, "/__bitbang__/"+f, nil); r.status != http.StatusOK {
+				t.Errorf("%s on %s: %d", f, host[:1], r.status)
+			}
+		}
+	}
 	refused("worker with a query", get(t, h, app, "/__bitbang__/label-sw.js?x=1", http.Header{"Service-Worker": {"script"}}))
 	refused("another worker script", get(t, h, app, "/evil-sw.js", http.Header{"Service-Worker": {"script"}}))
 	refused("a runtime page through the file path", get(t, h, app, "/__bitbang__/label-start.html", nil))
@@ -180,8 +219,13 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a label with a port", get(t, h, app+":8443", "/__bb/start", iframe))
 	refused("an unknown host", get(t, h, "evil.test", "/", nil))
 	refused("the API on a label host", get(t, h, app, "/v1/me", nil))
-	if w := get(t, h, app, "/__bitbang__/label-sw.js", http.Header{"Service-Worker": {"script"}}); w.status != 200 {
-		t.Errorf("Lem's worker: %d", w.status)
+	// Lem's worker, allowed to control the whole label origin from its path.
+	if w := get(t, h, app, "/__bitbang__/label-sw.js", http.Header{"Service-Worker": {"script"}}); w.status != 200 ||
+		w.h.Get("Service-Worker-Allowed") != "/" {
+		t.Errorf("Lem's worker: %d %v", w.status, w.h)
+	}
+	if r := get(t, h, app, "/__bitbang__/connection.js", nil); r.h.Get("Service-Worker-Allowed") != "" {
+		t.Errorf("another runtime file carries Service-Worker-Allowed")
 	}
 	// An app frame reaching the network before the worker gets the start
 	// page, framed only.
