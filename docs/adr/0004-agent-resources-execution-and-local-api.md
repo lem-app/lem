@@ -379,7 +379,10 @@ A later container provider returns `podman exec -it … tmux attach …` from `A
 
 **`tmux.conf`, which Lem owns.**
 
-- Set: `status off`, `history-limit 10000`, `update-environment ""`, `set-clipboard off`, `default-terminal tmux-256color`.
+- Set: `exit-empty off`, `status off`, `history-limit 10000`, `update-environment ""`, `set-clipboard off`, `default-terminal tmux-256color`.
+  `exit-empty off` keeps the server up when the last session ends: an exit with status 0 is not
+  restarted by `Restart=on-failure`. `-D` already behaves this way on tmux 3.3a; the line states
+  the intent (review 1).
 - The prefix and copy-mode stay at tmux defaults (decision 9).
 - `remain-on-exit` is **not** set globally (§4.1.2).
 
