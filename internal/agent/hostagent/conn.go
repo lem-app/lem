@@ -90,6 +90,7 @@ type hostConn struct {
 	dcOpen      bool
 	sess        *session.Session
 	grant       protocol.Grant
+	resourceID  string // the resource whose budget this connection holds (newSession)
 	closed      bool
 	early       bool // the peer sent before session.hello: closing
 }
@@ -436,6 +437,7 @@ func (hc *hostConn) newSession() *session.Session {
 	if len(hc.grant.Scopes) == 1 {
 		ref := hc.grant.Scopes[0].Resource
 		s.Resource = hc.a.resourceBudget(ref.ID)
+		hc.resourceID = ref.ID // released when the connection closes
 		if ref.Kind == protocol.KindApp {
 			s.Agent = hc.a.streams
 		}
@@ -484,12 +486,15 @@ func (hc *hostConn) close(r closeReason) {
 		return
 	}
 	hc.closed = true
-	s, pc, est := hc.sess, hc.pc, hc.established
+	s, pc, est, res := hc.sess, hc.pc, hc.established, hc.resourceID
 	hc.mu.Unlock()
 
 	hc.lease.Close()
 	if s != nil {
-		s.Close()
+		s.Close() // stops every stream, giving back their slots and bytes
+	}
+	if res != "" {
+		hc.a.releaseResourceBudget(res)
 	}
 	if pc != nil {
 		go func() { _ = pc.Close() }() // never from inside a pion callback's stack

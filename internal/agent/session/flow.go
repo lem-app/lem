@@ -116,7 +116,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 	}
 	// Lem: and the session's and the agent's queued-bytes budgets, so a
 	// window per stream cannot multiply without limit.
-	if !st.budgets.takeBytes(bytes) {
+	if !st.budgets.takeBytes(bytes, st.queuedBytes) {
 		return &streamReceiveError{code: BusyCode, message: BusyMessage}
 	}
 

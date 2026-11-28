@@ -203,12 +203,13 @@ integration-go-1, S1). ADR-0004 §6.5 sets the limits.
 | Files | Change |
 |---|---|
 | `internal/agent/session/session.go` | Each session has a budget (`MaxStreams` 64, `MaxQueuedBytes` 16 MiB), may share its resource's (`Session.Resource`, 128 streams, 16 MiB) and, for an app, the agent's app budget (`Session.Agent`, `AgentMaxStreams` 512, `AgentMaxQueuedBytes` 64 MiB). A SYN over a stream limit, or while the agent's app budget holds its bytes, is reset `busy` before `Admit`/dispatch. |
-| `internal/agent/session/flow.go` | `enqueue` takes a frame's bytes from the session's and resource's budgets (over them: the stream is reset `busy`) and counts them in the agent's, which never refuses a frame; `dequeued` and `stopNow` give them back, and `stopNow` the stream's slots. |
+| `internal/agent/session/flow.go` | `enqueue` takes a frame's bytes from the session's and resource's budgets (over them: the stream is reset `busy`) and counts them in the agent's, which refuses a frame only past its hard ceiling (128 MiB) and once the stream holds its 64 KiB floor; `dequeued` and `stopNow` give them back, and `stopNow` the stream's slots. |
 
 New Lem files: `internal/agent/session/limits.go`, `limits_test.go`
 (`TestSixHundredStuckStreamsAreCapped`, `TestAgentStreamBudgetSpansSessions`,
 `TestQueuedBytesAreBoundedPerSession`, `TestAppsCannotStarveTerminals`,
-`TestAgentBudgetRefusesOnlyNewStreams`). Unset budgets (a `Session` built
+`TestAgentBudgetRefusesOnlyNewStreams`, `TestResourceSlotsAreReleased`,
+`TestAgentHardCeilingWithAFloorPerStream`). Unset budgets (a `Session` built
 without `New`) are unlimited, as upstream.
 ### `feat(runtime): ADR-0003 resource frames on the browser side`
 

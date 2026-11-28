@@ -296,3 +296,94 @@ func TestAgentBudgetRefusesOnlyNewStreams(t *testing.T) {
 		t.Fatalf("SECURE: reset %+v, want only the new stream 5 refused busy", r)
 	}
 }
+
+// finHandler answers every stream at once and ends it (SYN|FIN in, FIN out).
+type finHandler struct{ syns atomic.Int64 }
+
+func (h *finHandler) Type() string           { return "http" }
+func (h *finHandler) OnConnect(string) error { return nil }
+func (h *finHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
+	h.syns.Add(1)
+	return s.WriteFIN(nil)
+}
+func (h *finHandler) OnDAT(streamtype.Stream, []byte) error { return nil }
+func (h *finHandler) OnFIN(streamtype.Stream, []byte) error { return nil }
+
+// A resource's slots come back when its streams end (review
+// alpha-followups-1, K6): 300 streams, more than ResourceMaxStreams, opened
+// and finished one after another on one resource all succeed.
+func TestResourceSlotsAreReleased(t *testing.T) {
+	h := &finHandler{}
+	var n atomic.Int64
+	s, resets := limitedSession(t, h, NewAgentBudget(), &n)
+	res := NewResourceBudget()
+	s.Resource = res
+	for i := uint32(0); i < 300; i++ {
+		id := 2*i + 1
+		s.HandleMessage(protocol.BuildFrame(id, protocol.FlagSYN|protocol.FlagFIN, []byte(`{"type":"http","resource":"app_x","method":"GET","pathname":"/"}`)))
+		waitFor(t, func() bool { held, _ := res.Held(); return h.syns.Load() == int64(i+1) && held == 0 })
+	}
+	if len(resets()) != 0 || h.syns.Load() != 300 {
+		t.Fatalf("SECURE: %d of 300 finished streams served, resets %+v", h.syns.Load(), resets())
+	}
+}
+
+// The review's worst case (alpha-followups-1): 32 of the owner's apps, each
+// in one tab with an upstream that never reads, open all their 16 streams
+// first (under the soft 64 MiB), then fill them. The hard ceiling holds app
+// input at AgentHardQueuedBytes plus a floor per stream, the streams over it
+// are reset busy, and the last app's streams still queue their floor.
+func TestAgentHardCeilingWithAFloorPerStream(t *testing.T) {
+	agent := NewAgentBudget()
+	var sessions []*Session
+	var allResets []func() []protocol.StreamReset
+	for a := 0; a < 32; a++ {
+		h := newStuck()
+		var n atomic.Int64
+		s, resets := limitedSession(t, h, agent, &n)
+		s.Resource = NewResourceBudget()
+		for _, id := range ids(1, 16) {
+			syn(s, id)
+		}
+		waitFor(t, func() bool { return h.syns.Load() == 16 })
+		sessions = append(sessions, s)
+		allResets = append(allResets, resets)
+	}
+	if n, _ := agent.Held(); n != 512 {
+		t.Fatalf("precondition: %d app streams admitted, want 512", n)
+	}
+	for _, s := range sessions[:31] {
+		fill(s, ids(1, 16))
+	}
+	chunk := make([]byte, protocol.MaxChunkSize)
+	last := sessions[31]
+	for _, id := range ids(1, 16) {
+		// Up to the floor (less the stuck SYN's bytes): accepted.
+		last.HandleMessage(protocol.BuildFrame(id, protocol.FlagDAT, chunk))
+	}
+	if _, b := agent.Held(); b > AgentHardQueuedBytes+AgentMaxStreams*StreamFloorBytes {
+		t.Fatalf("SECURE: app input holds %d bytes, over %d", b, AgentHardQueuedBytes+AgentMaxStreams*StreamFloorBytes)
+	}
+	if r := allResets[31](); len(r) != 0 {
+		t.Fatalf("SECURE: an admitted stream was refused its floor: %+v", r)
+	}
+	busy := 0
+	for _, r := range allResets[:31] {
+		for _, x := range r() {
+			if x.Code != "busy" {
+				t.Fatalf("reset %+v", x)
+			}
+			busy++
+		}
+	}
+	if busy == 0 {
+		t.Fatal("precondition: no stream reached the ceiling")
+	}
+	// Past its floor, the last app's stream is refused too.
+	last.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, chunk))
+	last.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, chunk))
+	waitFor(t, func() bool { return len(allResets[31]()) == 1 })
+	for _, s := range sessions {
+		s.Close()
+	}
+}

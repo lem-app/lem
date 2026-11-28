@@ -45,10 +45,19 @@ const (
 	// channel, peers, terminals, tmux and state.
 	AgentMaxStreams = 512
 	// AgentMaxQueuedBytes: while every app session together holds this much
-	// queued, a new app stream is refused. Frames of admitted streams are
-	// not (each stays within its window, its session and its resource), so
-	// app input is bounded by AgentMaxStreams windows, 512 MiB, at worst.
+	// queued, a new app stream is refused.
 	AgentMaxQueuedBytes = 64 << 20
+	// AgentHardQueuedBytes is the ceiling on what every app session holds
+	// together: a frame of an admitted app stream that would take the total
+	// past it is refused (its stream reset busy), unless the stream holds
+	// less than StreamFloorBytes, which every admitted stream may always
+	// queue. App input is therefore at most AgentHardQueuedBytes plus
+	// AgentMaxStreams floors: 128 MiB + 512 × 64 KiB = 160 MiB.
+	AgentHardQueuedBytes = 128 << 20
+	// StreamFloorBytes is two full frames: enough for a request's headers
+	// and a first piece of its body, so an admitted stream is never starved
+	// outright by other apps' input.
+	StreamFloorBytes = 64 << 10
 )
 
 // BusyCode and BusyMessage are the fixed reset of a stream refused for a
@@ -65,6 +74,9 @@ type Budget struct {
 	mu                   sync.Mutex
 	streams, bytes       int
 	maxStreams, maxBytes int
+	// hardBytes, if set, is the agent-wide ceiling on queued bytes that a
+	// frame may not pass unless its stream holds under floor.
+	hardBytes, floor int
 }
 
 // NewBudget returns a budget of maxStreams streams and maxBytes bytes.
@@ -73,7 +85,11 @@ func NewBudget(maxStreams, maxBytes int) *Budget {
 }
 
 // NewAgentBudget is the budget an agent's app sessions share.
-func NewAgentBudget() *Budget { return NewBudget(AgentMaxStreams, AgentMaxQueuedBytes) }
+func NewAgentBudget() *Budget {
+	b := NewBudget(AgentMaxStreams, AgentMaxQueuedBytes)
+	b.hardBytes, b.floor = AgentHardQueuedBytes, StreamFloorBytes
+	return b
+}
 
 // NewResourceBudget is the budget the sessions of one resource share.
 func NewResourceBudget() *Budget { return NewBudget(ResourceMaxStreams, ResourceMaxQueuedBytes) }
@@ -115,14 +131,20 @@ func (b *Budget) admits() bool {
 	return true
 }
 
-// addBytes counts n bytes without a limit (the agent-wide count).
-func (b *Budget) addBytes(n int) {
+// addBytes counts n bytes of a stream that already holds held: always under
+// the budget's floor, else only while the total stays within hardBytes (the
+// agent-wide count; maxBytes gates new streams, not frames).
+func (b *Budget) addBytes(n, held int) bool {
 	if b == nil || n == 0 {
-		return
+		return true
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hardBytes > 0 && b.bytes+n > b.hardBytes && held+n > b.floor {
+		return false
+	}
 	b.bytes += n
-	b.mu.Unlock()
+	return true
 }
 
 func (b *Budget) takeBytes(n int) bool {
@@ -156,7 +178,8 @@ func (b *Budget) Held() (streams, bytes int) {
 
 // budgets is a stream's three: its session's, its resource's and, for an
 // app, the agent's (nil ones are unlimited). Session and resource limits
-// refuse streams and frames; the agent's refuses only new streams.
+// refuse streams and frames; the agent's refuses new streams over its soft
+// limits, and frames only over its hard ceiling and past the stream floor.
 type budgets struct{ session, resource, agent *Budget }
 
 func (p budgets) takeStream() bool {
@@ -181,7 +204,8 @@ func (p budgets) giveStream() {
 	p.agent.giveStream()
 }
 
-func (p budgets) takeBytes(n int) bool {
+// takeBytes takes n bytes for a stream already holding held.
+func (p budgets) takeBytes(n, held int) bool {
 	if !p.session.takeBytes(n) {
 		return false
 	}
@@ -189,7 +213,11 @@ func (p budgets) takeBytes(n int) bool {
 		p.session.giveBytes(n)
 		return false
 	}
-	p.agent.addBytes(n)
+	if !p.agent.addBytes(n, held) {
+		p.resource.giveBytes(n)
+		p.session.giveBytes(n)
+		return false
+	}
 	return true
 }
 
