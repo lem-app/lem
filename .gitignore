@@ -230,3 +230,15 @@ test-results/
 
 # Local-only files (not pushed to GitHub)
 working
+
+# Go (the module at the repository root: agent and control plane).
+# `go build` output at the root; anchored so the cmd/<name>/ sources stay
+# tracked.
+/lem
+/lem-control
+/bitbangbench
+/plugingen
+# `go test -c` binaries and coverage profiles.
+*.test
+coverage.out
+*.coverprofile

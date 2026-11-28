@@ -1,0 +1,7 @@
+# Build context for docker/go.Dockerfile: the Go module only. Everything else
+# in the repository (node_modules, Python venvs, .env files) stays out.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
