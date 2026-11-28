@@ -75,8 +75,8 @@ docker run --rm \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
-    echo "==> node --test (lem-protocol.js, lem-wire.js)"
-    node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
+    echo "==> node --test (lem-protocol.js, lem-wire.js, lem-label.js)"
+    node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs internal/control/web/test/lem-label.test.mjs
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
     go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/... \
       ./internal/agent/devstate/... ./internal/agent/display/... ./internal/agent/enroll/... \
