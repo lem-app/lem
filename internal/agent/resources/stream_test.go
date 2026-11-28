@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package resources
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/agent/resources/internal/attach"
+	"github.com/lem-app/lem/internal/agent/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/agent/resources/resource"
+	"github.com/lem-app/lem/internal/agent/resources/state"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+func clients(e *env, id string) int { return e.srv.Clients(e.t, "lem-"+id) }
+
+func waitClients(t *testing.T, e *env, id string, n int, d time.Duration) {
+	t.Helper()
+	if !tmuxtest.Eventually(d, func() bool { return clients(e, id) == n }) {
+		t.Fatalf("clients of %s: %d, want %d within %v", id, clients(e, id), n, d)
+	}
+}
+
+// The attach stream carries bytes both ways through the fork's
+// ShellHandler in a PTY.
+func TestTerminalStreamIO(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s, _ := e.attach(id)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, id, 1, 3*time.Second)
+	if _, err := s.Write([]byte("echo LEM_$((40+2))_OK\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("LEM_42_OK") }) {
+		t.Fatal("no output through the stream")
+	}
+	s.Resize(100, 30)
+	if !tmuxtest.Eventually(3*time.Second, func() bool {
+		w, _ := e.srv.Run("display-message", "-p", "-t", "=lem-"+id+":", "#{window_width}")
+		return w == "100"
+	}) {
+		t.Fatal("resize did not reach tmux")
+	}
+	if e.m.Attached(id) != 1 {
+		t.Fatalf("attached %d", e.m.Attached(id))
+	}
+}
+
+// T13: FIN (the stream's Close) drops the tmux client within 1 s;
+// revocation (the lease's Done) and terminal.stop end the attach process
+// too (T32: within 2 s); a 9th attachment is refused.
+func TestT13CloseRevokeStopAndCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+
+	s, _ := e.attach(id)
+	waitClients(t, e, id, 1, 3*time.Second)
+	_ = s.Close()
+	waitClients(t, e, id, 0, time.Second)
+	if !tmuxtest.Eventually(time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+		t.Fatal("slot not released")
+	}
+
+	s, l := e.attach(id)
+	waitClients(t, e, id, 1, 3*time.Second)
+	l.end() // revocation or lease expiry
+	select {
+	case <-s.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("lease end left the stream open")
+	}
+	waitClients(t, e, id, 0, 2*time.Second)
+
+	var streams []*attach.Stream
+	for i := 0; i < 8; i++ {
+		st, _ := e.attach(id)
+		streams = append(streams, st)
+	}
+	waitClients(t, e, id, 8, 5*time.Second)
+	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "control", 80, 24)
+	if resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Fatalf("9th attachment: %v", err)
+	}
+	snap, _ := e.m.Snapshot()
+	if *snap.Resources[0].Attached != 8 {
+		t.Fatalf("inventory attached %d", *snap.Resources[0].Attached)
+	}
+	if o := e.op("stop", resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
+		t.Fatalf("stop: %+v", o)
+	}
+	for i, st := range streams {
+		select {
+		case <-st.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("stream %d survived terminal.stop", i)
+		}
+	}
+	if !tmuxtest.Eventually(2*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+		t.Fatalf("attach processes left: %d", e.m.Attached(id))
+	}
+	if err := openTerm(e, e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Fatalf("attach to a stopped terminal: %v", err)
+	}
+}
+
+// T14 and T15: typed terminal bytes, the cwd and tmux names reach no
+// control message and not the journal; the label does reach the inventory.
+func TestT14T15NothingLeaks(t *testing.T) {
+	e := newEnv(t)
+	cwd := filepath.Join(t.TempDir(), "cwdcanary")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o := e.op("k", resource.OpTerminalCreate, machine, fmt.Sprintf(`{"label":"labelcanary","cols":80,"rows":24,"cwd":%q}`, cwd))
+	if o.State != resource.OpSucceeded {
+		t.Fatalf("create: %+v", o)
+	}
+	id := o.Target.ID
+	s, _ := e.attach(id)
+	out := collect(s)
+	waitClients(t, e, id, 1, 3*time.Second)
+	_, _ = s.Write([]byte("echo TYPED_CANARY_$((6*7))\r"))
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("TYPED_CANARY_42") }) {
+		t.Fatal("no echo")
+	}
+	_ = s.Close()
+
+	var msgs [][]byte
+	enc := func(ch string, v any) {
+		b, err := wire.Encode(ch, v)
+		if err != nil {
+			t.Fatalf("encode %T: %v", v, err)
+		}
+		msgs = append(msgs, b)
+	}
+	snap, _ := e.m.Snapshot()
+	snap.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	enc(wire.ChanControl, snap)
+	h := e.m.Hello(context.Background())
+	enc(wire.ChanControl, wire.Hello{Envelope: wire.Envelope{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}, AgentVersion: "test", Proto: []int{1},
+		MachineID: machineID, StateID: h.StateID, InventorySeq: h.InventorySeq, Degraded: h.Degraded, Capabilities: h.Capabilities})
+	r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	r.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	enc(wire.ChanControl, r)
+	all := bytes.Join(msgs, []byte("\n"))
+	for _, secret := range []string{"TYPED_CANARY", "cwdcanary", "lem-trm_", "tmux.sock", e.srv.Sock, "/bin/sh"} {
+		if bytes.Contains(all, []byte(secret)) {
+			t.Errorf("%q reached a control message:\n%s", secret, all)
+		}
+	}
+	if !bytes.Contains(all, []byte("labelcanary")) {
+		t.Error("the label is missing from the inventory")
+	}
+	j, _ := os.ReadFile(filepath.Join(e.dir, state.JournalName))
+	if bytes.Contains(j, []byte("TYPED_CANARY")) {
+		t.Error("terminal bytes reached the journal")
+	}
+	if !bytes.Contains(j, []byte(`"event":"operation"`)) || !bytes.Contains(j, []byte(`"event":"admission"`)) {
+		t.Errorf("journal lacks operations or admissions:\n%s", j)
+	}
+	st, _ := os.ReadFile(filepath.Join(e.dir, state.FileName))
+	if bytes.Contains(st, []byte("TYPED_CANARY")) {
+		t.Error("terminal bytes reached state.json")
+	}
+	if strings.Contains(string(all), `"detail"`) {
+		t.Error("error detail reached a control message")
+	}
+}

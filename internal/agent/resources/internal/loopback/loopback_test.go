@@ -1,0 +1,531 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package loopback
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/lem-app/lem/internal/agent/resources/provider"
+	"github.com/lem-app/lem/internal/agent/resources/resource"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+var me = uint32(os.Getuid())
+
+const other = uint32(4242)
+
+// row formats one /proc/net/tcp* row the way the kernel does: each 32-bit
+// word of the address in host byte order, %08X.
+func row(i int, ap netip.AddrPort, st uint8, uid uint32) string {
+	b := ap.Addr().AsSlice()
+	var hex string
+	for w := 0; w < len(b)/4; w++ {
+		hex += fmt.Sprintf("%08X", binary.NativeEndian.Uint32(b[4*w:]))
+	}
+	rem := strings.Repeat("0", len(hex))
+	return fmt.Sprintf("%4d: %s:%04X %s:0000 %02X 00000000:00000000 00:00000000 00000000 %5d        0 1234 1 0000000000000000 100 0 0 10 0",
+		i, hex, ap.Port(), rem, st, uid)
+}
+
+const header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
+
+type sock struct {
+	ap  string
+	st  uint8
+	uid uint32
+}
+
+func tables(t *testing.T, v4, v6 []sock) Tables {
+	t.Helper()
+	var tb Tables
+	for _, x := range []struct {
+		in  []sock
+		v6  bool
+		out *[]Socket
+	}{{v4, false, &tb.TCP}, {v6, true, &tb.TCP6}} {
+		lines := []string{header}
+		for i, s := range x.in {
+			lines = append(lines, row(i, netip.MustParseAddrPort(s.ap), s.st, s.uid))
+		}
+		got, err := ParseProcNet([]byte(strings.Join(lines, "\n")+"\n"), x.v6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*x.out = got
+	}
+	return tb
+}
+
+// fakeProc writes a proc root with the given tables.
+func fakeProc(t *testing.T, v4, v6 []sock) string {
+	t.Helper()
+	root := t.TempDir()
+	_ = os.Mkdir(filepath.Join(root, "net"), 0o700)
+	for name, in := range map[string][]sock{"tcp": v4, "tcp6": v6} {
+		lines := []string{header}
+		for i, s := range in {
+			lines = append(lines, row(i, netip.MustParseAddrPort(s.ap), s.st, s.uid))
+		}
+		if err := os.WriteFile(filepath.Join(root, "net", name), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestParseProcNetKernelSample(t *testing.T) {
+	// Two real rows from a little-endian host (127.0.0.1:631, [::1]:631).
+	v4 := header + "\n   0: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 22134 1 0000000000000000 100 0 0 10 0\n"
+	v6 := header + "\n   0: 00000000000000000000000001000000:0277 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 22133 1 0000000000000000 100 0 0 10 0\n"
+	if binary.NativeEndian.Uint16([]byte{1, 0}) != 1 {
+		t.Skip("sample rows are little-endian")
+	}
+	a, err := ParseProcNet([]byte(v4), false)
+	if err != nil || len(a) != 1 || a[0].Addr != netip.MustParseAddr("127.0.0.1") || a[0].Port != 631 || a[0].State != stListen {
+		t.Fatalf("%+v %v", a, err)
+	}
+	b, err := ParseProcNet([]byte(v6), true)
+	if err != nil || len(b) != 1 || b[0].Addr != netip.MustParseAddr("::1") {
+		t.Fatalf("%+v %v", b, err)
+	}
+	for _, bad := range []string{"", "nonsense\n", header + "\n   0: 0100007F:0277 x 0A a b c 1\n", header + "\n   0: 0100007F 00000000:0000 0A 0 0 0 1\n", header + "\n 0: 0100007F:0277 00000000:0000 0A 0 0 0 -1\n"} {
+		if _, err := ParseProcNet([]byte(bad), false); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func FuzzParseProcNet(f *testing.F) {
+	f.Add([]byte(header+"\n   0: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 22134 1\n"), false)
+	f.Add([]byte(header+"\n   0: 00000000000000000000000001000000:0277 00000000000000000000000000000000:0000 0A 0 0 0 1000 0 1\n"), true)
+	f.Fuzz(func(t *testing.T, b []byte, v6 bool) {
+		socks, err := ParseProcNet(b, v6)
+		if err != nil {
+			return
+		}
+		for _, s := range socks {
+			if s.Addr.Is4() == v6 || !s.Addr.IsValid() {
+				t.Fatalf("family mismatch: %+v", s)
+			}
+		}
+		FindListener(Tables{TCP: socks, TCP6: socks}, netip.MustParseAddrPort("127.0.0.1:631"))
+	})
+}
+
+// T18 (row-matching rule): exact beats wildcard beats dual-stack; only
+// LISTEN rows on the port count; different UIDs at the winning level are
+// ambiguous.
+func TestT18FindListener(t *testing.T) {
+	a4 := netip.MustParseAddrPort("127.0.0.1:3000")
+	a6 := netip.MustParseAddrPort("[::1]:3000")
+	cases := []struct {
+		name   string
+		v4, v6 []sock
+		dial   netip.AddrPort
+		want   Listener
+	}{
+		{"none", nil, nil, a4, Listener{}},
+		{"exact", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me}},
+		{"wildcard v4", []sock{{"0.0.0.0:3000", 0x0A, other}}, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: other}},
+		{"dual-stack [::] serves 127.0.0.1", nil, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: me}},
+		{"dual-stack, other UID", nil, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
+		{"v4-mapped", nil, []sock{{"[::ffff:127.0.0.1]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
+		{"not LISTEN", []sock{{"127.0.0.1:3000", 0x01, other}}, nil, a4, Listener{}},
+		{"other port", []sock{{"127.0.0.1:3001", 0x0A, other}}, nil, a4, Listener{}},
+		{"other address", []sock{{"127.0.0.2:3000", 0x0A, other}}, nil, a4, Listener{}},
+		{"reuseport ambiguity", []sock{{"127.0.0.1:3000", 0x0A, me}, {"127.0.0.1:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: other, Ambiguous: true}},
+		{"v6 exact", nil, []sock{{"[::1]:3000", 0x0A, me}, {"[::]:3000", 0x0A, other}}, a6, Listener{Found: true, UID: me}},
+		{"v6 never reads tcp", []sock{{"0.0.0.0:3000", 0x0A, other}}, nil, a6, Listener{}},
+	}
+	for _, c := range cases {
+		if got := FindListener(tables(t, c.v4, c.v6), c.dial); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// acceptCounter is a listener that counts accepted connections.
+type acceptCounter struct {
+	net.Listener
+	n atomic.Int32
+}
+
+func listen(t *testing.T, network, addr string) *acceptCounter {
+	t.Helper()
+	l, err := net.Listen(network, addr)
+	if err != nil {
+		t.Skipf("listen %s %s: %v", network, addr, err)
+	}
+	a := &acceptCounter{Listener: l}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			a.n.Add(1)
+			_ = c.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = l.Close() })
+	return a
+}
+
+func port(l net.Listener) uint16 { return uint16(l.Addr().(*net.TCPAddr).Port) }
+
+func dial(g Guard, addr string) error {
+	c, err := g.Dialer(time.Second).DialContext(context.Background(), "tcp", addr)
+	if err == nil {
+		_ = c.Close()
+	}
+	return err
+}
+
+func reason(err error) string {
+	var ge *GuardError
+	if errors.As(err, &ge) {
+		return ge.Reason
+	}
+	if err == nil {
+		return "connected"
+	}
+	return "other: " + err.Error()
+}
+
+// T17: a tampered row naming a non-loopback address is refused at dial
+// even with load-time Validate skipped; an in-process port move is refused.
+func TestT17DialGuard(t *testing.T) {
+	wild := listen(t, "tcp4", "0.0.0.0:0") // reachable on 127.0.0.2 as well
+	p := port(wild)
+	tampered := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), p)
+	g := Guard{Target: tampered, Pin: resource.ListenerPin{UID: me}}
+	if r := reason(dial(g, tampered.String())); r != ReasonAddress {
+		t.Fatalf("dial to a tampered non-literal address: %s", r)
+	}
+	g = Guard{Target: netip.MustParseAddrPort("10.0.0.1:80"), Pin: resource.ListenerPin{UID: me}}
+	if r := reason(dial(g, "10.0.0.1:80")); r != ReasonAddress {
+		t.Fatalf("dial to 10.0.0.1: %s", r)
+	}
+	if wild.n.Load() != 0 {
+		t.Fatal("the tampered address was reached")
+	}
+
+	a := listen(t, "tcp4", "127.0.0.1:0")
+	b := listen(t, "tcp4", "127.0.0.1:0")
+	g = Guard{Target: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(a)), Pin: resource.ListenerPin{UID: me}}
+	if r := reason(dial(g, fmt.Sprintf("127.0.0.1:%d", port(b)))); r != ReasonTarget {
+		t.Fatalf("re-pointed port: %s", r)
+	}
+	if b.n.Load() != 0 {
+		t.Fatal("the re-pointed port was reached")
+	}
+	if r := reason(dial(g, g.Target.String())); r != "connected" {
+		t.Fatalf("the route's own target: %s", r)
+	}
+}
+
+// T18 (pinned UID): once the pinned dev server stops and another UID
+// binds the port, dials are refused before connect and the listener
+// records zero accepts. The other UID is simulated with a proc root whose
+// table names it, over a real listener.
+func TestT18PinnedListenerUID(t *testing.T) {
+	l := listen(t, "tcp4", "127.0.0.1:0")
+	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
+	foreign := fakeProc(t, []sock{{target.String(), 0x0A, other}}, nil)
+	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}, ProcRoot: foreign}
+	if r := reason(dial(g, target.String())); r != ReasonForeign {
+		t.Fatalf("foreign listener: %s", r)
+	}
+	if g.Probe(context.Background()) != resource.AppForeignListener {
+		t.Fatal("probe should report foreign_listener")
+	}
+	if l.n.Load() != 0 {
+		t.Fatalf("foreign listener accepted %d", l.n.Load())
+	}
+	// Real tables: our own listener passes.
+	g.ProcRoot = ""
+	if r := reason(dial(g, target.String())); r != "connected" {
+		t.Fatalf("own listener: %s", r)
+	}
+	// "none" pin: passes with no row, refused once one appears.
+	none := Guard{Target: target, Pin: resource.ListenerPin{None: true}, ProcRoot: fakeProc(t, nil, nil)}
+	if r := reason(dial(none, target.String())); r != "connected" {
+		t.Fatalf("none pin, no row: %s", r)
+	}
+	none.ProcRoot = fakeProc(t, []sock{{target.String(), 0x0A, me}}, nil)
+	if r := reason(dial(none, target.String())); r != ReasonForeign {
+		t.Fatalf("none pin, a row appeared: %s", r)
+	}
+	// A pinned UID with no row at all is refused too (nothing of the
+	// owner's is listening; a DNAT target would need the none pin).
+	g.ProcRoot = fakeProc(t, nil, nil)
+	if r := reason(dial(g, target.String())); r != ReasonNoListen {
+		t.Fatalf("pinned UID, no row: %s", r)
+	}
+}
+
+// T18 (dual-stack): an agent-owned [::]:P listener serves a 127.0.0.1:P
+// route; the same socket owned by another UID is refused.
+func TestT18DualStack(t *testing.T) {
+	l := listen(t, "tcp", "[::]:0")
+	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
+	tb, err := ReadTables("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := FindListener(tb, target); !got.Found || got.UID != me {
+		t.Skipf("no dual-stack row for %v (IPv6 disabled?): %+v", target, got)
+	}
+	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}}
+	if r := reason(dial(g, target.String())); r != "connected" {
+		t.Fatalf("own dual-stack listener: %s", r)
+	}
+	wildcard := netip.AddrPortFrom(netip.IPv6Unspecified(), port(l))
+	g.ProcRoot = fakeProc(t, nil, []sock{{wildcard.String(), 0x0A, other}})
+	before := l.n.Load()
+	if r := reason(dial(g, target.String())); r != ReasonForeign {
+		t.Fatalf("foreign dual-stack listener: %s", r)
+	}
+	if l.n.Load() != before {
+		t.Fatal("foreign dual-stack listener reached")
+	}
+}
+
+// T18 (create): another UID's listener fails foreign_listener with that
+// UID; resubmitting with listener_uid set to it pins it. Nothing
+// listening pins the agent; a connect with no row reports "none".
+func TestT18Choose(t *testing.T) {
+	ctx := context.Background()
+	l := listen(t, "tcp4", "127.0.0.1:0")
+	p := port(l)
+	ap := fmt.Sprintf("127.0.0.1:%d", p)
+	proc := fakeProc(t, []sock{{ap, 0x0A, other}}, nil)
+	_, _, err := Choose(ctx, CreateRequest{Port: p}, me, proc)
+	var re *resource.Error
+	if !errors.As(err, &re) || re.Code != resource.ErrForeignListener || re.Listener == nil || re.Listener.UID != other {
+		t.Fatalf("foreign listener: %v", err)
+	}
+	up, pin, err := Choose(ctx, CreateRequest{Port: p, ListenerUID: &wire.ListenerUID{UID: other}}, me, proc)
+	if err != nil || pin.UID != other || up.Addr.String() != ap {
+		t.Fatalf("approved: %v %+v %v", up, pin, err)
+	}
+	if _, _, err := Choose(ctx, CreateRequest{Port: p, ListenerUID: &wire.ListenerUID{UID: 7}}, me, proc); resource.CodeOf(err) != resource.ErrForeignListener {
+		t.Fatalf("approval of the wrong UID: %v", err)
+	}
+	// A connect that succeeds with no row: listener "none", approved by
+	// the none pin.
+	empty := fakeProc(t, nil, nil)
+	_, _, err = Choose(ctx, CreateRequest{Port: p}, me, empty)
+	if !errors.As(err, &re) || re.Listener == nil || !re.Listener.None {
+		t.Fatalf("no row: %v", err)
+	}
+	if _, pin, err := Choose(ctx, CreateRequest{Port: p, ListenerUID: &wire.ListenerUID{None: true}}, me, empty); err != nil || !pin.None {
+		t.Fatalf("none approved: %+v %v", pin, err)
+	}
+	// Our own listener is pinned to us; nothing listening pins us too.
+	if _, pin, err := Choose(ctx, CreateRequest{Port: p}, me, ""); err != nil || pin.UID != me || pin.None {
+		t.Fatalf("own: %+v %v", pin, err)
+	}
+	_ = l.Close()
+	time.Sleep(50 * time.Millisecond)
+	up, pin, err = Choose(ctx, CreateRequest{Port: p}, me, "")
+	if err != nil || pin.UID != me || up.Addr.Addr() != netip.MustParseAddr("127.0.0.1") {
+		t.Fatalf("nothing listening: %+v %+v %v", up, pin, err)
+	}
+}
+
+func TestChoosePrefersAgentOwnedFamily(t *testing.T) {
+	l := listen(t, "tcp6", "[::1]:0")
+	p := port(l)
+	up, pin, err := Choose(context.Background(), CreateRequest{Port: p}, me, "")
+	if err != nil || up.Addr.Addr() != netip.MustParseAddr("::1") || pin.UID != me {
+		t.Fatalf("%+v %+v %v", up, pin, err)
+	}
+}
+
+// upstreamServer is a fixed upstream that records what it receives.
+type upstreamServer struct {
+	l     *acceptCounter
+	reqs  chan *http.Request
+	paths chan string
+}
+
+func newUpstream(t *testing.T, h http.HandlerFunc) (*Upstream, netip.AddrPort) {
+	t.Helper()
+	l := listen(t, "tcp4", "127.0.0.1:0")
+	_ = l.Listener.Close()
+	ln, err := net.Listen("tcp4", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	target := netip.MustParseAddrPort(ln.Addr().String())
+	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}}
+	u := NewUpstream(provider.Target{Addr: target}, g, NewTransport(g), netip.MustParseAddr("203.0.113.7"), testAppOrigin)
+	t.Cleanup(func() { _ = u.Close() })
+	return u, target
+}
+
+func get(t *testing.T, u *Upstream, path string, h http.Header) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("GET", "http://ignored.example"+path, nil)
+	if h != nil {
+		req.Header = h
+	}
+	resp, err := u.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp
+}
+
+// T19: a redirect to another port goes back to the browser, every time;
+// the other port records zero accepts.
+func TestT19RedirectsAreNotFollowed(t *testing.T) {
+	otherL := listen(t, "tcp4", "127.0.0.1:0")
+	loc := fmt.Sprintf("http://127.0.0.1:%d/", port(otherL))
+	u, _ := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, loc, http.StatusFound) })
+	for i := 0; i < 3; i++ {
+		resp := get(t, u, "/", nil)
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != loc {
+			t.Fatalf("request %d: %d %q", i, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if otherL.n.Load() != 0 {
+		t.Fatalf("the redirect target was reached %d times", otherL.n.Load())
+	}
+}
+
+// T20: a path naming another target is just a path.
+func TestT20NoDynamicTargets(t *testing.T) {
+	otherL := listen(t, "tcp4", "127.0.0.1:0")
+	got := make(chan string, 1)
+	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { got <- r.URL.Path + "|" + r.Host })
+	path := fmt.Sprintf("/127.0.0.1:%d/x", port(otherL))
+	get(t, u, path, nil)
+	if g := <-got; g != path+"|"+target.String() {
+		t.Fatalf("upstream got %q", g)
+	}
+	if otherL.n.Load() != 0 {
+		t.Fatal("the path's target was dialled")
+	}
+	req, _ := http.NewRequest("GET", "http://x/", nil)
+	req.URL = &url.URL{Opaque: "//evil.example/x"}
+	if _, err := u.RoundTrip(req); resource.CodeOf(err) != resource.ErrInvalidArgument {
+		t.Fatalf("opaque URL: %v", err)
+	}
+}
+
+// T21: forged forwarding and Lem headers, hop-by-hop headers and those
+// nominated in Connection are stripped; nothing is added but
+// X-Forwarded-For from what the agent knows; Host is the literal target.
+func TestT21Headers(t *testing.T) {
+	got := make(chan http.Header, 1)
+	hosts := make(chan string, 1)
+	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone(); hosts <- r.Host })
+	h := http.Header{}
+	for k, v := range map[string]string{
+		"X-Lem-Token": "t", "x-lem-other": "t", "Forwarded": "for=1.2.3.4", "X-Forwarded-For": "127.0.0.1",
+		"X-Forwarded-Host": "evil", "X-Forwarded-Proto": "https", "X-Real-Ip": "127.0.0.1",
+		"Connection": "keep-alive, X-Nominated", "X-Nominated": "secret", "Keep-Alive": "1", "Te": "trailers",
+		"Proxy-Authorization": "Basic x", "Upgrade": "h2c", "Cookie": "a=b", "X-App": "kept", "Host": "evil.example",
+	} {
+		h[k] = []string{v}
+	}
+	get(t, u, "/", h)
+	r := <-got
+	for _, k := range []string{"X-Lem-Token", "X-Lem-Other", "Forwarded", "X-Forwarded-Host", "X-Forwarded-Proto",
+		"X-Real-Ip", "X-Nominated", "Keep-Alive", "Te", "Proxy-Authorization", "Upgrade", "Authorization"} {
+		if v := r.Get(k); v != "" {
+			t.Errorf("upstream received %s: %q", k, v)
+		}
+	}
+	if r.Get("X-Forwarded-For") != "203.0.113.7" {
+		t.Errorf("X-Forwarded-For %q, want the agent's own value", r.Get("X-Forwarded-For"))
+	}
+	if r.Get("Cookie") != "a=b" || r.Get("X-App") != "kept" {
+		t.Errorf("ordinary headers dropped: %v", r)
+	}
+	if host := <-hosts; host != target.String() {
+		t.Errorf("Host %q, want %q", host, target)
+	}
+	// Without a client IP, a forged X-Forwarded-For is removed, not kept.
+	if f := FilterRequestHeaders(http.Header{"X-Forwarded-For": {"127.0.0.1"}}, netip.Addr{}); f.Get("X-Forwarded-For") != "" {
+		t.Fatal("forged X-Forwarded-For kept")
+	}
+}
+
+func TestWebSocketHeadersAndClose(t *testing.T) {
+	up := websocket.Upgrader{Subprotocols: []string{"vite-hmr"}} // default same-origin CheckOrigin
+	got := make(chan *http.Request, 1)
+	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		got <- r
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			mt, b, err := c.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = c.WriteMessage(mt, b)
+		}
+	})
+	h := http.Header{"Cookie": {"s=1"}, "Origin": {testAppOrigin}, "Sec-Websocket-Protocol": {"other, vite-hmr"},
+		"X-Lem-Token": {"t"}, "Authorization": {"Bearer x"}}
+	c, _, err := u.DialWebSocket(context.Background(), "/hmr", "a=1", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := <-got
+	if r.Host != target.String() || r.Header.Get("Cookie") != "s=1" || r.Header.Get("Origin") != "http://"+target.String() ||
+		r.Header.Get("X-Lem-Token") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "a=1" {
+		t.Fatalf("upgrade request: host=%q %v", r.Host, r.Header)
+	}
+	if c.Subprotocol() != "vite-hmr" {
+		t.Fatalf("subprotocol %q", c.Subprotocol())
+	}
+	_ = c.WriteMessage(websocket.TextMessage, []byte("ping"))
+	if _, b, err := c.ReadMessage(); err != nil || string(b) != "ping" {
+		t.Fatalf("echo: %q %v", b, err)
+	}
+	_ = u.Close()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := c.ReadMessage(); err == nil {
+		t.Fatal("WebSocket survived the stream's close")
+	}
+}

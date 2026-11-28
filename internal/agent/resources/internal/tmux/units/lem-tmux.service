@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# systemd --user unit for Lem's tmux server (ADR-0004 §4.1.1). A template:
+# the installer replaces @TMUX_BIN@ with the absolute path of tmux and
+# places this file and tmux.conf; nothing here installs it.
+#
+# The server runs in the foreground (-D) on a Lem-only socket under its own
+# RuntimeDirectory, with Lem's config. The agent never starts a tmux server
+# (every command it issues carries -N); if this unit is down, terminals are
+# "unavailable".
+
+[Unit]
+Description=Lem terminal server (tmux)
+
+[Service]
+Type=simple
+RuntimeDirectory=lem-tmux
+RuntimeDirectoryMode=0700
+ExecStart=@TMUX_BIN@ -D -S %t/lem-tmux/tmux.sock -f %E/lem/tmux.conf
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
