@@ -4,9 +4,9 @@
 # Every image of the end-to-end topology (e2e/compose.yaml), one target
 # each. Build context: the repository root, narrowed by
 # Dockerfile.dockerignore beside this file. The Go binaries are built from
-# this checkout, never from upstream. The network is used only while images
-# are built (module, apk/apt and npm downloads); the topology runs on an
-# internal network with no route out.
+# this checkout. The network is used only while images are built (module,
+# apt/apk and npm downloads); the topology runs on an internal network with
+# no route out.
 
 # golang:1.25-bookworm, the same digest as docker/go.Dockerfile.
 FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS go-build
@@ -16,76 +16,82 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd ./cmd
 COPY internal ./internal
+COPY e2e/probe ./e2e/probe
+COPY e2e/userd ./e2e/userd
 RUN go build -trimpath -o /out/lem ./cmd/lem \
- && go build -trimpath -o /out/lem-control ./cmd/lem-control
+ && go build -trimpath -o /out/lem-control ./cmd/lem-control \
+ && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
+ && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
+ && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 COPY e2e/testapp /testapp
 RUN cd /testapp && go build -trimpath -o /out/testapp .
 
-# --- control plane: signaling plus the browser runtime it serves ------------
+# --- control plane ------------------------------------------------------------
+# lem-control with a real configuration (e2e/config/control.json): the
+# public origin under the run's CA, wildcard resource hosts, SQLite, the
+# fake OIDC issuer, coturn REST credentials. It serves plain HTTP behind
+# the edge (nginx), as a deployment does.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS control
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
-COPY internal/control/web /web
-ENV STATIC_DIR=/web BITBANG_SERVER_PORT=8082
+COPY internal/control/web /usr/share/lem-control/runtime
+COPY e2e/config/control.json e2e/config/control-ttl1m.json /etc/lem-control/
+RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
-WORKDIR /web
+ENV LEM_CONFIG=/etc/lem-control/control.json SSL_CERT_FILE=/certs/ca.crt
 CMD ["lem-control"]
 
-# --- agent: the host agent, and the `lem connect` connector ------------------
-# Verifies TLS against Debian's store plus LEM_CA_FILE, which compose.yaml
-# points at the run's CA for every agent but agent-untrusted.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS agent
+# --- fake OpenID provider (tests only) ----------------------------------------
+FROM scratch AS fakeoidc
+COPY --from=go-build /out/fakeoidc /fakeoidc
+USER 10001:10001
+ENTRYPOINT ["/fakeoidc"]
+
+# --- a machine: the agent, tmux, and the userd stand-in for systemd --user ----
+# One image for the three containers of a machine (tmux, agent, app): the
+# shells tmux starts live in the tmux container, so it has the user's tools.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS machine
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends ca-certificates bash >/dev/null \
+ && apt-get install -y -qq --no-install-recommends ca-certificates bash tmux procps >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --uid 10001 --create-home --home-dir /data lem
+ && useradd --uid 10001 --create-home --home-dir /data --shell /bin/bash lem \
+ && install -d -o 10001 -g 10001 -m 0700 /run/user/10001
 COPY --from=go-build /out/lem /usr/local/bin/lem
-COPY e2e/config/connector.sh /usr/local/bin/connector.sh
+COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
+COPY --from=go-build /out/testapp /usr/local/bin/testapp
+COPY e2e/config/machine-agent.sh /usr/local/bin/machine-agent.sh
 USER lem
 WORKDIR /data
+ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \
+    LEM_CA_FILE=/certs/ca.crt LANG=C.UTF-8
 CMD ["lem", "--help"]
 
-# --- test app: a static binary and nothing else -----------------------------
-FROM scratch AS testapp
-COPY --from=go-build /out/testapp /testapp
-USER 10001:10001
-ENTRYPOINT ["/testapp"]
-
-# --- wildcard DNS, no upstream ----------------------------------------------
+# --- wildcard DNS, no upstream -------------------------------------------------
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS dns
 RUN apk add --no-cache dnsmasq >/dev/null
-COPY e2e/config/dnsmasq.conf /etc/dnsmasq.conf
-CMD ["dnsmasq", "--keep-in-foreground", "--user=root", "--conf-file=/etc/dnsmasq.conf"]
+COPY e2e/config/dns.sh /usr/local/bin/dns.sh
+CMD ["sh", "/usr/local/bin/dns.sh"]
 
-# --- one-shot: throwaway CA and leaf, and a writable /logs ------------------
+# --- one-shot: throwaway CA and leaf, and writable shared directories ----------
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS certs
 RUN apk add --no-cache openssl >/dev/null
 COPY e2e/config/gen-certs.sh /usr/local/bin/gen-certs.sh
-CMD ["sh", "-c", "gen-certs.sh && chmod 1777 /logs"]
+CMD ["sh", "-c", "gen-certs.sh && mkdir -p /logs/ctl && chmod 1777 /logs /logs/ctl"]
 
-# --- TLS terminator, and the hostile evil.test origin -----------------------
+# --- the edges (TLS terminators) and the hostile evil.test origin --------------
 FROM nginx:1.27-bookworm@sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d AS nginx
-COPY e2e/config/nginx.conf /etc/nginx/nginx.conf
+COPY e2e/config/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY e2e/config/evil /srv/evil
+RUN rm -f /etc/nginx/conf.d/default.conf
 
-# --- TURN --------------------------------------------------------------------
+# --- TURN: the shipped template, filled in for the run -------------------------
 FROM coturn/coturn:4.6.2@sha256:4873c54f213ec81f6b4c4c4938b69c922f50b2293ded427f5191472b9a127227 AS coturn
-COPY e2e/config/turnserver.conf /etc/coturn/turnserver.conf
-CMD ["-c", "/etc/coturn/turnserver.conf"]
+COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
+COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
+ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
-# --- Playwright: the test runner and its browsers ---------------------------
-# The image bundles the browsers for exactly this Playwright version, so
-# @playwright/test in e2e/tests/package.json must match it.
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
-RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
- && rm -rf /var/lib/apt/lists/* \
- && npm install -g --silent pnpm@10.34.9
-WORKDIR /e2e/tests
-COPY e2e/tests/package.json e2e/tests/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile --silent
-COPY e2e/tests ./
-COPY e2e/known-failing.txt /e2e/known-failing.txt
-COPY e2e/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
-RUN pnpm exec tsc --noEmit -p .
-ENTRYPOINT ["playwright-entry.sh"]
-CMD ["pnpm", "exec", "playwright", "test"]
+# --- the protocol-level suite (e2e/probe) --------------------------------------
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS probe
+COPY --from=go-build /out/probe.test /usr/local/bin/probe.test
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/probe.test"]
+CMD ["-test.v", "-test.timeout", "40m"]

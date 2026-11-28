@@ -1,190 +1,208 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The end-to-end topology. Run it through scripts/e2e.sh, which builds the
-# images from this checkout, brings this up, runs the Playwright service and
-# tears everything down (containers, network, volumes).
+# The end-to-end topology (e2e/README.md). Run it through scripts/e2e.sh,
+# which picks a project name and a free /24 for the run (E2E_PROJECT,
+# E2E_NET), builds the images from this checkout, brings this up, runs the
+# suites and tears everything down (containers, network, volumes).
 #
-# Containment: one `internal` network (no route to the internet), no
-# published ports, no bind mounts, no Docker socket, no --privileged, no
-# host networking. Every container resolves through `dns`, which has no
-# upstream and logs every query for the egress tests. Certificates are made
-# fresh by `certs` into a volume on every run.
-
-name: lem-e2e
+# Containment: one `internal` network (no route out), no published ports,
+# no bind mounts, no Docker socket, no --privileged, no host networking.
+# Every container resolves through dns or dns-agent, which have no upstream
+# and log every query. Certificates are made fresh by `certs` every run.
 
 networks:
   e2e:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.231.0/24
+        - subnet: ${E2E_NET:?}.0/24
 
 volumes:
   certs: {}
   logs: {}
+  # Each machine's $XDG_RUNTIME_DIR, shared by its tmux and agent
+  # containers as one user session's %t is shared by its units.
+  a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
+  b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
 
 x-image: &image
   context: ..
   dockerfile: e2e/images/Dockerfile
 
 x-common: &common
-  dns: [172.30.231.2]
-  # No search domains: Docker would otherwise copy the host's (a tailnet
-  # name, say) into every container, and each unqualified miss would then
-  # be retried as <name>.<host's domain>.
-  dns_search: ["."]
-  security_opt: ["no-new-privileges:true"]
-
-# Each listener is one `lem serve` process with its own identity (-home),
-# logging to /logs/<container>-<listener>.log. The tests read the device URL
-# from those logs.
-x-agent: &agent
-  <<: *common
-  build: { <<: *image, target: agent }
-  image: lem-e2e-agent:local
+  dns: [ "${E2E_NET}.2" ]
+  # No search domains: Docker would otherwise copy the host's into every
+  # container, and each unqualified miss would be retried under them.
+  dns_search: [ "." ]
+  security_opt: [ "no-new-privileges:true" ]
   init: true
-  volumes: ["certs:/certs:ro", "logs:/logs"]
+
+x-net: &net
+  NET: ${E2E_NET}
+
+# A machine is three containers: its tmux server (lem-tmux.service), its
+# agent (lem-agent.service) and the test app, sharing one network and PID
+# namespace and one runtime directory, as processes of one user session do.
+# The tmux container owns the namespaces, so restarting the agent's
+# container leaves the shells (and the app) running.
+x-machine-tmux: &machine-tmux
+  <<: *common
+  build: { <<: *image, target: machine }
+  image: ${E2E_PROJECT:?}-machine:local
+  # The machine's containers share this one's /etc/resolv.conf.
+  dns: [ "${E2E_NET}.3" ]
+  command: [ "lem-e2e-userd", "lem-tmux.service" ]
   depends_on:
     certs: { condition: service_completed_successfully }
-    dns: { condition: service_started }
-    nginx: { condition: service_started }
-    control: { condition: service_started }
-    testapp: { condition: service_started }
+    dns-agent: { condition: service_started }
+
+x-machine-side: &machine-side
+  image: ${E2E_PROJECT}-machine:local
+  init: true
+  security_opt: [ "no-new-privileges:true" ]
 
 services:
   certs:
     build: { <<: *image, target: certs }
-    image: lem-e2e-certs:local
+    image: ${E2E_PROJECT}-certs:local
     network_mode: none
-    volumes: ["certs:/certs", "logs:/logs"]
+    volumes: [ "certs:/certs", "logs:/logs" ]
 
+  # The browsers' and the probe's resolver: *.lem.test is the edge.
   dns:
     <<: *common
     build: { <<: *image, target: dns }
-    image: lem-e2e-dns:local
-    volumes: ["logs:/logs"]
-    depends_on:
-      certs: { condition: service_completed_successfully }
-    networks:
-      e2e: { ipv4_address: 172.30.231.2 }
+    image: ${E2E_PROJECT}-dns:local
+    environment: { <<: *net, EDGE_IP: "${E2E_NET}.10", DNS_LOG: dnsmasq.log }
+    volumes: [ "logs:/logs" ]
+    depends_on: { certs: { condition: service_completed_successfully } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.2" } }
 
-  nginx:
+  # The agents' resolver: *.lem.test is edge-agent, so the harness can cut
+  # the agents' control channel alone (restart edge-agent).
+  dns-agent:
+    <<: *common
+    image: ${E2E_PROJECT}-dns:local
+    environment: { <<: *net, EDGE_IP: "${E2E_NET}.9", DNS_LOG: dnsmasq-agent.log }
+    volumes: [ "logs:/logs" ]
+    depends_on: { dns: { condition: service_started } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.3" } }
+
+  edge:
     <<: *common
     build: { <<: *image, target: nginx }
-    image: lem-e2e-nginx:local
-    volumes: ["certs:/certs:ro"]
-    depends_on:
-      certs: { condition: service_completed_successfully }
-    networks:
-      e2e: { ipv4_address: 172.30.231.10 }
+    image: ${E2E_PROJECT}-nginx:local
+    environment: *net
+    volumes: [ "certs:/certs:ro" ]
+    depends_on: { certs: { condition: service_completed_successfully } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.10" } }
+
+  edge-agent:
+    <<: *common
+    image: ${E2E_PROJECT}-nginx:local
+    environment: *net
+    volumes: [ "certs:/certs:ro" ]
+    depends_on: { edge: { condition: service_started } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.9" } }
 
   control:
     <<: *common
     build: { <<: *image, target: control }
-    image: lem-e2e-control:local
+    image: ${E2E_PROJECT}-control:local
     environment:
-      COTURN_HOST: turn.test
-      COTURN_SECRET: e2e-turn-secret
-      # COTURN_TTL and TURN_MAX_ACTIVE are left unset on purpose: the TURN
-      # tests check what the binary does by default.
-      TRUST_PROXY_HEADERS: "true"
-      LOG_LEVEL: DEBUG
-      VERSION_REPOS: ""
-    networks:
-      e2e: { ipv4_address: 172.30.231.11 }
+      LEM_CONFIG: /etc/lem-control/${E2E_CONTROL_CONFIG:-control.json}
+    volumes: [ "certs:/certs:ro" ]
+    depends_on: { certs: { condition: service_completed_successfully } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.11" } }
 
   coturn:
     <<: *common
     build: { <<: *image, target: coturn }
-    image: lem-e2e-coturn:local
-    networks:
-      e2e: { ipv4_address: 172.30.231.12 }
+    image: ${E2E_PROJECT}-coturn:local
+    environment: { <<: *net, TURN_SECRET: e2e-turn-secret-not-a-real-one-0123456789 }
+    volumes: [ "certs:/certs:ro" ]
+    depends_on: { certs: { condition: service_completed_successfully } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
 
-  testapp:
+  idp:
     <<: *common
-    build: { <<: *image, target: testapp }
-    image: lem-e2e-testapp:local
+    build: { <<: *image, target: fakeoidc }
+    image: ${E2E_PROJECT}-fakeoidc:local
     environment:
-      PORTS: "8080,8081"
-    networks:
-      e2e: { ipv4_address: 172.30.231.13 }
+      FAKE_OIDC_ISSUER: https://idp.lem.test
+      FAKE_OIDC_CLIENT_ID: lem-e2e
+      FAKE_OIDC_CLIENT_SECRET: e2e-client-secret
+      FAKE_OIDC_USERS: >-
+        [{"sub":"alice","email":"alice@lem.test","email_verified":true,"name":"Alice"},
+         {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"}]
+    networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
-  # Machine A: a terminal and one app. Agents trust the run's CA through
-  # LEM_CA_FILE, on top of the image's system store (ADR-0001 #1).
-  agent-a:
-    <<: *agent
+  # ---- machine a: enrolled interactively ------------------------------------
+  a-tmux:
+    <<: *machine-tmux
+    hostname: machine-a
+    volumes: [ "a-run:/run/user/10001" ]
+    networks: { e2e: { ipv4_address: "${E2E_NET}.21" } }
+  a-agent:
+    <<: *machine-side
+    network_mode: service:a-tmux
+    pid: service:a-tmux
+    command: [ "machine-agent.sh" ]
+    environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
+    volumes: [ "a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
+    depends_on: { a-tmux: { condition: service_started }, edge-agent: { condition: service_started }, control: { condition: service_started } }
+  a-app:
+    <<: *machine-side
+    network_mode: service:a-tmux
+    pid: service:a-tmux
+    command: [ "testapp" ]
+    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    depends_on: { a-tmux: { condition: service_started } }
+
+  # ---- machine b: enrolled unattended ----------------------------------------
+  b-tmux:
+    <<: *machine-tmux
+    hostname: machine-b
+    volumes: [ "b-run:/run/user/10001" ]
+    networks: { e2e: { ipv4_address: "${E2E_NET}.22" } }
+  b-agent:
+    <<: *machine-side
+    network_mode: service:b-tmux
+    pid: service:b-tmux
+    command: [ "machine-agent.sh" ]
     environment:
-      LEM_CA_FILE: /certs/ca.crt
-    command:
-      - sh
-      - -c
-      - |
-        serve() { name=$$1; shift; lem serve "$$@" -home /data/$$name -server lem.test -nocode -noqr >/logs/agent-a-$$name.log 2>&1 & }
-        serve shell shell -disable-shell-mirror
-        serve app proxy app.local:8080
-        wait
-    networks:
-      e2e: { ipv4_address: 172.30.231.21 }
+      MACHINE: b
+      ENROLL: unattended
+      CP: https://app.lem.test
+      EXPECT_ISSUER: https://idp.lem.test
+      EXPECT_ACCOUNT: alice@lem.test
+    volumes: [ "b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
+    depends_on: { b-tmux: { condition: service_started }, edge-agent: { condition: service_started }, control: { condition: service_started } }
+  b-app:
+    <<: *machine-side
+    network_mode: service:b-tmux
+    pid: service:b-tmux
+    command: [ "testapp" ]
+    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    depends_on: { b-tmux: { condition: service_started } }
 
-  # Machine B: a terminal, the same app, a two-target proxy (for the target
-  # resolver and routing tests) and a victim terminal for the eviction test.
-  agent-b:
-    <<: *agent
-    environment:
-      LEM_CA_FILE: /certs/ca.crt
-    command:
-      - sh
-      - -c
-      - |
-        serve() { name=$$1; shift; lem serve "$$@" -home /data/$$name -server lem.test -nocode -noqr >/logs/agent-b-$$name.log 2>&1 & }
-        serve shell shell -disable-shell-mirror
-        serve app proxy app.local:8080
-        serve multi proxy app.local:8080,app.local:8081
-        serve victim shell -disable-shell-mirror
-        wait
-    networks:
-      e2e: { ipv4_address: 172.30.231.22 }
-
-  # An agent that has NOT been given the CA. A verifying agent must refuse
-  # the signaling server's certificate and never register (ADR-0001 #1).
-  agent-untrusted:
-    <<: *agent
-    command:
-      - sh
-      - -c
-      - lem serve shell -home /data/untrusted -server lem.test -nocode -noqr -disable-shell-mirror >/logs/agent-untrusted-shell.log 2>&1
-    networks:
-      e2e: { ipv4_address: 172.30.231.23 }
-
-  # A third machine that only connects: `lem connect` to agent-a's
-  # terminal, with and without the CA (e2e/config/connector.sh). The
-  # results land in /logs/connector-*.log (ADR-0001 #1, connector side).
-  connector:
-    <<: *agent
-    command: ["connector.sh"]
-    depends_on:
-      certs: { condition: service_completed_successfully }
-      agent-a: { condition: service_started }
-    networks:
-      e2e: { ipv4_address: 172.30.231.24 }
-
-  playwright:
+  # ---- the suites ---------------------------------------------------------------
+  probe:
     <<: *common
-    build: { <<: *image, target: playwright }
-    image: lem-e2e-playwright:local
-    profiles: ["run"]
-    init: true
-    shm_size: 1gb
+    build: { <<: *image, target: probe }
+    image: ${E2E_PROJECT}-probe:local
+    profiles: [ "run" ]
     environment:
-      CI: ${CI:-}
-      E2E_PROJECTS: ${E2E_PROJECTS:-}
-    volumes: ["certs:/certs:ro", "logs:/logs:ro"]
+      # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
+      # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
+      LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}
+    volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
-      agent-a: { condition: service_started }
-      agent-b: { condition: service_started }
-      agent-untrusted: { condition: service_started }
-      connector: { condition: service_started }
+      a-agent: { condition: service_started }
+      b-agent: { condition: service_started }
+      a-app: { condition: service_started }
+      b-app: { condition: service_started }
       coturn: { condition: service_started }
-    networks:
-      e2e: { ipv4_address: 172.30.231.30 }
+      idp: { condition: service_started }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.31" } }

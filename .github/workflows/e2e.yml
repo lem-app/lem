@@ -5,10 +5,10 @@
 #
 # The job runs scripts/e2e.sh, the same command contributors run locally. It
 # builds every image from this checkout (the only step with network access),
-# brings up e2e/compose.yaml on an internal Docker network (control server,
-# coturn, two agents, a test app, DNS, TLS, Playwright), runs the suite and
-# tears it all down. The suite passes only if exactly the tests listed in
-# e2e/known-failing.txt fail (see e2e/README.md, "The ratchet").
+# brings up e2e/compose.yaml on an internal Docker network (control plane,
+# fake OIDC issuer, coturn, two machines enrolled through the real flow,
+# DNS, TLS), runs the protocol suite (e2e/probe) and tears it all down. Every
+# test must pass (see e2e/README.md).
 #
 # Scoped to the reorientation trunk, like go.yml. No path filtering, for the
 # reason given in ci.yml. No `continue-on-error`: a red gate must be red.
@@ -32,9 +32,10 @@ jobs:
   e2e:
     name: e2e
     runs-on: ubuntu-24.04
-    # Measured locally: ~100 s with warm images, plus the image builds
-    # (Go module download, the Playwright image) on a cold runner.
-    timeout-minutes: 30
+    # The suite runs about 15 minutes (two 65 s SSE streams, 400 MB through
+    # the relay at the template's 10 Mbit/s per session), plus the image
+    # builds on a cold runner.
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,9 +45,9 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e.sh
 
-      # On failure only: compose logs, the agents' and DNS logs, and
-      # Playwright's report with traces, screenshots and results.json.
-      - name: Upload logs and Playwright traces
+      # On failure only: compose logs, the agents', enrolment and DNS logs,
+      # and the probe's verbose output.
+      - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

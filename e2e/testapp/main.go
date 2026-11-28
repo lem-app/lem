@@ -38,6 +38,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,15 +46,54 @@ const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 func main() {
 	ports := strings.Split(envOr("PORTS", "8080"), ",")
+	host := os.Getenv("LISTEN_HOST") // "" is every address; the harness uses 127.0.0.1
 	errs := make(chan error, len(ports))
 	for _, p := range ports {
 		p := strings.TrimSpace(p)
 		go func() {
-			log.Printf("testapp listening on :%s", p)
-			errs <- http.ListenAndServe(":"+p, newMux(p))
+			log.Printf("testapp listening on %s:%s", host, p)
+			errs <- http.ListenAndServe(host+":"+p, logged(newMux(p)))
 		}()
 	}
 	log.Fatal(<-errs)
+}
+
+// seen is what reached the app: every request's method, path, Origin and
+// whether it carried a cookie, newest last, at most 1000. GET /_seen
+// returns it (and is not itself recorded), so a test can tell whether a
+// refused request reached the upstream and what Origin one arrived with.
+var seen struct {
+	sync.Mutex
+	list []seenRequest
+}
+
+type seenRequest struct {
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Origin  string `json:"origin"`
+	Referer string `json:"referer"`
+	Cookie  bool   `json:"cookie"`
+	Host    string `json:"host"`
+}
+
+func logged(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_seen" {
+			seen.Lock()
+			out := append([]seenRequest{}, seen.list...)
+			seen.Unlock()
+			writeJSON(w, out)
+			return
+		}
+		seen.Lock()
+		if len(seen.list) >= 1000 {
+			seen.list = seen.list[1:]
+		}
+		seen.list = append(seen.list, seenRequest{Method: r.Method, Path: r.URL.Path, Origin: r.Header.Get("Origin"),
+			Referer: r.Header.Get("Referer"), Cookie: r.Header.Get("Cookie") != "", Host: r.Host})
+		seen.Unlock()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func envOr(name, def string) string {

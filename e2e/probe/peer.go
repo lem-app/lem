@@ -1,0 +1,681 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package probe
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
+
+	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Signal is one signaling socket (wss://<cp>/v1/signaling) of a Browser.
+type Signal struct {
+	b  *Browser
+	ws *websocket.Conn
+	wm sync.Mutex
+
+	mu     sync.Mutex
+	conns  map[string]*Conn
+	ops    map[string]chan *wire.BrowserOperationResult
+	closed chan struct{}
+	code   int // the close code, once closed
+}
+
+// DialSignal opens the signaling socket with the page's Origin and the
+// session cookie; hdr overrides or adds headers (attacks).
+func (b *Browser) DialSignal(hdr http.Header) (*Signal, *http.Response, error) {
+	h := http.Header{"Origin": {b.Top.CP}}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	d := websocket.Dialer{TLSClientConfig: b.Top.TLSConfig(b.T), Jar: b.Jar, HandshakeTimeout: 10 * time.Second}
+	ws, resp, err := d.Dial("wss"+strings.TrimPrefix(b.Top.CP, "https")+"/v1/signaling", h)
+	if err != nil {
+		return nil, resp, err
+	}
+	s := &Signal{b: b, ws: ws, conns: map[string]*Conn{}, ops: map[string]chan *wire.BrowserOperationResult{}, closed: make(chan struct{})}
+	go s.read()
+	return s, resp, nil
+}
+
+// Signal is DialSignal that must succeed.
+func (b *Browser) Signal() *Signal {
+	b.T.Helper()
+	s, resp, err := b.DialSignal(nil)
+	if err != nil {
+		st := 0
+		if resp != nil {
+			st = resp.StatusCode
+		}
+		b.T.Fatalf("signaling: %v (%d)", err, st)
+	}
+	b.T.Cleanup(s.Close)
+	return s
+}
+
+// Close closes the socket.
+func (s *Signal) Close() { _ = s.ws.Close() }
+
+// Closed is closed when the CP closed the socket; CloseCode is its code.
+func (s *Signal) Closed() <-chan struct{} { return s.closed }
+
+func (s *Signal) CloseCode() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.code
+}
+
+// Send writes one signaling message through the contract.
+func (s *Signal) Send(msg any) error {
+	b, err := wire.Encode(wire.ChanSignaling, msg)
+	if err != nil {
+		return err
+	}
+	s.wm.Lock()
+	defer s.wm.Unlock()
+	return s.ws.WriteMessage(websocket.TextMessage, b)
+}
+
+func (s *Signal) read() {
+	defer close(s.closed)
+	for {
+		_, raw, err := s.ws.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			s.mu.Lock()
+			if errors.As(err, &ce) {
+				s.code = ce.Code
+			}
+			s.mu.Unlock()
+			return
+		}
+		v, err := wire.Decode(wire.ChanSignaling, "", raw)
+		if err != nil {
+			s.b.T.Errorf("signaling: a message outside the contract: %v: %s", err, raw)
+			continue
+		}
+		s.dispatch(v)
+	}
+}
+
+func (s *Signal) conn(cid string) *Conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns[cid]
+}
+
+func (s *Signal) dispatch(v any) {
+	switch m := v.(type) {
+	case *wire.ConnectionOffer:
+		if c := s.conn(m.CID); c != nil {
+			c.events <- m
+		}
+	case *wire.ConnectionICE:
+		if c := s.conn(m.CID); c != nil {
+			c.addRemote(m.Candidate)
+		}
+	case *wire.BrowserConnectionError:
+		if c := s.conn(m.CID); c != nil {
+			c.events <- m
+		}
+	case *wire.ConnectionEstablished:
+		if c := s.conn(m.CID); c != nil {
+			c.events <- m
+		}
+	case *wire.ConnectionClosed:
+		if c := s.conn(m.CID); c != nil {
+			c.setHostClosed(m.Reason)
+		}
+	case *wire.BrowserOperationResult:
+		// A fast operation's results can arrive before the POST that
+		// started it has returned its key: keep them by key.
+		s.mu.Lock()
+		ch := s.ops[m.Key]
+		if ch == nil {
+			ch = make(chan *wire.BrowserOperationResult, 8)
+			s.ops[m.Key] = ch
+		}
+		s.mu.Unlock()
+		select {
+		case ch <- m:
+		default:
+		}
+	}
+}
+
+// Operation sends one operation document (POST /v1/operations) and waits
+// for its final result on this socket.
+func (s *Signal) Operation(machineID string, doc any) (*wire.BrowserOperationResult, int, string) {
+	t := s.b.T
+	t.Helper()
+	raw, err := wire.Encode(wire.ChanOperation, doc)
+	if err != nil {
+		t.Fatalf("operation document: %v", err)
+	}
+	var created wire.OperationCreateResponse
+	st, code := s.b.API(http.MethodPost, "/v1/operations", &wire.OperationCreateRequest{MachineID: machineID, Request: protocol.EncodeBase64URL(raw)},
+		"operation.create.response", &created)
+	if st != http.StatusAccepted {
+		return nil, st, code
+	}
+	s.mu.Lock()
+	ch := s.ops[created.Key]
+	if ch == nil {
+		ch = make(chan *wire.BrowserOperationResult, 8)
+		s.ops[created.Key] = ch
+	}
+	s.mu.Unlock()
+	for {
+		select {
+		case r := <-ch:
+			if r.State == "succeeded" || r.State == "failed" {
+				return r, st, ""
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatalf("operation %s: no final result", created.Key)
+		}
+	}
+}
+
+// ---- connections ---------------------------------------------------------------
+
+// ConnOpts change how a connection is made, for attacks.
+type ConnOpts struct {
+	Transport  string // "auto" (default) or "relay"
+	RelayOnly  bool   // the browser itself gathers relay candidates only
+	NoVerifyHP bool   // skip the host-proof check (an attacker would)
+}
+
+// Conn is one connection: what a resource frame holds (its certificate,
+// the PeerConnection, SWSP) plus what the dashboard holds for it (the
+// permit and cid).
+type Conn struct {
+	s       *Signal
+	Machine string
+	CID     string
+	Permit  string
+	Created wire.ConnectionCreateResponse
+	PC      *webrtc.PeerConnection
+	dc      *webrtc.DataChannel
+	events  chan any
+
+	mu         sync.Mutex
+	remoteSet  bool
+	pendingICE []string
+	hostClosed string
+	closedCh   chan struct{}
+	streams    map[uint32]*Stream
+	nextID     uint32
+	ctrl       chan swsp.Frame
+	dead       chan struct{}
+	deadOnce   sync.Once
+}
+
+// newCert is the frame's fresh certificate (ADR-0002 App. B) and its DER.
+func newCert() (webrtc.Certificate, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "lem-probe"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return webrtc.Certificate{}, nil, err
+	}
+	return webrtc.CertificateFromX509(key, cert), der, nil
+}
+
+// CreateConnection is POST /v1/connections for a fresh certificate.
+func (b *Browser) CreateConnection(machineID, resource, transport string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
+	var out wire.ConnectionCreateResponse
+	st, code := b.API(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
+		MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport,
+	}, "connection.create.response", &out)
+	return st, code, out
+}
+
+// Connect opens a connection to one resource and runs it to an admitted
+// SWSP session: the host proof verified (ADR-0002 §9), the answer's
+// fingerprint ours, session.hello first, connect and ready.
+func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) {
+	if o.Transport == "" {
+		o.Transport = "auto"
+	}
+	cert, der, err := newCert()
+	if err != nil {
+		return nil, err
+	}
+	fp := protocol.CertificateFingerprint(der)
+	st, code, created := s.b.CreateConnection(machineID, resource, o.Transport, fp)
+	if st != http.StatusCreated {
+		return nil, fmt.Errorf("POST /v1/connections: %d %s", st, code)
+	}
+	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
+	for _, is := range created.ICEServers {
+		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: is.URLs, Username: is.Username, Credential: is.Credential})
+	}
+	if o.RelayOnly || o.Transport == "relay" {
+		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	pc, err := webrtc.NewPeerConnection(conf)
+	if err != nil {
+		return nil, err
+	}
+	c := &Conn{s: s, Machine: machineID, CID: created.CID, Permit: created.Permit, Created: created, PC: pc,
+		events: make(chan any, 16), closedCh: make(chan struct{}), streams: map[uint32]*Stream{}, nextID: 1,
+		ctrl: make(chan swsp.Frame, 64), dead: make(chan struct{})}
+	s.b.T.Cleanup(c.Close)
+	opened := make(chan *webrtc.DataChannel, 1)
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		dc.OnOpen(func() { opened <- dc })
+		dc.OnMessage(func(m webrtc.DataChannelMessage) { c.onFrame(m.Data) })
+		dc.OnClose(c.die)
+	})
+	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
+			c.die()
+		}
+	})
+	pc.OnICECandidate(func(ic *webrtc.ICECandidate) {
+		cand := ""
+		if ic != nil {
+			cand = ic.ToJSON().Candidate
+			if !strings.HasPrefix(cand, "candidate:") {
+				cand = "candidate:" + cand
+			}
+		}
+		_ = s.Send(&wire.ConnectionICE{Envelope: env(), CID: c.CID, Candidate: cand})
+	})
+	s.mu.Lock()
+	s.conns[c.CID] = c
+	s.mu.Unlock()
+	if err := s.Send(&wire.ConnectionOpen{Envelope: env(), CID: c.CID}); err != nil {
+		return nil, err
+	}
+	var offer *wire.ConnectionOffer
+	select {
+	case v := <-c.events:
+		switch m := v.(type) {
+		case *wire.ConnectionOffer:
+			offer = m
+		case *wire.BrowserConnectionError:
+			return nil, fmt.Errorf("connection.error %s", m.Code)
+		default:
+			return nil, fmt.Errorf("unexpected %T before the offer", v)
+		}
+	case <-time.After(30 * time.Second):
+		return nil, errors.New("no offer")
+	}
+	if !o.NoVerifyHP {
+		if _, err := protocol.VerifyOffer(protocol.OfferCheck{
+			CPOrigin: s.b.Top.CP, CID: c.CID, MachineID: machineID, KeyVersion: created.HostKey.KeyVersion,
+			Permit: created.Permit, HostKey: created.HostKey.Pub, Proof: offer.HP, OfferSDP: offer.SDP,
+		}); err != nil {
+			return nil, fmt.Errorf("host identity check failed: %w", err)
+		}
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.SDP}); err != nil {
+		return nil, err
+	}
+	answer, err := pc.CreateAnswer(nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := pc.SetLocalDescription(answer); err != nil {
+		return nil, err
+	}
+	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
+		return nil, errors.New("the answer does not carry fp_B")
+	}
+	c.mu.Lock()
+	c.remoteSet = true
+	queued := c.pendingICE
+	c.pendingICE = nil
+	c.mu.Unlock()
+	for _, cand := range queued {
+		c.addRemote(cand)
+	}
+	if err := s.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
+		return nil, err
+	}
+	established := false
+	deadline := time.After(45 * time.Second)
+	for c.dc == nil || !established {
+		select {
+		case dc := <-opened:
+			c.dc = dc
+		case v := <-c.events:
+			switch m := v.(type) {
+			case *wire.ConnectionEstablished:
+				established = true
+			case *wire.BrowserConnectionError:
+				return nil, fmt.Errorf("connection.error %s", m.Code)
+			}
+		case <-deadline:
+			return nil, fmt.Errorf("not established (dc %v, established %v)", c.dc != nil, established)
+		}
+	}
+	// ADR-0002 §9 step 6: the host speaks first, with session.hello.
+	f, err := c.control(15 * time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var hello struct{ Type, CID string }
+	if json.Unmarshal(f.Payload, &hello) != nil || hello.Type != "session.hello" || hello.CID != c.CID {
+		return nil, fmt.Errorf("first frame is not session.hello for this cid: %s", f.Payload)
+	}
+	connect, _ := json.Marshal(map[string]any{"type": "connect", "version": swsp.SWSPVersion})
+	c.send(0, swsp.FlagSYN, connect)
+	for {
+		f, err := c.control(15 * time.Second)
+		if err != nil {
+			return nil, err
+		}
+		var m struct{ Type string }
+		_ = json.Unmarshal(f.Payload, &m)
+		if m.Type == "ready" {
+			return c, nil
+		}
+	}
+}
+
+func (c *Conn) addRemote(cand string) {
+	if cand == "" {
+		return
+	}
+	c.mu.Lock()
+	if !c.remoteSet {
+		c.pendingICE = append(c.pendingICE, cand)
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
+	mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+	_ = c.PC.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx})
+}
+
+func (c *Conn) setHostClosed(reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.hostClosed == "" {
+		c.hostClosed = reason
+		close(c.closedCh)
+	}
+}
+
+// HostClosed is closed when the CP relayed connection.closed; Reason is
+// its reason.
+func (c *Conn) HostClosed() <-chan struct{} { return c.closedCh }
+
+func (c *Conn) Reason() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hostClosed
+}
+
+// Dead is closed when the data channel or the PeerConnection ended.
+func (c *Conn) Dead() <-chan struct{} { return c.dead }
+
+func (c *Conn) die() { c.deadOnce.Do(func() { close(c.dead) }) }
+
+// Close ends the connection from the browser's side.
+func (c *Conn) Close() {
+	_ = c.PC.Close()
+	c.die()
+}
+
+// Path is the selected candidate pair's kind, as the frame reports it in
+// state.path: relay when either end is a relay candidate.
+func (c *Conn) Path() (string, error) {
+	pair, err := c.PC.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
+		return "", fmt.Errorf("no selected pair: %v", err)
+	}
+	if pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay {
+		return "relay", nil
+	}
+	return "direct", nil
+}
+
+func (c *Conn) send(id uint32, flags uint16, payload []byte) error {
+	if c.dc == nil {
+		return errors.New("no data channel")
+	}
+	return c.dc.Send(swsp.BuildFrame(id, flags, payload))
+}
+
+// SendRaw sends one frame exactly as given (attacks).
+func (c *Conn) SendRaw(id uint32, flags uint16, payload []byte) error {
+	return c.send(id, flags, payload)
+}
+
+func (c *Conn) control(d time.Duration) (swsp.Frame, error) {
+	select {
+	case f := <-c.ctrl:
+		return f, nil
+	case <-c.dead:
+		return swsp.Frame{}, errors.New("connection ended")
+	case <-time.After(d):
+		return swsp.Frame{}, errors.New("no control frame")
+	}
+}
+
+func (c *Conn) onFrame(data []byte) {
+	f, err := swsp.ParseFrame(data)
+	if err != nil {
+		return
+	}
+	if f.StreamID == 0 {
+		var m struct {
+			Type     string `json:"type"`
+			StreamID uint32 `json:"stream_id"`
+			MaxBytes uint64 `json:"max_bytes"`
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+		}
+		_ = json.Unmarshal(f.Payload, &m)
+		switch m.Type {
+		case swsp.ControlWindowUpdate:
+			if st := c.stream(m.StreamID); st != nil {
+				st.raise(m.MaxBytes)
+			}
+			return
+		case swsp.ControlStreamReset:
+			if st := c.stream(m.StreamID); st != nil {
+				st.resetBy(swsp.StreamReset{Type: m.Type, StreamID: m.StreamID, Code: m.Code, Message: m.Message})
+			}
+			return
+		}
+		select {
+		case c.ctrl <- f:
+		default:
+		}
+		return
+	}
+	if st := c.stream(f.StreamID); st != nil {
+		st.deliver(f)
+	}
+}
+
+func (c *Conn) stream(id uint32) *Stream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.streams[id]
+}
+
+// ---- streams -------------------------------------------------------------------
+
+// Stream is one SWSP stream with v4 flow control both ways.
+type Stream struct {
+	c  *Conn
+	ID uint32
+
+	frames chan swsp.Frame
+
+	mu       sync.Mutex
+	cond     *sync.Cond
+	sent     uint64
+	sendMax  uint64
+	consumed uint64
+	granted  uint64
+	reset    *swsp.StreamReset
+	resetCh  chan struct{}
+}
+
+// Open starts a stream with syn (JSON-encoded unless []byte).
+func (c *Conn) Open(syn any, fin bool) *Stream {
+	var payload []byte
+	switch v := syn.(type) {
+	case []byte:
+		payload = v
+	case string:
+		payload = []byte(v)
+	default:
+		payload, _ = json.Marshal(v)
+	}
+	c.mu.Lock()
+	id := c.nextID
+	c.nextID += 2
+	st := &Stream{c: c, ID: id, frames: make(chan swsp.Frame, 4096), sendMax: swsp.InitialStreamWindow,
+		granted: swsp.InitialStreamWindow, resetCh: make(chan struct{})}
+	st.cond = sync.NewCond(&st.mu)
+	c.streams[id] = st
+	c.mu.Unlock()
+	flags := uint16(swsp.FlagSYN)
+	if fin {
+		flags |= swsp.FlagFIN
+	}
+	_ = c.send(id, flags, payload)
+	return st
+}
+
+func (st *Stream) deliver(f swsp.Frame) {
+	select {
+	case st.frames <- f:
+	default: // a reader that stopped reading; flow control keeps this bounded
+	}
+}
+
+func (st *Stream) raise(max uint64) {
+	st.mu.Lock()
+	if max > st.sendMax {
+		st.sendMax = max
+	}
+	st.cond.Broadcast()
+	st.mu.Unlock()
+}
+
+func (st *Stream) resetBy(r swsp.StreamReset) {
+	st.mu.Lock()
+	if st.reset == nil {
+		st.reset = &r
+		close(st.resetCh)
+	}
+	st.cond.Broadcast()
+	st.mu.Unlock()
+}
+
+// Reset is the host's stream_reset, if it sent one.
+func (st *Stream) Reset() *swsp.StreamReset {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.reset
+}
+
+// Next is the next frame on the stream (consumed for flow control), or
+// the host's reset, or an error after d.
+func (st *Stream) Next(d time.Duration) (swsp.Frame, error) {
+	select {
+	case f := <-st.frames:
+		st.consume(f.FlowBytes())
+		return f, nil
+	case <-st.resetCh:
+		r := st.Reset()
+		return swsp.Frame{}, &ResetError{*r}
+	case <-st.c.dead:
+		return swsp.Frame{}, errors.New("connection ended")
+	case <-time.After(d):
+		return swsp.Frame{}, errors.New("timed out")
+	}
+}
+
+// ResetError is a stream the host reset.
+type ResetError struct{ swsp.StreamReset }
+
+func (e *ResetError) Error() string { return "stream reset: " + e.Code + ": " + e.Message }
+
+func (st *Stream) consume(n uint64) {
+	if n == 0 {
+		return
+	}
+	st.mu.Lock()
+	st.consumed += n
+	var update uint64
+	if st.granted-st.consumed < swsp.StreamWindowUpdateThreshold {
+		st.granted = st.consumed + swsp.InitialStreamWindow
+		update = st.granted
+	}
+	st.mu.Unlock()
+	if update > 0 {
+		b, _ := json.Marshal(swsp.WindowUpdate{Type: swsp.ControlWindowUpdate, StreamID: st.ID, MaxBytes: update})
+		_ = st.c.send(0, swsp.FlagSYN, b)
+	}
+}
+
+// Send sends one frame on the stream, waiting for the host's credit.
+func (st *Stream) Send(flags uint16, payload []byte) error {
+	n := swsp.Frame{Flags: flags, Payload: payload}.FlowBytes()
+	st.mu.Lock()
+	deadline := time.Now().Add(60 * time.Second)
+	for st.reset == nil && st.sent+n > st.sendMax {
+		if time.Now().After(deadline) {
+			st.mu.Unlock()
+			return errors.New("no credit")
+		}
+		go func() { time.Sleep(100 * time.Millisecond); st.cond.Broadcast() }()
+		st.cond.Wait()
+	}
+	if st.reset != nil {
+		st.mu.Unlock()
+		return &ResetError{*st.reset}
+	}
+	st.sent += n
+	st.mu.Unlock()
+	return st.c.send(st.ID, flags, payload)
+}
