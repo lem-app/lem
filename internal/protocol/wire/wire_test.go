@@ -119,15 +119,72 @@ func TestTypesMatchSchema(t *testing.T) {
 				continue
 			}
 			n++
-			fields := append([]Field(nil), m.Fields...)
+			fields := m.AllFields()
 			if ch.Discriminator != "" {
 				fields = append(append([]Field{{Name: ch.Discriminator, Spec: &Spec{Type: "string"}}}, ch.Envelope...), fields...)
 			}
-			checkStruct(t, ch.Name+"/"+m.Name, typ, fields, m.Optional)
+			checkStruct(t, ch.Name+"/"+m.Name, typ, fields, goOptional(m))
 		}
 	}
 	if n != len(registry) {
 		t.Errorf("%d registered types, %d schema messages", len(registry), n)
+	}
+}
+
+// goOptional: a member Go may omit is optional in the message, or absent
+// from, or optional in, at least one variant.
+func goOptional(m *Message) map[string]bool {
+	opt := map[string]bool{}
+	for k := range m.Optional {
+		opt[k] = true
+	}
+	for _, v := range m.Variants {
+		in := map[string]bool{}
+		for _, f := range v.Fields {
+			in[f.Name] = !v.Optional[f.Name]
+		}
+		for _, f := range m.AllFields() {
+			if req, ok := in[f.Name]; (!ok || !req) && !contains(m.Fields, f.Name) {
+				opt[f.Name] = true
+			}
+		}
+	}
+	return opt
+}
+
+func contains(fs []Field, name string) bool {
+	for _, f := range fs {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// S5: plain encoding/json into any message type fails; only Decode fills
+// them.
+func TestPlainUnmarshalRefused(t *testing.T) {
+	for k, typ := range registry {
+		v := reflect.New(typ).Interface()
+		if err := json.Unmarshal([]byte(`{"v":7,"type":"hello_ack","CID":"x","extra":1}`), v); err == nil {
+			t.Errorf("%s/%s: json.Unmarshal succeeded", k.channel, k.name)
+		}
+	}
+	raw := []byte(`{"type":"lease.extend","v":1,"id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","cid":"` + strings.Repeat("A", 22) + `"}`)
+	if _, err := Decode(ChanControl, "", raw); err != nil {
+		t.Fatalf("Decode refused a valid message: %v", err)
+	}
+}
+
+// The Go HTTP body caps (4 KiB) are below the channel cap, so a body that
+// is valid but padded with whitespace past 4 KiB tests the body cap alone.
+func TestHTTPBodyCap(t *testing.T) {
+	body := `{"user_code":"BCDFGHJK"` + strings.Repeat(" ", 4096) + `}`
+	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(body)); err == nil {
+		t.Fatal("a 4 KiB+ lookup body was accepted")
+	}
+	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(`{"user_code":"BCDFGHJK"   }`)); err != nil {
+		t.Fatalf("a small padded body was refused: %v", err)
 	}
 }
 

@@ -27,8 +27,10 @@ package wire
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -51,6 +53,7 @@ const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
 	CloseProtocol   = 4002 // oversize, malformed, unknown type or member, other v
+	CloseVersion    = 4003 // no common version: the agent retries on its normal backoff, never resetting it
 	CloseSuperseded = 4009 // a newer session of the same machine
 	CloseRevoked    = 4010 // the machine is revoked: stop retrying
 )
@@ -73,7 +76,7 @@ func init() {
 		v    any
 	}{
 		{"auth.challenge", AuthChallenge{}}, {"auth.response", AuthResponse{}}, {"auth.ok", AuthOK{}},
-		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"continuity.ack", ContinuityAck{}},
+		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"agent.notice", AgentNotice{}}, {"continuity.ack", ContinuityAck{}},
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
@@ -162,7 +165,7 @@ func Validate(channel, name string, raw []byte) (string, error) {
 		if err != nil {
 			return "", errAt(name, "%v", err)
 		}
-		return name, theSchema.checkMembers(m.Fields, m.Optional, doc, name)
+		return name, theSchema.checkMessage(nil, m, doc, name)
 	}
 	if name != "" {
 		return "", errAt(channel, "enveloped channel: the message names itself")
@@ -185,8 +188,8 @@ func Validate(channel, name string, raw []byte) (string, error) {
 	if m.MaxBytes > 0 && len(raw) > m.MaxBytes {
 		return "", errAt(disc, "message of %d bytes over the %d cap", len(raw), m.MaxBytes)
 	}
-	fields := append(append([]Field{{Name: c.Discriminator, Spec: &Spec{Type: "string", MinLen: 1}}}, c.Envelope...), m.Fields...)
-	return disc, theSchema.checkMembers(fields, m.Optional, doc, disc)
+	base := append([]Field{{Name: c.Discriminator, Spec: &Spec{Type: "string", MinLen: 1}}}, c.Envelope...)
+	return disc, theSchema.checkMessage(base, m, doc, disc)
 }
 
 // Decode validates raw and decodes it into the message's Go type, returned
@@ -204,11 +207,77 @@ func Decode(channel, name string, raw []byte) (any, error) {
 	if len(raw) == 0 {
 		return v.Interface(), nil
 	}
-	if err := json.Unmarshal(raw, v.Interface()); err != nil {
+	// The message has passed the strict reader and the schema, so its
+	// members are exactly the type's, by exact name. They are assigned one
+	// by one: the type itself refuses encoding/json (ErrUseDecode).
+	doc, err := protocol.ParseStrictObject(raw)
+	if err != nil {
+		return nil, errAt(n, "%v", err)
+	}
+	if err := fill(v.Elem(), doc); err != nil {
 		return nil, errAt(n, "%v", err)
 	}
 	return v.Interface(), nil
 }
+
+// fill sets the exported fields of struct value sv from members by their
+// json names, descending into embedded structs (the envelope).
+func fill(sv reflect.Value, doc map[string]json.RawMessage) error {
+	t := sv.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Anonymous {
+			if err := fill(sv.Field(i), doc); err != nil {
+				return err
+			}
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		raw, ok := doc[name]
+		if !ok {
+			continue
+		}
+		if err := json.Unmarshal(raw, sv.Field(i).Addr().Interface()); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// ErrUseDecode is what encoding/json gets from every message type.
+var ErrUseDecode = errors.New("wire: message types are decoded with wire.Decode, not encoding/json")
+
+func (*Envelope) UnmarshalJSON([]byte) error      { return ErrUseDecode }
+func (*FrameEnvelope) UnmarshalJSON([]byte) error { return ErrUseDecode }
+
+func (*EnrollmentStartRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
+func (*EnrollmentStartResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*EnrollmentExchangeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
+func (*EnrollmentExchangeResponse) UnmarshalJSON([]byte) error { return ErrUseDecode }
+func (*EnrollmentConfirmRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*EnrollmentConfirmResponse) UnmarshalJSON([]byte) error  { return ErrUseDecode }
+func (*EnrollmentLookupRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*EnrollmentLookupResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*EnrollmentApproveRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
+func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
+func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*TerminalStop) UnmarshalJSON([]byte) error               { return ErrUseDecode }
+func (*AppCreate) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*AppDelete) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+
+// The ICE rule of the contract: every candidate belongs to the single data
+// m-line of the offer (BUNDLE, one data channel section).
+const (
+	ICEMid        = "0"
+	ICEMLineIndex = 0
+)
 
 // Encode fills the envelope (v and the discriminator) of msg, a message
 // value or pointer of a registered type, marshals it and validates the

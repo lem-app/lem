@@ -56,7 +56,11 @@ func Catalogue() []byte {
 
 	for _, c := range s.Channels {
 		w("## %s\n\n", c.Name)
-		w("%s. %s. Defined by %s. Cap: %s per message.\n\n", c.Title, c.Transport, c.ADR, size(c.MaxBytes))
+		w("%s. %s. Defined by %s. Cap: %s per message", c.Title, c.Transport, c.ADR, size(c.MaxBytes))
+		if c.CapNote != "" {
+			w(", %s", c.CapNote)
+		}
+		w(".\n\n")
 		if c.Discriminator != "" {
 			env := []string{fmt.Sprintf("`%s` (the message name)", c.Discriminator)}
 			for _, f := range c.Envelope {
@@ -82,6 +86,21 @@ func Catalogue() []byte {
 					opt = "?"
 				}
 				fields = append(fields, fmt.Sprintf("`%s%s` %s", f.Name, opt, describe(f.Spec)))
+			}
+			if len(m.Variants) > 0 {
+				alts := make([]string, len(m.Variants))
+				for i, v := range m.Variants {
+					vs := make([]string, len(v.Fields))
+					for j, f := range v.Fields {
+						opt := ""
+						if v.Optional[f.Name] {
+							opt = "?"
+						}
+						vs[j] = fmt.Sprintf("`%s%s` %s", f.Name, opt, describe(f.Spec))
+					}
+					alts[i] = "{" + strings.Join(vs, "; ") + "}"
+				}
+				fields = append(fields, "and exactly one of "+strings.Join(alts, " \\| "))
 			}
 			if len(fields) == 0 {
 				fields = append(fields, "none")
@@ -109,8 +128,50 @@ func Catalogue() []byte {
 	w("| 4000 | Re-authenticate: session limit (24 h) or a changed anchor set |\n")
 	w("| 4001 | Any authentication failure, unknown machine included |\n")
 	w("| 4002 | Protocol: oversize, malformed, unknown type or member, other `v` |\n")
+	w("| 4003 | No common version. The agent retries on its normal backoff (1 s doubling to 60 s, ±20 %%) and a 4003 session never resets that backoff, so it settles at one attempt a minute |\n")
 	w("| 4009 | Superseded by a newer session of the same machine |\n")
 	w("| 4010 | Machine revoked: the agent stops retrying |\n")
+
+	w("\n## Versions and upgrades (control channel)\n\n")
+	w("The control channel is the one hop across which the two ends upgrade independently: self-hosted\n")
+	w("agents upgrade apart from the CP. The dashboard and frames are served by the CP itself.\n\n")
+	w("- `auth.challenge`, `auth.response`, `auth.ok` and `hello` are **frozen at v1 forever**: every version\n")
+	w("  of either end sends and accepts them exactly as defined here, with `v: 1`.\n")
+	w("- `hello.proto` lists every version the agent speaks (1 to 8 of them) and always contains 1.\n")
+	w("- `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only\n")
+	w("  that version's message types and members, with `v` equal to it. Anything else is still refused\n")
+	w("  (4002), because both ends know what they agreed.\n")
+	w("- No common version: the CP closes with 4003 instead of sending `hello_ack`. An agent given a\n")
+	w("  `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal\n")
+	w("  backoff.\n")
+	w("- A change is a new version. Additive changes go through `hello.capabilities` and a new version\n")
+	w("  number, never through tolerated unknown members.\n")
+
+	w("\n## Routing rules (control plane)\n\n")
+	w("- The CP relays a host's `connection.offer`, `connection.ice`, `connection.error`,\n")
+	w("  `connection.established` and `connection.closed` only for a `cid` it assigned to **that machine**,\n")
+	w("  and only to the signaling session that opened it. A browser's `connection.answer`,\n")
+	w("  `connection.ice` and `connection.client_error` are relayed only for that session's own `cid`s\n")
+	w("  (ADR-0002 §9, N-24).\n")
+	w("- A host's `operation.result` is routed by (machine, `request_id`) to the request, then by\n")
+	w("  (machine, key) to the session that requested it. The relayed form carries `machine_id` and `key`\n")
+	w("  and never `reason`, which stays in the CP's audit, as does `connection.error.reason`.\n")
+	w("- The CP checks that `hello.machine_id` is the machine that authenticated, and parses an operation\n")
+	w("  document with the operation channel's schema before minting its permit. It relays the document's\n")
+	w("  bytes unchanged.\n")
+
+	w("\n## ICE candidates\n\n")
+	w("Every candidate belongs to the single data m-line of the offer (BUNDLE, one data channel section).\n")
+	w("A receiver adds it with `sdpMid: \"0\"` and `sdpMLineIndex: 0` (`wire.ICEMid`, `wire.ICEMLineIndex`,\n")
+	w("`iceCandidateInit` in `lem-wire.js`). `candidate` is the attribute value without `a=`; an empty one\n")
+	w("marks the end of candidates. Receivers accept at most 100 per `cid`.\n")
+
+	w("\n## Decoding\n\n")
+	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")
+	w("  because it matches members case-insensitively and ignores unknown ones and the version.\n")
+	w("- Browser: `validateText` for text (signaling, HTTP), and `acceptFrameEvent` for every `message`\n")
+	w("  event. The latter checks `event.source`, `event.origin`, that no ports were transferred, and then\n")
+	w("  the schema.\n")
 	return []byte(b.String())
 }
 
@@ -181,7 +242,11 @@ func describeInline(sp *Spec) string {
 		if sp.MaxItems >= 0 {
 			n = fmt.Sprint(sp.MaxItems)
 		}
-		return fmt.Sprintf("array of %s (%d..%s)", describe(sp.Items), sp.MinItems, n)
+		out := fmt.Sprintf("array of %s (%d..%s)", describe(sp.Items), sp.MinItems, n)
+		if sp.Contains != nil {
+			out += ", containing `" + string(sp.Contains) + "`"
+		}
+		return out
 	case "object":
 		if len(sp.Fields) == 0 {
 			return "`{}`"

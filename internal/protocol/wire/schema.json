@@ -1,5 +1,5 @@
 {
-  "$comment": "Lem wire contract v1: every message that crosses a boundary (ADR-0002, ADR-0003, ADR-0004). Single source for the Go strict decoders (internal/protocol/wire), the JavaScript validator (internal/control/web/lem-wire.js), docs/protocol/messages.md and protocol/vectors/wire/. A field spec is a type name (string) or an object with: type (string|integer|boolean|object|array), const, enum, pattern (ASCII-only regular expression), format (origin|text|label|path|base64url), min_len/max_len (UTF-8 bytes), min/max (integers), fields/optional (objects; members are exactly these), items/min_items/max_items (arrays), one_of (exactly one alternative must match). Every object refuses unknown members and members that collide under ASCII case folding; integers are canonical JSON integers, never negative.",
+  "$comment": "Lem wire contract v1: every message that crosses a boundary (ADR-0002, ADR-0003, ADR-0004). Single source for the Go strict decoders (internal/protocol/wire), the JavaScript validator (internal/control/web/lem-wire.js), docs/protocol/messages.md and protocol/vectors/wire/. A field spec is a type name (string) or an object with: type (string|integer|boolean|object|array), const, enum, pattern (ASCII-only regular expression), format (origin|text|label|path|base64url), min_len/max_len (UTF-8 bytes), min/max (integers), fields/optional (objects; members are exactly these), items/min_items/max_items/contains (arrays; contains: a value the array must hold), one_of (exactly one alternative must match). A message may add variants: exactly one variant's fields, together with the message's own, must match. Every object refuses unknown members and members that collide under ASCII case folding; integers are canonical JSON integers, never negative.",
   "version": 1,
   "max_depth": 4,
   "types": {
@@ -14,7 +14,7 @@
     "op_id": {"type": "string", "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
     "permit": {"type": "string", "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$", "max_len": 16384, "doc": "compact JWS, ADR-0002 §8"},
     "sdp": {"type": "string", "pattern": "^[\\x20-\\x7e\\r\\n]+$", "max_len": 65536, "doc": "printable ASCII, CR and LF only"},
-    "candidate": {"type": "string", "pattern": "^[\\x20-\\x7e]*$", "max_len": 2048, "doc": "an ICE candidate line; empty marks the end of candidates"},
+    "candidate": {"type": "string", "pattern": "^(candidate:[\\x20-\\x7e]+)?$", "max_len": 2048, "doc": "an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid \"0\" and sdpMLineIndex 0"},
     "unix_ms": {"type": "integer", "min": 0, "max": 9007199254740991, "doc": "Unix time in milliseconds"},
     "u53": {"type": "integer", "min": 0, "max": 9007199254740991},
     "key_version": {"type": "integer", "min": 1, "max": 4294967295},
@@ -40,15 +40,19 @@
       "username": {"type": "string", "pattern": "^[\\x21-\\x7e]{1,256}$"},
       "credential": {"type": "string", "pattern": "^[\\x21-\\x7e]{1,256}$"}
     }, "optional": ["username", "credential"]},
-    "ice_servers": {"type": "array", "items": "ice_server", "max_items": 8},
+    "ice_servers": {"type": "array", "items": "ice_server", "max_items": 8, "doc": "TURN credentials reach the resource frame, whose origin app script shares (ADR-0003 §7), so the CP mints them per connection and short-lived (ADR-0001)"},
     "anchors": {"type": "array", "items": {"type": "object", "fields": {"kid": "str16", "pub": "b64_32"}}, "min_items": 1, "max_items": 8},
     "principal": {"type": "object", "fields": {"iss": "origin", "sub": "str16", "ten": "str16"}},
     "op_state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
     "op_error": {"type": "object", "fields": {
       "code": {"type": "string", "enum": ["not_found", "permission_denied", "invalid_argument", "unsupported", "unavailable", "not_resolvable", "foreign_listener", "busy", "idempotency_mismatch", "interrupted", "state_unavailable", "too_large", "internal"]},
       "message": {"type": "string", "format": "text", "min_len": 1, "max_len": 256},
-      "retryable": {"type": "boolean"}
-    }},
+      "retryable": {"type": "boolean"},
+      "listener": {"one_of": [
+        {"type": "object", "fields": {"uid": {"type": "integer", "min": 0, "max": 4294967295}, "user": {"type": "string", "pattern": "^[\\x21-\\x7e]{1,64}$"}}, "optional": ["user"]},
+        {"const": "none"}
+      ], "doc": "foreign_listener only: the listener's UID and user name, or none (ADR-0004 §4.2)"}
+    }, "optional": ["listener"]},
     "inventory_item": {"one_of": [
       {"type": "object", "fields": {
         "ref": {"type": "object", "fields": {"kind": {"const": "terminal"}, "id": "terminal_id"}},
@@ -68,6 +72,8 @@
       }, "optional": ["recovered"]}
     ], "doc": "ADR-0004 §9 InventoryItem allowlist"},
     "port": {"type": "integer", "min": 1, "max": 65535},
+    "audit_reason": {"type": "string", "enum": ["size", "malformed", "header", "signature", "claims", "binding", "time", "epoch", "revoked", "replay", "scope", "resource", "principal", "operation", "lease"], "doc": "ADR-0002 §8.3 reason codes, for the CP's audit only and never relayed to a browser"},
+    "proto_version": {"type": "integer", "min": 1, "max": 65535},
     "family": {"type": "string", "enum": ["v4", "v6"]},
     "hints": {"type": "object", "fields": {
       "hostname": {"type": "string", "format": "text", "min_len": 1, "max_len": 64},
@@ -86,9 +92,9 @@
         "auth.challenge": {"dir": "cp→agent", "when": "first message after the socket opens; single use, valid 30 s", "adr": "ADR-0002 §7.1 step 2", "fields": {"challenge": "b64_32"}},
         "auth.response": {"dir": "agent→cp", "when": "answer to auth.challenge; sig is Ed25519(M_auth) by the device key", "adr": "ADR-0002 §7.1 step 3", "fields": {"machine_id": "str16", "key_version": "key_version", "continuity_token": "b64_32", "agent_time": "unix_ms", "sig": "b64_64"}, "optional": ["continuity_token"]},
         "auth.ok": {"dir": "cp→agent", "when": "after the checks of §7.1 step 4 pass; carries the session's permit anchors (a changed set closes every socket with 4000, there is no separate trust update)", "adr": "ADR-0002 §7.1 step 5, §11", "fields": {"continuity_next": "b64_32", "permit_anchors": "anchors"}},
-        "hello": {"dir": "agent→cp", "when": "after auth.ok", "adr": "ADR-0004 §9", "fields": {
+        "hello": {"dir": "agent→cp", "when": "after auth.ok; proto lists the versions the agent speaks and always holds 1. hello and auth.* are frozen at v1 forever", "adr": "ADR-0004 §9", "fields": {
           "agent_version": "printable64",
-          "proto": {"type": "array", "items": {"type": "integer", "min": 1, "max": 1}, "min_items": 1, "max_items": 1},
+          "proto": {"type": "array", "items": "proto_version", "min_items": 1, "max_items": 8, "contains": 1},
           "machine_id": "str16", "state_id": "id16", "inventory_seq": "u53",
           "degraded": {"type": "string", "enum": ["state_lost", "newer_schema"]},
           "capabilities": {"type": "array", "items": {"type": "object", "fields": {
@@ -99,23 +105,24 @@
             "has": {"type": "array", "items": {"type": "string", "enum": ["terminal.persistent", "terminal.survives_agent_restart", "terminal.view_only", "app.upstream.loopback", "app.upstream.container", "host.linger"]}, "max_items": 8}
           }, "optional": ["reason", "version"]}, "max_items": 8}
         }, "optional": ["degraded"]},
-        "hello_ack": {"dir": "cp→agent", "when": "answer to hello; server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max", "adr": "ADR-0004 §9; ADR-0002 §7.3", "fields": {"server_time": "unix_ms", "policy_epoch": "u53"}},
+        "hello_ack": {"dir": "cp→agent", "when": "answer to hello; proto is the chosen version, one the agent listed (else the agent closes 4003); from here on both sides send only that version's types and members. server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max", "adr": "ADR-0004 §9; ADR-0002 §7.3", "fields": {"proto": "proto_version", "server_time": "unix_ms", "policy_epoch": "u53"}},
+        "agent.notice": {"dir": "agent→cp", "when": "the agent detected something the owner should see; cp_clock_regression: a re-anchor moved CP time back by value ms, more than the 30 s tolerance (ADR-0002 §7.3)", "adr": "ADR-0002 §7.3 (ruling A1)", "fields": {"code": {"type": "string", "enum": ["cp_clock_regression"]}, "value": "u53"}},
         "continuity.ack": {"dir": "agent→cp", "when": "after continuity_next is persisted (fsync, rename, directory fsync); the CP routes nothing before it", "adr": "ADR-0002 §7.1 step 6", "fields": {}},
         "heartbeat": {"dir": "both", "when": "keepalive", "adr": "ADR-0004 §9", "fields": {"ts": "unix_ms"}},
         "inventory.snapshot": {"dir": "agent→cp", "when": "after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes", "adr": "ADR-0004 §8, §9", "fields": {"state_id": "id16", "seq": "u53", "resources": {"type": "array", "items": "inventory_item", "max_items": 1000}}},
         "inventory.ack": {"dir": "cp→agent", "when": "after a snapshot is stored; carries seq and nothing else", "adr": "ADR-0004 §6.3, §9", "fields": {"seq": "u53"}},
         "operation.request": {"dir": "cp→agent", "when": "the owner asked for an operation; request is base64url of the exact operation document bytes the CP hashed into the permit's rqh", "adr": "ADR-0004 §9; ADR-0002 §8.2", "fields": {"request": {"type": "string", "format": "base64url", "min_len": 2, "max_len": 21846}, "permit": "permit"}},
-        "operation.result": {"dir": "agent→cp", "when": "on accept (queued/running) and on finish; also not_found for a refused request", "adr": "ADR-0004 §9", "fields": {"key": "str16", "op_id": "op_id", "state": "op_state", "target": "target", "error": "op_error"}, "optional": ["op_id", "target", "error"]},
+        "operation.result": {"dir": "agent→cp", "when": "on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed", "adr": "ADR-0004 §9; ADR-0002 §8.3", "fields": {"request_id": "ulid", "key": "str16", "op_id": "op_id", "state": "op_state", "target": "target", "error": "op_error", "reason": "audit_reason"}, "optional": ["key", "op_id", "target", "error", "reason"]},
         "policy.revoke": {"dir": "cp→agent", "when": "a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max", "adr": "ADR-0004 §9; ADR-0002 §10", "fields": {"epoch": "u53", "permit_ids": {"type": "array", "items": "id16", "max_items": 1000}}},
         "lease.extend": {"dir": "cp→agent", "when": "every 120 s while the connection's own user, session and opening signaling socket are valid", "adr": "ADR-0002 §10", "fields": {"cid": "id16"}},
         "connection.request": {"dir": "cp→agent", "when": "a browser opened a connection (signaling connection.open); the only connection entry", "adr": "ADR-0002 §9", "max_bytes": 16384, "fields": {"cid": "id16", "permit": "permit", "transport": "transport", "ice_servers": "ice_servers"}, "optional": ["transport"]},
         "connection.offer": {"dir": "agent→cp", "when": "after the §8.3 checks pass; hp is Ed25519(M_host)", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "sdp": "sdp", "hp": "b64_64"}},
         "connection.answer": {"dir": "cp→agent", "when": "the browser's answer, relayed", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "sdp": "sdp"}},
         "connection.ice": {"dir": "both", "when": "trickled candidates, relayed; at most 100 per cid", "adr": "ADR-0002 §9; ADR-0003 §5", "fields": {"cid": "id16", "candidate": "candidate"}},
-        "connection.error": {"dir": "agent→cp", "when": "the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed", "adr": "ADR-0002 §8.3", "fields": {"cid": "id16", "code": {"const": "rejected"}, "reason": {"type": "string", "enum": ["size", "malformed", "header", "signature", "claims", "binding", "time", "epoch", "revoked", "replay", "scope", "resource", "principal", "operation", "lease"]}}},
+        "connection.error": {"dir": "agent→cp", "when": "the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed", "adr": "ADR-0002 §8.3", "fields": {"cid": "id16", "code": {"const": "rejected"}, "reason": "audit_reason"}},
         "connection.established": {"dir": "agent→cp", "when": "after the post-DTLS certificate check passes", "adr": "ADR-0002 §9", "fields": {"cid": "id16"}},
         "connection.closed": {"dir": "agent→cp", "when": "the host ended an established connection (lease end, revocation, peer close)", "adr": "ADR-0003 §5 (CP-relayed host close)", "fields": {"cid": "id16", "reason": {"type": "string", "enum": ["lease", "revoked", "peer", "failed"]}}},
-        "disconnect": {"dir": "both", "when": "before closing the socket with the same code", "adr": "ADR-0004 §9; ADR-0002 §7.1, App. B", "fields": {"code": {"type": "integer", "enum": [4000, 4001, 4002, 4009, 4010]}, "reason": {"type": "string", "pattern": "^[\\x20-\\x7e]{0,123}$"}}}
+        "disconnect": {"dir": "both", "when": "before closing the socket with the same code", "adr": "ADR-0004 §9; ADR-0002 §7.1, App. B", "fields": {"code": {"type": "integer", "enum": [4000, 4001, 4002, 4003, 4009, 4010]}, "reason": {"type": "string", "pattern": "^[\\x20-\\x7e]{0,123}$"}}}
       }
     },
     "signaling": {
@@ -154,7 +161,7 @@
         "enrollment.confirm.response": {"dir": "cp→agent", "endpoint": "200 (accept; reject answers 204 with no body)", "when": "the Machine was created", "adr": "ADR-0002 §6", "fields": {"machine_id": "str16", "key_version": "key_version", "owner": "principal", "continuity_token": "b64_32", "permit_anchors": "anchors"}},
         "enrollment.lookup.request": {"dir": "browser→cp", "endpoint": "POST /v1/enrollments/lookup", "when": "the signed-in human typed a user_code; counts towards the failure limit", "adr": "ADR-0002 §6 (approval page)", "max_bytes": 4096, "fields": {"user_code": "user_code"}},
         "enrollment.lookup.response": {"dir": "cp→browser", "endpoint": "200", "when": "what the approval page shows before approving", "adr": "ADR-0002 §6", "fields": {"enrollment_id": "str16", "hints": "hints", "key_fingerprint": "key_fingerprint", "start_network": {"type": "string", "pattern": "^[0-9a-f.:/]{3,49}$"}, "expires_at": "unix_ms"}},
-        "enrollment.approve.request": {"dir": "browser→cp", "endpoint": "POST /v1/enrollments/approve (answers 204)", "when": "approval with step-up and the Origin check; the replaced machine comes from this body, never from the URL", "adr": "ADR-0002 §6, §11", "max_bytes": 4096, "fields": {"user_code": "user_code", "tenant_id": "str16", "alias": "label", "replaces_machine_id": "str16"}, "optional": ["replaces_machine_id"]},
+        "enrollment.approve.request": {"dir": "browser→cp", "endpoint": "POST /v1/enrollments/approve (answers 204)", "when": "approval with step-up and the Origin check; enrollment_id echoes the lookup, so the human approves exactly what was shown; the replaced machine comes from this body, never from the URL", "adr": "ADR-0002 §6, §11", "max_bytes": 4096, "fields": {"user_code": "user_code", "enrollment_id": "str16", "tenant_id": "str16", "alias": "label", "replaces_machine_id": "str16"}, "optional": ["replaces_machine_id"]},
         "connection.create.request": {"dir": "browser→cp", "endpoint": "POST /v1/connections", "when": "the top page decided to connect to one resource (never on a frame message)", "adr": "ADR-0002 §9", "max_bytes": 4096, "fields": {"machine_id": "str16", "resource": "resource_id", "fp_b": "b64_32", "transport": "transport"}},
         "connection.create.response": {"dir": "cp→browser", "endpoint": "201", "when": "the permit was minted", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "permit": "permit", "host_key": {"type": "object", "fields": {"pub": "b64_32", "key_version": "key_version"}}, "ice_servers": "ice_servers"}},
         "operation.create.request": {"dir": "browser→cp", "endpoint": "POST /v1/operations (answers 202 with operation.create.response)", "when": "the owner asked for an operation; request is base64url of the operation document, hashed and relayed as is", "adr": "ADR-0004 §9; ADR-0002 §8.2", "max_bytes": 32768, "fields": {"machine_id": "str16", "request": {"type": "string", "format": "base64url", "min_len": 2, "max_len": 21846}}},
@@ -171,8 +178,12 @@
       "adr": "ADR-0003 §5, §9.4",
       "envelope": {"members": {"v": {"const": 1}, "t": null}, "discriminator": "t"},
       "max_bytes": 81920,
+      "cap_note": "measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap",
       "messages": {
-        "init": {"dir": "D→frame", "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches", "adr": "ADR-0003 §5", "fields": {"kind": {"type": "string", "enum": ["terminal", "app"]}, "user_id": "str16", "machine_id": "str16", "resource_id": "resource_id", "upstream": {"type": "object", "fields": {"port": "port", "family": "family"}}}, "optional": ["upstream"]},
+        "init": {"dir": "D→frame", "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only", "adr": "ADR-0003 §5, App. B", "fields": {"user_id": "str16", "machine_id": "str16"}, "variants": [
+          {"fields": {"kind": {"const": "terminal"}, "resource_id": "terminal_id"}},
+          {"fields": {"kind": {"const": "app"}, "resource_id": "app_id", "upstream": {"type": "object", "fields": {"port": "port", "family": "family"}}}}
+        ]},
         "prepare": {"dir": "D→frame", "when": "D decided to connect; the frame makes a fresh certificate and reports fp", "adr": "ADR-0003 §5", "fields": {}},
         "offer": {"dir": "D→frame", "when": "only after D verified HP", "adr": "ADR-0003 §5", "fields": {"cid": "id16", "sdp": "sdp", "ice_servers": "ice_servers", "transport": "transport"}},
         "ice": {"dir": "both", "when": "trickled candidates; at most 100 per cid", "adr": "ADR-0003 §5", "fields": {"cid": "id16", "candidate": "candidate"}},

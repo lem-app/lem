@@ -345,45 +345,51 @@
     {
       "id": "enrollment.approve.request-ok",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
       "ok": true
     },
     {
       "id": "enrollment.approve.request-unknown-member",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"x_unknown\":1}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "enrollment.approve.request-missing-user_code",
       "name": "enrollment.approve.request",
-      "json": "{\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
+      "ok": false
+    },
+    {
+      "id": "enrollment.approve.request-missing-enrollment_id",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\"}",
       "ok": false
     },
     {
       "id": "enrollment.approve.request-missing-tenant_id",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"alias\":\"build box\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"alias\":\"build box\"}",
       "ok": false
     },
     {
       "id": "enrollment.approve.request-missing-alias",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\"}",
       "ok": false
     },
     {
       "id": "enrollment.approve.request-case-folded-duplicate",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"Alias\":\"build box\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"Alias\":\"build box\"}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
     {
       "id": "enrollment.approve.request-replace",
       "name": "enrollment.approve.request",
-      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"tenant_id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"alias\":\"build box\",\"replaces_machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}",
       "ok": true
     },
     {
@@ -736,6 +742,27 @@
       "json": "{\"device_pub\":\"GNx-0Of85Pd1W7oizBB0z6-Qeqq-VgKyoTWyav0RKv8\",\"hints\":{\"hostname\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}}",
       "ok": false,
       "note": "4 KiB body cap"
+    },
+    {
+      "id": "lookup-padded-over-4k",
+      "name": "enrollment.lookup.request",
+      "json": "{\"user_code\":\"BCDFGHJK\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                }",
+      "ok": false,
+      "note": "valid except for size: the 4 KiB body cap alone"
+    },
+    {
+      "id": "approve-without-enrollment",
+      "name": "enrollment.approve.request",
+      "json": "{\"user_code\":\"BCDFGHJK\",\"tenant_id\":\"t\",\"alias\":\"a\"}",
+      "ok": false,
+      "note": "approve echoes the looked-up enrollment_id"
+    },
+    {
+      "id": "approver-name-zwj",
+      "name": "enrollment.exchange.response",
+      "json": "{\"enrollment_id\":\"e\",\"approver\":{\"name\":\"A\\u200dB\",\"email\":\"a@b.c\",\"email_verified\":true,\"issuer\":\"https://id.example\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"owner_user_id\":\"u\"}",
+      "ok": false,
+      "note": "zero-width joiner in a display name"
     }
   ]
 }

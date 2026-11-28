@@ -22,8 +22,13 @@ import (
 )
 
 // The Go side of schema.json. Every type here is registered for its
-// channel and message name in registry.go, and TestTypesMatchSchema checks
-// member names, optionality and nesting against the schema. Binary values
+// channel and message name in codec.go, and TestTypesMatchSchema checks
+// member names, optionality and nesting against the schema.
+//
+// Message types cannot be filled by plain encoding/json: UnmarshalJSON
+// returns ErrUseDecode (directly, or promoted from the envelope), because
+// encoding/json matches members case-insensitively and accepts unknown
+// ones and any version. Use Decode. Binary values
 // are base64url strings, IDs are strings in the ratified formats, and
 // times are Unix milliseconds.
 //
@@ -73,10 +78,47 @@ type Principal struct {
 }
 
 // OpError is ADR-0004 §7 Error as it may leave the agent: Detail never does.
+// Listener is set for foreign_listener only (ADR-0004 §4.2).
 type OpError struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Retryable bool   `json:"retryable"`
+	Code      string      `json:"code"`
+	Message   string      `json:"message"`
+	Retryable bool        `json:"retryable"`
+	Listener  *OpListener `json:"listener,omitempty"`
+}
+
+// OpListener is the listener found on an app's port: a UID with its user
+// name when one exists, or none (a connect succeeded with no listener row).
+type OpListener struct {
+	None bool
+	UID  uint32
+	User string
+}
+
+func (l OpListener) MarshalJSON() ([]byte, error) {
+	if l.None {
+		return []byte(`"none"`), nil
+	}
+	v := struct {
+		UID  uint32 `json:"uid"`
+		User string `json:"user,omitempty"`
+	}{l.UID, l.User}
+	return json.Marshal(v)
+}
+
+func (l *OpListener) UnmarshalJSON(b []byte) error {
+	if string(b) == `"none"` {
+		*l = OpListener{None: true}
+		return nil
+	}
+	var v struct {
+		UID  uint32 `json:"uid"`
+		User string `json:"user"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*l = OpListener{UID: v.UID, User: v.User}
+	return nil
 }
 
 // Upstream is an app's upstream as inventory shows it.
@@ -156,8 +198,17 @@ type Hello struct {
 
 type HelloAck struct {
 	Envelope
+	Proto       int    `json:"proto"`
 	ServerTime  int64  `json:"server_time"`
 	PolicyEpoch uint64 `json:"policy_epoch"`
+}
+
+// AgentNotice reports something the owner should see; Value's unit is
+// given by Code (cp_clock_regression: milliseconds).
+type AgentNotice struct {
+	Envelope
+	Code  string `json:"code"`
+	Value uint64 `json:"value"`
 }
 
 type ContinuityAck struct {
@@ -190,13 +241,19 @@ type OperationRequestMsg struct {
 	Permit  string `json:"permit"`
 }
 
+// OperationResult is the agent's result. RequestID echoes the
+// operation.request envelope id; Key is absent when the request was
+// refused before its key was known; Reason is the §8.3 audit code, which
+// the CP never relays.
 type OperationResult struct {
 	Envelope
-	Key    string   `json:"key"`
-	OpID   string   `json:"op_id,omitempty"`
-	State  string   `json:"state"`
-	Target *Ref     `json:"target,omitempty"`
-	Error  *OpError `json:"error,omitempty"`
+	RequestID string   `json:"request_id"`
+	Key       string   `json:"key,omitempty"`
+	OpID      string   `json:"op_id,omitempty"`
+	State     string   `json:"state"`
+	Target    *Ref     `json:"target,omitempty"`
+	Error     *OpError `json:"error,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -367,6 +424,7 @@ type EnrollmentLookupResponse struct {
 
 type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
+	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
 	Alias             string `json:"alias"`
 	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`

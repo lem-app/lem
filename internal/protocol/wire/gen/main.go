@@ -189,6 +189,11 @@ func frameModule() ([]byte, error) {
 					walkSpec(a)
 				}
 			}
+			if vs, ok := x["variants"].([]any); ok {
+				for _, v := range vs {
+					walkSpec(v)
+				}
+			}
 		}
 	}
 	fc := frame.(map[string]any)
@@ -316,6 +321,7 @@ const (
 
 var (
 	cid    = id16("cid")
+	reqID  = "01JDX5Q0Z8K3M4N5P6R7S8T9RQ"
 	permit = b64([]byte(`{"alg":"EdDSA","typ":"lem-conn+jwt","kid":"cp-2026-11"}`)) + "." + b64(bytesOf("claims", 300)) + "." + b64(bytesOf("sig", 64))
 	sdp    = "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=fingerprint:sha-256 " +
 		strings.TrimSuffix(strings.Repeat("AB:", 32), ":") + "\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\n"
@@ -370,25 +376,35 @@ func examples() map[string][]example {
 					{Provider: "loopback", Available: true, Has: []string{"app.upstream.loopback"}},
 					{Provider: "systemd", Available: true, Has: []string{"host.linger"}},
 				}}),
+			{id: "newer-agent", note: "an agent that also speaks a future v2 still lists 1", v: wire.Hello{Envelope: env(), AgentVersion: "0.2.0", Proto: []int{2, 1}, MachineID: machineID, StateID: id16("state"), InventorySeq: 7,
+				Capabilities: []wire.Capability{}}},
 			ex("degraded", wire.Hello{Envelope: env(), AgentVersion: "0.1.0", Proto: []int{1}, MachineID: machineID, StateID: id16("state2"), InventorySeq: 0,
 				Degraded: "state_lost", Capabilities: []wire.Capability{{Provider: "tmux", Available: false, Reason: "tmux >= 3.2 not found", Has: []string{}}}}),
 		},
-		"control/hello_ack":          {ex("ok", wire.HelloAck{Envelope: env(), ServerTime: now, PolicyEpoch: 4})},
+		"control/hello_ack":          {ex("ok", wire.HelloAck{Envelope: env(), Proto: 1, ServerTime: now, PolicyEpoch: 4})},
+		"control/agent.notice":       {{id: "clock-regression", note: "CP time moved back an hour at re-anchoring", v: wire.AgentNotice{Envelope: env(), Code: "cp_clock_regression", Value: 3600000}}},
 		"control/continuity.ack":     {ex("ok", wire.ContinuityAck{Envelope: env()})},
 		"control/heartbeat":          {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
 		"control/inventory.snapshot": {ex("ok", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 8, Resources: []wire.InventoryItem{termItem, exited, appItem}}), ex("empty", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 9, Resources: []wire.InventoryItem{}})},
 		"control/inventory.ack":      {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request":  {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
 		"control/operation.result": {
-			ex("running", wire.OperationResult{Envelope: env(), Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
-			ex("not-found", wire.OperationResult{Envelope: env(), Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
+			ex("running", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
+			ex("not-found", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
+			{id: "refused-before-key", note: "the permit failed before the document was read: no key, the audit reason for the CP only",
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "signature"}},
+			ex("foreign-listener", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-5", State: "failed",
+				Error: &wire.OpError{Code: "foreign_listener", Message: "another user owns the listener", Retryable: false, Listener: &wire.OpListener{UID: 999, User: "ollama"}}}),
+			ex("listener-none", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-6", State: "failed",
+				Error: &wire.OpError{Code: "foreign_listener", Message: "no listener row", Retryable: false, Listener: &wire.OpListener{None: true}}}),
 		},
-		"control/policy.revoke":          {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}})},
-		"control/lease.extend":           {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
-		"control/connection.request":     {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
-		"control/connection.offer":       {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
-		"control/connection.answer":      {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp})},
-		"control/connection.ice":         {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate}), ex("end-of-candidates", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: ""})},
+		"control/policy.revoke":      {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}})},
+		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
+		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
+		"control/connection.offer":   {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
+		"control/connection.answer":  {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp})},
+		"control/connection.ice": {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate}), ex("end-of-candidates", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: ""}),
+			ex("relay", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: "candidate:3 1 udp 41885439 198.51.100.4 50000 typ relay raddr 203.0.113.7 rport 46154"})},
 		"control/connection.error":       {ex("ok", wire.AgentConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: "signature"})},
 		"control/connection.established": {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
 		"control/connection.closed":      {ex("ok", wire.ConnectionClosed{Envelope: env(), CID: cid, Reason: "lease"})},
@@ -422,7 +438,7 @@ func examples() map[string][]example {
 		"http/enrollment.confirm.response": {ex("ok", wire.EnrollmentConfirmResponse{MachineID: machineID, KeyVersion: 1, Owner: wire.Principal{Iss: cpOrigin, Sub: userID, Ten: tenantID}, ContinuityToken: b32("ct"), PermitAnchors: anchors})},
 		"http/enrollment.lookup.request":   {ex("ok", wire.EnrollmentLookupRequest{UserCode: "BCDFGHJK"})},
 		"http/enrollment.lookup.response":  {ex("ok", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "203.0.113.0/24", ExpiresAt: now + 600000})},
-		"http/enrollment.approve.request":  {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", TenantID: tenantID, Alias: "build box", ReplacesMachineID: machineID})},
+		"http/enrollment.approve.request":  {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box", ReplacesMachineID: machineID})},
 		"http/connection.create.request":   {ex("ok", wire.ConnectionCreateRequest{MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"})},
 		"http/connection.create.response":  {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice})},
 		"http/operation.create.request":    {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
@@ -521,12 +537,25 @@ func handRejects(channel string) []Case {
 			rj("request-not-b64", "operation.request", `{"type":"operation.request",`+e+`,"request":"e30=","permit":"`+permit+`"}`, "padding"),
 			rj("anchors-empty", "auth.ok", `{"type":"auth.ok",`+e+`,"continuity_next":"`+b32("n")+`","permit_anchors":[]}`, ""),
 			rj("connection-request-oversize", "connection.request", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"a.`+strings.Repeat("b", 16300)+`.c","ice_servers":[]}`, "every member valid, but connection.request is capped at 16 KiB"),
+			rj("proto-zero", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":0,"server_time":1,"policy_epoch":0}`, ""),
+			rj("proto-without-1", "hello", `{"type":"hello",`+e+`,"agent_version":"0.2.0","proto":[2,3],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, "hello.proto must contain 1"),
+			rj("candidate-a-prefix", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"a=`+candidate+`"}`, "the attribute value only, no a= prefix"),
+			rj("candidate-junk", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"1 udp 1 198.51.100.4 1 typ host"}`, "a candidate starts with candidate:"),
+			rj("result-no-request-id", "operation.result", `{"type":"operation.result",`+e+`,"key":"k","state":"failed"}`, ""),
+			rj("result-bad-reason", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","state":"failed","reason":"nope"}`, ""),
+			rj("listener-uid-string", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","state":"failed","error":{"code":"foreign_listener","message":"m","retryable":false,"listener":{"uid":"999"}}}`, ""),
+			rj("label-zero-width", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\u200bb","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "zero-width space"),
+			rj("label-bom", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"\ufeffb","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "byte-order mark"),
+			rj("label-tag-char", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\udb40\udc41","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "tag character U+E0041"),
+			rj("notice-unknown-code", "agent.notice", `{"type":"agent.notice",`+e+`,"code":"other","value":1}`, ""),
 		}
 	case wire.ChanSignaling:
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
 			rj("error-with-reason", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"signature"}`, "the browser never sees the audit reason"),
 			rj("deep", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"x":{"a":{"b":{"c":{}}}}}`, "deeper than four levels"),
+			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","reason":"signature"}`, "the audit reason is never relayed"),
+			rj("result-with-request-id", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","request_id":"`+reqID+`"}`, "the browser correlates by key"),
 		}
 	case wire.ChanHTTP:
 		return []Case{
@@ -541,6 +570,9 @@ func handRejects(channel string) []Case {
 			rj("connection-machine-resource", "connection.create.request", `{"machine_id":"`+machineID+`","resource":"`+machineID+`","fp_b":"`+b32("f")+`","transport":"auto"}`, "one resource, never the machine"),
 			rj("connection-resource-list", "connection.create.request", `{"machine_id":"`+machineID+`","resource":["`+termID+`"],"fp_b":"`+b32("f")+`","transport":"auto"}`, ""),
 			rj("start-oversize", "enrollment.start.request", `{"device_pub":"`+b32("d")+`","hints":{"hostname":"`+strings.Repeat("h", 4100)+`"}}`, "4 KiB body cap"),
+			rj("lookup-padded-over-4k", "enrollment.lookup.request", `{"user_code":"BCDFGHJK"`+strings.Repeat(" ", 4096)+`}`, "valid except for size: the 4 KiB body cap alone"),
+			rj("approve-without-enrollment", "enrollment.approve.request", `{"user_code":"BCDFGHJK","tenant_id":"t","alias":"a"}`, "approve echoes the looked-up enrollment_id"),
+			rj("approver-name-zwj", "enrollment.exchange.response", `{"enrollment_id":"e","approver":{"name":"A\u200dB","email":"a@b.c","email_verified":true,"issuer":"https://id.example"},"tenant":{"id":"t","name":"T"},"owner_user_id":"u"}`, "zero-width joiner in a display name"),
 		}
 	case wire.ChanFrame:
 		return []Case{
@@ -550,6 +582,10 @@ func handRejects(channel string) []Case {
 			rj("offer-sdp-oversize", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"`+strings.Repeat("a", 65537)+`","ice_servers":[],"transport":"auto"}`, "SDP over 64 KiB"),
 			rj("ice-servers-9", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:s"]},`, 9), ",")+`],"transport":"auto"}`, "at most 8 ICE servers"),
 			rj("state-reconnect", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"reconnect"}`, ""),
+			rj("init-app-no-upstream", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "an app init carries upstream"),
+			rj("init-terminal-upstream", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","upstream":{"port":80,"family":"v4"}}`, "upstream is app only"),
+			rj("init-kind-prefix-mismatch", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "kind agrees with the resource_id prefix"),
+			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),
 		}
 	case wire.ChanOperation:
 		return []Case{

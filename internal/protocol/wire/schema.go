@@ -53,7 +53,8 @@ type Spec struct {
 	Optional map[string]bool
 	Items    *Spec
 	MinItems int
-	MaxItems int // -1: no cap
+	MaxItems int             // -1: no cap
+	Contains json.RawMessage // a scalar the array must hold
 	OneOf    []*Spec
 	Doc      string
 
@@ -77,6 +78,13 @@ type Message struct {
 	Empty    bool
 	Fields   []Field
 	Optional map[string]bool
+	Variants []Variant // if any, exactly one must match, beside Fields
+}
+
+// Variant is one alternative member set of a message.
+type Variant struct {
+	Fields   []Field
+	Optional map[string]bool
 }
 
 // Channel is one boundary.
@@ -86,6 +94,7 @@ type Channel struct {
 	Transport     string
 	ADR           string
 	MaxBytes      int
+	CapNote       string
 	Envelope      []Field // members other than the discriminator
 	Discriminator string  // "" for HTTP bodies
 	Messages      []*Message
@@ -213,7 +222,7 @@ func (s *Schema) checkRefs() error {
 			}
 		}
 		for _, m := range c.Messages {
-			for _, f := range m.Fields {
+			for _, f := range m.AllFields() {
 				if err := walk(f.Spec); err != nil {
 					return fmt.Errorf("%s.%s: %w", c.Name, m.Name, err)
 				}
@@ -291,6 +300,7 @@ func parseSpec(raw json.RawMessage) (*Spec, error) {
 		Items    json.RawMessage   `json:"items"`
 		MinItems int               `json:"min_items"`
 		MaxItems *int              `json:"max_items"`
+		Contains json.RawMessage   `json:"contains"`
 		OneOf    []json.RawMessage `json:"one_of"`
 		Doc      string            `json:"doc"`
 	}
@@ -298,7 +308,7 @@ func parseSpec(raw json.RawMessage) (*Spec, error) {
 		return nil, err
 	}
 	sp := &Spec{Type: j.Type, Const: j.Const, Enum: j.Enum, Format: j.Format, MinLen: j.MinLen, MaxLen: j.MaxLen,
-		Min: j.Min, Max: j.Max, MinItems: j.MinItems, MaxItems: -1, Doc: j.Doc, pattern: j.Pattern,
+		Min: j.Min, Max: j.Max, MinItems: j.MinItems, MaxItems: -1, Contains: j.Contains, Doc: j.Doc, pattern: j.Pattern,
 		Optional: map[string]bool{}}
 	if j.MaxItems != nil {
 		sp.MaxItems = *j.MaxItems
@@ -346,6 +356,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 		Transport string          `json:"transport"`
 		ADR       string          `json:"adr"`
 		MaxBytes  int             `json:"max_bytes"`
+		CapNote   string          `json:"cap_note"`
 		Messages  json.RawMessage `json:"messages"`
 		Envelope  *struct {
 			Members       json.RawMessage `json:"members"`
@@ -355,7 +366,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 	if err := json.Unmarshal(raw, &j); err != nil {
 		return nil, err
 	}
-	c := &Channel{Name: name, Title: j.Title, Transport: j.Transport, ADR: j.ADR, MaxBytes: j.MaxBytes, byName: map[string]*Message{}}
+	c := &Channel{Name: name, Title: j.Title, Transport: j.Transport, ADR: j.ADR, MaxBytes: j.MaxBytes, CapNote: j.CapNote, byName: map[string]*Message{}}
 	if j.Envelope != nil {
 		c.Discriminator = j.Envelope.Discriminator
 		ms, err := orderedMembers(j.Envelope.Members)
@@ -387,6 +398,10 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			Empty    bool            `json:"empty"`
 			Fields   json.RawMessage `json:"fields"`
 			Optional []string        `json:"optional"`
+			Variants []struct {
+				Fields   json.RawMessage `json:"fields"`
+				Optional []string        `json:"optional"`
+			} `json:"variants"`
 		}
 		if err := json.Unmarshal(kv.raw, &mj); err != nil {
 			return nil, err
@@ -399,6 +414,17 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Fields: f, Optional: map[string]bool{}}
 		for _, o := range mj.Optional {
 			m.Optional[o] = true
+		}
+		for _, vj := range mj.Variants {
+			vf, err := parseFields(vj.Fields)
+			if err != nil {
+				return nil, fmt.Errorf("%s variant: %w", kv.key, err)
+			}
+			v := Variant{Fields: vf, Optional: map[string]bool{}}
+			for _, o := range vj.Optional {
+				v.Optional[o] = true
+			}
+			m.Variants = append(m.Variants, v)
 		}
 		c.Messages = append(c.Messages, m)
 		c.byName[m.Name] = m
@@ -495,6 +521,15 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
 		if len(a) < sp.MinItems || (sp.MaxItems >= 0 && len(a) > sp.MaxItems) {
 			return errAt(path, "%d items, allowed %d..%d", len(a), sp.MinItems, sp.MaxItems)
 		}
+		if sp.Contains != nil {
+			found := false
+			for _, it := range a {
+				found = found || sameScalar(it, sp.Contains)
+			}
+			if !found {
+				return errAt(path, "must contain %s", sp.Contains)
+			}
+		}
 		for i, it := range a {
 			if err := s.validate(sp.Items, it, fmt.Sprintf("%s[%d]", path, i)); err != nil {
 				return err
@@ -503,6 +538,60 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
 		return nil
 	}
 	return errAt(path, "schema has no type")
+}
+
+// AllFields is the message's own fields and every variant's, each once,
+// in schema order.
+func (m *Message) AllFields() []Field {
+	out := append([]Field(nil), m.Fields...)
+	seen := map[string]bool{}
+	for _, f := range out {
+		seen[f.Name] = true
+	}
+	for _, v := range m.Variants {
+		for _, f := range v.Fields {
+			if !seen[f.Name] {
+				seen[f.Name] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// checkMessage requires the message's members, with exactly one variant
+// when it has variants. base holds the envelope members and the
+// discriminator, which every variant shares.
+func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawMessage, path string) error {
+	fields := append(append([]Field(nil), base...), m.Fields...)
+	if len(m.Variants) == 0 {
+		return s.checkMembers(fields, m.Optional, doc, path)
+	}
+	n := 0
+	var first error
+	for _, v := range m.Variants {
+		opt := map[string]bool{}
+		for k := range m.Optional {
+			opt[k] = true
+		}
+		for k := range v.Optional {
+			opt[k] = true
+		}
+		if err := s.checkMembers(append(append([]Field(nil), fields...), v.Fields...), opt, doc, path); err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		n++
+	}
+	if n != 1 {
+		if n == 0 {
+			return errAt(path, "matches no variant (%v)", first)
+		}
+		return errAt(path, "matches %d variants, want exactly 1", n)
+	}
+	return nil
 }
 
 // checkMembers requires exactly the fields (less absent optional ones).
@@ -643,9 +732,14 @@ func checkFormat(format, s string) error {
 	return fmt.Errorf("unknown format %q", format)
 }
 
-// forbiddenText: C0, DEL, C1, the bidi controls, and the line and
-// paragraph separators. Display text from the CP is printed by the agent
-// and shown by the dashboard; none of these belong in it (ADR-0002 R2-2).
+// forbiddenText: C0, DEL, C1, the bidi controls, the line and paragraph
+// separators, invisible characters (soft hyphen, zero-width space, joiners
+// and the word joiner, invisible operators, the Mongolian vowel separator,
+// the BOM, tag characters) and noncharacters. Display text from the CP is
+// printed by the agent and shown by the dashboard, and approver names are
+// a spoofing surface; none of these belong in it (ADR-0002 R2-2). The cost:
+// emoji sequences built with the zero-width joiner or tag characters are
+// refused.
 func forbiddenText(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
@@ -653,6 +747,12 @@ func forbiddenText(r rune) bool {
 	case r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
 		return true
 	case r == 0x2028, r == 0x2029:
+		return true
+	case r == 0x00ad, r == 0x180e, r >= 0x200b && r <= 0x200d, r >= 0x2060 && r <= 0x2064, r == 0xfeff:
+		return true
+	case r >= 0xe0000 && r <= 0xe007f:
+		return true
+	case r >= 0xfdd0 && r <= 0xfdef, r&0xfffe == 0xfffe:
 		return true
 	}
 	return false

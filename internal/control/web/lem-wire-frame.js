@@ -20,6 +20,7 @@ export const FRAME_CONTRACT = Object.freeze({
   "channels": {
     "frame": {
       "adr": "ADR-0003 §5, §9.4",
+      "cap_note": "measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap",
       "envelope": {
         "discriminator": "t",
         "members": {
@@ -88,31 +89,38 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "trickled candidates; at most 100 per cid"
         },
         "init": {
-          "adr": "ADR-0003 §5",
+          "adr": "ADR-0003 §5, App. B",
           "dir": "D→frame",
           "fields": {
-            "kind": {
-              "enum": [
-                "terminal",
-                "app"
-              ],
-              "type": "string"
-            },
             "machine_id": "str16",
-            "resource_id": "resource_id",
-            "upstream": {
-              "fields": {
-                "family": "family",
-                "port": "port"
-              },
-              "type": "object"
-            },
             "user_id": "str16"
           },
-          "optional": [
-            "upstream"
+          "variants": [
+            {
+              "fields": {
+                "kind": {
+                  "const": "terminal"
+                },
+                "resource_id": "terminal_id"
+              }
+            },
+            {
+              "fields": {
+                "kind": {
+                  "const": "app"
+                },
+                "resource_id": "app_id",
+                "upstream": {
+                  "fields": {
+                    "family": "family",
+                    "port": "port"
+                  },
+                  "type": "object"
+                }
+              }
+            }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only"
         },
         "offer": {
           "adr": "ADR-0003 §5",
@@ -162,6 +170,10 @@ export const FRAME_CONTRACT = Object.freeze({
   },
   "max_depth": 4,
   "types": {
+    "app_id": {
+      "pattern": "^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
     "b64_32": {
       "doc": "32 bytes in base64url",
       "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
@@ -173,9 +185,9 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "string"
     },
     "candidate": {
-      "doc": "an ICE candidate line; empty marks the end of candidates",
+      "doc": "an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid \"0\" and sdpMLineIndex 0",
       "max_len": 2048,
-      "pattern": "^[\\x20-\\x7e]*$",
+      "pattern": "^(candidate:[\\x20-\\x7e]+)?$",
       "type": "string"
     },
     "family": {
@@ -212,6 +224,7 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "object"
     },
     "ice_servers": {
+      "doc": "TURN credentials reach the resource frame, whose origin app script shares (ADR-0003 §7), so the CP mints them per connection and short-lived (ADR-0001)",
       "items": "ice_server",
       "max_items": 8,
       "type": "array"
@@ -226,10 +239,6 @@ export const FRAME_CONTRACT = Object.freeze({
       "min": 1,
       "type": "integer"
     },
-    "resource_id": {
-      "pattern": "^(trm|app)_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-      "type": "string"
-    },
     "sdp": {
       "doc": "printable ASCII, CR and LF only",
       "max_len": 65536,
@@ -239,6 +248,10 @@ export const FRAME_CONTRACT = Object.freeze({
     "str16": {
       "doc": "1-255 printable ASCII, the ADR-0002 §5 str16 grammar (machine, user, tenant, enrollment IDs, kid, opk)",
       "pattern": "^[\\x21-\\x7e]{1,255}$",
+      "type": "string"
+    },
+    "terminal_id": {
+      "pattern": "^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
     },
     "transport": {
