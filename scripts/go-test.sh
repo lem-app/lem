@@ -77,6 +77,7 @@ docker run --rm \
     node --test internal/control/web/test/lem-protocol.test.mjs internal/control/web/test/lem-wire.test.mjs
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the host agent"
     go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/devstate/... \
-      ./internal/agent/enroll/... ./internal/agent/hostagent/... ./internal/agent/session/... ./cmd/lem/...
+      ./internal/agent/display/... ./internal/agent/enroll/... ./internal/agent/hostagent/... \
+      ./internal/agent/session/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"
