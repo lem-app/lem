@@ -426,43 +426,66 @@ The header is `{"alg":"EdDSA","typ":"lem-conn+jwt","kid":…}`. Any other header
 {"iss":"https://app.lem.example","aud":"lem:machine:m_01J…","sub":"u_01J…","ten":"t_01J…",
  "sid":"<22-char random session id>","jti":"<22-char random>","cid":"<22-char random>",
  "iat":1795800000,"nbf":1795800000,"exp":1795800060,"pev":4,"mkv":1,"trn":"relay",
- "scp":[{"kind":"terminal","id":"trm_01J…","act":["terminal.attach"]}],
+ "res":"trm_01J…","act":"terminal.attach",
  "cnf":{"x5t#S256":"<b64url SHA-256 of the browser's DTLS certificate (DER)>"},"pv":1}
 ```
 
-**Scope grammar:**
+**Resource grammar.** A permit names exactly one resource, because each resource origin holds its
+own connection (ADR-0003). It does so with two required strings, `res` and `act`, which replace
+the earlier `scp` list. `scp` in any form, or `res`/`act` as an array or object, rejects.
 
-- `scp` has exactly one entry: each resource origin holds its own connection (ADR-0003). The `id` is
-  an exact ADR-0004 ID (`trm_`/`app_` followed by a ULID); prefixes and wildcards cannot be
-  expressed.
-- `terminal` scopes take `act: ["terminal.attach"]`. `app` scopes take `["app.open"]`.
-- No `machine` scope is allowed in a connection permit, so there is no machine-wide attach.
+- The action decides the kind. `act: "terminal.attach"` takes a `trm_` ID, and `act: "app.open"`
+  takes an `app_` ID.
+- `res` is an exact ADR-0004 ID: `trm_`/`app_` followed by a 26-character ULID in canonical upper-case
+  Crockford base32, first character `0`–`7`. Prefixes and wildcards cannot be expressed.
+- No `machine` resource is allowed in a connection permit, so there is no machine-wide attach.
   Creation is an operation (§8.2).
+
+**Claim rules (both permit types):**
+
+- Every claim listed for the type is required, with its type. Any other claim rejects: a new claim
+  needs a new `pv`.
+- Integers are canonical JSON integers (no sign, fraction, exponent or leading zero) in
+  `0..2^53−1`. `mkv` is in `1..2^32−1`, and `pv` is exactly `1`.
+- `jti`, `cid` and `sid` are base64url of exactly 16 bytes (22 characters).
+- `iat ≤ nbf < exp`. The CP mints both permit types with `iat = nbf = now` and `exp = now + 60 s`.
+  The host accepts `exp − iat ≤ 120 s` for a connection permit and `≤ 60 s` for an operation permit.
 
 **Transport:** `trn` is `auto` or `relay`. With `relay`, the host gathers and sends only relay
 candidates, whatever the unsigned request says.
 
-**Mapping to ADR-0004:** the agent's `Verifier.ForConnection(permit, ConnBinding{cid, local_fp, remote_fp, transport})`
-returns a `Lease` whose `Grant` is:
+**Mapping to ADR-0004:** the agent's `Verifier.ForConnection(permit, ConnBinding{cid, local_fp, transport})`
+runs at `connection.request`, before any PeerConnection exists. The browser's fingerprint is not
+known yet, so it is not part of the binding: `fp_B` is checked when the answer arrives, and the
+peer certificate after DTLS (§9). The call returns a `Lease` whose `Grant` is:
 
 | Grant field | Source |
 |---|---|
 | `PermitID` | `jti` |
 | `Principal` | `{iss, sub, ten}` |
 | `Machine` | `aud` without its prefix |
-| `Scopes` | `scp` |
+| `Scopes` | one scope: `res`, with `act` as its one action |
 | `NotAfter` | the lease end (§10) |
 | `PolicyEpoch` | `pev` |
 
 ### 8.2 Operation permit
 
 - Header `typ: "lem-op+jwt"`.
-- Claims: the same `iss, aud, sub, ten, jti, iat, nbf, exp (≤ iat+60), pev, mkv, pv`, plus:
+- Claims: the same `iss, aud, sub, ten, jti, iat, nbf, exp, pev, mkv, pv` (§8.1 claim rules), and no
+  `sid`, `cid`, `trn` or `cnf`, plus:
   - `opk`: the ADR-0004 operation key;
-  - `rqh`: the RequestHash, b64url of 32 bytes, computed by the CP from the same canonical args
-    encoding ADR-0004 specifies;
-  - `scp`: exactly one entry. `kind: "machine"` is allowed here, and only for `terminal.create` and
-    `app.create`.
+  - `rqh`: the RequestHash, base64url of 32 bytes (below);
+  - `res` and `act`: the one resource and action. `terminal.create` and `app.create` take this
+    machine's ID as `res`. `terminal.stop` takes a `trm_` ID, and `app.delete` takes an `app_` ID.
+- **RequestHash.** The operation request is one JSON document. The CP treats it as opaque bytes and
+  computes `rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)`. It puts `rqh` in the
+  permit and relays those exact bytes unchanged to the agent.
+  - The agent hashes the bytes it received and compares the hash with `rqh`. Only then does it
+    parse the document, strictly: one object, no duplicate members, at most 16 KiB.
+  - The document carries the idempotency key and the target, so both are covered. Its `key` must
+    equal `opk`.
+  - There is no canonical form. Two documents that differ only in whitespace hash differently, and
+    "absent versus empty", lists, maps and Unicode need no rule.
 - No `cnf`. The permit travels inside ADR-0004 `operation.request` on the control channel. It
   protects against routing bugs (`aud`, `ten`), not against a party that controls that channel (§3).
 - `ForOperation(permit, opKey, reqHash)` checks `opk == opKey` and `rqh == reqHash` (ADR-0004 T25).
@@ -490,10 +513,11 @@ code to the CP for audit.
    - `ten` is the owner's tenant;
    - `mkv == key_version`;
    - for a connection permit, `cid` equals the message's `cid`.
-6. Time, in CP time (§7.3): `nbf − 30 ≤ t < exp + 30` and `exp − iat ≤ 120`.
-7. `pev ≥ policy_epoch_max`, `jti` is not on the persisted revoked list, and `jti` is not in the
-   in-memory used cache (kept until `exp + 30 s`).
-8. The scope grammar (§8.1/§8.2) holds, and every named resource exists with a matching kind.
+6. Time, in CP time (§7.3): `nbf − 30 ≤ t < exp + 30`, `iat ≤ nbf < exp`, and `exp − iat ≤ 120` for
+   a connection permit or `≤ 60` for an operation permit (§8.1).
+7. `pev ≥ policy_epoch_max`, `jti` is not on the persisted revoked list, and neither `jti` nor `cid`
+   is in the in-memory used cache (kept until `exp + 30 s`, §7.3).
+8. The resource grammar (§8.1/§8.2) holds, and the named resource exists with a matching kind.
    Anything else **rejects the whole permit**; Lem never intersects silently (cf. BitBang
    `terms.go:113-115`).
 9. ADR-0004 §6.3 admission: `Principal == Owner()`.
