@@ -234,6 +234,31 @@ disabled.
 | `cmd/plugingen/main.go` | Removed with the plugin host. |
 | `internal/control/web/bootstrap.html`, `internal/control/web/bootstrap.js`, `internal/control/web/sw.js`, `internal/control/web/favicon.png` | Removed: bitba.ng's top page, its shared worker and BitBang's logo. The dashboard (`web/dashboard`) replaces them. |
 
+### `fork: prune the agent packages the host agent no longer reaches`
+
+Reason: integration of the host agent with the resource side
+(`integration/alpha-slice`). `cmd/lem` reaches the fork only through
+`session` (SWSP, flow control), `protocol` (framing), `streamtype`'s
+`ShellHandler` (the terminal attach adapter), `bytestream`, `auth` (the
+empty PIN) and `tlstrust`. Agent-transport review 1 (N6) listed the
+packages left for integration; the app stream handlers of
+`hostagent/streams.go` replace the fork's proxy, which ADR-0004 §4.2
+deletes, so its handlers and their only dependencies went too. Nothing
+is disabled: the files are deleted with their tests. Reproduce with
+`scripts/fork-upstream.sh status | grep ^absent`.
+
+| Files | Why |
+|---|---|
+| `internal/agent/capbar/`, `fileshare/`, `proxyweb/`, `shellweb/` (with its vendored xterm.js; `third_party/vendored.sha256` and `THIRD_PARTY_NOTICES.md` §3 updated), `videohelper/` | BitBang device pages and features outside the alpha slice (ADR-0003 §9.1: not carried); no importer since the old `cmd/lem` went. |
+| `internal/agent/bbhome/`, `framequeue/`, `turnlog/` | No importer. |
+| `internal/agent/peerset/` | No importer. Its `TestDeadlineDoneBeatsExpiry` armed a 1 ms timer and failed under load (ADR-0004 notes F13); it goes with the package. |
+| `internal/agent/streamtype/http.go`, `http_local.go`, `websocket.go`, `tcp.go`, `file.go` and their tests (`http_test.go`, `http_body_length_test.go`, `http_flow_test.go`, `https_target_test.go`, `redirect_pin_test.go`, `tls_verify_test.go`, `websocket_test.go`, `xff_test.go`, `tcp_test.go`, `tcp_allow_test.go`) | The fork's proxy, WebSocket bridge, TCP forward and file transfer: dynamic targets, probes and redirect following (ADR-0004 §4.2 deletes them; ADR-0001 defect 4). Replaced by `hostagent/streams.go` over `resources` (`loopback.Upstream`). `shell.go`, `streamtype.go` and the shell tests stay. |
+| `internal/agent/localdns/`, `tcpforward/`, `allowlist/` | Used only by those handlers. `localdns` was the mDNS resolver (ADR-0004 T23: none in the agent). |
+| `tests/e2e/` (all) | Upstream's Python Playwright suite. It targeted the hosted `test.bitba.ng` and the retired device pages; the Lem harness (`e2e/`) replaces it. |
+
+Not an imported file, removed too: `tests/__init__.py`, a stray Lem
+package marker beside the suite.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -241,29 +266,11 @@ carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
 it needs logic changes. Remove each with the change that replaces it, and
 list the removal above.
 
-Agent side (`links`, `grant`, `pairing`, `share`, the old `cmd/lem`,
-`internal/agent/client` and `cmd/bitbangbench` are removed; see the ledger
-entry above):
+Agent side (everything else listed here before is removed; see the two
+ledger entries above):
 
-- `internal/agent/localdns` (mDNS) — not carried (ADR-0004 §4.2, T23).
-  Still imported by `streamtype`.
-- `internal/agent/capbar`, `internal/agent/videohelper`,
-  `internal/agent/proxyweb`, `internal/agent/fileshare`,
-  `internal/agent/shellweb` — BitBang device pages and features outside the
-  alpha slice. `shellweb` now serves a vendored xterm.js (ADR-0001 defect
-  7); ADR-0003 §9.1 moves xterm into the runtime bundle. Since the old
-  `cmd/lem` went, nothing outside these packages (and `streamtype`'s file
-  and dynamic proxy handlers) imports them.
-- `internal/agent/bbhome`, `internal/agent/framequeue`,
-  `internal/agent/peerset`, `internal/agent/turnlog` — no importer left;
-  they compile and their tests run.
 - `internal/agent/auth` (the SWSP PIN) — the session still calls it; the
   host agent passes no PIN.
-- `tests/e2e` — upstream's Playwright suite. It defaults to the hosted
-  `test.bitba.ng` (`BITBANG_TEST_SERVER`), so it must be re-pointed at the
-  Lem harness or replaced by it before anything runs it. Not run by
-  `scripts/go-test.sh`, nor by the Lem harness (`e2e/`, `scripts/e2e.sh`),
-  which leaves these files untouched.
 
 Control-plane side: none left. Everything listed here before was removed by
 `fork: retire the upstream control-plane surface`.

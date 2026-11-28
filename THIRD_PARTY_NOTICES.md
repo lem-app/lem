@@ -198,6 +198,13 @@ list for each release target when binaries are published.
 
 ## 3. Vendored browser libraries (redistributed)
 
+*Integration (`integration/alpha-slice`): `internal/agent/shellweb`, and
+with it the copy described in this section, was removed as unreachable
+(docs/fork/UPSTREAM.md, "fork: prune the agent packages the host agent no
+longer reaches"). The record of what was vendored, and how it was
+checked, is kept below; the browser runtime's own copy of the same files
+is listed separately.*
+
 The terminal page (`internal/agent/shellweb/static/index.html`) loads
 xterm.js from the agent itself, not from a CDN (ADR-0001 defect 7). The
 files are copied byte for byte from the npm packages, at the versions the
