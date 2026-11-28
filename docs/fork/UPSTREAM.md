@@ -228,7 +228,7 @@ connector's second attempt without it.
   way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
   assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
   belongs with the code that replaces `share` (ADR-0004 §4.1). Lem's
-  terminal provider (`internal/agent/resources/tmux`, a new Lem package)
+  terminal provider (`internal/agent/resources/internal/tmux`, a new Lem package)
   does both, and `TestObserveFormatSurvivesNoLocale` checks it.
   It imports `internal/agent/streamtype.ShellHandler` unmodified; no
   imported file is changed by it.
