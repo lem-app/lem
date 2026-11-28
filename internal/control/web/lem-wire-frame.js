@@ -148,10 +148,17 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "the frame loaded; on a build mismatch D reloads it once"
         },
         "state": {
-          "adr": "ADR-0003 §5",
+          "adr": "ADR-0003 §5; path: 0003-implementation-notes.md",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
+            "path": {
+              "enum": [
+                "direct",
+                "relay"
+              ],
+              "type": "string"
+            },
             "s": {
               "enum": [
                 "open",
@@ -161,7 +168,10 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "display only; never triggers a reconnect"
+          "optional": [
+            "path"
+          ],
+          "when": "display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate)"
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",

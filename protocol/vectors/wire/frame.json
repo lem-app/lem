@@ -468,6 +468,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "state-path",
+      "name": "state",
+      "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"open\",\"path\":\"relay\"}",
+      "ok": true
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -585,6 +591,13 @@
       "name": "state",
       "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"reconnect\"}",
       "ok": false
+    },
+    {
+      "id": "state-path-tcp-relay",
+      "name": "state",
+      "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"open\",\"path\":\"tcp-relay\"}",
+      "ok": false,
+      "note": "path is direct or relay"
     },
     {
       "id": "init-app-no-upstream",

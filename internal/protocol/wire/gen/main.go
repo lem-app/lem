@@ -449,6 +449,7 @@ func examples() map[string][]example {
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
+		"http/session.response":    {ex("ok", wire.SessionResponse{UserID: "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB", TenantID: tenantID, DisplayName: "Ada Lovelace", AuthTime: now})},
 		"http/auth.logout.request": {ex("ok", wire.LogoutRequest{})},
 		"http/problem":             {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending"))},
 
@@ -464,7 +465,7 @@ func examples() map[string][]example {
 		"frame/ready":   {ex("ok", wire.FrameReady{FrameEnvelope: fenv(), Build: "0123456789ab"})},
 		"frame/fp":      {ex("ok", wire.FrameFP{FrameEnvelope: fenv(), FPB: b32("fp_b")})},
 		"frame/answer":  {ex("ok", wire.FrameAnswer{FrameEnvelope: fenv(), CID: cid, SDP: sdp})},
-		"frame/state":   {ex("ok", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open"})},
+		"frame/state":   {ex("ok", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open"}), ex("path", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open", Path: "relay"})},
 		"frame/clear":   {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
 		"frame/cleared": {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
 
@@ -582,6 +583,7 @@ func handRejects(channel string) []Case {
 			rj("offer-sdp-oversize", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"`+strings.Repeat("a", 65537)+`","ice_servers":[],"transport":"auto"}`, "SDP over 64 KiB"),
 			rj("ice-servers-9", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:s"]},`, 9), ",")+`],"transport":"auto"}`, "at most 8 ICE servers"),
 			rj("state-reconnect", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"reconnect"}`, ""),
+			rj("state-path-tcp-relay", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"open","path":"tcp-relay"}`, "path is direct or relay"),
 			rj("init-app-no-upstream", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "an app init carries upstream"),
 			rj("init-terminal-upstream", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","upstream":{"port":80,"family":"v4"}}`, "upstream is app only"),
 			rj("init-kind-prefix-mismatch", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "kind agrees with the resource_id prefix"),

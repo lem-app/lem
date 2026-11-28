@@ -467,6 +467,14 @@ type MachineSummary struct {
 	LastSeen   *int64 `json:"last_seen,omitempty"`
 }
 
+// SessionResponse is GET /v1/session: who the dashboard is signed in as.
+type SessionResponse struct {
+	UserID      string `json:"user_id"`
+	TenantID    string `json:"tenant_id"`
+	DisplayName string `json:"display_name"`
+	AuthTime    int64  `json:"auth_time"`
+}
+
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`
 }
@@ -547,8 +555,9 @@ type FrameAnswer struct {
 
 type FrameState struct {
 	FrameEnvelope
-	CID string `json:"cid"`
-	S   string `json:"s"`
+	CID  string `json:"cid"`
+	S    string `json:"s"`
+	Path string `json:"path,omitempty"`
 }
 
 type FrameClear struct{ FrameEnvelope }

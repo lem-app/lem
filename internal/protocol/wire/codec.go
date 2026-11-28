@@ -111,6 +111,7 @@ func init() {
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
+		{"session.response", SessionResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"problem", Problem{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
@@ -265,6 +266,7 @@ func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDe
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*SessionResponse) UnmarshalJSON([]byte) error            { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
