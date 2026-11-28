@@ -429,6 +429,12 @@ list-panes -a -F 'lem|P|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_
   - If the initial pane is dead while other panes live, the agent kills that one dead pane [V tmux 3.4: the session survives].
 - **Session with no live pane:** `exited`, with the initial pane's code. The agent then kills the session, which holds no live work.
   - `#{pane_dead_status}` is empty when a shell dies by signal; the agent then reads `#{pane_dead_signal}`, and `ExitCode` stays nil [A].
+  - **Dead before reaped.** tmux can mark a pane dead (its PTY closed) before it has reaped the
+    process: `pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty,
+    sometimes for seconds [V tmux 3.3a]. A dead initial pane in that state is left alone for one
+    pass, so its exit code is not lost by killing the session too early. If it is still dead on the
+    next pass it is handled as dead, with `ExitCode` nil. No live work is touched; the cost is up to
+    one reconciler interval of delay.
 - **Session absent from a reachable server with the same PID:** `exited`, with the code unknown.
   - The user closed the last window or ran `kill-session`; or the dead initial pane was removed and then the last split exited, at which point tmux destroys the session itself [V tmux 3.4: `has-session` fails, server PID unchanged].
 - **`lost` only on positive evidence:**
