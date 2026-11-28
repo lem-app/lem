@@ -722,7 +722,13 @@ message's shape, the contract wins; those items are marked **(wire)**.
    `connection.error{code: rejected, reason}` for every end before establishment (deadline,
    fingerprint, revocation, ICE failure, the 100-candidate cap) and `connection.closed{reason}`
    after. The audit reasons it uses for handshake ends are `lease` and `revoked`.
-6. **`--expect-tenant`** (§6 "optional") is compared with the tenant ID, exactly.
+6. **`--expect-tenant`** (§6 "optional") is compared with the tenant ID, exactly. The
+   `--expect-issuer`/`--expect-account` rule is `internal/cp/enroll/expect.Matches`, the same
+   function the CP uses. The approver's email is about to become optional in the contract
+   (`feat/control-live`); the agent already treats an empty email as absent: it prints a warning
+   that the approving account has no email address (never a placeholder), and unattended enrollment
+   rejects, whatever the matcher says. Until the contract changes, `wire.Decode` still refuses an
+   exchange response without one.
 7. **The policy state** (`policy_epoch_max`, revoked IDs, ADR-0004 §6.2) is persisted in
    `policy.json`, with the same member names and write sequence, until integration moves it into
    the resource side's `state.json`.

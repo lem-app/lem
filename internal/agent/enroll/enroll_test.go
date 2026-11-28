@@ -33,6 +33,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
+	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -441,23 +442,41 @@ func TestUntrustedCPRefused(t *testing.T) {
 	}
 }
 
-func TestLocalMatch(t *testing.T) {
-	a := Approver{Issuer: "https://accounts.google.com", Email: "Alice@Example.com", EmailVerified: true}
-	if !LocalMatch(a, "https://accounts.google.com", "alice@example.COM") {
+// An approving account with no email (the contract is making email
+// optional): a warning, never a placeholder, and unattended enrollment
+// always rejects, even with a matcher that would accept anything.
+func TestApproverWithoutEmail(t *testing.T) {
+	var out bytes.Buffer
+	c := Config{Out: &out, ExpectIssuer: "https://iss.example", ExpectAccount: "a@x.com",
+		Match: func(expect.Approver, string, string) bool { return true }}
+	ex := wire.EnrollmentExchangeResponse{
+		Approver: wire.Approver{Name: "Name", EmailVerified: true, Issuer: "https://iss.example"},
+		Tenant:   wire.Tenant{ID: "t", Name: "Ten"},
+	}
+	c.show(ex)
+	s := out.String()
+	if !strings.Contains(s, "WARNING: the approving account has no email address") ||
+		strings.Contains(s, "(none)") || strings.Contains(s, "email:") {
+		t.Fatalf("display:\n%s", s)
+	}
+	if c.unattendedAccept(ex) {
+		t.Fatal("--expect-account matched an approver with no email")
+	}
+	ex.Approver.Email = "a@x.com"
+	if !c.unattendedAccept(ex) {
+		t.Fatal("the matcher was not consulted")
+	}
+}
+
+// The rule itself is the control plane's (internal/cp/enroll/expect); the
+// agent's default is that function.
+func TestDefaultMatcherIsTheSharedRule(t *testing.T) {
+	a := expect.Approver{Issuer: "https://accounts.google.com", Email: "Alice@Example.com", EmailVerified: true}
+	if !expect.Matches(a, "https://accounts.google.com", "alice@example.COM") {
 		t.Fatal("case-insensitive email did not match")
 	}
-	for _, c := range []struct{ iss, acct string }{
-		{"", "alice@example.com"}, {"https://accounts.google.com", ""},
-		{"https://accounts.google.com/", "alice@example.com"},
-		{"https://accounts.google.com", "alice@example.co"},
-		{"https://accounts.google.com", "alıce@example.com"}, // no Unicode folding
-	} {
-		if LocalMatch(a, c.iss, c.acct) {
-			t.Errorf("matched %q %q", c.iss, c.acct)
-		}
-	}
 	a.EmailVerified = false
-	if LocalMatch(a, "https://accounts.google.com", "alice@example.com") {
+	if expect.Matches(a, "https://accounts.google.com", "alice@example.com") {
 		t.Fatal("unverified email matched")
 	}
 }

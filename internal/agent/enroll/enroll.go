@@ -35,6 +35,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
+	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -61,9 +62,15 @@ type Config struct {
 	ExpectTenant  string // optional: the tenant ID must also match
 
 	HTTP  *http.Client                                     // nil: TLS verified by tlstrust, no redirects
-	Match MatchFunc                                        // nil: LocalMatch
+	Match MatchFunc                                        // nil: expect.Matches
 	Sleep func(ctx context.Context, d time.Duration) error // nil: a timer
 }
+
+// MatchFunc is the non-interactive enrollment rule (ADR-0002 §6): whether
+// the approver satisfies --expect-issuer and --expect-account. The rule
+// is expect.Matches, shared with the control plane; the field is a seam
+// for tests.
+type MatchFunc func(a expect.Approver, expectIssuer, expectAccount string) bool
 
 // maxResponse caps every response body the agent reads.
 const maxResponse = 256 << 10
@@ -95,7 +102,7 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 		}
 	}
 	if c.Match == nil {
-		c.Match = LocalMatch
+		c.Match = expect.Matches
 	}
 	if c.Sleep == nil {
 		c.Sleep = sleep
@@ -140,16 +147,7 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 
 	accept := false
 	if unattended {
-		a := Approver{Issuer: ex.Approver.Issuer, Email: ex.Approver.Email, EmailVerified: ex.Approver.EmailVerified}
-		accept = c.Match(a, c.ExpectIssuer, c.ExpectAccount) &&
-			(c.ExpectTenant == "" || c.ExpectTenant == ex.Tenant.ID)
-		if !accept {
-			fmt.Fprintf(c.Out, "The approver does not match --expect-issuer/--expect-account")
-			if c.ExpectTenant != "" {
-				fmt.Fprintf(c.Out, "/--expect-tenant")
-			}
-			fmt.Fprintln(c.Out, ". Rejecting.")
-		}
+		accept = c.unattendedAccept(ex)
 	} else {
 		fmt.Fprint(c.Out, "Type yes to give this account control of this machine: ")
 		accept = readYes(c.In)
@@ -223,6 +221,25 @@ func (c *Config) mode() (unattended bool, err error) {
 	return false, nil
 }
 
+// unattendedAccept applies --expect-issuer, --expect-account and the
+// optional --expect-tenant. An approver with no email never matches.
+func (c *Config) unattendedAccept(ex wire.EnrollmentExchangeResponse) bool {
+	a := expect.Approver{Issuer: ex.Approver.Issuer, Email: ex.Approver.Email, EmailVerified: ex.Approver.EmailVerified}
+	if a.Email == "" {
+		fmt.Fprintln(c.Out, "The approving account has no email address, so --expect-account cannot match. Rejecting.")
+		return false
+	}
+	if c.Match(a, c.ExpectIssuer, c.ExpectAccount) && (c.ExpectTenant == "" || c.ExpectTenant == ex.Tenant.ID) {
+		return true
+	}
+	fmt.Fprintf(c.Out, "The approver does not match --expect-issuer/--expect-account")
+	if c.ExpectTenant != "" {
+		fmt.Fprintf(c.Out, "/--expect-tenant")
+	}
+	fmt.Fprintln(c.Out, ". Rejecting.")
+	return false
+}
+
 // show prints who approved: issuer and email before the display name, all
 // of it sanitised (ADR-0002 App. B).
 func (c *Config) show(ex wire.EnrollmentExchangeResponse) {
@@ -231,7 +248,13 @@ func (c *Config) show(ex wire.EnrollmentExchangeResponse) {
 		verified = "verified"
 	}
 	fmt.Fprintf(c.Out, "\nApproved by an account of %s\n", Sanitize(ex.Approver.Issuer, 500))
-	fmt.Fprintf(c.Out, "  email:  %s (%s)\n", Sanitize(ex.Approver.Email, 254), verified)
+	if email := Sanitize(ex.Approver.Email, 254); email != "" {
+		fmt.Fprintf(c.Out, "  email:  %s (%s)\n", email, verified)
+	} else {
+		// The contract is making email optional (feat/control-live): say
+		// so plainly rather than show a placeholder.
+		fmt.Fprintln(c.Out, "  WARNING: the approving account has no email address. Check the issuer and name below.")
+	}
 	fmt.Fprintf(c.Out, "  name:   %s\n", Sanitize(ex.Approver.Name, 128))
 	fmt.Fprintf(c.Out, "  tenant: %s (%s)\n", Sanitize(ex.Tenant.Name, 64), Sanitize(ex.Tenant.ID, 255))
 	if ex.ReplacesMachineID != "" {
