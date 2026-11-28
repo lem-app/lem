@@ -30,6 +30,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
@@ -50,39 +51,54 @@ import (
 type Timing struct {
 	Challenge     time.Duration // an auth.challenge is valid this long (§7.1: 30 s)
 	AckDeadline   time.Duration // continuity.ack must arrive within (§7.1: 10 s)
-	Handshake     time.Duration // hello must follow the ack within; also an unopened cid's life
-	Idle          time.Duration // a socket silent this long (no message, no ping) is closed
+	Hello         time.Duration // hello must follow the ack within
+	AuthTotal     time.Duration // the whole handshake, challenge to hello_ack, whatever pings arrive
+	Handshake     time.Duration // an unopened cid's life (connection.request to answer: 30 s)
+	Idle          time.Duration // a routable socket silent this long (no message, no ping) is closed
 	SessionMax    time.Duration // control sessions end with 4000 after (§7.1: 24 h)
 	DuplicatePing time.Duration // the superseded session must answer a ping within (§7.2: 5 s)
 	LeaseExtend   time.Duration // lease.extend period (§10: 120 s)
-	OpRetention   time.Duration // an operation's routing is kept this long
+	Lease         time.Duration // a connection not extended this long has ended on its host (§10: 300 s)
 }
 
 // DefaultTiming is the ADRs' timing.
 var DefaultTiming = Timing{
 	Challenge:     30 * time.Second,
 	AckDeadline:   10 * time.Second,
+	Hello:         10 * time.Second,
+	AuthTotal:     60 * time.Second,
 	Handshake:     protocol.HandshakeDeadline,
 	Idle:          90 * time.Second,
 	SessionMax:    24 * time.Hour,
 	DuplicatePing: 5 * time.Second,
 	LeaseExtend:   protocol.LeaseExtendInterval,
-	OpRetention:   2 * time.Minute,
+	Lease:         protocol.LeaseDuration,
 }
 
 // Limits (this implementation's numbers; the ADRs name only the ICE cap
 // and the reconnect cap).
 const (
-	MaxICEPerCID          = 100 // ADR-0003 §5, catalogue
-	ReconnectsPerResource = 3   // ADR-0002 N-30: 3 reconnects per resource per 5 min ...
+	MaxICEPerCID = 100 // ADR-0003 §5, catalogue
+	// MaxSDPPerCID: one offer (the host's) and one answer (the browser's)
+	// per connection; there is no ICE restart in the contract.
+	MaxSDPPerCID = 1
+	// ConnectsPerResource is the control plane's ceiling on permits per
+	// user and resource per ReconnectWindow. The reconnect cap of N-30 (3
+	// automatic reconnects per resource per 5 min) is the dashboard's, which
+	// alone can tell an automatic reconnect from a reload or a click; this
+	// ceiling only stops a script looping on POST /v1/connections, and
+	// leaves room for a user who reloads the page a few times
+	// (review control-live 1, L31).
+	ConnectsPerResource   = 12
 	ReconnectWindow       = 5 * time.Minute
-	connectsPerResource   = 1 + ReconnectsPerResource // ... so 4 permits per window
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute
 	opsPerUserPerMin      = 60
-	authsPerNetPerMin     = 30 // control-channel authentication attempts
-	messagesPerMinute     = 1200
-	socketsPerSession     = 8
+	AuthsPerNetPerMin     = 30  // control-channel handshakes per IPv4 address or IPv6 /64
+	AuthsPerWidePerMin    = 120 // ... and per IPv4 /24 or IPv6 /48
+	MaxHandshakes         = 256 // control sockets not yet at hello_ack, in all
+	MessagesPerMinute     = 1200
+	SocketsPerSession     = 8
 )
 
 // Router is where the hub registers its routes (server.Core implements it).
@@ -118,15 +134,21 @@ type Hub struct {
 	connectsResource *ratelimit.Window
 	opsUser          *ratelimit.Window
 	authsNet         *ratelimit.Window
+	authsWide        *ratelimit.Window
+	handshakes       atomic.Int32
 
 	mu       sync.Mutex
-	agents   map[string]*agentSession // machine ID → its live session
+	agents   map[string]*agentSession // machine ID → its routable session
 	browsers map[*browserSession]bool
-	conns    map[string]*conn // cid
-	ops      map[string]*op   // machine ID + "/" + request id
+	conns    map[string]*conn     // cid
+	ops      map[string]*op       // machine ID + "/" + request id
+	pending  map[string][]revoked // machine ID → revocations its agent has not been sent
 }
 
-// conn is one connection's routing record (ADR-0002 §9).
+// conn is one connection's routing record (ADR-0002 §9). It outlives the
+// agent's control session: the host keeps its connections across control
+// reconnects, so the record stays until the opening socket closes, the
+// connection ends, or its lease lapses (review control-live 1, S1).
 type conn struct {
 	cid, jti, machineID, userID, sid string
 	permit                           string
@@ -134,14 +156,22 @@ type conn struct {
 	ice                              []wire.ICEServer
 	browser                          *browserSession // nil until connection.open
 	created                          time.Time
+	extended                         time.Time // connection.request or the last lease.extend sent
 	established                      bool
 	agentICE, browserICE             int
+	offers, answers                  int
 }
 
-// op is one relayed operation's routing record.
+// revoked is a permit ID the machine's agent must still be told about.
+type revoked struct {
+	jti string
+	at  time.Time
+}
+
+// op is one relayed operation's routing record, kept until its result is
+// final or its session ends.
 type op struct {
 	requestID, machineID, key, jti, sid string
-	created                             time.Time
 }
 
 // New returns a hub.
@@ -158,13 +188,15 @@ func New(o Options) *Hub {
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, now: now, t: t,
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
-		connectsResource: ratelimit.New(connectsPerResource, ReconnectWindow),
+		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
-		authsNet:         ratelimit.New(authsPerNetPerMin, time.Minute),
+		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
+		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		agents:           map[string]*agentSession{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
 		ops:              map[string]*op{},
+		pending:          map[string][]revoked{},
 	}
 }
 
@@ -193,18 +225,23 @@ func (h *Hub) audit(ctx context.Context, e audit.Event) {
 func (h *Hub) Run(ctx context.Context) {
 	t := time.NewTicker(h.t.LeaseExtend)
 	defer t.Stop()
-	sweep := time.NewTicker(time.Second)
+	sweep := time.NewTicker(sweepEvery(h.t))
 	defer sweep.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.extendLeases(ctx)
+			h.extendLeases(ctx, "")
 		case <-sweep.C:
 			h.sweep()
 		}
 	}
+}
+
+// sweepEvery is a second, or less when tests shorten the timing.
+func sweepEvery(t Timing) time.Duration {
+	return min(time.Second, t.Handshake/4, t.Lease/4)
 }
 
 // Close ends every socket (on shutdown): agents get 4000 and reconnect.
@@ -223,33 +260,57 @@ func (h *Hub) Close() {
 	}
 }
 
-// sweep forgets connections never opened within the handshake deadline
-// and operations past their retention.
+// sweep forgets connections never opened within the handshake deadline,
+// connections whose lease has lapsed (their host has ended them; the
+// browser is told now, and only now), and revocations older than a lease,
+// which no host can still need.
 func (h *Hub) sweep() {
 	now := time.Now()
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	var lapsed []*conn
 	for cid, c := range h.conns {
-		if c.browser == nil && now.Sub(c.created) > h.t.Handshake {
+		switch {
+		case c.browser == nil && now.Sub(c.created) > h.t.Handshake:
 			delete(h.conns, cid)
+		case c.browser != nil && now.Sub(c.extended) > h.t.Lease:
+			delete(h.conns, cid)
+			lapsed = append(lapsed, c)
 		}
 	}
-	for k, o := range h.ops {
-		if now.Sub(o.created) > h.t.OpRetention {
-			delete(h.ops, k)
+	for m, rs := range h.pending {
+		kept := rs[:0]
+		for _, r := range rs {
+			if now.Sub(r.at) <= h.t.Lease {
+				kept = append(kept, r)
+			}
+		}
+		if len(kept) == 0 {
+			delete(h.pending, m)
+		} else {
+			h.pending[m] = kept
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range lapsed {
+		if c.established {
+			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "lease"})
+		} else {
+			c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
 		}
 	}
 }
 
-// extendLeases sends lease.extend for every opened connection whose own
-// user is still active and owns the machine, whose own session is live,
-// and whose opening signaling socket is still connected (ADR-0002 §10).
-// Anything else is revoked.
-func (h *Hub) extendLeases(ctx context.Context) {
+// extendLeases sends lease.extend for every opened connection (of one
+// machine, or of all with "") whose own user is still active and owns the
+// machine, whose own session is live, and whose opening signaling socket
+// is still connected (ADR-0002 §10). Anything else is revoked. A machine
+// without a routable session gets nothing now; its connections are
+// extended as soon as it has one again (attach).
+func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	h.mu.Lock()
 	var live []*conn
 	for _, c := range h.conns {
-		if c.browser != nil {
+		if c.browser != nil && (machineID == "" || c.machineID == machineID) {
 			live = append(live, c)
 		}
 	}
@@ -265,8 +326,10 @@ func (h *Hub) extendLeases(ctx context.Context) {
 			h.revokeConns(ctx, []*conn{c}, "revoked")
 			continue
 		}
-		if a := h.agent(c.machineID); a != nil {
-			a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid})
+		if a := h.agent(c.machineID); a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
+			h.mu.Lock()
+			c.extended = time.Now()
+			h.mu.Unlock()
 		}
 	}
 }
@@ -307,10 +370,22 @@ func (h *Hub) forget(cid string) *conn {
 	return c
 }
 
+// take counts one message against a per-connection cap and reports
+// whether it is within it.
+func (h *Hub) take(n *int, limit int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if *n >= limit {
+		return false
+	}
+	*n++
+	return true
+}
+
 // revokeConns ends connections now: the host is told to revoke their
 // permits (policy.revoke{permit_ids}) and each browser sees
 // connection.closed. Nothing here blocks on a socket.
-func (h *Hub) revokeConns(ctx context.Context, cs []*conn, reason string) {
+func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
 	byMachine := map[string][]string{}
 	for _, c := range cs {
 		h.forget(c.cid)
@@ -320,20 +395,46 @@ func (h *Hub) revokeConns(ctx context.Context, cs []*conn, reason string) {
 		}
 	}
 	for m, ids := range byMachine {
-		h.revokePermits(ctx, m, ids)
+		h.revokePermits(m, ids)
 	}
 }
 
-// revokePermits sends policy.revoke with the machine's current epoch.
-func (h *Hub) revokePermits(ctx context.Context, machineID string, ids []string) {
-	a := h.agent(machineID)
-	if a == nil {
-		return // offline: its leases end on their own; its epoch comes in hello_ack
+// revokePermits sends policy.revoke with the machine's current epoch. If
+// the machine has no routable session (its agent is reconnecting), the IDs
+// wait for the next one, which gets them right after hello_ack
+// (review control-live 1, S5); a lease is the backstop.
+func (h *Hub) revokePermits(machineID string, ids []string) {
+	if len(ids) == 0 {
+		return
 	}
+	// Decided under the lock that attach holds while it takes the pending
+	// IDs: either they are queued before it takes them, or it has made the
+	// session routable and they are sent to it.
+	h.mu.Lock()
+	a := h.agents[machineID]
+	if a == nil || !a.routable() {
+		h.queueRevoked(machineID, ids)
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
 	for len(ids) > 0 {
 		n := min(len(ids), 1000)
-		a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: a.epoch(), PermitIDs: ids[:n]})
+		if !a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: a.epoch(), PermitIDs: ids[:n]}) {
+			h.mu.Lock()
+			h.queueRevoked(machineID, ids) // the session is closing: the next one gets them
+			h.mu.Unlock()
+			return
+		}
 		ids = ids[n:]
+	}
+}
+
+// queueRevoked keeps IDs for the machine's next session; h.mu is held.
+func (h *Hub) queueRevoked(machineID string, ids []string) {
+	now := time.Now()
+	for _, id := range ids {
+		h.pending[machineID] = append(h.pending[machineID], revoked{jti: id, at: now})
 	}
 }
 
@@ -365,7 +466,7 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 	h.mu.Unlock()
 	h.revokeConns(ctx, cs, "revoked")
 	for m, ids := range opIDs {
-		h.revokePermits(ctx, m, ids)
+		h.revokePermits(m, ids)
 	}
 	for _, b := range socks {
 		b.p.close(wire.SignalingSessionEnded, "session ended")

@@ -37,7 +37,8 @@ import (
 var FastTiming = live.Timing{
 	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
-	LeaseExtend: 150 * time.Millisecond, OpRetention: 10 * time.Second,
+	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
+	AuthTotal: 3 * time.Second,
 }
 
 // WithFastTiming applies FastTiming.
@@ -235,15 +236,29 @@ func EnrollMachine(t testing.TB, b *Browser, a *Agent) *Machine {
 // DialControl opens the control channel from the agent's address.
 func (h *Harness) DialControl(ip string, read bool) *Socket {
 	h.T.Helper()
+	s, _, err := h.TryControl(ip)
+	if err != nil {
+		h.T.Fatalf("dial control: %v", err)
+	}
+	if read {
+		s.Resume()
+	}
+	return s
+}
+
+// TryControl dials the control channel from ip, paused (Resume starts
+// reading), and returns the refusal's response if the upgrade is refused.
+func (h *Harness) TryControl(ip string) (*Socket, *http.Response, error) {
 	hdr := http.Header{}
 	if ip != "" {
 		hdr.Set("X-Real-IP", ip)
 	}
-	s, _, err := h.dial("/v1/agent/control", hdr, wire.ChanControl, read)
-	if err != nil {
-		h.T.Fatalf("dial control: %v", err)
-	}
-	return s
+	return h.dial("/v1/agent/control", hdr, wire.ChanControl, false)
+}
+
+// Ping sends a WebSocket ping, as an agent's keepalive does.
+func (s *Socket) Ping() {
+	_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
 }
 
 // AuthResponse builds auth.response for a challenge.

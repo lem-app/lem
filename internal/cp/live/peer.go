@@ -51,11 +51,16 @@ type peer struct {
 	once    sync.Once
 	wmu     sync.Mutex
 	pong    chan struct{}
+	// keepalive lets the other end's pings push the read deadline back.
+	// It is off for the agent until hello_ack (review control-live 1, S2:
+	// pings must not hold an unauthenticated socket open). Only the
+	// reading goroutine touches it.
+	keepalive bool
 }
 
-func newPeer(ws *websocket.Conn, channel string, max int) *peer {
+func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer {
 	p := &peer{ws: ws, channel: channel, max: max, out: make(chan []byte, outQueue),
-		done: make(chan struct{}), pong: make(chan struct{}, 1)}
+		done: make(chan struct{}), pong: make(chan struct{}, 1), keepalive: keepalive}
 	ws.SetPongHandler(func(string) error {
 		select {
 		case p.pong <- struct{}{}:
@@ -181,21 +186,24 @@ func (p *peer) ping(wait time.Duration) bool {
 }
 
 // read returns the next message, decoded strictly, within the deadline
-// (0: none). Pings from the other end extend the deadline (the agent pings
-// every 30 s).
+// (0: none). With keepalive, pings from the other end extend the deadline
+// (the agent pings every 30 s); without it the deadline is absolute.
 func (p *peer) read(deadline time.Duration) (any, error) {
 	if p.closed() {
 		deadline = closeWait // only the other end's close frame is still awaited
 	}
 	if deadline > 0 {
 		_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
-		p.ws.SetPingHandler(func(data string) error {
-			_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
-			p.wmu.Lock()
-			defer p.wmu.Unlock()
-			return p.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
-		})
 	}
+	extend := p.keepalive && deadline > 0
+	p.ws.SetPingHandler(func(data string) error {
+		if extend && !p.closed() {
+			_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
+		}
+		p.wmu.Lock()
+		defer p.wmu.Unlock()
+		return p.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
 	typ, r, err := p.ws.NextReader()
 	if err != nil {
 		return nil, err

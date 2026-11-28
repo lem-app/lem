@@ -51,7 +51,7 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 			}
 		}
 		h.mu.Unlock()
-		if n >= socketsPerSession {
+		if n >= SocketsPerSession {
 			httpx.Problem(w, "rate_limited")
 			return
 		}
@@ -59,13 +59,20 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 		if err != nil {
 			return
 		}
-		b := &browserSession{p: newPeer(ws, wire.ChanSignaling, maxSignalingBytes), p0: p,
-			msgs: ratelimit.New(messagesPerMinute, time.Minute)}
+		b := &browserSession{p: newPeer(ws, wire.ChanSignaling, maxSignalingBytes, true), p0: p,
+			msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 		h.mu.Lock()
 		h.browsers[b] = true
 		h.mu.Unlock()
 		defer h.browserGone(b)
 		ctx := context.WithoutCancel(r.Context())
+		// A sign-out that ran while this socket was being upgraded did not
+		// see it: check again now that SessionRevoked would (review
+		// control-live 1, N5).
+		if _, err := h.db.LiveSessionBySID(ctx, p.Session.SID, h.now()); err != nil {
+			b.p.close(wire.SignalingSessionEnded, "session ended")
+			return
+		}
 		for {
 			v, err := b.p.read(h.t.Idle)
 			if err != nil {
@@ -119,13 +126,13 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	case *wire.ConnectionOpen:
 		h.open(b, m.CID)
 	case *wire.ConnectionAnswer:
-		if c := h.mine(b, m.CID); c != nil {
+		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.agent(c.machineID); a != nil {
 				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP})
 			}
 		}
 	case *wire.ConnectionICE:
-		if c := h.mine(b, m.CID); c != nil && h.countICE(c, false) {
+		if c := h.mine(b, m.CID); c != nil && h.take(&c.browserICE, MaxICEPerCID) {
 			if a := h.agent(c.machineID); a != nil {
 				a.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 			}
@@ -151,6 +158,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID
 	if ok {
 		c.browser = b
+		c.extended = time.Now() // the host's lease starts with the request
 	}
 	h.mu.Unlock()
 	if !ok {

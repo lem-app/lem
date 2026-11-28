@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -324,17 +326,21 @@ func TestSessionExpiryRevokes(t *testing.T) {
 	}
 }
 
-// The reconnect cap (N-30): the first connect and 3 reconnects per
-// resource per 5 minutes.
+// The control plane's ceiling per resource (12 per 5 minutes): above the
+// dashboard's reconnect cap (N-30, 3 automatic reconnects), so that a few
+// page reloads do not lock a user out of a terminal.
 func TestReconnectCap(t *testing.T) {
 	w := setup(t)
-	for i := 0; i < 4; i++ {
+	if live.ConnectsPerResource <= 1+3 {
+		t.Fatalf("the ceiling %d leaves no room above N-30's cap", live.ConnectsPerResource)
+	}
+	for i := 0; i < live.ConnectsPerResource; i++ {
 		if r := w.b.Connections(w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
 			t.Fatalf("connect %d: %d", i+1, r.Status)
 		}
 	}
 	if r := w.b.Connections(w.m.ID, trm, "auto"); r.Error() != "rate_limited" {
-		t.Fatalf("5th connect: %d %s", r.Status, r.Body)
+		t.Fatalf("connect %d: %d %s", live.ConnectsPerResource+1, r.Status, r.Body)
 	}
 }
 
@@ -405,6 +411,19 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	}
 	if _, err := m.ICEServers("u", "m2", "c"); err != turn.ErrLimited {
 		t.Fatalf("over the per-user limit: %v", err)
+	}
+	// ... nor can many users together beyond one machine's window.
+	m = turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
+	for i := 0; i < turn.MintsPerMachine; i++ {
+		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m", "c"); err != nil {
+			t.Fatalf("mint %d: %v", i, err)
+		}
+	}
+	if _, err := m.ICEServers("u9", "m", "c"); err != turn.ErrLimited {
+		t.Fatalf("over the per-machine limit: %v", err)
+	}
+	if _, err := m.ICEServers("u9", "m2", "c"); err != nil {
+		t.Fatalf("another machine: %v", err)
 	}
 }
 

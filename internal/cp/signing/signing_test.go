@@ -263,6 +263,14 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	bob := h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	bp := bob.Principal()
+	// The same user signed in a second time: another session, which must
+	// not reuse the first session's decision (review control-live 1, Q16).
+	again := h.NewBrowser()
+	again.Login("idp", cptest.Alice.Subject)
+	ap := again.Principal()
+	if ap.User.ID != p.User.ID || ap.Session.SID == p.Session.SID {
+		t.Fatalf("second sign-in: %+v / %+v", ap.Session, p.Session)
+	}
 	connReq := signing.ConnectionRequest{Resource: term, Action: protocol.ActTerminalAttach, BrowserFP: fp}
 	cases := map[string]func() error{
 		"forged target": func() error {
@@ -294,6 +302,15 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 		},
 		"Alice's decision with Bob's principal": func() error {
 			_, err := s.IssueConnection(ctx, bp, conn, connReq, now)
+			return err
+		},
+		"one session's decision with another session of the same user": func() error {
+			_, err := s.IssueConnection(ctx, ap, conn, connReq, now)
+			return err
+		},
+		"one session's operate decision with another session": func() error {
+			_, err := s.IssueOperation(ctx, ap, op, signing.OperationRequest{Resource: c.MachineID,
+				Action: protocol.ActTerminalCreate, OpKey: "op-1", Request: req}, now)
 			return err
 		},
 	}

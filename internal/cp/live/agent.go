@@ -63,6 +63,12 @@ type agentSession struct {
 	epochV   uint64
 }
 
+func (a *agentSession) setRouted() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.isRouted = true
+}
+
 func (a *agentSession) routable() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -91,19 +97,29 @@ var agentUpgrader = websocket.Upgrader{
 }
 
 // agentControl is GET /v1/agent/control: ADR-0002 §7.1, ADR-0004 §9.
+// Handshakes are limited per address (/64), per wider network (/24, /48)
+// and in all, so that sockets which never authenticate cannot pile up
+// (review control-live 1, S2).
 func (h *Hub) agentControl(w http.ResponseWriter, r *http.Request) {
-	_, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	if !h.authsNet.Allow(netKey, time.Now()) {
+	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
+	now := time.Now()
+	if !h.authsNet.Allow(netKey, now) || !h.authsWide.Allow(httpx.Network(ip, 24, 48), now) {
 		httpx.Problem(w, "rate_limited")
+		return
+	}
+	if h.handshakes.Add(1) > MaxHandshakes {
+		h.handshakes.Add(-1)
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	ws, err := agentUpgrader.Upgrade(w, r, nil)
 	if err != nil {
+		h.handshakes.Add(-1)
 		return // the upgrader answered
 	}
-	p := newPeer(ws, wire.ChanControl, maxControlBytes)
-	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
+	p := newPeer(ws, wire.ChanControl, maxControlBytes, false)
 	a, err := h.authenticate(r.Context(), p, ip)
+	h.handshakes.Add(-1)
 	if err != nil {
 		p.drain() // authenticate closed it with the right code
 		return
@@ -135,10 +151,15 @@ func fail(p *peer, err error, authCode int) error {
 	return err
 }
 
-// authenticate runs §7.1 steps 2-6 and the hello exchange. On success the
-// session is registered (superseding any other of the machine) and
-// routable.
+// authenticate runs §7.1 steps 2-6 and the hello exchange. Each wait has
+// its own absolute deadline that pings do not extend, and the whole
+// handshake has one more (AuthTotal). On success the session is attached:
+// registered, superseding any other of the machine, and routable. Nothing
+// before hello_ack registers it, so a session that never acks cannot
+// evict the live one (review control-live 1, S3).
 func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSession, error) {
+	total := time.AfterFunc(h.t.AuthTotal, func() { p.close(wire.CloseAuthFailed, "handshake took too long") })
+	defer total.Stop()
 	challenge := token.Random32()
 	sent := time.Now()
 	if !p.send(&wire.AuthChallenge{Envelope: env(), Challenge: protocol.EncodeBase64URL(challenge[:])}) {
@@ -199,8 +220,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 			ClientIP: ip, Reason: "continuity"})
 	}
 	a := &agentSession{p: p, machineID: m.ID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
-		msgs: ratelimit.New(messagesPerMinute, time.Minute)}
-	h.supersede(ctx, a)
+		msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
 		anchors = append(anchors, wire.Anchor{Kid: kid, Pub: protocol.EncodeBase64URL(pub)})
@@ -232,7 +252,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 	}
 
 	// hello, then hello_ack; nothing is routed before hello_ack.
-	v, err = p.read(h.t.Handshake)
+	v, err = p.read(h.t.Hello)
 	if err != nil {
 		return nil, fail(p, err, wire.CloseProtocol)
 	}
@@ -244,25 +264,38 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
+	if p.closed() {
+		return nil, errRefused // AuthTotal ran out
+	}
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch()})
-	a.mu.Lock()
-	a.isRouted = true
-	a.mu.Unlock()
+	p.keepalive = true // authenticated: its pings keep it open from now on
 	if err := h.db.TouchMachine(ctx, m.ID, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
+	h.attach(ctx, a)
 	return a, nil
 }
 
-// supersede registers a and, if another session of the machine was live,
-// pings it: an answer within the window means two live agents share the
-// key (machine.duplicate_session); either way the older one is closed
-// with 4009 and the newer kept (§7.2).
-func (h *Hub) supersede(ctx context.Context, a *agentSession) {
+// attach makes a the machine's routable session, right after its
+// hello_ack: the revocations queued while the machine had none are sent
+// first (S5), then its connections' leases are extended at once, since
+// the gap may have used most of a lease (S1). If another session of the
+// machine was live, it is pinged: an answer within the window means two
+// live agents share the key (machine.duplicate_session); either way the
+// older one is closed with 4009 and the newer kept (§7.2).
+func (h *Hub) attach(ctx context.Context, a *agentSession) {
 	h.mu.Lock()
 	old := h.agents[a.machineID]
 	h.agents[a.machineID] = a
+	a.setRouted()
+	var ids []string
+	for _, r := range h.pending[a.machineID] {
+		ids = append(ids, r.jti)
+	}
+	delete(h.pending, a.machineID)
 	h.mu.Unlock()
+	h.revokePermits(a.machineID, ids)
+	h.extendLeases(ctx, a.machineID)
 	if old == nil || old.p.closed() {
 		return
 	}
@@ -275,7 +308,11 @@ func (h *Hub) supersede(ctx context.Context, a *agentSession) {
 	}()
 }
 
-// detach forgets a closed session and the connections routed through it.
+// detach forgets a closed session. The machine's connections stay: the
+// host keeps them across control sessions, and the next session extends
+// them (S1). Only those still in their handshake end, since the handshake
+// needs the signaling path that just closed: their browsers get
+// connection.error and their permits are revoked when the machine is back.
 func (h *Hub) detach(a *agentSession) {
 	a.p.close(wire.CloseReauth, "session ended")
 	a.p.drain()
@@ -283,25 +320,22 @@ func (h *Hub) detach(a *agentSession) {
 	if h.agents[a.machineID] == a {
 		delete(h.agents, a.machineID)
 	}
-	var cs []*conn
+	var cut []*conn
 	if h.agents[a.machineID] == nil {
-		for _, c := range h.conns {
-			if c.machineID == a.machineID {
-				cs = append(cs, c)
+		for cid, c := range h.conns {
+			if c.machineID == a.machineID && c.browser != nil && !c.established {
+				delete(h.conns, cid)
+				cut = append(cut, c)
 			}
 		}
 	}
 	h.mu.Unlock()
-	for _, c := range cs {
-		h.forget(c.cid)
-		if c.browser != nil {
-			if c.established {
-				c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "failed"})
-			} else {
-				c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
-			}
-		}
+	var ids []string
+	for _, c := range cut {
+		ids = append(ids, c.jti)
+		c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
 	}
+	h.revokePermits(a.machineID, ids)
 	if err := h.db.TouchMachine(context.Background(), a.machineID, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
@@ -354,11 +388,11 @@ func (h *Hub) agentMessage(ctx context.Context, a *agentSession, v any) bool {
 	case *wire.OperationResult:
 		h.operationResult(ctx, a, m)
 	case *wire.ConnectionOffer:
-		if c := h.ownConn(a, m.CID); c != nil {
+		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.offers, MaxSDPPerCID) {
 			c.browser.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c := h.ownConn(a, m.CID); c != nil && h.countICE(c, true) {
+		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.agentICE, MaxICEPerCID) {
 			c.browser.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.AgentConnectionError:
@@ -384,21 +418,5 @@ func (h *Hub) agentMessage(ctx context.Context, a *agentSession, v any) bool {
 	default:
 		return false // a CP→agent type, or auth/hello again
 	}
-	return true
-}
-
-// countICE counts one candidate in a direction and reports whether it is
-// within the cap.
-func (h *Hub) countICE(c *conn, fromAgent bool) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := &c.browserICE
-	if fromAgent {
-		n = &c.agentICE
-	}
-	if *n >= MaxICEPerCID {
-		return false
-	}
-	*n++
 	return true
 }

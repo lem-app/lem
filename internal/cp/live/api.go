@@ -64,8 +64,8 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	// Limits: per user, per machine, and the reconnect cap per resource
-	// (N-30: the first connect and 3 reconnects per 5 minutes).
+	// Limits: per user, per machine, and the ceiling per resource (the
+	// dashboard enforces N-30's reconnect cap; see ConnectsPerResource).
 	if !h.connectsUser.Allow(p.User.ID, now) || !h.connectsMachine.Allow(req.MachineID, now) ||
 		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, now) {
 		httpx.Problem(w, "rate_limited")
@@ -105,6 +105,12 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now}
 	h.mu.Unlock()
+	if !h.sessionLive(ctx, p) {
+		h.forget(issued.CID)
+		h.revokePermits(req.MachineID, []string{issued.PermitID})
+		httpx.Problem(w, "unauthenticated")
+		return
+	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice,
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
@@ -195,8 +201,15 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	requestID := ulidNow()
 	h.mu.Lock()
 	h.ops[req.MachineID+"/"+requestID] = &op{requestID: requestID, machineID: req.MachineID, key: key,
-		jti: issued.PermitID, sid: p.Session.SID, created: now}
+		jti: issued.PermitID, sid: p.Session.SID}
 	h.mu.Unlock()
+	if !h.sessionLive(ctx, p) {
+		h.mu.Lock()
+		delete(h.ops, req.MachineID+"/"+requestID)
+		h.mu.Unlock()
+		httpx.Problem(w, "unauthenticated")
+		return
+	}
 	// The exact bytes, as the strict base64url of what arrived.
 	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
 		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
@@ -204,6 +217,16 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
+}
+
+// sessionLive closes the race with sign-out (review control-live 1, N5): a
+// connection or operation stored after SessionRevoked scanned would
+// otherwise live until the next lease check. It runs after the record is
+// stored, so either the scan sees the record or this check sees the
+// sign-out.
+func (h *Hub) sessionLive(ctx context.Context, p auth.Principal) bool {
+	_, err := h.db.LiveSessionBySID(ctx, p.Session.SID, h.now())
+	return err == nil
 }
 
 // operationResult routes an agent's result by (machine, request_id) to the
