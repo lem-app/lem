@@ -9,6 +9,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -197,8 +198,20 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 }
 
 // Refusal is how Admit turns a SYN away: the code and message of the
-// stream reset.
+// stream reset. A handler may also return one (from OnSYN, OnDAT or
+// OnFIN): the stream is then reset with exactly this code and message,
+// never with the generic handler_error and the error's own text (Lem).
 type Refusal struct{ Code, Message string }
+
+func (r *Refusal) Error() string { return "stream refused: " + r.Code }
+
+// Resetter is implemented by the Stream a handler is given: Reset ends the
+// stream in both directions with a stream_reset of exactly code and
+// message, from any goroutine (Lem: a handler's own pump goroutine refuses
+// or abandons its stream this way).
+type Resetter interface {
+	Reset(code, message string)
+}
 
 // dispatch picks the handler for a new stream, or refuses the stream.
 func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool) {
@@ -249,6 +262,11 @@ func (s *Session) runStream(st *streamState) {
 			err := s.processStreamFrame(st, stream, frame)
 			st.dequeued(frame)
 			if err != nil {
+				var r *Refusal
+				if errors.As(err, &r) {
+					s.failStream(st, r.Code, r.Message, true)
+					return
+				}
 				log.Printf("Handler error (stream %d, type %q): %v", st.id, st.handler.Type(), err)
 				s.failStream(st, "handler_error", err.Error(), true)
 				return
@@ -347,6 +365,17 @@ func (s *streamCtx) WriteFIN(payload []byte) error {
 func (s *streamCtx) SendRaw(flags uint16, payload []byte) error {
 	return s.session.sendStreamFrame(s.id, flags, payload)
 }
+// Reset implements Resetter: the stream is failed locally (the handler's
+// OnReset runs) and the peer gets a stream_reset with code and message.
+func (s *streamCtx) Reset(code, message string) {
+	s.session.mu.Lock()
+	st := s.session.streams[s.id]
+	s.session.mu.Unlock()
+	if st != nil {
+		s.session.failStream(st, code, message, true)
+	}
+}
+
 func (s *streamCtx) BufferedAmount() uint64 {
 	if s.session.DC == nil {
 		return 0
@@ -355,4 +384,7 @@ func (s *streamCtx) BufferedAmount() uint64 {
 }
 
 // Compile-time check.
-var _ streamtype.Stream = (*streamCtx)(nil)
+var (
+	_ streamtype.Stream = (*streamCtx)(nil)
+	_ Resetter          = (*streamCtx)(nil)
+)

@@ -94,6 +94,70 @@ func TestAdmitHandlerServesTheStream(t *testing.T) {
 	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.onSYN == 1 && h.onDAT == 1 })
 }
 
+// refusingHandler refuses from OnSYN, as the host agent's stream handlers
+// do when the resource side turns the stream away after admission.
+type refusingHandler struct {
+	countingHandler
+	reset chan string
+}
+
+func (h *refusingHandler) OnSYN(streamtype.Stream, []byte, bool) error {
+	return &Refusal{Code: "unavailable", Message: "unavailable"}
+}
+
+func (h *refusingHandler) OnReset(_ streamtype.Stream, code, _ string) { h.reset <- code }
+
+func lastReset(t *testing.T, sent func() []sentFrame) protocol.StreamReset {
+	t.Helper()
+	var reset protocol.StreamReset
+	last := sent()[len(sent())-1]
+	if last.stream != 0 || json.Unmarshal(last.payload, &reset) != nil || reset.Type != protocol.ControlStreamReset {
+		t.Fatalf("last frame %+v", last)
+	}
+	return reset
+}
+
+// A handler's *Refusal is the stream's reset, with exactly its code and
+// message: not handler_error and the error's own text.
+func TestHandlerRefusalIsTheResetItNames(t *testing.T) {
+	h := &refusingHandler{reset: make(chan string, 1)}
+	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return h, nil })
+	s.HandleMessage(protocol.BuildFrame(9, protocol.FlagSYN, []byte(`{}`)))
+	waitFor(t, func() bool { return len(sent()) >= 2 })
+	if r := lastReset(t, sent); r.StreamID != 9 || r.Code != "unavailable" || r.Message != "unavailable" {
+		t.Fatalf("reset %+v", r)
+	}
+	if code := <-h.reset; code != "unavailable" {
+		t.Fatalf("OnReset got %q", code)
+	}
+}
+
+// Resetter: a handler's own goroutine can end its stream with a fixed reset.
+func TestStreamResetFromTheHandler(t *testing.T) {
+	got := make(chan streamtype.Stream, 1)
+	h := &capturingHandler{got: got}
+	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return h, nil })
+	s.HandleMessage(protocol.BuildFrame(11, protocol.FlagSYN, []byte(`{}`)))
+	st := <-got
+	st.(Resetter).Reset("unavailable", "unavailable")
+	waitFor(t, func() bool { return len(sent()) >= 2 })
+	if r := lastReset(t, sent); r.StreamID != 11 || r.Code != "unavailable" {
+		t.Fatalf("reset %+v", r)
+	}
+	// The stream is gone: a later DAT reaches nothing.
+	s.HandleMessage(protocol.BuildFrame(11, protocol.FlagDAT, []byte("x")))
+	if err := st.WriteDAT([]byte("x")); err == nil {
+		t.Fatal("a reset stream still writes")
+	}
+}
+
+type capturingHandler struct {
+	countingHandler
+	got chan streamtype.Stream
+}
+
+func (h *capturingHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error { h.got <- s; return nil }
+
 func TestAdmitNilHandlerIsRefused(t *testing.T) {
 	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return nil, nil })
 	s.HandleMessage(protocol.BuildFrame(7, protocol.FlagSYN, []byte(`{}`)))

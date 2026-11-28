@@ -178,6 +178,22 @@ New Lem files: `cmd/lem/{agent,enroll,main_test}.go`. Outside the ledger:
 `go.mod` and `go.sum` drop `github.com/skip2/go-qrcode`, which only the
 old CLI used.
 
+### `session: a handler's Refusal is its stream's reset; Resetter`
+
+Reason: the host agent's stream handlers (`internal/agent/hostagent/streams.go`)
+attach or dial on the stream's own goroutine, after admission, and a
+refusal there must reach the browser as a fixed reset (ADR-0004 §6.3: the
+uniform `not_found`, or a step-6 code with fixed text), never as
+`handler_error` with the error's own text. Unchanged for handlers that
+return any other error.
+
+| Files | Change |
+|---|---|
+| `internal/agent/session/session.go` | `*Refusal` implements `error`; `runStream` resets a stream whose handler returned one with exactly its code and message. New interface `Resetter`, implemented by the per-stream context (`streamCtx.Reset`): fail the stream locally and send its reset, from any goroutine. |
+
+Tests: `TestHandlerRefusalIsTheResetItNames`, `TestStreamResetFromTheHandler`
+in the Lem file `internal/agent/session/admit_test.go`.
+
 ### `lem-control: mount the control core beside the upstream handlers`
 
 Reason: serve Lem's control core (`internal/cp`: OIDC sign-in, sessions,
