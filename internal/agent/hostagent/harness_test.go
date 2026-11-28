@@ -1,0 +1,1222 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package hostagent
+
+// The test harness: a fake control plane speaking the wire contract over a
+// TLS WebSocket (its certificate trusted through LEM_CA_FILE, as the real
+// dialer verifies it), a fake monotonic clock, a fake resource side, and
+// an in-process pion peer standing in for the browser's runtime frame. It
+// follows the shape of the fork's connector harness (upstream
+// internal/agent/client/e2e_harness_test.go), with the ADR-0002 messages.
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/pion/turn/v4"
+	"github.com/pion/webrtc/v4"
+
+	"github.com/lem-app/lem/internal/agent/devstate"
+	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	"github.com/lem-app/lem/internal/agent/streamtype"
+	"github.com/lem-app/lem/internal/agent/tlstrust"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+const (
+	trmA = "trm_01J0000000000000000000000A"
+	trmB = "trm_01J0000000000000000000000B"
+	appA = "app_01J0000000000000000000000C"
+	appB = "app_01J0000000000000000000000D"
+
+	testMachine = "m_test"
+	waitLong    = 15 * time.Second
+)
+
+func rand16() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return protocol.EncodeBase64URL(b)
+}
+
+func rand32() []byte {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// ---- fake monotonic clock ----
+
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Duration
+	timers []*fakeTimer
+}
+
+type fakeTimer struct {
+	at            time.Duration
+	f             func()
+	stopped, done bool
+}
+
+func (c *fakeClock) Now() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) AfterFunc(d time.Duration, f func()) func() bool {
+	c.mu.Lock()
+	t := &fakeTimer{at: c.now + d, f: f}
+	c.timers = append(c.timers, t)
+	c.mu.Unlock()
+	if d <= 0 {
+		go c.fire()
+	}
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		was := !t.stopped && !t.done
+		t.stopped = true
+		return was
+	}
+}
+
+// Advance moves the clock and runs every timer that fell due.
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now += d
+	c.mu.Unlock()
+	c.fire()
+}
+
+func (c *fakeClock) fire() {
+	for {
+		c.mu.Lock()
+		var due *fakeTimer
+		for _, t := range c.timers {
+			if !t.stopped && !t.done && t.at <= c.now {
+				due = t
+				break
+			}
+		}
+		if due != nil {
+			due.done = true
+		}
+		c.mu.Unlock()
+		if due == nil {
+			return
+		}
+		due.f()
+	}
+}
+
+// ---- fake resource side ----
+
+type openCall struct {
+	ref  protocol.Ref
+	kind string
+	mode AttachMode
+}
+
+type fakeResources struct {
+	mu      sync.Mutex
+	exists  map[protocol.Ref]bool
+	opens   []openCall
+	ops     []Operation
+	openErr error
+	items   []wire.InventoryItem
+	seq     uint64
+	stateID string
+	changed chan struct{}
+	opsDone chan Operation
+}
+
+func newFakeResources() *fakeResources {
+	return &fakeResources{
+		exists: map[protocol.Ref]bool{
+			{Kind: protocol.KindTerminal, ID: trmA}: true,
+			{Kind: protocol.KindTerminal, ID: trmB}: true,
+			{Kind: protocol.KindApp, ID: appA}:      true,
+		},
+		stateID: rand16(),
+		changed: make(chan struct{}, 1),
+		opsDone: make(chan Operation, 16),
+	}
+}
+
+func (r *fakeResources) Hello() HelloInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return HelloInfo{StateID: r.stateID, InventorySeq: r.seq}
+}
+
+func (r *fakeResources) Snapshot() Inventory {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...)}
+}
+
+func (r *fakeResources) Changed() <-chan struct{} { return r.changed }
+
+func (r *fakeResources) Exists(ref protocol.Ref) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exists[ref]
+}
+
+func (r *fakeResources) OpenTerminalStream(g protocol.Grant, ref protocol.Ref, mode AttachMode) (streamtype.StreamHandler, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", mode: mode})
+	if r.openErr != nil {
+		return nil, r.openErr
+	}
+	return &echoHandler{typ: "terminal"}, nil
+}
+
+func (r *fakeResources) OpenAppStream(g protocol.Grant, ref protocol.Ref, typ StreamType) (streamtype.StreamHandler, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opens = append(r.opens, openCall{ref: ref, kind: string(typ)})
+	if r.openErr != nil {
+		return nil, r.openErr
+	}
+	return &echoHandler{typ: string(typ)}, nil
+}
+
+func (r *fakeResources) ApplyOperation(_ context.Context, g protocol.Grant, op Operation, report func(OperationUpdate)) {
+	r.mu.Lock()
+	r.ops = append(r.ops, op)
+	r.mu.Unlock()
+	target := &wire.Ref{Kind: "terminal", ID: trmB}
+	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
+	report(OperationUpdate{OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target})
+	r.opsDone <- op
+}
+
+func (r *fakeResources) openCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.opens)
+}
+
+// echoHandler answers a SYN with a SYN carrying {"ok":true} and echoes DAT.
+type echoHandler struct{ typ string }
+
+func (h *echoHandler) Type() string           { return h.typ }
+func (h *echoHandler) OnConnect(string) error { return nil }
+func (h *echoHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
+	return s.WriteSYN([]byte(`{"ok":true}`))
+}
+func (h *echoHandler) OnDAT(s streamtype.Stream, p []byte) error { return s.WriteDAT(p) }
+func (h *echoHandler) OnFIN(s streamtype.Stream, _ []byte) error { return s.WriteFIN(nil) }
+
+// ---- fake control plane ----
+
+type fakeCP struct {
+	t        *testing.T
+	srv      *httptest.Server
+	origin   string
+	upgrader websocket.Upgrader
+
+	kid     string
+	signKey ed25519.PrivateKey
+	anchor  ed25519.PublicKey
+	device  ed25519.PublicKey
+	owner   protocol.Principal
+
+	mu            sync.Mutex
+	cur, pending  []byte
+	alerts        []string
+	epoch         uint64
+	serverSkew    time.Duration
+	helloAckProto int
+	authClose     int  // close with this code instead of auth.ok
+	dropAck       bool // drop the next ack and close the socket
+	onAck         func(next []byte)
+	rotateAnchors bool // a fresh anchor key and kid for every session
+	dials         atomic.Int32
+	dialTimes     []time.Time
+	skews         []time.Duration
+	closeCodes    []int
+	sessions      chan *cpSession
+	mintClock     func() time.Time
+}
+
+func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	cp := &fakeCP{
+		t: t, kid: "k1", signKey: priv, anchor: pub, device: device,
+		cur:      rand32(),
+		sessions: make(chan *cpSession, 16),
+		upgrader: websocket.Upgrader{},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(controlPath, cp.handle)
+	cp.srv = httptest.NewTLSServer(mux)
+	t.Cleanup(cp.srv.Close)
+	cp.origin = cp.srv.URL
+	cp.owner = protocol.Principal{Issuer: cp.origin, Subject: "u_owner", Tenant: "t_owner"}
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cp.srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(tlstrust.CAFileEnv, ca)
+	return cp
+}
+
+type cpSession struct {
+	cp     *fakeCP
+	ws     *websocket.Conn
+	wmu    sync.Mutex
+	in     chan any
+	closed chan struct{}
+	code   atomic.Int32 // the agent's close code
+}
+
+func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
+	ws, err := cp.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	cp.dials.Add(1)
+	cp.mu.Lock()
+	cp.dialTimes = append(cp.dialTimes, time.Now())
+	cp.mu.Unlock()
+	s := &cpSession{cp: cp, ws: ws, in: make(chan any, 4096), closed: make(chan struct{})}
+	if !cp.handshake(s) {
+		_ = ws.Close()
+		return
+	}
+	go s.reader()
+	cp.sessions <- s
+}
+
+func (s *cpSession) read() (any, error) {
+	_ = s.ws.SetReadDeadline(time.Now().Add(waitLong))
+	_, b, err := s.ws.ReadMessage()
+	if err != nil {
+		return nil, err
+	}
+	return wire.Decode(wire.ChanControl, "", b)
+}
+
+func (cp *fakeCP) handshake(s *cpSession) bool {
+	challenge := rand32()
+	s.send(&wire.AuthChallenge{Envelope: env(), Challenge: protocol.EncodeBase64URL(challenge)})
+	v, err := s.read()
+	if err != nil {
+		return false
+	}
+	resp, ok := v.(*wire.AuthResponse)
+	if !ok {
+		cp.t.Errorf("fake CP: expected auth.response, got %T", v)
+		return false
+	}
+	tok, _ := protocol.DecodeBase64URL(resp.ContinuityToken)
+	msg, _ := protocol.AgentAuth{
+		CPOrigin: cp.origin, MachineID: resp.MachineID, KeyVersion: resp.KeyVersion,
+		Challenge: [32]byte(challenge), ContinuityToken: tok,
+	}.Encode()
+	sig, _ := protocol.DecodeBase64URL(resp.Sig)
+	if resp.MachineID != testMachine || !protocol.VerifyEd25519(cp.device, msg, sig) {
+		s.close(wire.CloseAuthFailed)
+		return false
+	}
+	cp.mu.Lock()
+	cp.skews = append(cp.skews, time.UnixMilli(resp.AgentTime).Sub(time.Now()))
+	if cp.authClose != 0 {
+		code := cp.authClose
+		cp.mu.Unlock()
+		s.send(&wire.Disconnect{Envelope: env(), Code: code, Reason: "test"})
+		s.close(code)
+		return false
+	}
+	// ADR-0002 §7.2: cur and an optional pending.
+	switch {
+	case bytes.Equal(tok, cp.cur):
+	case cp.pending != nil && bytes.Equal(tok, cp.pending):
+		cp.cur = cp.pending
+	default:
+		cp.alerts = append(cp.alerts, "machine.clone_or_rollback")
+	}
+	cp.pending = rand32()
+	next := cp.pending
+	if cp.rotateAnchors {
+		cp.anchor, cp.signKey, _ = ed25519.GenerateKey(rand.Reader)
+		cp.kid = "k" + rand16()[:6]
+	}
+	anchors := []wire.Anchor{{Kid: cp.kid, Pub: protocol.EncodeBase64URL(cp.anchor)}}
+	dropAck, onAck := cp.dropAck, cp.onAck
+	cp.dropAck = false
+	cp.mu.Unlock()
+	s.send(&wire.AuthOK{Envelope: env(), ContinuityNext: protocol.EncodeBase64URL(next), PermitAnchors: anchors})
+
+	v, err = s.read()
+	if err != nil {
+		return false
+	}
+	if _, ok := v.(*wire.ContinuityAck); !ok {
+		cp.t.Errorf("fake CP: expected continuity.ack first, got %T", v)
+		return false
+	}
+	if onAck != nil {
+		onAck(next)
+	}
+	if dropAck {
+		_ = s.ws.Close() // the ack is lost with the socket
+		return false
+	}
+	cp.mu.Lock()
+	cp.cur, cp.pending = next, nil
+	cp.mu.Unlock()
+
+	v, err = s.read()
+	if err != nil {
+		return false
+	}
+	hello, ok := v.(*wire.Hello)
+	if !ok || hello.MachineID != testMachine {
+		cp.t.Errorf("fake CP: expected hello, got %T", v)
+		return false
+	}
+	cp.mu.Lock()
+	proto, skew, epoch := cp.helloAckProto, cp.serverSkew, cp.epoch
+	cp.mu.Unlock()
+	if proto == 0 {
+		proto = 1
+	}
+	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch})
+	if proto != 1 {
+		for {
+			if _, err := s.read(); err != nil {
+				var ce *websocket.CloseError
+				if errors.As(err, &ce) {
+					cp.mu.Lock()
+					cp.closeCodes = append(cp.closeCodes, ce.Code)
+					cp.mu.Unlock()
+				}
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *cpSession) reader() {
+	defer close(s.closed)
+	for {
+		_ = s.ws.SetReadDeadline(time.Time{})
+		_, b, err := s.ws.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			if errors.As(err, &ce) {
+				s.code.Store(int32(ce.Code))
+			}
+			return
+		}
+		v, err := wire.Decode(wire.ChanControl, "", b)
+		if err != nil {
+			s.cp.t.Errorf("fake CP: the agent sent a message the contract refuses: %v: %s", err, b)
+			continue
+		}
+		s.in <- v
+	}
+}
+
+func (s *cpSession) send(msg any) {
+	b, err := wire.Encode(wire.ChanControl, msg)
+	if err != nil {
+		s.cp.t.Errorf("fake CP: encode %T: %v", msg, err)
+		return
+	}
+	s.sendRaw(websocket.TextMessage, b)
+}
+
+func (s *cpSession) sendRaw(typ int, b []byte) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	_ = s.ws.WriteMessage(typ, b)
+}
+
+func (s *cpSession) close(code int) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	_ = s.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
+	_ = s.ws.Close()
+}
+
+// cpNow is the control plane's own clock, which mints permits. With the
+// agent on a fake monotonic clock, CP time is whatever the agent's
+// anchored estimate says (the fake clock moves CP time with it).
+func (cp *fakeCP) cpNow() time.Time {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if cp.mintClock != nil {
+		return cp.mintClock()
+	}
+	return time.Now().Add(cp.serverSkew)
+}
+
+// connPermit mints a connection permit for resource res bound to the
+// certificate fingerprint fp; mut changes claims before signing.
+func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, mut func(*protocol.ConnectionClaims)) (permit, cid, jti string) {
+	t.Helper()
+	act := protocol.ActTerminalAttach
+	if strings.HasPrefix(res, "app_") {
+		act = protocol.ActAppOpen
+	}
+	cp.mu.Lock()
+	epoch, kid, key := cp.epoch, cp.kid, cp.signKey
+	cp.mu.Unlock()
+	c := protocol.ConnectionClaims{
+		PermitClaims: protocol.PermitClaims{
+			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
+			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
+			PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1,
+		},
+		SessionID: rand16(), CID: rand16(), Transport: protocol.TransportAuto,
+		Confirmation: protocol.Confirmation{X5tS256: fp.X5tS256()},
+	}
+	if mut != nil {
+		mut(&c)
+	}
+	p, err := protocol.SignConnectionPermit(c, cp.cpNow(), kid, key)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	return p, c.CID, c.PermitID
+}
+
+// opPermit mints an operation permit for the request document doc.
+func (cp *fakeCP) opPermit(t *testing.T, doc []byte, key string, act protocol.Action, res string, mut func(*protocol.OperationClaims)) string {
+	t.Helper()
+	cp.mu.Lock()
+	epoch, kid, sk := cp.epoch, cp.kid, cp.signKey
+	cp.mu.Unlock()
+	rqh := protocol.RequestHash(doc)
+	c := protocol.OperationClaims{
+		PermitClaims: protocol.PermitClaims{
+			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
+			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
+			PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1,
+		},
+		OpKey: key, RequestHash: protocol.EncodeBase64URL(rqh[:]),
+	}
+	if mut != nil {
+		mut(&c)
+	}
+	p, err := protocol.SignOperationPermit(c, cp.cpNow(), kid, sk)
+	if err != nil {
+		t.Fatalf("mint op: %v", err)
+	}
+	return p
+}
+
+// ---- harness ----
+
+type harnessOpts struct {
+	fakeClock   bool
+	wall        func() time.Time
+	hooks       hooks
+	backoffMin  time.Duration
+	backoffMax  time.Duration
+	cp          func(*fakeCP)
+	cpDir       func(*fakeCP, *devstate.Dir)
+	noSession   bool // do not wait for the first session
+	turn        bool
+	logToStderr bool
+}
+
+type harness struct {
+	t     *testing.T
+	o     harnessOpts
+	cp    *fakeCP
+	res   *fakeResources
+	clock *fakeClock
+	dir   *devstate.Dir
+	key   *devstate.DeviceKey
+	agent *Agent
+	stop  func()
+
+	mu       sync.Mutex
+	sess     *cpSession
+	browsers map[string]*browser
+	log      []any
+	events   chan any
+	turnURL  string
+	pcs      atomic.Int32
+	srds     atomic.Int32
+}
+
+func newHarness(t *testing.T, o harnessOpts) *harness {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("the state directory checks need a non-root user")
+	}
+	dir, err := devstate.Open(filepath.Join(t.TempDir(), "lem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := devstate.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.SaveKey(key); err != nil {
+		t.Fatal(err)
+	}
+	pub := key.Public()
+	cp := newFakeCP(t, ed25519.PublicKey(pub[:]))
+	if o.cp != nil {
+		o.cp(cp)
+	}
+	if o.cpDir != nil {
+		o.cpDir(cp, dir)
+	}
+	enr := &devstate.Enrollment{
+		CPOrigin: cp.origin, MachineID: testMachine, KeyVersion: 1,
+		Owner:           devstate.Owner{Iss: cp.owner.Issuer, Sub: cp.owner.Subject, Ten: cp.owner.Tenant},
+		PermitAnchors:   []devstate.Anchor{{Kid: cp.kid, Pub: protocol.EncodeBase64URL(cp.anchor)}},
+		ContinuityToken: protocol.EncodeBase64URL(cp.cur),
+	}
+	if err := dir.SaveEnrollment(enr); err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{
+		t: t, o: o, cp: cp, res: newFakeResources(), dir: dir, key: key,
+		browsers: map[string]*browser{}, events: make(chan any, 4096),
+	}
+	if o.turn {
+		h.turnURL = startTURN(t)
+	}
+	h.start()
+	return h
+}
+
+// start runs an agent from what is on disk, as `lem agent run` would.
+func (h *harness) start() {
+	t := h.t
+	enr, err := h.dir.LoadEnrollment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := h.dir.OpenPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hk := h.o.hooks
+	prevPC := hk.onNewPeerConnection
+	hk.onNewPeerConnection = func() {
+		h.pcs.Add(1)
+		if prevPC != nil {
+			prevPC()
+		}
+	}
+	prevSRD := hk.afterSetRemote
+	hk.afterSetRemote = func() {
+		h.srds.Add(1)
+		if prevSRD != nil {
+			prevSRD()
+		}
+	}
+	cfg := Config{
+		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: h.res,
+		AgentVersion: "lem-test", WallClock: h.o.wall,
+		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
+		hooks: hk,
+	}
+	if !h.o.logToStderr && os.Getenv("LEM_TEST_LOG") == "" {
+		cfg.Logger = log.New(io.Discard, "", 0)
+	}
+	if h.o.fakeClock {
+		if h.clock == nil {
+			h.clock = &fakeClock{}
+		}
+		cfg.Clock = h.clock
+		h.cp.mu.Lock()
+		h.cp.mintClock = func() time.Time {
+			h.mu.Lock()
+			a := h.agent
+			h.mu.Unlock()
+			if now, ok := a.verifier.CPNow(); ok {
+				return now
+			}
+			return time.Now()
+		}
+		h.cp.mu.Unlock()
+	}
+	if cfg.BackoffMin == 0 {
+		cfg.BackoffMin, cfg.BackoffMax = 20*time.Millisecond, 100*time.Millisecond
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.agent = a
+	h.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	var once sync.Once
+	h.stop = func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(waitLong):
+				t.Error("agent did not stop")
+			}
+		})
+	}
+	t.Cleanup(h.stop)
+	if !h.o.noSession {
+		h.nextSession()
+	}
+}
+
+// restart stops the agent and starts a new one from the same state
+// directory, as a process restart would.
+func (h *harness) restart() {
+	h.stop()
+	h.start()
+}
+
+// nextSession waits for the agent's next authenticated session and routes
+// its messages: offers and candidates to the browser of their cid,
+// everything into the log and the events channel.
+func (h *harness) nextSession() *cpSession {
+	h.t.Helper()
+	select {
+	case s := <-h.cp.sessions:
+		h.mu.Lock()
+		h.sess = s
+		h.mu.Unlock()
+		go h.pump(s)
+		return s
+	case <-time.After(waitLong):
+		h.t.Fatal("no control session")
+		return nil
+	}
+}
+
+func (h *harness) pump(s *cpSession) {
+	for {
+		select {
+		case v := <-s.in:
+			h.mu.Lock()
+			h.log = append(h.log, v)
+			var b *browser
+			switch m := v.(type) {
+			case *wire.ConnectionOffer:
+				b = h.browsers[m.CID]
+			case *wire.ConnectionICE:
+				b = h.browsers[m.CID]
+			}
+			h.mu.Unlock()
+			if b != nil {
+				switch m := v.(type) {
+				case *wire.ConnectionOffer:
+					go b.onOffer(m)
+				case *wire.ConnectionICE:
+					b.onRemoteICE(m)
+				}
+			}
+			h.events <- v
+		case <-s.closed:
+			for {
+				select {
+				case v := <-s.in:
+					h.mu.Lock()
+					h.log = append(h.log, v)
+					h.mu.Unlock()
+					h.events <- v
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (h *harness) session() *cpSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sess
+}
+
+// expect waits for an agent message satisfying match; others are skipped.
+func (h *harness) expect(match func(any) bool, what string) any {
+	h.t.Helper()
+	deadline := time.After(waitLong)
+	for {
+		select {
+		case v := <-h.events:
+			if match(v) {
+				return v
+			}
+		case <-deadline:
+			h.mu.Lock()
+			var seen []string
+			for _, v := range h.log {
+				seen = append(seen, fmt.Sprintf("%T", v))
+			}
+			var errs []string
+			for cid, b := range h.browsers {
+				select {
+				case err := <-b.verifyErr:
+					errs = append(errs, cid+": "+err.Error())
+				default:
+				}
+			}
+			h.mu.Unlock()
+			h.t.Fatalf("timed out waiting for %s; agent sent %v; browser errors %v", what, seen, errs)
+			return nil
+		}
+	}
+}
+
+// find polls the log (it does not consume events) for a message.
+func (h *harness) find(match func(any) bool, what string) any {
+	h.t.Helper()
+	deadline := time.Now().Add(waitLong)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		for _, v := range h.log {
+			if match(v) {
+				h.mu.Unlock()
+				return v
+			}
+		}
+		h.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.t.Fatalf("timed out waiting for %s", what)
+	return nil
+}
+
+func (h *harness) expectConnError(cid string) *wire.AgentConnectionError {
+	h.t.Helper()
+	return h.find(func(v any) bool {
+		m, ok := v.(*wire.AgentConnectionError)
+		return ok && m.CID == cid
+	}, "connection.error for "+cid).(*wire.AgentConnectionError)
+}
+
+func (h *harness) expectClosed(cid string) *wire.ConnectionClosed {
+	h.t.Helper()
+	return h.find(func(v any) bool {
+		m, ok := v.(*wire.ConnectionClosed)
+		return ok && m.CID == cid
+	}, "connection.closed for "+cid).(*wire.ConnectionClosed)
+}
+
+// waitClosed polls the log until the agent reported cid's end, and returns
+// that report ("closed:<reason>" or "error:<reason>").
+func (h *harness) waitClosed(cid string) string {
+	h.t.Helper()
+	deadline := time.Now().Add(waitLong)
+	for time.Now().Before(deadline) {
+		for _, s := range h.sent(cid) {
+			if strings.HasPrefix(s, "closed:") || strings.HasPrefix(s, "error:") {
+				return s
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.t.Fatalf("%s never closed: %v", cid, h.sent(cid))
+	return ""
+}
+
+func (h *harness) expectEstablished(cid string) {
+	h.t.Helper()
+	h.find(func(v any) bool {
+		m, ok := v.(*wire.ConnectionEstablished)
+		return ok && m.CID == cid
+	}, "connection.established for "+cid)
+}
+
+// sent returns every agent message logged so far for cid, by type name.
+func (h *harness) sent(cid string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, v := range h.log {
+		switch m := v.(type) {
+		case *wire.ConnectionOffer:
+			if m.CID == cid {
+				out = append(out, "offer")
+			}
+		case *wire.ConnectionICE:
+			if m.CID == cid {
+				out = append(out, "ice")
+			}
+		case *wire.ConnectionEstablished:
+			if m.CID == cid {
+				out = append(out, "established")
+			}
+		case *wire.AgentConnectionError:
+			if m.CID == cid {
+				out = append(out, "error:"+m.Reason)
+			}
+		case *wire.ConnectionClosed:
+			if m.CID == cid {
+				out = append(out, "closed:"+m.Reason)
+			}
+		}
+	}
+	return out
+}
+
+func (h *harness) request(cid, permit, transport string, ice []wire.ICEServer) {
+	if ice == nil {
+		ice = []wire.ICEServer{}
+	}
+	h.session().send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: transport, ICEServers: ice})
+}
+
+// ---- browser stand-in ----
+
+type browserOpts struct {
+	res          string
+	transport    string // the unsigned request's transport
+	permitMut    func(*protocol.ConnectionClaims)
+	permitFP     *protocol.Fingerprint      // cnf other than this browser's certificate
+	mangleAnswer func(string) string        // signaling rewrites the answer
+	mangleOffer  func(string) string        // signaling rewrites the offer
+	onOpen       func(b *browser)           // runs at data channel open, before anything else
+	ice          []wire.ICEServer           // given to the host in connection.request
+	browserICE   []webrtc.ICEServer         // the browser's own
+	noAnswer     bool                       // never answer
+	relayOnly    bool                       // the browser gathers relay only
+}
+
+type browser struct {
+	h       *harness
+	o       browserOpts
+	cid     string
+	jti     string
+	permit  string
+	certDER []byte
+	fp      protocol.Fingerprint
+	pc      *webrtc.PeerConnection
+
+	mu        sync.Mutex
+	remoteSet bool
+	pending   []string
+	dc        *webrtc.DataChannel
+	frames    chan swsp.Frame
+	opened    chan struct{}
+	verifyErr chan error
+	answered  chan struct{}
+}
+
+// newBrowser makes the frame's certificate and peer connection, mints the
+// permit for it and sends connection.request. The offer, answer and
+// candidates then flow through the fake CP.
+func (h *harness) newBrowser(o browserOpts) *browser {
+	t := h.t
+	t.Helper()
+	if o.res == "" {
+		o.res = trmA
+	}
+	cert, der := mustCert(t)
+	b := &browser{
+		h: h, o: o, certDER: der, fp: protocol.CertificateFingerprint(der),
+		frames: make(chan swsp.Frame, 256), opened: make(chan struct{}),
+		verifyErr: make(chan error, 1), answered: make(chan struct{}),
+	}
+	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}, ICEServers: o.browserICE}
+	if o.relayOnly {
+		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	pc, err := webrtc.NewPeerConnection(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.pc = pc
+	t.Cleanup(func() { _ = pc.Close() })
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		cand := ""
+		if c != nil {
+			cand = c.ToJSON().Candidate
+		}
+		h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: cand})
+	})
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		b.mu.Lock()
+		b.dc = dc
+		b.mu.Unlock()
+		dc.OnOpen(func() {
+			if o.onOpen != nil {
+				o.onOpen(b)
+			}
+			close(b.opened)
+		})
+		dc.OnMessage(func(m webrtc.DataChannelMessage) {
+			if f, err := swsp.ParseFrame(m.Data); err == nil {
+				b.frames <- f
+			}
+		})
+	})
+	fp := b.fp
+	if o.permitFP != nil {
+		fp = *o.permitFP
+	}
+	b.permit, b.cid, b.jti = h.cp.connPermit(t, fp, o.res, o.permitMut)
+	h.mu.Lock()
+	h.browsers[b.cid] = b
+	h.mu.Unlock()
+	ice := o.ice
+	if h.turnURL != "" && ice == nil {
+		ice = []wire.ICEServer{{URLs: []string{h.turnURL}, Username: "lem", Credential: "lempass"}}
+	}
+	h.request(b.cid, b.permit, o.transport, ice)
+	return b
+}
+
+func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
+	t.Helper()
+	cert, der, err := newCertificateDER()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, der
+}
+
+// onOffer is "Browser, on the offer" (§9): HP verified over M_host built
+// from the browser's own values before setRemoteDescription.
+func (b *browser) onOffer(m *wire.ConnectionOffer) {
+	h := b.h
+	sdp := m.SDP
+	if b.o.mangleOffer != nil {
+		sdp = b.o.mangleOffer(sdp)
+	}
+	pub := h.key.Public()
+	if _, err := protocol.VerifyOffer(protocol.OfferCheck{
+		CPOrigin: h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
+		Permit: b.permit, HostKey: protocol.EncodeBase64URL(pub[:]), Proof: m.HP, OfferSDP: sdp,
+	}); err != nil {
+		b.verifyErr <- err
+		return
+	}
+	if b.o.noAnswer {
+		return
+	}
+	b.answer(sdp)
+}
+
+// answer applies the offer and sends the answer (for noAnswer browsers, a
+// test calls it itself, late).
+func (b *browser) answer(sdp string) {
+	h := b.h
+	if err := b.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
+		b.verifyErr <- err
+		return
+	}
+	answer, err := b.pc.CreateAnswer(nil)
+	if err != nil {
+		b.verifyErr <- err
+		return
+	}
+	if err := b.pc.SetLocalDescription(answer); err != nil {
+		b.verifyErr <- err
+		return
+	}
+	b.mu.Lock()
+	b.remoteSet = true
+	queued := b.pending
+	b.pending = nil
+	b.mu.Unlock()
+	for _, c := range queued {
+		b.addICE(c)
+	}
+	asdp := answer.SDP
+	if b.o.mangleAnswer != nil {
+		asdp = b.o.mangleAnswer(asdp)
+	}
+	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp})
+	close(b.answered)
+}
+
+func (b *browser) onRemoteICE(m *wire.ConnectionICE) {
+	if m.Candidate == "" {
+		return
+	}
+	b.mu.Lock()
+	if !b.remoteSet {
+		b.pending = append(b.pending, m.Candidate)
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+	b.addICE(m.Candidate)
+}
+
+func (b *browser) addICE(c string) {
+	mid, idx := wire.ICEMid, uint16(0)
+	_ = b.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: c, SDPMid: &mid, SDPMLineIndex: &idx})
+}
+
+func (b *browser) waitOpen() {
+	b.h.t.Helper()
+	select {
+	case <-b.opened:
+	case err := <-b.verifyErr:
+		b.h.t.Fatalf("browser: %v", err)
+	case <-time.After(waitLong):
+		b.h.t.Fatal("data channel did not open")
+	}
+}
+
+func (b *browser) send(stream uint32, flags uint16, payload []byte) {
+	b.mu.Lock()
+	dc := b.dc
+	b.mu.Unlock()
+	if err := dc.Send(swsp.BuildFrame(stream, flags, payload)); err != nil {
+		b.h.t.Errorf("browser send: %v", err)
+	}
+}
+
+func (b *browser) next() swsp.Frame {
+	b.h.t.Helper()
+	select {
+	case f := <-b.frames:
+		return f
+	case <-time.After(waitLong):
+		b.h.t.Fatal("no frame from the host")
+		return swsp.Frame{}
+	}
+}
+
+func controlType(f swsp.Frame) string {
+	var m struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(f.Payload, &m)
+	return m.Type
+}
+
+// handshake checks that the first stream-0 frame is session.hello for this
+// cid, then runs the SWSP connect/ready exchange.
+func (b *browser) handshake() {
+	t := b.h.t
+	t.Helper()
+	b.waitOpen()
+	f := b.next()
+	var hello struct {
+		Type string `json:"type"`
+		CID  string `json:"cid"`
+	}
+	if f.StreamID != 0 || json.Unmarshal(f.Payload, &hello) != nil || hello.Type != "session.hello" || hello.CID != b.cid {
+		t.Fatalf("first frame is not session.hello for %s: stream %d %s", b.cid, f.StreamID, f.Payload)
+	}
+	b.connect()
+	if f := b.next(); f.StreamID != 0 || controlType(f) != "ready" {
+		t.Fatalf("expected ready, got %s", f.Payload)
+	}
+}
+
+func (b *browser) connect() {
+	connect, _ := json.Marshal(map[string]any{"type": "connect", "version": swsp.SWSPVersion})
+	b.send(0, swsp.FlagSYN, connect)
+}
+
+// open sends a SYN and returns the host's answer on that stream, or the
+// stream_reset it got instead.
+func (b *browser) open(stream uint32, syn string) (resp swsp.Frame, reset *swsp.StreamReset) {
+	b.h.t.Helper()
+	b.send(stream, swsp.FlagSYN, []byte(syn))
+	for {
+		f := b.next()
+		if f.StreamID == stream {
+			return f, nil
+		}
+		if f.StreamID == 0 && controlType(f) == swsp.ControlStreamReset {
+			var r swsp.StreamReset
+			_ = json.Unmarshal(f.Payload, &r)
+			if r.StreamID == stream {
+				return f, &r
+			}
+		}
+	}
+}
+
+func terminalSYN(res string) string {
+	return fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":80,"rows":24}`, res)
+}
+
+// establish runs a browser to an admitted session.
+func (h *harness) establish(o browserOpts) *browser {
+	h.t.Helper()
+	b := h.newBrowser(o)
+	h.expectEstablished(b.cid)
+	b.handshake()
+	return b
+}
+
+// ---- TURN ----
+
+// startTURN runs an in-process pion TURN server on loopback and returns its
+// URL (user lem, password lempass).
+func startTURN(t *testing.T) string {
+	t.Helper()
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := turn.NewServer(turn.ServerConfig{
+		Realm: "lem.test",
+		AuthHandler: func(u, realm string, _ net.Addr) ([]byte, bool) {
+			if u == "lem" {
+				return turn.GenerateAuthKey("lem", realm, "lempass"), true
+			}
+			return nil, false
+		},
+		PacketConnConfigs: []turn.PacketConnConfig{{
+			PacketConn: udp,
+			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{
+				RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1",
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return fmt.Sprintf("turn:127.0.0.1:%d?transport=udp", udp.LocalAddr().(*net.UDPAddr).Port)
+}
