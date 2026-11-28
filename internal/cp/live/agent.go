@@ -118,6 +118,13 @@ func (h *Hub) agentControl(w http.ResponseWriter, r *http.Request) {
 		return // the upgrader answered
 	}
 	p := newPeer(ws, wire.ChanControl, maxControlBytes, false)
+	if !h.enter(p) {
+		h.handshakes.Add(-1)
+		p.close(wire.CloseReauth, "control plane restarting")
+		p.drain()
+		return
+	}
+	defer h.leave(p)
 	a, err := h.authenticate(r.Context(), p, ip)
 	h.handshakes.Add(-1)
 	if err != nil {
@@ -303,7 +310,9 @@ func (h *Hub) attach(ctx context.Context, a *agentSession) {
 	if old == nil || old.p.closed() {
 		return
 	}
+	h.serving.Add(1) // from a handler, which holds a count itself
 	go func() {
+		defer h.serving.Done()
 		if old.p.ping(h.t.DuplicatePing) {
 			h.audit(context.WithoutCancel(ctx), audit.Event{Type: audit.MachineDuplicate, MachineID: a.machineID,
 				TenantID: a.tenantID, Reason: "both_answered"})

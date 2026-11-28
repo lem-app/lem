@@ -29,6 +29,9 @@ export type OperationResult = Extract<SignalingIn, { type: 'operation.result' }>
 
 /** What a connection needs from signaling; a fake implements it in tests. */
 export interface Signaling {
+  /** Resolves once the socket is open: nothing routed to this session
+   * before then reaches it, and the control plane does not replay. */
+  ready(): Promise<void>;
   send(msg: SignalingOut): Promise<void>;
   onCid(cid: string, fn: (m: CidMessage) => void): () => void;
   onOperation(key: string, fn: (m: OperationResult) => void): () => void;
@@ -91,6 +94,10 @@ export class SignalingSocket implements Signaling {
     return this.opening;
   }
 
+  async ready(): Promise<void> {
+    await this.connect();
+  }
+
   async send(msg: SignalingOut): Promise<void> {
     const ws = await this.connect();
     ws.send(encodeSignaling(msg, ulid()));
@@ -105,7 +112,6 @@ export class SignalingSocket implements Signaling {
 
   onOperation(key: string, fn: (m: OperationResult) => void): () => void {
     this.byKey.set(key, fn);
-    void this.connect().catch(() => {});
     return () => {
       if (this.byKey.get(key) === fn) this.byKey.delete(key);
     };

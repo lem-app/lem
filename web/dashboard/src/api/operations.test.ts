@@ -30,10 +30,15 @@ import type { OperationDoc } from './types';
 function harness(
   results: (doc: OperationDoc) => OperationResult['state'][],
   error?: OperationResult['error'],
+  opts: { holdSocket?: boolean } = {},
 ) {
   const handlers = new Map<string, (m: OperationResult) => void>();
   const sent: OperationDoc[] = [];
+  let open: () => void = () => {};
+  const opened = new Promise<void>((res) => (open = res));
+  if (!opts.holdSocket) open();
   const signaling: Signaling = {
+    ready: () => opened,
     send: async () => {},
     onCid: () => () => {},
     onOperation: (key, fn) => {
@@ -61,10 +66,31 @@ function harness(
       return { key: doc.key };
     },
   } as unknown as Api;
-  return { api, signaling, sent };
+  return { api, signaling, sent, open };
 }
 
 describe('runOperation', () => {
+  it('does not send the request until the signaling socket is open', async () => {
+    // First CI run, 2026-11-28: the agent answered before the socket had
+    // opened, the result went nowhere, and the page waited on "Publishing…".
+    const h = harness(() => ['succeeded'], undefined, { holdSocket: true });
+    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
+    await new Promise((res) => setTimeout(res, 20));
+    expect(h.sent).toHaveLength(0);
+    h.open();
+    expect((await out).ok).toBe(true);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('fails at once, and leaves no timer, when signaling cannot open', async () => {
+    const h = harness(() => ['succeeded']);
+    h.signaling.ready = () => Promise.reject(new Error('signaling unavailable'));
+    await expect(runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'))).rejects.toThrow(
+      'signaling unavailable',
+    );
+    expect(h.sent).toHaveLength(0);
+  });
+
   it('sends the exact document bytes and waits for the final result', async () => {
     const h = harness(() => ['queued', 'running', 'succeeded']);
     const seen: string[] = [];

@@ -61,6 +61,12 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 		}
 		b := &browserSession{p: newPeer(ws, wire.ChanSignaling, maxSignalingBytes, true), p0: p,
 			msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
+		if !h.enter(b.p) {
+			b.p.close(wire.SignalingReconnect, "control plane restarting")
+			b.p.drain()
+			return
+		}
+		defer h.leave(b.p)
 		h.mu.Lock()
 		h.browsers[b] = true
 		h.mu.Unlock()

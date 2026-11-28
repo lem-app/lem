@@ -490,3 +490,27 @@ func TestEmptyFirstSnapshotIsStored(t *testing.T) {
 		t.Fatalf("body %s (%+v)", r.Body, rl)
 	}
 }
+
+// Close must not return while a socket handler is still running: the
+// caller closes the database next, and a handler writes presence and audit
+// records on its way out. (First CI run, 2026-11-28: a handler wrote after
+// the database had closed and the test's directory could not be removed.)
+func TestCloseWaitsForEverySocketHandler(t *testing.T) {
+	w := setup(t)
+	w.b.Signal()                        // an authenticated browser socket
+	w.h.DialControl("192.0.2.77", true) // a control socket still in its handshake
+	if n := w.h.Core.Hub.LiveSockets(); n != 3 {
+		t.Fatalf("%d sockets served before Close, want 3", n)
+	}
+	w.h.Core.Hub.Close()
+	if n := w.h.Core.Hub.LiveSockets(); n != 0 {
+		t.Fatalf("%d socket handlers still running after Close", n)
+	}
+	// And none is served afterwards.
+	if code := w.h.DialControl("192.0.2.78", true).CloseCode(wait); code != wire.CloseReauth {
+		t.Fatalf("a socket dialled after Close ended with %d, want %d", code, wire.CloseReauth)
+	}
+	if n := w.h.Core.Hub.LiveSockets(); n != 0 {
+		t.Fatalf("%d sockets served after Close", n)
+	}
+}
