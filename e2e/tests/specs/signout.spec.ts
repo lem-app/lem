@@ -46,33 +46,82 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
 
-test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
+type Page = import('@playwright/test').Page;
+type Frame = import('@playwright/test').Frame;
+const keysOf = (p: Page) => p.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS);
+const isEmpty = (s: object) => JSON.stringify(s) === JSON.stringify(empty);
+
+/** T1 signed in with the app open and planted; T2 a second tab with it open. */
+async function twoTabs(context: import('@playwright/test').BrowserContext, tag: string) {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await publishApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
-  await plant(await contentFrame(t1, app), 'o15');
+  await plant(await contentFrame(t1, app), tag);
   const seer = await probe(context, t1, app);
-  await expectProbeSees(seer, 'o15');
+  await expectProbeSees(seer, tag);
   await seer.page().close();
   const t2 = await context.newPage();
   await t2.goto(D);
   await open(t2, app);
-  const c2 = await contentFrame(t2, app);
-  await c2.evaluate(() => {
-    setInterval(() => {
-      localStorage.setItem('canary-loop', String(Date.now()));
+  return { t1, t2, app, c2: await contentFrame(t2, app) };
+}
+
+async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
+  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
+  expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
+  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+}
+
+/** The strict property: the sign-out's own clear cleared the origin (as T1
+ * shows it is signed out, before any retry, which waits 1 s, nothing is
+ * pending), and within 5 s, with T2 still open, the origin holds nothing. */
+async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<void> {
+  expect(await keysOf(t1), `${SECURE} the sign-out's own clear left the app origin pending`).toEqual([null, null, null]);
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
+  expect(t2.isClosed()).toBe(false);
+}
+
+test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
+  const { t1, t2, app, c2 } = await twoTabs(context, 'o15');
+  // T2's app keeps writing to every store through what it opened before
+  // sign-out: a held IndexedDB connection, a cache, localStorage. Nothing is
+  // being opened at teardown, so tearing T2 down first must be enough, on
+  // every engine.
+  await c2.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
       const r = indexedDB.open('canary-loop', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('s');
-      r.onsuccess = () => r.result.close();
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    db.onversionchange = null; // hostile: never closes on request
+    const cache = await caches.open('canary-loop');
+    setInterval(() => {
+      localStorage.setItem('canary-loop', String(Date.now()));
+      db.transaction('s', 'readwrite').objectStore('s').put(Date.now(), 'k');
+      void cache.put('/canary-loop', new Response(String(Date.now())));
       void fetch('/login');
     }, 50);
-    // And opens always in flight. On Firefox, a frame removed while its
-    // indexedDB.open is in flight leaves a connection behind that blocks the
-    // database's deletion until the frame's tab is closed or the connection
-    // is collected (measured: from seconds to minutes; a reload does not
-    // release it). No clear can delete it before then.
+  });
+  const seer = await probeSignedOut(context, app);
+  expect((await storageOf(seer)).idb, 'precondition: the probe sees the held database').toContain('canary-loop');
+  await seer.page().close();
+  await signOutTearsDown(t1, t2);
+  await expectClearedAtSignOut(t1, t2, await probeSignedOut(context, app));
+});
+
+// On Firefox (Playwright's build, measured), a frame removed while its
+// indexedDB.open is in flight leaves a connection that blocks deleting that
+// database until the frame's tab is closed; a reload does not free it, and
+// the clear page cannot (ADR-0003 §9.4). There, and only there, the origin
+// may stay pending: the user must be told, and once T2 is closed the
+// signed-out page must finish without a reload. Chromium and WebKit: strict.
+test('O-15c: an app with IndexedDB opens in flight at sign-out', async ({ context, browserName }) => {
+  const { t1, t2, app, c2 } = await twoTabs(context, 'o15c');
+  await c2.evaluate(() => {
     const again = () => {
       const r = indexedDB.open('canary-loop', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('s');
@@ -82,36 +131,53 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
       };
     };
     for (let i = 0; i < 8; i++) again();
+    setInterval(() => localStorage.setItem('canary-loop', String(Date.now())), 50);
   });
-  await t1.getByRole('button', { name: 'Sign out' }).click();
-  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
-  expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
-  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
-  // The property, rather than a time: whenever the app origin still holds
-  // anything, D has it pending and tells the user so; the signed-out page
-  // keeps clearing, and once what held the data is gone (T2 closed, as the
-  // message asks) the origin ends empty with nothing pending, no reload.
+  await signOutTearsDown(t1, t2);
   const p = await probeSignedOut(context, app);
+  if (browserName !== 'firefox') {
+    await expectClearedAtSignOut(t1, t2, p);
+    return;
+  }
   const told = t1.getByText('is still in this browser');
-  let closed = false;
-  const deadline = Date.now() + 30_000;
+  // Keys first: D deletes the data before it takes the origin off the list,
+  // so a later sample that still sees data cannot belong to a clear that
+  // has already reported.
+  const sample = async () => {
+    const keys = await keysOf(t1);
+    return { keys, held: await storageOf(p) };
+  };
+  let closedAt = 0;
+  const started = Date.now();
   for (;;) {
-    const [held, keys] = [await storageOf(p), await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)];
-    if (JSON.stringify(held) === JSON.stringify(empty)) {
-      if (keys.every((v) => v === null)) break;
+    const s = await sample();
+    if (isEmpty(s.held)) {
+      if (s.keys[0] === null && s.keys[2] === null) break;
     } else {
-      expect(keys[2], `${SECURE} the app origin holds ${JSON.stringify(held)} and nothing is pending`).not.toBeNull();
-      await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible({ timeout: 2000 });
-      if (!closed) {
-        console.log(`left at sign-out, the user told: ${JSON.stringify(held)}`);
+      expect(s.keys[2], `${SECURE} the app origin holds ${JSON.stringify(s.held)} and nothing is pending`).not.toBeNull();
+      if (!(await told.isVisible())) {
+        // Hidden because the clear has just finished? Then the data is gone now.
+        const again = await sample();
+        if (!isEmpty(again.held)) {
+          expect(again.keys[2], `${SECURE} the app origin holds ${JSON.stringify(again.held)} and nothing is pending`).not.toBeNull();
+          await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible({ timeout: 2000 });
+        }
+      }
+      if (closedAt === 0) {
+        console.log(`O-15c on Firefox: left at sign-out, the user told: ${JSON.stringify(s.held)}`);
         await t2.close();
-        closed = true;
+        closedAt = Date.now();
       }
     }
-    expect(Date.now(), `${SECURE} the app origin still holds ${JSON.stringify(held)}, pending ${keys[2]}`).toBeLessThan(deadline);
+    // After the close: the next pass is at most 30 s away, a blocked one takes ~2.5 s.
+    if (closedAt !== 0)
+      expect(Date.now() - closedAt, `${SECURE} the app origin still holds ${JSON.stringify(s.held)} after T2 closed`).toBeLessThan(45_000);
+    expect(Date.now() - started, `${SECURE} still pending: ${s.keys[2]}, holding ${JSON.stringify(s.held)}`).toBeLessThan(60_000);
     await t1.waitForTimeout(250);
   }
   await expect(told).toBeHidden();
+  await expect.poll(() => keysOf(t1)).toEqual([null, null, null]);
+  if (closedAt === 0) console.log('O-15c on Firefox: cleared at sign-out');
 });
 
 // After sign-out /v1/me answers 401, so each app's origin is computed
