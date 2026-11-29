@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Builds the lem-control image from a clean, tagged checkout, on the
+# operator's workstation (never on an instance: 1 GB is too small for the
+# dashboard build), in Docker, from deploy/control/Dockerfile and the base
+# images deploy/pins.env pins. Prints the image ID, the value of
+# LEM_CONTROL_IMAGE, and writes the image as a gzipped tar for `docker load`
+# on the CP instance (docs/operations/upgrade.md):
+#
+#   deploy/bin/lem-build-image /tmp/lem-control-v0.1.0.tar.gz
+#
+# Until ADR-0005 publishes ghcr.io/lem-app/lem-control:V, this is the image
+# that is deployed: the release record (tag, commit, image ID) goes in the
+# release notes.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+out="${1:?usage: lem-build-image <out.tar.gz>}"
+[ ! -e "$out" ] || { echo "lem-build-image: $out exists" >&2; exit 1; }
+root="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)"
+cd "$root"
+if [ -n "$(git status --porcelain)" ] && [ -z "${LEM_ALLOW_DIRTY:-}" ]; then
+  echo "lem-build-image: the checkout has uncommitted changes; build from a clean tagged commit" >&2
+  exit 1
+fi
+version="$(git describe --tags --exact-match 2>/dev/null || true)"
+if [ -z "$version" ] && [ -z "${LEM_ALLOW_UNTAGGED:-}" ]; then
+  echo "lem-build-image: HEAD is not a tag (ADR-0006 §10 step 1: a tagged commit); LEM_ALLOW_UNTAGGED=1 to build anyway" >&2
+  exit 1
+fi
+commit="$(git rev-parse HEAD)"
+set -a
+# shellcheck source=../pins.env
+. deploy/pins.env
+set +a
+iid="$(mktemp)"
+trap 'rm -f "$iid"' EXIT
+docker buildx build --load --iidfile "$iid" --file deploy/control/Dockerfile \
+  --build-arg GO_IMAGE="$GO_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" --build-arg DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+  --build-arg LEM_VERSION="${version:-untagged}" --build-arg LEM_COMMIT="$commit" .
+id="$(cat "$iid")"
+docker save "$id" | gzip -n >"$out"
+echo "lem-build-image: ${version:-untagged} ($commit)"
+echo "  LEM_CONTROL_IMAGE=$id"
+echo "  $out sha256 $(sha256sum "$out" | cut -d' ' -f1)"

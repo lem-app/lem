@@ -1,0 +1,25 @@
+{
+  "public_origin": "https://@LEM_APP_HOST@",
+  "origin_suffix": "@LEM_ORIGIN_SUFFIX@",
+  "database_path": "/var/lib/lem-control/control.db",
+  "permit_key_file": "/var/lib/lem-control/permit-signing.key",
+  "signup": "@LEM_SIGNUP@",
+  "session": {"idle": "168h", "absolute": "720h", "reauth_window": "10m"},
+  "trust_proxy_headers": true,
+  "listen": "0.0.0.0:8082",
+  "log_level": "info",
+  "dashboard_dir": "/usr/share/lem-control/dashboard",
+  "runtime_dir": "/usr/share/lem-control/runtime",
+  "turn": {
+    "urls": [
+      "stun:@LEM_TURN_HOST@:3478",
+      "turn:@LEM_TURN_HOST@:3478?transport=udp",
+      "turns:@LEM_TURN_HOST@:443?transport=tcp"
+    ],
+    "secret_file": "/run/secrets/turn-secret",
+    "ttl": "10m"
+  },
+  "issuers": [
+@LEM_ISSUERS@
+  ]
+}

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Brings the instance's stack up at boot (deploy/bin/lem-up): the TURN
+# instance's addresses are read again (a rebuilt instance has a new private
+# address), and the CP's control.json is rendered again. Containers also
+# restart by their own policies; this makes sure they run what lem.env says.
+# Does nothing while the restore gate is absent.
+[Unit]
+Description=Lem stack (deploy/bin/lem-up)
+Requires=docker.service
+After=docker.service network-online.target lem-nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lem/deploy/bin/lem-up
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

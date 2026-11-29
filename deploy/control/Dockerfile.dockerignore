@@ -1,0 +1,16 @@
+# Build context for deploy/control/Dockerfile: the Go module, the browser
+# runtime and the dashboard sources, and the licence files. Nothing from
+# deploy/ (no configuration, key or secret can reach the image), no
+# node_modules, no build output, no .env files.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+internal/deploytest
+!protocol/
+!web/dashboard/
+web/dashboard/node_modules
+web/dashboard/dist
+!LICENSE
+!THIRD_PARTY_NOTICES.md

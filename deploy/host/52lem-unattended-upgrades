@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// Installed as /etc/apt/apt.conf.d/52lem-unattended-upgrades by
+// provision.sh (ADR-0006 §3.7). Ubuntu's own file (50unattended-upgrades)
+// already takes the security pocket; this adds Docker's repository, so a
+// docker-ce fix lands too (dockerd restarts with live-restore: true, and the
+// containers keep running), and says plainly that nothing reboots by
+// itself: kernel updates wait for the weekly window (lem-maintenance).
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Docker,archive=${distro_codename}";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

@@ -1,0 +1,8 @@
+    {
+      "slug": "google",
+      "issuer": "https://accounts.google.com",
+      "client_id": "@LEM_GOOGLE_CLIENT_ID@",
+      "client_secret_file": "/run/secrets/google-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "Google"
+    }

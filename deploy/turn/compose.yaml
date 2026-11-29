@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The TURN instance (ADR-0006 §3.1, §3.3, R-1): coturn, the warning
+# listener, and lego (HTTP-01, run by the lem-renew timer). This instance
+# holds no AWS key. Run it through deploy/bin/ (project lem-turn), which
+# passes deploy/pins.env and /etc/lem/lem.env and fills LEM_TURN_PUBLIC_IP
+# and LEM_TURN_PRIVATE_IP from the instance metadata when lem.env leaves
+# them empty.
+#
+# coturn is the one container with host networking, as the ADR requires:
+# 840 relay ports and UDP 3478 behind a stable address. It runs as nobody
+# with one capability, NET_BIND_SERVICE, and no other: the image's
+# turnserver carries that file capability, and with it outside the bounding
+# set the kernel refuses to execute the binary at all (measured: "exec
+# /usr/bin/turnserver: operation not permitted"); it is also what lets it
+# bind 443 for turns:. NET_RAW, which ADR-0006 §3.3 names, is dropped. It
+# mounts only its own secret, its own certificate and key, and its
+# configuration, read-only; never lego's account or the Docker socket.
+
+name: lem-turn
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "10" }
+
+x-gate: &gate
+  type: bind
+  source: /etc/lem/enabled
+  target: /run/lem-enabled
+  read_only: true
+  bind: { create_host_path: false }
+
+networks:
+  # The warning listener's published port: no outbound NAT.
+  public:
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
+  # lego's: port 80 published for HTTP-01, a way out to Let's Encrypt.
+  acme: {}
+
+services:
+  coturn:
+    <<: *hardening
+    image: ${COTURN_IMAGE:?from deploy/pins.env}
+    user: "65534:65534"
+    network_mode: host
+    cap_add: [NET_BIND_SERVICE]
+    entrypoint: ["sh", "/etc/lem-turn/coturn-entrypoint.sh", "/etc/lem-coturn/turnserver.conf"]
+    environment:
+      LEM_TURN_REALM: ${LEM_TURN_HOST:?}
+      LEM_TURN_PUBLIC_IP: ${LEM_TURN_PUBLIC_IP:?filled by deploy/bin from lem.env or the instance metadata}
+      LEM_TURN_PRIVATE_IP: ${LEM_TURN_PRIVATE_IP:?filled by deploy/bin from lem.env or the instance metadata}
+      LEM_TURN_TOTAL_QUOTA: ${LEM_TURN_TOTAL_QUOTA:-160}
+      LEM_TURN_DENIED_PEERS: ${LEM_TURN_DENIED_PEERS:-}
+      LEM_TURN_ALLOWED_PEERS: ${LEM_TURN_ALLOWED_PEERS:-}
+    volumes:
+      # The bundle's deploy/turn (the entrypoint) and deploy/coturn (the
+      # template).
+      - { type: bind, source: ., target: /etc/lem-turn, read_only: true }
+      - { type: bind, source: ../coturn, target: /etc/lem-coturn, read_only: true }
+      # turn-secret: the control plane's TURN secret, 0600, uid 65534.
+      - { type: bind, source: /etc/lem/secrets/turn, target: /run/secrets, read_only: true }
+      # lego's certificates (turn.crt, turn.key: 0600, uid 65534).
+      - { type: bind, source: /var/lib/lem/lego/certificates, target: /etc/coturn/tls, read_only: true }
+      - *gate
+    tmpfs:
+      # The rendered configuration (it holds the secret): 0600 in here.
+      - /tmp:uid=65534,gid=65534,mode=0700,size=8m
+    # coturn's own default is ~10 s to close sessions on SIGTERM.
+    stop_grace_period: 15s
+    mem_limit: 256m
+    pids_limit: 256
+
+  # The Route 53 TCP check's target. lem-selfcheck stops it while a warning
+  # holds, and starts it again when the warning clears.
+  warn:
+    <<: *hardening
+    image: ${NGINX_IMAGE:?from deploy/pins.env}
+    user: "101:101"
+    ports: ["${LEM_WARN_PORT:-9201}:9201"]
+    networks: [public]
+    command: ["nginx", "-c", "/etc/lem-nginx/nginx.conf", "-g", "daemon off;"]
+    environment:
+      NGINX_ENVSUBST_FILTER: "^LEM_"
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/lem-nginx/warn
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+    volumes:
+      - { type: bind, source: ../nginx, target: /etc/lem-nginx, read_only: true }
+      - *gate
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700,size=1m
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=0755,size=1m
+    mem_limit: 32m
+    pids_limit: 32
+
+  # The TURN certificate (ADR-0006 §4.2): HTTP-01, lego's own listener on
+  # 8080 behind the published port 80, on a bridge network, so that only
+  # coturn is in the host's network namespace. Run by deploy/bin/lem-renew.
+  lego:
+    <<: *hardening
+    image: ${LEGO_IMAGE:?from deploy/pins.env}
+    profiles: [acme]
+    restart: "no"
+    # coturn's uid: the key lego writes (0600) is readable by coturn only.
+    user: "65534:65534"
+    ports: ["80:8080"]
+    networks: [acme]
+    environment:
+      LEGO_PATH: /data
+      LEGO_SERVER: ${LEM_ACME_SERVER:?}
+      LEGO_EMAIL: ${LEM_ACME_EMAIL:?}
+      LEGO_ACCEPT_TOS: "true"
+      LEGO_CERT_NAME: turn
+      LEGO_DOMAINS: ${LEM_TURN_HOST:?}
+      LEGO_KEY_TYPE: EC256
+      LEGO_HTTP: "true"
+      LEGO_HTTP_ADDRESS: ":8080"
+    volumes:
+      - { type: bind, source: /var/lib/lem/lego, target: /data }
+    tmpfs:
+      - /tmp:uid=65534,gid=65534,mode=0700,size=16m
+    mem_limit: 192m
+    pids_limit: 128

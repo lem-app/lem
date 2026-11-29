@@ -1,0 +1,8 @@
+    {
+      "slug": "@LEM_OIDC_SLUG@",
+      "issuer": "@LEM_OIDC_ISSUER@",
+      "client_id": "@LEM_OIDC_CLIENT_ID@",
+      "client_secret_file": "/run/secrets/oidc-client-secret",
+      "email_verified_trusted": @LEM_OIDC_EMAIL_TRUSTED@,
+      "display_name": "@LEM_OIDC_DISPLAY_NAME@"
+    }

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# `lem-control admin` on the CP instance (ADR-0006 §15, R2.1), in a one-off
+# container of the server's image, as its user (never root, which could
+# leave root-owned -wal/-shm files), with no network, beside the running
+# server or with it stopped:
+#
+#   lem-admin allow google owner@example.org
+#   lem-admin allow github https://github.com 1234567
+#   lem-admin disallow google someone@example.org
+#   lem-admin list
+#   lem-admin check | new-permit-key | revoke-sessions --all |
+#             raise-epochs --by 1000 | revoke-machine m_...   (restore steps)
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+[ "$LEM_ROLE" = cp ] || lem_die "lem-admin runs on the CP instance"
+exec "${LEM_COMPOSE[@]}" --profile admin run --rm --no-deps -T admin "$@"
