@@ -300,6 +300,18 @@ is disabled: the files are deleted with their tests. Reproduce with
 Not an imported file, removed too: `tests/__init__.py`, a stray Lem
 package marker beside the suite.
 
+### `cp: the sign-up allowlist and lem-control admin (ADR-0006 R-2)`
+
+Reason: the operator's commands on the control-plane host (the sign-up
+allowlist, `disallow`, and the restore steps of ADR-0006 §9.1) run as
+`lem-control admin <command>`, from the same binary and configuration as
+the server, with no network admin API. The commands live in the Lem
+package `internal/cp/admin`.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `main` runs `admin.Main` and exits with its code when the first argument is `admin`; the package comment says so. The server path is unchanged. |
+
 ### `feat(installer): lem install, update and uninstall (ADR-0005 core)`
 
 Reason: ADR-0005 §6 to §8 and §12. `cmd/lem/main.go` is on the

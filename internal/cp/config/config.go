@@ -26,6 +26,11 @@
 // another issuer URL (a fake in tests, or a GitHub Enterprise Server), so
 // no configuration can point github.com's identity at other endpoints.
 //
+// signup is required and has no default (ADR-0006 §7.2): "allowlist" admits
+// only identities an operator allowed with `lem-control admin allow`; "open"
+// admits anyone who can sign in at a configured issuer. The hosted service
+// runs "allowlist".
+//
 // email_verified_trusted: mark an issuer only if its verified-email claim
 // is the provider's own word about a mailbox it checked. Never mark a
 // single-tenant Microsoft Entra issuer: its email claim is controlled by
@@ -147,7 +152,19 @@ type Config struct {
 	TURN TURN
 	// Issuers are the OIDC providers users can sign in with.
 	Issuers []Issuer
+	// SignUp is SignUpAllowlist or SignUpOpen: what a sign-in by an identity
+	// that no allowlist entry matches gets (ADR-0006 §7.2). Required.
+	SignUp string
 }
+
+// Sign-up modes (ADR-0006 §7.2).
+const (
+	// SignUpAllowlist refuses every identity that no allowlist entry
+	// matches: no user, no tenant, no session.
+	SignUpAllowlist = "allowlist"
+	// SignUpOpen admits any identity a configured issuer signs in.
+	SignUpOpen = "open"
+)
 
 // TURN configures coturn's REST credentials (docs/operations/coturn.md and
 // deploy/coturn/turnserver.conf: coturn runs with use-auth-secret and
@@ -289,6 +306,7 @@ type fileConfig struct {
 	DatabasePath      *string `json:"database_path"`
 	PermitKeyFile     *string `json:"permit_key_file"`
 	TrustProxyHeaders *bool   `json:"trust_proxy_headers"`
+	SignUp            *string `json:"signup"`
 	Session           *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
@@ -413,6 +431,9 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	c.LogLevel = pick(EnvLogLevel, f.LogLevel)
 	if c.LogLevel == "" {
 		c.LogLevel = "info"
+	}
+	if f.SignUp != nil {
+		c.SignUp = *f.SignUp
 	}
 	c.DashboardDir = pick(EnvDashboardDir, f.DashboardDir)
 	c.RuntimeDir = pick(EnvRuntimeDir, f.RuntimeDir)
@@ -604,6 +625,13 @@ func (c *Config) Validate() error {
 		bad("permit key file and database path are the same file")
 	}
 
+	switch c.SignUp {
+	case SignUpAllowlist, SignUpOpen:
+	case "":
+		bad("signup is required: %q or %q (there is no default)", SignUpAllowlist, SignUpOpen)
+	default:
+		bad("signup %q must be %q or %q", c.SignUp, SignUpAllowlist, SignUpOpen)
+	}
 	if c.ReauthWindow < MinReauthWindow || c.ReauthWindow > DefaultReauthWindow {
 		bad("session reauth_window %s must be between %s and %s (it can only be shortened)",
 			c.ReauthWindow, MinReauthWindow, DefaultReauthWindow)

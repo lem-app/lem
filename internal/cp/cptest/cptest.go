@@ -108,6 +108,10 @@ type Setup struct {
 	Server *server.Options
 }
 
+// WithAllowlist runs the core with signup "allowlist" (ADR-0006 §7.2): only
+// identities an entry admits sign in.
+func WithAllowlist(s *Setup) { s.Config.SignUp = config.SignUpAllowlist }
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how agents here choose their
 // address; an option can turn that off (as production defaults it).
@@ -139,6 +143,9 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		TrustProxyHeaders: true,
 		LogLevel:          "info",
 		TURN:              config.TURN{TTL: config.DefaultTURNTTL},
+		// Open by default, so that tests sign anyone in; the allowlist's
+		// own tests set SignUpAllowlist (WithAllowlist).
+		SignUp: config.SignUpOpen,
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
 			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
