@@ -27,6 +27,8 @@
 #
 # It reads nothing else (not lem.env, not Docker), so it cannot fail for
 # their reasons; it exits 0 either way, and logs what it did.
+# `lem-gate-boot --same-instance` (by hand, below) reopens a gate that
+# closed on the instance it was opened on.
 # ---------------------------------------------------------------------------
 set -uo pipefail
 LEM_ETC="${LEM_ETC:-/etc/lem}"
@@ -40,6 +42,45 @@ say() {
 
 current="$(cat "$LEM_INSTANCE_ID_FILE" 2>/dev/null || echo none)"
 recorded="$(cat "$LEM_RECORDED_ID_FILE" 2>/dev/null || echo unrecorded)"
+
+# ---- lem-gate-boot --same-instance: undo a false closure ------------------
+# When the gate closed although this is the instance it was opened on
+# (cloud-init's data lost or late on a normal boot), the operator runs
+# this instead of lem-restore, which would sign everyone out and replace
+# the permit key. It reopens the gate only if the instance metadata service
+# (IMDSv2, the hypervisor's answer, not a file on this disk) names exactly
+# the instance id the gate was last opened on (/etc/lem/instance-id). An
+# instance made from a snapshot always has another id, so this cannot skip
+# a real restore; with no answer, or no record, it refuses. It changes
+# neither record: if cloud-init's file still disagrees, the next boot
+# closes the gate again, and it says so.
+if [ "${1:-}" = --same-instance ]; then
+  refuse() {
+    say "REFUSED: $*; the gate stays closed (a restore: /opt/lem/deploy/bin/lem-restore)"
+    exit 1
+  }
+  [ "$(id -u)" = 0 ] || [ -n "${LEM_TEST:-}" ] || refuse "run it as root"
+  [ "$recorded" != unrecorded ] || refuse "no instance id is recorded in $LEM_RECORDED_ID_FILE"
+  md="${LEM_IMDS:-http://169.254.169.254/latest}"
+  curl="${LEM_IMDS_CURL:-curl}" # the bundle test's stand-in for the metadata service
+  tok="$("$curl" -fsS -m 5 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null)" ||
+    refuse "the instance metadata service does not answer, so this instance cannot be told from another"
+  id="$("$curl" -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/instance-id" 2>/dev/null)" ||
+    refuse "the instance metadata service gives no instance id"
+  [[ "$id" =~ ^i-[0-9A-Za-z-]{1,64}$ ]] || refuse "the instance metadata service answered '$id', not an instance id"
+  if [ "$id" != "$recorded" ]; then
+    refuse "this is instance $id, and the disk was last opened on $recorded: a disk from a snapshot"
+  fi
+  install -d -m 0755 "$LEM_GATE"
+  rm -f "$LEM_ETC/RESTORE-IN-PROGRESS"
+  if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" open; fi
+  say "REOPENED: the metadata service names $id, the instance the gate was opened on (cloud-init's file says $current); start the stack: systemctl start lem-stack"
+  if [ "$current" != "$recorded" ]; then
+    say "cloud-init's $LEM_INSTANCE_ID_FILE still says $current: the next boot closes the gate again until cloud-init writes $id there"
+  fi
+  exit 0
+fi
+[ $# = 0 ] || { echo "usage: lem-gate-boot [--same-instance]" >&2; exit 2; }
 if [ "$current" = "$recorded" ]; then
   say "instance $current: the gate is as it was ($([ -d "$LEM_GATE" ] && echo open || echo closed))"
   exit 0

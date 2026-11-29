@@ -36,7 +36,9 @@ map $http_upgrade $connection_upgrade {
 }
 
 # The unauthenticated static paths (the dashboard build, the label
-# runtime): 30 requests a second per address, bursts of 300 (ADR-0006 §9.3).
+# runtime): 30 requests a second per address, bursts of 600 (ADR-0006 §9.3;
+# one browser restoring the dashboard with ten frames, and reloading it,
+# is about half of that: TestBundlePageLoad logs the count).
 # The API has the CP's own limits and is not limited here.
 limit_req_zone $binary_remote_addr zone=lem_static:10m rate=30r/s;
 limit_req_status 429;
@@ -56,13 +58,39 @@ ssl_session_tickets off;
 client_header_buffer_size 4k;
 large_client_header_buffers 4 1m;
 client_max_body_size 1m;
-# The 1 MB allowance must not become a memory DoS (4 × 1 MB per
-# connection, against nginx's 192 MB limit; review deploy-bundle-1 S4): a
-# request's headers must arrive within 10 s, and one address holds at most
-# 64 requests at once (an HTTP/2 stream counts as one; a dashboard tab and
-# its agents' control channels stay far below it).
+# Requests at once per address (review deploy-bundle-1 S4, -2 M1). nginx
+# counts every concurrent HTTP/2 request as a connection, and a browser
+# puts the dashboard and every label host on one HTTP/2 connection (one
+# certificate, one address), so HTTP/1.1 and HTTP/2 get separate limits:
+#   - HTTP/1.1 connections, 64 per address: the WebSockets (signaling,
+#     held for hours; nginx speaks WebSocket over HTTP/1.1 only) and
+#     HTTP/1.1 clients. A held request keeps its headers: lem-control
+#     accepts 1 MB, about 2 MB of nginx buffers, so 64 of them (128 MB)
+#     stay under nginx's 192 MB limit.
+#   - HTTP/2 requests in flight, 512 per address: a browser has at most
+#     128 at once (http2_max_concurrent_streams), so four browsers behind
+#     one address fit. The bundle test loads the dashboard and ten frames,
+#     twice, from one address, and sees no 429 (TestBundlePageLoad). These
+#     requests are short (static files, the API); a client that also stops
+#     reading could hold 512 with 1 MB headers each, past the 192 MB: an
+#     out-of-memory restart of nginx (Docker restarts it at once), which
+#     costs every user a reconnection, like any flood one instance cannot
+#     absorb (reasoned, not measured).
+# Headers must arrive within 10 s (client_header_timeout), so a client
+# cannot hold buffers by sending slowly. Requests that carry no key (the
+# other protocol's) are not counted by a zone.
 client_header_timeout 10s;
-limit_conn_zone $binary_remote_addr zone=lem_addr:10m;
+http2_max_concurrent_streams 128;
+map $http2 $lem_h1_addr {
+    ""      $binary_remote_addr;
+    default "";
+}
+map $http2 $lem_h2_addr {
+    ""      "";
+    default $binary_remote_addr;
+}
+limit_conn_zone $lem_h1_addr zone=lem_h1:10m;
+limit_conn_zone $lem_h2_addr zone=lem_h2:10m;
 limit_conn_status 429;
 
 # ---- port 80: the dashboard's name redirects; nothing
@@ -92,7 +120,8 @@ server {
     listen 443 ssl;
     http2 on;
     server_name ${LEM_APP_HOST};
-    limit_conn lem_addr 64;
+    limit_conn lem_h1 64;
+    limit_conn lem_h2 512;
     # No includeSubDomains, never preloaded (ADR-0006 §4.2).
     add_header Strict-Transport-Security "max-age=31536000" always;
     set $lem_control http://control:8082;
@@ -115,7 +144,7 @@ server {
         include /etc/lem-nginx/lem-proxy.inc;
     }
     location / {
-        limit_req zone=lem_static burst=300 nodelay;
+        limit_req zone=lem_static burst=600 nodelay;
         include /etc/lem-nginx/lem-proxy.inc;
     }
 }
@@ -125,12 +154,13 @@ server {
     listen 443 ssl;
     http2 on;
     server_name *.${LEM_ORIGIN_SUFFIX};
-    limit_conn lem_addr 64;
+    limit_conn lem_h1 64;
+    limit_conn lem_h2 512;
     add_header Strict-Transport-Security "max-age=31536000" always;
     set $lem_control http://control:8082;
 
     location / {
-        limit_req zone=lem_static burst=300 nodelay;
+        limit_req zone=lem_static burst=600 nodelay;
         include /etc/lem-nginx/lem-proxy.inc;
         # No cookie of the shared site reaches the CP from a label host
         # (ADR-0003 §8.3).
