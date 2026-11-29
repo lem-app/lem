@@ -1,0 +1,9 @@
+    {
+      "slug": "github",
+      "kind": "github",
+      "issuer": "https://github.com",
+      "client_id": "@LEM_GITHUB_CLIENT_ID@",
+      "client_secret_file": "/run/secrets/github-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "GitHub"
+    }

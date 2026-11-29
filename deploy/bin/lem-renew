@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Issues or renews this instance's certificate with lego, and reloads the
+# one service that serves it, only if the certificate changed (ADR-0006
+# §4.2). Run twice a day by lem-renew.timer, and once by hand before the
+# first lem-up.
+#
+#   CP:   app host and *.suffix, DNS-01 through Route 53 (the scoped key);
+#         a change reloads nginx (SIGHUP: new workers, old WebSockets kept).
+#   TURN: the relay's name, HTTP-01 on port 80; a change sends coturn
+#         SIGUSR2, which reloads its certificate without dropping sessions.
+#
+# lego renews when about a third of the certificate's lifetime is left, or
+# when the CA's renewal information (ARI) says so; otherwise it changes
+# nothing. lego never gets the Docker socket: this script, on the host,
+# signals the server. Does nothing while the restore gate is absent (a
+# drill must never race production's renewals, §9.1).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+
+if ! lem_gate_open; then
+  lem_say "renew: the restore gate is absent (a restore or a drill): lego not run"
+  exit 0
+fi
+lem_turn_addresses
+
+digest() { { lem_cert_cat || true; } | sha256sum | cut -d' ' -f1; }
+before="$(digest)"
+args=(--profile acme run --rm --no-deps)
+# HTTP-01 needs lego's port 80 published (run does not publish by default).
+if [ "$LEM_ROLE" = turn ]; then args+=(--service-ports); fi
+lego_args=()
+# A DNS provider other than Route 53 (self-hosters): its credentials, as
+# lego's dotenv file, 0600 uid 64101, mounted with the other lego secrets.
+if [ "$LEM_ROLE" = cp ] && [ -f "$LEM_ETC/secrets/lego/lego.env" ]; then lego_args+=(--env-file /run/secrets/lego.env); fi
+lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@"
+after="$(digest)"
+empty="$(printf '' | sha256sum | cut -d' ' -f1)"
+[ "$after" != "$empty" ] || lem_die "renew: lego finished but there is no certificate"
+
+if [ "$before" = "$after" ]; then
+  lem_say "renew: the certificate is unchanged; nothing reloaded"
+  exit 0
+fi
+lem_say "renew: a new certificate ($(lem_cert_cat | openssl x509 -noout -enddate 2>/dev/null || echo 'end date unknown'))"
+if [ "$LEM_ROLE" = cp ]; then
+  if lem_running nginx; then
+    lem_compose kill --signal HUP nginx
+    lem_say "renew: nginx reloaded"
+  fi
+else
+  if lem_running coturn; then
+    lem_compose kill --signal USR2 coturn
+    lem_say "renew: coturn reloaded its certificate"
+  fi
+fi

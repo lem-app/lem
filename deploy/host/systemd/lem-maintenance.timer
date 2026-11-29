@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The weekly window. provision.sh replaces OnCalendar with
+# LEM_MAINTENANCE_CALENDAR from /etc/lem/lem.env (a drop-in,
+# lem-maintenance.timer.d/calendar.conf). No Persistent: a missed window is
+# not caught up at boot.
+[Unit]
+Description=Lem maintenance window, weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00 America/Los_Angeles
+
+[Install]
+WantedBy=timers.target

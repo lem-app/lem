@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Every 5 minutes (ADR-0006 §3.6, §9.3): the byte stop acts within one
+# interval of the limit.
+[Unit]
+Description=Lem host self-check, every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

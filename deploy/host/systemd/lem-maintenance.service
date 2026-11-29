@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The weekly maintenance window (deploy/bin/lem-maintenance): a reboot, if
+# and only if an update asked for one.
+[Unit]
+Description=Lem maintenance window (reboot if required)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lem/deploy/bin/lem-maintenance

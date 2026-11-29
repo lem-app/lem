@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The world around the bundle in the bundle test (scripts/bundle-test.sh):
+# the one network (internal: no route out), DNS and a fake Route 53
+# (fakeaws), Let's Encrypt's test server (pebble), the fake OIDC provider
+# behind its own TLS front, two machines as e2e/compose.yaml runs them, and
+# the probe. The bundle itself runs as two more compose projects, the CP's
+# and the TURN instance's, from deploy/control/compose.yaml and
+# deploy/turn/compose.yaml, attached to this network by deploy/test/cp.yaml
+# and deploy/test/turn.yaml.
+#
+# Addresses on ${BUNDLE_NET}.0/24: .2 fakeaws (every container's resolver),
+# .5 pebble, .10 the IdP's TLS front, .14 the IdP, .20-.22 the CP's nginx,
+# lem-control and lego, .30-.32 the TURN instance's coturn, warning listener
+# and lego, .41/.42 the machines, .50 the probe.
+
+networks:
+  world:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${BUNDLE_NET:?}.0/24
+
+volumes:
+  certs: {}
+  logs: {}
+  fakeaws-etc: {}
+  a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
+  b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
+
+x-labels: &labels { org.lem.harness: bundle, org.lem.checkout: "${LEM_CHECKOUT:-}" }
+x-test-image: &test-image
+  context: ../..
+  dockerfile: deploy/test/Dockerfile
+  labels: *labels
+  args: { GO_IMAGE: "${GO_IMAGE:?}", PEBBLE_IMAGE: "${PEBBLE_IMAGE:?}", NGINX_IMAGE: "${NGINX_IMAGE:?}" }
+x-e2e-image: &e2e-image
+  context: ../..
+  dockerfile: e2e/images/Dockerfile
+  labels: *labels
+  args: { COTURN_IMAGE: "${COTURN_IMAGE:?}" }
+
+x-common: &common
+  dns: ["${BUNDLE_NET}.2"]
+  dns_search: ["."]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+
+x-machine-side: &machine-side
+  image: lem-e2e/bmachine:${BUNDLE_TAG:?}
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  profiles: [machines]
+
+services:
+  # One-shot: the world's CA and leaves, and the shared logs directory.
+  tools:
+    build: { <<: *test-image, target: tools }
+    image: lem-e2e/btools:${BUNDLE_TAG:?}
+    network_mode: none
+    environment: { ZONE: lem.test }
+    volumes: ["certs:/certs", "logs:/logs"]
+
+  # The same image on the network: curl, openssl and jq for the checks.
+  toolbox:
+    <<: *common
+    image: lem-e2e/btools:${BUNDLE_TAG:?}
+    profiles: [tools]
+    command: ["true"]
+    volumes: ["certs:/certs", "logs:/logs"]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.60" } }
+
+  fakeaws:
+    <<: *common
+    build: { <<: *test-image, target: fakeaws }
+    image: lem-e2e/bfakeaws:${BUNDLE_TAG:?}
+    environment:
+      FAKEAWS_ZONE: lem.test
+      FAKEAWS_ZONE_ID: ZLEMBUNDLETEST
+      FAKEAWS_SELF_IP: ${BUNDLE_NET}.2
+      FAKEAWS_POLICY: /etc/fakeaws/route53-acme-policy.json
+      FAKEAWS_ACCESS_KEY: ${BUNDLE_AWS_KEY_ID:?}
+      FAKEAWS_LOG: /logs/fakeaws.log
+      FAKEAWS_RECORDS: >-
+        fakeaws.lem.test=${BUNDLE_NET}.2 pebble.lem.test=${BUNDLE_NET}.5 idp.lem.test=${BUNDLE_NET}.10
+        app.lem.test=${BUNDLE_NET}.20 *.u.lem.test=${BUNDLE_NET}.20 turn.lem.test=${BUNDLE_NET}.30
+      # pebble checks HTTP-01 for the TURN name where the TURN host's
+      # published port 80 would take it: lego's container.
+      FAKEAWS_VIEWS: ${BUNDLE_NET}.5/turn.lem.test=${BUNDLE_NET}.32
+    # Port 53 as uid 10001, without a capability: the container's own
+    # unprivileged port floor is lowered to 53.
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 53 }
+    volumes: ["logs:/logs", "fakeaws-etc:/etc/fakeaws:ro"]
+    depends_on: { tools: { condition: service_completed_successfully } }
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.2" } }
+
+  pebble:
+    <<: *common
+    build: { <<: *test-image, target: pebble }
+    image: lem-e2e/bpebble:${BUNDLE_TAG:?}
+    command: ["-dnsserver", "${BUNDLE_NET}.2:53"]
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+      PEBBLE_AUTHZREUSE: "0"
+    volumes: ["certs:/certs:ro"]
+    depends_on: { tools: { condition: service_completed_successfully }, fakeaws: { condition: service_started } }
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.5" } }
+
+  wedge:
+    <<: *common
+    build: { <<: *test-image, target: wedge }
+    image: lem-e2e/bwedge:${BUNDLE_TAG:?}
+    volumes: ["certs:/certs:ro"]
+    depends_on: { tools: { condition: service_completed_successfully } }
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.10" } }
+
+  idp:
+    <<: *common
+    build: { <<: *e2e-image, target: fakeoidc }
+    image: lem-e2e/bfakeoidc:${BUNDLE_TAG:?}
+    environment:
+      FAKE_OIDC_ISSUER: https://idp.lem.test
+      FAKE_OIDC_CLIENT_ID: lem-bundle
+      FAKE_OIDC_CLIENT_SECRET: ${BUNDLE_OIDC_SECRET:?}
+      FAKE_OIDC_USERS: >-
+        [{"sub":"alice","email":"alice@lem.test","email_verified":true,"name":"Alice"},
+         {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"},
+         {"sub":"carol","email":"carol@lem.test","email_verified":true,"name":"Carol"}]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.14" } }
+
+  # ---- two machines, as e2e/compose.yaml's (a interactive, b unattended) ----
+  a-tmux:
+    <<: *common
+    build: { <<: *e2e-image, target: machine }
+    image: lem-e2e/bmachine:${BUNDLE_TAG:?}
+    profiles: [machines]
+    hostname: machine-a
+    command: ["lem-e2e-userd", "lem-tmux.service"]
+    volumes: ["a-run:/run/user/10001"]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.41" } }
+  a-agent:
+    <<: *machine-side
+    network_mode: service:a-tmux
+    pid: service:a-tmux
+    command: ["machine-agent.sh"]
+    environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
+    volumes: ["a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
+    depends_on: { a-tmux: { condition: service_started } }
+  a-app:
+    <<: *machine-side
+    network_mode: service:a-tmux
+    pid: service:a-tmux
+    command: ["testapp"]
+    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    depends_on: { a-tmux: { condition: service_started } }
+  b-tmux:
+    <<: *common
+    image: lem-e2e/bmachine:${BUNDLE_TAG:?}
+    profiles: [machines]
+    hostname: machine-b
+    command: ["lem-e2e-userd", "lem-tmux.service"]
+    volumes: ["b-run:/run/user/10001"]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.42" } }
+  b-agent:
+    <<: *machine-side
+    network_mode: service:b-tmux
+    pid: service:b-tmux
+    command: ["machine-agent.sh"]
+    environment:
+      MACHINE: b
+      ENROLL: unattended
+      CP: https://app.lem.test
+      EXPECT_ISSUER: https://idp.lem.test
+      EXPECT_ACCOUNT: alice@lem.test
+    volumes: ["b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
+    depends_on: { b-tmux: { condition: service_started } }
+  b-app:
+    <<: *machine-side
+    network_mode: service:b-tmux
+    pid: service:b-tmux
+    command: ["testapp"]
+    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    depends_on: { b-tmux: { condition: service_started } }
+
+  probe:
+    <<: *common
+    build: { <<: *e2e-image, target: probe }
+    image: lem-e2e/bprobe:${BUNDLE_TAG:?}
+    profiles: [run]
+    environment:
+      LEM_E2E_BUNDLE: "1"
+      LEM_E2E_CP: https://app.lem.test
+      LEM_E2E_SUFFIX: u.lem.test
+      LEM_E2E_IDP: https://idp.lem.test
+      LEM_E2E_IDP_SLUG: idp
+      LEM_E2E_TURN_SECRET: ${BUNDLE_TURN_SECRET:?}
+      LEM_E2E_HEALTHZ: ${BUNDLE_HEALTHZ:-}
+      LEM_E2E_ECHO: ${BUNDLE_ECHO:-}
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes: ["certs:/certs:ro", "logs:/logs"]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.50" } }
+
+  # Built, never run: the production lem-control image, from
+  # deploy/control/Dockerfile and deploy/pins.env's base images.
+  bcontrol:
+    build:
+      context: ../..
+      dockerfile: deploy/control/Dockerfile
+      labels: *labels
+      args: { GO_IMAGE: "${GO_IMAGE:?}", NODE_IMAGE: "${NODE_IMAGE:?}", DEBIAN_IMAGE: "${DEBIAN_IMAGE:?}", LEM_VERSION: bundle-test }
+    image: lem-e2e/bcontrol:${BUNDLE_TAG:?}
+    profiles: [build]
+    network_mode: none

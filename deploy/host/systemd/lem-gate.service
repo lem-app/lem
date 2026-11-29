@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The restore gate at boot (deploy/bin/lem-gate-boot): closed before Docker
+# starts whenever this disk runs on another instance than the one it was
+# last opened on, so a snapshot restored without the restore launch script
+# still cannot serve its old sessions, key and machines.
+[Unit]
+Description=Lem restore gate (close it on a new instance)
+DefaultDependencies=no
+# cloud-init writes the instance id in the stage that finds the datasource:
+# the local stage on EC2-family images, the network stage otherwise
+# (cloud-init.service; cloud-init-network.service since cloud-init 24.3).
+# An After= on a unit that does not exist is ignored; both stages come
+# before network-online.target, and Docker after it.
+After=local-fs.target cloud-init-local.service cloud-init.service cloud-init-network.service
+Before=docker.service lem-stack.service
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lem/deploy/bin/lem-gate-boot
+
+[Install]
+WantedBy=multi-user.target docker.service

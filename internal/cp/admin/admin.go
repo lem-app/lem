@@ -30,15 +30,23 @@
 //	revoke-sessions --all                 end every sign-in session (restore)
 //	raise-epochs --by N                   raise every machine's policy epoch by N (restore)
 //	revoke-machine <machine-id>           remove a machine for good (restore)
+//	new-permit-key                        replace the permit-signing key file (restore)
+//	check                                 the database's integrity check (restore, drill)
 //
 // <provider> is an issuer's slug in the configuration.
 package admin
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,6 +55,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 )
@@ -65,6 +74,9 @@ const Usage = `usage: lem-control admin <command>
   revoke-sessions --all                 end every sign-in session (a restore step)
   raise-epochs --by N                   raise every machine's policy epoch by N (a restore step)
   revoke-machine <machine-id>           remove a machine for good (a restore step)
+  new-permit-key                        replace the permit-signing key file; the next start
+                                        withdraws the old key (a restore step)
+  check                                 run the database's integrity check (a restore step)
 
 <provider> is an issuer's slug in the configuration (LEM_CONFIG).
 `
@@ -107,6 +119,14 @@ func Main(ctx context.Context, args []string, env config.Env, readFile func(stri
 		fmt.Fprintf(stderr, "lem-control admin: %v\n", err)
 		return ExitError
 	}
+	// check reads a database that must exist already: opening would create
+	// an empty one, which passes.
+	if cmd.existing {
+		if _, err := os.Stat(cfg.DatabasePath); err != nil {
+			fmt.Fprintf(stderr, "lem-control admin %s: %v\n", args[0], err)
+			return ExitError
+		}
+	}
 	db, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "lem-control admin: %v\n", err)
@@ -141,15 +161,19 @@ type run struct {
 type command struct {
 	arity func(n int) bool
 	run   func(c *run, ctx context.Context, args []string) error
+	// existing: the database must exist already (check).
+	existing bool
 }
 
 var commands = map[string]command{
-	"allow":           {func(n int) bool { return n == 2 || n == 3 }, (*run).allow},
-	"disallow":        {func(n int) bool { return n == 2 || n == 3 }, (*run).disallow},
-	"list":            {func(n int) bool { return n == 0 }, (*run).list},
-	"revoke-sessions": {func(n int) bool { return n == 1 }, (*run).revokeSessions},
-	"raise-epochs":    {func(n int) bool { return n == 2 }, (*run).raiseEpochs},
-	"revoke-machine":  {func(n int) bool { return n == 1 }, (*run).revokeMachine},
+	"allow":           {func(n int) bool { return n == 2 || n == 3 }, (*run).allow, false},
+	"disallow":        {func(n int) bool { return n == 2 || n == 3 }, (*run).disallow, false},
+	"list":            {func(n int) bool { return n == 0 }, (*run).list, false},
+	"revoke-sessions": {func(n int) bool { return n == 1 }, (*run).revokeSessions, false},
+	"raise-epochs":    {func(n int) bool { return n == 2 }, (*run).raiseEpochs, false},
+	"revoke-machine":  {func(n int) bool { return n == 1 }, (*run).revokeMachine, false},
+	"new-permit-key":  {func(n int) bool { return n == 0 }, (*run).newPermitKey, false},
+	"check":           {func(n int) bool { return n == 0 }, (*run).check, true},
 }
 
 var (
@@ -381,5 +405,88 @@ func (c *run) revokeMachine(ctx context.Context, args []string) error {
 	// Remove acts at once).
 	fmt.Fprintf(c.out, "removed machine %s (%s); its key is refused from now on. A running control plane "+
 		"ends its connections within about 2 minutes and refuses it at its next connect\n", id, m.Alias)
+	return nil
+}
+
+// newPermitKey replaces the permit-signing key file with a fresh key
+// (ADR-0006 §9.1 step 2): written beside the old one, mode 0600, then
+// renamed over it, so a crash leaves one whole file and the old key is not
+// kept. The running server keeps the key it loaded; the next start
+// activates the new one, which withdraws the old key and raises every
+// machine's epoch by 1 (ADR-0002 notes L21). A missing file is written too:
+// once the database has recorded a key, the server refuses to start without
+// one rather than generate it (L20).
+func (c *run) newPermitKey(_ context.Context, _ []string) error {
+	path := c.cfg.PermitKeyFile
+	tmp := path + ".new"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := signing.Generate(tmp); err != nil {
+		return err
+	}
+	kid, err := kidOfFile(tmp)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync() // the rename is durable on the next sync otherwise
+		d.Close()
+	}
+	fmt.Fprintf(c.out, "wrote a new permit-signing key to %s (kid %s). The next start of the control plane "+
+		"withdraws the previous key and raises every machine's epoch by 1, which ends every connection: "+
+		"a restore step, meant to run with the server stopped (ADR-0006 §9.1)\n", path, kid)
+	return nil
+}
+
+// kidOfFile is the kid of the Ed25519 key in a PKCS#8 PEM file.
+func kidOfFile(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return "", fmt.Errorf("%s: no PEM block", path)
+	}
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return "", err
+	}
+	priv, ok := k.(ed25519.PrivateKey)
+	if !ok {
+		return "", fmt.Errorf("%s: not an Ed25519 key", path)
+	}
+	return signing.KIDOf(priv.Public().(ed25519.PublicKey)), nil
+}
+
+// check runs SQLite's integrity check on the database (ADR-0006 §9.1, the
+// drill's step 2) and fails unless it answers exactly "ok".
+func (c *run) check(ctx context.Context, _ []string) error {
+	rows, err := c.db.SQL().QueryContext(ctx, `PRAGMA integrity_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			return err
+		}
+		lines = append(lines, l)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(lines) != 1 || lines[0] != "ok" {
+		return fmt.Errorf("integrity_check: %s", strings.Join(lines, "; "))
+	}
+	fmt.Fprintf(c.out, "integrity_check: ok (%s)\n", c.cfg.DatabasePath)
 	return nil
 }

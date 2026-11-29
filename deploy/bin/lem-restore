@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# ADR-0006 §9.1's restore, steps 2-6, on a CP instance whose data directory
+# came from a snapshot (or, with --from, from lem-backup's tar), with
+# lem-control not running: the instance booted with the restore gate
+# removed (lem-gate-boot, on a new instance id; and the restore launch
+# script, deploy/host/restore-user-data.yaml), and the secrets were copied
+# in by SSH (docs/operations/backup-restore.md, step 1).
+#
+#   lem-restore [--from backup.tar] [--revoke-machine m_...]... --yes
+#
+#   2. a fresh permit-signing key (lem-control admin new-permit-key): the
+#      next start withdraws whatever key the snapshot held;
+#      then the database's integrity check;
+#   3. revoke-sessions --all;
+#   4. raise-epochs --by 1000: the restored epochs may be below what the
+#      machines have seen since the snapshot, and agents refuse those;
+#   5. revoke-machine for every removal or key replacement made after the
+#      snapshot that the owner knows of (the restored database has the old
+#      key);
+#   6. the gate opened and the stack started (lem-up). Then move the static
+#      IP to this instance, by hand (the runbook).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+[ "$LEM_ROLE" = cp ] || lem_die "lem-restore runs on the CP instance (the TURN instance is rebuilt, not restored)"
+
+from="" yes=0 revoke=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from) from="${2:?--from needs a file}"; shift 2 ;;
+    --revoke-machine) [[ "${2:-}" =~ ^m_[0-9A-Z]{26}$ ]] || lem_die "--revoke-machine needs a machine id (m_ and 26 characters)"; revoke+=("$2"); shift 2 ;;
+    --yes) yes=1; shift ;;
+    *) echo "usage: lem-restore [--from backup.tar] [--revoke-machine m_...]... --yes" >&2; exit 2 ;;
+  esac
+done
+[ "$yes" = 1 ] || lem_die "this revokes every session, replaces the permit key and raises every epoch; pass --yes"
+if lem_running control; then
+  lem_die "lem-control is running: a restore runs with it stopped (the restore gate should have kept it down: docs/operations/backup-restore.md)"
+fi
+
+admin() { lem_compose --profile admin run --rm --no-deps -T admin "$@"; }
+
+if [ -n "$from" ]; then
+  [ -f "$from" ] || lem_die "$from is not a file"
+  if lem_compose --profile admin run --rm --no-deps -T --entrypoint test admin -e /var/lib/lem-control/control.db; then
+    lem_die "the data directory already holds a database; --from restores into an empty one only"
+  fi
+  lem_say "restore: unpacking $from"
+  lem_compose --profile admin run --rm --no-deps -T --entrypoint tar admin -C /var/lib/lem-control -xf - <"$from"
+fi
+
+lem_say "restore 2: a fresh permit-signing key"
+admin new-permit-key
+admin check
+lem_say "restore 3: every session revoked"
+admin revoke-sessions --all
+lem_say "restore 4: every epoch raised by 1000"
+admin raise-epochs --by 1000
+for m in ${revoke[@]+"${revoke[@]}"}; do
+  lem_say "restore 5: revoking $m (removed or re-keyed after the snapshot)"
+  admin revoke-machine "$m"
+done
+
+lem_say "restore 6: opening the restore gate and starting the stack"
+# Opened on this instance: its id is recorded, so lem-gate-boot leaves the
+# gate open at the next boot here, and closes it on any other instance.
+lem_gate_reopen
+"$LEM_BUNDLE/deploy/bin/lem-up"
+cat >&2 <<EOF
+lem: restore done. Now, by hand (docs/operations/backup-restore.md):
+  - move the static IP to this instance (Lightsail), then check https://$LEM_APP_HOST/healthz;
+  - ask every alpha user to re-check their machine list: a machine removed or
+    re-keyed after the snapshot and not named with --revoke-machine is back;
+  - machines enrolled after the snapshot get 4001 and enroll again.
+EOF

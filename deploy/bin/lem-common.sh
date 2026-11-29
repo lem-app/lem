@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Sourced by every deploy/bin/ script (ADR-0006 R-1). It loads and checks
+# /etc/lem/lem.env, and builds the one compose command line the instance
+# uses: its compose file, deploy/pins.env then lem.env as env files, its
+# project name. Everything the scripts do to containers goes through
+# lem_compose, so the bundle test (scripts/bundle-test.sh) runs these same
+# scripts against its own projects by setting the variables below.
+#
+#   LEM_ENV       the variables file (default /etc/lem/lem.env)
+#   LEM_BUNDLE    the bundle checkout (default: this file's ../..)
+#   LEM_GATE      the restore gate directory (default /etc/lem/enabled)
+#   LEM_ETC       the configuration directory (default /etc/lem)
+#   LEM_STATE_DIR the self-check's state (default /var/lib/lem/selfcheck)
+#   LEM_PROJECT   the compose project (default lem-cp or lem-turn)
+#   LEM_COMPOSE_OVERRIDES  extra compose files, space-separated (tests only)
+# ---------------------------------------------------------------------------
+
+LEM_BUNDLE="${LEM_BUNDLE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+LEM_ENV="${LEM_ENV:-/etc/lem/lem.env}"
+LEM_GATE="${LEM_GATE:-/etc/lem/enabled}"
+LEM_ETC="${LEM_ETC:-/etc/lem}"
+LEM_STATE_DIR="${LEM_STATE_DIR:-/var/lib/lem/selfcheck}"
+LEM_PINS="$LEM_BUNDLE/deploy/pins.env"
+
+lem_say() {
+  echo "lem: $*" >&2
+  if [ -z "${LEM_NO_SYSLOG:-}" ] && command -v logger >/dev/null 2>&1; then
+    logger -t lem -- "$*" 2>/dev/null || true
+  fi
+}
+lem_die() {
+  lem_say "$*"
+  exit 1
+}
+
+# lem_env_format FILE fails unless every line is blank, a comment, KEY=word
+# or KEY="words": no $, backquote or backslash, so that bash and compose
+# read the file alike and sourcing it runs nothing.
+lem_env_format() {
+  local n=0 line
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    if [[ ! "$line" =~ ^[A-Z][A-Z0-9_]*=(\"[^\"\$\`\\]*\"|[^\"\$\`\\[:space:]]*)$ ]]; then
+      echo "lem: $1:$n: not KEY=value or KEY=\"value\" (no \$, backquote, backslash): $line" >&2
+      return 1
+    fi
+  done <"$1"
+}
+
+# The checks, one regular expression per kind of value.
+LEM_RE_HOST='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+LEM_RE_EMAIL='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+LEM_RE_URL='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+LEM_RE_IMAGE='^(sha256:[0-9a-f]{64}|[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64})$'
+LEM_RE_ID='^[A-Za-z0-9._-]{1,200}$'
+LEM_RE_ZONE='^Z[A-Z0-9]{4,40}$'
+LEM_RE_INT='^[0-9]{1,6}$'
+LEM_RE_IPV4='^((25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$'
+LEM_RE_RANGES='^([0-9A-Fa-f.:]+-[0-9A-Fa-f.:]+( |$))*$'
+
+lem_need() { # NAME REGEX [what]
+  local v="${!1:-}"
+  [[ "$v" =~ $2 ]] || lem_die "$LEM_ENV: $1 must be ${3:-set} (it is \"$v\")"
+}
+
+# lem_load reads and checks lem.env, then sets LEM_PROJECT and the compose
+# command. Every script calls it first.
+lem_load() {
+  [ -f "$LEM_ENV" ] || lem_die "$LEM_ENV is missing: copy deploy/lem.env.example there and fill it in"
+  if [ -z "${LEM_TEST:-}" ]; then
+    # Root's, and nobody else may write it (it is sourced by root).
+    [ "$(stat -c %u "$LEM_ENV")" = 0 ] || lem_die "$LEM_ENV must be owned by root"
+    case "$(stat -c %a "$LEM_ENV")" in
+      600 | 400 | 640 | 644) ;;
+      *) lem_die "$LEM_ENV must be mode 0600" ;;
+    esac
+  fi
+  lem_env_format "$LEM_ENV" || exit 1
+  set -a
+  # shellcheck disable=SC1090 # checked above: assignments only
+  . "$LEM_ENV"
+  set +a
+  case "${LEM_ROLE:-}" in
+    cp | turn) ;;
+    *) lem_die "$LEM_ENV: LEM_ROLE must be cp or turn" ;;
+  esac
+  lem_need LEM_APP_HOST "$LEM_RE_HOST" "a host name"
+  lem_need LEM_ORIGIN_SUFFIX "$LEM_RE_HOST" "a host name"
+  lem_need LEM_TURN_HOST "$LEM_RE_HOST" "a host name"
+  lem_need LEM_ACME_EMAIL "$LEM_RE_EMAIL" "an email address"
+  lem_need LEM_ACME_SERVER "$LEM_RE_URL" "an https URL"
+  lem_need LEM_CERT_WARN_DAYS "$LEM_RE_INT" "a number of days"
+  lem_need LEM_DISK_WARN_PCT "$LEM_RE_INT" "a percentage"
+  [ -n "${LEM_MAINTENANCE_CALENDAR:-}" ] || lem_die "$LEM_ENV: LEM_MAINTENANCE_CALENDAR must be set"
+  case "$LEM_APP_HOST" in
+    *".$LEM_ORIGIN_SUFFIX") lem_die "$LEM_ENV: LEM_APP_HOST must not be under LEM_ORIGIN_SUFFIX (it would be a label host)" ;;
+  esac
+  if [ "$LEM_ROLE" = cp ]; then
+    # provision.sh runs before the image is there (LEM_ALLOW_NO_IMAGE).
+    if [ -z "${LEM_ALLOW_NO_IMAGE:-}" ] || [ -n "${LEM_CONTROL_IMAGE:-}" ]; then
+      lem_need LEM_CONTROL_IMAGE "$LEM_RE_IMAGE" "an image pinned by digest (repo@sha256:... or sha256:<id>)"
+    fi
+    case "${LEM_SIGNUP:-}" in
+      allowlist | open) ;;
+      *) lem_die "$LEM_ENV: LEM_SIGNUP must be allowlist or open (ADR-0006 §7.2: no default)" ;;
+    esac
+    [ -n "${LEM_PROVIDERS:-}" ] || lem_die "$LEM_ENV: LEM_PROVIDERS must name at least one provider"
+    local p
+    for p in $LEM_PROVIDERS; do
+      case "$p" in
+        google) lem_need LEM_GOOGLE_CLIENT_ID "$LEM_RE_ID" "Google's OAuth client id" ;;
+        github) lem_need LEM_GITHUB_CLIENT_ID "$LEM_RE_ID" "the GitHub App's client id" ;;
+        oidc)
+          lem_need LEM_OIDC_SLUG '^[a-z][a-z0-9-]{0,31}$' "a provider slug"
+          lem_need LEM_OIDC_ISSUER "$LEM_RE_URL" "the issuer's https URL"
+          lem_need LEM_OIDC_CLIENT_ID "$LEM_RE_ID" "the OIDC client id"
+          lem_need LEM_OIDC_DISPLAY_NAME '^[A-Za-z0-9 ()._-]{1,40}$' "a display name"
+          lem_need LEM_OIDC_EMAIL_TRUSTED '^(true|false)$' "true or false"
+          ;;
+        *) lem_die "$LEM_ENV: LEM_PROVIDERS: unknown provider $p (google, github, oidc)" ;;
+      esac
+    done
+    LEM_ACME_DNS="${LEM_ACME_DNS:-route53}"
+    lem_need LEM_ACME_DNS '^[a-z0-9]{2,32}$' "a lego DNS provider code (route53)"
+    if [ "$LEM_ACME_DNS" = route53 ]; then
+      lem_need LEM_AWS_HOSTED_ZONE_ID "$LEM_RE_ZONE" "a Route 53 hosted zone id"
+    fi
+  else
+    lem_need LEM_BYTE_STOP_GB "$LEM_RE_INT" "a number of GB"
+    lem_need LEM_WARN_PORT "$LEM_RE_INT" "a port"
+    lem_need LEM_TURN_TOTAL_QUOTA "$LEM_RE_INT" "a number"
+    [[ "${LEM_TURN_DENIED_PEERS:-}" =~ $LEM_RE_RANGES ]] || lem_die "$LEM_ENV: LEM_TURN_DENIED_PEERS: first-last ranges, space-separated"
+    [[ "${LEM_TURN_ALLOWED_PEERS:-}" =~ $LEM_RE_RANGES ]] || lem_die "$LEM_ENV: LEM_TURN_ALLOWED_PEERS: first-last ranges, space-separated"
+  fi
+  LEM_PROJECT="${LEM_PROJECT:-lem-$LEM_ROLE}"
+  local dir="$LEM_BUNDLE/deploy/control"
+  [ "$LEM_ROLE" = turn ] && dir="$LEM_BUNDLE/deploy/turn"
+  LEM_COMPOSE=(docker compose --project-name "$LEM_PROJECT" --project-directory "$dir" --file "$dir/compose.yaml")
+  local f
+  for f in ${LEM_COMPOSE_OVERRIDES:-}; do LEM_COMPOSE+=(--file "$f"); done
+  LEM_COMPOSE+=(--env-file "$LEM_PINS" --env-file "$LEM_ENV")
+  export LEM_PROJECT
+}
+
+lem_compose() { "${LEM_COMPOSE[@]}" "$@"; }
+
+# lem_gate_open: the restore gate is in place (not mid-restore).
+lem_gate_open() { [ -d "$LEM_GATE" ]; }
+
+# The instance id the gate was opened on (provision.sh, lem-restore), and
+# where cloud-init's local stage writes the current one before the network
+# (and so before Docker) is up. A host without cloud-init has neither:
+# "none" on both sides, and the gate stays as it is.
+LEM_INSTANCE_ID_FILE="${LEM_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}"
+LEM_RECORDED_ID_FILE="${LEM_RECORDED_ID_FILE:-$LEM_ETC/instance-id}"
+lem_current_instance_id() { cat "$LEM_INSTANCE_ID_FILE" 2>/dev/null || echo none; }
+
+# lem_gate_close REASON / lem_gate_reopen: remove or restore the gate.
+# LEM_GATE_HOOK, if set, runs after either with "close" or "open" (the
+# bundle test mirrors the gate into its volume with it; unset on a host).
+lem_gate_close() {
+  rm -rf "$LEM_GATE"
+  printf '%s\n' "restore in progress ($1): run /opt/lem/deploy/bin/lem-restore (docs/operations/backup-restore.md)" \
+    >"$LEM_ETC/RESTORE-IN-PROGRESS"
+  if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" close; fi
+}
+lem_gate_reopen() {
+  install -d -m 0755 "$LEM_GATE"
+  lem_current_instance_id >"$LEM_RECORDED_ID_FILE.new" && mv "$LEM_RECORDED_ID_FILE.new" "$LEM_RECORDED_ID_FILE"
+  rm -f "$LEM_ETC/RESTORE-IN-PROGRESS"
+  if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" open; fi
+}
+
+# The container uids (dedicated: provision.sh refuses a host account that
+# holds one of them, so that no host process owns a secret by accident).
+LEM_UID_CONTROL=10001 LEM_UID_NGINX=64101 LEM_UID_TURN=64534
+
+# lem_stop_service SERVICE: stop that service's container by its compose
+# labels: works without lem.env's compose interpolation (the byte stop and
+# the failure signal must act even when the addresses cannot be had).
+lem_stop_service() {
+  local ids
+  ids="$(docker ps -q --filter "label=com.docker.compose.project=$LEM_PROJECT" \
+    --filter "label=com.docker.compose.service=$1")" || return 1
+  [ -z "$ids" ] || docker stop $ids >/dev/null
+}
+
+# lem_running SERVICE: its container is running.
+lem_running() {
+  local id
+  id="$(lem_compose ps --quiet --status running "$1" 2>/dev/null)" || return 1
+  [ -n "$id" ]
+}
+
+# lem_turn_addresses fills LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP from
+# the instance metadata (IMDSv2) when lem.env leaves them empty, and
+# exports them for compose. A rebuilt instance has a new private address,
+# so this runs at every start (ADR-0006 §3.1). The last good answer is kept
+# (LEM_STATE_DIR/turn-addresses) for this boot: a metadata blip then costs
+# nothing, and a rebuilt instance never reuses an old one (new instance id).
+lem_turn_addresses() {
+  [ "$LEM_ROLE" = turn ] || return 0
+  local cache="$LEM_STATE_DIR/turn-addresses" id
+  id="$(lem_current_instance_id)"
+  if [ -z "${LEM_TURN_PUBLIC_IP:-}" ] || [ -z "${LEM_TURN_PRIVATE_IP:-}" ]; then
+    local tok md=http://169.254.169.254/latest pub="" priv=""
+    if tok="$(curl -fsS -m 3 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null)"; then
+      pub="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/public-ipv4" 2>/dev/null || true)"
+      priv="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/local-ipv4" 2>/dev/null || true)"
+    fi
+    if [ -z "$pub" ] || [ -z "$priv" ]; then
+      if [ -f "$cache" ] && read -r cid pub priv <"$cache" && [ "$cid" = "$id" ]; then
+        lem_say "no instance metadata now: using this instance's last addresses ($pub $priv)"
+      else
+        lem_die "no instance metadata: set LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP in $LEM_ENV"
+      fi
+    fi
+    [ -n "${LEM_TURN_PUBLIC_IP:-}" ] || LEM_TURN_PUBLIC_IP="$pub"
+    [ -n "${LEM_TURN_PRIVATE_IP:-}" ] || LEM_TURN_PRIVATE_IP="$priv"
+  fi
+  if install -d -m 0700 "$LEM_STATE_DIR" 2>/dev/null; then
+    printf '%s %s %s\n' "$id" "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >"$cache" 2>/dev/null || true
+  fi
+  lem_need LEM_TURN_PUBLIC_IP "$LEM_RE_IPV4" "an IPv4 address (or empty, for the instance metadata)"
+  lem_need LEM_TURN_PRIVATE_IP "$LEM_RE_IPV4" "an IPv4 address (or empty, for the instance metadata)"
+  export LEM_TURN_PUBLIC_IP LEM_TURN_PRIVATE_IP
+}
+
+# lem_render_template FILE prints FILE with every @NAME@ replaced by the
+# variable NAME (only LEM_ names), and fails if any placeholder is left.
+# Values are already checked by lem_load: none holds a quote or backslash.
+lem_render_template() {
+  local s name
+  s="$(cat "$1")" || return 1
+  while [[ "$s" =~ @(LEM_[A-Z0-9_]+)@ ]]; do
+    name="${BASH_REMATCH[1]}"
+    [ -n "${!name+x}" ] || { echo "lem: $1: $name is not set" >&2; return 1; }
+    s="${s//@$name@/${!name}}"
+  done
+  printf '%s\n' "$s"
+}
+
+# lem_cert_name: lego's certificate name on this instance.
+lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }
+
+# lem_cert_cat prints the certificate lego holds (nothing if none yet),
+# read through a one-off lego container (lego's own data directory), so
+# that it works whether the serving container runs or not, and never makes
+# a second copy of a long-running service.
+lem_cert_cat() {
+  lem_compose --profile acme run --rm --no-deps -T --entrypoint cat lego "/data/certificates/$(lem_cert_name).crt" 2>/dev/null
+}

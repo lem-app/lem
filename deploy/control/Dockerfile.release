@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The production lem-control image from a SIGNED RELEASE (ADR-0005 §4,
+# §5; review deploy-bundle-2 S8): the release's own control-plane tarball,
+# lem-control_V_linux_amd64.tar.gz (the binary, share/dashboard,
+# share/runtime, the licences), unpacked into the same layout as
+# deploy/control/Dockerfile's source build, after the whole release
+# directory has verified against the key set the release's commit pins.
+# Nothing is compiled from source into the image: only the verifier,
+# lem-release, is built, from that commit, in a stage that is thrown away.
+#
+# Built by `deploy/bin/lem-build-image --release DIR` in a clean checkout
+# of the release's tag (never by hand, never on the instance). Build
+# context, which lem-build-image assembles:
+#   src/      `git archive` of the checkout (the release's commit): the
+#             verifier and its pinned production key set
+#   release/  the release directory as published (gh release download):
+#             lem-release.txt and .minisig, install.sh and .minisig, every
+#             tarball the manifest lists
+#
+# `lem-release verify -pinned` refuses unless the manifest and install.sh
+# are signed by a pinned key with the release's trusted comments, every
+# listed file has its signed size and hash, install.sh pins the same key,
+# and the agent tarballs pin it and not the test key. Before the key
+# ceremony the set is empty and every release is refused (docs/release/
+# README.md §1). The image's labels record the version, the commit, the
+# manifest's SHA-256 and the tarball's.
+
+#
+# The image is for the instance's architecture, not the workstation's:
+# lem-build-image passes --platform linux/amd64 (the release ships
+# lem-control for amd64; Lightsail is x86-64). Every RUN is in a stage on
+# the build machine's own platform, and the image itself runs nothing while
+# it is built, so an arm64 workstation needs no emulation.
+
+ARG GO_IMAGE
+ARG DEBIAN_IMAGE
+
+# The public roots, for the sign-in providers' TLS: the slim image has none.
+FROM --platform=$BUILDPLATFORM ${DEBIAN_IMAGE} AS certs
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends ca-certificates >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS verify
+ARG TARGETARCH
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0 LC_ALL=C
+WORKDIR /src
+COPY src/go.mod src/go.sum ./
+RUN go mod download && go mod verify
+COPY src/ ./
+# Never tagged: -pinned is the production key set of this commit.
+RUN go build -trimpath -buildvcs=false -o /usr/local/bin/lem-release ./internal/release/cmd/lem-release
+COPY release/ /release/
+RUN --network=none set -eu; \
+    lem-release verify -pinned /release; \
+    m=/release/lem-release.txt; \
+    v="$(sed -n 's/^version \([0-9][0-9.a-z-]*\)$/\1/p' "$m")"; \
+    c="$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' "$m")"; \
+    t="lem-control_${v}_linux_${TARGETARCH}.tar.gz"; \
+    line="$(grep -x "file [0-9a-f]\{64\} [0-9]* $t" "$m")" || { echo "the manifest lists no $t" >&2; exit 1; }; \
+    want="$(echo "$line" | cut -d' ' -f2)"; \
+    got="$(sha256sum "/release/$t" | cut -d' ' -f1)"; \
+    [ "$got" = "$want" ] || { echo "$t does not match the manifest" >&2; exit 1; }; \
+    mkdir -p /x /out; \
+    tar -xzf "/release/$t" -C /x --no-same-owner --no-same-permissions; \
+    d="/x/lem-control_${v}_linux_${TARGETARCH}"; \
+    test -f "$d/lem-control" && test -f "$d/share/dashboard/index.html" && test -d "$d/share/runtime"; \
+    case "$TARGETARCH" in amd64) elf="3e 00" ;; arm64) elf="b7 00" ;; *) echo "no image for $TARGETARCH" >&2; exit 1 ;; esac; \
+    [ "$(od -An -tx1 -j18 -N2 "$d/lem-control" | tr -s ' ' | sed 's/^ //; s/ $//')" = "$elf" ] \
+      || { echo "lem-control in $t is not a linux/$TARGETARCH binary" >&2; exit 1; }; \
+    if [ "$(go env GOARCH)" = "$TARGETARCH" ]; then \
+      "$d/lem-control" version | grep -qxF "lem-control $v (commit $c)"; \
+    fi; \
+    install -D -m 0755 "$d/lem-control" /out/usr/local/bin/lem-control; \
+    mkdir -p /out/usr/share/lem-control /out/usr/share/doc/lem-control; \
+    cp -r "$d/share/dashboard" "$d/share/runtime" /out/usr/share/lem-control/; \
+    cp -r "$d/LICENSE" "$d/THIRD_PARTY_NOTICES.md" "$d/SOURCE" "$d/licenses" /out/usr/share/doc/lem-control/; \
+    chmod -R a+rX,go-w /out; \
+    install -d -o 10001 -g 10001 -m 0700 /out/var/lib/lem-control; \
+    printf 'version %s\ncommit %s\nmanifest %s\ntarball %s %s\n' "$v" "$c" "$(sha256sum "$m" | cut -d' ' -f1)" "$t" "$got" \
+      >/out/usr/share/doc/lem-control/RELEASE
+
+FROM ${DEBIAN_IMAGE}
+ARG LEM_VERSION=unknown
+ARG LEM_COMMIT=unknown
+ARG LEM_MANIFEST_SHA256=unknown
+LABEL org.opencontainers.image.title="lem-control" \
+      org.opencontainers.image.version="${LEM_VERSION}" \
+      org.opencontainers.image.revision="${LEM_COMMIT}" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/lem-app/lem" \
+      org.lem.release.manifest-sha256="${LEM_MANIFEST_SHA256}" \
+      org.lem.release.signed="yes"
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=verify /out/ /
+USER 10001:10001
+ENV LEM_CONFIG=/etc/lem-control/control.json
+STOPSIGNAL SIGTERM
+CMD ["lem-control"]

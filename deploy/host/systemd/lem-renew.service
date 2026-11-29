@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Certificate renewal (deploy/bin/lem-renew): lego in a one-off container,
+# and a reload only when the certificate changed.
+[Unit]
+Description=Lem certificate renewal (lego)
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lem/deploy/bin/lem-renew
+TimeoutStartSec=900

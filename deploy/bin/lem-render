@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Prints one of the bundle's rendered files, from its template and
+# /etc/lem/lem.env (deploy/bin/lem-common.sh checks every value first):
+#
+#   lem-render control-json   the CP's control.json (lem-up installs it in
+#                             /etc/lem/control/; no secret in it)
+#   lem-render iam-policy     the Route 53 policy for lego's key
+#                             (docs/operations/lightsail.md, step 5)
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+
+case "${1:-}" in
+  control-json)
+    [ "$LEM_ROLE" = cp ] || lem_die "control-json is the CP instance's (LEM_ROLE=cp)"
+    issuers=""
+    for p in $LEM_PROVIDERS; do
+      one="$(lem_render_template "$LEM_BUNDLE/deploy/control/issuers/$p.json.template")"
+      if [ -z "$issuers" ]; then issuers="$one"; else issuers="$issuers,
+$one"; fi
+    done
+    LEM_ISSUERS="$issuers" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
+    ;;
+  iam-policy)
+    [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"
+    [ "$LEM_ACME_DNS" = route53 ] || lem_die "iam-policy is for LEM_ACME_DNS=route53"
+    lem_need LEM_CP_PUBLIC_IP "$LEM_RE_IPV4" "the CP's static IPv4 address (the policy's aws:SourceIp)"
+    lem_render_template "$LEM_BUNDLE/deploy/aws/route53-acme-policy.json.template"
+    ;;
+  *)
+    echo "usage: lem-render control-json | iam-policy" >&2
+    exit 2
+    ;;
+esac

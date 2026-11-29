@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Lem's host firewall (/etc/lem/nftables.nft, from
+# deploy/host/nftables.nft.template): its own table, inet lem_host, loaded
+# and replaced atomically; Docker's rules and anything else in the ruleset
+# are left alone (no `flush ruleset`, unlike Ubuntu's nftables.service).
+[Unit]
+Description=Lem host firewall (nftables table inet lem_host)
+Before=docker.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/lem/nftables.nft
+ExecStop=/usr/sbin/nft delete table inet lem_host
+
+[Install]
+WantedBy=multi-user.target

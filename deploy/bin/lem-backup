@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# A consistent copy of the CP's data directory, as a tar file: the SQLite
+# database with its WAL, taken with lem-control frozen (`docker compose
+# pause`: no write is half done, as in a crash-consistent snapshot) for the
+# second or two the copy takes, then thawed; no connection drops.
+#
+#   lem-backup /root/lem-control-2026-11-29.tar
+#
+# On the hosted service the backups are Lightsail's instance snapshots
+# (docs/operations/backup-restore.md); this is the self-hoster's copy,
+# and the bundle test's. It holds no permit-signing key (a restore makes a
+# fresh one, ADR-0006 §6: the key is never copied off the host) and no
+# secret or lem.env (keep those yourself, as you copied them in). It does
+# hold every account, machine, allowlist entry and audit event: mode 0600,
+# keep it as you keep the instance.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+[ "$LEM_ROLE" = cp ] || lem_die "lem-backup runs on the CP instance"
+out="${1:?usage: lem-backup <file.tar>}"
+[ ! -e "$out" ] || lem_die "$out exists; choose another name"
+
+paused=0
+thaw() { if [ "$paused" = 1 ]; then lem_compose unpause control >/dev/null 2>&1 || lem_say "backup: COULD NOT UNPAUSE control: run \`docker compose -p $LEM_PROJECT unpause control\`"; fi; }
+trap thaw EXIT
+if lem_running control; then
+  lem_compose pause control >/dev/null
+  paused=1
+fi
+umask 077
+lem_compose --profile admin run --rm --no-deps -T --entrypoint tar admin \
+  -C /var/lib/lem-control --exclude='permit-signing.key*' -cf - . >"$out.part"
+thaw
+paused=0
+mv "$out.part" "$out"
+lem_say "backup: $out, $(stat -c %s "$out") bytes, sha256 $(sha256sum "$out" | cut -d' ' -f1)"
+tar -tf "$out" | sed 's/^/  /' >&2

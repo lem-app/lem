@@ -1,0 +1,59 @@
+#!/usr/sbin/nft -f
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Lem's host firewall (ADR-0006 §3.1), installed as /etc/lem/nftables.nft
+# by provision.sh, which fills in the interface of the default route
+# (@LEM_EXT_IF@), the ranges to drop (LEM_PRIVATE_DROP in lem.env: the
+# hosted value is the Lightsail VPC of us-west-2, 172.26.0.0/16; empty
+# removes the set and its two rules) and coturn's uid, and loaded by
+# lem-nftables.service. Its own table only, replaced atomically: Docker's
+# chains and the rest of the ruleset are not touched.
+#
+# Lightsail's firewall filters the public addresses; it does not filter
+# traffic between an account's instances over the private network, and it
+# filters nothing outbound. So:
+#   - nothing new may come in from the private network on the external
+#     interface: a compromised TURN instance cannot reach the CP's sshd or
+#     published ports over it (the CP never needs to reach the TURN
+#     instance, nor it the CP: they share only a secret). Only the
+#     provider's private range is dropped, never every RFC 1918 range: a
+#     home self-host's LAN, a router's NAT loopback and Tailscale
+#     (100.64/10) must keep working (self-host.md);
+#   - no container may reach the instance metadata service
+#     (169.254.169.254): user data and instance details stay with the
+#     host's own processes;
+#   - nor may coturn (host networking, uid @LEM_UID_TURN@), for which the
+#     hop limit does not apply: the output rule.
+# Ingress by port is Lightsail's firewall's job (docs/operations/lightsail.md).
+
+table inet lem_host
+delete table inet lem_host
+
+table inet lem_host {
+	set private_drop {
+		type ipv4_addr
+		flags interval
+		elements = { @LEM_PRIVATE_DROP@ }
+	}
+
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "@LEM_EXT_IF@" ip saddr @private_drop drop
+	}
+
+	# Before Docker's own forward rules (priority filter - 10).
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		ip daddr 169.254.169.254 drop
+		ct state established,related accept
+		iifname "@LEM_EXT_IF@" ip saddr @private_drop drop
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid @LEM_UID_TURN@ ip daddr 169.254.169.254 drop
+	}
+}

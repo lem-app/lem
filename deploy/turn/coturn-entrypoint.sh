@@ -1,0 +1,122 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# coturn's entrypoint on the TURN instance (deploy/turn/compose.yaml): the
+# shipped template (deploy/coturn/turnserver.conf) with only its CHANGE
+# lines filled in, at every start, so that a rebuilt instance's new
+# addresses are used (ADR-0006 §3.1):
+#   listening-ip, relay-ip   LEM_TURN_PRIVATE_IP (the address on the NIC)
+#   external-ip              LEM_TURN_PUBLIC_IP[/LEM_TURN_PRIVATE_IP] (1:1 NAT)
+#   realm                    LEM_TURN_REALM
+#   static-auth-secret       /run/secrets/turn-secret
+#   total-quota              LEM_TURN_TOTAL_QUOTA
+#   cert, pkey               lego's turn.crt and turn.key
+#   denied-peer-ip,          one line per range in LEM_TURN_DENIED_PEERS and
+#   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS
+# Every other line is the template's. The result, which holds the secret,
+# is written to /tmp (a tmpfs), mode 0600. The secret never appears in a
+# command line or the environment.
+set -eu
+
+fail() {
+  echo "coturn-entrypoint: $*" >&2
+  exit 1
+}
+
+ipv4() {
+  case "$1" in
+    "" | *[!0-9.]* | *..* | .* | *.) return 1 ;;
+  esac
+  # Four dotted numbers, each 0-255.
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- $1
+  IFS=$old_ifs
+  [ "$#" = 4 ] || return 1
+  for o in "$@"; do
+    [ "$o" -le 255 ] 2>/dev/null || return 1
+  done
+}
+
+range() {
+  case "$1" in
+    *[!0-9A-Fa-f.:-]* | -* | *- | "") return 1 ;;
+    *-*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+: "${LEM_TURN_REALM:?}" "${LEM_TURN_PUBLIC_IP:?}" "${LEM_TURN_PRIVATE_IP:?}"
+total="${LEM_TURN_TOTAL_QUOTA:-160}"
+ipv4 "$LEM_TURN_PUBLIC_IP" || fail "LEM_TURN_PUBLIC_IP is not an IPv4 address: $LEM_TURN_PUBLIC_IP"
+ipv4 "$LEM_TURN_PRIVATE_IP" || fail "LEM_TURN_PRIVATE_IP is not an IPv4 address: $LEM_TURN_PRIVATE_IP"
+case "$LEM_TURN_REALM" in
+  *[!A-Za-z0-9.-]* | "") fail "LEM_TURN_REALM is not a host name: $LEM_TURN_REALM" ;;
+esac
+case "$total" in
+  *[!0-9]* | "") fail "LEM_TURN_TOTAL_QUOTA is not a number: $total" ;;
+esac
+[ "$total" -ge 48 ] && [ "$total" -le 840 ] || fail "LEM_TURN_TOTAL_QUOTA must be 48-840 (3 x user-quota, the relay port range): $total"
+
+secret_file=/run/secrets/turn-secret
+[ -r "$secret_file" ] || fail "$secret_file is missing or unreadable (0600, uid 64534)"
+secret="$(cat "$secret_file")"
+case "$secret" in
+  *[!A-Za-z0-9+/=_-]*) fail "$secret_file holds characters other than base64 or base64url" ;;
+esac
+[ "${#secret}" -ge 32 ] || fail "$secret_file is shorter than 32 characters"
+
+ext="$LEM_TURN_PUBLIC_IP"
+[ "$LEM_TURN_PUBLIC_IP" = "$LEM_TURN_PRIVATE_IP" ] || ext="$LEM_TURN_PUBLIC_IP/$LEM_TURN_PRIVATE_IP"
+
+template="${1:?usage: coturn-entrypoint.sh <turnserver.conf template>}"
+out=/tmp/turnserver.conf
+umask 077
+: >"$out"
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    "#listening-ip="*) line="listening-ip=$LEM_TURN_PRIVATE_IP" ;;
+    "#relay-ip="*) line="relay-ip=$LEM_TURN_PRIVATE_IP" ;;
+    "#external-ip="*) line="external-ip=$ext" ;;
+    "realm="*) line="realm=$LEM_TURN_REALM" ;;
+    "static-auth-secret="*) line="static-auth-secret=$secret" ;;
+    "total-quota="*) line="total-quota=$total" ;;
+    "cert="*) line="cert=/etc/coturn/tls/turn.crt" ;;
+    "pkey="*) line="pkey=/etc/coturn/tls/turn.key" ;;
+  esac
+  printf '%s\n' "$line" >>"$out"
+done <"$template"
+for r in ${LEM_TURN_DENIED_PEERS:-}; do
+  range "$r" || fail "LEM_TURN_DENIED_PEERS: $r is not a first-last range"
+  printf 'denied-peer-ip=%s\n' "$r" >>"$out"
+done
+for r in ${LEM_TURN_ALLOWED_PEERS:-}; do
+  range "$r" || fail "LEM_TURN_ALLOWED_PEERS: $r is not a first-last range"
+  printf 'allowed-peer-ip=%s\n' "$r" >>"$out"
+done
+
+# Every substitution took, and the template's placeholder secret is gone.
+for want in "listening-ip=$LEM_TURN_PRIVATE_IP" "relay-ip=$LEM_TURN_PRIVATE_IP" "external-ip=$ext" \
+  "realm=$LEM_TURN_REALM" "total-quota=$total" "cert=/etc/coturn/tls/turn.crt" "pkey=/etc/coturn/tls/turn.key"; do
+  grep -qxF "$want" "$out" || fail "the template has no line for ${want%%=*}"
+done
+[ "$(grep -c '^static-auth-secret=' "$out")" = 1 ] || fail "the template must have exactly one static-auth-secret line"
+! grep -q 'CHANGE-ME' "$out" || fail "a CHANGE-ME placeholder is left"
+for f in /etc/coturn/tls/turn.crt /etc/coturn/tls/turn.key; do
+  [ -r "$f" ] || fail "$f is missing: run deploy/bin/lem-renew first"
+done
+exec turnserver -c "$out"

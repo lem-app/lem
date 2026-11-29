@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Builds the production lem-control image on the operator's workstation
+# (never on an instance), in Docker, with the base images deploy/pins.env
+# pins, and writes it as a gzipped tar for `docker load` on the CP instance
+# (docs/operations/upgrade.md). Prints the image ID, the value of
+# LEM_CONTROL_IMAGE. ADR-0005 publishes no image (its Q7): the release
+# ships lem-control_V_linux_amd64.tar.gz, and this turns it into one.
+#
+#   deploy/bin/lem-build-image --release DIR OUT.tar.gz
+#       The production path. DIR is the signed release as published
+#       (`gh release download vX.Y.Z --dir DIR`); the checkout is a clean
+#       checkout of that release's tag. deploy/control/Dockerfile.release
+#       verifies DIR with the key set this checkout pins (`lem-release
+#       verify -pinned`) and puts the release's own lem-control tarball in
+#       the image: the signed bytes, not a rebuild. Refuses unless HEAD is
+#       the commit the release's manifest names; an unsigned, wrongly signed
+#       or altered release fails the build, and nothing is written.
+#
+#   deploy/bin/lem-build-image OUT.tar.gz
+#       The fallback: built from source (deploy/control/Dockerfile) from a
+#       clean tagged checkout. This is NOT the signed release artifact (a
+#       different, unsigned binary and dashboard build); when it is deployed,
+#       the release notes say so.
+#
+# The image is for the instances' platform, linux/amd64 (Lightsail is
+# x86-64), whatever the workstation's is; LEM_PLATFORM overrides it (the
+# bundle test, on an arm64 host, with a test release built for arm64).
+#
+# LEM_BUILDX_FLAGS: extra `docker buildx build` flags (the bundle test
+# passes its builder, labels and tag).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+die() {
+  echo "lem-build-image: $*" >&2
+  exit 1
+}
+release=""
+if [ "${1:-}" = --release ]; then
+  [ $# = 3 ] || die "usage: lem-build-image --release DIR OUT.tar.gz"
+  release="$(realpath "$2")"
+  shift 2
+fi
+[ $# = 1 ] || die "usage: lem-build-image [--release DIR] OUT.tar.gz"
+out="$(realpath -m "$1")"
+[ ! -e "$out" ] || die "$out exists"
+root="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)"
+cd "$root"
+if [ -n "$(git status --porcelain)" ] && [ -z "${LEM_ALLOW_DIRTY:-}" ]; then
+  die "the checkout has uncommitted changes; build from a clean checkout of the release's tag"
+fi
+commit="$(git rev-parse HEAD)"
+set -a
+# shellcheck source=../pins.env
+. deploy/pins.env
+set +a
+platform="${LEM_PLATFORM:-linux/amd64}"
+extra=()
+read -r -a extra <<<"${LEM_BUILDX_FLAGS:-}"
+iid="$(mktemp)"
+ctx=""
+trap 'rm -f "$iid"; if [ -n "$ctx" ]; then rm -rf "$ctx"; fi' EXIT
+
+if [ -n "$release" ]; then
+  m="$release/lem-release.txt"
+  [ -f "$m" ] || die "$release has no lem-release.txt: give the directory \`gh release download\` wrote"
+  rv="$(sed -n 's/^version \([0-9][0-9.a-z-]*\)$/\1/p' "$m")"
+  rc="$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' "$m")"
+  [ -n "$rv" ] && [ -n "$rc" ] || die "$m names no version or commit"
+  # The verifier and its pinned keys come from this checkout: it must be
+  # the release's own commit (its tag), not whatever is checked out.
+  [ "$rc" = "$commit" ] ||
+    die "the release $rv is of commit $rc and this checkout is at $commit: \`git checkout v$rv\` first"
+  ctx="$(mktemp -d)"
+  mkdir "$ctx/src" "$ctx/release"
+  git archive --format=tar HEAD | tar -x -C "$ctx/src"
+  find "$release" -maxdepth 1 -type f -exec cp -- {} "$ctx/release/" \;
+  msum="$(sha256sum "$ctx/release/lem-release.txt" | cut -d' ' -f1)"
+  docker buildx build "${extra[@]}" --platform "$platform" --load --iidfile "$iid" --file "$root/deploy/control/Dockerfile.release" \
+    --build-arg GO_IMAGE="$GO_IMAGE" --build-arg DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+    --build-arg LEM_VERSION="v$rv" --build-arg LEM_COMMIT="$rc" --build-arg LEM_MANIFEST_SHA256="$msum" "$ctx" ||
+    die "REFUSED: the release did not verify against this checkout's pinned key set, or the image did not build; nothing written"
+  what="release v$rv (commit $rc, $platform), verified and signed; manifest sha256 $msum"
+else
+  version="$(git describe --tags --exact-match 2>/dev/null || true)"
+  if [ -z "$version" ] && [ -z "${LEM_ALLOW_UNTAGGED:-}" ]; then
+    die "HEAD is not a tag (ADR-0006 §10 step 1: a tagged commit); LEM_ALLOW_UNTAGGED=1 to build anyway"
+  fi
+  docker buildx build "${extra[@]}" --platform "$platform" --load --iidfile "$iid" --file deploy/control/Dockerfile \
+    --build-arg GO_IMAGE="$GO_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" --build-arg DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+    --build-arg LEM_VERSION="${version:-untagged}" --build-arg LEM_COMMIT="$commit" .
+  what="${version:-untagged} (commit $commit, $platform), built from source: NOT the signed release artifact (say so in the release notes)"
+fi
+id="$(cat "$iid")"
+docker save "$id" | gzip -n >"$out"
+echo "lem-build-image: $what"
+echo "  LEM_CONTROL_IMAGE=$id"
+echo "  $out sha256 $(sha256sum "$out" | cut -d' ' -f1)"

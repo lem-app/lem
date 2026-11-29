@@ -1,0 +1,21 @@
+#cloud-config
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The restore flag (ADR-0006 §9.1 step 1, R-1): the launch script of a CP
+# instance created from a snapshot, for a restore or a drill
+# (docs/operations/backup-restore.md). It holds no secret: user data is
+# readable through the instance metadata.
+#
+# bootcmd runs early in boot, before docker.service, and cloud-init-per
+# makes it run once for this new instance (not again at later reboots).
+# A second barrier: lem-gate.service (deploy/bin/lem-gate-boot) closes the
+# gate on any new instance id with or without this script.
+# It removes the restore gate /etc/lem/enabled: every long-running
+# container bind-mounts it without creating it, so Docker cannot start
+# nginx or lem-control from the snapshot, and lem-up, lem-renew,
+# lem-selfcheck and lem-maintenance do nothing, until deploy/bin/lem-restore
+# has run and opened it again. lego never runs (a drill must not race
+# production's renewals).
+bootcmd:
+  - [cloud-init-per, instance, lem-restore-gate, sh, -c, "rm -rf /etc/lem/enabled && echo 'restore in progress: run /opt/lem/deploy/bin/lem-restore (docs/operations/backup-restore.md)' > /etc/lem/RESTORE-IN-PROGRESS"]

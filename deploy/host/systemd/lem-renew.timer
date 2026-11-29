@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Twice a day, at a random minute: lego renews only when about a third of
+# the lifetime is left (64-day certificates from 2027-02-10, 45-day ones
+# from 2028-02-16: ADR-0006 §4.2), so most runs change nothing.
+[Unit]
+Description=Lem certificate renewal, twice a day
+
+[Timer]
+OnCalendar=*-*-* 04,16:00:00
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

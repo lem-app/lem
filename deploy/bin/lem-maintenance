@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The weekly maintenance window (lem-maintenance.timer, at
+# LEM_MAINTENANCE_CALENDAR): reboots the instance if an unattended update
+# asked for it (/var/run/reboot-required), and only then (ADR-0006 §3.7,
+# Q7). Unattended upgrades never reboot by themselves. A CP reboot makes
+# every open tab reconnect once (§9.2); the stack comes back by its restart
+# policies and lem-stack.service.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+
+if ! lem_gate_open; then
+  lem_say "maintenance: the restore gate is absent (a restore in progress): no reboot"
+  exit 0
+fi
+if [ -f /var/run/reboot-required ]; then
+  lem_say "maintenance: rebooting for $(tr '\n' ' ' </var/run/reboot-required.pkgs 2>/dev/null || echo 'an update')"
+  systemctl reboot
+else
+  lem_say "maintenance: no reboot required"
+fi

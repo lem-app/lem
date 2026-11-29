@@ -1,0 +1,22 @@
+# Build context for deploy/test/release.Dockerfile: what package.sh packs
+# and builds (the Go module, install.sh, the licence files, scripts/release),
+# the dashboard's sources, and what `lem-build-image --release` needs in
+# the ceremony tree (itself, deploy/pins.env, Dockerfile.release). Nothing
+# else of deploy/: no configuration, and never deploy/test/out.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+internal/deploytest
+!scripts/release/
+!install.sh
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!protocol/
+!web/dashboard/
+web/dashboard/node_modules
+web/dashboard/dist
+!deploy/bin/lem-build-image
+!deploy/pins.env
+!deploy/control/Dockerfile.release

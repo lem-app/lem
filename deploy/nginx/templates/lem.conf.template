@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The CP instance's TLS terminator (ADR-0006 §4.3), derived from
+# e2e/config/nginx.conf.template. The nginx image renders it at start into
+# /etc/nginx/conf.d/lem.conf, substituting only LEM_* variables
+# (NGINX_ENVSUBST_FILTER): LEM_APP_HOST (the dashboard, e.g. app.lem.gg) and
+# LEM_ORIGIN_SUFFIX (the resource origins' parent, e.g. u.lem.gg). nginx's
+# own $variables pass through.
+#
+# What the control plane requires of it (ADR-0006 §4.3):
+#   - Host passed whole, port included ($http_host);
+#   - X-Real-IP overwritten with the peer's address (the CP runs
+#     trust_proxy_headers: true), and no X-Forwarded-For passed on;
+#   - Origin, Referer, Sec-Fetch-*, Service-Worker and the dashboard's
+#     Cookie passed unchanged, and no Origin added;
+#   - WebSocket upgrades (/v1/signaling, /v1/agent/control) with a read
+#     timeout far over 90 s;
+#   - 1 MB of request headers, a ~700 KB Cookie line among them, over
+#     HTTP/1.1 and HTTP/2 (ADR-0003 §8.1, O-20);
+#   - Cookie stripped on label hosts (ADR-0003 §8.3);
+#   - response headers unchanged but for HSTS (no X-Frame-Options, no
+#     caching added), and no query string in the access log (nginx.conf).
+# scripts/bundle-test.sh checks each through this file, with lem-control
+# replaced by an echo backend.
+
+# lem-control on the edge network, by its compose service name, resolved
+# through Docker's DNS each time (valid=10s), so a recreated container's new
+# address is picked up without a reload.
+resolver 127.0.0.11 valid=10s ipv6=off;
+resolver_timeout 5s;
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# The unauthenticated static paths (the dashboard build, the label
+# runtime): 30 requests a second per address, bursts of 600 (ADR-0006 §9.3;
+# one browser restoring the dashboard with ten frames, and reloading it,
+# is about half of that: TestBundlePageLoad logs the count).
+# The API has the CP's own limits and is not limited here.
+limit_req_zone $binary_remote_addr zone=lem_static:10m rate=30r/s;
+limit_req_status 429;
+limit_req_log_level warn;
+
+# TLS: Mozilla's "intermediate" profile. The certificate is lego's
+# (deploy/control/compose.yaml mounts its certificates directory here).
+ssl_certificate     /etc/nginx/tls/cp.crt;
+ssl_certificate_key /etc/nginx/tls/cp.key;
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+ssl_prefer_server_ciphers off;
+ssl_session_cache shared:lemtls:10m;
+ssl_session_timeout 1d;
+ssl_session_tickets off;
+
+client_header_buffer_size 4k;
+large_client_header_buffers 4 1m;
+client_max_body_size 1m;
+# Requests at once per address (review deploy-bundle-1 S4, -2 M1). nginx
+# counts every concurrent HTTP/2 request as a connection, and a browser
+# puts the dashboard and every label host on one HTTP/2 connection (one
+# certificate, one address), so HTTP/1.1 and HTTP/2 get separate limits:
+#   - HTTP/1.1 connections, 64 per address: the WebSockets (signaling,
+#     held for hours; nginx speaks WebSocket over HTTP/1.1 only) and
+#     HTTP/1.1 clients. A held request keeps its headers: lem-control
+#     accepts 1 MB, about 2 MB of nginx buffers, so 64 of them (128 MB)
+#     stay under nginx's 192 MB limit.
+#   - HTTP/2 requests in flight, 512 per address: a browser has at most
+#     128 at once (http2_max_concurrent_streams), so four browsers behind
+#     one address fit. The bundle test loads the dashboard and ten frames,
+#     twice, from one address, and sees no 429 (TestBundlePageLoad). These
+#     requests are short (static files, the API); a client that also stops
+#     reading could hold 512 with 1 MB headers each, past the 192 MB: an
+#     out-of-memory restart of nginx (Docker restarts it at once), which
+#     costs every user a reconnection, like any flood one instance cannot
+#     absorb (reasoned, not measured).
+# Headers must arrive within 10 s (client_header_timeout), so a client
+# cannot hold buffers by sending slowly. Requests that carry no key (the
+# other protocol's) are not counted by a zone.
+client_header_timeout 10s;
+http2_max_concurrent_streams 128;
+map $http2 $lem_h1_addr {
+    ""      $binary_remote_addr;
+    default "";
+}
+map $http2 $lem_h2_addr {
+    ""      "";
+    default $binary_remote_addr;
+}
+limit_conn_zone $lem_h1_addr zone=lem_h1:10m;
+limit_conn_zone $lem_h2_addr zone=lem_h2:10m;
+limit_conn_status 429;
+
+# ---- port 80: the dashboard's name redirects; nothing
+# else answers.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+server {
+    listen 80;
+    server_name ${LEM_APP_HOST};
+    location / {
+        return 301 https://${LEM_APP_HOST}$request_uri;
+    }
+}
+
+# ---- port 443: an unknown name gets no certificate.
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    ssl_reject_handshake on;
+}
+
+# ---- the dashboard and the API.
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${LEM_APP_HOST};
+    limit_conn lem_h1 64;
+    limit_conn lem_h2 512;
+    # No includeSubDomains, never preloaded (ADR-0006 §4.2).
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    set $lem_control http://control:8082;
+
+    # The Route 53 HTTPS check (ADR-0006 §9.3): 503 while the host
+    # self-check holds a warning (deploy/bin/lem-selfcheck), else the CP's.
+    location = /healthz {
+        if (-f /run/lem/warning) {
+            return 503 "warning\n";
+        }
+        include /etc/lem-nginx/lem-proxy.inc;
+    }
+    location /auth/ {
+        include /etc/lem-nginx/lem-proxy.inc;
+    }
+    location /v1/ {
+        include /etc/lem-nginx/lem-proxy.inc;
+    }
+    location /__lem/ {
+        include /etc/lem-nginx/lem-proxy.inc;
+    }
+    location / {
+        limit_req zone=lem_static burst=600 nodelay;
+        include /etc/lem-nginx/lem-proxy.inc;
+    }
+}
+
+# ---- the resource origins (labels under the suffix): the frame runtime.
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name *.${LEM_ORIGIN_SUFFIX};
+    limit_conn lem_h1 64;
+    limit_conn lem_h2 512;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    set $lem_control http://control:8082;
+
+    location / {
+        limit_req zone=lem_static burst=600 nodelay;
+        include /etc/lem-nginx/lem-proxy.inc;
+        # No cookie of the shared site reaches the CP from a label host
+        # (ADR-0003 §8.3).
+        proxy_set_header Cookie "";
+    }
+}

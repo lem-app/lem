@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The bundle test's override of deploy/control/compose.yaml (passed as
+# LEM_COMPOSE_OVERRIDES, after it). It changes only what a container
+# harness must, and keeps every hardening setting, image and environment
+# value of the production file:
+#   - networks: the outward ones (public, outbound, acme) become the test's
+#     one internal network, with fixed addresses; edge stays its own
+#     internal network; nothing is published (no route out, no host port);
+#   - host paths: each bind mount becomes a volume at the same target,
+#     filled by the test from the bundle's own files and the test's secrets
+#     (no bind mount; CLAUDE.md); the restore gate is the `enabled`
+#     subdirectory of the gate volume, mounted by subpath, so that its
+#     absence keeps the container from starting, as the bind mount without
+#     create_host_path does on the host (the test mirrors the gate into it
+#     through LEM_GATE_HOOK);
+#   - trust: the world's CA (the fake IdP's TLS, pebble's ACME endpoint),
+#     the fake Route 53's endpoint, and lego's random pre-renewal sleep off.
+# No secret is in this file.
+
+networks:
+  public: !override { external: true, name: "${BUNDLE_WORLD_NET:?}" }
+  outbound: !override { external: true, name: "${BUNDLE_WORLD_NET:?}" }
+  acme: !override { external: true, name: "${BUNDLE_WORLD_NET:?}" }
+
+volumes:
+  nginx-conf: {}
+  control-etc: {}
+  control-secrets: {}
+  control-data: {}
+  lego-secrets: {}
+  lego-data: {}
+  gate: {}
+  certs: { external: true, name: "${BUNDLE_WORLD:?}_certs" }
+
+x-dns: &dns
+  dns: ["${BUNDLE_NET:?}.2"]
+  dns_search: ["."]
+
+services:
+  nginx:
+    <<: *dns
+    ports: !reset []
+    networks:
+      public: { ipv4_address: "${BUNDLE_NET:?}.20" }
+      edge: {}
+    volumes:
+      - { type: volume, source: nginx-conf, target: /etc/lem-nginx, read_only: true }
+      - { type: volume, source: lego-data, target: /etc/nginx/tls, read_only: true, volume: { subpath: certificates } }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
+
+  control:
+    <<: *dns
+    networks:
+      edge: {}
+      outbound: { ipv4_address: "${BUNDLE_NET:?}.21" }
+    environment:
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - { type: volume, source: control-etc, target: /etc/lem-control, read_only: true }
+      - { type: volume, source: control-secrets, target: /run/secrets, read_only: true }
+      - { type: volume, source: control-data, target: /var/lib/lem-control }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
+      - { type: volume, source: certs, target: /certs, read_only: true }
+
+  admin:
+    volumes:
+      - { type: volume, source: control-etc, target: /etc/lem-control, read_only: true }
+      - { type: volume, source: control-secrets, target: /run/secrets, read_only: true }
+      - { type: volume, source: control-data, target: /var/lib/lem-control }
+
+  lego:
+    <<: *dns
+    networks:
+      acme: { ipv4_address: "${BUNDLE_NET:?}.22" }
+    environment:
+      LEGO_CA_CERTIFICATES: /certs/world-ca.crt
+      LEGO_NO_RANDOM_SLEEP: "true"
+      AWS_ENDPOINT_URL_ROUTE_53: http://fakeaws.lem.test:8080
+    volumes:
+      - { type: volume, source: lego-secrets, target: /run/secrets, read_only: true }
+      - { type: volume, source: lego-data, target: /data }
+      - { type: volume, source: certs, target: /certs, read_only: true }

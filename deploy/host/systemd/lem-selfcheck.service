@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The host self-check (deploy/bin/lem-selfcheck): warnings to the Route 53
+# checks, and on the TURN instance the byte stop.
+[Unit]
+Description=Lem host self-check
+Requires=docker.service
+After=docker.service
+# A self-check that fails must page, not leave the checks green.
+OnFailure=lem-selfcheck-failed.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lem/deploy/bin/lem-selfcheck
+TimeoutStartSec=120

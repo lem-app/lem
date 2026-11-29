@@ -122,7 +122,9 @@ scan_containers() {
     while IFS='|' read -r name state project wd co _; do
       # The compose directory first: org.lem.checkout is also inherited
       # from the image, which may be another checkout's.
-      if [ -n "$wd" ]; then co="${wd%/e2e}"; co="${co%/web/tests-runtime}"; fi
+      # (scripts/bundle-test.sh's projects run from deploy/test,
+      # deploy/control and deploy/turn.)
+      if [ -n "$wd" ]; then co="${wd%/e2e}"; co="${co%/web/tests-runtime}"; co="${co%/deploy/*}"; fi
       printf '%s|%s|%s|%s\n' "$name" "$state" "$project" "${co:--}"
     done
 }

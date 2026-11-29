@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Brings this instance's stack up to what lem.env and the bundle say: at
+# boot (lem-stack.service), and by hand after changing lem.env or the
+# bundle. Idempotent: compose recreates only what changed.
+#
+#   CP:   renders control.json into /etc/lem/control/ (a change restarts
+#         lem-control, which ends every connection: ADR-0006 §9.2), then
+#         nginx and lem-control.
+#   TURN: fills the instance's addresses (lem.env, or the instance
+#         metadata), then coturn and the warning listener; coturn stays
+#         stopped while this month's byte stop holds (lem-selfcheck).
+#
+# Refuses while the restore gate (/etc/lem/enabled) is absent: a restore in
+# progress (deploy/bin/lem-restore opens it when done).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+
+if ! lem_gate_open; then
+  lem_say "the restore gate $LEM_GATE is absent: a restore is in progress; nothing started (finish with deploy/bin/lem-restore)"
+  exit 0
+fi
+
+if [ "$LEM_ROLE" = cp ]; then
+  [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
+  new="$("$LEM_BUNDLE/deploy/bin/lem-render" control-json)"
+  dst="$LEM_ETC/control/control.json"
+  changed=0
+  if [ ! -f "$dst" ] || [ "$(cat "$dst")" != "$new" ]; then
+    install -d -m 0755 "$LEM_ETC/control"
+    printf '%s\n' "$new" >"$dst.new"
+    chmod 0644 "$dst.new"
+    mv "$dst.new" "$dst"
+    changed=1
+    lem_say "installed $dst"
+  fi
+  lem_compose up --detach --remove-orphans nginx control
+  if [ "$changed" = 1 ] && lem_running control; then
+    # compose does not see a changed bind-mounted file: restart to read it.
+    lem_compose restart control
+  fi
+else
+  lem_turn_addresses
+  [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
+  month="$(date -u +%Y-%m)"
+  if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then
+    lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/runbook.md, \"The byte stop tripped\")"
+    lem_compose up --detach --remove-orphans warn
+  else
+    lem_compose up --detach --remove-orphans coturn warn
+  fi
+fi
+lem_compose ps

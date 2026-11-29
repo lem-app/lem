@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The control-plane instance (ADR-0006 §3.1, R-1): nginx (TLS on 443, the
+# dashboard's redirect on 80), lem-control behind it, lego (DNS-01 through
+# Route 53, run by the lem-renew timer), and `admin`, the operator's
+# `lem-control admin` with the server running or not. Run it through
+# deploy/bin/ (lem-up, lem-renew, lem-admin, ...), which pass
+# `--env-file deploy/pins.env --env-file /etc/lem/lem.env` and project name
+# lem-cp; never with a bare `docker compose up`.
+#
+# Every image is pinned by digest (deploy/pins.env; LEM_CONTROL_IMAGE in
+# lem.env). Every container: read-only root, no capabilities,
+# no-new-privileges, a non-root user, memory and process limits, json-file
+# logs rotated by size, restarted unless stopped. No host networking, no
+# Docker socket, no secret in this file or any image: secrets are files on
+# the host (/etc/lem/secrets/<reader>/, mode 0600, owned by the reader's
+# uid), mounted read-only into the one container that reads them.
+#
+# Host paths: /etc/lem (configuration, secrets; root), /var/lib/lem (data).
+# /etc/lem/enabled is the restore gate: a restore boots with it removed
+# (deploy/host/restore-user-data.yaml), so Docker cannot start nginx or
+# lem-control from the snapshot until deploy/bin/lem-restore has run.
+
+name: lem-cp
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    # About 14 days at the alpha's volume (ADR-0006 §9.3), bounded by size:
+    # json-file rotates by size only.
+    options: { max-size: "20m", max-file: "10" }
+
+x-gate: &gate
+  type: bind
+  source: /etc/lem/enabled
+  target: /run/lem-enabled
+  read_only: true
+  bind: { create_host_path: false }
+
+networks:
+  # nginx's published ports only: no outbound NAT, so nginx cannot open a
+  # connection out.
+  public:
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
+  # The plain-HTTP hop: nginx and lem-control, nothing else, no route out.
+  edge:
+    internal: true
+  # lem-control's way out, to the sign-in providers.
+  outbound: {}
+  # lego's way out, to Let's Encrypt and Route 53.
+  acme: {}
+
+services:
+  nginx:
+    <<: *hardening
+    image: ${NGINX_IMAGE:?from deploy/pins.env}
+    user: "64101:64101"
+    # nginx binds 80 and 443 itself, as uid 64101 with no capability: this
+    # sysctl is its own network namespace's, not the host's.
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 80 }
+    ports: ["80:80", "443:443"]
+    networks: [public, edge]
+    # The image's entrypoint renders /etc/lem-nginx/templates into conf.d
+    # (LEM_ variables only), then runs this.
+    command: ["nginx", "-c", "/etc/lem-nginx/nginx.conf", "-g", "daemon off;"]
+    environment:
+      LEM_APP_HOST: ${LEM_APP_HOST:?}
+      LEM_ORIGIN_SUFFIX: ${LEM_ORIGIN_SUFFIX:?}
+      NGINX_ENVSUBST_FILTER: "^LEM_"
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/lem-nginx/templates
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+    volumes:
+      # The bundle's deploy/nginx: nginx.conf, lem-proxy.inc, templates/.
+      - { type: bind, source: ../nginx, target: /etc/lem-nginx, read_only: true }
+      # lego's certificates (cp.crt, cp.key: 0600, uid 64101), never its
+      # account key or the Route 53 key.
+      - { type: bind, source: /var/lib/lem/lego/certificates, target: /etc/nginx/tls, read_only: true }
+      - *gate
+    tmpfs:
+      - /tmp:uid=64101,gid=64101,mode=0700,size=64m
+      - /etc/nginx/conf.d:uid=64101,gid=64101,mode=0755,size=1m
+      # /run/lem/warning: the self-check's flag (/healthz answers 503).
+      - /run/lem:uid=64101,gid=64101,mode=0755,size=1m
+    mem_limit: 192m
+    pids_limit: 256
+    # No depends_on: nginx finds lem-control by name at each request (502
+    # until it is up), and stopping lem-control must not stop nginx.
+
+  control:
+    <<: *hardening
+    image: ${LEM_CONTROL_IMAGE:?set in /etc/lem/lem.env}
+    pull_policy: missing
+    user: "10001:10001"
+    # The edge for nginx, outbound for the providers. Listens on 8082 in its
+    # own network namespace: no port is published, so nothing on the host's
+    # interfaces reaches it (ADR-0006 §3.1).
+    networks: [edge, outbound]
+    environment:
+      LEM_CONFIG: /etc/lem-control/control.json
+    volumes:
+      # control.json, rendered from deploy/control/control.json.template by
+      # lem-up (no secret in it).
+      - { type: bind, source: /etc/lem/control, target: /etc/lem-control, read_only: true }
+      # turn-secret, google-client-secret, github-client-secret (and
+      # oidc-client-secret): 0600, uid 10001.
+      - { type: bind, source: /etc/lem/secrets/control, target: /run/secrets, read_only: true }
+      # The database and the permit-signing key (0600, uid 10001).
+      - { type: bind, source: /var/lib/lem/control, target: /var/lib/lem-control }
+      - *gate
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700,size=16m
+    # Hub.Close and the HTTP shutdown take up to 10 s (ADR-0006 §9.2: >= 20 s).
+    stop_grace_period: 30s
+    mem_limit: 512m
+    pids_limit: 512
+
+  # `lem-control admin` (deploy/bin/lem-admin): the server's image, user,
+  # configuration and data, no network, and no restore gate, so that a
+  # restore can run its steps before the server may start.
+  admin:
+    <<: *hardening
+    image: ${LEM_CONTROL_IMAGE:?set in /etc/lem/lem.env}
+    pull_policy: missing
+    profiles: [admin]
+    restart: "no"
+    user: "10001:10001"
+    network_mode: none
+    entrypoint: ["lem-control", "admin"]
+    environment:
+      LEM_CONFIG: /etc/lem-control/control.json
+    volumes:
+      - { type: bind, source: /etc/lem/control, target: /etc/lem-control, read_only: true }
+      - { type: bind, source: /etc/lem/secrets/control, target: /run/secrets, read_only: true }
+      - { type: bind, source: /var/lib/lem/control, target: /var/lib/lem-control }
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700,size=16m
+    mem_limit: 256m
+    pids_limit: 128
+
+  # Certificates (ADR-0006 §4.2): app host and the label wildcard, DNS-01
+  # through Route 53 with the scoped key. Run by deploy/bin/lem-renew
+  # (`run --rm lego run`), never left running; it has no Docker socket, so
+  # lem-renew reloads nginx itself, and only when the certificate changed.
+  lego:
+    <<: *hardening
+    image: ${LEGO_IMAGE:?from deploy/pins.env}
+    profiles: [acme]
+    restart: "no"
+    # nginx's uid: the key lego writes (0600) is readable by nginx only.
+    user: "64101:64101"
+    networks: [acme]
+    environment:
+      LEGO_PATH: /data
+      LEGO_SERVER: ${LEM_ACME_SERVER:?}
+      LEGO_EMAIL: ${LEM_ACME_EMAIL:?}
+      LEGO_ACCEPT_TOS: "true"
+      LEGO_CERT_NAME: cp
+      LEGO_DOMAINS: "${LEM_APP_HOST:?},*.${LEM_ORIGIN_SUFFIX:?}"
+      LEGO_KEY_TYPE: EC256
+      # route53 for the hosted service; a self-hoster's DNS provider reads
+      # its credentials from /run/secrets/lego.env (lem-renew passes
+      # --env-file when that file exists; docs/operations/self-host.md).
+      LEGO_DNS: ${LEM_ACME_DNS:-route53}
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/aws-credentials
+      AWS_HOSTED_ZONE_ID: ${LEM_AWS_HOSTED_ZONE_ID:-}
+      AWS_REGION: us-east-1
+      AWS_SDK_LOAD_CONFIG: "false"
+      AWS_EC2_METADATA_DISABLED: "true"
+    volumes:
+      # aws-credentials: the Route 53 key, 0600, uid 64101.
+      - { type: bind, source: /etc/lem/secrets/lego, target: /run/secrets, read_only: true }
+      - { type: bind, source: /var/lib/lem/lego, target: /data }
+    tmpfs:
+      - /tmp:uid=64101,gid=64101,mode=0700,size=16m
+    mem_limit: 256m
+    pids_limit: 128
