@@ -56,7 +56,11 @@ ssl_session_timeout 1d;
 ssl_session_tickets off;
 
 client_header_buffer_size 4k;
-large_client_header_buffers 4 1m;
+# Two 1 MB buffers (review deploy-bundle-3 N5): a header line up to 1 MB
+# (O-20's 700 KB Cookie) and a request's headers up to 2 MB, so one
+# request holds at most 2 MB by configuration, not by lem-control's 1 MB
+# limit (TestBundleTerminator's big-cookie checks, h1 and h2).
+large_client_header_buffers 2 1m;
 client_max_body_size 1m;
 # Requests at once per address (review deploy-bundle-1 S4, -2 M1). nginx
 # counts every concurrent HTTP/2 request as a connection, and a browser
@@ -64,15 +68,14 @@ client_max_body_size 1m;
 # certificate, one address), so HTTP/1.1 and HTTP/2 get separate limits:
 #   - HTTP/1.1 connections, 64 per address: the WebSockets (signaling,
 #     held for hours; nginx speaks WebSocket over HTTP/1.1 only) and
-#     HTTP/1.1 clients. A held request keeps its headers: lem-control
-#     accepts 1 MB, about 2 MB of nginx buffers, so 64 of them (128 MB)
-#     stay under nginx's 192 MB limit.
+#     HTTP/1.1 clients. A held request keeps its headers, at most the two
+#     1 MB buffers, so 64 of them (128 MB) stay under nginx's 192 MB limit.
 #   - HTTP/2 requests in flight, 512 per address: a browser has at most
 #     128 at once (http2_max_concurrent_streams), so four browsers behind
 #     one address fit. The bundle test loads the dashboard and ten frames,
 #     twice, from one address, and sees no 429 (TestBundlePageLoad). These
 #     requests are short (static files, the API); a client that also stops
-#     reading could hold 512 with 1 MB headers each, past the 192 MB: an
+#     reading could hold 512 with up to 2 MB of headers each, past the 192 MB: an
 #     out-of-memory restart of nginx (Docker restarts it at once), which
 #     costs every user a reconnection, like any flood one instance cannot
 #     absorb (reasoned, not measured).
