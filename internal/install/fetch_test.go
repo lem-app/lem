@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -194,6 +196,67 @@ func TestFetchRefusals(t *testing.T) {
 			noStaging(t, m)
 		})
 	}
+}
+
+// Preflight and the lock come before the fetch (review installer-release-2,
+// F-1): a machine preflight refuses downloads nothing, and while another
+// install or update holds the lock nothing is downloaded either (that run's
+// cleanStaging would remove this run's staging directory).
+func TestFetchAfterPreflightAndTheLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(t *testing.T, m *installtest.Machine, in *install.Installer)
+		want  error
+	}{
+		"another run holds the lock": {func(t *testing.T, m *installtest.Machine, in *install.Installer) {
+			f, err := os.OpenFile(lib(m, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+		}, install.ErrLocked},
+		"as root": {func(t *testing.T, m *installtest.Machine, in *install.Installer) { in.EUID = 0 }, install.ErrRoot},
+		"HOME on NFS": {func(t *testing.T, m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "50 22 0:60 / " + filepath.Dir(m.Home) + " rw - nfs4 srv:/home rw\n"
+		}, install.ErrNetworkHome},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := installed(t, "0.1.0")
+			rs := newReleaseServer(t, m.Release(spec("0.2.0")))
+			in := fetching(m, rs, "/rel")
+			c.setup(t, m, in)
+			if err := in.Update(ctx, install.UpdateOptions{}); !errors.Is(err, c.want) {
+				t.Fatalf("%v (want %v)", err, c.want)
+			}
+			if len(rs.paths) != 0 {
+				t.Fatalf("requested before being refused: %v", rs.paths)
+			}
+			noStaging(t, m)
+		})
+	}
+}
+
+// --version is parsed before it is put into a URL (F-2).
+func TestFetchVersionIsParsed(t *testing.T) {
+	m := installed(t, "0.1.0")
+	rs := newReleaseServer(t, m.Release(spec("0.2.0")))
+	for _, v := range []string{"../../x", "v0.2.0/../../x", "0.2", "v1.2.3?x=1", "01.2.3"} {
+		for _, mirror := range []string{"", "/rel"} {
+			in := fetching(m, rs, mirror)
+			if mirror == "" {
+				in.Download = ""
+			}
+			if err := in.Update(ctx, install.UpdateOptions{Version: v}); !errors.Is(err, install.ErrFetch) {
+				t.Errorf("--version %q (mirror %q): %v", v, mirror, err)
+			}
+		}
+	}
+	if len(rs.paths) != 0 {
+		t.Fatalf("requested: %v", rs.paths)
+	}
+	noStaging(t, m)
 }
 
 // Only an https:// release URL is used, before anything is requested.

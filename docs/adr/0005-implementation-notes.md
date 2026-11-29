@@ -634,3 +634,52 @@ nothing outside the container changed):
 | fetch: cleanup | none on failure | `TestFetchRefusals` (staging left) |
 | fetch: the version asked for | not compared | `TestFetchRefusals/another_version_than_asked_for` |
 | `--check` fetches no tarball | the tarball fetched | `TestUpdateCheckFetchesTheManifestOnly` |
+
+## O. Review installer-release-2
+
+- **F-1.** A fetched `lem update` runs preflight and takes the lock first, then fetches inside the
+  session: root, a network home or a run already holding the lock is refused before any request,
+  and no other run's `cleanStaging` can remove a staging directory that is still downloading.
+  `TestFetchAfterPreflightAndTheLock` (lock held, root, HOME on NFS: refused, no request, nothing
+  left).
+- **F-2.** `--version` is parsed with `release.ParseVersion` before it goes into a URL;
+  `TestFetchVersionIsParsed` (`../../x`, `v0.2.0/../../x`, `0.2`, a query, a leading zero: refused
+  with no request, with and without a mirror).
+- **F-3.** install.sh uses wget only if `wget --version` says GNU Wget 1.x, whose log the S-2
+  redirect check reads; any other wget (wget2 is `/usr/bin/wget` on current Fedora; busybox) is
+  refused, naming curl. Bootstrap case "a wget that is not GNU Wget 1.x (wget2, F-3)", with a stub
+  `wget` that reports wget2 and otherwise runs the real one.
+
+| Control | Planted defect | Fails |
+|---|---|---|
+| fetch after preflight and the lock (F-1) | the fetch moved before preflight again | `TestFetchAfterPreflightAndTheLock` (each case) |
+| version parsed (F-2) | the version put into the URL unparsed | `TestFetchVersionIsParsed` |
+| GNU Wget 1.x only (F-3) | the version check removed | bootstrap "a wget that is not GNU Wget 1.x (wget2, F-3)" |
+
+### The key-rotation gap (not built; the pipeline is not shipped)
+
+ADR §5.5 and R-12 need a release signed by `K` whose binary trusts `K'`. The pipeline cannot
+publish one today:
+
+- `package.sh` requires `install.sh`'s one key to equal the binary's whole pinned set;
+- `verify -pinned` checks the manifest with the tree's set (the new one), but the manifest of that
+  release is signed by the old key;
+- `checkPins` requires every key of the verifying set in the binary, and `install.sh` pins one key.
+
+The likely shape is two releases, and the changes they need:
+
+1. **Release N**, signed by `K`: the binary pins `{K, K'}` (both literals in
+   `keys_production.go`), `install.sh` still pins `K`. Needed: `package.sh` accepts a binary set
+   that *contains* `install.sh`'s key (not only equals it), when the release's signing key is
+   declared; `release-publish.sh` / `verify` take the signing key explicitly (`-pinned` would
+   verify with `{K, K'}` and accept a manifest signed by either, so the gate must also require
+   the signature to be `K`'s for release N); `checkPins` requires `K` and `K'`. Installed agents
+   on `{K}` update to N (signed by `K`), after which they trust both.
+2. **Release N+1**, signed by `K'`: the binary pins `{K'}` (or still `{K, K'}` for a transition),
+   `install.sh` pins `K'`, `lem-release.pub` and the README name `K'`, and the homepage's copy
+   changes by its own reviewed commit. Agents that skipped N cannot update to N+1 and need N first
+   (the release notes must say so), or reinstall with a new `install.sh` checked out of band.
+
+Before a rotation is ever needed: write that procedure into `docs/release/README.md`, make the
+three pipeline changes above, and add R-12 as a release-test case (a binary on `{K1}` accepting a
+`K1`-signed release pinning `{K1, K3}`, then a `K3`-signed one).

@@ -184,6 +184,14 @@ main() {
 		fetcher=curl
 	elif command -v wget >/dev/null 2>&1; then
 		fetcher=wget
+		# The redirect check below reads GNU Wget 1.x's log; any other wget
+		# (wget2, busybox) cannot be confirmed to have stayed on https, so it
+		# is refused rather than trusted (review installer-release-2, F-3).
+		wv="$(wget --version 2>/dev/null | sed -n 1p)"
+		case "$wv" in
+		"GNU Wget 1."*) ;;
+		*) die "this wget is not GNU Wget 1.x (it says: ${wv:-nothing}), whose log install.sh checks for a redirect to http://; install curl ($(pkg_hint curl curl))" ;;
+		esac
 	else
 		die "curl or wget is required: $(pkg_hint curl curl)"
 	fi

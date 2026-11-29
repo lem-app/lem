@@ -124,7 +124,7 @@ su -l "$U" -c 'mkdir -p ~/.lem ~/.ssh ~/.config/systemd/user && echo keep >~/.le
 case_bootstrap() {
 # ==== bootstrap: install.sh against hostile downloads =======================================
 echo "==> bootstrap"
-mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl"
+mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2"
 printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
 printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
 printf '#!/bin/sh\ncase "$1" in pkeyutl) exit 0;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/okssl/openssl"
@@ -132,13 +132,17 @@ chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl" "$TOOLS/okssl/openssl"
 # A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
 # the restricted cases.
 for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
-  p="$(command -v "$t")" && for d in nossl fips wget okssl; do ln -sf "$p" "$TOOLS/$d/$t"; done
+  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2; do ln -sf "$p" "$TOOLS/$d/$t"; done
 done
 ln -sf "$(command -v wget)" "$TOOLS/wget/wget"
 ln -sf "$(command -v curl)" "$TOOLS/nossl/curl"
 ln -sf "$(command -v curl)" "$TOOLS/fips/curl"
 ln -sf "$(command -v curl)" "$TOOLS/okssl/curl"
 ln -sf /usr/bin/openssl "$TOOLS/wget/openssl"
+ln -sf /usr/bin/openssl "$TOOLS/wget2/openssl"
+# A wget that is not GNU Wget 1.x (wget2 is /usr/bin/wget on current Fedora): F-3.
+printf '#!/bin/sh\ncase "$1" in --version) echo "GNU Wget2 2.1.0 - multithreaded metalink/file/website downloader";; *) exec /usr/bin/wget "$@";; esac\n' >"$TOOLS/wget2/wget"
+chmod 0755 "$TOOLS/wget2/wget"
 chmod -R a+rX "$TOOLS"
 
 before_home="$(home_list)"
@@ -186,6 +190,9 @@ bounded "an endless manifest of unannounced size (wget, S-1)"
 # S-2: an https→http redirect; curl refuses to follow it, wget's is caught.
 hostile "a redirect to http:// (curl, S-2)" redirect-http/v0.1.0 "could not download"
 hostile "a redirect to http:// (wget, S-2)" redirect-http/v0.1.0 "redirected to plain http://" PATH="$TOOLS/wget"
+# F-3: a wget whose log format the redirect check cannot rely on is refused,
+# before anything is downloaded (it would otherwise fetch v0.1.0 here).
+hostile "a wget that is not GNU Wget 1.x (wget2, F-3)" v0.1.0 "is not GNU Wget 1.x" PATH="$TOOLS/wget2"
 # S-3: a pkeyutl that exits 0 without its success line is no verdict.
 hostile "an openssl pkeyutl that exits 0 without saying so (S-3)" h-truncated "does not verify with the pinned key" PATH="$TOOLS/okssl"
 if command -v minisign >/dev/null; then

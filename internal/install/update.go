@@ -67,14 +67,33 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
 	}
 	if fetched {
-		// Fetch it (fetch.go): verified before the tarball is fetched, then
-		// the same path as --from.
+		// Preflight and the lock first, then the fetch inside the session
+		// (review installer-release-2, F-1): no download for a machine
+		// preflight refuses, and no other run's cleanStaging can remove
+		// this run's staging directory while it downloads.
+		f, err := in.preflight(ctx, "")
+		if err != nil {
+			return err
+		}
+		s, err := in.open(ctx, false, false)
+		if err != nil {
+			return err
+		}
+		defer s.close()
 		dir, cleanup, err := in.fetch(ctx, opt.Version, opt.Check)
 		if err != nil {
 			return err
 		}
-		defer cleanup()
+		defer cleanup() // before the lock is released (defers run in reverse)
 		opt.From = dir
+		rel, err := release.ReadDir(in.Keys, opt.From)
+		if err != nil {
+			return err
+		}
+		if opt.Check {
+			return in.check(rel)
+		}
+		return s.finishFromDir(rel, opt, f)
 	}
 	if !filepath.IsAbs(opt.From) {
 		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
@@ -108,6 +127,13 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 		return err
 	}
 	defer s.close()
+	return s.finishFromDir(rel, opt, f)
+}
+
+// finishFromDir is the update under the lock, from the verified release in
+// opt.From: leftover staging cleaned (opt.From kept), an interrupted run
+// finished, then the update itself.
+func (s *session) finishFromDir(rel *release.Release, opt UpdateOptions, f *facts) error {
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}

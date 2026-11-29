@@ -70,10 +70,20 @@ func httpsOnly(c *http.Client) *http.Client {
 // releaseBase is the directory URL the release's files are fetched from:
 // the mirror in Download, or GitHub's latest or named release.
 func (in *Installer) releaseBase(version string) (string, error) {
+	// The version is parsed before it goes into a URL (review
+	// installer-release-2, F-2): nothing but X.Y.Z[-rc.N] reaches a request.
+	var want string
+	if v := strings.TrimPrefix(version, "v"); v != "" {
+		pv, err := release.ParseVersion(v)
+		if err != nil {
+			return "", refuse(ErrFetch, fmt.Sprintf("--version %q is not a release version (vX.Y.Z or vX.Y.Z-rc.N)", version), "")
+		}
+		want = pv.String()
+	}
 	base := in.Download
 	if base == "" {
-		if v := strings.TrimPrefix(version, "v"); v != "" {
-			base = ReleasesURL + "/download/v" + v
+		if want != "" {
+			base = ReleasesURL + "/download/v" + want
 		} else {
 			base = ReleasesURL + "/latest/download"
 		}
