@@ -99,6 +99,13 @@ const (
 	MaxHandshakes         = 256 // control sockets not yet at hello_ack, in all
 	MessagesPerMinute     = 1200
 	SocketsPerSession     = 8
+	// OpsPerSession caps the operation routes one session holds. A route
+	// lasts until its final result (N3), and some never get one: a result
+	// the agent produced with no control session up, or a resend answered
+	// "running" while the first request still runs. Past the cap the
+	// oldest route goes; a page that still waits on it resends and is
+	// answered from the agent's operation log (ADR-0004 §3.4).
+	OpsPerSession = 32
 )
 
 // Router is where the hub registers its routes (server.Core implements it).
@@ -143,6 +150,7 @@ type Hub struct {
 	browsers map[*browserSession]bool
 	conns    map[string]*conn     // cid
 	ops      map[string]*op       // machine ID + "/" + request id
+	opSeq    uint64               // orders ops, oldest first
 	pending  map[string][]revoked // machine ID → revocations its agent has not been sent
 	live     map[*peer]bool       // every socket a handler is serving, authenticated or not
 	closing  bool                 // Close has run: no new socket is served
@@ -172,10 +180,12 @@ type revoked struct {
 	at  time.Time
 }
 
-// op is one relayed operation's routing record, kept until its result is
-// final or its session ends.
+// op is one relayed operation's routing record, kept until a result for
+// its key is final, its session ends, or OpsPerSession newer ones push it
+// out.
 type op struct {
 	requestID, machineID, key, jti, sid string
+	seq                                 uint64
 }
 
 // New returns a hub.

@@ -199,20 +199,16 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	requestID := ulidNow()
-	h.mu.Lock()
-	h.ops[req.MachineID+"/"+requestID] = &op{requestID: requestID, machineID: req.MachineID, key: key,
-		jti: issued.PermitID, sid: p.Session.SID}
-	h.mu.Unlock()
+	h.addOp(&op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID})
 	if !h.sessionLive(ctx, p) {
-		h.mu.Lock()
-		delete(h.ops, req.MachineID+"/"+requestID)
-		h.mu.Unlock()
+		h.dropOp(req.MachineID + "/" + requestID)
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
 	// The exact bytes, as the strict base64url of what arrived.
 	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
 		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
+		h.dropOp(req.MachineID + "/" + requestID)
 		httpx.Problem(w, "unavailable")
 		return
 	}
@@ -229,15 +225,58 @@ func (h *Hub) sessionLive(ctx context.Context, p auth.Principal) bool {
 	return err == nil
 }
 
+// addOp stores an operation's route. A session holds at most
+// OpsPerSession; past that its oldest route is forgotten.
+func (h *Hub) addOp(o *op) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.opSeq++
+	o.seq = h.opSeq
+	var oldest string
+	n := 0
+	for k, x := range h.ops {
+		if x.sid != o.sid {
+			continue
+		}
+		n++
+		if oldest == "" || x.seq < h.ops[oldest].seq {
+			oldest = k
+		}
+	}
+	if n >= OpsPerSession {
+		delete(h.ops, oldest)
+	}
+	h.ops[o.machineID+"/"+o.requestID] = o
+}
+
+func (h *Hub) dropOp(k string) {
+	h.mu.Lock()
+	delete(h.ops, k)
+	h.mu.Unlock()
+}
+
 // operationResult routes an agent's result by (machine, request_id) to the
 // request, then to the sockets of the session that asked. reason goes to
 // the audit only and is never copied into anything relayed.
+//
+// Nothing is kept once relayed: a page that missed a result (its socket
+// was reconnecting, the agent's control session was down) resends the same
+// document under the same key, and the agent answers from its operation
+// log (ADR-0004 §3.4). A final result for a key therefore also ends the
+// session's other routes for that key on that machine, the resends.
 func (h *Hub) operationResult(ctx context.Context, a *agentSession, m *wire.OperationResult) {
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
 	if o != nil && (m.State == "succeeded" || m.State == "failed") {
 		delete(h.ops, k)
+		if m.Key == "" || m.Key == o.key {
+			for k2, x := range h.ops {
+				if x.machineID == o.machineID && x.sid == o.sid && x.key == o.key {
+					delete(h.ops, k2)
+				}
+			}
+		}
 	}
 	var socks []*browserSession
 	if o != nil {
