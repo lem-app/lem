@@ -10,18 +10,16 @@
 #
 # coturn is the one container with host networking, as the ADR requires:
 # 840 relay ports and UDP 3478 behind a stable address. It runs as uid 64534
-# with one capability, NET_BIND_SERVICE, and no other: the image's
-# turnserver carries that file capability, and with it outside the bounding
-# set the kernel refuses to execute the binary at all (measured: "exec
-# /usr/bin/turnserver: operation not permitted"); it is also what lets it
-# bind 443 for turns:. On the host's network the host's
-# net.ipv4.ip_unprivileged_port_start (1024) applies, so that file
-# capability must take effect, and with no-new-privileges the kernel does
-# not grant it (measured on Lightsail, Ubuntu 24.04, Docker 29.10.1: CapEff 0,
-# "Cannot bind TLS/TCP listener socket ... :443: Permission denied"). So
-# coturn alone runs with no-new-privileges:false (an empty list would leave
-# the daemon's default, true, in force), and what it can gain is bounded by
-# its bounding set, exactly NET_BIND_SERVICE (ADR-0006 R1.3). NET_RAW, which
+# with the common hardening, no-new-privileges included, and NET_BIND_SERVICE
+# in its bounding set only so that its binary can be executed at all: the
+# image's turnserver carries that file capability, and with it outside the
+# bounding set the kernel refuses to exec it (measured: "exec
+# /usr/bin/turnserver: operation not permitted"). Under no-new-privileges the
+# file capability never takes effect (CapEff 0), so coturn binds 443 for
+# turns: because the TURN host's provision.sh sets
+# net.ipv4.ip_unprivileged_port_start=443 (ADR-0006 R1.3: on the first
+# deployment the host's 1024 applied on its network and 443 was refused;
+# lem-up refuses to start coturn on a floor above 443). NET_RAW, which
 # ADR-0006 §3.3 names, is dropped. It
 # mounts only its own secret, its own certificate and key, and its
 # configuration, read-only; never lego's account or the Docker socket.
@@ -57,9 +55,8 @@ services:
     image: ${COTURN_IMAGE:?from deploy/pins.env}
     user: "64534:64534"
     network_mode: host
+    # In the bounding set so that turnserver can be executed; never in effect (above).
     cap_add: [NET_BIND_SERVICE]
-    # The file capability must be granted at exec (above): this service only.
-    security_opt: ["no-new-privileges:false"]
     entrypoint: ["sh", "/etc/lem-turn/coturn-entrypoint.sh", "/etc/lem-coturn/turnserver.conf"]
     environment:
       LEM_TURN_REALM: ${LEM_TURN_HOST:?}

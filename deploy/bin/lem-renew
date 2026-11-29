@@ -46,12 +46,21 @@ if ! lem_gate_open; then
 fi
 lem_turn_addresses
 
+# One lem-renew at a time: the timer never runs during a hand-run --fresh.
+install -d -m 0700 "$LEM_STATE_DIR"
+exec 9>"$LEM_STATE_DIR/lem-renew.lock"
+flock -n 9 || lem_die "renew: another lem-renew is running ($LEM_STATE_DIR/lem-renew.lock); nothing done, try again when it ends"
+
 # --fresh: a new certificate from a CA that did not issue the present one
 # (staging, then production: lightsail.md step 8). lego would send the
 # present certificate as ARI's `replaces`, which the other CA refuses ("did
 # not match a known issuer"), and may first sleep at random. So this
-# instance's certificate files are moved aside, lego issues as for a first
-# certificate, and if lego fails they are moved back (nothing is lost).
+# instance's certificate files are moved aside to certificates.replaced/,
+# lego issues as for a first certificate, and unless that ends with a new
+# certificate in place, the EXIT trap moves them back and checks they are
+# back (lego failing, the run killed or hung up on). Nothing here deletes a
+# certificate: certificates.replaced/ is removed only after the new one is
+# in place and parses; one left by an earlier run is put back first.
 fresh=""
 if [ "${1:-}" = --fresh ]; then
   fresh=1
@@ -60,14 +69,47 @@ fi
 certs_sh() { # a shell command on lego's data directory, as lego's user
   lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1" sh "$(lem_cert_name)"
 }
-fresh_restore() {
-  certs_sh 'cd /data && [ ! -e "certificates/$1.crt" ] && for f in certificates.replaced/"$1".*; do [ -e "$f" ] && mv -f "$f" certificates/; done; true'
+cert_ok() { # this instance's certificate is in place and parses
+  local c
+  c="$(lem_cert_cat || true)"
+  grep -q 'BEGIN CERTIFICATE' <<<"$c" || return 1
+  if command -v openssl >/dev/null 2>&1; then openssl x509 -noout <<<"$c" 2>/dev/null; fi
+}
+fresh_restore() { # certificates.replaced/ back into certificates/, where it lacks the certificate
+  certs_sh 'cd /data && if [ ! -e "certificates/$1.crt" ] && [ -e "certificates.replaced/$1.crt" ]; then
+      for f in certificates.replaced/"$1".*; do mv -f "$f" certificates/; done; rmdir certificates.replaced 2>/dev/null; fi; true'
+}
+fresh_done=""
+fresh_on_exit() {
+  local code=$?
+  { [ -n "$fresh" ] && [ -z "$fresh_done" ]; } || return 0
+  trap - EXIT
+  [ "$code" != 0 ] || code=1
+  fresh_restore # the trap's restore
+  if cert_ok; then
+    lem_say "renew: --fresh did not complete; the previous certificate is back in place, nothing reloaded"
+  else
+    lem_say "renew: ERROR: the previous certificate is NOT back: move $(lem_cert_name).* from lego's certificates.replaced/ (/var/lib/lem/lego) into certificates/ by hand"
+  fi
+  exit "$code"
 }
 
 digest() { { lem_cert_cat || true; } | sha256sum | cut -d' ' -f1; }
+if [ -n "$fresh" ]; then
+  # An earlier --fresh that ended before its restore (killed with no trap,
+  # the host down): its certificate goes back first.
+  fresh_restore # a leftover first
+  left="$(certs_sh 'cd /data && if [ -e "certificates.replaced/$1.crt" ]; then echo yes; else echo no; fi')"
+  [ "$left" = no ] ||
+    lem_die "renew: --fresh: lego's certificates.replaced/ still holds $(lem_cert_name), and certificates/ holds one too: keep the right one by hand, then run again"
+fi
 before="$(digest)"
 if [ -n "$fresh" ]; then
-  certs_sh 'cd /data && rm -rf certificates.replaced && mkdir -m 0700 certificates.replaced &&
+  trap fresh_on_exit EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  certs_sh 'cd /data && mkdir -p -m 0700 certificates.replaced &&
     for f in certificates/"$1".*; do [ -e "$f" ] && mv -f "$f" certificates.replaced/; done; true'
   lem_say "renew: --fresh: the present certificate moved aside (certificates.replaced/)"
 fi
@@ -80,17 +122,15 @@ lego_args=()
 if [ "$LEM_ROLE" = cp ] && [ -f "$LEM_ETC/secrets/lego/lego.env" ]; then lego_args+=(--env-file /run/secrets/lego.env); fi
 st=0
 lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@" || st=$?
-if [ "$st" != 0 ]; then
-  if [ -n "$fresh" ]; then
-    fresh_restore
-    lem_say "renew: lego failed; the previous certificate is back in place"
-  fi
-  lem_die "renew: lego failed (exit $st); nothing reloaded"
-fi
-if [ -n "$fresh" ]; then certs_sh 'rm -rf /data/certificates.replaced'; fi
+[ "$st" = 0 ] || lem_die "renew: lego failed (exit $st); nothing reloaded"
 after="$(digest)"
 empty="$(printf '' | sha256sum | cut -d' ' -f1)"
-[ "$after" != "$empty" ] || lem_die "renew: lego finished but there is no certificate"
+{ [ "$after" != "$empty" ] && cert_ok; } || lem_die "renew: lego finished but there is no certificate"
+if [ -n "$fresh" ]; then
+  # The new certificate is in place and parses: only now is the old one dropped.
+  fresh_done=1
+  certs_sh 'rm -rf /data/certificates.replaced'
+fi
 
 if [ "$before" = "$after" ]; then
   lem_say "renew: the certificate is unchanged; nothing reloaded"
