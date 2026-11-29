@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The deployment bundle's test (ADR-0006 R-1): scripts/bundle-test.sh, the
+# same command contributors run locally. It builds the production
+# lem-control image and the test's fakes (the only step with network
+# access), brings up deploy/control/compose.yaml and deploy/turn/compose.yaml
+# with the bundle's own scripts on an internal Docker network around a world
+# of fakes (a throwaway CA, Let's Encrypt's pebble, a Route 53 that enforces
+# the IAM policy, the fake OIDC provider, two machines, the probe), checks
+# the bundle end to end, plants every security-relevant defect and sees its
+# check fail, and tears it all down. No `continue-on-error`.
+
+name: Bundle
+
+on:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: bundle
+    runs-on: ubuntu-24.04
+    # About 25 minutes: the image builds on a cold runner, then the checks,
+    # the plants (two 95-second idle WebSocket runs among them) and six
+    # restores.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the bundle test (scripts/bundle-test.sh)
+        env:
+          BUNDLE_OUT: ${{ runner.temp }}/bundle-out
+        run: ./scripts/bundle-test.sh
+
+      # On failure only: every container's log, the probe runs, the plants
+      # log and the results table.
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/bundle-out
+            !${{ runner.temp }}/bundle-out/stage
+          retention-days: 14
+          if-no-files-found: warn

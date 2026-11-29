@@ -1,0 +1,999 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The deployment bundle's test (ADR-0006 R-1; deploy/test/README.md).
+#
+# Brings up the production compose files, deploy/control/compose.yaml and
+# deploy/turn/compose.yaml, each as its own project with the bundle's own
+# scripts (deploy/bin: lem-renew, lem-up, lem-admin, lem-selfcheck,
+# lem-backup, lem-restore), on one internal network with no route out,
+# around a world of fakes (deploy/test/world.yaml): a throwaway CA, DNS and
+# a Route 53 that enforces the IAM policy the operator attaches (fakeaws),
+# Let's Encrypt's test server (pebble), the fake OIDC provider, two
+# machines and the probe. Then it proves, in order:
+#   - lego obtains both instances' certificates (DNS-01 through the fake
+#     Route 53 with the scoped key; HTTP-01 for the relay) and nginx serves;
+#   - the dashboard loads, the headers, sign-in with signup "allowlist",
+#     both machines enrol, terminals open direct and through the relay with
+#     the production coturn configuration (e2e/probe, TestBundle* and the
+#     baseline tests);
+#   - every container is read-only, unprivileged and limited; no secret is
+#     in an image, a compose file or a container's configuration; every
+#     secret file is 0600 and its reader's;
+#   - the terminator conformance checks, with an echo backend in
+#     lem-control's place; the self-check's warnings and the byte stop;
+#     renewal reloads only on a changed certificate;
+#   - a snapshot, changes after it, and restores from it (hosted: the
+#     snapshot's data directory; self-hosted: lem-backup's tar), each of
+#     ADR-0006 §9.1's steps seen to take;
+#   - for every security-relevant setting, the defect planted in a container
+#     makes its check fail, and the check passes again once it is restored
+#     (the table printed at the end, also in $OUT/plants.txt).
+#
+# Images: lem-e2e/b<name>:dev-<checkout id> (scripts/lib/build.sh), built
+# once with Lem's builder; the pinned images of deploy/pins.env and
+# deploy/test/test-pins.env are pulled. Projects:
+# lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}, torn down on any exit
+# (scripts/e2e-clean.sh --mine finds a killed run's). Output: deploy/test/out
+# (or $BUNDLE_OUT), deleted before a run only if these scripts made it.
+#
+#   scripts/bundle-test.sh
+#   BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh   # the checks without the plants
+# ---------------------------------------------------------------------------
+
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
+set -a
+# shellcheck source=../deploy/pins.env
+. "$REPO_ROOT/deploy/pins.env"
+# shellcheck source=../deploy/test/test-pins.env
+. "$REPO_ROOT/deploy/test/test-pins.env"
+set +a
+
+RUN="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+P="${BUNDLE_PROJECT:-lem-e2e-$LEM_CHECKOUT_ID-bundle-$RUN}"
+WORLD="$P-world" CP="$P-cp" TURN="$P-turn"
+export BUNDLE_WORLD="$WORLD" BUNDLE_WORLD_NET="${WORLD}_world" BUNDLE_TAG="dev-$LEM_CHECKOUT_ID"
+OUT="$(lem_fresh_out "${BUNDLE_OUT:-$REPO_ROOT/deploy/test/out}" "$REPO_ROOT/deploy/test/out")" || exit 1
+STAGE="$OUT/stage"
+mkdir -m 0700 "$STAGE"
+started=$SECONDS
+rc=0
+
+say() { printf '==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+fail() {
+  printf '    FAIL: %s\n' "$*" >&2
+  rc=1
+}
+
+# The results: one row per check and per plant.
+RESULTS="$OUT/plants.txt"
+printf '%-34s | %-44s | %-52s | %s\n' "control" "check" "defect planted" "result" >"$RESULTS"
+row() { printf '%-34s | %-44s | %-52s | %s\n' "$1" "$2" "$3" "$4" >>"$RESULTS"; }
+
+# ---- the network -------------------------------------------------------------
+pick_subnet() {
+  local used n i
+  used="$(lem_used_subnets)" || return 1
+  for i in $(seq 0 99); do
+    n=$(((RANDOM % 200) + 30))
+    if ! grep -q "^172\.30\.$n\." <<<"$used" && ! grep -q '^172\.30\.0\.0/16$\|^172\.16\.0\.0/12$' <<<"$used"; then
+      echo "172.30.$n"
+      return 0
+    fi
+  done
+  echo "bundle: no free 172.30.x.0/24" >&2
+  return 1
+}
+BUNDLE_NET="${BUNDLE_NET:-$(pick_subnet)}" || exit 1
+export BUNDLE_NET
+N="$BUNDLE_NET"
+
+WORLDC=(docker compose --project-name "$WORLD" --file deploy/test/world.yaml)
+CPC=(docker compose --project-name "$CP" --project-directory deploy/control --file deploy/control/compose.yaml
+  --file deploy/test/cp.yaml --env-file deploy/pins.env --env-file "$STAGE/cp.env")
+TURNC=(docker compose --project-name "$TURN" --project-directory deploy/turn --file deploy/turn/compose.yaml
+  --file deploy/test/turn.yaml --env-file deploy/pins.env --env-file "$STAGE/turn.env")
+
+# The bundle's own scripts, as on each instance, pointed at this run.
+cp_x() {
+  env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/cp.env" LEM_PROJECT="$CP" \
+    LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml" LEM_GATE="$STAGE/cp-gate" LEM_ETC="$STAGE/cp-etc" \
+    LEM_STATE_DIR="$STAGE/cp-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes "$@"
+}
+turn_x() {
+  env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/turn.env" LEM_PROJECT="$TURN" \
+    LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml" LEM_GATE="$STAGE/turn-gate" LEM_ETC="$STAGE/turn-etc" \
+    LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" "$@"
+}
+
+# ---- teardown, whatever happens ------------------------------------------------
+cleanup() {
+  local code=$?
+  set +e
+  trap '' INT TERM
+  say "collecting logs into $OUT"
+  for p in world cp turn; do
+    case "$p" in
+      world) c=("${WORLDC[@]}" --profile machines --profile run --profile tools) ;;
+      cp) c=("${CPC[@]}" --profile acme --profile admin) ;;
+      turn) c=("${TURNC[@]}" --profile acme) ;;
+    esac
+    timeout 60 "${c[@]}" logs --no-color --timestamps >"$OUT/$p.log" 2>&1
+  done
+  timeout 60 "${WORLDC[@]}" cp fakeaws:/logs "$OUT/logs" >/dev/null 2>&1
+  if [ -n "${BUNDLE_KEEP:-}" ]; then
+    say "BUNDLE_KEEP: left running; remove with scripts/e2e-clean.sh --mine --yes"
+    cat "$RESULTS"
+    exit 1
+  fi
+  docker rm -f "$CP-echo" "$WORLD-run" >/dev/null 2>&1
+  say "tearing down $P-{world,cp,turn}"
+  for p in "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
+  for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
+  echo
+  cat "$RESULTS"
+  say "wall clock: $((SECONDS - started)) s"
+  lem_checkout_footprint
+  [ "$rc" = 0 ] || code=1
+  exit "$code"
+}
+start_reaper() {
+  local pid=$$
+  (
+    setsid bash -c '
+      trap "" INT TERM HUP
+      while kill -0 "$1" 2>/dev/null; do sleep 2; done
+      '"$(declare -f lem_teardown_project)"'
+      docker rm -f "$3-echo" >/dev/null 2>&1
+      for p in "$3" "$4" "$2"; do lem_teardown_project "$p"; done
+    ' reaper "$pid" "$WORLD" "$CP" "$TURN" </dev/null >/dev/null 2>&1 &
+  )
+}
+trap cleanup EXIT
+trap 'exit 143' INT TERM HUP
+[ -n "${BUNDLE_KEEP:-}" ] || start_reaper
+
+# ---- secrets (the world's compose file names the fake IdP's) ---------------------------
+rnd() { head -c "$1" /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_'; }
+umask 077
+TURN_SECRET="$(rnd 33)"
+OIDC_SECRET="$(rnd 24)"
+AWS_KEY_ID="AKIA$(head -c 10 /dev/urandom | base32 | tr -d '=' | cut -c1-16)"
+AWS_SECRET="$(rnd 30)"
+export BUNDLE_TURN_SECRET="$TURN_SECRET" BUNDLE_OIDC_SECRET="$OIDC_SECRET" BUNDLE_AWS_KEY_ID="$AWS_KEY_ID"
+SECRETS=("$TURN_SECRET" "$OIDC_SECRET" "$AWS_SECRET")
+mkdir -p "$STAGE/cp-secrets-control" "$STAGE/cp-secrets-lego" "$STAGE/turn-secrets" "$STAGE/cp-etc/control" \
+  "$STAGE/empty" "$STAGE/lego-empty/certificates" "$STAGE/world-fakeaws" "$STAGE/cp-gate" "$STAGE/turn-gate" \
+  "$STAGE/netstats" "$STAGE/plant"
+printf '%s' "$TURN_SECRET" >"$STAGE/cp-secrets-control/turn-secret"
+printf '%s' "$OIDC_SECRET" >"$STAGE/cp-secrets-control/oidc-client-secret"
+printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$AWS_KEY_ID" "$AWS_SECRET" >"$STAGE/cp-secrets-lego/aws-credentials"
+printf '%s' "$TURN_SECRET" >"$STAGE/turn-secrets/turn-secret"
+printf '0\n' >"$STAGE/netstats/rx_bytes"
+printf '0\n' >"$STAGE/netstats/tx_bytes"
+umask 022
+
+# ---- images ------------------------------------------------------------------------
+say "building images (lem-e2e/b*:$BUNDLE_TAG, builder $LEM_BUILDER)"
+lem_builder
+IMAGES="$(lem_compose_build "${WORLDC[@]}" --profile build --profile machines --profile run --profile tools)"
+lem_after_build
+printf '%s\n' "$IMAGES" | sed 's/^/==> image /'
+CONTROL_IMAGE="$(awk -v t="lem-e2e/bcontrol:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES")"
+[[ "$CONTROL_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: the lem-control image was not built" >&2; exit 1; }
+image_of() { awk -v t="lem-e2e/b$1:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES"; }
+say "pulling the pinned images"
+for i in "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE" "$DEBIAN_IMAGE"; do docker pull -q "$i" >/dev/null; done
+check_images() {
+  lem_check_images "$IMAGES" "$WORLD" ||
+    { echo "bundle: ABORTING before $1: the images changed under this run" >&2; exit 1; }
+}
+
+# ---- the variables files, the volumes -------------------------------------------------
+
+common_env() {
+  cat <<EOF
+LEM_APP_HOST=app.lem.test
+LEM_ORIGIN_SUFFIX=u.lem.test
+LEM_TURN_HOST=turn.lem.test
+LEM_ACME_EMAIL=owner@lem.test
+LEM_ACME_SERVER=https://pebble.lem.test:14000/dir
+LEM_MAINTENANCE_CALENDAR="Sun *-*-* 03:00:00 UTC"
+LEM_CERT_WARN_DAYS=14
+LEM_DISK_WARN_PCT=100
+EOF
+}
+{
+  echo "LEM_ROLE=cp"
+  common_env
+  cat <<EOF
+LEM_CONTROL_IMAGE=$CONTROL_IMAGE
+LEM_SIGNUP=allowlist
+LEM_PROVIDERS=oidc
+LEM_OIDC_SLUG=idp
+LEM_OIDC_ISSUER=https://idp.lem.test
+LEM_OIDC_CLIENT_ID=lem-bundle
+LEM_OIDC_DISPLAY_NAME="Test IdP"
+LEM_OIDC_EMAIL_TRUSTED=true
+LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
+EOF
+} >"$STAGE/cp.env"
+{
+  echo "LEM_ROLE=turn"
+  common_env
+  cat <<EOF
+LEM_TURN_PUBLIC_IP=$N.30
+LEM_TURN_PRIVATE_IP=$N.30
+LEM_TURN_TOTAL_QUOTA=160
+LEM_TURN_DENIED_PEERS=
+LEM_TURN_ALLOWED_PEERS=$N.0-$N.255
+LEM_BYTE_STOP_GB=900
+LEM_WARN_PORT=9201
+EOF
+} >"$STAGE/turn.env"
+setenv() { # file KEY value: replace one line of a variables file
+  sed -i "s|^$2=.*|$2=$3|" "$1"
+}
+
+# vol PROJECT NAME: the project's named volume, created with compose's
+# labels (so compose adopts it, and the teardown removes it).
+vol() {
+  local name="${1}_$2"
+  docker volume inspect "$name" >/dev/null 2>&1 ||
+    docker volume create --label "com.docker.compose.project=$1" --label "com.docker.compose.volume=$2" \
+      --label "$LEM_LABEL=bundle" "$name" >/dev/null
+  echo "$name"
+}
+# seed PROJECT NAME SRC UID:GID DIRMODE FILEMODE: the volume's content
+# replaced by SRC's, as a tar stream (no bind mount), owned and moded.
+seed() {
+  local v
+  v="$(vol "$1" "$2")"
+  tar -C "$3" -cf - . | docker run --rm -i --network none --label "$LEM_LABEL=bundle" -v "$v:/dst" "$DEBIAN_IMAGE" \
+    sh -c 'find /dst -mindepth 1 -delete && tar -xf - -C /dst --no-same-owner && chown -R "$1" /dst &&
+      find /dst -type d -exec chmod "$2" {} + && find /dst -type f -exec chmod "$3" {} +' sh "$4" "$5" "$6"
+}
+# in_vol PROJECT NAME CMD...: a shell command on the volume, as root.
+in_vol() {
+  local v
+  v="$(vol "$1" "$2")"
+  shift 2
+  docker run --rm -i --network none --label "$LEM_LABEL=bundle" -v "$v:/d" "$DEBIAN_IMAGE" sh -c "$@"
+}
+
+say "project $P on $N.0/24"
+cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json"
+seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
+cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json"
+seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
+seed_cp_config
+seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
+seed "$CP" control-secrets "$STAGE/cp-secrets-control" 10001:10001 0700 0600
+seed "$CP" control-data "$STAGE/empty" 10001:10001 0700 0600
+seed "$CP" lego-secrets "$STAGE/cp-secrets-lego" 101:101 0700 0600
+seed "$CP" lego-data "$STAGE/lego-empty" 101:101 0700 0600
+seed "$CP" gate "$STAGE/empty" 0:0 0755 0644
+seed "$TURN" turn-bundle deploy/turn 0:0 0755 0644
+seed "$TURN" coturn-template deploy/coturn 0:0 0755 0644
+seed "$TURN" nginx-conf deploy/nginx 0:0 0755 0644
+seed "$TURN" turn-secrets "$STAGE/turn-secrets" 65534:65534 0700 0600
+seed "$TURN" lego-data "$STAGE/lego-empty" 65534:65534 0700 0600
+seed "$TURN" gate "$STAGE/empty" 0:0 0755 0644
+
+# ---- the world -----------------------------------------------------------------------
+say "starting the world (DNS and Route 53, pebble, the IdP)"
+check_images up
+"${WORLDC[@]}" up --detach --quiet-pull tools fakeaws pebble wedge idp
+tb() { "${WORLDC[@]}" run --rm --no-deps -T toolbox "$@"; }
+for i in $(seq 1 60); do
+  tb curl -fsS -o /dev/null --cacert /certs/world-ca.crt https://pebble.lem.test:14000/dir 2>/dev/null && break
+  [ "$i" = 60 ] && { echo "bundle: pebble never answered" >&2; exit 1; }
+  sleep 1
+done
+
+# ---- certificates: lego, as lem-renew runs it -----------------------------------------
+say "certificates: lem-renew on the CP (DNS-01, Route 53) and the TURN instance (HTTP-01)"
+if cp_x deploy/bin/lem-renew >"$OUT/renew-cp.log" 2>&1; then row "certificates (CP)" "lem-renew: DNS-01 via the scoped key" "-" "pass"; else
+  cat "$OUT/renew-cp.log" >&2; fail "CP certificate"; row "certificates (CP)" "lem-renew: DNS-01 via the scoped key" "-" "FAIL"; exit 1; fi
+if turn_x deploy/bin/lem-renew >"$OUT/renew-turn.log" 2>&1; then row "certificates (TURN)" "lem-renew: HTTP-01" "-" "pass"; else
+  cat "$OUT/renew-turn.log" >&2; fail "TURN certificate"; row "certificates (TURN)" "lem-renew: HTTP-01" "-" "FAIL"; exit 1; fi
+# Pebble's root joins the world's CA: what the machines and the probe trust.
+tb sh -c 'curl -fsS --cacert /certs/world-ca.crt https://pebble.lem.test:15000/roots/0 >/tmp/root.pem &&
+  cat /certs/world-ca.crt /tmp/root.pem >/certs/ca.crt.new && mv /certs/ca.crt.new /certs/ca.crt'
+
+# The Route 53 calls lego made, as the fake decided them by the policy.
+lego_calls="$("${WORLDC[@]}" exec -T fakeaws cat /logs/fakeaws.log | grep '"event":"iam.decision"' || true)"
+if [ -n "$lego_calls" ] && ! grep -q '"allowed":false' <<<"$lego_calls" &&
+  grep -q 'ChangeResourceRecordSets' <<<"$lego_calls"; then
+  row "Route 53 policy (lego's needs)" "every call lego made allowed" "-" "pass"
+  note "lego's Route 53 calls: $(grep -o '"action":"[^"]*"' <<<"$lego_calls" | sort | uniq -c | tr '\n' ' ')"
+  grep -o '"route53:ChangeResourceRecordSetsActions":\[[^]]*\]' <<<"$lego_calls" | sort -u | sed 's/^/    /'
+else
+  fail "lego's Route 53 calls: $lego_calls"
+  row "Route 53 policy (lego's needs)" "every call lego made allowed" "-" "FAIL"
+fi
+
+# ---- the stacks, as lem-up starts them --------------------------------------------------
+say "starting the CP and TURN stacks (lem-up)"
+cp_x deploy/bin/lem-up >"$OUT/up-cp.log" 2>&1 || { cat "$OUT/up-cp.log" >&2; exit 1; }
+turn_x deploy/bin/lem-up >"$OUT/up-turn.log" 2>&1 || { cat "$OUT/up-turn.log" >&2; exit 1; }
+wait_healthz() {
+  local i err
+  for i in $(seq 1 90); do
+    err="$(tb curl -fsS -o /dev/null --cacert /certs/ca.crt https://app.lem.test/healthz 2>&1)" && return 0
+    sleep 1
+  done
+  echo "bundle: https://app.lem.test/healthz never answered 200: $err" >&2
+  return 1
+}
+wait_healthz
+# coturn from the production entrypoint and template: running, the pinned
+# version, and nothing in its log coturn warns about (TestCoturn's rule).
+coturn_clean() {
+  local log="" i version="${COTURN_IMAGE#*:}"
+  version="${version%%@*}"
+  for i in $(seq 1 30); do
+    log="$(docker logs "$TURN-coturn-1" 2>&1 || true)"
+    grep -q 'Coturn Version' <<<"$log" && break
+    sleep 1
+  done
+  sleep 3
+  [ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$TURN-coturn-1")" = "true 0" ] ||
+    { echo "coturn is not running steadily: $(tail -3 <<<"$log")"; return 1; }
+  grep -q "Coturn Version Coturn-$version " <<<"$log" || { echo "coturn's log does not show $version"; return 1; }
+  if grep -E 'Bad configuration format|CONFIG: Unknown argument|CONFIG ERROR|option is deprecated' <<<"$log"; then return 1; fi
+}
+if out="$(coturn_clean 2>&1)"; then row "coturn from the production template" "running, 4.19.2, no configuration warning" "-" "pass"
+else fail "coturn: $out"; row "coturn from the production template" "running, 4.19.2, no configuration warning" "-" "FAIL"; fi
+
+# ---- containment: the harness's own rules, on what Docker created --------------------------
+say "checking containment"
+containment() {
+  local p id name bad=0 ids
+  for net in "${WORLD}_world" "${CP}_edge"; do
+    [ "$(docker network inspect --format '{{.Internal}}' "$net")" = true ] || { echo "containment: $net is not internal" >&2; bad=1; }
+  done
+  for p in "$WORLD" "$CP" "$TURN"; do
+    ids="$(docker ps -q --filter "label=com.docker.compose.project=$p")"
+    for id in $ids; do
+      read -r name priv mode ports mounts < <(docker inspect --format \
+        '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}},{{end}}' "$id")
+      [ "$priv" = false ] || { echo "containment: $name is privileged" >&2; bad=1; }
+      [ "$ports" = 0 ] || { echo "containment: $name publishes ports" >&2; bad=1; }
+      case "$mode" in host) echo "containment: $name uses host networking" >&2; bad=1 ;; esac
+      for m in ${mounts//,/ }; do
+        case "$m" in volume | tmpfs) ;; *) echo "containment: $name has a $m mount" >&2; bad=1 ;; esac
+      done
+    done
+  done
+  return "$bad"
+}
+if containment; then note "containment: ok"; else fail "containment"; exit 1; fi
+
+# ---- hardening: every container of both stacks ------------------------------------------------
+# hardening PROJECT prints one line per violation; nothing means none.
+hardening() {
+  local id
+  for id in $(docker ps -q --filter "label=com.docker.compose.project=$1"); do
+    docker inspect --format '{{.Name}}|{{.HostConfig.ReadonlyRootfs}}|{{json .HostConfig.CapDrop}}|{{json .HostConfig.CapAdd}}|{{json .HostConfig.SecurityOpt}}|{{.Config.User}}|{{.HostConfig.Memory}}|{{.HostConfig.PidsLimit}}|{{.HostConfig.LogConfig.Type}}|{{index .HostConfig.LogConfig.Config "max-size"}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Privileged}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}},{{end}}|{{.Config.Labels}}' "$id"
+  done | while IFS='|' read -r name ro capdrop capadd secopt user mem pids logtype logsize restart priv nets labels; do
+    name="${name#/}"
+    [ "$ro" = true ] || echo "read-only: $name has a writable root file system"
+    [[ "$capdrop" == *'"ALL"'* ]] || echo "cap_drop: $name does not drop every capability ($capdrop)"
+    # coturn's one capability: its image's binary carries it as a file
+    # capability, and cannot be executed without it (deploy/turn/compose.yaml).
+    case "$name:$capadd" in
+      *-coturn-1:'["CAP_NET_BIND_SERVICE"]' | *-coturn-1:'["NET_BIND_SERVICE"]') ;;
+      *:null | *:'[]') ;;
+      *) echo "cap_add: $name adds $capadd" ;;
+    esac
+    [[ "$secopt" == *no-new-privileges* ]] || echo "no-new-privileges: $name may gain privileges ($secopt)"
+    case "$user" in "" | 0 | 0:* | root | root:*) echo "user: $name runs as root ($user)" ;; esac
+    [ "${mem:-0}" -gt 0 ] || echo "mem_limit: $name has no memory limit"
+    [ "${pids:-0}" -gt 0 ] || echo "pids_limit: $name has no process limit"
+    [ "$logtype" = json-file ] && [ -n "$logsize" ] && [ "$logsize" != "<no value>" ] || echo "logging: $name's log is not rotated ($logtype $logsize)"
+    [ "$restart" = unless-stopped ] || echo "restart: $name restarts $restart"
+    [ "$priv" = false ] || echo "privileged: $name"
+  done
+}
+# The production files themselves, without the test's override (in the
+# test, nginx's, lem-control's and lego's outward networks are one): host
+# networking for coturn alone, ports only where the ADR has them,
+# lem-control on the edge and outbound networks only and alone on
+# outbound, the edge holding nginx and lem-control only, no Docker socket,
+# every image pinned by digest. STATIC_CP: the CP file to check.
+STATIC_CP=deploy/control/compose.yaml
+static_checks() {
+  local f="$STAGE/static.json"
+  docker compose --project-name static --project-directory deploy/control --file "$STATIC_CP" \
+    --env-file deploy/pins.env --env-file "$STAGE/cp.env" --profile acme --profile admin config --format json >"$f.cp"
+  docker compose --project-name static --project-directory deploy/turn --file deploy/turn/compose.yaml \
+    --env-file deploy/pins.env --env-file "$STAGE/turn.env" --profile acme config --format json >"$f.turn"
+  cat "$f.cp" "$f.turn" | docker run --rm -i --network none "$(image_of tools)" \
+    jq -r --slurp '
+      def svc: .[] | .services | to_entries[];
+      def on($n): [.[0].services | to_entries[] | select((.value.networks // {}) | has($n)) | .key] | sort;
+      ([svc | select(.value.network_mode == "host") | .key] | if . != ["coturn"] then "host networking: \(.)" else empty end),
+      ([svc | select(.value.ports != null) | "\(.key):\([.value.ports[].published] | sort | join(","))"] | sort |
+        if . != ["lego:80", "nginx:443,80", "warn:9201"] then "published ports: \(.)" else empty end),
+      ((.[0].services.control.networks // {} | keys | sort) | if . != ["edge", "outbound"] then "control networks: \(.)" else empty end),
+      (on("outbound") | if . != ["control"] then "on the outbound network: \(.)" else empty end),
+      (on("edge") | if . != ["control", "nginx"] then "on the edge network: \(.)" else empty end),
+      (on("public") | if . != ["nginx"] then "on the public network: \(.)" else empty end),
+      (svc | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | "docker socket: \(.key)"),
+      (svc | select(.value.image | test("@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$") | not) | "not pinned: \(.key) \(.value.image)"),
+      (svc | select(.value.privileged == true) | "privileged: \(.key)")'
+}
+out="$(static_checks)"
+if [ -z "$out" ]; then row "the production compose files" "coturn alone on host networking; ports; pins" "-" "pass"; else
+  fail "$out"; row "the production compose files" "coturn alone on host networking; ports; pins" "-" "FAIL"; fi
+out="$(hardening "$CP"; hardening "$TURN")"
+if [ -z "$out" ]; then row "container hardening (all)" "inspect every container" "-" "pass"; else
+  fail "$out"; row "container hardening (all)" "inspect every container" "-" "FAIL"; fi
+
+# ---- secrets: never in an image, a compose file or a container's settings -----------------------
+# scan_secrets prints where a secret value was found.
+scan_secrets() {
+  local s f id img found=""
+  local grep_args=()
+  for s in "${SECRETS[@]}"; do grep_args+=(-e "$s"); done
+  for f in deploy/control/compose.yaml deploy/turn/compose.yaml deploy/test/cp.yaml deploy/test/turn.yaml \
+    deploy/pins.env "$STAGE/cp.env" "$STAGE/turn.env" "$STAGE/cp-etc/control/control.json" "$STAGE/world-fakeaws/route53-acme-policy.json"; do
+    grep -qF "${grep_args[@]}" "$f" && found="$found compose-or-config:$f"
+  done
+  { "${CPC[@]}" --profile acme --profile admin config; "${TURNC[@]}" --profile acme config; } 2>/dev/null |
+    grep -qF "${grep_args[@]}" && found="$found compose-config"
+  for id in $(docker ps -aq --filter "label=com.docker.compose.project=$CP") $(docker ps -aq --filter "label=com.docker.compose.project=$TURN"); do
+    docker inspect --format '{{json .Config}}{{json .HostConfig.Binds}}' "$id" | grep -qF "${grep_args[@]}" &&
+      found="$found container:$(docker inspect --format '{{.Name}}' "$id")"
+  done
+  for img in "$@"; do
+    { docker image inspect "$img"; docker history --no-trunc "$img"; docker image save "$img"; } 2>/dev/null |
+      grep -qaF "${grep_args[@]}" && found="$found image:$img"
+  done
+  echo "$found"
+}
+IMAGES_DEPLOYED=("$CONTROL_IMAGE" "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE")
+out="$(scan_secrets "${IMAGES_DEPLOYED[@]}")"
+if [ -z "$out" ]; then row "no secret in images or compose" "grep every layer, file, config, container" "-" "pass"; else
+  fail "secrets found:$out"; row "no secret in images or compose" "grep every layer, file, config, container" "-" "FAIL"; fi
+
+# secret_modes prints every secret file that is not 0600 and its reader's.
+secret_modes() {
+  "${CPC[@]}" exec -T control sh -c 'stat -c "%a %u %n" /run/secrets/* /var/lib/lem-control/permit-signing.key' | awk '$1 != "600" || $2 != "10001"'
+  "${CPC[@]}" exec -T nginx sh -c 'stat -c "%a %u %n" /etc/nginx/tls/cp.key' | awk '$1 != "600" || $2 != "101"'
+  "${CPC[@]}" --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c 'stat -c "%a %u %n" /run/secrets/aws-credentials /data/certificates/cp.key' |
+    awk '$1 != "600" || $2 != "101"'
+  "${TURNC[@]}" exec -T coturn sh -c 'stat -c "%a %u %n" /run/secrets/turn-secret /etc/coturn/tls/turn.key /tmp/turnserver.conf' |
+    awk '$1 != "600" || $2 != "65534"'
+}
+out="$(secret_modes 2>&1 || true)"
+if [ -z "$out" ]; then row "secret files 0600, their reader's" "stat in each container" "-" "pass"; else
+  fail "secret modes: $out"; row "secret files 0600, their reader's" "stat in each container" "-" "FAIL"; fi
+
+# ---- the owner allows the test's users, with the bundle's lem-admin --------------------------------
+say "lem-admin allow (the owner, before anyone signs in)"
+for u in alice@lem.test bob@lem.test; do cp_x deploy/bin/lem-admin allow idp "$u" >>"$OUT/admin.log"; done
+
+# ---- the probe ------------------------------------------------------------------------------------
+# serve_requests answers the probe's harness requests (e2e/probe Ask).
+serve_requests() {
+  local req id action res
+  while [ "$(docker inspect --format '{{.State.Running}}' "$WORLD-run" 2>/dev/null)" = true ]; do
+    for req in $("${WORLDC[@]}" exec -T fakeaws sh -c 'cd /logs/ctl 2>/dev/null && ls *.req 2>/dev/null' || true); do
+      id="${req%.req}"
+      action="$("${WORLDC[@]}" exec -T fakeaws cat "/logs/ctl/$req" | tr -d '\r\n')"
+      case "$action" in
+        "bundle snapshot") say "asked: $action"; if snapshot >>"$OUT/snapshot.log" 2>&1; then res=ok; else res=failed; fi ;;
+        *) res="refused: not on the list" ;;
+      esac
+      "${WORLDC[@]}" exec -T fakeaws sh -c 'echo "$1" >"/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"
+    done
+    sleep 1
+  done
+}
+# probe NAME [ENV=value...] -- TEST-ARGS: one probe run; its log in
+# $OUT/probe-NAME.log; its exit status.
+probe() {
+  local name="$1" envs=() code
+  shift
+  while [ "$1" != -- ]; do envs+=(-e "$1"); shift; done
+  shift
+  check_images "probe $name"
+  docker rm -f "$WORLD-run" >/dev/null 2>&1 || true
+  "${WORLDC[@]}" run --detach --no-deps --name "$WORLD-run" "${envs[@]}" probe -test.v -test.timeout 20m "$@" >/dev/null
+  serve_requests
+  code="$(docker inspect --format '{{.State.ExitCode}}' "$WORLD-run")"
+  docker logs "$WORLD-run" >"$OUT/probe-$name.log" 2>&1
+  docker rm -f "$WORLD-run" >/dev/null 2>&1
+  return "$code"
+}
+# verdict NAME TEST: pass or FAIL for one (sub)test in probe-NAME.log.
+verdict() {
+  if grep -qE -- "^ *--- PASS: $2( |$)" "$OUT/probe-$1.log"; then echo pass
+  elif grep -qE -- "^ *--- FAIL: $2( |$)" "$OUT/probe-$1.log"; then echo FAIL
+  else echo "not run"; fi
+}
+
+say "the machines enrol; the main probe run"
+check_images machines
+"${WORLDC[@]}" --profile machines up --detach --quiet-pull a-tmux a-agent a-app b-tmux b-agent b-app
+MAIN='^(TestSignIn|TestEnrollmentAndMachinesOnline|TestTerminals|TestBundleTLS|TestBundleHeaders|TestBundleSignUp|TestBundleRelayDeniesInward)$'
+probe main -- -test.run "$MAIN" || fail "the main probe run (probe-main.log)"
+grep -E -- '--- (PASS|FAIL|SKIP)' "$OUT/probe-main.log" | sed 's/^/    /'
+for t in TestSignIn TestEnrollmentAndMachinesOnline "TestTerminals/a/relay" "TestTerminals/b/relay" "TestTerminals/a/auto"; do
+  row "baseline through the bundle" "$t" "-" "$(verdict main "$t")"
+done
+
+# Driver-side checks on what the main run did.
+query_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c LEMQUERYMARK || true; }
+callback_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c '"path":"/auth/callback/idp"' || true; }
+if [ "$(query_in_log)" = 0 ] && [ "$(callback_in_log)" -gt 0 ]; then row "access log: no query string" "nginx log after a callback with ?code=" "-" "pass"
+else fail "nginx's access log shows a query string (or no callback at all)"; row "access log: no query string" "nginx log after a callback with ?code=" "-" "FAIL"; fi
+if ! cp_x deploy/bin/lem-admin list 2>/dev/null | grep -qw carol; then row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "pass"
+else fail "carol has a users row"; row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "FAIL"; fi
+probe healthz BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz 200"
+
+# The forbidden Route 53 changes, with lego's key, refused by the policy.
+r53() { # action name type → HTTP status
+  tb curl -s -o /dev/null -w '%{http_code}' -X POST \
+    -H "Authorization: AWS4-HMAC-SHA256 Credential=$AWS_KEY_ID/20261129/us-east-1/route53/aws4_request, SignedHeaders=host, Signature=00" \
+    --data "<?xml version=\"1.0\"?><ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><ChangeBatch><Changes><Change><Action>$1</Action><ResourceRecordSet><Name>$2</Name><Type>$3</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>$4</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>" \
+    http://fakeaws.lem.test:8080/2013-04-01/hostedzone/ZLEMBUNDLETEST/rrset/
+}
+r53_types() { [ "$(r53 UPSERT app.lem.test. A 192.0.2.66)" = 403 ]; }
+r53_names() { [ "$(r53 UPSERT _acme-challenge.turn.lem.test. TXT '"x"')" = 403 ]; }
+r53_actions() { [ "$(r53 CREATE _acme-challenge.app.lem.test. TXT '"x"')" = 403 ]; }
+
+# ---- plants: each control's check must fail with its defect, and pass again -----------------------
+# plant CONTROL CHECK-NAME DEFECT PLANT-FN RESTORE-FN CHECK-FN
+# CHECK-FN succeeds when the control holds.
+plant() {
+  local control="$1" check="$2" defect="$3" plantf="$4" restoref="$5" checkf="$6" before after during
+  if "$checkf" >>"$OUT/plants.log" 2>&1; then before=pass; else before=FAIL; fi
+  if [ -n "${BUNDLE_SKIP_PLANTS:-}" ]; then
+    row "$control" "$check" "(plants skipped)" "$before"
+    [ "$before" = pass ] || fail "$control: $check"
+    return
+  fi
+  echo "--- plant: $control: $defect" >>"$OUT/plants.log"
+  "$plantf" >>"$OUT/plants.log" 2>&1 || { fail "$control: planting failed"; row "$control" "$check" "$defect" "PLANT FAILED"; "$restoref" >>"$OUT/plants.log" 2>&1; return; }
+  if "$checkf" >>"$OUT/plants.log" 2>&1; then during=pass; else during=FAIL; fi
+  "$restoref" >>"$OUT/plants.log" 2>&1 || fail "$control: restoring failed"
+  if "$checkf" >>"$OUT/plants.log" 2>&1; then after=pass; else after=FAIL; fi
+  local verdict="before $before, planted $during, restored $after"
+  if [ "$before" = pass ] && [ "$during" = FAIL ] && [ "$after" = pass ]; then
+    row "$control" "$check" "$defect" "ok ($verdict)"
+  else
+    fail "$control: $check: $verdict"
+    row "$control" "$check" "$defect" "WRONG ($verdict)"
+  fi
+}
+# A probe subtest as a check function: check_probe NAME RUN-REGEX SUBTEST [ENV...]
+check_probe() {
+  local name="$1" run="$2" sub="$3"
+  shift 3
+  probe "$name" "$@" -- -test.run "$run" >/dev/null 2>&1 || true
+  [ "$(verdict "$name" "$sub")" = pass ]
+}
+
+# nginx: a planted copy of deploy/nginx, seeded into the volume, nginx restarted.
+nginx_plant() { # sed-expression file
+  rm -rf "$STAGE/plant/nginx"
+  cp -r deploy/nginx "$STAGE/plant/nginx"
+  sed -i "$1" "$STAGE/plant/nginx/$2"
+  if cmp -s "deploy/nginx/$2" "$STAGE/plant/nginx/$2"; then echo "plant: $1 changed nothing in $2"; return 1; fi
+  seed "$CP" nginx-conf "$STAGE/plant/nginx" 0:0 0755 0644
+  "${CPC[@]}" restart nginx >/dev/null
+  sleep 2
+}
+nginx_restore() {
+  seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
+  "${CPC[@]}" restart nginx >/dev/null
+  sleep 2
+  wait_healthz
+}
+T=deploy/nginx/templates/lem.conf.template
+p_hsts() { nginx_plant '/Strict-Transport-Security/d' templates/lem.conf.template; }
+p_reject() { nginx_plant '/ssl_reject_handshake on;/d' templates/lem.conf.template; }
+p_xfo() { nginx_plant 's|^\(    add_header Strict-Transport-Security.*\)$|\1\n    add_header X-Frame-Options DENY always;|' templates/lem.conf.template; }
+p_redirect() { nginx_plant '0,/return 444;/s|return 444;|return 301 https://${LEM_APP_HOST}$request_uri;|' templates/lem.conf.template; }
+p_tls() { nginx_plant 's|ssl_protocols TLSv1.2 TLSv1.3;|ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3;\nssl_conf_command MinProtocol TLSv1;\nssl_ciphers DEFAULT:@SECLEVEL=0;|; /^ssl_ciphers ECDHE/d' templates/lem.conf.template; }
+p_log() { nginx_plant 's|"path":"$uri"|"path":"$request_uri"|' nginx.conf; }
+p_healthz() { nginx_plant '/if (-f \/run\/lem\/warning)/,+2d' templates/lem.conf.template; }
+p_limit() { nginx_plant '/limit_req zone=/d' templates/lem.conf.template; }
+p_host() { nginx_plant 's|proxy_set_header Host $http_host;|proxy_set_header Host $host;|' lem-proxy.inc; }
+p_realip() { nginx_plant '/proxy_set_header X-Real-IP/d' lem-proxy.inc; }
+p_cookie() { nginx_plant '/proxy_set_header Cookie "";/d' templates/lem.conf.template; }
+p_headers() { nginx_plant 's|large_client_header_buffers 4 1m;|large_client_header_buffers 8 64k;|' templates/lem.conf.template; }
+p_origin() { nginx_plant 's|^proxy_redirect off;|proxy_redirect off;\nproxy_set_header Origin "https://app.lem.test";|' lem-proxy.inc; }
+p_timeout() { nginx_plant 's|proxy_read_timeout 3600s;|proxy_read_timeout 60s;|' lem-proxy.inc; }
+
+c_hsts() { check_probe hsts '^TestBundleHeaders$' 'TestBundleHeaders/hsts-app' && [ "$(verdict hsts TestBundleHeaders/hsts-label)" = pass ]; }
+c_reject() { check_probe reject '^TestBundleTLS$' 'TestBundleTLS/reject-unknown-name'; }
+c_tls() { check_probe tls '^TestBundleTLS$' 'TestBundleTLS/protocols'; }
+c_xfo() { check_probe xfo '^TestBundleHeaders$' 'TestBundleHeaders/cp-headers-unchanged'; }
+c_redirect() { check_probe redirect '^TestBundleHeaders$' 'TestBundleHeaders/redirect-app-only'; }
+c_log() {
+  local before
+  before="$(query_in_log)"
+  probe logmark -- -test.run '^TestBundleHeaders$/^query-mark$' >/dev/null 2>&1 || true
+  [ "$(query_in_log)" = "$before" ]
+}
+c_limit() { check_probe limit '^TestBundleRateLimit$' 'TestBundleRateLimit'; }
+
+say "plants: TLS and response headers"
+plant "HSTS (app and label hosts)" "TestBundleHeaders/hsts-*" "add_header Strict-Transport-Security removed" p_hsts nginx_restore c_hsts
+plant "unknown names refused (TLS)" "TestBundleTLS/reject-unknown-name" "ssl_reject_handshake removed" p_reject nginx_restore c_reject
+plant "TLS 1.2+ only" "TestBundleTLS/protocols" "ssl_protocols TLSv1 TLSv1.1 added, SECLEVEL 0" p_tls nginx_restore c_tls
+plant "CP response headers unchanged" "TestBundleHeaders/cp-headers-unchanged" "add_header X-Frame-Options DENY" p_xfo nginx_restore c_xfo
+plant "port 80: the app host only" "TestBundleHeaders/redirect-app-only" "default port-80 server redirects too" p_redirect nginx_restore c_redirect
+plant "access log without query" "nginx log after ?code=LEMQUERYMARK" "log_format path \$request_uri" p_log nginx_restore c_log
+plant "limit_req on static paths" "TestBundleRateLimit" "limit_req lines removed" p_limit nginx_restore c_limit
+
+# The terminator's request side, with the echo backend in lem-control's place.
+echo_on() {
+  "${CPC[@]}" stop control >/dev/null
+  docker run --detach --name "$CP-echo" --network "${CP}_edge" --network-alias control --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --user 10001:10001 --label "com.docker.compose.project=$CP" --label "$LEM_LABEL=bundle" \
+    --entrypoint fakeaws "$(awk -v t="lem-e2e/bfakeaws:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES")" echo >/dev/null
+  "${CPC[@]}" kill --signal HUP nginx >/dev/null
+  sleep 3
+}
+echo_off() {
+  docker rm -f "$CP-echo" >/dev/null
+  "${CPC[@]}" start control >/dev/null
+  "${CPC[@]}" kill --signal HUP nginx >/dev/null
+  wait_healthz
+}
+ec() { check_probe "echo-$1" '^TestBundleTerminator$' "TestBundleTerminator/$1" BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
+c_host() { ec host-verbatim; }
+c_realip() { ec x-real-ip; }
+c_cookie() { ec cookie-label-stripped && [ "$(verdict echo-cookie-label-stripped TestBundleTerminator/cookie-app-passed)" = pass ]; }
+c_headers() { ec big-cookie-h1 && [ "$(verdict echo-big-cookie-h1 TestBundleTerminator/big-cookie-h2)" = pass ]; }
+c_origin() { ec request-headers-unchanged; }
+c_idle() { check_probe idle '^TestBundleTerminatorIdle$' 'TestBundleTerminatorIdle' BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
+say "plants: the terminator's request side (echo backend)"
+echo_on
+plant "Host passed whole" "TestBundleTerminator/host-verbatim" "proxy_set_header Host \$host" p_host nginx_restore c_host
+plant "X-Real-IP overwritten" "TestBundleTerminator/x-real-ip" "proxy_set_header X-Real-IP removed" p_realip nginx_restore c_realip
+plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_set_header Cookie \"\" removed" p_cookie nginx_restore c_cookie
+plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie-h1,h2" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
+plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
+plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
+echo_off
+
+# ---- container hardening plants: an override file, the one service recreated -------------------------
+hard_plant() { # service yaml-body
+  printf 'services:\n  %s:\n%s\n' "$1" "$2" >"$STAGE/plant/hardening.yaml"
+  "${CPC[@]}" --file "$STAGE/plant/hardening.yaml" up --detach --no-deps "$1" >/dev/null 2>&1
+}
+hard_restore() { "${CPC[@]}" up --detach --no-deps nginx control >/dev/null 2>&1; sleep 2; wait_healthz; }
+c_hard() { [ -z "$(hardening "$CP")" ]; }
+p_ro() { hard_plant nginx '    read_only: false'; }
+p_capdrop() { hard_plant nginx '    cap_drop: !reset []'; }
+p_capadd() { hard_plant control '    cap_add: [NET_RAW]'; }
+p_nnp() { hard_plant nginx '    security_opt: !reset []'; }
+p_root() { hard_plant nginx '    user: "0:0"'; }
+p_mem() { hard_plant nginx '    mem_limit: !reset null'; }
+p_logs() { hard_plant nginx '    logging: !override { driver: json-file }'; }
+p_restart() { hard_plant nginx '    restart: "no"'; }
+p_cpnet() {
+  # Relative paths resolve against --project-directory, so the copy may live
+  # in the stage directory.
+  sed 's|    networks: \[edge, outbound\]|    networks: [edge, outbound, public]|' deploy/control/compose.yaml >"$STAGE/plant/compose.yaml"
+  cmp -s deploy/control/compose.yaml "$STAGE/plant/compose.yaml" && return 1
+  STATIC_CP="$STAGE/plant/compose.yaml"
+}
+r_cpnet() { STATIC_CP=deploy/control/compose.yaml; }
+c_static() { [ -z "$(static_checks)" ]; }
+say "plants: container hardening"
+plant "read-only root" "inspect: ReadonlyRootfs" "nginx read_only: false" p_ro hard_restore c_hard
+plant "every capability dropped" "inspect: CapDrop ALL" "nginx cap_drop reset" p_capdrop hard_restore c_hard
+plant "no capability added" "inspect: CapAdd" "control cap_add NET_RAW" p_capadd hard_restore c_hard
+plant "no-new-privileges" "inspect: SecurityOpt" "nginx security_opt reset" p_nnp hard_restore c_hard
+plant "non-root user" "inspect: User" "nginx user 0:0" p_root hard_restore c_hard
+plant "memory limit" "inspect: Memory" "nginx mem_limit reset" p_mem hard_restore c_hard
+plant "log rotation" "inspect: LogConfig max-size" "nginx logging without max-size" p_logs hard_restore c_hard
+plant "restart policy" "inspect: RestartPolicy" "nginx restart: no" p_restart hard_restore c_hard
+plant "lem-control off the public network" "the production file: control's networks" "control joins nginx's public network" p_cpnet r_cpnet c_static
+
+# ---- secrets plants ---------------------------------------------------------------------------------
+c_secrets() { [ -z "$(scan_secrets "${IMAGES_DEPLOYED[@]}" "${PLANTED_IMAGE:-}")" ]; }
+p_secret_env() { hard_plant nginx "    environment: { LEM_PLANTED: \"$TURN_SECRET\" }"; }
+p_secret_img() {
+  docker rm -f "$P-plant" >/dev/null 2>&1
+  docker run --name "$P-plant" --network none --entrypoint sh --label "$LEM_LABEL=bundle" "$NGINX_IMAGE" -c "printf %s '$TURN_SECRET' >/etc/planted" >/dev/null
+  PLANTED_IMAGE="$(docker commit --change "LABEL org.lem.bundle-plant=$P" "$P-plant")"
+  docker rm -f "$P-plant" >/dev/null
+}
+r_secret_img() { docker image rm -f "$PLANTED_IMAGE" >/dev/null; PLANTED_IMAGE=""; }
+c_modes() { [ -z "$(secret_modes 2>&1 || echo failed)" ]; }
+p_mode() { in_vol "$CP" control-secrets 'chmod 0644 /d/turn-secret'; }
+r_mode() { in_vol "$CP" control-secrets 'chmod 0600 /d/turn-secret'; }
+say "plants: secrets"
+plant "no secret in a container's settings" "scan: docker inspect" "the TURN secret in nginx's environment" p_secret_env hard_restore c_secrets
+plant "no secret in an image layer" "scan: docker image save" "an image with the TURN secret in a layer" p_secret_img r_secret_img c_secrets
+plant "secret files 0600" "stat in each container" "control's turn-secret chmod 0644" p_mode r_mode c_modes
+
+# ---- sign-up mode --------------------------------------------------------------------------------------
+c_signup() { check_probe signup '^TestBundleSignUp$' 'TestBundleSignUp'; }
+render_cp() { cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json" && seed_cp_config && "${CPC[@]}" restart control >/dev/null && wait_healthz; }
+p_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP open; render_cp; }
+r_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP allowlist; render_cp; }
+say "plants: the sign-up gate"
+plant "signup allowlist" "TestBundleSignUp" "control.json signup \"open\"" p_signup r_signup c_signup
+
+# ---- the Route 53 policy ------------------------------------------------------------------------------
+policy_plant() { # jq-like sed on the rendered policy
+  cp "$STAGE/world-fakeaws/route53-acme-policy.json" "$STAGE/plant/policy.json"
+  sed -i "$1" "$STAGE/plant/policy.json"
+  mkdir -p "$STAGE/plant/fakeaws" && cp "$STAGE/plant/policy.json" "$STAGE/plant/fakeaws/route53-acme-policy.json"
+  seed "$WORLD" fakeaws-etc "$STAGE/plant/fakeaws" 0:0 0755 0644
+  "${WORLDC[@]}" restart fakeaws >/dev/null
+  sleep 2
+}
+policy_restore() {
+  seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
+  "${WORLDC[@]}" restart fakeaws >/dev/null
+  sleep 2
+}
+p_types() { policy_plant '/ChangeResourceRecordSetsRecordTypes/d'; }
+p_names() { policy_plant '/ChangeResourceRecordSetsNormalizedRecordNames/,/\]/d'; }
+p_actions() { policy_plant '/ChangeResourceRecordSetsActions/d; s/\("route53:ChangeResourceRecordSetsRecordTypes": \["TXT"\]\),/\1/'; }
+say "plants: the Route 53 key's policy"
+plant "Route 53: TXT records only" "UPSERT A app.lem.test: 403" "RecordTypes condition removed" p_types policy_restore r53_types
+plant "Route 53: the two challenge names" "UPSERT TXT _acme-challenge.turn: 403" "NormalizedRecordNames condition removed" p_names policy_restore r53_names
+plant "Route 53: UPSERT and DELETE only" "CREATE TXT _acme-challenge.app: 403" "Actions condition removed" p_actions policy_restore r53_actions
+
+# ---- coturn: no relay inward ------------------------------------------------------------------------------
+c_relay() { check_probe relay '^TestBundleRelayDeniesInward$' 'TestBundleRelayDeniesInward'; }
+p_relay() {
+  rm -rf "$STAGE/plant/coturn" && cp -r deploy/coturn "$STAGE/plant/coturn"
+  sed -i '/^denied-peer-ip=/d' "$STAGE/plant/coturn/turnserver.conf"
+  seed "$TURN" coturn-template "$STAGE/plant/coturn" 0:0 0755 0644
+  "${TURNC[@]}" restart coturn >/dev/null
+  sleep 3
+}
+r_relay() {
+  seed "$TURN" coturn-template deploy/coturn 0:0 0755 0644
+  "${TURNC[@]}" restart coturn >/dev/null
+  sleep 3
+}
+say "plants: coturn"
+plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the template's denied-peer-ip lines removed" p_relay r_relay c_relay
+
+# ---- the self-check, the warning signals and the byte stop ------------------------------------------------
+# A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
+bin_plant() { # script pattern
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  sed -i "/$2/d" "$STAGE/plant/bin/$1"
+  if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
+}
+SELFCHECK=deploy/bin/lem-selfcheck
+warn_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 0; cp_x "$SELFCHECK"; }
+clear_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 100; cp_x deploy/bin/lem-selfcheck; }
+c_healthz_warn() { warn_cp >/dev/null 2>&1; check_probe healthz503 '^TestBundleHealthz$' TestBundleHealthz BUNDLE_HEALTHZ=503 LEM_E2E_HEALTHZ=503; }
+r_healthz() { SELFCHECK=deploy/bin/lem-selfcheck; clear_cp; nginx_restore; }
+p_sc_nginx() { bin_plant lem-selfcheck 'warning.new' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+say "the self-check: /healthz while a warning holds"
+plant "/healthz 503 on a warning (nginx)" "TestBundleHealthz (expects 503)" "nginx's /run/lem/warning test removed" p_healthz r_healthz c_healthz_warn
+plant "/healthz 503 on a warning (self-check)" "TestBundleHealthz (expects 503)" "lem-selfcheck never writes the flag" p_sc_nginx r_healthz c_healthz_warn
+clear_cp >/dev/null 2>&1
+probe healthz-clear BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz back to 200 after the warning"
+
+port_open() { tb sh -c "curl -s -o /dev/null --connect-timeout 3 --max-time 3 telnet://$1 </dev/null; test \$? -ne 7"; }
+c_warn_listener() {
+  # From a known state: the listener up, no warning.
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
+  "${TURNC[@]}" up --detach warn >/dev/null 2>&1
+  for i in $(seq 1 20); do port_open "$N.31:9201" && break; sleep 1; done
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 0
+  turn_x "$SELFCHECK" >/dev/null 2>&1
+  ! port_open "$N.31:9201"
+}
+r_warn_listener() {
+  SELFCHECK=deploy/bin/lem-selfcheck
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
+  turn_x deploy/bin/lem-selfcheck
+  for i in $(seq 1 20); do port_open "$N.31:9201" && return 0; sleep 1; done
+  return 1
+}
+p_sc_warn() { bin_plant lem-selfcheck 'lem_compose stop warn' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+say "the self-check: the TURN warning listener"
+plant "TURN warning listener closes" "TCP :9201 refused while a warning holds" "lem-selfcheck never stops the listener" p_sc_warn r_warn_listener c_warn_listener
+r_warn_listener >/dev/null 2>&1 || true
+
+bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
+coturn_up() { [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; }
+c_bytestop() {
+  # From a known state: coturn up, nothing counted.
+  "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+  for i in $(seq 1 20); do coturn_up && port_open "$N.30:443" && break; sleep 1; done
+  rm -rf "$STAGE/turn-state" && bytes 0 0 && turn_x "$SELFCHECK" >/dev/null 2>&1 || return 1
+  bytes 500000000000 399000000000 && turn_x "$SELFCHECK" >/dev/null 2>&1
+  coturn_up || { echo "byte stop: coturn stopped at 899 GB"; return 1; }
+  bytes 500000000000 402000000000 && turn_x "$SELFCHECK" >/dev/null 2>&1
+  ! coturn_up && ! port_open "$N.30:443"
+}
+r_bytestop() {
+  SELFCHECK=deploy/bin/lem-selfcheck
+  setenv "$STAGE/turn.env" LEM_BYTE_STOP_GB 2000
+  turn_x deploy/bin/lem-selfcheck
+  setenv "$STAGE/turn.env" LEM_BYTE_STOP_GB 900
+  rm -rf "$STAGE/turn-state"
+  bytes 0 0
+  turn_x deploy/bin/lem-selfcheck
+  for i in $(seq 1 20); do coturn_up && port_open "$N.30:443" && return 0; sleep 1; done
+  return 1
+}
+p_bytestop() { bin_plant lem-selfcheck 'lem_compose stop coturn' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+say "the byte stop"
+plant "the byte stop (900 GB)" "899 GB: up; 902 GB: coturn stopped, :443 refused" "lem-selfcheck never stops coturn" p_bytestop r_bytestop c_bytestop
+r_bytestop >/dev/null 2>&1 || true
+# It holds across lem-up, and a seeded count (a rebuilt instance) trips it.
+bytes 0 0 && rm -rf "$STAGE/turn-state" && turn_x deploy/bin/lem-selfcheck >/dev/null 2>&1
+turn_x deploy/bin/lem-selfcheck seed 901 >/dev/null 2>&1 && turn_x deploy/bin/lem-selfcheck >/dev/null 2>&1
+turn_x deploy/bin/lem-up >/dev/null 2>&1 || true
+if ! coturn_up; then row "the byte stop: seed and lem-up" "seed 901 GB; lem-up leaves coturn down" "-" "pass"
+else fail "the byte stop did not hold across lem-up after a seed"; row "the byte stop: seed and lem-up" "seed 901 GB; lem-up leaves coturn down" "-" "FAIL"; fi
+r_bytestop >/dev/null 2>&1 || fail "coturn did not come back after the byte stop was lifted"
+
+# ---- renewal: a reload when, and only when, the certificate changed ----------------------------------------
+serial() { tb sh -c "openssl s_client -connect $1:443 -servername $2 </dev/null 2>/dev/null | openssl x509 -noout -serial"; }
+RENEW=deploy/bin/lem-renew
+c_reload_cp() {
+  local a b
+  a="$(serial "$N.20" app.lem.test)"
+  cp_x "$RENEW" --renew-force >>"$OUT/renew-cp.log" 2>&1 || return 1
+  sleep 2
+  b="$(serial "$N.20" app.lem.test)"
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
+}
+c_reload_turn() {
+  local a b
+  a="$(serial "$N.30" turn.lem.test)"
+  turn_x "$RENEW" --renew-force >>"$OUT/renew-turn.log" 2>&1 || return 1
+  sleep 2
+  b="$(serial "$N.30" turn.lem.test)"
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
+}
+p_renew_cp() { bin_plant lem-renew 'kill --signal HUP nginx' && RENEW="$STAGE/plant/bin/lem-renew"; }
+p_renew_turn() { bin_plant lem-renew 'kill --signal USR2 coturn' && RENEW="$STAGE/plant/bin/lem-renew"; }
+r_renew_cp() { RENEW=deploy/bin/lem-renew; "${CPC[@]}" kill --signal HUP nginx >/dev/null; }
+r_renew_turn() { RENEW=deploy/bin/lem-renew; "${TURNC[@]}" kill --signal USR2 coturn >/dev/null; }
+say "renewal"
+a="$(serial "$N.20" app.lem.test)"
+if cp_x deploy/bin/lem-renew 2>&1 | tee -a "$OUT/renew-cp.log" | grep -q 'unchanged; nothing reloaded' && [ "$(serial "$N.20" app.lem.test)" = "$a" ]; then
+  row "renewal: nothing due, nothing reloaded" "lem-renew twice: same serial" "-" "pass"
+else fail "a renewal that was not due changed something"; row "renewal: nothing due, nothing reloaded" "lem-renew twice: same serial" "-" "FAIL"; fi
+plant "renewal reloads nginx" "a forced renewal changes the served serial" "lem-renew sends no SIGHUP" p_renew_cp r_renew_cp c_reload_cp
+plant "renewal reloads coturn (SIGUSR2)" "a forced renewal changes coturn's serial" "lem-renew sends no SIGUSR2" p_renew_turn r_renew_turn c_reload_turn
+
+# ---- backup and restore (ADR-0006 §9.1) ------------------------------------------------------------------
+KID_SNAP=""
+kid_now() { "${CPC[@]}" logs --no-log-prefix control 2>/dev/null | grep -o '"kid":"[^"]*"' | tail -1; }
+# snapshot: what a Lightsail snapshot holds of the CP's data (the database,
+# its WAL and the permit key), taken with lem-control frozen, as a crash
+# would leave it; and lem-backup's tar, the self-hoster's copy.
+snapshot() {
+  KID_SNAP="$(kid_now)"
+  echo "snapshot: active key $KID_SNAP"
+  "${CPC[@]}" pause control
+  docker run --rm --network none --label "$LEM_LABEL=bundle" -v "$(vol "$CP" control-data):/d:ro" "$DEBIAN_IMAGE" \
+    tar -C /d -cpf - . >"$STAGE/snapshot.tar"
+  "${CPC[@]}" unpause control
+  tar -tvf "$STAGE/snapshot.tar"
+  rm -f "$STAGE/backup.tar"
+  cp_x deploy/bin/lem-backup "$STAGE/backup.tar"
+}
+say "backup and restore: the state before the snapshot, the snapshot, the changes after it"
+probe prep -- -test.run '^TestBundleBeforeSnapshot$' || fail "the snapshot preparation (probe-prep.log)"
+[ -s "$STAGE/snapshot.tar" ] || { fail "no snapshot was taken"; exit 1; }
+echo "snapshot kid: $KID_SNAP" >>"$OUT/snapshot.log"
+MACHINE_B="$("${WORLDC[@]}" exec -T fakeaws cat /logs/bundle-world.json | sed -n 's/.*"b":"\(m_[0-9A-Z]*\)".*/\1/p')"
+[[ "$MACHINE_B" =~ ^m_[0-9A-Z]{26}$ ]] || { fail "machine b's id"; exit 1; }
+if tar -tf "$STAGE/backup.tar" | grep -q permit-signing.key; then fail "lem-backup copied the permit-signing key"
+  row "backups hold no permit key" "tar -t of lem-backup's file" "-" "FAIL"; else row "backups hold no permit key" "tar -t of lem-backup's file" "-" "pass"; fi
+
+# restore HOW SCRIPT ARGS...: the CP instance lost and restored.
+#   hosted:    a new instance from the snapshot (its data directory as the
+#              snapshot left it), booted with the restore gate removed;
+#   selfhost:  an empty data directory, and lem-restore --from the backup.
+restore() {
+  local how="$1" script="$2" since
+  shift 2
+  "${CPC[@]}" stop control >/dev/null
+  rm -rf "$STAGE/cp-gate"
+  if [ "$how" = hosted ]; then
+    in_vol "$CP" control-data 'find /d -mindepth 1 -delete && tar -xpf - -C /d' <"$STAGE/snapshot.tar"
+  else
+    in_vol "$CP" control-data 'find /d -mindepth 1 -delete'
+  fi
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  cp_x "$script" --yes "$@" >"$OUT/restore-$RESTORE_NAME.log" 2>&1 || { cat "$OUT/restore-$RESTORE_NAME.log"; return 1; }
+  wait_healthz
+  sleep 3
+  KID_RESTORED="$("${CPC[@]}" logs --no-log-prefix --since "$since" control 2>/dev/null | grep -o '"kid":"[^"]*"' | tail -1)"
+  echo "restore $RESTORE_NAME: kid $KID_RESTORED (snapshot $KID_SNAP)"
+}
+restored_check() { # NAME SUBTEST: one of TestBundleRestored's subtests
+  [ "$(verdict "restored-$1" "TestBundleRestored/$2")" = pass ]
+}
+run_restored() { probe "restored-$1" -- -test.run '^TestBundleRestored$' >/dev/null 2>&1 || true; }
+
+say "restore (hosted: from the snapshot)"
+RESTORE_NAME=hosted
+if restore hosted deploy/bin/lem-restore --revoke-machine "$MACHINE_B" >>"$OUT/restore.log" 2>&1; then
+  run_restored hosted
+  for s in sessions data removed-machine epochs allowlist; do
+    row "restore: $s" "TestBundleRestored/$s (hosted)" "-" "$(verdict restored-hosted "TestBundleRestored/$s")"
+    [ "$(verdict restored-hosted "TestBundleRestored/$s")" = pass ] || fail "restore (hosted): $s"
+  done
+  if [ -n "$KID_RESTORED" ] && [ "$KID_RESTORED" != "$KID_SNAP" ]; then row "restore: a fresh permit key" "the CP's kid after the restore" "-" "pass"
+  else fail "restore: the permit key ($KID_RESTORED, snapshot $KID_SNAP)"; row "restore: a fresh permit key" "the CP's kid after the restore" "-" "FAIL"; fi
+else fail "the hosted restore (restore.log)"; fi
+cp_x deploy/bin/lem-admin check >>"$OUT/restore.log" 2>&1 && row "restore: integrity_check" "lem-admin check" "-" "pass" || {
+  fail "integrity_check"; row "restore: integrity_check" "lem-admin check" "-" "FAIL"; }
+
+say "restore (self-hosted: lem-backup's tar)"
+RESTORE_NAME=selfhost
+if restore selfhost deploy/bin/lem-restore --from "$STAGE/backup.tar" --revoke-machine "$MACHINE_B" >>"$OUT/restore.log" 2>&1; then
+  run_restored selfhost
+  for s in sessions data removed-machine epochs allowlist; do
+    row "restore --from a backup: $s" "TestBundleRestored/$s (self-host)" "-" "$(verdict restored-selfhost "TestBundleRestored/$s")"
+    [ "$(verdict restored-selfhost "TestBundleRestored/$s")" = pass ] || fail "restore (self-host): $s"
+  done
+else fail "the self-host restore (restore.log)"; fi
+
+# The restore's steps, each planted out: the hosted restore again, with a
+# copy of lem-restore lacking the step, must fail that step's check; the
+# real one passes it again.
+rp_name=""
+rplant() { # NAME pattern-or-empty
+  RESTORE_NAME="plant-$1"
+  local script=deploy/bin/lem-restore args=(--revoke-machine "$MACHINE_B")
+  if [ "$1" = revoke-machine ]; then args=(); elif [ -n "$2" ]; then bin_plant lem-restore "$2" && script="$STAGE/plant/bin/lem-restore"; fi
+  restore hosted "$script" "${args[@]+"${args[@]}"}" >>"$OUT/restore.log" 2>&1 && run_restored "plant-$1"
+}
+rrestore() { RESTORE_NAME="again-$1"; restore hosted deploy/bin/lem-restore --revoke-machine "$MACHINE_B" >>"$OUT/restore.log" 2>&1 && run_restored "again-$1"; }
+restore_plant() { # control check-subtest name pattern
+  local during after
+  if [ -n "${BUNDLE_SKIP_PLANTS:-}" ]; then return; fi
+  rplant "$3" "$4"
+  if [ "$2" = kid ]; then [ -n "$KID_RESTORED" ] && [ "$KID_RESTORED" != "$KID_SNAP" ] && during=pass || during=FAIL
+  else restored_check "plant-$3" "$2" && during=pass || during=FAIL; fi
+  rrestore "$3"
+  if [ "$2" = kid ]; then [ -n "$KID_RESTORED" ] && [ "$KID_RESTORED" != "$KID_SNAP" ] && after=pass || after=FAIL
+  else restored_check "again-$3" "$2" && after=pass || after=FAIL; fi
+  if [ "$during" = FAIL ] && [ "$after" = pass ]; then row "$1" "TestBundleRestored/$2" "lem-restore without $3" "ok (planted $during, restored $after)"
+  else fail "$1: planted $during, restored $after"; row "$1" "TestBundleRestored/$2" "lem-restore without $3" "WRONG (planted $during, restored $after)"; fi
+}
+say "plants: the restore's steps"
+restore_plant "restore: every session revoked" sessions revoke-sessions 'admin revoke-sessions --all'
+restore_plant "restore: epochs raised by 1000" epochs raise-epochs 'admin raise-epochs --by 1000'
+restore_plant "restore: known removals re-applied" removed-machine revoke-machine ''
+restore_plant "restore: a fresh permit key" kid new-permit-key 'admin new-permit-key'
+
+say "done"
+[ "$rc" = 0 ] && say "bundle test: every check passed" || say "bundle test: FAILED (see $RESULTS and $OUT)"

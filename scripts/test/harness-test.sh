@@ -271,6 +271,14 @@ check "clean: a live run of another checkout refuses the full clean" \
   test "$code" -ne 0 -a "$(removals)" = 0
 check "clean: the refusal names it another checkout's (by its compose directory, not an inherited label)" \
   grep -q "chromium-control-1 (ANOTHER CHECKOUT: /other/checkout)" <<<"$out"
+# The bundle test's projects run from deploy/<dir>: their checkout is the
+# directory above deploy/, never deploy/<dir> itself (which --stale would
+# otherwise take for a checkout without .git, and so for a gone one).
+fixture_live
+printf '%s\n' 'lem-e2e-aaaaaaaa-bundle-x-cp-control-1|running|lem-e2e-aaaaaaaa-bundle-x-cp|/other/checkout/deploy/control|/work/repo|bundle' >>"$FAKE/ps"
+out="$(clean --yes)"
+check "clean: a bundle project's checkout is the directory above deploy/" \
+  grep -q "bundle-x-cp-control-1 (ANOTHER CHECKOUT: /other/checkout)" <<<"$out"
 for f in ps volume_ls network_ls image_ls image_inspect; do
   for mode in "" --mine --stale; do
     for act in --yes --dry-run; do

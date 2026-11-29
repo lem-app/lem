@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The bundle test's override of deploy/turn/compose.yaml (see cp.yaml for
+# the rules). coturn leaves host networking for the test's internal
+# network, every other setting kept. lego's published port 80 is the
+# address the fake DNS gives pebble for the TURN name
+# (deploy/test/world.yaml, FAKEAWS_VIEWS). No secret is in this file.
+
+networks:
+  public: !override { external: true, name: "${BUNDLE_WORLD_NET:?}" }
+  acme: !override { external: true, name: "${BUNDLE_WORLD_NET:?}" }
+
+volumes:
+  turn-bundle: {}
+  coturn-template: {}
+  nginx-conf: {}
+  turn-secrets: {}
+  lego-data: {}
+  gate: {}
+  certs: { external: true, name: "${BUNDLE_WORLD:?}_certs" }
+
+x-dns: &dns
+  dns: ["${BUNDLE_NET:?}.2"]
+  dns_search: ["."]
+
+services:
+  coturn:
+    <<: *dns
+    network_mode: !reset null
+    networks:
+      public: { ipv4_address: "${BUNDLE_NET:?}.30" }
+    volumes:
+      - { type: volume, source: turn-bundle, target: /etc/lem-turn, read_only: true }
+      - { type: volume, source: coturn-template, target: /etc/lem-coturn, read_only: true }
+      - { type: volume, source: turn-secrets, target: /run/secrets, read_only: true }
+      - { type: volume, source: lego-data, target: /etc/coturn/tls, read_only: true, volume: { subpath: certificates } }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true }
+
+  warn:
+    <<: *dns
+    ports: !reset []
+    networks:
+      public: { ipv4_address: "${BUNDLE_NET:?}.31" }
+    volumes:
+      - { type: volume, source: nginx-conf, target: /etc/lem-nginx, read_only: true }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true }
+
+  lego:
+    <<: *dns
+    ports: !reset []
+    networks:
+      acme: { ipv4_address: "${BUNDLE_NET:?}.32" }
+    environment:
+      LEGO_CA_CERTIFICATES: /certs/world-ca.crt
+      LEGO_NO_RANDOM_SLEEP: "true"
+    volumes:
+      - { type: volume, source: lego-data, target: /data }
+      - { type: volume, source: certs, target: /certs, read_only: true }

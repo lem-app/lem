@@ -1,0 +1,83 @@
+# The bundle test
+
+`scripts/bundle-test.sh` (CI: `.github/workflows/bundle.yml`) tests the deployment bundle itself:
+the production compose files, the host scripts in `deploy/bin/`, the nginx, coturn and
+`control.json` templates, the IAM policy, and the images `deploy/pins.env` pins or
+`deploy/control/Dockerfile` builds. It runs everything in containers, on one internal Docker
+network with no route out, with no bind mount, and tears it all down.
+
+## The topology
+
+Three compose projects, `lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}`:
+
+- **cp**: `deploy/control/compose.yaml` with [`cp.yaml`](cp.yaml), driven by `lem-renew`, `lem-up`,
+  `lem-admin`, `lem-selfcheck`, `lem-backup` and `lem-restore` exactly as on the instance (only
+  `LEM_ENV`, `LEM_PROJECT` and the override file point them at the test);
+- **turn**: `deploy/turn/compose.yaml` with [`turn.yaml`](turn.yaml), the same way;
+- **world** ([`world.yaml`](world.yaml)): `fakeaws` (`internal/deploytest/fakeaws`: the zone's
+  authoritative DNS, every container's resolver, and a Route 53 API that decides every call by the
+  rendered IAM policy as IAM would), Let's Encrypt's `pebble`, the fake OIDC provider behind its own
+  TLS front, two machines (as `e2e/compose.yaml`'s) and the probe (`e2e/probe`, its `TestBundle*`
+  tests and the baseline ones).
+
+What the overrides change, and nothing else: the outward networks become the world's one internal
+network with fixed addresses (`edge` stays its own internal network), nothing is published, coturn
+leaves host networking, every host path becomes a volume filled by a tar stream from the bundle's
+own files and the test's random secrets, lego trusts the world's CA and calls the fake Route 53
+(`AWS_ENDPOINT_URL_ROUTE_53`), and pebble is told by DNS that the TURN host's port 80 is lego's
+container. Every hardening setting, image and environment value of the production files stays.
+
+## What it proves
+
+In order: lego obtains both certificates (DNS-01 through the fake Route 53 with the scoped key,
+every call it makes allowed by the policy; HTTP-01 for the relay); both stacks start with
+`lem-up`; coturn runs the pinned version without a configuration warning; the production files
+keep coturn alone on host networking, the published ports to 80/443/9201 and lem-control on the
+edge and outbound networks only, every image pinned by digest; every container is read-only,
+drops its capabilities, cannot gain privileges, runs as non-root, is limited and rotates its logs;
+no secret is in an image layer, a compose file, a rendered configuration or a container's settings;
+every secret file is 0600 and its reader's; the owner's `lem-admin allow`; sign-in, enrollment of
+both machines, terminals direct and through the relay (the production nginx and coturn); TLS,
+HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; carol, never allowed,
+is refused with no row written; no relay to a private, loopback or link-local peer; no query string
+in the access log; the terminator's request side with an echo backend in lem-control's place (Host
+whole, X-Real-IP overwritten, Cookie stripped on label hosts, a 700 KB Cookie over HTTP/1.1 and
+HTTP/2, no Origin added, a WebSocket idle for 95 s); the static paths' rate limit; the self-check's
+warnings (`/healthz` 503 on the CP, the warning listener closed on the TURN host); the byte stop
+(899 GB up, 902 GB down, held across `lem-up`, tripped by a seeded count); renewal reloads nginx and
+coturn when, and only when, the certificate changed; backup and restore (below).
+
+**Plants.** For every security-relevant setting the test plants the defect in a container (a
+changed copy of the file, a compose override, a changed copy of a host script), sees that one check
+fail, restores it and sees it pass; the table is printed at the end and written to
+`deploy/test/out/plants.txt`. `BUNDLE_SKIP_PLANTS=1` runs the checks alone.
+
+**Backup and restore.** A snapshot of the running CP's data (lem-control frozen; the database, its
+WAL, the permit key: what a Lightsail snapshot holds) and a `lem-backup` tar; after them a session
+signs out and machine b is removed. Then the CP is lost and restored, from the snapshot (hosted) and
+from the tar (`lem-restore --from`, self-hosted), and each time: the old session is refused, the
+accounts and machine a are back with their ids, machine b stays removed, a terminal opens on
+machine a (its agent has seen epochs above the snapshot's), carol is still refused, the permit key
+is new, `lem-admin check` says `ok`. With each of `lem-restore`'s steps left out in turn, the
+matching check fails.
+
+## What it cannot prove
+
+The host itself: `deploy/host/provision.sh` (packages, Docker's repository, `daemon.json`,
+unattended upgrades), the nftables table, the systemd units and timers, the restore gate's bind
+mount (`/etc/lem/enabled`: the test has no bind mounts and no systemd), IMDSv2 address discovery,
+`enable_ip_masquerade=false` on the published networks, and everything of AWS. Those run on a real
+instance only: ADR-0006 §10's steps 4-7 and the drill
+([`docs/operations/backup-restore.md`](../../docs/operations/backup-restore.md)) check them.
+
+## Running it
+
+```sh
+scripts/bundle-test.sh                       # about 20 minutes with warm caches
+BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh  # the checks only
+BUNDLE_KEEP=1 scripts/bundle-test.sh         # leave the projects up on exit, to debug
+scripts/e2e-clean.sh --mine --yes            # what a kept or killed run left
+```
+
+Images: `lem-e2e/b<name>:dev-<checkout id>`, built with Lem's builder (`scripts/lib/build.sh`);
+the pinned images are pulled. Output: `deploy/test/out` (`$BUNDLE_OUT`).
