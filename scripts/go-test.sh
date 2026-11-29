@@ -41,7 +41,8 @@
 # agent's resource side, internal/agent/resources (tmux, state, app
 # upstreams), and the host agent's transport and identity side
 # (internal/agent/devstate, enroll, hostagent, the SWSP session it drives,
-# and cmd/lem) also run under the race detector; the rest of the module,
+# and cmd/lem), and the installer (internal/release, internal/install)
+# also run under the race detector; the rest of the module,
 # imported upstream code, has not been made race-clean and is not run with
 # -race here.
 #
@@ -84,13 +85,18 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --security-opt no-new-privileges \
   "$IMAGE" \
   sh -c 'set -e
+    echo "==> gofmt -l (installer)"; test -z "$(gofmt -l cmd/lem internal/release internal/install | tee /dev/stderr)"
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
+    go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
     go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/... \
       ./internal/agent/devstate/... ./internal/agent/display/... ./internal/agent/enroll/... \
-      ./internal/agent/hostagent/... ./internal/agent/session/... ./cmd/lem/...
+      ./internal/agent/hostagent/... ./internal/agent/session/... ./cmd/lem/... \
+      ./internal/release/... ./internal/install/...
+    echo "==> go test -tags lem_testkeys (the test-key build, R-11)"
+    go test -count=1 -tags lem_testkeys ./internal/release/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"

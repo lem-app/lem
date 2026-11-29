@@ -1,0 +1,175 @@
+# ADR-0005 implementation notes: the installer core
+
+What branch `feat/installer-core` (cut from `refactor/platform`) builds of ADR-0005 revision 4, and
+where it reads the ADR differently, chooses where the ADR is silent, or defers. The owner's stated
+defaults apply throughout: one pinned key, Linux amd64/arm64, manual updates, no default control
+plane, the `lem` name kept with a preflight warning, network homes refused, format changes only with
+consent. Items marked **[amend]** propose a change to the ADR text.
+
+Package layout:
+
+| Package | What |
+|---|---|
+| `internal/release` | Manifest v1 grammar, minisign verification against the pinned key set, tarball selection, copy-while-hashing (`CopyVerified`), the archive allowlist (`OpenArchive`, `Extract`). Standard library plus `golang.org/x/crypto/blake2b`; the curve is `protocol.VerifyEd25519` (ADR-0002 §5 strictness). |
+| `internal/release/releasetest` | Test signer and release builder; its `init` panics outside a test binary. |
+| `internal/install` | `Installer.Install`, `Update` (with `--rollback`, `--check`), `Uninstall`, and `Report` for `lem status`, over an injected `Layout` and the interfaces `Systemd`, `Runner`, `Host`, `Prompter`, `Clock`, `Enroller`. `NewSystemd` and `ProcHost` are the production adapters; they never run in Go tests. |
+| `internal/install/installtest` | A fake machine (temporary HOME, a fake user manager that runs whatever `current/lem` points at, fake `/proc`, clock, prompter, tmux, enroller); panics outside a test binary. |
+| `cmd/lem` | `lem install|update|uninstall`, `lem version [--keys|--formats]`; the only place that reads the environment, runs commands (`execRunner`, which refuses in a test binary) or builds the production dependencies (`productionDeps`, which refuses in a test binary). |
+
+## A. Verification and the frozen contract
+
+**A1. The production key set is empty until the key ceremony.** `keys_production.go` pins nothing,
+so a binary built from this tree verifies no release and says so (`ErrNoKeys`, `lem version` prints
+"none"). The ceremony adds exactly one line there and the same key to `install.sh`. A test build is
+`-tags lem_testkeys` and pins only test key A (`2D44DC0FC8A4922B`, secret in
+`internal/release/testdata/minisign/test-a.key`). The pinned set is an array of literals, which
+`-ldflags -X` cannot set (it sets string variables only); nothing at run time adds a key. Go tests of
+the installer build their own key set and pass it in, so neither set is involved there.
+
+**A2. Vectors from the real minisign 0.11, not 0.12.** §11.2 names minisign 0.12; Alpine 3.21 ships
+0.11 (same format). `internal/release/testdata/minisign-gen` builds them with
+`docker buildx build --output type=local` (network only while building, no image kept). The Go test
+signer reproduces minisign's signatures byte for byte (Ed25519 is deterministic), which settles review
+1's open point: the global signature covers `signature || trusted comment text`, without the
+`trusted comment: ` label. minisign 0.11's `-W` leaves the secret key checksum zero. The shared JSON
+file `protocol/release-v1-vectors.json` (for `install.sh` too) is not written yet (§F).
+
+**A3. Signature file grammar.** Exactly four LF-terminated lines, each at most 1024 bytes, the whole
+file at most 4 KiB; canonical (strict) base64; algorithm `ED` only (`Ed` refused); the untrusted
+comment is not signed and may say anything after its prefix.
+
+**A4. Manifest grammar details the ADR leaves open.** [amend] All `format` lines come before the
+first `file` line; a schema number is 1 or more; a kind is 1 to 32 letters; a file size is at most
+128 MiB; a version is `X.Y.Z` or `X.Y.Z-rc.N` (no `v`, no leading zeros, at most nine digits per
+number). `lem-release vN` for N > 1 is its own error (`ErrManifestVersion`, "install it by hand").
+The 16 KiB limit is checked before the signature, everything else after.
+
+**A5. The archive allowlist.** [amend] Names are exact (no `./` prefix). The two directory entries
+`units/` and `licenses/` are tolerated and ignored (GNU tar emits them unless told not to; the
+installer makes directories itself); any other directory, a link, a device, a FIFO, or any entry type
+other than a regular file (a PAX global header, say) is refused. Required: `lem` and the three `units/` files. R-05's "an amd64 tarball
+for arm64" is caught by the ELF header of `lem` (64-bit little-endian, machine 62 or 183). The archive
+is walked twice: once to check everything (and hash every entry), then to extract, refusing any
+difference; nothing is extracted from an archive that fails the first walk.
+
+**A6. Version directories are named `X.Y.Z`**, without `v`; uninstall's computed set is the names
+matching exactly that grammar.
+
+## B. Layout and bookkeeping
+
+**B1. `XDG_CONFIG_HOME` outside HOME is refused.** §6.6 says the installer never writes outside
+`$HOME`, and the units and `tmux.conf` go under `$XDG_CONFIG_HOME`. The state directory may be
+anywhere (the installer only reads it).
+
+**B2. Symlinks.** `~/.local/lib/lem` itself and everything in it, and the final component of every
+file the installer writes or deletes, are opened without following symlinks (descriptor-relative
+`openat`/`unlinkat`/`renameat`). Parent directories outside the library (a `~/.config` kept in a
+dotfiles checkout) may be symlinks the user made; that is the user's own choice, not a planted path.
+
+**B3. The library directory is made before its record exists.** `install.json` lives in
+`~/.local/lib/lem`, so the directories up to it are made, then recorded as made at once. A crash in
+between leaves empty unrecorded directories, which uninstall then keeps: the safe direction.
+
+**B4. Temporary names are fixed** (`<name>.lem-tmp`), so an interrupted write leaves a computable
+path; uninstall removes it only when the path it belongs to is recorded.
+
+**B5. A file already identical to what would be written is adopted** (recorded, not rewritten). This
+is what makes a re-install with a lost `install.json` converge without `--force`.
+
+**B6. Rendered units are written in place**, by temporary name and rename inside the target
+directory, not renamed from the staging directory: `~/.config` can be another file system than
+`~/.local`, and a rename across them fails.
+
+**B7. A corrupt `install.json`**: install and update refuse ("move it aside"); uninstall treats it as
+empty, so it deletes nothing it would have listed, and leaves the file for inspection.
+
+**B8. R-01's "byte-identical afterwards"** holds for an existing installation (tested on update: the
+staging directory's record is added and removed again). On a first install a refused tarball leaves
+`~/.local/lib/lem/` with `install.json` and `.lock`: staging must live there (§6.2, `noexec` `/tmp`),
+and the copy is hashed while it is made. No version directory or link is created.
+
+## C. Units
+
+**C1. Escaping.** [amend] Paths with `"`, `\` or a control character are refused rather than escaped.
+In both contexts `%` is doubled; in `ExecStart=` `$` is doubled too; the `ExecStart=` word and the
+whole `Environment=` assignment are double-quoted. An `ExecStart=` line holding a placeholder must
+not hold quotes or backslashes anywhere (so the word split is unambiguous).
+
+**C2. The placeholder rule covers comment lines.** A token anywhere outside the two contexts refuses
+the template, comments included, so the embedded templates' comments no longer spell the tokens.
+
+**C3. Verify runs `V/lem`, the placed unit runs `current/lem`.** `systemd-analyze verify` checks that
+`ExecStart`'s executable exists, and before the switch `current/lem` is still the old binary (or
+absent on a first install). The two renderings differ only in that path, which escapes the same way.
+
+**C4. Template changes of §12 are in**: `StartLimitIntervalSec=60`, `StartLimitBurst=5`,
+`Environment=LEM_TMUX_BIN=@TMUX_BIN@`, `RestartPreventExitStatus=3 4` on the agent; a test that
+`lem-tmux.service` never gains `NoNewPrivileges`. `e2e/userd` ignores the new lines.
+
+## D. Updates, health and rollback
+
+**D1. `lem install` over an older installed version is an update** (consent, health check,
+rollback); over a newer one, the downgrade rule. The ADR's "users reinstall by hand" for a v2
+manifest is then the same command.
+
+**D2. Health timing.** `ExecMainStartTimestamp` comes from `ExecMainStartTimestampMonotonic`,
+converted with the monotonic and wall clocks read together, so no locale-dependent timestamp is
+parsed. Healthy = active, `/proc/<MainPID>/exe` inside `V/` (both sides resolved), `MainPID` and
+`NRestarts` unchanged for 20 s, within 60 s; `connected` only with `status.json`'s `pid` = `MainPID`
+and `since` no earlier than the start minus 5 s. A first install requires no `connected`. An exit
+status 3 is reported as revoked and not rolled back.
+
+**D3. The floor.** Refused when a known kind's schema on disk is greater than the target's
+manifest's (or the target's manifest lacks the kind). A persisted file that does not parse is
+skipped: the agent treats it as corrupt either way. `install` is compared with the record this
+binary holds, so `--rollback` from a newer binary to one that cannot read its `install.json` is
+refused (§8.6's accepted case).
+
+**D4. Format-change consent covers the three known kinds**, `install` included; unknown kinds never
+need consent (they name files this binary never touches).
+
+**D5. Interrupted updates are judged by the `current` link, not the recorded step**: a run killed
+after renaming `current` but before saving the step has switched, and the next `install` or
+`update` restarts the agent on it and runs the pending health check.
+
+**D6. `--rollback`** re-checks `previous`'s manifest, binary and templates against their recorded
+hashes, marks the version it leaves `failed` (kept, never a target), and removes the `previous`
+link, so a second `--rollback` has no target.
+
+**D7. Flags are the answers in a non-interactive run.** `--restart-terminals` and `uninstall --yes`
+answer their questions; `--purge-state` unattended needs `--yes` too; `--allow-downgrade` always
+needs an interactive yes (I-08), so it is refused with `--restart-terminals` from inside Lem.
+
+**D8. "Ends N terminals"** says "ends every terminal": counting them needs tmux or a lenient read of
+`state.json`'s rows; left for the systemd branch.
+
+**D9. `lem status` reports, never acts** (§6.7): it reads `install.json` and compares
+`/proc/<status.json pid>/exe` with `current`, without the lock and without running `systemctl`.
+
+## E. Agent changes (§12)
+
+All in: lenient `status.json`; `devstate.ErrNewerSchema` (the schema is peeked before the strict
+decode) and `lem agent run` exit status 4; `tlstrust` reads `$XDG_CONFIG_HOME/lem/ca.pem` when
+`LEM_CA_FILE` is unset (an unusable `ca.pem` is loud); the enroll hint; `-X main.commit`;
+`lem version --keys` and `--formats` (the release build can emit the manifest's `format` lines from
+the binary it ships).
+
+## F. Deferred to the next branches (TODO)
+
+- **`install.sh`** (§6.2) and R-07. Its staging contract with `lem install` is fixed here:
+  `~/.local/lib/lem/.staging-<1..64 letters or digits>/` holding the marker `.lem-staging`,
+  `lem-release.txt`, `lem-release.txt.minisig`, the tarball and `lem`; `lem install --release-dir`
+  that directory; `lem install` removes it by those names after a successful run, and any other
+  marked leftover at the start of a run.
+- **`protocol/release-v1-vectors.json`**, shared with `install.sh` (the raw minisign files are in
+  `internal/release/testdata/minisign/`).
+- **The purpose-built systemd test image, `scripts/installer-test.sh`,
+  `lem-installer-test-entry` and the guard** (§11.1, G-1), and every I- and S- test against a real
+  `systemd --user` (§11.3, §11.4), with a `lem_testkeys` build. The Go tests here cover their logic
+  over fakes; the interfaces (`Systemd`, `Runner`, `Host`) are what the real ones implement.
+- **The release pipeline**: `scripts/release-build.sh`, `release-publish.sh`, `release-check.yml`
+  (R-08 to R-10), R-11's script half (refuse `lem_testkeys`), R-13's byte comparison of the tarball's
+  `units/` with the embedded templates, and `lem-control version` and its tarball (Q7).
+- **Fetching releases** (`lem update` without `--from`, `--check` against `releases/latest`).
+- **`lem agent run` reporting** a `current` that differs from its own executable (§6.7 "only
+  reports"); `lem status` does.

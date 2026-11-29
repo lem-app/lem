@@ -1,0 +1,930 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package install_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/install/installtest"
+	"github.com/lem-app/lem/internal/release"
+	"github.com/lem-app/lem/internal/release/releasetest"
+)
+
+var ctx = context.Background()
+
+const cp = "https://cp.example"
+
+func spec(v string) releasetest.Spec { return releasetest.Spec{Version: v} }
+
+// installed is a machine with version v installed, enrolled and running.
+func installed(t *testing.T, v string) *installtest.Machine {
+	t.Helper()
+	m := installtest.NewMachine(t)
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec(v)), CP: cp}); err != nil {
+		t.Fatalf("install %s: %v\n%s", v, err, m.Lines())
+	}
+	return m
+}
+
+func link(t *testing.T, p string) string {
+	t.Helper()
+	s, err := os.Readlink(p)
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+func lib(m *installtest.Machine, rel string) string { return filepath.Join(m.L.Lib(), rel) }
+
+type rec struct {
+	Schema int
+	Dirs   []string
+	Files  []struct {
+		Path   string
+		SHA256 []string
+		Links  []string
+	}
+	Versions map[string]struct{ Failed bool }
+	Linger   bool `json:"linger_enabled_by_lem"`
+	Pending  *struct{ Op, From, To, Step string }
+	Result   string
+}
+
+func record(t *testing.T, m *installtest.Machine) rec {
+	t.Helper()
+	var r rec
+	b, err := os.ReadFile(lib(m, "install.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r rec) has(path string) bool {
+	for _, f := range r.Files {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// A fresh install (§6.4): the version directory from the archive, the
+// links, the units rendered with absolute paths, lem-tmux then (only once
+// enrolled) the agent, healthy.
+func TestFreshInstall(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if got := link(t, lib(m, "current")); got != "0.1.0" {
+		t.Fatalf("current -> %q", got)
+	}
+	if got := link(t, filepath.Join(m.Home, ".local/bin/lem")); got != m.L.CurrentBin() {
+		t.Fatalf("~/.local/bin/lem -> %q", got)
+	}
+	agent := m.Read(".config/systemd/user/lem-agent.service")
+	if !strings.Contains(agent, `ExecStart="`+m.L.CurrentBin()+`" agent run`) || !strings.Contains(agent, `Environment="LEM_TMUX_BIN=`+m.Tmux+`"`) {
+		t.Fatalf("rendered unit:\n%s", agent)
+	}
+	if !strings.Contains(m.Read(".config/systemd/user/lem-tmux.service"), `ExecStart="`+m.Tmux+`" -D`) || m.Read(".config/lem/tmux.conf") == "" {
+		t.Fatal("lem-tmux.service or tmux.conf")
+	}
+	for _, n := range []string{"lem", "units/lem-agent.service", "LICENSE", "SOURCE", release.ManifestName, release.SignatureName} {
+		if _, err := os.Stat(lib(m, "0.1.0/"+n)); err != nil {
+			t.Errorf("0.1.0/%s: %v", n, err)
+		}
+	}
+	if fi, _ := os.Stat(m.L.Lib()); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("library mode %v", fi.Mode())
+	}
+	if m.Sys.Running() != "0.1.0" || !m.Sys.Contains("enable --now lem-tmux.service") {
+		t.Fatalf("running %q, calls %v", m.Sys.Running(), m.Sys.Calls)
+	}
+	// The verify gate saw the rendered units (running V/lem, which exists).
+	if len(m.Sys.Verified) != 2 || !strings.Contains(string(m.Sys.Verified[1]), lib(m, "0.1.0/lem")) {
+		t.Fatalf("verified %q", m.Sys.Verified)
+	}
+	// Linger stays off without consent (I-05), and staging is gone.
+	if m.Sys.LingerOn || !strings.Contains(m.Lines(), "Linger left off") {
+		t.Fatalf("linger: %v\n%s", m.Sys.LingerOn, m.Lines())
+	}
+	if names, _ := filepath.Glob(lib(m, ".staging-*")); len(names) != 0 {
+		t.Fatalf("staging left: %v", names)
+	}
+	r := record(t, m)
+	for _, p := range []string{lib(m, "0.1.0/lem"), lib(m, "current"), filepath.Join(m.L.UnitDir(), "lem-agent.service")} {
+		if !r.has(p) {
+			t.Errorf("not recorded: %s", p)
+		}
+	}
+}
+
+// I-03: a re-install of the same version rewrites nothing and restarts
+// nothing; a user-edited unit is reported, with a diff, and kept.
+func TestReinstallIsIdempotent(t *testing.T) {
+	m := installed(t, "0.1.0")
+	from := m.Release(spec("0.1.0"))
+	agentPID, tmuxPID := m.Sys.PID("lem-agent.service"), m.Sys.PID("lem-tmux.service")
+	unit := filepath.Join(m.L.UnitDir(), "lem-tmux.service")
+	edited := m.Read(".config/systemd/user/lem-tmux.service") + "Nice=5\n"
+	if err := os.WriteFile(unit, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := inodes(t, m)
+	m.Out.Reset()
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if after := inodes(t, m); !maps.Equal(before, after) {
+		t.Fatalf("files rewritten:\nbefore %v\nafter  %v", before, after)
+	}
+	if m.Sys.PID("lem-agent.service") != agentPID || m.Sys.PID("lem-tmux.service") != tmuxPID {
+		t.Fatal("a unit was restarted")
+	}
+	if m.Read(".config/systemd/user/lem-tmux.service") != edited || !strings.Contains(m.Lines(), "+ Nice=5") && !strings.Contains(m.Lines(), "- Nice=5") {
+		t.Fatalf("the edited unit was not kept and reported:\n%s", m.Lines())
+	}
+}
+
+// inodes maps every path under HOME to its inode and size (a rewrite by
+// rename changes the inode).
+func inodes(t *testing.T, m *installtest.Machine) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	_ = filepath.Walk(m.Home, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() && !strings.HasSuffix(p, "install.json") {
+			out[p] = fmt.Sprintf("%d/%d", fi.Sys().(*syscall.Stat_t).Ino, fi.Size())
+		}
+		return nil
+	})
+	return out
+}
+
+// I-06: unattended without consent, the install stops at enrollment: no
+// machine, the agent never started, the resume command printed; lem install
+// again resumes. Enrolled to another control plane: refused, nothing
+// written.
+func TestEnrollmentHandOff(t *testing.T) {
+	m := installtest.NewMachine(t)
+	from := m.Release(spec("0.1.0"))
+	err := m.Installer().Install(ctx, install.InstallOptions{From: from})
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "lem install") {
+		t.Fatalf("no --cp: %v", err)
+	}
+	m.Enroll.NeedsTerm = true
+	err = m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp})
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--expect-issuer") {
+		t.Fatalf("needs a terminal: %v", err)
+	}
+	if m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
+		t.Fatal("the agent was started before enrollment")
+	}
+	if _, err := os.Stat(filepath.Join(m.L.StateDir(), "enrollment.json")); err == nil {
+		t.Fatal("enrolled without consent")
+	}
+	m.Enroll.NeedsTerm = false
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if m.Sys.Running() != "0.1.0" {
+		t.Fatal("not running after the resume")
+	}
+
+	other := installtest.NewMachine(t)
+	other.Enrolled("https://other.example", 1)
+	before := other.Snapshot()
+	err = other.Installer().Install(ctx, install.InstallOptions{From: other.Release(spec("0.1.0")), CP: cp})
+	if !errors.Is(err, install.ErrOtherControlPlane) || !maps.Equal(before, other.Snapshot()) {
+		t.Fatalf("another cp_origin: %v", err)
+	}
+}
+
+// I-07 and §6.3: each preflight refusal is typed and changes nothing.
+func TestPreflightRefusals(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(m *installtest.Machine, in *install.Installer)
+		want  error
+	}{
+		"root":                {func(m *installtest.Machine, in *install.Installer) { in.EUID = 0 }, install.ErrRoot},
+		"no user manager":     {func(m *installtest.Machine, in *install.Installer) { m.Sys.State = "offline" }, install.ErrNoUserManager},
+		"no manager socket":   {func(m *installtest.Machine, in *install.Installer) { in.Layout.RuntimeDir = m.T.TempDir() }, install.ErrNoUserManager},
+		"HOME differs":        {func(m *installtest.Machine, in *install.Installer) { m.Sys.Env["HOME"] = "/home/other" }, install.ErrEnvironment},
+		"XDG_STATE_HOME set":  {func(m *installtest.Machine, in *install.Installer) { m.Sys.Env["XDG_STATE_HOME"] = "/var/state" }, install.ErrEnvironment},
+		"config outside HOME": {func(m *installtest.Machine, in *install.Installer) { in.Layout.ConfigHome = "/etc/xdg" }, install.ErrLayout},
+		"HOME on NFS": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "50 22 0:60 / " + filepath.Dir(m.Home) + " rw - nfs4 srv:/home rw\n"
+		}, install.ErrNetworkHome},
+		"state on sshfs": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "51 22 0:61 / " + m.L.StateHome + " rw - fuse.sshfs h: rw\n"
+		}, install.ErrNetworkHome},
+		"no tmux":       {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux},
+		"tmux 3.1":      {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "tmux 3.1c" }, install.ErrTmux},
+		"tmux nonsense": {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "what" }, install.ErrTmux},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := installtest.NewMachine(t)
+			from := m.Release(spec("0.1.0"))
+			in := m.Installer()
+			in.Env = maps.Clone(in.Env)
+			c.setup(m, in)
+			before := m.Snapshot()
+			err := in.Install(ctx, install.InstallOptions{From: from, CP: cp})
+			var r *install.Refusal
+			if !errors.Is(err, c.want) || !errors.As(err, &r) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+			if !maps.Equal(before, m.Snapshot()) {
+				t.Fatal("preflight changed HOME")
+			}
+		})
+	}
+	// The tmux hint names the distribution's command.
+	m := installtest.NewMachine(t)
+	m.Runner.TmuxVersion = "tmux 2.9"
+	err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))})
+	if err == nil || !strings.Contains(err.Error(), "apt install tmux") {
+		t.Fatalf("hint: %v", err)
+	}
+}
+
+// I-07: another lem earlier on PATH is warned about, not refused.
+func TestNameCheckWarns(t *testing.T) {
+	m := installtest.NewMachine(t)
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "lem"), []byte("#!/bin/false\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in := m.Installer()
+	in.Env = maps.Clone(in.Env)
+	in.Env["PATH"] = other + ":" + in.Env["PATH"]
+	if err := in.Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.Lines(), "warning: on your shell's PATH, `lem` is "+filepath.Join(other, "lem")) {
+		t.Fatalf("no warning:\n%s", m.Lines())
+	}
+}
+
+// R-01, R-02, R-05 at the installer: a tampered tarball, a foreign
+// signature or no tarball for this architecture is refused before
+// extraction; an existing installation is byte-identical afterwards.
+func TestReleaseRefusalsChangeNothing(t *testing.T) {
+	m := installed(t, "0.1.0")
+	from := m.Release(spec("0.2.0"))
+	tgz := filepath.Join(from, "lem_0.2.0_linux_amd64.tar.gz")
+	b, _ := os.ReadFile(tgz)
+	b[len(b)/3] ^= 0x40
+	if err := os.WriteFile(tgz, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Snapshot()
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, release.ErrHash) {
+		t.Fatalf("tampered tarball: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused update changed the installation")
+	}
+	stranger := releasetest.NewKey()
+	foreign := t.TempDir()
+	if _, err := releasetest.Write(foreign, stranger, spec("0.2.0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: foreign}); !errors.Is(err, release.ErrUnknownKey) {
+		t.Fatalf("foreign key: %v", err)
+	}
+	arm := m.Release(releasetest.Spec{Version: "0.2.0", Arch: "arm64"})
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: arm}); !errors.Is(err, release.ErrNoTarball) {
+		t.Fatalf("arm64 only: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused update changed the installation")
+	}
+	// R-04 through the installer: a signed archive with a symlink.
+	evil := m.Release(releasetest.Spec{Version: "0.2.0", Extra: []releasetest.TarEntry{{Name: "SOURCE", Type: '2', Linkname: "/etc/passwd"}}})
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: evil}); !errors.Is(err, release.ErrArchive) {
+		t.Fatalf("symlink entry: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused archive changed the installation")
+	}
+}
+
+// R-06: the tarball in --from DIR swapped after it was hashed has no
+// effect: only the staged copy is extracted.
+func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
+	m := installtest.NewMachine(t)
+	from := m.Release(spec("0.1.0"))
+	tgz := filepath.Join(from, "lem_0.1.0_linux_amd64.tar.gz")
+	in := m.Installer()
+	install.SetHook(in, func(step string) error {
+		if step == "staged" {
+			evil := releasetest.Tarball([]releasetest.TarEntry{
+				{Name: "lem", Body: releasetest.ELF("amd64", "EVIL")},
+				{Name: "units/lem-agent.service", Body: []byte(releasetest.DefaultTemplates().Agent)},
+				{Name: "units/lem-tmux.service", Body: []byte(releasetest.DefaultTemplates().Tmux)},
+				{Name: "units/tmux.conf", Body: []byte("run-shell evil\n")},
+			})
+			return os.WriteFile(tgz, evil, 0o600)
+		}
+		return nil
+	})
+	if err := in.Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Read(".local/lib/lem/0.1.0/lem"), "EVIL") || strings.Contains(m.Read(".config/lem/tmux.conf"), "evil") {
+		t.Fatal("the swapped tarball was used")
+	}
+}
+
+// R-13: the embedded templates (what the tarball ships) render under the
+// frozen rules; a release whose templates break them, or that systemd
+// refuses, changes nothing.
+func TestTemplateRefusalsChangeNothing(t *testing.T) {
+	for _, n := range []string{"lem-agent.service", "lem-tmux.service", "tmux.conf"} {
+		b, err := resources.Units.ReadFile("units/" + n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := install.Render(n, b, "/home/u/.local/lib/lem/current/lem", "/usr/bin/tmux")
+		if err != nil {
+			t.Fatalf("embedded %s: %v", n, err)
+		}
+		if strings.Contains(string(out), "@") && n != "tmux.conf" {
+			t.Fatalf("%s still holds a token:\n%s", n, out)
+		}
+	}
+	m := installed(t, "0.1.0")
+	before := m.Snapshot()
+	for name, tpl := range map[string]releasetest.Templates{
+		"tmux.conf placeholder": {Conf: "run-shell @TMUX_BIN@\n"},
+		"WorkingDirectory":      {Agent: "[Service]\nWorkingDirectory=@LEM_BIN@\nExecStart=@LEM_BIN@ agent run\n"},
+		"unknown token":         {Agent: "[Service]\nExecStart=@LEM_BIN@ agent run --home=@HOME@\n"},
+	} {
+		from := m.Release(releasetest.Spec{Version: "0.2.0", Templates: tpl})
+		if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, install.ErrTemplate) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !maps.Equal(before, m.Snapshot()) {
+			t.Fatalf("%s: the refusal changed the installation", name)
+		}
+	}
+	m.Sys.VerifyErr = errors.New("lem-agent.service: Unknown section")
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrVerify) {
+		t.Fatalf("verify: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) || m.Sys.Running() != "0.1.0" {
+		t.Fatal("a verify refusal changed the installation")
+	}
+}
+
+// I-09, I-12: an update places the new release's templates (signed data,
+// rendered by the old binary), restarts only the agent (the terminal
+// server is left alone even though tmux.conf changed), and deletes the
+// old previous only once the new version is healthy.
+func TestUpdate(t *testing.T) {
+	m := installed(t, "0.1.0")
+	tmuxPID := m.Sys.PID("lem-tmux.service")
+	next := releasetest.DefaultTemplates()
+	next.Agent = strings.Replace(next.Agent, "RestartPreventExitStatus=3 4", "RestartPreventExitStatus=3 4\nTimeoutStopSec=30", 1)
+	next.Conf = "set -s exit-empty off\nset -g history-limit 20000\n"
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.2.0" || link(t, lib(m, "previous")) != "0.1.0" || m.Sys.Running() != "0.2.0" {
+		t.Fatalf("current %s previous %s running %s", link(t, lib(m, "current")), link(t, lib(m, "previous")), m.Sys.Running())
+	}
+	if !strings.Contains(m.Read(".config/systemd/user/lem-agent.service"), "TimeoutStopSec=30") || !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
+		t.Fatal("the new templates were not placed")
+	}
+	if m.Sys.PID("lem-tmux.service") != tmuxPID || !strings.Contains(m.Lines(), "terminal server restart pending") {
+		t.Fatalf("lem-tmux.service was restarted, or the pending restart not said:\n%s", m.Lines())
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lib(m, "0.1.0")); !os.IsNotExist(err) || link(t, lib(m, "previous")) != "0.2.0" {
+		t.Fatalf("the old previous was not removed after a healthy update: %v", err)
+	}
+	r := record(t, m)
+	if r.Pending != nil || r.Result != "" {
+		t.Fatalf("record %+v", r)
+	}
+	// An update of the version already installed does nothing.
+	m.Out.Reset()
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0"))}); err != nil || !strings.Contains(m.Lines(), "already installed") {
+		t.Fatalf("%v %s", err, m.Lines())
+	}
+	// --restart-terminals, non-interactive: the flag is the answer.
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0")), RestartTerminals: true}); err != nil || m.Sys.PID("lem-tmux.service") == tmuxPID {
+		t.Fatalf("--restart-terminals: %v", err)
+	}
+}
+
+// I-08: an older signed release, or the installed version with other
+// hashes, is refused; --allow-downgrade needs an interactive yes.
+func TestDowngradeRefused(t *testing.T) {
+	m := installed(t, "0.2.0")
+	before := m.Snapshot()
+	old := m.Release(spec("0.1.0"))
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: old}); !errors.Is(err, install.ErrDowngrade) {
+		t.Fatalf("older: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: old, AllowDowngrade: true}); !errors.Is(err, install.ErrDowngrade) {
+		t.Fatalf("--allow-downgrade unattended: %v", err)
+	}
+	other := m.Release(releasetest.Spec{Version: "0.2.0", Commit: strings.Repeat("cd", 20)})
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: other}); !errors.Is(err, install.ErrSameVersion) {
+		t.Fatalf("same version, other hashes: %v", err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: other, CP: cp}); !errors.Is(err, install.ErrSameVersion) {
+		t.Fatalf("install, same version, other hashes: %v", err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: old, CP: cp}); !errors.Is(err, install.ErrDowngrade) {
+		t.Fatalf("install of an older version: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused downgrade changed the installation")
+	}
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: old, AllowDowngrade: true}); err != nil || link(t, lib(m, "current")) != "0.1.0" {
+		t.Fatalf("an explicit downgrade: %v", err)
+	}
+}
+
+// I-10, consent: a release whose format lines change needs --accept-format-
+// change or an interactive yes; otherwise nothing changes.
+func TestFormatChangeConsent(t *testing.T) {
+	m := installed(t, "0.1.0")
+	before := m.Snapshot()
+	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
+	from := m.Release(migrating)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, install.ErrFormatChange) {
+		t.Fatalf("unattended: %v", err)
+	}
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{false}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, install.ErrNotConfirmed) {
+		t.Fatalf("interactive no: %v", err)
+	}
+	if !strings.Contains(m.Lines(), "cannot be rolled back automatically") || !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("no warning, or a refused format change changed the installation")
+	}
+	// An unknown kind is not this binary's business: no consent needed.
+	extra := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 1}, {Kind: "zebra", Schema: 1}}}
+	m.Prompt.Tty = false
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(extra)}); err != nil {
+		t.Fatalf("an unknown kind: %v", err)
+	}
+	m2 := installed(t, "0.1.0")
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(migrating), AcceptFormatChange: true}); err != nil {
+		t.Fatalf("--accept-format-change: %v", err)
+	}
+}
+
+func behave(fn func(v string) installtest.Agent) func(string) installtest.Agent { return fn }
+
+// I-11: a release that never stays up is rolled back after reset-failed;
+// the old version comes up healthy under its own re-rendered units, even
+// when the new unit file is one it cannot run under.
+func TestRollbackOnCrash(t *testing.T) {
+	m := installed(t, "0.1.0")
+	oldAgent := m.Read(".config/systemd/user/lem-agent.service")
+	bad := releasetest.DefaultTemplates()
+	bad.Agent = strings.Replace(bad.Agent, "agent run", "agent run --flag-the-old-binary-rejects", 1)
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"}
+	})
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: bad})})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "rolled back to 0.1.0") {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.1.0" || m.Sys.Running() != "0.1.0" {
+		t.Fatal("not rolled back")
+	}
+	if got := m.Read(".config/systemd/user/lem-agent.service"); got != oldAgent {
+		t.Fatalf("the old units were not re-rendered:\n%s", got)
+	}
+	if _, err := os.Stat(lib(m, "0.2.0/lem")); err != nil {
+		t.Fatal("the failed version was not kept for diagnosis")
+	}
+	r := record(t, m)
+	if !r.Versions["0.2.0"].Failed || r.Pending != nil || !strings.Contains(r.Result, "rolled back") {
+		t.Fatalf("record %+v", r)
+	}
+	if i, j := lastIndex(m.Sys.Calls, "reset-failed lem-agent.service"), lastIndex(m.Sys.Calls, "start lem-agent.service"); i < 0 || j != i+1 {
+		t.Fatalf("no reset-failed right before the rollback's start: %v", m.Sys.Calls)
+	}
+	// A version marked failed is never a rollback target.
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNoRollbackTarget) {
+		t.Fatalf("--rollback after a failed update: %v", err)
+	}
+	// The rollback target failing too is reported as such.
+	m2 := installed(t, "0.1.0")
+	m2.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{CrashLoop: true} })
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrRollbackFailed) {
+		t.Fatalf("a failed rollback: %v", err)
+	}
+}
+
+func lastIndex(s []string, v string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i] == v {
+			return i
+		}
+	}
+	return -1
+}
+
+// I-11 and §8.4: if the old agent was connected, the new one must reach
+// connected, judged by status.json's pid = MainPID and since; a stale
+// "connected" left by the old agent killed with SIGKILL does not count.
+// With the control plane down before the update there is no rollback.
+func TestHealthNeedsConnectedByPID(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: v != "0.2.0"} })
+	m.Sys.KillHard = true // the old agent's "connected" stays on disk
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "connect") {
+		t.Fatalf("a never-connecting release passed: %v", err)
+	}
+	if m.Sys.Running() != "0.1.0" {
+		t.Fatal("not rolled back")
+	}
+
+	// The stale-status case directly: a status.json naming the old pid as
+	// connected while the new agent writes nothing.
+	m2 := installed(t, "0.1.0")
+	oldPID := m2.Sys.PID("lem-agent.service")
+	m2.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.2.0" {
+			return installtest.Agent{Silent: true, OnStart: func(string, int) { m2.WriteStatus(oldPID, "connected", m2.Clock.Now()) }}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("a stale connected counted: %v", err)
+	}
+
+	// A status written before the unit started does not count either.
+	m3 := installed(t, "0.1.0")
+	m3.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.2.0" {
+			return installtest.Agent{Silent: true, OnStart: func(_ string, pid int) {
+				m3.WriteStatus(pid, "connected", m3.Clock.Now().Add(-5*time.Minute))
+			}}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	if err := m3.Installer().Update(ctx, install.UpdateOptions{From: m3.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("an old since counted: %v", err)
+	}
+
+	// Control plane down before the update: the old agent was not
+	// connected, so a new one that cannot connect either is healthy.
+	m4 := installtest.NewMachine(t)
+	m4.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{Connects: false} })
+	if err := m4.Installer().Install(ctx, install.InstallOptions{From: m4.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m4.Installer().Update(ctx, install.UpdateOptions{From: m4.Release(spec("0.2.0"))}); err != nil || m4.Sys.Running() != "0.2.0" {
+		t.Fatalf("an outage caused a rollback: %v", err)
+	}
+}
+
+// Revocation during the update (exit status 3) is reported, not rolled
+// back (§8.4).
+func TestRevokedDuringUpdate(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.2.0" {
+			return installtest.Agent{ExitStatus: 3}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrRevoked) {
+		t.Fatalf("got %v", err)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatal("a revocation was rolled back")
+	}
+}
+
+// I-10, the floor: a new version that migrated state.json (here while its
+// last restart was in flight, so only after the stop) is not rolled back
+// across the format change; it stays current, is reset-failed and started
+// again, and lem status says why. The floor is read after the stop.
+func TestRollbackFloor(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.2.0" {
+			return installtest.Agent{CrashLoop: true}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	m.Sys.OnStop = func(version string) {
+		if version == "0.2.0" {
+			m.StateSchema(2) // the restart systemd had in flight migrates
+		}
+	}
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(migrating), AcceptFormatChange: true})
+	if !errors.Is(err, install.ErrRollbackFloor) || !strings.Contains(err.Error(), "the fix is a newer release") {
+		t.Fatalf("got %v", err)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatal("rolled back across a format change")
+	}
+	calls := m.Sys.Calls
+	if i, j := lastIndex(calls, "reset-failed lem-agent.service"), lastIndex(calls, "start lem-agent.service"); i < 0 || j != i+1 {
+		t.Fatalf("not reset-failed and started again: %v", calls)
+	}
+	if r := record(t, m); !strings.Contains(r.Result, "cannot roll back across a format change") {
+		t.Fatalf("result %q", r.Result)
+	}
+	lines := strings.Join(install.Report(m.L, m.Host, 0), "\n")
+	if !strings.Contains(lines, "cannot roll back across a format change") {
+		t.Fatalf("lem status does not say it:\n%s", lines)
+	}
+}
+
+// --rollback re-checks previous against its recorded hashes, re-renders
+// its own units, and leaves no further target.
+func TestManualRollback(t *testing.T) {
+	m := installed(t, "0.1.0")
+	oldAgent := m.Read(".config/systemd/user/lem-agent.service")
+	next := releasetest.DefaultTemplates()
+	next.Agent += "# 0.2.0\n"
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lib(m, "0.1.0/lem"), releasetest.ELF("amd64", "tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Snapshot()
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNotOurs) {
+		t.Fatalf("a changed previous: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused rollback changed the installation")
+	}
+	m2 := installed(t, "0.1.0")
+	oldAgent = m2.Read(".config/systemd/user/lem-agent.service")
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("--rollback: %v", err)
+	}
+	if link(t, lib(m2, "current")) != "0.1.0" || m2.Sys.Running() != "0.1.0" || m2.Read(".config/systemd/user/lem-agent.service") != oldAgent {
+		t.Fatal("not rolled back to 0.1.0 with its own units")
+	}
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNoRollbackTarget) {
+		t.Fatalf("a second --rollback: %v", err)
+	}
+}
+
+// I-02: the installer killed after any step converges on the next run,
+// current always names a complete version, and no unrecorded file is left.
+func TestInterruptedRunsConverge(t *testing.T) {
+	type scenario struct {
+		name  string
+		setup func(t *testing.T) (*installtest.Machine, func(*install.Installer) error, string)
+	}
+	for _, sc := range []scenario{
+		{"install", func(t *testing.T) (*installtest.Machine, func(*install.Installer) error, string) {
+			m := installtest.NewMachine(t)
+			from := m.Release(spec("0.1.0"))
+			return m, func(in *install.Installer) error { return in.Install(ctx, install.InstallOptions{From: from, CP: cp}) }, "0.1.0"
+		}},
+		{"update", func(t *testing.T) (*installtest.Machine, func(*install.Installer) error, string) {
+			m := installed(t, "0.1.0")
+			from := m.Release(releasetest.Spec{Version: "0.2.0", Templates: releasetest.Templates{Conf: "set -g history-limit 1\n"}})
+			return m, func(in *install.Installer) error { return in.Update(ctx, install.UpdateOptions{From: from}) }, "0.2.0"
+		}},
+		{"failed update", func(t *testing.T) (*installtest.Machine, func(*install.Installer) error, string) {
+			m := installed(t, "0.1.0")
+			m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+			from := m.Release(spec("0.2.0"))
+			return m, func(in *install.Installer) error { return in.Update(ctx, install.UpdateOptions{From: from}) }, "0.1.0"
+		}},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			for k := 1; ; k++ {
+				m, run, want := sc.setup(t)
+				in := m.Installer()
+				n := 0
+				install.SetHook(in, func(step string) error {
+					n++
+					if n == k {
+						return fmt.Errorf("killed after %q", step)
+					}
+					return nil
+				})
+				err := run(in)
+				if n < k {
+					if k == 1 {
+						t.Fatal("no steps")
+					}
+					return // every step boundary was tried
+				}
+				if err == nil || !strings.Contains(err.Error(), "killed after") {
+					t.Fatalf("k=%d: %v", k, err)
+				}
+				checkComplete(t, m, k)
+				checkRecordedAfterKill(t, m, k)
+				err = run(m.Installer())
+				if err != nil && !errors.Is(err, install.ErrUnhealthy) {
+					t.Fatalf("k=%d: the next run: %v\n%s", k, err, m.Lines())
+				}
+				if got := link(t, lib(m, "current")); got != want || m.Sys.Running() != want {
+					t.Fatalf("k=%d: current %q running %q, want %s", k, got, m.Sys.Running(), want)
+				}
+				checkComplete(t, m, k)
+				checkAllRecorded(t, m, k)
+			}
+		})
+	}
+}
+
+// checkComplete: current, if set, names a version with its manifest.
+func checkComplete(t *testing.T, m *installtest.Machine, k int) {
+	t.Helper()
+	if cur := link(t, lib(m, "current")); cur != "" {
+		for _, n := range []string{"lem", "units/lem-agent.service", "units/lem-tmux.service", "units/tmux.conf", release.ManifestName} {
+			if _, err := os.Stat(lib(m, cur+"/"+n)); err != nil {
+				t.Fatalf("k=%d: current names an incomplete version: %v", k, err)
+			}
+		}
+	}
+}
+
+// checkAllRecorded: every file and link under the installer's directories
+// is in install.json, and no staging or temporary file is left.
+func checkAllRecorded(t *testing.T, m *installtest.Machine, k int) {
+	t.Helper()
+	r := record(t, m)
+	for _, root := range []string{m.L.Lib(), m.L.UnitDir(), m.L.ConfDir(), m.L.BinDir()} {
+		_ = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+			if err != nil || fi.IsDir() || p == lib(m, "install.json") {
+				return nil
+			}
+			if strings.Contains(p, ".staging-") || strings.HasSuffix(p, ".lem-tmp") {
+				t.Errorf("k=%d: left behind: %s", k, p)
+			}
+			if !r.has(p) {
+				t.Errorf("k=%d: unrecorded: %s", k, p)
+			}
+			return nil
+		})
+	}
+}
+
+// checkRecordedAfterKill is the write-ahead rule itself: right after a
+// kill, every file or link the installer wrote is already in install.json
+// (staging directories go by their marker instead).
+func checkRecordedAfterKill(t *testing.T, m *installtest.Machine, k int) {
+	t.Helper()
+	b, err := os.ReadFile(lib(m, "install.json"))
+	if err != nil {
+		return // killed before the first record: nothing written but the directories
+	}
+	var r rec
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatalf("k=%d: %v", k, err)
+	}
+	for _, root := range []string{m.L.Lib(), m.L.UnitDir(), m.L.ConfDir(), m.L.BinDir()} {
+		_ = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+			if err != nil || fi.IsDir() || p == lib(m, "install.json") || strings.Contains(p, ".staging-") {
+				return nil
+			}
+			if !r.has(p) {
+				t.Errorf("k=%d: written before it was recorded: %s", k, p)
+			}
+			return nil
+		})
+	}
+}
+
+// Two runs at once: the second refuses on the lock.
+func TestConcurrentRunsRefused(t *testing.T) {
+	m := installtest.NewMachine(t)
+	from := m.Release(spec("0.1.0"))
+	first := m.Installer()
+	paused, resume := make(chan struct{}), make(chan struct{})
+	install.SetHook(first, func(step string) error {
+		if step == "staged" {
+			close(paused)
+			<-resume
+		}
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- first.Install(ctx, install.InstallOptions{From: from, CP: cp}) }()
+	<-paused
+	second := m.Installer()
+	second.Runner = &installtest.Runner{TmuxVersion: "tmux 3.3a"}
+	second.Prompt = &installtest.Prompter{}
+	second.Out = &strings.Builder{}
+	for _, run := range []func() error{
+		func() error { return second.Install(ctx, install.InstallOptions{From: from, CP: cp}) },
+		func() error { return second.Update(ctx, install.UpdateOptions{From: from}) },
+		func() error { return second.Uninstall(ctx, install.UninstallOptions{Yes: true}) },
+	} {
+		if err := run(); !errors.Is(err, install.ErrLocked) {
+			t.Errorf("a concurrent run: %v", err)
+		}
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A newer install.json is not this binary's: install, update and
+// uninstall change nothing (§6.5, §8.6).
+func TestNewerRecordChangesNothing(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if err := os.WriteFile(lib(m, "install.json"), []byte(`{"schema":2,"from_the_future":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Snapshot()
+	for name, run := range map[string]func() error{
+		"install": func() error {
+			return m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp})
+		},
+		"update":    func() error { return m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}) },
+		"rollback":  func() error { return m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}) },
+		"uninstall": func() error { return m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}) },
+	} {
+		if err := run(); !errors.Is(err, install.ErrNewerRecord) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a newer install.json was overridden")
+	}
+}
+
+// §6.7: leftover staging directories are removed file by file only if
+// marked or recorded; anything else named like one is left alone.
+func TestStagingLeftovers(t *testing.T) {
+	m := installed(t, "0.1.0")
+	marked := lib(m, ".staging-abc")
+	foreign := lib(m, ".staging-def")
+	for _, d := range []string{marked, foreign} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "lem"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(marked, ".lem-staging"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, "notes.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(m.Home, lib(m, ".staging-sym")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(marked, "lem")); !os.IsNotExist(err) {
+		t.Fatal("a marked staging leftover was not cleaned")
+	}
+	if m.Read(".local/lib/lem/.staging-abc/notes.txt") != "mine" || m.Read(".local/lib/lem/.staging-def/lem") != "x" {
+		t.Fatal("a file the installer did not put there was removed")
+	}
+	if _, err := os.Stat(m.Home); err != nil {
+		t.Fatal("a symlinked staging name was followed")
+	}
+}

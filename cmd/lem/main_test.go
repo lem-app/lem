@@ -45,6 +45,10 @@ func stateHome(t *testing.T) string {
 	}
 	home := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", home)
+	// HOME too: lem status reads the installation (read only), and
+	// tlstrust looks for ~/.config/lem/ca.pem.
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	return filepath.Join(home, "lem")
 }
 

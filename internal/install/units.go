@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package install
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// templates reads version v's units/ as it was written (each file's hash
+// recorded), the signed data any binary renders (§8.1).
+func (s *session) templates(v string) (map[string][]byte, error) {
+	vd, err := s.lib.sub(v)
+	if err != nil {
+		return nil, err
+	}
+	defer vd.close()
+	ud, err := vd.sub("units")
+	if err != nil {
+		return nil, err
+	}
+	defer ud.close()
+	out := map[string][]byte{}
+	for _, n := range templateNames {
+		b, ok, err := ud.readFile(n, 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !s.rec.hasHash(ud.join(n), sum(b)) {
+			return nil, refuse(ErrNotOurs, fmt.Sprintf("%s is missing or changed since it was installed", ud.join(n)), "reinstall with lem install --from DIR")
+		}
+		out[n] = b
+	}
+	return out, nil
+}
+
+// renderAll renders the three templates with lem at lemBin.
+func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, n := range templateNames {
+		b, err := render(n, tmpls[n], renderValues{LemBin: lemBin, TmuxBin: tmux})
+		if err != nil {
+			return nil, err
+		}
+		out[n] = b
+	}
+	return out, nil
+}
+
+// verifyUnits renders version v's units into a scratch directory under
+// their real names and runs systemd-analyze --user verify on both together
+// (§8.6), before anything is switched; a refusal changes nothing. The
+// scratch copy runs V/lem, which exists, where the placed copy runs
+// current/lem, which does not point at V yet: verify checks that the
+// executable exists.
+func (s *session) verifyUnits(st *staging, v, tmux string) error {
+	tmpls, err := s.templates(v)
+	if err != nil {
+		return err
+	}
+	r, err := renderAll(tmpls, filepath.Join(s.lib.path, v, "lem"), tmux)
+	if err != nil {
+		return err
+	}
+	if _, err := renderAll(tmpls, s.in.Layout.CurrentBin(), tmux); err != nil {
+		return err
+	}
+	if err := st.d.mkdir("render"); err != nil {
+		return err
+	}
+	rd, err := st.d.sub("render")
+	if err != nil {
+		return err
+	}
+	defer rd.close()
+	var paths []string
+	for _, n := range []string{unitTmux, unitAgent} {
+		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
+			return err
+		}
+		paths = append(paths, rd.join(n))
+	}
+	if err := s.in.Systemd.Verify(s.ctx, paths); err != nil {
+		return refuse(ErrVerify, fmt.Sprintf("systemd-analyze --user verify refused version %s's units: %v", v, err),
+			"nothing was changed; stay on the installed version and report it")
+	}
+	return nil
+}
+
+// placed says which of the three files changed on disk.
+type placed map[string]bool
+
+func (p placed) any() bool { return p[unitAgent] || p[unitTmux] || p[tmuxConf] }
+
+// terminalsPending: a changed lem-tmux.service or tmux.conf is placed but
+// the running server is left alone (§8.5).
+func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] }
+
+// placeUnits renders version v's templates for this machine (current/lem,
+// the resolved tmux) and puts them in place: the two units in
+// $XDG_CONFIG_HOME/systemd/user, tmux.conf in $XDG_CONFIG_HOME/lem. A file
+// that is ours (a recorded hash, or the rendering of the version being
+// replaced) is replaced; a user-edited one is reported and kept unless
+// force. The caller runs daemon-reload.
+func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, error) {
+	tmpls, err := s.templates(v)
+	if err != nil {
+		return nil, err
+	}
+	r, err := renderAll(tmpls, s.in.Layout.CurrentBin(), tmux)
+	if err != nil {
+		return nil, err
+	}
+	alsoOurs := map[string]bool{}
+	if otherVersion != "" && otherVersion != v {
+		if ot, err := s.templates(otherVersion); err == nil {
+			if or, err := renderAll(ot, s.in.Layout.CurrentBin(), tmux); err == nil {
+				for _, b := range or {
+					alsoOurs[sum(b)] = true
+				}
+			}
+		}
+	}
+	mode := keep
+	if force {
+		mode = replace
+	}
+	unitDir, err := s.dirAt(s.in.Layout.UnitDir())
+	if err != nil {
+		return nil, err
+	}
+	defer unitDir.close()
+	confDir, err := s.dirAt(s.in.Layout.ConfDir())
+	if err != nil {
+		return nil, err
+	}
+	defer confDir.close()
+	out := placed{}
+	for _, n := range templateNames {
+		d := unitDir
+		if n == tmuxConf {
+			d = confDir
+		}
+		changed, err := s.put(d, n, r[n], 0o644, mode, alsoOurs)
+		if err != nil {
+			return nil, err
+		}
+		out[n] = changed
+	}
+	return out, nil
+}
+
+// diff is a small line diff for reporting a user-edited file.
+func diff(a, b []byte) string {
+	x, y := strings.Split(string(a), "\n"), strings.Split(string(b), "\n")
+	if len(x) > 400 || len(y) > 400 {
+		return "  (too long to show)"
+	}
+	// Longest common subsequence table.
+	lcs := make([][]int, len(x)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(y)+1)
+	}
+	for i := len(x) - 1; i >= 0; i-- {
+		for j := len(y) - 1; j >= 0; j-- {
+			if x[i] == y[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	var out strings.Builder
+	i, j := 0, 0
+	for i < len(x) || j < len(y) {
+		switch {
+		case i < len(x) && j < len(y) && x[i] == y[j]:
+			i, j = i+1, j+1
+		case j < len(y) && (i == len(x) || lcs[i][j+1] >= lcs[i+1][j]):
+			fmt.Fprintf(&out, "  + %s\n", y[j])
+			j++
+		default:
+			fmt.Fprintf(&out, "  - %s\n", x[i])
+			i++
+		}
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
