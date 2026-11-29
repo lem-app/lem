@@ -111,14 +111,16 @@ dl() {
 
 # Every harness container, as "name|state|project|checkout": a compose
 # project's (by name) or one labelled org.lem.harness. Its checkout is its
-# org.lem.checkout label (go-test.sh), else its compose project's directory
-# less e2e/ or web/tests-runtime/; "-" when neither says.
+# compose project's directory less e2e/ or web/tests-runtime/, else its
+# org.lem.checkout label (go-test.sh); "-" when neither says.
 scan_containers() {
   local raw
   raw="$(dl ps -a --format '{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "org.lem.checkout"}}|{{.Label "org.lem.harness"}}')" || return 1
   awk -F'|' -v re="$harness" '$3 ~ re || $6 != ""' <<<"$raw" |
     while IFS='|' read -r name state project wd co _; do
-      if [ -z "$co" ] && [ -n "$wd" ]; then co="${wd%/e2e}"; co="${co%/web/tests-runtime}"; fi
+      # The compose directory first: org.lem.checkout is also inherited
+      # from the image, which may be another checkout's.
+      if [ -n "$wd" ]; then co="${wd%/e2e}"; co="${co%/web/tests-runtime}"; fi
       printf '%s|%s|%s|%s\n' "$name" "$state" "$project" "${co:--}"
     done
 }

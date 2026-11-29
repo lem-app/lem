@@ -199,12 +199,14 @@ check "gone: relative: cannot tell" test "$(gone "relative/wt")" = 2
 check "gone: empty: cannot tell" test "$(gone "")" = 2
 
 # ---- 3. Docker listings fail closed -----------------------------------------
-# A live run of another checkout: project lem-e2e-aaaaaaaa-x-chromium.
+# A live run of another checkout: project lem-e2e-aaaaaaaa-x-chromium. Its
+# containers carry org.lem.checkout=/work/repo, inherited from an image of
+# this checkout: the compose directory, not the label, says whose run it is.
 fixture_live() {
   fake_reset
   cat >"$FAKE/ps" <<'EOF'
-lem-e2e-aaaaaaaa-x-chromium-control-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e||e2e
-lem-e2e-aaaaaaaa-x-chromium-dns-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e||e2e
+lem-e2e-aaaaaaaa-x-chromium-control-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e|/work/repo|e2e
+lem-e2e-aaaaaaaa-x-chromium-dns-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e|/work/repo|e2e
 EOF
   printf 'lem-e2e-aaaaaaaa-x-chromium\n' >"$FAKE/volumes"
   printf 'lem-e2e-aaaaaaaa-x-chromium\n' >"$FAKE/networks"
@@ -219,7 +221,8 @@ out="$(clean --yes)"
 code=$?
 check "clean: a live run of another checkout refuses the full clean" \
   test "$code" -ne 0 -a "$(removals)" = 0
-grep -q "ANOTHER CHECKOUT" <<<"$out" || bad "clean: the refusal names another checkout"
+check "clean: the refusal names it another checkout's (by its compose directory, not an inherited label)" \
+  grep -q "chromium-control-1 (ANOTHER CHECKOUT: /other/checkout)" <<<"$out"
 for f in ps volume_ls network_ls image_ls image_inspect; do
   for mode in "" --mine --stale; do
     for act in --yes --dry-run; do
