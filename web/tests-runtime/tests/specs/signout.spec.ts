@@ -263,17 +263,22 @@ test('a signed-out page does not clear while another tab has frames open', async
   } finally {
     await setGlobalHooks([]);
   }
-  // Clears would succeed now; none may start while T3 has frames.
+  // Clears would succeed now; none may start while T3 has frames. T1 (the
+  // signed-out page, still open: a reload would now be T3's session) waits
+  // at most 16 s between tries this early, plus a refused try's 5 s; this
+  // window is 25 s, so at least one try falls inside it.
+  test.setTimeout(150_000);
   const clears: string[] = [];
   page.on('request', (r) => {
     if (new URL(r.url()).pathname === '/__bb/clear') clears.push(r.url());
   });
-  await page.waitForTimeout(5000);
+  await page.waitForTimeout(25_000);
   expect(clears, `${SECURE} a signed-out tab cleared while another tab had frames`).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1'))).not.toBeNull();
   await t3.close();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
-      timeout: 40_000, // the next pass may be up to 30 s away
+      timeout: 45_000, // the next try may be 30 s away
       message: 'the signed-out page did not clear once the frames were gone',
     })
     .toBeNull();
