@@ -32,6 +32,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
+	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -625,5 +626,97 @@ func TestAdminBesideARunningServer(t *testing.T) {
 	wg.Wait()
 	if n := count(t, h, `SELECT count(*) FROM allowlist`); n != 20 {
 		t.Fatalf("%d entries", n)
+	}
+}
+
+// ADR-0006 §9.1 step 2: a restore installs a fresh permit-signing key, so
+// that whatever key the snapshot held (one withdrawn later as suspect
+// included) never signs again. new-permit-key replaces the file with a whole
+// Ed25519 key, mode 0600, keeps no copy of the old one, and the next start
+// withdraws the old key and raises every machine's epoch by 1 (L21).
+func TestNewPermitKey(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	m := cptest.EnrollMachine(t, b, h.NewAgent("192.0.2.10"))
+	ctx := t.Context()
+	before, err := h.Core.DB.MachineByID(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := h.Core.DB.SigningKeys(ctx)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys %+v %v", keys, err)
+	}
+	path := h.Core.Config.PermitKeyFile
+	old, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := h.MustAdmin("new-permit-key")
+	now, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(now) == string(old) {
+		t.Fatal("SECURE: new-permit-key left the old key in the file")
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("SECURE: the new key file's mode: %v %v", fi, err)
+	}
+	if left, _ := filepath.Glob(path + "*"); len(left) != 1 {
+		t.Fatalf("SECURE: files beside the key: %v (no copy of the old key may stay)", left)
+	}
+	// The next start of the server: the new key becomes the active one.
+	s, withdrawn, err := signing.Load(ctx, path, cptest.Origin, h.Core.DB, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "kid "+s.KID()) || !strings.Contains(out, "stopped") {
+		t.Fatalf("output: %s", out)
+	}
+	if len(withdrawn) != 1 || withdrawn[0] != keys[0].KID || s.KID() == keys[0].KID {
+		t.Fatalf("SECURE: the old key %s was not withdrawn: withdrawn %v, active %s", keys[0].KID, withdrawn, s.KID())
+	}
+	after, _ := h.Core.DB.MachineByID(ctx, m.ID)
+	if after.PolicyEpoch != before.PolicyEpoch+1 {
+		t.Fatalf("epoch %d → %d", before.PolicyEpoch, after.PolicyEpoch)
+	}
+	if code, _, _ := h.Admin("new-permit-key", "extra"); code != admin.ExitUsage {
+		t.Errorf("new-permit-key extra: exit %d", code)
+	}
+}
+
+// The drill's integrity check (ADR-0006 §9.1): ok on the server's
+// database; refused, and nothing created, for a database that is not there
+// (opening would make an empty one, which would pass).
+func TestCheck(t *testing.T) {
+	h := cptest.New(t)
+	if out := h.MustAdmin("check"); !strings.Contains(out, "integrity_check: ok") {
+		t.Fatalf("check: %s", out)
+	}
+	raw, err := os.ReadFile(h.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	cfg["database_path"] = missing
+	raw, _ = json.Marshal(cfg)
+	path := filepath.Join(t.TempDir(), "cp.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(k string) (string, bool) { return path, k == "LEM_CONFIG" }
+	var out, errb strings.Builder
+	if code := admin.Main(t.Context(), []string{"check"}, env, os.ReadFile, &out, &errb, nil); code != admin.ExitError {
+		t.Fatalf("check of a missing database: exit %d: %s%s", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("check created the database it was asked to check")
 	}
 }
