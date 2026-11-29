@@ -29,7 +29,7 @@
 // units/ against the source tree's templates byte for byte (R-13).
 // verify is the gate before publication: the manifest and install.sh
 // signed by the given key (or, with -pinned, by this build's production
-// key set, which is empty until the key ceremony), every listed file
+// key set, the key of the ceremony of 2026-11-29), every listed file
 // present with its signed size and hash, install.sh pinning that same key,
 // and every agent tarball's lem pinning it and not the test key (a static
 // byte check); it refuses an unsigned or wrongly signed release. key-id prints a
@@ -336,7 +336,7 @@ func readPub(path string) (string, error) {
 
 func verify(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	pinned := fs.Bool("pinned", false, "verify with this build's production key set (empty before the key ceremony)")
+	pinned := fs.Bool("pinned", false, "verify with this build's production key set (lem-release.pub)")
 	pub := fs.String("pub", "", "verify with this minisign public key file (tests, a throwaway key)")
 	list := fs.Bool("list", false, "print the files to publish, one per line")
 	if err := fs.Parse(args); err != nil {
@@ -353,7 +353,7 @@ func verify(args []string, stdout io.Writer) error {
 		}
 		ks = release.Pinned()
 		if len(ks.IDs()) == 0 {
-			return fmt.Errorf("%w: no release can be published before the key ceremony (docs/release/README.md)", release.ErrNoKeys)
+			return fmt.Errorf("%w: this tree pins no production key (from before the key ceremony, or a fork): it publishes nothing (docs/release/README.md §1)", release.ErrNoKeys)
 		}
 	} else {
 		k, err := readPub(*pub)

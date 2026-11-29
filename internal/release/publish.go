@@ -141,7 +141,7 @@ var installKeyRE = regexp.MustCompile(`^\trelease_key='([A-Za-z0-9+/=]*)'$`)
 
 // InstallScriptKey returns the release key install.sh pins: the one line
 // `<tab>release_key='<base64>'`, which must occur exactly once. An empty
-// key (a development copy, before the key ceremony) is returned as "".
+// key (a copy from before the key ceremony, or a fork's) is returned as "".
 func InstallScriptKey(script []byte) (string, error) {
 	found, key := 0, ""
 	for _, l := range strings.Split(string(script), "\n") {

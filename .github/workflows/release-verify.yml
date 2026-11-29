@@ -4,7 +4,7 @@
 # R-10 (ADR-0005 §5.3, §11.2): after a release is published, a fresh
 # runner checks it as shipped, with the production key only:
 #   - minisign -V of the manifest and of install.sh with the key committed
-#     at lem-release.pub (the key ceremony adds it);
+#     at lem-release.pub (since the key ceremony of 2026-11-29);
 #   - lem-release verify -pinned (docker/release-verify.Dockerfile): the
 #     production key this commit pins, every asset's signed hash, install.sh
 #     pinning that key;

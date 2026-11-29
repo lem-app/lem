@@ -3,6 +3,8 @@
 - **Status:** Proposed, revision 5: revision 4 (after reviews `adr-0005-1.md` to `adr-0005-3.md`,
   kept with the review notes; the commit log records what each changed) with the owner's answers of
   2026-11-28 recorded in §15 and lem.gg added as a place `install.sh` and the key are served (Q3).
+  The key ceremony was done on 2026-11-29: `K` has the key ID `7203A5CFE7822481`, its public half is
+  `lem-release.pub` and is pinned in the binary and `install.sh` (`docs/release/README.md` §1).
 - **Date:** 2026-11-28 (revision 5: 2026-11-29)
 - **Deciders:** project owner
 - **Depends on:** ADR-0001 (defect 8: the installer does not verify signatures), ADR-0002 (enrollment,

@@ -29,7 +29,7 @@
 #     the manifest and install.sh signed by that key with the right
 #     trusted comments, every listed file with its signed size and hash,
 #     install.sh pinning that key. An unsigned or wrongly signed release,
-#     or any release before the key ceremony, is refused.
+#     or any release from a tree that pins no key, is refused.
 #   - release-build.sh recorded the R-08 comparison with CI's build
 #     (R-08-COMPARED, matching SHA256SUMS), and every file to upload has the
 #     hash SHA256SUMS lists;

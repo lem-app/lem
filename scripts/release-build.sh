@@ -27,7 +27,7 @@
 # vX.Y.Z on origin (git ls-remote) names SHA; and (R-11) if any build tag
 # is asked for (LEM_BUILD_TAGS, or -tags in GOFLAGS): a release never pins
 # test keys. Without --ci it also refuses a tree that pins no production
-# key (before the key ceremony nothing can be released).
+# key (one from before the key ceremony of 2026-11-29, or a fork).
 #
 # --ci-hashes DIR is required without --ci: the release-hashes artifact of
 # the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
@@ -109,8 +109,9 @@ remote="$(remote_tag)" || die "git ls-remote origin failed: cannot check the tag
 [ -n "$remote" ] || die "the tag $TAG does not exist on origin: push it first (step 1)"
 [ "$remote" = "$SHA" ] || die "the tag $TAG on origin names $remote, not $SHA: refusing (has it moved?)"
 
-# Before the key ceremony nothing can be released (CI's comparison build
-# still runs, to prove the pipeline).
+# A tree that pins no production key (one from before the key ceremony of
+# 2026-11-29, or a fork) releases nothing (CI's comparison build still
+# runs, to prove the pipeline).
 if [ "$CI" = 0 ] && grep -qx $'\trelease_key=\x27\x27' install.sh; then
   die "this tree pins no production release key (install.sh, internal/release/keys_production.go): run the key ceremony first (docs/release/README.md)"
 fi

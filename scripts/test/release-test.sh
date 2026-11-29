@@ -30,8 +30,9 @@
 #         elsewhere on origin; release-publish.sh: tag moved after the
 #         build, or between upload and publish
 #   gate  lem-release verify and release-publish.sh refuse an unsigned,
-#         wrongly signed, wrongly commented or altered release, and any
-#         release with the production key set (empty before the ceremony)
+#         wrongly signed, wrongly commented or altered release, and
+#         -pinned (the production key of the ceremony of 2026-11-29)
+#         refuses one signed by any other key
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -66,6 +67,9 @@ refuses() { # name, expected message part, command...
 . "$SRC/scripts/release/compare.sh"
 
 COMMIT=0123456789abcdef0123456789abcdef01234567
+# The production release key (the key ceremony of 2026-11-29).
+PRODID=7203A5CFE7822481
+PINKEY="$SRC/scripts/release/pin-key.sh"
 EPOCH=1764374400 # 2025-11-29
 DATE=2025-11-29
 mkdir -p "$T/dash"
@@ -128,9 +132,10 @@ check "tarball: units/ are the source tree's templates byte for byte (R-13)" bas
   "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/agent/resources/internal/tmux/units"
 host="$(go env GOHOSTARCH)"
 mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SOURCE
-check "binary: lem version names the version and commit, is no test build, pins no key yet (R-11)" bash -c '
+check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID (R-11)" bash -c '
   v="$("$1"/lem version)" && grep -qx "lem 0.1.0 (commit $2)" <<<"$v" && ! grep -q "TEST BUILD" <<<"$v" &&
-  test -z "$("$1"/lem version --keys)"' _ "$T/x" "$COMMIT"
+  test "$("$1"/lem version --keys)" = "$3"' _ "$T/x" "$COMMIT" "$PRODID"
+check "install.sh as built pins the production key $PRODID too" test "$(lem-release key-id -installsh "$A/install.sh")" = "$PRODID"
 check "SOURCE names the commit and the source asset" grep -qx "commit $COMMIT" "$T/x/SOURCE"
 check "the source asset unpacks to lem-0.1.0/ with vendor/ and no .git" bash -c '
   l=$(tar -tzf "$1"); ! grep -qv "^lem-0\.1\.0/" <<<"$l" && grep -q "^lem-0\.1\.0/vendor/modules\.txt$" <<<"$l" && ! grep -q "/\.git/" <<<"$l"' _ "$A/lem-0.1.0-src.tar.gz"
@@ -148,7 +153,23 @@ check "manifest: unsigned, lists every asset but itself, with the binary's forma
 check "package.sh refuses install.sh pinning another key than the binary" bash -c '
   rm -rf "$1/k" && cp -a "$2" "$1/k" && sed -i "s|^\trelease_key=.*|\trelease_key='"'"'RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn'"'"'|" "$1/k/install.sh" &&
   mkdir -p "$1/outK" && ! bash "$1/k/scripts/release/package.sh" "$1/k" "$1/outK" 0.1.0 "$3" 2025-11-29 1 >"$1/k.log" 2>&1 &&
-  grep -q "install.sh pins key 2D44DC0FC8A4922B, the binary pins none" "$1/k.log"' _ "$T" "$SRC" "$COMMIT"
+  grep -q "install.sh pins key 2D44DC0FC8A4922B, the binary pins $4" "$1/k.log"' _ "$T" "$SRC" "$COMMIT" "$PRODID"
+# A production build never gets a test key: LEM_TEST_INSTALL_KEY without
+# the lem_testkeys tag is refused.
+refuses "package.sh refuses LEM_TEST_INSTALL_KEY for a production build" "for test-key builds only" bash -c '
+  mkdir -p "$1/outP" && LEM_TEST_INSTALL_KEY="$(sed -n 2p "$2/internal/release/testdata/minisign/test-a.pub")" \
+    bash "$2/scripts/release/package.sh" "$2" "$1/outP" 0.1.0 "$3" 2025-11-29 1' _ "$T" "$SRC" "$COMMIT"
+# pin-key.sh (the key substitution of test releases and test trees) fails
+# closed: install.sh without exactly one pinned-key line is refused.
+TKA="$(sed -n 2p "$SRC/internal/release/testdata/minisign/test-a.pub")"
+refuses "pin-key.sh refuses an install.sh with two pinned-key lines" "has 2 pinned-key lines" bash -c '
+  f="$1/pk2.sh" && cp "$2/install.sh" "$f" && sed -i "/^\trelease_key=/p" "$f" && bash "$3" install-sh "$f" "$4"' _ "$T" "$SRC" "$PINKEY" "$TKA"
+refuses "pin-key.sh refuses an install.sh with no pinned-key line" "has 0 pinned-key lines" bash -c '
+  f="$1/pk0.sh" && grep -v "^.release_key=" "$2/install.sh" >"$f" && bash "$3" install-sh "$f" "$4"' _ "$T" "$SRC" "$PINKEY" "$TKA"
+refuses "pin-key.sh refuses a keys_production.go with two key sets" "pinnedKeys declarations, not one" bash -c '
+  rm -rf "$1/pkt" && mkdir -p "$1/pkt/internal/release" && cp "$2/install.sh" "$1/pkt/" &&
+  { cat "$2/internal/release/keys_production.go"; grep "^var pinnedKeys" "$2/internal/release/keys_production.go"; } >"$1/pkt/internal/release/keys_production.go" &&
+  bash "$3" tree "$1/pkt" "$4"' _ "$T" "$SRC" "$PINKEY" "$TKA"
 check "package.sh refuses any build tag but lem_testkeys" bash -c '
   mkdir -p "$1/outT" && ! LEM_BUILD_TAGS=netgo bash "$2/scripts/release/package.sh" "$2" "$1/outT" 0.1.0 "$3" 2025-11-29 1 >/dev/null 2>&1' _ "$T" "$SRC" "$COMMIT"
 check "package.sh refuses to run without the builder image's marker" bash -c '
@@ -165,11 +186,12 @@ KEY="$(sed -n 2p "$PUB")"
 KEYID="$(lem-release key-id -pub "$PUB")"
 # The tree as the key ceremony leaves it (docs/release/README.md §1), with
 # the throwaway key in place of K: keys_production.go and install.sh pin it.
-ceremony_src() { # DIR
+PRODKEY="$(sed -n "s|^\trelease_key='\(RW[A-Za-z0-9+/]*\)'\$|\1|p" "$SRC/install.sh")"
+ceremony_src() { # DIR: the production key replaced by the throwaway one
   rm -rf "$1" && mkdir -p "$(dirname "$1")" && cp -a "$SRC" "$1" &&
-    sed -i "s|^var pinnedKeys = \[\.\.\.\]string{}\$|var pinnedKeys = [...]string{\"$KEY\"}|" "$1/internal/release/keys_production.go" &&
+    bash "$PINKEY" tree "$1" "$KEY" &&
     grep -qF "\"$KEY\"" "$1/internal/release/keys_production.go" &&
-    sed -i "s|^\trelease_key=''\$|\trelease_key='$KEY'|" "$1/install.sh"
+    test -n "$PRODKEY" && ! grep -qF "$PRODKEY" "$1/internal/release/keys_production.go" "$1/install.sh"
 }
 CER="$T/outCer"
 ceremony_src "$T/cer/src" && mkdir -p "$CER" &&
@@ -206,20 +228,22 @@ gate_refuses "install.sh unsigned" "install.sh.minisig" 'rm install.sh.minisig'
 gate_refuses "install.sh signed for another version" "trusted comment" \
   'minisign -S -s '"$K"'/lem-THROWAWAY-TEST-KEY.key -m install.sh -t "lem install.sh v1 0.0.1" >/dev/null 2>&1'
 check "gate: verified with the wrong public key" bash -c '! lem-release verify -pub "$2" "$1" >/dev/null 2>&1' _ "$S" "$K/lem-OTHER-THROWAWAY-KEY.pub"
-refuses "gate: -pinned (the production key set) before the key ceremony" "no release can be published before the key ceremony" \
+refuses "gate: -pinned (the production key $PRODID) refuses a release signed by a throwaway key" "does not trust" \
   lem-release verify -pinned "$S"
-# S-6: what the shipped binaries pin. A release built before the ceremony
-# (its lem pins nothing), signed by the key and with an install.sh pinning
-# it, is refused; so is a lem_testkeys build signed with test key A, whose
+refuses "gate: -pinned refuses an unsigned release" "lem-release.txt.minisig" \
+  bash -c 'rm -rf "$2" && cp -a "$1" "$2" && rm "$2/lem-release.txt.minisig" && lem-release verify -pinned "$2"' _ "$S" "$T/unsignedP"
+# S-6: what the shipped binaries pin. A production build (its lem pins the
+# production key) signed by another key, with an install.sh pinning that
+# key, is refused; so is a lem_testkeys build signed with test key A, whose
 # secret is in the repository.
-refuses "gate: binaries that pin no key, though install.sh and the signature are right (S-6)" "does not pin" \
-  bash -c 'rm -rf "$2/nopin" && cp -a "$1" "$2/nopin" && sed -i "s|^\trelease_key=.*|\trelease_key='"'"'$5'"'"'|" "$2/nopin/install.sh" &&
+refuses "gate: binaries that pin another key than the signing one, though install.sh and the signature are right (S-6)" "does not pin" \
+  bash -c 'rm -rf "$2/nopin" && cp -a "$1" "$2/nopin" && bash "${10}" install-sh "$2/nopin/install.sh" "$5" &&
     "$6" version --formats >"$2/formats" && rm "$2/nopin/lem-release.txt" &&
     lem-release manifest -version 0.1.0 -commit "$7" -date "$8" -formats "$2/formats" -units "$9" -dir "$2/nopin" -o "$2/nopin/lem-release.txt" \
       install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz &&
     minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
-  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units"
+  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units" "$PINKEY"
 TK="$SRC/internal/release/testdata/minisign"
 TKEY="$(sed -n 2p "$TK/test-a.pub")"
 rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/src" &&
@@ -242,7 +266,7 @@ R="$T/repo"
 git init -q "$R"
 mkdir -p "$R/scripts"
 cp -a "$SRC/scripts/." "$R/scripts/"
-sed "s|^\trelease_key=''\$|\trelease_key='$KEY'|" "$SRC/install.sh" >"$R/install.sh"
+cp "$SRC/install.sh" "$R/install.sh" && bash "$PINKEY" install-sh "$R/install.sh" "$KEY"
 (cd "$R" && git add -A && git commit -qm one && git remote add origin "$T/origin.git" && git push -q origin main 2>/dev/null)
 SHA1="$(git -C "$R" rev-parse HEAD)"
 (cd "$R" && echo two >two && git add two && git commit -qm two && git push -q origin main 2>/dev/null)

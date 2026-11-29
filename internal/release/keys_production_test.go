@@ -19,14 +19,17 @@ package release_test
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/lem-app/lem/internal/release"
 )
 
-// R-11, production build: no test key is pinned, the build does not call
-// itself a test build, and (until the key ceremony fills in {K}) the
-// pinned set is empty, so a release verifies only after the ceremony.
+// R-11, production build: the build does not call itself a test build, it
+// pins exactly the key of the ceremony of 2026-11-29 (lem-release.pub at the
+// repository root, its public file of record) and no test key, and so a
+// release signed by test key A is refused as signed by an unknown key.
 func TestProductionBuildPinsNoTestKey(t *testing.T) {
 	if release.TestKeysBuild() {
 		t.Fatal("a build without lem_testkeys says it is a test build")
@@ -37,13 +40,22 @@ func TestProductionBuildPinsNoTestKey(t *testing.T) {
 			t.Fatal("the production build pins test key A")
 		}
 	}
-	if len(pinned.IDs()) == 0 {
-		_, err := release.Verify(pinned, read(t, "manifest.txt"), read(t, "ok.minisig"))
-		if !errors.Is(err, release.ErrNoKeys) {
-			t.Fatalf("an empty pinned set: %v", err)
-		}
+	pub, err := os.ReadFile("../../lem-release.pub")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := release.Verify(pinned, read(t, "manifest.txt"), read(t, "ok.minisig")); err == nil {
-		t.Fatal("the production build accepts a test-key release")
+	lines := strings.Split(strings.TrimRight(string(pub), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lem-release.pub has %d lines, not a comment and a key", len(lines))
+	}
+	file, err := release.NewKeySet(lines[1])
+	if err != nil {
+		t.Fatalf("lem-release.pub: %v", err)
+	}
+	if ids := pinned.IDs(); len(ids) != 1 || !file.Equal(pinned) {
+		t.Fatalf("the binary pins %v, lem-release.pub holds %v: they must be the same single key", ids, file.IDs())
+	}
+	if _, err := release.Verify(pinned, read(t, "manifest.txt"), read(t, "ok.minisig")); !errors.Is(err, release.ErrUnknownKey) {
+		t.Fatalf("the production build and a test-key release: %v", err)
 	}
 }

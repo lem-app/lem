@@ -10,10 +10,26 @@ Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
 
 ## 1. The key ceremony (once, before v0.1.0)
 
-The key `K` does not exist yet. Until this ceremony is done, `internal/release/keys_production.go`
-pins no key, `install.sh` pins none, every production binary verifies no release (`lem version`
-says "none"), `install.sh` refuses to run, `scripts/release-build.sh` refuses to build a release,
-and the publication gate refuses everything.
+**Done on 2026-11-29.** The release key `K` has the key ID **`7203A5CFE7822481`**. Its public half
+is `lem-release.pub` at the repository root, the one entry of `pinnedKeys` in
+`internal/release/keys_production.go`, the `release_key` line of `install.sh`, and the "Release
+key" section of `README.md` (commit d69a056, branch `release/key-ceremony`); `lem version --keys`
+of a production build prints `7203A5CFE7822481`. The secret half is the password-encrypted
+`~/.minisign/lem-release.key` on the maintainer's machine and its offline backup; it is in no
+repository and no container. Step 4 (lem.gg, §4) is its own change in the homepage repository.
+
+The steps below are kept as the record of what was done, and as the reference for a rotation
+(ADR-0005 §5.5), which repeats them for `K'` with the change in step 3 that a release signed by `K`
+ships a binary pinning `{K'}`.
+
+Before the ceremony, `internal/release/keys_production.go` pinned no key and `install.sh` pinned
+none: production binaries verified no release, `install.sh` refused to run,
+`scripts/release-build.sh` refused to build a release and the publication gate refused everything.
+A tree in that state (a fork without its own key) still does.
+
+Tests never use `K`: the release and bundle tests replace it with a throwaway key generated in
+their container (`scripts/release/pin-key.sh tree`), and test releases are `lem_testkeys` builds
+pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for such a build).
 
 1. In a session with no other work open (no build, no browser), generate the key **with a
    password** (never `-W`):
@@ -30,7 +46,8 @@ and the publication gate refuses everything.
    - `lem-release.pub` at the repository root (the file `minisign -G` wrote);
    - `internal/release/keys_production.go`: the key's base64 line (line 2 of `lem-release.pub`) as
      the one entry of `pinnedKeys`, with its key ID in a comment;
-   - `install.sh`: the same base64 between the quotes of the one `release_key=''` line;
+   - `install.sh`: the same base64 between the quotes of the one `release_key='...'` line (empty
+     before the first ceremony);
    - `README.md`: a "Release key" section with the key ID and the base64 line.
 
    `TestInstallScriptPinsTheProductionKey` fails unless `install.sh` and the binary pin the same

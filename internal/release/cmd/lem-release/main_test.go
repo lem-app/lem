@@ -162,10 +162,20 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	if err := verify([]string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 		t.Errorf("wrong key: %v", err)
 	}
-	// The production set: empty before the key ceremony, so nothing passes.
-	if !release.TestKeysBuild() && len(release.Pinned().IDs()) == 0 {
-		if err := verify([]string{"-pinned", good}, &out); !errors.Is(err, release.ErrNoKeys) {
-			t.Errorf("-pinned before the ceremony: %v", err)
+	// The production set (the key of the ceremony of 2026-11-29): a release
+	// signed by any other key, a throwaway one here, is refused, and so is
+	// one with no signature at all.
+	if !release.TestKeysBuild() {
+		if len(release.Pinned().IDs()) != 1 {
+			t.Fatalf("a production build pins %v, not the one release key", release.Pinned().IDs())
+		}
+		if err := verify([]string{"-pinned", good}, &out); !errors.Is(err, release.ErrUnknownKey) {
+			t.Errorf("-pinned, a release signed by a throwaway key: %v", err)
+		}
+		unsigned := signedDir(t, k, k.Public())
+		_ = os.Remove(filepath.Join(unsigned, release.SignatureName))
+		if err := verify([]string{"-pinned", unsigned}, &out); err == nil {
+			t.Error("-pinned accepted an unsigned release")
 		}
 	}
 }

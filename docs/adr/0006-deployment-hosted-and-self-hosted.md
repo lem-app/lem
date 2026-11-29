@@ -1165,7 +1165,8 @@ Notes from review deploy-bundle-2 (2026-11-29):
   `lem-control_V_linux_amd64.tar.gz` unpacked into the image (labels and
   `/usr/share/doc/lem-control/RELEASE` record version, commit and manifest hash). The source build
   (`deploy/control/Dockerfile`) stays as the documented fallback, recorded in the release notes as
-  not the signed artifact; it is the only path until the key ceremony. The bundle test runs its CP
+  not the signed artifact; it is the only path until the first signed release (the key ceremony was
+  done on 2026-11-29, key ID `7203A5CFE7822481`). The bundle test runs its CP
   on an image made this way from a test release signed by a throwaway key its ceremony tree pins,
   and an unsigned, altered or wrongly signed release is refused (the verification planted out:
   the unsigned one is accepted). It also refuses unless the tag `v<version>` names the manifest's

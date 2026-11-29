@@ -61,6 +61,9 @@ COPY --chown=lem:lem docs/protocol ./docs/protocol
 # install.sh, whose pinned key a test compares with the binary's
 # (internal/release, TestInstallScriptPinsTheProductionKey).
 COPY --chown=lem:lem install.sh ./install.sh
+# lem-release.pub, the release key's public file, which the binary must pin
+# alone (internal/release, TestProductionBuildPinsNoTestKey).
+COPY --chown=lem:lem lem-release.pub ./lem-release.pub
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.
