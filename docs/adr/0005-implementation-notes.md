@@ -258,3 +258,21 @@ alone (tlstrust is outside the `-race` step, which stops the script at its first
 | Network homes refused (I-07) | no check | `TestPreflightRefusals/HOME_on_NFS`, `/state_on_sshfs` |
 | Shell and manager environments compared (I-07) | no check | `TestPreflightRefusals/HOME_differs`, `/XDG_STATE_HOME_set` |
 | Staging cleanup only by marker or record (§6.7) | any `.staging-*` | `TestStagingLeftovers` |
+
+After review installer-core-1, one more planted-defect run for its fixes, each caught:
+
+| Fix | Planted defect | Fails |
+|---|---|---|
+| M-1 install continues after the update | return straight after the update | `TestInstallOverAnOlderVersionContinues` |
+| S-1 absolute release directory | `cmd/lem` keeps it relative; the installer accepts a relative one | `TestRelativeReleaseDir`, `TestRelativeReleaseDirRefused` |
+| S-2 `reset-failed` before the update's restart | removed (the fake models start limits) | `TestUpdateResetsAFailedAgent` |
+| S-3 decompressed-stream limit | removed | `TestArchiveStreamLimit` (PAX records alone over the bound) |
+| S-4 the pid decides, not `since` | `since` compared with the clock | `TestHealthNeedsConnectedByPID` (a clock step of −10 min) |
+| S-5 the floor fails closed | an unreadable file skipped | `TestRollbackFloorRefusesAnUnreadableFile` |
+| S-6 `--ca-file` is PEM | any file accepted | `TestCAFile` |
+| S-7 recorded directories walked without symlinks | parent opened by path | `TestUninstallFollowsNoSymlinkToRemoveADirectory` |
+| S-8 temporary name unlinked, created `O_EXCL` | truncated in place | `TestTemporaryNameIsNeverOpened` |
+| S-9 network check on every written directory | HOME and state only | `TestPreflightRefusals/config_on_sshfs` (a NFS `~/.local` is also caught through the state directory) |
+| S-9 environment ban | a `unix.Getenv` | `TestNoEnvironmentOrExecBelowMain` |
+| S-9 no test helper in the binary | `releasetest` imported by `cmd/lem` | `TestTestHelpersAreNotInTheBinary` |
+| No consent without persisted state | consent for every changed kind | `TestNoConsentWithoutPersistedState` |
