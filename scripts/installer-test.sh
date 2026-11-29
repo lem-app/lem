@@ -108,6 +108,45 @@ LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CH
 # console, so `docker logs` has them when it does not come up.
 RUNOPTS=(--tty --network none --cgroupns=private --tmpfs /run:rw,nosuid,nodev,mode=755 --tmpfs /run/lock
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --stop-signal SIGRTMIN+3)
+# systemd as PID 1 needs to write its own cgroup subtree (it creates
+# /init.scope; systemd.io/CONTAINER_INTERFACE). Docker mounts cgroup2
+# read-only in a container without CAP_SYS_ADMIN; --security-opt
+# writable-cgroups=true mounts the container's own cgroup namespace
+# (private, above) read-write, and adds no capability. Lifecycle only: the
+# bootstrap phase runs no systemd and keeps the read-only mount.
+SYSTEMD_OPTS=(--security-opt writable-cgroups=true)
+
+# diagnose: what a failed boot needs to be understood, in one run.
+diagnose() {
+  echo "installer-test: diagnostics:" >&2
+  echo "  docker server: $(docker version --format '{{.Server.Version}}' 2>&1)" >&2
+  echo "  docker info: cgroup driver $(docker info --format '{{.CgroupDriver}}' 2>&1), cgroup version $(docker info --format '{{.CgroupVersion}}' 2>&1), security options $(docker info --format '{{.SecurityOptions}}' 2>&1)" >&2
+  echo "  host /sys/fs/cgroup: $(stat -fc %T /sys/fs/cgroup 2>&1)" >&2
+  echo "  kernel: $(uname -r)" >&2
+}
+
+# cgroup_writable IMAGE: a probe container with the lifecycle options
+# (nothing booted) and the cgroup2 mount options it sees. Fails, with the
+# reason and the diagnostics, unless /sys/fs/cgroup is cgroup2 mounted rw:
+# systemd as PID 1 cannot boot otherwise, and the run fails closed here
+# instead of waiting for a boot that cannot happen.
+cgroup_writable() {
+  local line
+  if ! line="$(docker run --rm "${LABELS[@]}" "${RUNOPTS[@]}" "${SYSTEMD_OPTS[@]}" --entrypoint /bin/sh "$1" -c \
+    'awk '\''$5 == "/sys/fs/cgroup" {print $(NF-2), $6}'\'' /proc/self/mountinfo' 2>&1)"; then
+    echo "installer-test: this Docker refuses the lifecycle container's options (${SYSTEMD_OPTS[*]}): $line" >&2
+    echo "installer-test: systemd as PID 1 needs a writable cgroup2 subtree; Docker's --security-opt writable-cgroups=true gives one without a capability" >&2
+    diagnose
+    return 1
+  fi
+  echo "==> the lifecycle container's /sys/fs/cgroup: $line"
+  case "$line" in
+    "cgroup2 rw,"* | "cgroup2 rw") return 0 ;;
+  esac
+  echo "installer-test: /sys/fs/cgroup in the lifecycle container is not cgroup2 mounted read-write ($line): systemd as PID 1 cannot create its scope" >&2
+  diagnose
+  return 1
+}
 
 declare -A IMAGE_IDS
 for d in "${distros[@]}"; do
@@ -137,10 +176,12 @@ boot() {
   local name="$1" image="$2" state=""
   shift 2
   containers+=("$name")
-  docker run -d --name "$name" "${LABELS[@]}" "${RUNOPTS[@]}" "$@" "$image" >/dev/null
+  docker run -d --name "$name" "${LABELS[@]}" "${RUNOPTS[@]}" "${SYSTEMD_OPTS[@]}" "$@" "$image" >/dev/null || return 1
   for _ in $(seq 1 120); do
     state="$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)"
     case "$state" in running | degraded) return 0 ;; esac
+    # PID 1 gone: no point waiting out the minute.
+    [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" = true ] || break
     sleep 0.5
   done
   echo "installer-test: $name: systemd did not come up (state: ${state:-none})" >&2
@@ -148,6 +189,10 @@ boot() {
   if docker logs "$name" 2>&1 | grep -q 'Too many open files'; then
     echo "installer-test: systemd ran out of inotify instances: the host's fs.inotify.max_user_instances (for root) is exhausted by other containers" >&2
   fi
+  if docker logs "$name" 2>&1 | grep -q 'Read-only file system'; then
+    echo "installer-test: systemd found its cgroup read-only: this Docker did not honour --security-opt writable-cgroups=true" >&2
+  fi
+  diagnose
   return 1
 }
 users_of() { docker exec "$1" sh -c 'getent passwd | grep -c "^lemt" || true'; }
@@ -251,6 +296,11 @@ run_distro() {
 
 rc=0
 for phase in "${phases[@]}"; do
+  if [ "$phase" = lifecycle ] && ! cgroup_writable "${IMAGE_IDS[$d0]}"; then
+    echo "FAIL lifecycle: this host cannot give systemd a writable cgroup; nothing of the lifecycle phase ran" >&2
+    rc=1
+    continue
+  fi
   [ "$phase" = shipped ] || g1 "$phase"
   pids=()
   for d in "${distros[@]}"; do

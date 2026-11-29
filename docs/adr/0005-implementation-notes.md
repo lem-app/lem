@@ -426,7 +426,13 @@ systemd as PID 1 (`/sbin/init`) with `--cgroupns=private`, its own tmpfs `/run` 
 `noexec` tmpfs `/tmp` (R-07's last clause), `--network none`, and nothing else: no `--privileged`, no
 added capability, no bind mount, no volume. **[amend]** §11.5 names Debian 12, Ubuntu 24.04 and
 Fedora; this harness runs the floor instead (Debian 12, Ubuntu 22.04, AlmaLinux 9 as the RHEL 9
-family), all pinned by digest.
+family), all pinned by digest. The lifecycle container also gets `--security-opt
+writable-cgroups=true`: without `CAP_SYS_ADMIN` Docker mounts cgroup2 read-only, and systemd as
+PID 1 then dies with "Failed to create /init.scope control group: Read-only file system" (the first
+GitHub run, PR #116). The option mounts the container's own, private cgroup namespace read-write
+and adds no capability. Before the lifecycle phase the launcher probes that mount and fails
+closed, with Docker's version, cgroup driver and version, and the host's cgroup file system, if it
+is not cgroup2 read-write or Docker refuses the option.
 
 **J2. The guard** (`lem-installer-test-entry`, §11.1). It refuses unless it is root, the root-owned
 mode-0644 marker `/etc/lem-installer-test` exists, PID 1 is systemd, `CAP_SYS_ADMIN` is not in the
