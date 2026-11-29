@@ -170,24 +170,35 @@ aws budgets create-budget --account-id "$ACCOUNT_ID" \
 ```
 
 Cost Anomaly Detection, the account-wide signal (free; the Cost Explorer API calls cost $0.01 each).
-An account holds one AWS-services monitor, and new accounts get one by default, so look first:
+An account holds one AWS-services monitor, and new accounts get one by default: use it if it
+exists, create it only if none does, and never change an existing monitor or subscription. Write
+down which case happened, for the removal at the end:
 
 ```sh
-aws ce get-anomaly-monitors --query 'AnomalyMonitors[].[MonitorName,MonitorType,MonitorDimension,MonitorArn]' --output table
-# a DIMENSIONAL / SERVICE monitor exists: use its ARN. None: create it (once)
-MON=$(aws ce create-anomaly-monitor \
-  --anomaly-monitor '{"MonitorName":"lem-aws-services","MonitorType":"DIMENSIONAL","MonitorDimension":"SERVICE"}' \
-  --query MonitorArn --output text)
-# Lem's own subscription on it (once: check aws ce get-anomaly-subscriptions). Email takes DAILY or WEEKLY.
+# find (re-runnable): the AWS-services monitor's ARN, or "None"
+MON=$(aws ce get-anomaly-monitors \
+  --query "AnomalyMonitors[?MonitorType=='DIMENSIONAL' && MonitorDimension=='SERVICE'].MonitorArn | [0]" --output text)
+if [ "$MON" = None ] || [ -z "$MON" ]; then
+  # or create (once): only when the account has none
+  MON=$(aws ce create-anomaly-monitor \
+    --anomaly-monitor '{"MonitorName":"lem-aws-services","MonitorType":"DIMENSIONAL","MonitorDimension":"SERVICE"}' \
+    --query MonitorArn --output text)
+  echo "monitor CREATED by Lem: $MON   <- note it: the removal deletes it"
+else
+  echo "monitor EXISTED: $MON   <- note it: the removal leaves it alone"
+fi
+# Lem's own subscription on it: a new subscription, which changes neither the monitor nor any
+# other subscription. Once: skip it if this prints a line already.
+aws ce get-anomaly-subscriptions --query 'AnomalySubscriptions[?SubscriptionName==`lem-anomalies`].SubscriptionArn' --output text
 aws ce create-anomaly-subscription --anomaly-subscription '{"SubscriptionName":"lem-anomalies",
   "MonitorArnList":["'"$MON"'"],"Subscribers":[{"Type":"EMAIL","Address":"'"$ALERT_EMAIL"'"}],"Frequency":"DAILY",
   "ThresholdExpression":{"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","Values":["10"],"MatchOptions":["GREATER_THAN_OR_EQUAL"]}}}'
 ```
 
-The monitor needs about 10 days of history before it reports, reports up to 24 hours after the
-usage, and leaves out Route 53. A shared monitor is the account's: Lem's subscription only adds
-Lem's address to it, and the removal at the end deletes the subscription, not a monitor it did not
-create.
+No `update-anomaly-*` call appears anywhere in this page. The monitor needs about 10 days of
+history before it reports, reports up to 24 hours after the usage, and leaves out Route 53. A
+shared monitor is the account's: Lem's subscription only adds Lem's address to it, and the removal
+at the end deletes the subscription, and the monitor only if this step created it.
 
 The alert topic (`create-topic` is re-runnable; `subscribe` sends a new confirmation each time):
 
@@ -200,7 +211,7 @@ The Lightsail contact: one email per region, shared. Look first:
 
 ```sh
 aws lightsail get-contact-methods --query 'contactMethods[].[protocol,contactEndpoint,status]' --output table
-# none: create it (once)
+# none: create it (once), and note "contact CREATED by Lem" for the removal at the end
 aws lightsail create-contact-method --protocol Email --contact-endpoint "$ALERT_EMAIL"
 # one exists for another address: Lem's Lightsail alarms will go there. Either accept that, or agree with its owner
 # to change it (delete-contact-method, then create): it changes every Lightsail alarm in the region.
@@ -510,7 +521,10 @@ alarms (`delete-alarms --region us-east-1 --alarm-names lem-app-https lem-turn-t
 health checks (`delete-health-check`, by the ids `list-health-checks` shows for Lem's names), the A
 and CAA records (`DELETE` with exactly the record sets created above), the Lightsail alarms
 (`delete-alarm`), the auto-snapshot add-on (`disable-add-on`) and the `lem-cp-*` snapshots, static
-IPs (`detach-static-ip`, `release-static-ip`), instances (`delete-instance`), the IAM key, policy and
-user, the SNS topic, both budgets, the `lem-anomalies` subscription (`delete-anomaly-subscription`)
-and the anomaly monitor only if step 1 created it (`lem-aws-services`). Never the zone, the contact
-method if it is shared, a monitor that was there before, or anything not named here.
+IPs (`detach-static-ip`, `release-static-ip`), instances (`delete-instance`), the key pair
+(`delete-key-pair --key-pair-name lem-owner`), the IAM key, policy and user, the SNS topic, both
+budgets, the `lem-anomalies` subscription (`delete-anomaly-subscription`), the anomaly monitor only
+if step 1 noted "CREATED by Lem" (`delete-anomaly-monitor`, `lem-aws-services`), and the Lightsail
+contact method only if step 1 created it (`delete-contact-method --protocol Email`: it is then
+Lem's alone; if it was there before, it is shared and stays). Never the zone, a shared contact
+method, a monitor that was there before, or anything not named here.
