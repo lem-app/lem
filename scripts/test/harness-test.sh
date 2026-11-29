@@ -322,19 +322,19 @@ cat >"$FAKE/metadata" <<'EOF'
       "digest": "sha256:man1"
     },
     "containerimage.digest": "sha256:man1",
-    "image.name": "lem-e2e/machine:t"
+    "image.name": "docker.io/lem-e2e/machine:t"
   },
   "dns": {
     "containerimage.config.digest": "sha256:cfg2",
     "containerimage.digest": "sha256:man2",
-    "image.name": "lem-e2e/dns:t,lem-e2e/dns:u"
+    "image.name": "docker.io/lem-e2e/dns:t,docker.io/lem-e2e/dns:u"
   }
 }
 EOF
 printf 'sha256:cfg1\nsha256:man2\n' >"$FAKE/digests"
 printf 'lem-e2e/machine:t sha256:cfg1\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2\n' >"$FAKE/tagmap"
 rec="$(lem_compose_build docker compose -f x 2>/dev/null)"
-check "build: IDs from the metadata (config digest, or manifest digest), every tag" \
+check "build: IDs from the metadata (config digest, or manifest digest), every tag, in the short form compose uses" \
   test "$rec" = "$(printf 'lem-e2e/machine:t sha256:cfg1\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2')"
 printf 'lem-e2e/machine:t sha256:other\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2\n' >"$FAKE/tagmap"
 check "build: a tag moved right after the build fails it" bash -c '. scripts/lib/build.sh; ! lem_compose_build docker compose -f x >/dev/null 2>&1'

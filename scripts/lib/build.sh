@@ -164,6 +164,12 @@ lem_compose_build() {
     else echo "lem: the image built as $tag ($c) is not in the image store" >&2; rc=1; continue
     fi
     for tag in ${tag//,/ }; do
+      # The metadata names images in full (docker.io/lem-e2e/x:t); compose
+      # and the record use the short form.
+      case "$tag" in
+        docker.io/library/*) tag="${tag#docker.io/library/}" ;;
+        docker.io/*) tag="${tag#docker.io/}" ;;
+      esac
       now="$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || echo -)"
       if [ "$now" != "$id" ]; then
         echo "lem: IMAGE MOVED: $tag is $now right after this build made it $id (another build of this checkout?)" >&2
