@@ -125,6 +125,13 @@ outside() {
   find / /tmp /var/tmp /dev/shm /run -xdev \( -path "$H" -o -path "$RUN" -o -path /proc -o -path /sys \) -prune -o \
     -uid "$UIDN" -printf '%p %y %s %T@\n' 2>/dev/null | LC_ALL=C sort -u
 }
+outside_diff() { # after an I-01 check: what changed, when anything did
+  local now
+  now="$(outside)"
+  [ "$now" = "$base_outside" ] && return 0
+  note "outside HOME (- before, + now):"
+  diff <(echo "$base_outside") <(echo "$now") | grep '^[<>]' | sed 's/^</       | -/; s/^>/       | +/' | head -n 40
+}
 tree_sum() { # a digest of the installation: library, units, config
   find "$LIB" "$UNITS" "$H/.config/lem" "$H/.local/bin" -xdev \( -type f -o -type l \) 2>/dev/null | LC_ALL=C sort |
     while read -r f; do
@@ -310,6 +317,7 @@ check "fresh: the agent runs with NoNewPrivs (S-04)" grep -qx $'NoNewPrivs:\t1' 
 check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: nothing outside HOME changed (I-01)" test "$(outside)" = "$base_outside"
+outside_diff
 check "fresh: ~/.tmux.conf was not read: the server runs Lem's config (S-08)" bash -c \
   "su -l $U -c 'tmux -S $RUN/lem-tmux/tmux.sock show -g prefix' </dev/null | grep -q 'C-b'"
 
@@ -323,15 +331,16 @@ check "reinstall: nothing restarted, nothing rewritten (I-03)" test "$(agent_pid
 # reset-failed: `systemctl --user enable --now` reloads the manager first,
 # and a reload rebuilds every unit with fresh start-limit counters
 # (systemd 249 and 252; notes §P). The agent is made to crash by a broken
-# enrollment.json, then the file is put back.
+# enrollment.json, then the file is put back. The copy is root's (no -p):
+# a file of the user's outside HOME would break I-01's whole-run check.
 ENR="$H/.local/state/lem/enrollment.json"
-cp -p "$ENR" /var/tmp/lemt-enrollment.json
+cp "$ENR" /var/tmp/lemt-enrollment.json
 su -l "$U" -c "printf '{}\n' >$ENR" </dev/null
 su -l "$U" -c 'systemctl --user restart lem-agent.service' </dev/null 2>/dev/null
 for _ in $(seq 1 60); do [ "$(show lem-agent.service ActiveState)" = failed ] && break; sleep 1; done
 check "reinstall: the broken agent crash-looped into its start limit [$(show lem-agent.service ActiveState), restarts=$(show lem-agent.service NRestarts)]" \
   test "$(show lem-agent.service ActiveState)" = failed
-cp -p /var/tmp/lemt-enrollment.json "$ENR"
+cat /var/tmp/lemt-enrollment.json >"$ENR" && rm -f /var/tmp/lemt-enrollment.json
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then
   check "reinstall: an agent failed at its start limit is started again (S-2)" agent_on 0.1.0
 else
@@ -454,6 +463,7 @@ gone="$(comm -23 <(echo "$base_home") <(home_list) || true)"
 check "uninstall: nothing that was there before the install is gone" test -z "$gone"
 [ -z "$gone" ] || note "gone: $(tr '\n' ' ' <<<"$gone")"
 check "uninstall: nothing outside HOME changed over the whole run (I-01)" test "$(outside)" = "$base_outside"
+outside_diff
 
 systemctl stop lemt-session >/dev/null 2>&1 || true
 }
