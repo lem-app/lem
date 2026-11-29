@@ -278,20 +278,42 @@ against the lease (only the permit's resource, kind and action); reply to a webs
   their `localStorage` checks do see the frame's (the clear-frame spec shows it).
 - **A signed-out page keeps clearing, and says what is left.** While any origin is pending, the
   signed-out page retries it after 1 s, doubling to 30 s, for as long as it stays open (forced, not
-  lengthening the across-loads backoff), and shows "Data of an app you opened is still in this
-  browser … close every Lem tab and window, then open Lem here once more" until none is left (a
-  signed-out load retries within a second, whatever the backoff); another tab's progress arrives as
-  `storage` events. The reason (CI, Firefox, O-15): **on Firefox, an app frame removed
-  while its `indexedDB.open` is in flight leaves a connection behind that blocks deleting that
-  database** (no `blocked` event; the deletion waits) until the tab that held the frame is closed or
-  the connection is collected. Measured with Playwright's Firefox (1.65), with and without the
-  harness: seconds to over 80 s with that tab open; a reload or navigation of either tab does not
-  release it; closing the tab does, at once. Chromium and WebKit delete at once. Lem cannot close
-  that connection, so tearing frames down first (the `lem-frames` lock) does not make the clear
-  succeed: it reports `clear_failed`, correctly, and before this change the origin then waited for a
-  later load plus 30 s, with nothing shown. The e2e O-15 app keeps opens in flight, so on Firefox it
-  usually takes this path; the spec asserts that whenever the origin holds data it is pending and
-  the user is told, and that once T2 is closed it ends empty without a reload.
+  lengthening the across-loads backoff), and shows "App data from an app opened here is still in
+  this browser … close every Lem tab and window, then open Lem here once more" until none is left
+  (a signed-out load retries within a second, whatever the backoff). The count covers every user's
+  pending entries in the profile, so the message names no user and no app. Another tab's progress
+  arrives as `storage` events, and entries another tab adds start a stopped loop again.
+- **The clear and `lem-frames`** (review signout-clear-1, S1). The signing-out tab holds the lock
+  exclusively while it clears; a signed-out page's retry takes it with `ifAvailable` and skips the
+  pass while any tab holds frames; `Workspace.open` waits for its shared lock before it takes an
+  origin off the pending list and frames it; and each entry is re-checked as still pending right
+  before its clear. So a retry never wipes an origin its user has just opened again in another tab.
+  Opening an app can therefore wait for a clear under way (a blocked one takes about 2.5 s).
+- **Why a clear fails after every frame is gone** (CI, Firefox, O-15). Measured only with
+  Playwright's Firefox build (1.65, its Juggler-patched Firefox), never with a stock Firefox: an app
+  frame removed while its `indexedDB.open` was in flight left a connection that blocked deleting
+  that database (no `blocked` event; the deletion waits). With that tab open it lasted from seconds
+  to over 80 s; a reload or navigation of either tab did not free it; closing the tab did, at once.
+  Navigating the frame away and waiting for its unload before removing it freed it in 4 of 6 runs,
+  so it is no remedy. Chromium and WebKit delete at once. The clear page cannot free it with
+  `deleteDatabase`, so it reports `clear_failed`, correctly. That this is the browser and not the
+  automation layer is not shown. **Open:** a same-origin `POST` answered with
+  `Clear-Site-Data: "storage"` did free it at once in that build (measured outside the harness, below);
+  not adopted yet.
+- **The specs.** e2e O-15 is strict on every engine: the hostile app writes through an IndexedDB
+  connection, a cache and `localStorage` it opened before sign-out, with no open in flight, and the
+  sign-out's own clear must leave nothing pending, the origin empty within 5 s with T2 open. O-15c
+  keeps opens in flight: Chromium and WebKit stay strict; on Firefox only, the origin may stay
+  pending, but the user must be told whenever it holds data, and once T2 is closed the signed-out
+  page must finish without a reload.
+- **Clear-Site-Data, measured** (Docker, the harness's Playwright image, Firefox 1.65 build,
+  HTTPS with D at `app.lem.test` and the app origin at `a….u.lem.test`, one site). After the leak
+  was confirmed (a 2 s-bounded `deleteDatabase` failed), the app origin's clear page sent a
+  same-origin `POST`; the server checked `Sec-Fetch-Site: same-origin` and `Origin` and answered
+  204 with `Clear-Site-Data: "storage"`. `indexedDB.databases()` was empty on the next read, every
+  run (4 of 4; `"cache", "storage"` and `"*"` the same), and D's own `localStorage` and IndexedDB
+  were untouched. Not measured: a sibling app origin, stock Firefox, the other engines. It must not
+  go on the `/__bb/clear` navigation response: any site could navigate a user there.
 - **The reconnect limiter** (3 per resource per 5 minutes, N-30, O-17) is in memory per
   `Workspace`: a reload or a second tab starts with a fresh 3. Only D decides to reconnect, so a
   hostile frame cannot reset it; the bound is per document, not per profile.

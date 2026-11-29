@@ -596,7 +596,7 @@ app origin it frames. `R_t` stores nothing.
 
 **Revoke the session first.** On "Sign out", before anything else:
 
-1. `D` writes a durable `lem.signout-pending.v1` marker to its `localStorage`.
+1. `D` writes a durable `lem.logout-pending.v1` marker to its `localStorage`.
 2. It sends `POST /auth/logout` with `fetch(..., {keepalive: true})`, under ADR-0002's `Origin`
    check. Revocation follows ADR-0002 §10.
 3. Only then does it tear down tabs and clear. Clearing does not need the session.
@@ -612,11 +612,12 @@ The marker is removed when no entries remain pending.
 
 **Then tear down every tab:**
 
-1. Every `D` tab holds a shared Web Lock, `lem-frames`, while it has frames.
+1. Every `D` tab holds a shared Web Lock, `lem-frames`, while it has frames, and takes it before it
+   frames an origin.
 2. The signing-out tab broadcasts `signout` on `BroadcastChannel('lem-session')`.
 3. Every tab then removes all its frames, which closes their PCs and stops app script, and releases
    the lock.
-4. The signing-out tab waits up to 3 s for the exclusive lock.
+4. The signing-out tab waits up to 3 s for the exclusive lock, and holds it while it clears.
 
 **Then clear each recorded origin.**
 
@@ -630,11 +631,12 @@ The marker is removed when no entries remain pending.
 
 Entries that did not clear stay pending, including those behind a tab that did not release in
 time, and are finished by the marker rule above. A signed-out page also keeps retrying them while it
-is open, and tells the user that app data is still in the browser until none is left. A clear can
-fail after every frame is gone: on Firefox, a frame removed while its `indexedDB.open` was in flight
-leaves a connection that blocks deleting that database until its tab is closed or the connection is
-collected (implementation notes E1). App data can also come back after clearing, through an app's
-`about:blank` popup (§7).
+is open, skipping a try while any tab holds `lem-frames`, and tells the user that app data is still
+in the browser until none is left. A clear can fail after every frame is gone. In Playwright's
+Firefox build, a frame removed while its `indexedDB.open` was in flight left a connection that
+blocked deleting that database until its tab was closed (a reload did not free it); the clear page
+cannot release it (implementation notes E1). App data can also come back after clearing, through an
+app's `about:blank` popup (§7).
 
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.
