@@ -173,3 +173,46 @@ the binary it ships).
 - **Fetching releases** (`lem update` without `--from`, `--check` against `releases/latest`).
 - **`lem agent run` reporting** a `current` that differs from its own executable (§6.7 "only
   reports"); `lem status` does.
+
+## G. Controls and the tests that fail without them
+
+Each control below was removed (planted defect) and `scripts/go-test.sh` run in the container; the
+named test failed; the code was then restored. Three runs: batch A, batch B, and the `ca.pem` one
+alone (tlstrust is outside the `-race` step, which stops the script at its first failure).
+
+| Control | Planted defect | Fails |
+|---|---|---|
+| Signature before parse (R-03) | parse first | `TestSignatureBeforeParse` |
+| Legacy `Ed` refused (R-02) | verify `Ed` over the raw message | `TestRealMinisignVectors` |
+| Trusted comment (R-02) | unchecked | `TestTrustedCommentNamesTheVersion`, `TestRealMinisignVectors` |
+| Global signature (R-01) | unchecked | `TestOneByteChangedIsRefused` |
+| Archive allowlist (R-04) | every name allowed | `TestArchiveAllowlist` |
+| Links refused (R-04) | links accepted, link target ignored | `TestArchiveAllowlist` |
+| 128 MiB (R-04) | no total limit | `TestArchiveSizeLimit` |
+| ELF architecture (R-05) | no check | `TestArchiveAllowlist` |
+| Copy-while-hashing (R-01) | hash not compared | `TestCopyVerified`, `TestReleaseRefusalsChangeNothing` |
+| Only the staged copy is used (R-06) | extract from `--from DIR` | `TestSwapAfterHashUsesTheStagedCopy` |
+| Placeholder contexts (R-13) | tokens in comments pass | `TestRender` |
+| Nothing below main reads the environment (§11.1) | an `os.Getenv` in the package | `TestNoEnvironmentOrExecBelowMain` |
+| Production wiring refuses in tests (§11.1) | guard removed in `productionDeps`; in `execRunner` | `TestProductionWiringRefusesInTests` (both) |
+| Exit 4 on a newer `enrollment.json` (§8.3) | exit 1 | `TestAgentRunExits4OnANewerEnrollment` |
+| `ca.pem` (§12) | not read | `TestConfigCAFile` |
+| Uninstall: computed set (I-04) | delete every recorded path whose hash matches | `TestUninstallDeletesOnlyWhatItComputes` (`~/.ssh/authorized_keys` deleted) |
+| Uninstall: only ours (I-04) | hash not compared | `TestUninstallDeletesOnlyWhatItComputes`, `TestUninstallWithACorruptRecordDeletesNothingListed` |
+| Uninstall: links only to recorded targets (I-04) | any link removed | `TestUninstallKeepsAForeignLem` |
+| No symlinked library followed (I-04) | `O_NOFOLLOW` and the `Lstat` check removed | `TestUninstallRefusesASymlinkedLibrary` |
+| Record before write (§6.5, I-02) | record after the write | `TestInterruptedRunsConverge` ("written before it was recorded") |
+| Interrupted update judged by the link (I-02) | judged by the recorded step | `TestInterruptedRunsConverge` |
+| Rollback re-renders the old units (I-11) | not re-rendered | `TestRollbackOnCrash`, `TestManualRollback` |
+| `reset-failed` before the rollback's start (I-11) | removed | `TestRollbackOnCrash` |
+| Stop before the floor (I-10) | floor read before the stop | `TestRollbackFloor` |
+| Health: pid = MainPID (I-11) | pid unchecked | `TestHealthNeedsConnectedByPID` (stale `connected`) |
+| Health: since after the start (I-11) | since unchecked | `TestHealthNeedsConnectedByPID` |
+| Format-change consent (I-10) | none | `TestFormatChangeConsent` |
+| Downgrade refusal (I-08) | none | `TestDowngradeRefused` |
+| One run at a time | no flock | `TestConcurrentRunsRefused` |
+| A newer `install.json` changes nothing (§6.5) | treated as corrupt | `TestNewerRecordChangesNothing`, `TestRecordSchema` |
+| Re-run in a transient unit inside Lem (I-13) | none | `TestInsideLemReRunsInATransientUnit` |
+| Network homes refused (I-07) | no check | `TestPreflightRefusals/HOME_on_NFS`, `/state_on_sshfs` |
+| Shell and manager environments compared (I-07) | no check | `TestPreflightRefusals/HOME_differs`, `/XDG_STATE_HOME_set` |
+| Staging cleanup only by marker or record (§6.7) | any `.staging-*` | `TestStagingLeftovers` |
