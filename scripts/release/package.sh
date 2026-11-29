@@ -144,9 +144,11 @@ fi
 cp "$B/install.sh" "$OUT/install.sh"
 chmod 0644 "$OUT/install.sh"
 if [ -n "${LEM_TEST_INSTALL_KEY:-}" ]; then
-  # Test releases only: install.sh pins the test key the test build pins.
+  # Test releases only: install.sh pins the test key the test build pins,
+  # in place of the production key the tree pins.
   [ -n "$TAGS" ] || die "LEM_TEST_INSTALL_KEY is for test-key builds only"
-  sed -i "s|^\trelease_key=''\$|\trelease_key='$LEM_TEST_INSTALL_KEY'|" "$OUT/install.sh"
+  bash "$B/scripts/release/pin-key.sh" install-sh "$OUT/install.sh" "$LEM_TEST_INSTALL_KEY" ||
+    die "LEM_TEST_INSTALL_KEY: install.sh could not be made to pin it"
 fi
 script_key="$("$TOOL" key-id -installsh "$OUT/install.sh")"
 [ "$script_key" = "$keys" ] ||

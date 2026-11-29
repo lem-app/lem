@@ -17,12 +17,13 @@
 
 package release
 
-// pinnedKeys is the production key set {K} (ADR-0005 §5.1).
-//
-// It is empty until the signing-key ceremony (ADR-0005 implementation
-// notes): a binary built from this tree verifies no release at all and
-// says so (ErrNoKeys). The ceremony adds exactly one line here, K's
-// public key as `minisign -P` prints it, and install.sh pins the same key.
-var pinnedKeys = [...]string{}
+// pinnedKeys is the production key set {K} (ADR-0005 §5.1): the one key of
+// the signing-key ceremony of 2026-11-29, as `minisign -P` prints it.
+// install.sh pins the same key, and lem-release.pub at the repository root
+// is its public file.
+var pinnedKeys = [...]string{
+	// key ID 7203A5CFE7822481
+	"RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA",
+}
 
 const testKeysBuild = false

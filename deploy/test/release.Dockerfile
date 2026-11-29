@@ -4,9 +4,9 @@
 # The bundle test's signed TEST release (scripts/bundle-test.sh, "the
 # release image"; review deploy-bundle-2 S8). The real pipeline,
 # scripts/release/package.sh, run on a ceremony tree: this tree with a
-# THROWAWAY key, generated here, pinned where the key ceremony pins the
-# release key (internal/release/keys_production.go and install.sh,
-# docs/release/README.md §1, as scripts/test/release-test.sh does), committed
+# THROWAWAY key, generated here, pinned in place of the production release
+# key (internal/release/keys_production.go and install.sh, by
+# scripts/release/pin-key.sh, as scripts/test/release-test.sh does), committed
 # and tagged v0.1.0 in a git repository of its own, then signed with that
 # key by the documented minisign commands. Never the production key; the
 # throwaway keys' secret halves never leave this stage. One deviation: a
@@ -58,9 +58,8 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     minisign -G -W -p /k/test.pub -s /k/test.key >/dev/null; \
     minisign -G -W -p /k/other.pub -s /k/other.key >/dev/null; \
     key="$(sed -n 2p /k/test.pub)"; \
-    sed -i "s|^var pinnedKeys = \[\.\.\.\]string{}\$|var pinnedKeys = [...]string{\"$key\"}|" internal/release/keys_production.go; \
+    bash scripts/release/pin-key.sh tree . "$key"; \
     grep -qF "\"$key\"" internal/release/keys_production.go; \
-    sed -i "s|^\trelease_key=''\$|\trelease_key='$key'|" install.sh; \
     grep -qF "release_key='$key'" install.sh; \
     git init -q -b main . && printf '/vendor/\n' >>.git/info/exclude; \
     git add -A; \

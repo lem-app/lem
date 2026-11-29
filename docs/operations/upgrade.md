@@ -56,8 +56,9 @@ directory (the manifest and `install.sh` signed by a pinned key with the release
 every file with its signed size and hash, every agent tarball pinning that key), then the release's
 own `lem-control` and `share/` copied into the image, unchanged; the image's labels and
 `/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
-wrongly signed or altered release fails the build and nothing is written; so does every release
-before the key ceremony (no key is pinned yet, `docs/release/README.md` §1), and a checkout that is
+wrongly signed or altered release fails the build and nothing is written; so does a release not
+signed by the release key (`7203A5CFE7822481`, the key ceremony of 2026-11-29,
+`docs/release/README.md` §1), and a checkout that is
 not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit.
 Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
 needs no emulation, since nothing runs inside the target image while it is built.
@@ -66,10 +67,10 @@ needs no emulation, since nothing runs inside the target image while it is built
 <commit>, not from the signed release"), the tar's SHA-256, and the id `docker load` printed on the
 instance: the `LEM_CONTROL_IMAGE` in force.
 
-**The fallback**, when no signed release exists yet (before the key ceremony) or for a test build:
+**The fallback**, when no signed release exists yet (before v0.1.0 is published) or for a test build:
 `deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (no `--release`) builds lem-control
-from source (`deploy/control/Dockerfile`). It wants a tagged checkout, and before the key ceremony
-no release tag exists, so the first deployment builds an untagged, clean commit with
+from source (`deploy/control/Dockerfile`). It wants a tagged checkout, and before v0.1.0
+no release tag exists, so the first deployment built an untagged, clean commit with
 `LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (first
 deployment, 2026-11-29). That image is **not the signed artifact**: another, unsigned build of the
 binary and the dashboard, labelled `org.lem.release.signed="no: built from source"`. When it is

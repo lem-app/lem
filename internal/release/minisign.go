@@ -43,8 +43,8 @@ import (
 
 // Verification errors. Every refusal wraps one of these.
 var (
-	// ErrNoKeys: the binary pins no release key (a development build
-	// before the key ceremony); it verifies nothing.
+	// ErrNoKeys: the binary pins no release key (a build of a tree from
+	// before the key ceremony, or a fork's); it verifies nothing.
 	ErrNoKeys = errors.New("release: this lem pins no release key, so it cannot verify any release (a development build)")
 	// ErrSignatureFormat: the .minisig file is not exactly the format above.
 	ErrSignatureFormat = errors.New("release: the signature file is not a minisign signature")

@@ -147,9 +147,9 @@ func TestInstallScriptKey(t *testing.T) {
 }
 
 // install.sh pins exactly the production key set (ADR-0005 §5.1: "K is
-// pinned in internal/release/keys.go and install.sh"): both empty before
-// the key ceremony, the same single key after it. The release build checks
-// the same on the binary it ships.
+// pinned in internal/release/keys.go and install.sh"): since the key
+// ceremony of 2026-11-29, the same single key. The release build checks the
+// same on the binary it ships.
 func TestInstallScriptPinsTheProductionKey(t *testing.T) {
 	script, err := os.ReadFile("../../install.sh")
 	if err != nil {
@@ -163,14 +163,12 @@ func TestInstallScriptPinsTheProductionKey(t *testing.T) {
 		t.Skip("a test-key build pins test keys; install.sh pins the production key")
 	}
 	pinned := release.Pinned()
-	switch ids := pinned.IDs(); {
-	case len(ids) == 0 && key == "":
-	case len(ids) == 1 && key != "":
-		ks, err := release.NewKeySet(key)
-		if err != nil || !ks.Equal(pinned) {
-			t.Fatalf("install.sh pins %s, the binary %v", key, ids)
-		}
-	default:
+	ids := pinned.IDs()
+	if len(ids) != 1 || key == "" {
 		t.Fatalf("install.sh pins %q, the binary pins %v: they must be the same single key", key, ids)
+	}
+	ks, err := release.NewKeySet(key)
+	if err != nil || !ks.Equal(pinned) {
+		t.Fatalf("install.sh pins %s, the binary %v", key, ids)
 	}
 }

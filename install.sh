@@ -82,10 +82,11 @@ main() {
 	umask 077
 
 	# The pinned release key (ADR-0005 §5.1): minisign public key, base64.
-	# Empty until the signing-key ceremony (docs/release/README.md); the
-	# same key is pinned in internal/release/keys_production.go, and the
-	# release build refuses when the two differ.
-	release_key=''
+	# Key ID 7203A5CFE7822481, of the signing-key ceremony of 2026-11-29
+	# (docs/release/README.md §1, lem-release.pub); the same key is pinned
+	# in internal/release/keys_production.go, and the release build refuses
+	# when the two differ.
+	release_key='RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA'
 
 	releases='https://github.com/lem-app/lem/releases'
 

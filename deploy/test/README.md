@@ -99,8 +99,9 @@ The test has no systemd, no bind mount, no AWS and no real CA. So these are chec
   `lightsail.md` step 8;
 - IMDSv2, the hop limit, the instance id cloud-init writes (the test stands in for the metadata
   service with a fake `curl`), `enable_ip_masquerade=false`;
-- a release signed by the real key: none exists before the key ceremony, and until then
-  `lem-build-image --release` refuses every release (the source build is the only path);
+- a release signed by the real key (`7203A5CFE7822481`, the key ceremony of 2026-11-29): the test
+  never holds it, and none is published before v0.1.0 (until then the source build is the only
+  path);
 - a real browser's load through the production nginx (the test replays what one loads);
 - real IAM (the fake evaluates the rendered policy as IAM documents it, but it is a
   re-implementation), Route 53, Lightsail's NAT, snapshots, alarms, budgets.

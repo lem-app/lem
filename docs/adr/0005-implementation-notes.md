@@ -18,9 +18,12 @@ Package layout:
 
 ## A. Verification and the frozen contract
 
-**A1. The production key set is empty until the key ceremony.** `keys_production.go` pins nothing,
-so a binary built from this tree verifies no release and says so (`ErrNoKeys`, `lem version` prints
-"none"). The ceremony adds exactly one line there and the same key to `install.sh`. A test build is
+**A1. The production key set is the one key of the key ceremony of 2026-11-29** (key ID
+`7203A5CFE7822481`, `lem-release.pub`; `lem version --keys` prints it). Before the ceremony
+`keys_production.go` pinned nothing, so a binary built from such a tree verifies no release and says
+so (`ErrNoKeys`, `lem version` prints "none"); a fork without its own key still does. The ceremony
+added exactly one entry there and the same key to `install.sh`; `TestProductionBuildPinsNoTestKey`
+requires the binary to pin exactly the key of `lem-release.pub`. A test build is
 `-tags lem_testkeys` and pins only test key A (`2D44DC0FC8A4922B`, secret in
 `internal/release/testdata/minisign/test-a.key`). The pinned set is an array of literals, which
 `-ldflags -X` cannot set (it sets string variables only); nothing at run time adds a key. Go tests of
@@ -357,9 +360,12 @@ failure the script exits with its status and says the verified release stays sta
 `lem install`; it never deletes after the hand-over.
 
 **H7. The pinned key line** is exactly `<tab>release_key='<base64>'`, once (`InstallScriptKey`).
-Empty until the key ceremony: the script then refuses to run. `TestInstallScriptPinsTheProductionKey`
-requires it to equal the production key set (both empty now), and `package.sh` refuses a build whose
-`install.sh` pins another key than the binary.
+Empty before the key ceremony (the script then refuses to run); since 2026-11-29 it pins
+`7203A5CFE7822481`. `TestInstallScriptPinsTheProductionKey` requires it to be the production key set's
+one key, and `package.sh` refuses a build whose `install.sh` pins another key than the binary. Test
+releases and test trees replace the pinned key with `scripts/release/pin-key.sh`, which replaces
+whatever single key the line pins and refuses a file with no such line or more than one;
+`package.sh` honours `LEM_TEST_INSTALL_KEY` only for a `lem_testkeys` build.
 
 **H8. [amend] The last line is `{ main "$@"; }`, not `main "$@"`.** R-07's test also cuts the
 script inside its last line, byte by byte, and found that `main "$@"` cut after `main` runs the whole
@@ -402,8 +408,9 @@ source tree's templates byte for byte (R-13).
 key (prehashed, both signatures, trusted comment `lem-release v1 V`), every listed file with its
 signed size and hash, both agent tarballs and the source tarball present, `install.sh.minisig` by the
 same key with trusted comment `lem install.sh v1 V`, and `install.sh` pinning exactly that key.
-`-pinned` uses the production key set and refuses in a test-key build; before the ceremony it
-refuses everything (`ErrNoKeys`).
+`-pinned` uses the production key set and refuses in a test-key build; it refuses a release signed
+by any other key (`ErrUnknownKey`, "does not trust") and an unsigned one, and in a tree pinning no
+key (before the ceremony, or a fork) everything (`ErrNoKeys`).
 
 **I7. The ceremony scripts' guards** (R-09, R-11): `release-build.sh` refuses a dirty checkout
 (untracked files included), `HEAD ≠ SHA`, a short SHA, a tag missing on `origin` or naming another
@@ -505,11 +512,16 @@ failed; nothing was restored, because nothing outside the container changed.
 | R-09 HEAD = SHA | removed | "R-09: HEAD is not SHA" |
 | R-09 remote tag (build) | removed | "R-09: the remote tag names another commit" |
 | R-11 no build tags | removed | "R-11: LEM_BUILD_TAGS=lem_testkeys" |
-| No release before the ceremony | removed | "the ceremony first: a tree pinning no key" |
+| No release from a tree pinning no key | removed | "the ceremony first: a tree pinning no key" |
 | R-09 remote tag before publish | removed | "publish: R-09: the tag moved on origin since the build" |
 | R-09 remote tag after upload | removed | "publish: R-09: the tag moved between upload and publish" |
 | Publication gate | replaced by `ls` | "publish: signed by another key" |
 | package.sh: one key in both | removed | "package.sh refuses install.sh pinning another key than the binary" |
+| package.sh: no test key in a production build | the `lem_testkeys` check for `LEM_TEST_INSTALL_KEY` removed | "package.sh refuses LEM_TEST_INSTALL_KEY for a production build" (the one-key check above still refuses it: "install.sh pins key 2D44DC0FC8A4922B, the binary pins 7203A5CFE7822481") |
+| pin-key.sh: exactly one pinned-key line | count check removed | "pin-key.sh refuses an install.sh with two pinned-key lines" and "... with no pinned-key line" (its result check still refuses) |
+| pin-key.sh: exactly one key set | count check removed | "pin-key.sh refuses a keys_production.go with two key sets" |
+| `-pinned`: the production key only | `-pinned` trusts the key the release's own `install.sh` pins | "gate: -pinned (the production key 7203A5CFE7822481) refuses a release signed by a throwaway key"; `TestVerifyRefusesWhatMustNotBePublished` |
+| The binary pins `lem-release.pub`'s key | `lem-release.pub` holds test key A | `TestProductionBuildPinsNoTestKey` |
 | R-08 comparison | always equal | "R-08: the comparison catches a changed input" |
 | R-08 fixed tar mtime | `--mtime` dropped | "R-08: A and B are identical, asset for asset" |
 | package.sh only in the builder image | guard removed | "package.sh refuses to run without the builder image's marker" |
@@ -534,9 +546,10 @@ installer core's and was planted over fakes on that branch (§G).
 
 ## M. What remains before v0.1.0
 
-1. **The key ceremony** (`docs/release/README.md` §1): `K` generated with a password, its encrypted
-   backup offline, the public key committed in `lem-release.pub`, `keys_production.go`, `install.sh`
-   and the README in one reviewed change, and in the homepage repository separately.
+1. ~~**The key ceremony**~~ **Done on 2026-11-29** (`docs/release/README.md` §1): `K`, key ID
+   `7203A5CFE7822481`, generated with a password, the public key committed in `lem-release.pub`,
+   `keys_production.go`, `install.sh` and the README in one change (branch `release/key-ceremony`).
+   The same `lem-release.pub` in the homepage repository is a separate change (runbook §1 step 4).
 2. **The lifecycle half of the real-systemd harness green on all three distributions**, locally or
    in `installer.yml`, and its planted-defect runs (G-1 in lifecycle mode, staging with `/tmp`
    noexec, every case of §J6). On this branch's machine systemd cannot boot: "Failed to create

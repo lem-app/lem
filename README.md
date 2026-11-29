@@ -111,6 +111,19 @@ licence.
 - [License FAQ](./AGPL-FAQ.md) · [Full license text](./LICENSE) · [Notice](./NOTICE)
 - Commercial licensing: **blake@lem.gg**
 
+## Release key
+
+Releases and `install.sh` are signed with [minisign](https://jedisct1.github.io/minisign/). The
+one release key, also in [`lem-release.pub`](./lem-release.pub):
+
+```
+key ID 7203A5CFE7822481
+RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA
+```
+
+Check a download with `minisign -Vm install.sh -P RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA`
+(see [`docs/release/README.md`](./docs/release/README.md)).
+
 ## Security
 
 Please report vulnerabilities by email to **blake@lem.gg**, not in public issues.
