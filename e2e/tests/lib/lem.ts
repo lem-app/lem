@@ -27,6 +27,8 @@ export const SUFFIX = 'u.lem.test';
 export const LOGS = '/logs';
 export const APP_PORT = 8080;
 export const MACHINES = { a: 'machine-a', b: 'machine-b' } as const;
+/** The enroll phase's signed-in browser state, kept for the revoke phase. */
+export const ENROLL_SESSION = '/logs/alice-enroll-session.json';
 export type MachineName = keyof typeof MACHINES;
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -122,14 +124,25 @@ export function permitRequests(page: Page): number[] {
 
 // ---- sign-in ----------------------------------------------------------------
 
-/** Signs in through the dashboard's Sign in link and the fake issuer's chooser. */
-export async function signIn(page: Page, who: 'alice' | 'bob' = 'alice', returnTo = '/'): Promise<void> {
+/** The sign-in buttons the dashboard shows: one per configured issuer
+ * (e2e/config/control.json), the fake OIDC issuer and the fake GitHub. */
+export const PROVIDERS = { idp: 'Sign in with Test IdP', github: 'Sign in with GitHub (fake)' } as const;
+export type ProviderName = keyof typeof PROVIDERS;
+
+/** Signs in through the dashboard's sign-in button for a provider and that
+ * fake's chooser (alice and bob at the OIDC issuer, alice-gh at GitHub). */
+export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
   await page.goto(D + returnTo);
-  const link = page.getByRole('link', { name: 'Sign in' });
+  const link = page.getByRole('link', { name: PROVIDERS[provider] });
   await expect(link).toBeVisible();
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+}
+
+/** The session cookie's value in a context (it is HttpOnly: never in a page). */
+export async function sessionCookie(context: BrowserContext): Promise<string> {
+  return (await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value ?? '';
 }
 
 /** /v1/me, as the dashboard reads it. */
@@ -137,6 +150,7 @@ export interface Me {
   user: { id: string; email?: string };
   tenant: { id: string };
   session_id?: string;
+  notices?: { kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
 
 export async function me(page: Page): Promise<Me> {

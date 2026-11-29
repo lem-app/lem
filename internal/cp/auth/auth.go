@@ -16,8 +16,9 @@
 // Package auth is sign-in and sessions (ADR-0002 §4, ADR-0003 §9.4):
 // OIDC Authorization Code with PKCE, state and nonce, the CP as a
 // confidential client; a server-side session behind a __Host- cookie;
-// idle and absolute lifetimes; step-up re-authentication; sign-out that
-// revokes the session server-side before anything else.
+// idle and absolute lifetimes; step-up re-authentication, whose freshness
+// is the time of Lem's own last callback for the session (ADR-0007 §3.3);
+// sign-out that revokes the session server-side before anything else.
 //
 // Libraries: golang.org/x/oauth2 (BSD-3-Clause) for the authorization
 // request, PKCE and the code exchange, and github.com/coreos/go-oidc/v3
@@ -62,8 +63,11 @@ const (
 
 // Lifetimes and limits.
 const (
-	// StepUpMaxAge is how recent auth_time must be for approvals (§4).
-	StepUpMaxAge = 10 * time.Minute
+	// StepUpMaxAge is the default re-authentication window: how recent the
+	// session's last successful callback (its sign-in or a later step-up)
+	// must be to approve or replace a machine (ADR-0007 §3.3, Q3). The
+	// configuration may shorten it (config.ReauthWindow).
+	StepUpMaxAge = config.DefaultReauthWindow
 	// LoginAttemptLifetime is the preauth row's lifetime (§4).
 	LoginAttemptLifetime = 10 * time.Minute
 	// MaxLoginAttemptsPerNet caps live preauth rows per IPv4 address or
@@ -115,8 +119,12 @@ type RevocationListener func(ctx context.Context, s store.Session)
 type Options struct {
 	Config *config.Config
 	DB     *store.DB
-	// HTTPClient reaches the OIDC providers; nil means http.DefaultClient.
+	// HTTPClient is the base for reaching providers (its transport is kept);
+	// nil means a fresh one. Either way the Service adds a deadline and a
+	// body cap (client.go).
 	HTTPClient *http.Client
+	// ProviderTimeout bounds each provider call; 0 means ProviderTimeout.
+	ProviderTimeout time.Duration
 	// Now is the wall clock; nil means time.Now.
 	Now func() time.Time
 	// OnSessionRevoked, if set, is called after a session is revoked.
@@ -145,9 +153,11 @@ var _ SessionAuthenticator = (*Service)(nil)
 type provider struct {
 	iss              config.Issuer
 	oauth            oauth2.Config
-	verifier         *oidc.IDTokenVerifier
+	verifier         *oidc.IDTokenVerifier // OIDC issuers only
 	issParamRequired bool
 }
+
+func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 
 // New returns a Service. Providers are discovered on first use, so an
 // unreachable provider makes its sign-in fail, not the server's start.
@@ -155,13 +165,10 @@ func New(o Options) *Service {
 	s := &Service{
 		cfg:       o.Config,
 		db:        o.DB,
-		client:    o.HTTPClient,
+		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
 		now:       o.Now,
 		onRevoked: o.OnSessionRevoked,
 		providers: map[string]*provider{},
-	}
-	if s.client == nil {
-		s.client = http.DefaultClient
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -183,6 +190,17 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 	iss, ok := s.cfg.Issuer(slug)
 	if !ok {
 		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
+	}
+	if iss.Kind == config.KindGitHub {
+		// No discovery: the endpoints are fixed (github.com) or configured.
+		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug))}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if existing := s.providers[slug]; existing != nil {
+			return existing, nil
+		}
+		s.providers[slug] = p
+		return p, nil
 	}
 	op, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), iss.URL)
 	if err != nil {
@@ -279,15 +297,17 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
-// StepUpFresh reports whether the session authenticated within
-// StepUpMaxAge. A session whose provider never sent auth_time is never
-// fresh (Q6: fail closed).
+// StepUpFresh reports whether the session's last successful callback, its
+// sign-in or a later step-up, was within StepUpMaxAge (ADR-0007 §3.3). The
+// provider's auth_time plays no part: a stale or absent one neither blocks
+// nor grants, since the round trip proves the same thing whatever it says
+// (that this browser can complete a sign-in at that issuer for that
+// identity now). LastAuthAt is the CP's own clock, so no leeway applies.
 func (s *Service) StepUpFresh(sess store.Session) bool {
-	if sess.AuthTime == nil {
-		return false
-	}
-	age := s.now().Sub(*sess.AuthTime)
-	return age <= StepUpMaxAge && age >= -clockLeeway
+	age := s.now().Sub(sess.LastAuthAt)
+	// age >= 0: a last callback in the future (the clock stepped back) is
+	// not fresh, or it would stay fresh for as long as the clock error.
+	return age >= 0 && age <= s.cfg.ReauthWindow
 }
 
 // StepUpURL is where a browser goes to re-authenticate.
@@ -357,9 +377,14 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		httpx.Internal(w, r, err)
 		return
 	}
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
-	if stepUpSID != "" {
-		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+	// PKCE S256 for every issuer. A nonce and max_age=0 are OIDC's; GitHub
+	// has neither (its round trip is a plain one, ADR-0007 §3.3).
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	if !p.github() {
+		opts = append(opts, oidc.Nonce(nonce))
+		if stepUpSID != "" {
+			opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+		}
 	}
 	setCookie(w, PreauthCookie, cookie, LoginAttemptLifetime)
 	http.Redirect(w, r, p.oauth.AuthCodeURL(state, opts...), http.StatusFound)
@@ -435,40 +460,63 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(failType, "code.missing", "", a.StepUpSID)
 		return
 	}
-	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
-		oauth2.VerifierOption(a.PKCEVerifier))
-	if err != nil {
-		slog.Info("cp: code exchange failed", "issuer", slug, "err", err)
-		fail(failType, "code.exchange", "", a.StepUpSID)
-		return
+	var claims idClaims
+	if p.github() {
+		claims, err = s.gitHubIdentity(ctx, p, code, a.PKCEVerifier)
+	} else {
+		claims, err = s.oidcIdentity(ctx, p, code, a, now)
 	}
-	raw, _ := tok.Extra("id_token").(string)
-	if raw == "" {
-		fail(failType, "id_token.missing", "", a.StepUpSID)
-		return
-	}
-	s.mu.Lock()
-	libVerify := s.libVerify
-	s.mu.Unlock()
-	if err := libVerify(ctx, p, raw); err != nil {
-		slog.Info("cp: id_token refused by the OIDC library", "issuer", slug, "err", err)
-		fail(failType, "id_token.library", "", a.StepUpSID)
-		return
-	}
-	claims, err := checkIDToken(raw, tokenExpect{
-		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash,
-		MaxAgeSent: a.StepUpSID != "", Now: now,
-	})
 	if err != nil {
 		fail(failType, reasonOf(err), "", a.StepUpSID)
 		return
 	}
-	// Provider tokens are discarded here: nothing of tok is kept.
+	claims = sanitiseClaims(claims)
+	// Provider tokens are discarded here: nothing of them is kept.
 	if a.StepUpSID != "" {
 		s.finishStepUp(w, r, a, claims, ipAddr, fail)
 		return
 	}
 	s.finishLogin(w, r, a, claims, ipAddr, fail)
+}
+
+// sanitiseClaims applies the wire contract's display-text rule to what a
+// provider said (C0, C1, bidi and invisible characters stripped, length
+// capped): provider text is sanitised, never refused. An email that this
+// changes is no longer the address the provider verified, so it is not
+// verified (review sign-in-1, S5).
+func sanitiseClaims(c idClaims) idClaims {
+	email := wire.SanitizeText(c.Email, 254)
+	if email != c.Email {
+		c.EmailVerified = false
+	}
+	c.Email = email
+	c.Name = wire.SanitizeText(c.Name, 128)
+	return c
+}
+
+// oidcIdentity exchanges the code (with the PKCE verifier and the client
+// secret) and validates the id_token: the library's checks, then Lem's own.
+func (s *Service) oidcIdentity(ctx context.Context, p *provider, code string, a store.LoginAttempt, now time.Time) (idClaims, error) {
+	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
+		oauth2.VerifierOption(a.PKCEVerifier))
+	if err != nil {
+		slog.Info("cp: code exchange failed", "issuer", p.iss.Slug, "err", err)
+		return idClaims{}, refuse("code.exchange")
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	if raw == "" {
+		return idClaims{}, refuse("id_token.missing")
+	}
+	s.mu.Lock()
+	libVerify := s.libVerify
+	s.mu.Unlock()
+	if err := libVerify(ctx, p, raw); err != nil {
+		slog.Info("cp: id_token refused by the OIDC library", "issuer", p.iss.Slug, "err", err)
+		return idClaims{}, refuse("id_token.library")
+	}
+	return checkIDToken(raw, tokenExpect{
+		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash, Now: now,
+	})
 }
 
 func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
@@ -505,9 +553,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	}
 	value := token.Secret()
 	sess := store.Session{
-		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, CreatedAt: now, LastSeenAt: now,
+		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt:    now.Add(s.cfg.SessionIdle),
 		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
+		CreatedNetwork:   httpx.Network(ip, 24, 48),
+		CreatedAgent:     AgentSummary(r.UserAgent()),
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt
@@ -526,7 +576,8 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
 	// The step-up must come back to the session that asked for it, for the
-	// same (iss, sub), with an auth_time inside the step-up window.
+	// same (iss, sub) (R-02). Its freshness is this callback's time; the
+	// provider's auth_time is recorded for display and audit only (R-03).
 	p, err := s.Authenticate(r)
 	if err != nil || p.Session.SID != a.StepUpSID {
 		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
@@ -536,19 +587,21 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
 		return
 	}
-	if c.AuthTime == nil {
-		fail(audit.StepUpFailed, "id_token.auth_time", p.User.ID, a.StepUpSID)
-		return
-	}
-	if age := now.Sub(*c.AuthTime); age > StepUpMaxAge || age < -clockLeeway {
-		fail(audit.StepUpFailed, "auth_time.stale", p.User.ID, a.StepUpSID)
-		return
+	// The audit says whether the provider reported a fresh authentication:
+	// an issuer that ignores max_age=0 (or never asks again, as GitHub)
+	// shows here, without being refused.
+	reason := "auth_time.fresh"
+	switch {
+	case c.AuthTime == nil:
+		reason = "auth_time.absent"
+	case now.Sub(*c.AuthTime) > s.cfg.ReauthWindow:
+		reason = "auth_time.stale"
 	}
 	// The session keeps its sid (leases are tied to it) but gets a new
-	// cookie value: a privilege change rotates the bearer.
+	// cookie value: a privilege change rotates the bearer (note L8).
 	value := token.Secret()
-	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), *c.AuthTime, now, audit.Event{
-		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip,
+	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
+		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
 	}); err != nil {
 		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
 		return
@@ -641,12 +694,18 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	if len(email) < 3 {
 		email = ""
 	}
+	notices, err := s.notices(r.Context(), p.Tenant.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
 		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
 		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
 		SessionID:   SessionDiscriminator(p.Session.SID),
+		Notices:     notices,
 	})
 }
 

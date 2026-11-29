@@ -33,6 +33,7 @@ import type {
   Problem,
   ResourceListResponse,
   MeResponse,
+  SessionListResponse,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -57,6 +58,8 @@ export interface Api {
   lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
   approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
   revokeMachine(machineId: string): Promise<void>;
+  sessions(): Promise<SessionListResponse>;
+  logoutAll(): Promise<void>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -169,6 +172,16 @@ export class HttpApi implements Api {
   async revokeMachine(machineId: string): Promise<void> {
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
   }
+
+  /** The user's recent sign-ins (ADR-0007 §3.4). */
+  async sessions(): Promise<SessionListResponse> {
+    return must(await this.call('GET', '/v1/sessions', 'session.list.response', 200));
+  }
+
+  /** Signs out every session of the user, this one included (ADR-0007 §3.4). */
+  async logoutAll(): Promise<void> {
+    await this.call('POST', '/auth/logout-all', null, 204);
+  }
 }
 
 function must<T>(v: T | null): T {
@@ -178,9 +191,10 @@ function must<T>(v: T | null): T {
 
 const localPath = (p: string): string => (/^\/(?![/\\])/.test(p) ? p : '/');
 
-/** Where sign-in starts; return_to is a path on this origin. */
-export function signInUrl(returnTo: string): string {
-  return `/auth/login?return_to=${encodeURIComponent(localPath(returnTo))}`;
+/** Where sign-in starts, at an issuer when one is named; return_to is a path on this origin. */
+export function signInUrl(returnTo: string, issuer?: string): string {
+  const at = issuer === undefined ? '' : `issuer=${encodeURIComponent(issuer)}&`;
+  return `/auth/login?${at}return_to=${encodeURIComponent(localPath(returnTo))}`;
 }
 
 /** Re-authentication for approvals (ADR-0002 §4 step-up). */

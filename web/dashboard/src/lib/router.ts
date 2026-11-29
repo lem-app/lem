@@ -21,6 +21,7 @@ export type Route =
   | { name: 'machine'; machineId: string }
   | { name: 'enroll' }
   | { name: 'workspace' }
+  | { name: 'sessions' }
   | { name: 'not-found' };
 
 const MACHINE_RE = /^\/machines\/([\x21-\x2e\x30-\x7e]{1,255})$/;
@@ -29,6 +30,7 @@ export function parseRoute(path: string): Route {
   if (path === '/' || path === '/machines') return { name: 'machines' };
   if (path === '/enroll') return { name: 'enroll' };
   if (path === '/workspace') return { name: 'workspace' };
+  if (path === '/sessions') return { name: 'sessions' };
   const m = MACHINE_RE.exec(path);
   if (m?.[1] !== undefined) {
     try {

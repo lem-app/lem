@@ -219,9 +219,13 @@ describe('runOperation: a lost result', () => {
     expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
     expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
     const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
-    expect(t1 - t0).toBeGreaterThanOrEqual(30);
-    expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60);
-    expect(t3 - t2, 'the third is capped at twice resendMs').toBeGreaterThanOrEqual(60);
+    // Real timers against Date.now(): a timer may fire a millisecond or two
+    // before the clock shows its full delay (seen on a CI runner: 59 for 60),
+    // so each lower bound allows SLACK.
+    const SLACK = 5;
+    expect(t1 - t0).toBeGreaterThanOrEqual(30 - SLACK);
+    expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60 - SLACK);
+    expect(t3 - t2, 'the third is capped at twice resendMs').toBeGreaterThanOrEqual(60 - SLACK);
     expect(t3 - t2, 'the third is capped at twice resendMs').toBeLessThan(110);
   });
 

@@ -112,5 +112,9 @@ Still open before any outside user:
   and ADR-0001. They remain available at the tag `pre-reorientation` if that work is
   wanted.
 
+- Sign-in (ADR-0007, accepted 2026-11-28 with the owner's defaults): Google and GitHub buttons,
+  re-authentication by Lem's own callback time, sign out everywhere, recent sign-ins and a
+  machine-added banner, on branch `feat/sign-in`. Next: the sign-up allowlist (ADR-0006 R-2).
+
 Measured: coturn 4.6.2 checks a TURN credential's lifetime only at the first allocation, so
 a relayed session outlives its credential and no renewal is needed.

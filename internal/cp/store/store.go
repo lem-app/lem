@@ -425,13 +425,23 @@ func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now tim
 // Session is a sign-in session. The cookie value itself is never stored;
 // SID is the independent random id that permits carry (ADR-0002 §4).
 type Session struct {
-	SID              string
-	UserID           string
-	AuthTime         *time.Time // from the id_token; nil when the provider sent none
+	SID    string
+	UserID string
+	// AuthTime is the provider's auth_time from the last callback, nil when
+	// it sent none: display and audit only (ADR-0007 §3.3).
+	AuthTime *time.Time
+	// LastAuthAt is the time of the session's last successful callback, its
+	// sign-in or a later step-up: what re-authentication freshness counts
+	// from (ADR-0007 §3.3).
+	LastAuthAt       time.Time
 	CreatedAt        time.Time
 	LastSeenAt       time.Time
 	IdleExpiresAt    time.Time
 	AbsoluteExpireAt time.Time
+	// CreatedNetwork is the sign-in's IPv4 /24 or IPv6 /48, and CreatedAgent
+	// a browser and OS summary; both "" when unknown (ADR-0007 §3.4).
+	CreatedNetwork string
+	CreatedAgent   string
 }
 
 // CreateSession stores a new session under the hash of its cookie.
@@ -442,30 +452,33 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e a
 			authTime = sql.NullInt64{Int64: unix(*s.AuthTime), Valid: true}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions
-			(token_hash, sid, user_id, auth_time, created_at, last_seen_at, idle_expires_at, absolute_expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			tokenHash, s.SID, s.UserID, authTime, unix(s.CreatedAt), unix(s.LastSeenAt),
-			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt)); err != nil {
+			(token_hash, sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
+			 absolute_expires_at, created_network, created_agent)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tokenHash, s.SID, s.UserID, authTime, unix(s.LastAuthAt), unix(s.CreatedAt), unix(s.LastSeenAt),
+			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt), s.CreatedNetwork, s.CreatedAgent); err != nil {
 			return err
 		}
 		return insertAudit(ctx, tx, s.CreatedAt, e)
 	})
 }
 
-const sessionCols = `sid, user_id, auth_time, created_at, last_seen_at, idle_expires_at, absolute_expires_at`
+const sessionCols = `sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
+	absolute_expires_at, created_network, created_agent`
 
-func scanSession(row *sql.Row) (Session, error) {
+func scanSession(row rowScanner) (Session, error) {
 	var s Session
 	var authTime sql.NullInt64
-	var created, seen, idle, abs int64
-	err := row.Scan(&s.SID, &s.UserID, &authTime, &created, &seen, &idle, &abs)
+	var lastAuth, created, seen, idle, abs int64
+	err := row.Scan(&s.SID, &s.UserID, &authTime, &lastAuth, &created, &seen, &idle, &abs,
+		&s.CreatedNetwork, &s.CreatedAgent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
 	if err != nil {
 		return Session{}, err
 	}
-	s.AuthTime = nullUnix(authTime)
+	s.AuthTime, s.LastAuthAt = nullUnix(authTime), fromUnix(lastAuth)
 	s.CreatedAt, s.LastSeenAt = fromUnix(created), fromUnix(seen)
 	s.IdleExpiresAt, s.AbsoluteExpireAt = fromUnix(idle), fromUnix(abs)
 	return s, nil
@@ -496,12 +509,19 @@ func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle t
 	return err
 }
 
-// StepUpSession records a successful step-up on a live session: the new
-// auth_time, and a new cookie hash (the sid is kept).
-func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime, now time.Time, e audit.Event) error {
+// StepUpSession records a successful step-up on a live session, in one
+// transaction: the callback's time (what freshness counts from), the
+// provider's auth_time if it sent one (display and audit only), and a new
+// cookie hash, so the cookie the session had before stops working (the sid
+// is kept: leases are tied to it).
+func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime *time.Time, now time.Time, e audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET auth_time = ?, token_hash = ?
-			WHERE sid = ? AND revoked_at IS NULL`, unix(authTime), newTokenHash, sid)
+		var at sql.NullInt64
+		if authTime != nil {
+			at = sql.NullInt64{Int64: unix(*authTime), Valid: true}
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET last_auth_at = ?, auth_time = ?, token_hash = ?
+			WHERE sid = ? AND revoked_at IS NULL`, unix(now), at, newTokenHash, sid)
 		if err != nil {
 			return err
 		}
@@ -525,16 +545,11 @@ func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, er
 			return err
 		}
 		for rows.Next() {
-			var s Session
-			var authTime sql.NullInt64
-			var created, seen, idle, abs int64
-			if err := rows.Scan(&s.SID, &s.UserID, &authTime, &created, &seen, &idle, &abs); err != nil {
+			s, err := scanSession(rows)
+			if err != nil {
 				rows.Close()
 				return err
 			}
-			s.AuthTime = nullUnix(authTime)
-			s.CreatedAt, s.LastSeenAt = fromUnix(created), fromUnix(seen)
-			s.IdleExpiresAt, s.AbsoluteExpireAt = fromUnix(idle), fromUnix(abs)
 			out = append(out, s)
 		}
 		if err := rows.Close(); err != nil {
@@ -571,6 +586,61 @@ func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time,
 		return insertAudit(ctx, tx, now, e)
 	})
 	return s, err
+}
+
+// LiveSessionsOfUser lists the user's live sessions, newest first, at most
+// limit (ADR-0007 §3.4's recent sign-ins).
+func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Time, limit int) ([]Session, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE user_id = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?
+		ORDER BY created_at DESC, sid LIMIT ?`, userID, unix(now), unix(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// RevokeUserSessions revokes every unrevoked session of the user (sign out
+// everywhere, ADR-0007 §3.4), each with its audit event e, in one
+// transaction, and returns them.
+func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Time, e audit.Event) ([]Session, error) {
+	var out []Session
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE sessions SET revoked_at = ?
+			WHERE user_id = ? AND revoked_at IS NULL RETURNING `+sessionCols, unix(now), userID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			s, err := scanSession(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, s)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, s := range out {
+			ev := e
+			ev.SessionSID, ev.ActorID = s.SID, s.UserID
+			if err := insertAudit(ctx, tx, now, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // ---- machines --------------------------------------------------------------
@@ -681,6 +751,54 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 		return insertAudit(ctx, tx, now, ev)
 	})
 	return changed, err
+}
+
+// MachineNotice is a machine added to a tenant, or re-keyed (a
+// replacement), as the audit recorded its confirmation (ADR-0007 §3.4).
+type MachineNotice struct {
+	MachineID  string
+	Alias      string // the machine's alias now
+	At         time.Time
+	Rekeyed    bool
+	ApproverIP string // the approving request's address; "" if unknown
+}
+
+// machineNoticesSQL reads only the window: the outer rows through
+// audit_events_tenant_type_at (migration 5), and each correlated lookup by
+// its type and time there too, so /v1/me never walks a tenant's whole audit
+// history. A confirmation's events share its transaction's time; the
+// approval came before it.
+var machineNoticesSQL = `SELECT c.machine_id, m.alias, c.at,
+	EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
+		AND k.type = 'machine.key_replaced' AND k.at = c.at AND k.enrollment_id = c.enrollment_id),
+	coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
+		AND a.type = 'enrollment.approved' AND a.at <= c.at AND a.enrollment_id = c.enrollment_id
+		ORDER BY a.at DESC LIMIT 1), '')
+	FROM audit_events c JOIN machines m ON m.id = c.machine_id
+	WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ?
+	ORDER BY c.at DESC, c.id DESC LIMIT ?`
+
+// MachineNotices returns the tenant's machines confirmed (enrolled or
+// re-keyed) at or after since, newest first, at most limit, each with the
+// address its approval came from. A replacement records machine.enrolled
+// and machine.key_replaced for one enrollment; it is one notice.
+func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, limit int) ([]MachineNotice, error) {
+	rows, err := d.db.QueryContext(ctx, machineNoticesSQL, tenantID, unix(since), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MachineNotice
+	for rows.Next() {
+		var n MachineNotice
+		var at int64
+		if err := rows.Scan(&n.MachineID, &n.Alias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
+			return nil, err
+		}
+		n.At = fromUnix(at)
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // KeyEverRecorded reports whether any machine ever held pub.

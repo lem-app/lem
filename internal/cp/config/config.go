@@ -16,7 +16,23 @@
 // Package config is the control plane's one configuration struct
 // (ADR-0002 §4, ADR-0003 §8.4), loaded from a JSON file named by
 // LEM_CONFIG plus LEM_* environment variables. example.json beside this
-// file is a complete example (Google, marked authoritative for email).
+// file is a complete example: Google and GitHub, both marked authoritative
+// for email (ADR-0007 §3.1).
+//
+// An issuer is OIDC (kind "oidc", the default: Google, Microsoft, a
+// self-hoster's IdP) or GitHub (kind "github": OAuth 2.0 through a GitHub
+// App, not OIDC). A github issuer at https://github.com uses GitHub's own
+// endpoints, fixed in code; endpoint overrides are accepted only with
+// another issuer URL (a fake in tests, or a GitHub Enterprise Server), so
+// no configuration can point github.com's identity at other endpoints.
+//
+// email_verified_trusted: mark an issuer only if its verified-email claim
+// is the provider's own word about a mailbox it checked. Never mark a
+// single-tenant Microsoft Entra issuer: its email claim is controlled by
+// that tenant's administrators (ADR-0007 §3.1). Microsoft personal accounts
+// send no email_verified at all. A GitHub address stays "verified" after
+// its owner loses the mailbox; marking GitHub (as the example does) accepts
+// that, including for agents' --expect-account matching.
 //
 // public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
 // signed layout, and internal/protocol refuses anything else). ADR-0003
@@ -53,6 +69,14 @@ import (
 const (
 	DefaultSessionIdle     = 7 * 24 * time.Hour
 	DefaultSessionAbsolute = 30 * 24 * time.Hour
+	// DefaultReauthWindow is how recent a session's last sign-in or step-up
+	// must be to approve or replace a machine (ADR-0007 §3.3, Q3: 10
+	// minutes). It may be configured shorter, never longer (MinReauthWindow).
+	DefaultReauthWindow = 10 * time.Minute
+	MinReauthWindow     = time.Minute
+	// MaxIssuers is the most sign-in providers configured; the dashboard
+	// refuses a longer list (lib/config.ts).
+	MaxIssuers = 16
 )
 
 // Environment variable names. EnvConfig names the JSON file; the others
@@ -101,6 +125,10 @@ type Config struct {
 	// SessionIdle and SessionAbsolute bound a sign-in session.
 	SessionIdle     time.Duration
 	SessionAbsolute time.Duration
+	// ReauthWindow is the re-authentication window (session.reauth_window):
+	// DefaultReauthWindow unless set shorter. The harness shortens it so its
+	// stale-session test does not wait 10 minutes.
+	ReauthWindow time.Duration
 	// TrustProxyHeaders makes X-Real-IP the client address for rate limits.
 	// Enable only behind a proxy that overwrites it.
 	TrustProxyHeaders bool
@@ -153,6 +181,44 @@ type Issuer struct {
 	EmailVerifiedTrusted bool
 	// DisplayName is shown on the sign-in choice; defaults to the slug.
 	DisplayName string
+	// Kind is KindOIDC (the default; "" means it too) or KindGitHub.
+	Kind string
+	// Endpoints overrides a github issuer's endpoints. Allowed only when URL
+	// is not GitHubIssuer, and then required (see the package comment).
+	Endpoints GitHubEndpoints
+}
+
+// Issuer kinds (ADR-0007 §3.1).
+const (
+	KindOIDC   = "oidc"
+	KindGitHub = "github"
+)
+
+// GitHubIssuer is the issuer identifier of github.com sign-ins: the iss of
+// their (iss, sub), where sub is the account's numeric id.
+const GitHubIssuer = "https://github.com"
+
+// GitHubEndpoints are where a github issuer's flow goes.
+type GitHubEndpoints struct {
+	AuthorizeURL string // the browser's authorization request
+	TokenURL     string // the CP's code exchange
+	APIURL       string // the REST API's base: /user, /user/emails, /applications/{client_id}/token
+}
+
+// gitHubDotCom are github.com's own endpoints, fixed in code.
+var gitHubDotCom = GitHubEndpoints{
+	AuthorizeURL: "https://github.com/login/oauth/authorize",
+	TokenURL:     "https://github.com/login/oauth/access_token",
+	APIURL:       "https://api.github.com",
+}
+
+// GitHub returns a github issuer's endpoints: github.com's own for
+// GitHubIssuer, else the configured overrides.
+func (i Issuer) GitHub() GitHubEndpoints {
+	if i.URL == GitHubIssuer {
+		return gitHubDotCom
+	}
+	return i.Endpoints
 }
 
 // RedirectURI is this issuer's callback URL.
@@ -226,6 +292,7 @@ type fileConfig struct {
 	Session           *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
+		Reauth   *string `json:"reauth_window"`
 	} `json:"session"`
 	Issuers      []fileIssuer `json:"issuers"`
 	Listen       *string      `json:"listen"`
@@ -242,12 +309,18 @@ type fileConfig struct {
 
 type fileIssuer struct {
 	Slug                 string `json:"slug"`
+	Kind                 string `json:"kind"`
 	Issuer               string `json:"issuer"`
 	ClientID             string `json:"client_id"`
 	ClientSecret         string `json:"client_secret"`
 	ClientSecretFile     string `json:"client_secret_file"`
 	EmailVerifiedTrusted bool   `json:"email_verified_trusted"`
 	DisplayName          string `json:"display_name"`
+	Endpoints            *struct {
+		Authorize string `json:"authorize"`
+		Token     string `json:"token"`
+		API       string `json:"api"`
+	} `json:"endpoints"`
 }
 
 // Load builds and validates the configuration. It returns ErrDisabled when
@@ -315,6 +388,14 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: session idle %q: %w", s, err))
 		}
 		c.SessionIdle = d
+	}
+	c.ReauthWindow = DefaultReauthWindow
+	if f.Session != nil && f.Session.Reauth != nil {
+		d, err := time.ParseDuration(*f.Session.Reauth)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: session reauth_window %q: %w", *f.Session.Reauth, err))
+		}
+		c.ReauthWindow = d
 	}
 	c.SessionAbsolute = DefaultSessionAbsolute
 	if s := pick(EnvSessionAbsolute, absFile); s != "" {
@@ -422,10 +503,17 @@ func secretEnvName(slug string) string {
 func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (Issuer, error) {
 	iss := Issuer{
 		Slug:                 fi.Slug,
-		URL:                  fi.Issuer,
+		URL:                  CanonicalIssuerURL(fi.Issuer, fi.Kind == KindGitHub),
 		ClientID:             fi.ClientID,
 		EmailVerifiedTrusted: fi.EmailVerifiedTrusted,
 		DisplayName:          fi.DisplayName,
+		Kind:                 fi.Kind,
+	}
+	if iss.Kind == "" {
+		iss.Kind = KindOIDC
+	}
+	if fi.Endpoints != nil {
+		iss.Endpoints = GitHubEndpoints{AuthorizeURL: fi.Endpoints.Authorize, TokenURL: fi.Endpoints.Token, APIURL: fi.Endpoints.API}
 	}
 	sources := 0
 	if fi.ClientSecret != "" {
@@ -516,6 +604,10 @@ func (c *Config) Validate() error {
 		bad("permit key file and database path are the same file")
 	}
 
+	if c.ReauthWindow < MinReauthWindow || c.ReauthWindow > DefaultReauthWindow {
+		bad("session reauth_window %s must be between %s and %s (it can only be shortened)",
+			c.ReauthWindow, MinReauthWindow, DefaultReauthWindow)
+	}
 	if c.SessionIdle <= 0 || c.SessionAbsolute <= 0 {
 		bad("session lifetimes must be positive")
 	} else if c.SessionIdle > c.SessionAbsolute {
@@ -550,6 +642,9 @@ func (c *Config) Validate() error {
 	if hasRelay != (c.TURN.Secret != "") {
 		bad("turn: urls and a turn secret go together")
 	}
+	if len(c.Issuers) > MaxIssuers {
+		bad("at most %d issuers (the dashboard shows one button each)", MaxIssuers)
+	}
 	if len(c.Issuers) == 0 {
 		bad("at least one OIDC issuer is required")
 	}
@@ -565,6 +660,16 @@ func (c *Config) Validate() error {
 		slugs[iss.Slug] = true
 		if err := validIssuerURL(iss.URL); err != nil {
 			bad("issuer %q: %v", iss.Slug, err)
+		} else if c := CanonicalIssuerURL(iss.URL, iss.Kind == KindGitHub); c != iss.URL {
+			// One exact string is stored, compared and shown (the file's
+			// value is canonicalised at load; this catches a Config built
+			// another way).
+			bad("issuer %q: issuer URL %q is not canonical (%q)", iss.Slug, iss.URL, c)
+		} else if gitHubHost(iss.URL) && (iss.Kind != KindGitHub || iss.URL != GitHubIssuer) {
+			// github.com's identity is only ever https://github.com, kind
+			// github, on GitHub's own endpoints (G-02 below): no other host
+			// of github.com, path or kind can claim it.
+			bad("issuer %q: an issuer at github.com must be exactly %s, kind %q", iss.Slug, GitHubIssuer, KindGitHub)
 		}
 		if urls[iss.URL] {
 			bad("issuer URL %q is listed twice", iss.URL)
@@ -580,6 +685,30 @@ func (c *Config) Validate() error {
 		if !printable.MatchString(iss.DisplayName) {
 			bad("issuer %q: display_name must be 1-64 printable ASCII characters", iss.Slug)
 		}
+		overrides := iss.Endpoints != GitHubEndpoints{}
+		switch iss.Kind {
+		case KindOIDC, "":
+			if overrides {
+				bad("issuer %q: endpoints are for a github issuer only (an OIDC issuer is discovered)", iss.Slug)
+			}
+		case KindGitHub:
+			switch {
+			case iss.URL == GitHubIssuer && overrides:
+				// G-02: github.com's identity never comes from other endpoints.
+				bad("issuer %q: a github issuer at %s uses GitHub's own endpoints; overrides need another issuer URL",
+					iss.Slug, GitHubIssuer)
+			case iss.URL != GitHubIssuer:
+				for name, u := range map[string]string{"authorize": iss.Endpoints.AuthorizeURL,
+					"token": iss.Endpoints.TokenURL, "api": iss.Endpoints.APIURL} {
+					if err := validIssuerURL(u); err != nil {
+						bad("issuer %q: a github issuer other than %s needs every endpoint: %s: %v",
+							iss.Slug, GitHubIssuer, name, err)
+					}
+				}
+			}
+		default:
+			bad("issuer %q: kind %q must be %q or %q", iss.Slug, iss.Kind, KindOIDC, KindGitHub)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -587,6 +716,41 @@ func (c *Config) Validate() error {
 // validIssuerURL accepts an https URL with a host and no query, fragment or
 // user info. OIDC Discovery §3 compares the issuer exactly, so the value is
 // kept as written; a trailing slash is the operator's business.
+// CanonicalIssuerURL is the one form an issuer URL is kept in: the host in
+// lower case without a trailing dot or the default port 443. The path is
+// kept as written for an OIDC issuer, whose iss is compared exactly with
+// it; for a github issuer, whose identity is Lem's own, an empty or "/"
+// path is dropped. A value that does not parse is returned as is (Validate
+// refuses it).
+func CanonicalIssuerURL(s string, github bool) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return s
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // an IPv6 literal
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), host
+	if github && u.Path == "/" {
+		u.Path = ""
+	}
+	return u.String()
+}
+
+// gitHubHost reports an issuer URL on github.com or any host below it.
+func gitHubHost(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return h == "github.com" || strings.HasSuffix(h, ".github.com")
+}
+
 func validIssuerURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil {

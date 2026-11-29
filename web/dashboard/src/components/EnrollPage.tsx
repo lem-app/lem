@@ -86,14 +86,15 @@ export function EnrollPage() {
         user_code: phase.code,
         enrollment_id: phase.found.enrollment_id,
         tenant_id: session.tenant.id,
-        // A replacement keeps the machine's alias unless a new one is given.
-        ...(alias.trim() !== '' ? { alias: alias.trim() } : {}),
-        ...(replaces !== '' ? { replaces_machine_id: replaces } : {}),
+        // A new machine is named here; a replacement keeps the name of the
+        // machine it replaces (ADR-0002 §11), and the contract takes one or
+        // the other, never both.
+        ...(replaces === '' ? { alias: alias.trim() } : { replaces_machine_id: replaces }),
       });
       setPhase({
         name: 'done',
         alias:
-          alias.trim() ||
+          (replaces === '' ? alias.trim() : '') ||
           (machines.state === 'ok'
             ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
             : ''),
@@ -176,10 +177,20 @@ export function EnrollPage() {
                 check those before you answer yes there.
               </Alert>
             )}
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="alias">{replaces === '' ? 'Name it' : 'New name (optional)'}</Label>
-              <Input id="alias" value={alias} maxLength={64} onChange={(e) => setAlias(e.target.value)} />
-            </div>
+            {replaces === '' ? (
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="alias">Name it</Label>
+                <Input id="alias" value={alias} maxLength={64} onChange={(e) => setAlias(e.target.value)} />
+              </div>
+            ) : (
+              <p className="text-sm" data-testid="keeps-name">
+                It keeps the name{' '}
+                {machines.state === 'ok'
+                  ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
+                  : ''}
+                , and that machine&apos;s old key stops working.
+              </p>
+            )}
             {machines.state === 'ok' && machines.value.machines.length > 0 && (
               <div className="flex flex-col gap-1">
                 <Label htmlFor="replaces">This replaces (optional)</Label>

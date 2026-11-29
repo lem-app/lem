@@ -41,6 +41,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,6 +67,10 @@ type Settings struct {
 	AuthTimeAge time.Duration
 	// Mutate, if set, edits the id_token's header and claims before signing.
 	Mutate func(header, claims map[string]any)
+	// Stall delays the token endpoint's answer this long (a stalled IdP).
+	Stall time.Duration
+	// DiscoveryPad adds this many bytes to the discovery document.
+	DiscoveryPad int
 	// Now, if set, replaces the wall clock (for iat, exp, auth_time and code
 	// expiry), so tests can move the provider and the CP together.
 	Now func() time.Time
@@ -187,8 +192,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
 	issParam := p.settings.AdvertiseIssParam
+	pad := p.settings.DiscoveryPad
 	p.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{
+	doc := map[string]any{
 		"issuer":                                         p.issuer,
 		"authorization_endpoint":                         p.issuer + "/authorize",
 		"token_endpoint":                                 p.issuer + "/token",
@@ -201,7 +207,11 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 		"scopes_supported":                               []string{"openid", "email", "profile"},
 		"claims_supported":                               []string{"sub", "email", "email_verified", "name", "auth_time"},
 		"authorization_response_iss_parameter_supported": issParam,
-	})
+	}
+	if pad > 0 {
+		doc["x_pad"] = strings.Repeat("x", pad)
+	}
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -326,6 +336,13 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	settings := p.settings
 	now := p.nowLocked()
 	p.mu.Unlock()
+	if settings.Stall > 0 {
+		select {
+		case <-time.After(settings.Stall):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	if !ok || now.After(g.expires) || g.redirectURI != r.PostForm.Get("redirect_uri") ||
 		subtle.ConstantTimeCompare([]byte(b64(sum[:])), []byte(g.challenge)) != 1 {

@@ -3,7 +3,8 @@
 #
 # The edge: a TLS terminator in front of the control plane, as a
 # deployment has (lem-control serves plain HTTP and trusts X-Real-IP from
-# it), the fake OIDC issuer and the hostile evil.test origin. The nginx
+# it), the fake OIDC issuer, the fake GitHub and the hostile evil.test
+# origin. The nginx
 # image fills ${NET} in at start. Host and cookies pass through; WebSocket
 # upgrades and long streams are allowed.
 map $http_upgrade $connection_upgrade {
@@ -40,6 +41,17 @@ server {
     ssl_certificate_key /certs/server.key;
     location / {
         proxy_pass       http://${NET}.14:8090;
+        proxy_set_header Host $host;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name github.lem.test;
+    ssl_certificate     /certs/server.fullchain.crt;
+    ssl_certificate_key /certs/server.key;
+    location / {
+        proxy_pass       http://${NET}.15:8090;
         proxy_set_header Host $host;
     }
 }

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { describe, expect, it } from 'vitest';
+import { signInUrl } from '@/api/client';
+import { parseProviders, readConfig } from './config';
+
+function page(providers: string): Document {
+  const doc = document.implementation.createHTMLDocument('t');
+  for (const [name, content] of [
+    ['lem-origin-suffix', 'u.lem.test'],
+    ['lem-origin-port', ''],
+    ['lem-build', '0123456789ab'],
+    ['lem-providers', providers],
+  ]) {
+    const m = doc.createElement('meta');
+    m.setAttribute('name', name ?? '');
+    m.setAttribute('content', content ?? '');
+    doc.head.appendChild(m);
+  }
+  return doc;
+}
+
+describe('the spliced sign-in choices (ADR-0007 §3.1)', () => {
+  it('are read in order, one button each, with the issuer in the sign-in link', () => {
+    const cfg = readConfig(
+      page('[{"slug":"google","name":"Google"},{"slug":"github","name":"GitHub \\"fake\\" <x>"}]'),
+      'https://app.lem.test',
+    );
+    expect(cfg.providers).toEqual([
+      { slug: 'google', name: 'Google' },
+      { slug: 'github', name: 'GitHub "fake" <x>' },
+    ]);
+    expect(signInUrl('/machines', 'github')).toBe('/auth/login?issuer=github&return_to=%2Fmachines');
+    expect(signInUrl('//evil.test', 'google')).toBe('/auth/login?issuer=google&return_to=%2F');
+  });
+
+  it('refuse anything but a list of one or more {slug, name}', () => {
+    for (const bad of [
+      '__LEM_PROVIDERS__',
+      '[]',
+      '{}',
+      '[{"slug":"Google","name":"G"}]',
+      '[{"slug":"g","name":""}]',
+      '[{"slug":"g","name":"G","url":"https://evil.test"}]',
+      '[{"slug":"g/../x","name":"G"}]',
+      '["g"]',
+    ]) {
+      expect(() => parseProviders(bad), bad).toThrow();
+    }
+  });
+});
