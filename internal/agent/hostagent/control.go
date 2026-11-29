@@ -465,7 +465,9 @@ func (c *ctrl) sendSnapshot() {
 	}
 	if err := c.send(&wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}); err != nil {
 		c.a.logf("control: inventory.snapshot: %v", err)
+		return
 	}
+	c.a.logf("control: inventory.snapshot seq %d sent (%d resources)", inv.Seq, len(items))
 }
 
 // onRevoke persists policy.revoke and then applies it to live leases,

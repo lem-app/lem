@@ -231,6 +231,8 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
+      # The relay specs count their user's allocations by relay handle.
+      LEM_E2E_TURN_SECRET: *turn-secret
     # Read-write: the enrolment FIFO and the harness requests are there.
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:

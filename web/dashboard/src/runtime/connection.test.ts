@@ -440,6 +440,35 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
     expect(s.creates.length).toBe(3);
   });
+
+  it("a retry's permit refused as rate_limited waits as 9 does, then reconnects", async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const s = await connected(base);
+    vi.useFakeTimers();
+    void s.conn.reconnect('relay');
+    await flush();
+    expect(s.conn.snapshot.reconnectsLeft).toBe(2);
+    refuse(s);
+    await flush();
+    s.refuseCreate.push(
+      new ProblemError({ type: 'about:blank', title: 'rate_limited', status: 429, code: 'rate_limited' }),
+    );
+    await vi.advanceTimersByTimeAsync(RELAY_RETRY_MS + 100);
+    await flush();
+    expect(s.creates.length, 'the retry asked for its permit').toBe(3);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'connecting',
+      detail: 'Waiting to reconnect.',
+      reconnectsLeft: 2,
+    });
+    // The wait's check finds the machine online and reconnects (step 9).
+    await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay', 'relay']);
+    expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(3);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    vi.restoreAllMocks();
+  });
 });
 
 describe('ResourceConnection: signaling lost (D-1)', () => {

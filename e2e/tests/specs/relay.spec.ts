@@ -29,6 +29,7 @@ import {
   machineId,
   open,
   permitRequests,
+  relayHandle,
   relayHeld,
   relayIdle,
   resourceFrame,
@@ -45,20 +46,21 @@ import {
 test('a page closed with a relay-only tab gives its relay allocations back within 5 s', async ({ page }) => {
   test.setTimeout(240_000);
   await signIn(page);
-  await relayIdle();
+  await relayIdle(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
   const other = await page.context().newPage();
   await open(other, t);
   await other.getByRole('button', { name: 'Relay only' }).click();
   await expect(tab(other, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(tab(other, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
-  const before = relayHeld();
+  const handle = await relayHandle(page);
+  const before = relayHeld(handle);
   expect(before, 'the relay-only tab holds allocations').toBeGreaterThan(0);
   const from = log('coturn.log').length;
   await other.close();
   try {
     await expect
-      .poll(relayHeld, { timeout: 5_000, intervals: [250], message: 'every allocation given back within 5 s of the page closing' })
+      .poll(() => relayHeld(handle), { timeout: 5_000, intervals: [250], message: 'every allocation given back within 5 s of the page closing' })
       .toBe(0);
   } finally {
     const record = log('coturn.log')
@@ -76,7 +78,7 @@ test('a page closed with a relay-only tab gives its relay allocations back withi
 test('a control-plane restart with two relay-only tabs: both reconnect over the relay', async ({ page }) => {
   test.setTimeout(360_000);
   await signIn(page);
-  await relayIdle();
+  await relayIdle(page);
   const tabs: Res[] = [];
   for (const m of ['a', 'b'] as const) {
     const t = await createTerminal(page, await machineId(page, m));

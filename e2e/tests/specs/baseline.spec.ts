@@ -54,7 +54,7 @@ for (const transport of ['direct', 'relay'] as const) {
     test.setTimeout(240_000);
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
-    if (transport === 'relay') await relayIdle();
+    if (transport === 'relay') await relayIdle(page);
     for (const m of ['a', 'b'] as const) {
       const t = await createTerminal(page, await machineId(page, m));
       await open(page, t);
@@ -141,7 +141,7 @@ for (const transport of ['direct', 'relay'] as const) {
   test(`the test app (${transport}): cookie login across a reload, WebSocket echo`, async ({ page }) => {
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
-    if (transport === 'relay') await relayIdle();
+    if (transport === 'relay') await relayIdle(page);
     const app = await publishApp(page, await machineId(page, 'b'));
     await open(page, app);
     if (transport === 'relay') {
@@ -189,7 +189,7 @@ for (const transport of ['direct', 'relay'] as const) {
     test.setTimeout(transport === 'relay' ? 600_000 : 240_000);
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
-    if (transport === 'relay') await relayIdle();
+    if (transport === 'relay') await relayIdle(page);
     const app = await publishApp(page, await machineId(page, 'a'));
     await open(page, app);
     if (transport === 'relay') {

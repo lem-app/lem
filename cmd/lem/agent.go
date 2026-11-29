@@ -31,6 +31,7 @@ import (
 	"github.com/lem-app/lem/internal/agent/hostagent"
 	"github.com/lem-app/lem/internal/agent/resources"
 	"github.com/lem-app/lem/internal/agent/resources/state"
+	"github.com/lem-app/lem/internal/agent/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 )
 
@@ -42,6 +43,14 @@ import (
 // ResourceExists and its Replay hook, and the control channel run.
 func runAgent(stderr io.Writer) int {
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
+	// pion's turns: client trusts the system pool only: the private CA
+	// joins it before anything loads it (ADR-0006 §3.6).
+	what, err := tlstrust.ExportToSystemPool()
+	if err != nil {
+		say(logger, "%s: %v", tlstrust.CAFileEnv, err)
+		return 1
+	}
+	logger.Printf("tls: system pool for relay clients: %s", what)
 	path, err := devstate.DefaultPath()
 	if err != nil {
 		say(logger, "%v", err)

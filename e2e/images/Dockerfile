@@ -85,10 +85,9 @@ COPY e2e/config/machine-agent.sh /usr/local/bin/machine-agent.sh
 USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \
-    LEM_CA_FILE=/certs/ca.crt LANG=C.UTF-8 \
-    SSL_CERT_FILE=/certs/ca.crt
-# SSL_CERT_FILE: pion's turns: client verifies coturn's certificate against
-# the system pool, which is the run's CA here (as the browsers trust it).
+    LEM_CA_FILE=/certs/ca.crt LANG=C.UTF-8
+# No SSL_CERT_FILE: the agent puts LEM_CA_FILE into its system pool itself,
+# for pion's turns: client (tlstrust.ExportToSystemPool).
 CMD ["lem", "--help"]
 
 # --- wildcard DNS, no upstream -------------------------------------------------
