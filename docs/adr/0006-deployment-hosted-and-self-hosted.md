@@ -672,7 +672,10 @@ second environment or a second operator.
   file; lego timers and reload-on-change, without the Docker socket; the self-check, with the byte
   stop (seeded on rebuild) and the warning listener; the CP's nftables; `live-restore`, and
   unattended upgrades without automatic reboots; cloud-init with a restore flag; the runbook; if Q3
-  is "co-locate", a Unix-socket listener for the CP.
+  is "co-locate", a Unix-socket listener for the CP. *Built 2026-11-29 (branch
+  `feat/deploy-bundle`) for Q3 (a), two instances; tested in containers by
+  `scripts/bundle-test.sh`; the choices made where this ADR is silent, and the one deviation (coturn
+  keeps `NET_BIND_SERVICE`), are §16's notes R1.1-R1.20. Not yet run on AWS.*
 - **R-2. `lem-control admin` and the sign-up gate.** It needs the `signup` mode (with the harness
   configs updated), the allowlist in the database, the commands `allow`, `disallow`,
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
@@ -954,7 +957,129 @@ ADRs are silent.
   in at both providers, and that a refusal leaves the browser's session alone.
 
 Left for the deployment itself: §7.2's manual check before DNS is published (step 7) and the
-runbook text (R-1), which should carry R2.1's commands.
+runbook text (R-1), which should carry R2.1's commands. *Both are in `docs/operations/deploy.md`
+"First start" since R-1; the bundle test runs the check automatically (§16, R1.20).*
+
+## 16. Implementation notes: R-1 (2026-11-29, branch `feat/deploy-bundle`)
+
+What was built for R-1 with the owner's decisions of 2026-11-28/29 (Lightsail us-west-2, the two
+instances of Q3 (a), `app.lem.gg`, `turn.lem.gg`, `signup: allowlist`, Google and GitHub, Q7's RPO
+and RTO, no off-host audit log), and the choices made where the text above is silent. The files:
+`deploy/control/compose.yaml`, `deploy/turn/compose.yaml`, `deploy/nginx/`, `deploy/control/`
+(Dockerfile, `control.json.template`, issuer snippets), `deploy/turn/coturn-entrypoint.sh`,
+`deploy/aws/route53-acme-policy.json.template`, `deploy/bin/` (the host scripts),
+`deploy/host/` (provisioning, units, nftables, the restore launch script), `deploy/lem.env.example`;
+the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore.md`,
+`upgrade.md`, `self-host.md`).
+
+- **R1.1. One variables file.** `/etc/lem/lem.env` holds every per-deployment value (names, ACME
+  server and email, providers and client ids, the zone id, the TURN addresses and quota, the byte
+  stop, the maintenance window); the host scripts check each value by pattern before anything
+  starts, and compose reads it after `deploy/pins.env`. No secret is in it. Templates are filled
+  from it: nginx's by the image's own `envsubst` (only `LEM_` names), coturn's by its entrypoint,
+  `control.json` and the IAM policy by `deploy/bin/lem-render`. A third provider kind, `oidc`, lets
+  a self-hoster (and the test) use any OIDC issuer without editing a template.
+- **R1.2. lem-control's image is not in the pin file.** It is built from the tag by
+  `deploy/bin/lem-build-image` (`deploy/control/Dockerfile`, from the Go, Node and Debian digests
+  that `deploy/pins.env` now pins), carried by `docker save | docker load`, and named by its image
+  id in lem.env (`LEM_CONTROL_IMAGE=sha256:…`; a registry `repo@sha256:` form works once ADR-0005
+  publishes one): an image's digest cannot be written into the commit it is built from. The scripts
+  refuse a bare tag. The image installs `ca-certificates` (the slim base has none, and lem-control
+  must verify Google's and GitHub's TLS).
+- **R1.3. Deviation from §3.3: coturn keeps `NET_BIND_SERVICE`.** The pinned image's `turnserver`
+  carries `cap_net_bind_service+ep` as a file capability; with every capability dropped the kernel
+  refuses to execute it ("operation not permitted", measured), and with `no-new-privileges` it is
+  still granted. So coturn runs `cap_drop: [ALL]`, `cap_add: [NET_BIND_SERVICE]`: exactly the one
+  capability the upstream image intends, which also binds 443 for `turns:`; `NET_RAW`, the one
+  §3.3 names, is dropped. No host sysctl is needed. The §3.3 text "(it binds only ports above
+  1024)" predates `turns:` on 443.
+- **R1.4. nginx binds 80 and 443 as uid 101** with no capability: `net.ipv4.ip_unprivileged_port_start=80`
+  is set on its container only (a namespaced sysctl). lego (TURN) listens on 8080 behind the
+  published port 80.
+- **R1.5. Networks.** CP: `public` (nginx's published ports, `enable_ip_masquerade=false`: nginx
+  cannot open a connection out), `edge` (internal: nginx and lem-control only), `outbound`
+  (lem-control alone: the providers), `acme` (lego). lem-control listens on `0.0.0.0:8082` inside its
+  own network namespace, which is unpublished and on `edge` and `outbound` only: the meaning of §3.1's
+  "binds loopback, never 0.0.0.0" for a container. nginx resolves `control` through Docker's DNS
+  every 10 s, so a recreated container's new address is picked up without a reload.
+- **R1.6. Secrets and their readers.** A directory per reader (`/etc/lem/secrets/control`, `lego`,
+  `turn`), 0700 and owned by the reader's uid, each file 0600. lego runs as the uid of the container
+  that serves its certificate (101 on the CP, 65534 on the TURN instance), so the key it writes
+  (lego writes every file 0600: measured) is readable by nginx or coturn and nobody else; nginx and
+  coturn mount `certificates/` only, never lego's account key or the Route 53 key.
+- **R1.7. Renewal** (lego 5.7.0). `lego run` both issues and renews (about a third of the lifetime
+  left, or when ARI says so). `lem-renew` compares the certificate's digest before and after and only
+  then sends nginx SIGHUP or coturn SIGUSR2; `worker_shutdown_timeout 24h` keeps old WebSockets on old
+  workers. The timer runs twice a day with up to two hours' random delay. lego's Route 53 calls, as
+  the test's fake recorded them: `ChangeResourceRecordSets` (one UPSERT, one DELETE per name),
+  `GetChange`, `ListResourceRecordSets`; with `AWS_HOSTED_ZONE_ID` set it never calls
+  `ListHostedZonesByName`, which the policy still allows as §4.2 lists it. ACME accounts are
+  registered first (`lem-acme-account`, lego's `accounts register`), so CAA with `accounturi` can be
+  published before the first certificate, as step 6 orders.
+- **R1.8. The restore gate** (§9.1 step 1). `/etc/lem/enabled` is a directory that every
+  long-running container bind-mounts with `create_host_path: false`; the restore launch script
+  (`deploy/host/restore-user-data.yaml`, `cloud-init-per instance` in `bootcmd`, before Docker
+  starts) removes it, so Docker cannot start nginx or lem-control from the snapshot, and `lem-up`,
+  `lem-renew`, `lem-selfcheck` and `lem-maintenance` refuse to act. `lem-restore` runs §9.1's steps
+  2-5 through a separate `admin` service (the server's image and data, no network, no gate) and
+  opens the gate at the end.
+- **R1.9. Two admin commands added** (`internal/cp/admin`, tested): `new-permit-key` writes a fresh
+  key file beside the old one and renames it over (the next start withdraws the old key, L21), and
+  `check` runs `PRAGMA integrity_check` on an existing database (it refuses to create one). With
+  them the restore needs neither `openssl` nor `sqlite3`.
+- **R1.10. The self-check's signals.** CP: a flag file in nginx's tmpfs, written with `docker compose
+  exec` (no host mount); `/healthz` then answers 503. TURN: the warning listener is its own small
+  nginx container on 9201, stopped while a warning holds. A warning is a certificate expiring within
+  14 days, a root file system over 80 %, or `NTPSynchronized` not `yes`.
+- **R1.11. The byte stop.** The default route's interface counters (rx + tx) added per UTC month in
+  `/var/lib/lem/selfcheck`, a counter below its last value read as a reboot; at
+  `LEM_BYTE_STOP_GB` × 10⁹ bytes (900) coturn is stopped and a marker kept, which `lem-up` honours;
+  under the limit again (a new month, or the limit raised) the marker goes and coturn starts.
+  `lem-selfcheck seed <GB>` seeds a rebuilt instance from Lightsail's console figure.
+- **R1.12. Logs.** `json-file`, 20 MB × 10 per container: §9.3's "14 days" is approximate, as
+  json-file rotates by size only. nginx's access log is JSON with the path alone (`$uri`), no query
+  string and no Referer; its error log is at `error` level, whose lines still carry the request line
+  (an authorization code there is single-use and bound to Lem's PKCE verifier: accepted).
+- **R1.13. nginx.** Mozilla's intermediate TLS profile, HTTP/2, `ssl_reject_handshake` for names it
+  does not serve, port 80 answering the dashboard's name only (301; anything else 444), HSTS
+  `max-age=31536000` on the dashboard and label hosts, `large_client_header_buffers 4 1m`,
+  `limit_req` 30 r/s with bursts of 300 per address on the dashboard's and label hosts' static paths
+  (not on `/auth/`, `/v1/`, `/__lem/`), every §4.3 row met; §4.3's "Harness today" column is the
+  e2e template's, unchanged.
+- **R1.14. Host.** No swap (silent here; every container has a memory limit). No host sysctl.
+  Provisioning is a script run over SSH (`deploy/host/provision.sh`, idempotent), not a launch
+  script: nothing secret may be in user data, and the only launch script is the restore flag.
+  Docker from Docker's repository (fingerprint checked), `live-restore`, `no-new-privileges` by
+  default; unattended upgrades take Ubuntu's security pocket and Docker's repository, never
+  reboot; `lem-maintenance` reboots in the window when `/var/run/reboot-required` exists. The
+  nftables table is Lem's own (`inet lem_host`), never a `flush ruleset`, applied on both
+  instances; it also drops containers' traffic to the metadata service, as do IMDSv2 with hop
+  limit 1.
+- **R1.15. AWS** (`docs/operations/lightsail.md`, nothing created): bundles `micro_3_0` and
+  `nano_3_0` in us-west-2a, IPv4 only (no AAAA, no IPv6 firewall), automatic snapshots at 09:00
+  UTC (Lightsail keeps 7), health checks every 30 s with 3 failures, CloudWatch alarms 2 of 2
+  minutes, `NetworkOut` alarms at 1 GB (CP) and 3 GB (TURN) per 5 minutes, 2 of 3 periods, a $30
+  budget at 100 % actual and forecast. About $15.50-17.30 a month.
+- **R1.16. Self-hosting** (`docs/operations/self-host.md`): the same bundle and lem.env; a DNS
+  provider other than Route 53 by `LEM_ACME_DNS` and lego's dotenv file in the lego secrets
+  directory; addresses by lem.env off AWS; `lem-backup`, which never copies the permit key, for
+  backups. Not covered: a port other than 443 (R-7), a LAN-only CA.
+- **R1.17. TURN URLs and coturn.** `control.json` lists `stun:` and `turn:` on UDP 3478 and `turns:`
+  on TCP 443 (coturn.md's production list). The entrypoint fills the template's CHANGE lines from
+  the environment and the secret file at every start (a rebuilt instance's new private address),
+  writes the result with the secret to tmpfs 0600, and fails on any line it could not fill.
+- **R1.18. `deploy/pins.env`** gains nginx 1.30.8 (alpine-slim), lego 5.7.0 and the three base
+  images, beside R-6's coturn line; only its header comment changed otherwise.
+- **R1.19. Not built:** a co-located variant (Q3 (b)), R-7's non-443 lane, stage 2's meter.
+- **R1.20. Tests** (`scripts/bundle-test.sh`, `deploy/test/`, CI `bundle.yml`): the two
+  production compose files and the host scripts in containers, on an internal network, against
+  fakes: `internal/deploytest/fakeaws` (the zone's DNS and a Route 53 API that decides every call by
+  the rendered IAM policy, evaluated as IAM does), pebble, the fake OIDC provider, two machines and
+  the probe (`e2e/probe/bundle_test.go`, `TestBundle*`, plus the baseline tests). Each
+  security-relevant setting's defect is planted in a container and its check seen to fail, then to
+  pass once restored; the table is in `deploy/test/out/plants.txt` and the run's report. What it
+  cannot test (the host's provisioning, nftables, units, the gate's bind mount, IMDS, masquerade
+  off) is checked on the instance (step 7, the drill).
 
 ---
 

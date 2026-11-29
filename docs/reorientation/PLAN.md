@@ -102,7 +102,15 @@ Still open before any outside user:
   Safari. These inform whether to register a second domain for app content.
 - External review of the peer-binding protocol (ADR-0002).
 - Per-prefix share of the control-plane handshake cap.
-- Deployment (P7): nothing is deployed; `deploy/coturn` holds only a template.
+- Deployment (P7): nothing is deployed. The bundle is built (ADR-0006 R-1, branch
+  `feat/deploy-bundle`, 2026-11-29): `deploy/control` and `deploy/turn` compose files for the two
+  Lightsail instances, the nginx and `control.json` templates, coturn's entrypoint, lego's
+  DNS-01 (Route 53, a scoped key) and HTTP-01 renewals, the host scripts (`deploy/bin`: start,
+  renew, self-check with the 900 GB byte stop, backup, restore, maintenance), provisioning
+  (`deploy/host`), and the runbooks (`docs/operations/deploy.md`, `lightsail.md`,
+  `backup-restore.md`, `upgrade.md`, `self-host.md`). `scripts/bundle-test.sh` runs it all in
+  containers against fakes and plants every security-relevant defect. Left before step 8: the
+  owner's AWS steps (`lightsail.md`), a tagged release, the first drill.
 - Done 2026-11-28 with the owner's go-ahead: the legacy trees (`server/`, `cloud/`,
   `web/local`, `web/remote`) are removed and the pre-reorientation backlog is closed.
   `README.md`, `CLAUDE.md`, `NOTICE` and `CONTRIBUTING.md` were rewritten for the new
