@@ -29,11 +29,13 @@
 #
 # Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
 # it never touches the e2e harness. Those are fixed, so runs from several
-# checkouts take turns (a host-wide lock, RT_LOCK); the images are each
-# checkout's own (lem-rt-<name>:local-<checkout id>, or RT_TAG), checked
-# before `up` and the suite to be the IDs just built. Images are built with
-# network access; the run itself has none. Output: web/tests-runtime/out/
-# (or $RT_OUT).
+# checkouts take turns (a lock file, RT_LOCK, and a check on the daemon:
+# see below for what each covers); the images are each checkout's own
+# (lem-rt-<name>:local-<checkout id>, or RT_TAG), their IDs taken from the
+# build and checked before `up`, the suite and on its runner. Images are
+# built with network access; the run itself has none. Output:
+# web/tests-runtime/out/ (or $RT_OUT; deleted before a run only if these
+# scripts made it, see lem_fresh_out in lib/build.sh).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -44,8 +46,8 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/build.sh"
 
 PROJECT=lem-rt
-# This checkout's tags (scripts/lib/build.sh), and the host-wide lock that
-# lets one lem-rt topology run at a time.
+# This checkout's tags (scripts/lib/build.sh), and the lock that lets one
+# lem-rt topology run at a time (below, for its limits).
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
 LOCK="${RT_LOCK:-/tmp/lem-rt-$(id -u).lock}"
 RT_WAIT="${RT_WAIT:-3600}"
@@ -62,13 +64,17 @@ cleanup() {
   docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
   docker rm -f "$RUNNER" >/dev/null 2>&1
   "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  lem_checkout_footprint
   exit "$rc"
 }
 
 check_containment() {
-  local net="${PROJECT}_rt" id
+  local net="${PROJECT}_rt" id ids
   [ "$(docker network inspect --format '{{.Internal}}' "$net")" = "true" ] || { echo "containment: $net is not internal" >&2; return 1; }
-  for id in $("${COMPOSE[@]}" ps --all --quiet); do
+  # A failed or empty listing fails the check: it must not pass unchecked.
+  ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
+    { echo "containment: cannot list the containers of $PROJECT" >&2; return 1; }
+  for id in $ids; do
     docker inspect --format '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' "$id" | {
       read -r name privileged mode ports mounts || true
       case "$mode" in "$net" | none) ;; *) echo "containment: $name uses $mode" >&2; exit 1 ;; esac
@@ -78,42 +84,48 @@ check_containment() {
   done
 }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+# The output directory: deleted only if these scripts made it (lib/build.sh).
+OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 
 say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder
-"${COMPOSE[@]}" --profile run build --quiet --builder "$LEM_BUILDER"
+# The IDs come from the build's own metadata (lem_compose_build); an image
+# the topology names that the build did not make is recorded as not built.
+RT_IMAGES="$(LEM_BAKE_PROGRESS=quiet lem_compose_build "${COMPOSE[@]}" --profile run)"
+refs="$("${COMPOSE[@]}" --profile run config --images)"
+for r in $(sort -u <<<"$refs"); do
+  awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$RT_IMAGES" || RT_IMAGES="$RT_IMAGES"$'\n'"$r -"
+done
 lem_after_build
-RT_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
 printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
-# The topology's project, network and addresses are fixed: one run on this
-# host at a time, whichever checkout it is from. The lock is held until the
-# script exits, its cleanup included.
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$LOCK"
-  if ! flock --nonblock 9; then
-    say "waiting for another runtime run on this host (lock $LOCK)"
-    flock 9
-  fi
-else
-  echo "runtime-e2e: no flock here; runs from two checkouts at once would collide" >&2
+# The topology's project, network and addresses are fixed: one run at a
+# time, whichever checkout it is from. Two guards:
+#  - a file lock (RT_LOCK, default /tmp/lem-rt-<uid>.lock), held until the
+#    script exits, its cleanup included, waited for at most RT_WAIT s. It
+#    covers the runs of one user that share /tmp; another user's, or a
+#    sandbox's with its own /tmp, on the same Docker daemon do not see it;
+#  - so, on the daemon: while a lem-rt container of another checkout is
+#    running (another user's, a sandbox's, or an older script that takes no
+#    lock), this run waits (RT_WAIT s) and never tears it down. A failed
+#    listing counts as running. A window remains between this check and
+#    `up` in which a run that does not see the lock can start.
+if [ "$LOCK" != none ]; then
+  lem_take_lock "$LOCK" "$RT_WAIT" "another runtime run on this host" ||
+    { echo "runtime-e2e: no lock (RT_LOCK=none relies on the daemon-side check alone; see docker ps --filter label=com.docker.compose.project=$PROJECT)" >&2; exit 1; }
 fi
-# A lem-rt topology still running under the lock is a run that does not
-# take it (another checkout's older script): wait for it rather than tear it
-# down. A leftover of this checkout's own killed run goes.
+foreign_running() { lem_foreign_running "$PROJECT" "$REPO_ROOT/web/tests-runtime"; }
 waited=0
-while docker ps --filter "label=com.docker.compose.project=$PROJECT" \
-  --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -qvx "$REPO_ROOT/web/tests-runtime"; do
+while foreign_running; do
   [ "$waited" = 0 ] && say "waiting for another checkout's running $PROJECT topology to end (up to $RT_WAIT s)"
   if [ "$waited" -ge "$RT_WAIT" ]; then
-    echo "runtime-e2e: another checkout's $PROJECT topology is still running; end it (scripts/e2e-clean.sh --mine in that checkout)" >&2
+    echo "runtime-e2e: another checkout's $PROJECT topology is still running (or Docker cannot list it); refusing to tear it down. End it in that checkout (scripts/e2e-clean.sh --mine)" >&2
     exit 1
   fi
   sleep 10
   waited=$((waited + 10))
 done
+# What is left is this checkout's own (a killed run's): it goes.
 "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
 docker rm -f "$RUNNER" >/dev/null 2>&1 || true
 trap cleanup EXIT
@@ -134,4 +146,10 @@ check_containment
 
 say "running the suite"
 check_images "the suite"
-"${COMPOSE[@]}" run --name "$RUNNER" playwright pnpm exec playwright test "$@"
+# Detached, so the runner itself is checked against the record before its
+# output is followed; its exit status is the script's.
+"${COMPOSE[@]}" run --detach --name "$RUNNER" playwright pnpm exec playwright test "$@" >/dev/null
+check_images "the suite (its runner)"
+docker logs --follow "$RUNNER" 2>&1 || true
+code="$(docker wait "$RUNNER")"
+exit "$code"

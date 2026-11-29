@@ -66,7 +66,7 @@ lem_image_ids() {
 # containers whose image ID changed behind their tag, so a moved tag would
 # otherwise silently replace the topology with other code.
 lem_check_images() {
-  local record="$1" project="$2" ref id now c name cref cid want bad=0
+  local record="$1" project="$2" ref id now ids c name cref cid want bad=0
   while read -r ref id; do
     [ -n "$ref" ] || continue
     now="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || echo -)"
@@ -78,8 +78,15 @@ lem_check_images() {
       bad=1
     fi
   done <<<"$record"
-  for c in $(docker ps -aq --filter "label=com.docker.compose.project=$project"); do
-    read -r name cref cid < <(docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null) || continue
+  # A failed listing fails the check: it must not pass for lack of containers.
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ||
+    { echo "lem: docker ps failed; cannot check the containers of $project" >&2; return 1; }
+  for c in $ids; do
+    if ! read -r name cref cid < <(docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null); then
+      echo "lem: cannot inspect container $c of $project" >&2
+      bad=1
+      continue
+    fi
     want="$(awk -v r="$cref" '$1 == r {print $2}' <<<"$record")"
     if [ "$cid" != "$want" ]; then
       echo "lem: IMAGE MOVED: container ${name#/} runs $cref as $cid, not ${want:-an image this run built}" >&2
@@ -87,6 +94,245 @@ lem_check_images() {
     fi
   done
   return "$bad"
+}
+
+# lem_used_subnets prints the subnets of every Docker network, one a line.
+# Networks are inspected one at a time: one removed since the listing (other
+# runs tear theirs down) is skipped, once a fresh listing confirms it gone.
+# A listing that fails, or an inspect that fails for a network still
+# listed, fails it: a missed subnet could be picked again.
+lem_used_subnets() {
+  local nets n s left out=""
+  nets="$(docker network ls -q --no-trunc)" || { echo "lem: docker network ls failed" >&2; return 1; }
+  for n in $nets; do
+    if s="$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n" 2>/dev/null)"; then
+      out="$out $s"
+      continue
+    fi
+    left="$(docker network ls -q --no-trunc --filter "id=$n")" ||
+      { echo "lem: docker network ls failed" >&2; return 1; }
+    if [ -n "$left" ]; then
+      echo "lem: docker network inspect $n failed, and it still exists" >&2
+      return 1
+    fi
+  done
+  tr ' ' '\n' <<<"$out" | grep . || true
+}
+
+# lem_take_lock FILE WAIT WHAT takes an exclusive flock on FILE (fd 9), held
+# until the shell exits, waiting at most WAIT seconds for WHAT (another run)
+# to release it; fails, saying so, after that.
+lem_take_lock() {
+  local file="$1" wait="$2" what="$3"
+  command -v flock >/dev/null 2>&1 || { echo "lem: flock not found (util-linux)" >&2; return 1; }
+  exec 9>"$file" || { echo "lem: cannot open the lock $file" >&2; return 1; }
+  flock --nonblock 9 && return 0
+  echo "==> waiting for $what (lock $file, up to $wait s)"
+  flock --timeout "$wait" 9 ||
+    { echo "lem: $what has held $file for $wait s; giving up (a hung run?)" >&2; return 1; }
+}
+
+# lem_foreign_running PROJECT DIR succeeds if a running container of compose
+# project PROJECT was made from a compose directory other than DIR (another
+# checkout's run), or if Docker cannot say: it fails closed.
+lem_foreign_running() {
+  local dirs others
+  # Each line "d:<compose directory>", so a container without one is a line.
+  dirs="$(docker ps --filter "label=com.docker.compose.project=$1" \
+    --format 'd:{{.Label "com.docker.compose.project.working_dir"}}')" ||
+    { echo "lem: docker ps failed; treating $1 as in use" >&2; return 0; }
+  [ -n "$dirs" ] || return 1
+  # No pipeline into grep -q: its early exit (SIGPIPE upstream, under
+  # pipefail) would read as "none running". A container without a compose
+  # directory counts as another checkout's.
+  others="$(grep -cvxF -- "d:$2" <<<"$dirs" || true)"
+  [ "$others" != 0 ]
+}
+
+# lem_compose_build COMPOSE-COMMAND... builds what `<compose> build` would
+# (compose's own bake definition, from `build --print`) on Lem's builder,
+# and prints "<tag> <image ID>" for every tag, the IDs taken from the
+# build's own metadata, not from the tags afterwards. Fails if a tag no
+# longer names the ID its build produced (another build of this checkout
+# moved it already) or if the build fails. LEM_BAKE_PROGRESS: bake's
+# --progress (default auto).
+lem_compose_build() {
+  local def meta rc=0 rows tag id now
+  def="$(mktemp)"
+  meta="$(mktemp)"
+  if ! "$@" build --print >"$def"; then
+    echo "lem: $* build --print failed" >&2
+    rm -f "$def" "$meta"
+    return 1
+  fi
+  if ! docker buildx bake --builder "$LEM_BUILDER" --progress "${LEM_BAKE_PROGRESS:-auto}" \
+    --file "$def" --metadata-file "$meta" >&2; then
+    rm -f "$def" "$meta"
+    return 1
+  fi
+  # One row per target: "<tag,tag...> <config digest> <manifest digest>".
+  rows="$(awk '
+    /^  "[^"]+": \{/ { if (t != "") print t, c, m; t = "-"; c = "-"; m = "-" }
+    /^    "image.name": "/ { t = $0; sub(/^[^:]*: "/, "", t); sub(/",?$/, "", t) }
+    /^    "containerimage.config.digest": "/ { c = $0; sub(/^[^:]*: "/, "", c); sub(/",?$/, "", c) }
+    /^    "containerimage.digest": "/ { m = $0; sub(/^[^:]*: "/, "", m); sub(/",?$/, "", m) }
+    END { if (t != "") print t, c, m }' "$meta")"
+  rm -f "$def" "$meta"
+  [ -n "$rows" ] || { echo "lem: the build left no metadata" >&2; return 1; }
+  while read -r tag c m; do
+    # The image store's ID is the config digest (overlay2) or the manifest
+    # digest (containerd store): whichever names an image.
+    if docker image inspect "$c" >/dev/null 2>&1; then id="$c"
+    elif docker image inspect "$m" >/dev/null 2>&1; then id="$m"
+    else echo "lem: the image built as $tag ($c) is not in the image store" >&2; rc=1; continue
+    fi
+    for tag in ${tag//,/ }; do
+      # The metadata names images in full (docker.io/lem-e2e/x:t); compose
+      # and the record use the short form.
+      case "$tag" in
+        docker.io/library/*) tag="${tag#docker.io/library/}" ;;
+        docker.io/*) tag="${tag#docker.io/}" ;;
+      esac
+      now="$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || echo -)"
+      if [ "$now" != "$id" ]; then
+        echo "lem: IMAGE MOVED: $tag is $now right after this build made it $id (another build of this checkout?)" >&2
+        rc=1
+      fi
+      printf '%s %s\n' "$tag" "$id"
+    done
+  done <<<"$rows"
+  return "$rc"
+}
+
+# lem_checkout_footprint prints one line: the images of this checkout (label
+# org.lem.checkout=<its path>), their nominal size, and how to remove them.
+lem_checkout_footprint() {
+  local ids size
+  ids="$(docker image ls --filter "label=$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --format '{{.ID}}' 2>/dev/null | sort -u)" || return 0
+  size="$(xargs -r docker image inspect --format '{{.Size}}' <<<"$ids" 2>/dev/null | awk '{s+=$1} END {printf "%.2f", s/1e9}')"
+  echo "==> this checkout's images: $(grep -c . <<<"$ids") ($size GB nominal, shared layers counted in each); remove them with: scripts/e2e-clean.sh --mine --yes"
+}
+
+# lem_checkout_gone PATH succeeds only on positive evidence that the checkout
+# at PATH no longer exists: PATH is absolute, and either its parent is a
+# searchable directory in which PATH does not exist, or PATH is a
+# searchable directory without .git. Exit 1: it exists; 2: cannot tell
+# (parent missing or unsearchable, PATH unsearchable, relative).
+lem_checkout_gone() {
+  local p="$1" parent
+  case "$p" in /?*) ;; *) return 2 ;; esac
+  p="${p%/}"
+  parent="$(dirname -- "$p")"
+  if [ -d "$parent" ] && [ -x "$parent" ] && [ ! -e "$p" ] && [ ! -L "$p" ]; then
+    return 0
+  fi
+  if [ -d "$p" ] && [ -x "$p" ]; then
+    [ -e "$p/.git" ] && return 1
+    return 0
+  fi
+  return 2
+}
+
+# ---------------------------------------------------------------------------
+# Output directories. The scripts delete their output directory before a run
+# (E2E_OUT, RT_OUT may point anywhere), so:
+#   - the path, resolved (symlinks too), must be strictly inside this checkout
+#     or a temporary directory (/tmp, $TMPDIR, $RUNNER_TEMP), and must not
+#     be the checkout, $HOME, or a parent of either;
+#   - a directory is deleted only if it carries the marker LEM_OUT_MARKER,
+#     which these functions write into the output directory itself (never
+#     into parents they create); an unmarked directory is refused, never
+#     deleted (an empty one is adopted; the scripts' own default directory,
+#     if unmarked, is moved aside instead, see lem_fresh_out). Deletion
+#     stays on one file system.
+# ---------------------------------------------------------------------------
+LEM_OUT_MARKER=.lem-harness-out
+
+# lem_out_check PATH prints PATH resolved, or fails saying why it is refused.
+lem_out_check() {
+  local p r root ok=0 home checkout
+  p="$1"
+  [ -n "$p" ] || { echo "lem: empty output directory" >&2; return 1; }
+  r="$(realpath -m -- "$p")" || { echo "lem: cannot resolve output directory $p" >&2; return 1; }
+  checkout="$(realpath -m -- "$LEM_CHECKOUT")"
+  home="$(realpath -m -- "${HOME:-/}")"
+  for root in "$checkout" /tmp "${TMPDIR:-}" "${RUNNER_TEMP:-}"; do
+    [ -n "$root" ] || continue
+    root="$(realpath -m -- "$root")"
+    [ "$root" = / ] && continue
+    case "$r" in "$root"/?*) ok=1 ;; esac
+  done
+  if [ "$ok" = 0 ]; then
+    echo "lem: refusing output directory $p ($r): not inside this checkout or a temporary directory" >&2
+    return 1
+  fi
+  # The only check that stops a marked directory being emptied when it is
+  # the checkout, HOME, or holds either (harness-test.sh, B1 cases).
+  for root in "$checkout" "$home"; do
+    if [ "$r" = "$root" ]; then
+      echo "lem: refusing output directory $p ($r): it is $root" >&2
+      return 1
+    fi
+    case "$root" in "$r"/*)
+      echo "lem: refusing output directory $p ($r): it holds $root" >&2
+      return 1 ;;
+    esac
+  done
+  printf '%s\n' "$r"
+}
+
+# lem_out_dir PATH makes PATH (checked as above) exist and prints it
+# resolved. Deletes nothing. Only PATH itself is marked: parents it creates
+# stay unmarked, so they are never emptied later with whatever has been put
+# in them since (an empty one may still be adopted).
+lem_out_dir() {
+  local r
+  r="$(lem_out_check "$1")" || return 1
+  if [ ! -e "$r" ] && [ ! -L "$r" ]; then
+    mkdir -p -- "$r" || { echo "lem: cannot create $r" >&2; return 1; }
+  fi
+  if [ ! -d "$r" ] || [ -L "$r" ]; then
+    echo "lem: refusing output directory $r: not a directory" >&2
+    return 1
+  fi
+  if [ ! -e "$r/$LEM_OUT_MARKER" ]; then
+    local entries
+    entries="$(ls -A -- "$r")" || { echo "lem: refusing output directory $r: cannot list it" >&2; return 1; }
+    if [ -z "$entries" ]; then
+      : >"$r/$LEM_OUT_MARKER" || return 1
+    else
+      echo "lem: refusing output directory $r: it exists, is not empty and has no $LEM_OUT_MARKER (not made by these scripts). Remove it yourself, or choose another." >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$r"
+}
+
+# lem_fresh_out PATH [DEFAULT] empties PATH for a run: checked as above,
+# deleted only if it carries the marker, then made again (marked). Prints it
+# resolved. DEFAULT is the script's default output directory (gitignored,
+# inside the checkout): if PATH is that directory and it exists unmarked and
+# not empty (an older harness's output), it is renamed to
+# <PATH>.old-<timestamp> beside it, never deleted, and the run goes on. Any
+# other unmarked directory is refused.
+lem_fresh_out() {
+  local r entries old
+  r="$(lem_out_check "$1")" || return 1
+  if [ -n "${2:-}" ] && [ "$r" = "$(realpath -m -- "$2")" ] && [ -d "$r" ] && [ ! -L "$r" ] &&
+    [ ! -e "$r/$LEM_OUT_MARKER" ]; then
+    entries="$(ls -A -- "$r")" || { echo "lem: refusing output directory $r: cannot list it" >&2; return 1; }
+    if [ -n "$entries" ]; then
+      old="$r.old-$(date +%Y%m%d-%H%M%S)"
+      [ ! -e "$old" ] || old="$old-$$"
+      mv -- "$r" "$old" || { echo "lem: cannot move $r aside" >&2; return 1; }
+      echo "==> $r held an older run's output (no $LEM_OUT_MARKER): moved to $old, not deleted" >&2
+    fi
+  fi
+  r="$(lem_out_dir "$r")" || return 1
+  [ -f "$r/$LEM_OUT_MARKER" ] || { echo "lem: $r lost its marker" >&2; return 1; }
+  # --one-file-system: never across into another mount below it.
+  rm -rf --one-file-system -- "$r" || return 1
+  lem_out_dir "$r"
 }
 
 # lem_builder creates Lem's builder if it does not exist yet.
@@ -151,12 +397,20 @@ lem_footprint() {
 # file's interpolation) is in: compose's own down by project name, then
 # whatever still carries the label. Fails if anything is left.
 lem_teardown_project() {
-  local p="$1" label="label=com.docker.compose.project=$1" left
+  local p="$1" label="label=com.docker.compose.project=$1" c v n left
   docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
-  docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null 2>&1
-  docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null 2>&1
-  docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null 2>&1
-  left="$({ docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l)"
+  # Each listing is by this project's exact label; one that fails is a
+  # failed teardown, never "nothing left".
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" ||
+    { echo "lem: docker listing failed while tearing down $p" >&2; return 1; }
+  xargs -r docker rm -f <<<"$c" >/dev/null 2>&1
+  xargs -r docker volume rm -f <<<"$v" >/dev/null 2>&1
+  xargs -r docker network rm <<<"$n" >/dev/null 2>&1
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" ||
+    { echo "lem: docker listing failed while checking the teardown of $p" >&2; return 1; }
+  left="$(printf '%s\n%s\n%s\n' "$c" "$v" "$n" | grep -c . || true)"
   if [ "$left" != 0 ]; then
     echo "lem: $left containers, volumes or networks of $p are left" >&2
     return 1

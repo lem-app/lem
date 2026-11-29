@@ -1,0 +1,3 @@
+# Build context for docker/harness-test.Dockerfile: the scripts only.
+*
+!scripts/
