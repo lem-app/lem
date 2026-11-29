@@ -70,6 +70,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	defer s.close()
+	if err := s.adoptBootstrapDirs(opt.From); err != nil {
+		return err
+	}
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}
@@ -301,6 +304,49 @@ func (s *session) lingerStep(flag bool) error {
 		s.rec.Linger = false
 		_ = s.save()
 		in.say("loginctl enable-linger was refused (%v). This distribution needs an administrator: sudo loginctl enable-linger %s", err, in.Env["USER"])
+	}
+	return nil
+}
+
+// adoptBootstrapDirs records as the installer's the directories install.sh
+// made before handing over (ADR-0005 §6.2): ~/.local, ~/.local/lib and
+// the library itself, listed one per line in the marker of its staging
+// directory. Only when from is a marked staging directory directly in the
+// library, and only those exact paths: a line naming anything else is
+// ignored. Uninstall then removes them when they are empty (rmdir), as it
+// does the directories lem install made itself; nothing else changes.
+func (s *session) adoptBootstrapDirs(from string) error {
+	if from == "" || filepath.Dir(existingReal(from)) != existingReal(s.lib.path) || !stagingRE.MatchString(filepath.Base(from)) {
+		return nil
+	}
+	d, err := s.lib.sub(filepath.Base(from))
+	if err != nil {
+		return nil
+	}
+	b, ok, err := d.readFile(stagingMark, 4<<10)
+	d.close()
+	if err != nil || !ok {
+		return nil
+	}
+	lib := s.in.Layout.Lib()
+	allowed := map[string]bool{}
+	for q := lib; isUnder(q, s.in.Layout.Home) && q != s.in.Layout.Home; q = filepath.Dir(q) {
+		allowed[q] = true
+	}
+	changed := false
+	// Outermost first, as createdDirs orders them.
+	for _, q := range s.in.Layout.createdDirs() {
+		if !allowed[q] {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if l == q {
+				changed = s.rec.recordDir(q) || changed
+			}
+		}
+	}
+	if changed {
+		return s.save()
 	}
 	return nil
 }

@@ -58,6 +58,9 @@ COPY --chown=lem:lem internal ./internal
 COPY --chown=lem:lem protocol ./protocol
 # The wire catalogue, which a test checks against the contract.
 COPY --chown=lem:lem docs/protocol ./docs/protocol
+# install.sh, whose pinned key a test compares with the binary's
+# (internal/release, TestInstallScriptPinsTheProductionKey).
+COPY --chown=lem:lem install.sh ./install.sh
 
 # Fail the image build early if the module does not compile. Test binaries
 # are not run here: this step has network access.
