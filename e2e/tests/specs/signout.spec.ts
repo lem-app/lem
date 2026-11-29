@@ -68,14 +68,50 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
       r.onsuccess = () => r.result.close();
       void fetch('/login');
     }, 50);
+    // And opens always in flight. On Firefox, a frame removed while its
+    // indexedDB.open is in flight leaves a connection behind that blocks the
+    // database's deletion until the frame's tab is closed or the connection
+    // is collected (measured: from seconds to minutes; a reload does not
+    // release it). No clear can delete it before then.
+    const again = () => {
+      const r = indexedDB.open('canary-loop', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('s');
+      r.onsuccess = () => {
+        r.result.close();
+        again();
+      };
+    };
+    for (let i = 0; i < 8; i++) again();
   });
   await t1.getByRole('button', { name: 'Sign out' }).click();
   await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  // The property, rather than a time: whenever the app origin still holds
+  // anything, D has it pending and tells the user so; the signed-out page
+  // keeps clearing, and once what held the data is gone (T2 closed, as the
+  // message asks) the origin ends empty with nothing pending, no reload.
   const p = await probeSignedOut(context, app);
-  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
-  expect(await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)).toEqual([null, null, null]);
+  const told = t1.getByText('is still in this browser');
+  let closed = false;
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const [held, keys] = [await storageOf(p), await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)];
+    if (JSON.stringify(held) === JSON.stringify(empty)) {
+      if (keys.every((v) => v === null)) break;
+    } else {
+      expect(keys[2], `${SECURE} the app origin holds ${JSON.stringify(held)} and nothing is pending`).not.toBeNull();
+      await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible({ timeout: 2000 });
+      if (!closed) {
+        console.log(`left at sign-out, the user told: ${JSON.stringify(held)}`);
+        await t2.close();
+        closed = true;
+      }
+    }
+    expect(Date.now(), `${SECURE} the app origin still holds ${JSON.stringify(held)}, pending ${keys[2]}`).toBeLessThan(deadline);
+    await t1.waitForTimeout(250);
+  }
+  await expect(told).toBeHidden();
 });
 
 // After sign-out /v1/me answers 401, so each app's origin is computed
