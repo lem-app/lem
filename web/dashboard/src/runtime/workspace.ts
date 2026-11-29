@@ -51,6 +51,7 @@ export class Workspace {
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
   private releaseLock: (() => void) | null = null;
+  private locked: Promise<void> | null = null;
   private seq = 0;
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
@@ -92,6 +93,11 @@ export class Workspace {
     }
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
     const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
+    // The lem-frames lock first: a signed-out tab's clearing pass that is
+    // under way (it holds the lock exclusively) ends before this origin is
+    // taken off the pending list and framed, and none starts while it is
+    // held (review signout-clear-1, S1).
+    await this.holdLock();
     if (resource.ref.kind === 'app') {
       // Recorded before the frame exists, so sign-out clears it.
       const entry = { user_id: this.userId, core: await originCore(ids) };
@@ -114,7 +120,6 @@ export class Workspace {
       transport,
     });
     const id = `tab-${++this.seq}`;
-    this.holdLock();
     this.update({ tabs: [...this.view.tabs, { id, machineId, machineAlias, resource, conn, host }] });
     this.show(id);
     return id;
@@ -156,17 +161,28 @@ export class Workspace {
     this.dropLock();
   }
 
-  private holdLock(): void {
-    if (this.releaseLock !== null || !('locks' in navigator)) return;
+  /** Resolves once the shared lock is held (at once if it already is). */
+  private holdLock(): Promise<void> {
+    if (this.locked !== null) return this.locked;
+    if (!('locks' in navigator)) return Promise.resolve();
     let release: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));
     this.releaseLock = release;
-    void navigator.locks.request(FRAMES_LOCK, { mode: 'shared' }, () => held).catch(() => {});
+    this.locked = new Promise<void>((granted) => {
+      void navigator.locks
+        .request(FRAMES_LOCK, { mode: 'shared' }, () => {
+          granted();
+          return held;
+        })
+        .catch(() => granted());
+    });
+    return this.locked;
   }
 
   private dropLock(): void {
     const r = this.releaseLock;
     this.releaseLock = null;
+    this.locked = null;
     r?.();
   }
 }

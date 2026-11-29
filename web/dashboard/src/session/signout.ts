@@ -71,7 +71,10 @@ export interface SignOutDeps {
   session: () => Promise<SessionProbe>;
   broadcast: () => void;
   teardownLocal: () => void;
-  waitForTabs: () => Promise<void>;
+  /** Waits (bounded) for every tab to drop its frames, then runs `clear`
+   * holding the lem-frames lock exclusively, so no tab frames an origin, and
+   * no signed-out tab's retry runs, while this sign-out clears. */
+  waitForTabs: (clear: () => Promise<void>) => Promise<void>;
   clearOrigin: (entry: OriginEntry) => Promise<boolean>;
   now?: () => number;
 }
@@ -204,8 +207,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
-  await deps.waitForTabs();
-  await clearPending(deps, { force: true });
+  await deps.waitForTabs(() => clearPending(deps, { force: true }));
   return sent;
 }
 
@@ -253,6 +255,9 @@ export async function clearPending(
     while (i < due.length) {
       const e = due[i++];
       if (e === undefined) return;
+      // Still pending right now? Its user may have opened it again since
+      // this pass began (review signout-clear-1, S1): it is theirs then.
+      if (!pendingClears(deps.storage).some((p) => same(p, e))) continue;
       let ok = false;
       try {
         ok = await deps.clearOrigin(e);
@@ -273,36 +278,86 @@ export async function clearPending(
   await Promise.all(Array.from({ length: Math.min(CLEAR_PARALLEL, due.length) }, worker));
 }
 
+/** Runs `pass` only if no tab holds frames: the lem-frames lock, taken
+ * exclusively without waiting. Resolves to whether it ran. */
+export async function whenNoFrames(pass: () => Promise<void>): Promise<boolean> {
+  if (!('locks' in navigator)) {
+    await pass();
+    return true;
+  }
+  return navigator.locks.request(FRAMES_LOCK, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+    if (lock === null) return false;
+    await pass();
+    return true;
+  });
+}
+
+export interface ClearingLoop {
+  stop: () => void;
+  /** Something became pending (another tab's sign-out): start again if idle. */
+  kick: () => void;
+}
+
 /**
  * While a signed-out page is open and origins are still pending, it keeps
  * clearing them: after 1 s, then doubling up to 30 s, forced, and without
- * lengthening the across-loads backoff. A clear can fail for as long as
- * something outside Lem holds the origin's data open: on Firefox, an app
- * frame removed while its `indexedDB.open` was in flight leaves a connection
- * that blocks deletion until that tab is closed or the connection is
+ * lengthening the across-loads backoff. A pass is skipped while any tab holds
+ * frames (a sign-in elsewhere may be using an origin again). A clear can fail
+ * for as long as something outside the clear page holds the origin's data
+ * open: in Playwright's Firefox build, an app frame removed while its
+ * `indexedDB.open` was in flight left a connection that blocked deletion
+ * until that tab was closed (a reload did not free it) or, at some point,
  * collected (ADR-0003 §9.4). `onPending` gets the number still pending after
- * each try; the returned function stops.
+ * each pass.
  */
 export function keepClearing(
-  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'> & { whenNoFrames?: typeof whenNoFrames },
   onPending: (n: number) => void,
-): () => void {
+): ClearingLoop {
+  const gate = deps.whenNoFrames ?? whenNoFrames;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
   let wait = RETRY_FIRST_MS;
+  const left = () => {
+    try {
+      return pendingClears(deps.storage).length;
+    } catch {
+      return 1; // storage unreadable: keep trying, never claim it is done
+    }
+  };
   const tick = async () => {
-    await clearPending(deps, { force: true, backoff: false });
+    timer = undefined;
+    busy = true;
+    let n: number;
+    try {
+      await gate(() => clearPending(deps, { force: true, backoff: false }));
+    } catch {
+      // One failing pass (storage, locks) must not end the loop.
+    } finally {
+      busy = false;
+      n = left();
+    }
     if (stopped) return;
-    const n = pendingClears(deps.storage).length;
     onPending(n);
     if (n === 0) return;
     wait = Math.min(wait * 2, RETRY_MAX_MS);
     timer = setTimeout(() => void tick(), wait);
   };
-  if (pendingClears(deps.storage).length > 0) timer = setTimeout(() => void tick(), wait);
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
+  const start = () => {
+    wait = RETRY_FIRST_MS;
+    timer = setTimeout(() => void tick(), wait);
+  };
+  if (left() > 0) start();
+  return {
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+    kick: () => {
+      if (stopped || busy || timer !== undefined || left() === 0) return;
+      start();
+    },
   };
 }
 
@@ -409,16 +464,17 @@ export function clearOriginInFrame(entry: OriginEntry, suffix: string, port: str
   });
 }
 
-/** Waits up to 3 s for every tab to release its shared lem-frames lock. */
-export async function waitForFrameLocks(): Promise<void> {
-  if (!('locks' in navigator)) return;
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, LOCK_WAIT_MS);
-    navigator.locks
-      .request(FRAMES_LOCK, { mode: 'exclusive', signal: AbortSignal.timeout(LOCK_WAIT_MS) }, async () => {
-        clearTimeout(timer);
-        resolve();
-      })
-      .catch(() => resolve());
-  });
+/** Waits up to 3 s for every tab to release its shared lem-frames lock,
+ * then runs `clear` holding it exclusively. If the wait times out, `clear`
+ * runs anyway: what a tab still holds then fails and stays pending. */
+export async function waitForFrameLocks(clear: () => Promise<void>): Promise<void> {
+  if (!('locks' in navigator)) return clear();
+  let ran = false;
+  await navigator.locks
+    .request(FRAMES_LOCK, { mode: 'exclusive', signal: AbortSignal.timeout(LOCK_WAIT_MS) }, async () => {
+      ran = true;
+      await clear();
+    })
+    .catch(() => {});
+  if (!ran) await clear();
 }

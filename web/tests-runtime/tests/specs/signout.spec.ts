@@ -246,3 +246,67 @@ test('a clear that could not delete everything reports failure, and stays pendin
   expect((await storageOf(p)).idb).not.toContain('canary-held');
   await expect(told).toBeHidden();
 });
+
+// Review signout-clear-1, S1: a signed-out tab's retries never run while any
+// tab of the profile has frames (the same user may be using an origin again).
+test('a signed-out page does not clear while another tab has frames open', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await plant(await contentFrame(page, RES.a1), 'gate');
+  await setGlobalHooks(['clear-refuse']);
+  const t3 = await context.newPage();
+  try {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByText('is still in this browser')).toBeVisible({ timeout: 15_000 });
+    await signIn(t3);
+    await open(t3, RES.a2);
+  } finally {
+    await setGlobalHooks([]);
+  }
+  // Clears would succeed now; none may start while T3 has frames.
+  const clears: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/__bb/clear') clears.push(r.url());
+  });
+  await page.waitForTimeout(5000);
+  expect(clears, `${SECURE} a signed-out tab cleared while another tab had frames`).toEqual([]);
+  await t3.close();
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
+      timeout: 40_000, // the next pass may be up to 30 s away
+      message: 'the signed-out page did not clear once the frames were gone',
+    })
+    .toBeNull();
+  expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-gate');
+});
+
+// Review signout-clear-1, S4: another tab's sign-out leaves an origin pending
+// after this signed-out page's own loop had stopped; it starts again.
+test('a signed-out page picks up what another tab left pending, and clears it', async ({ page, context }) => {
+  await page.goto(D);
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  const told = page.getByText('is still in this browser');
+  await expect(told).toBeHidden();
+  const t3 = await context.newPage();
+  await signIn(t3);
+  await open(t3, RES.a1);
+  await plant(await contentFrame(t3, RES.a1), 'kick');
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await t3.getByRole('button', { name: 'Sign out' }).click();
+    await expect.poll(() => t3.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).not.toBeNull();
+    await expect(t3.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
+    await t3.close();
+    await expect(told, `${SECURE} data was left behind and this page did not say so`).toBeVisible();
+  } finally {
+    await setGlobalHooks([]);
+  }
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
+      timeout: 30_000,
+      message: `${SECURE} this signed-out page said it keeps removing the data, and did not`,
+    })
+    .toBeNull();
+  expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-kick');
+  await expect(told).toBeHidden();
+});

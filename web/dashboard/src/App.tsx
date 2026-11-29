@@ -51,6 +51,7 @@ import {
   sendPendingLogout,
   signOut,
   waitForFrameLocks,
+  type ClearingLoop,
   type LogoutOutcome,
   type SessionProbe,
   type SignOutDeps,
@@ -83,7 +84,7 @@ function SignedOut({
   notice,
 }: {
   retryLogout: () => Promise<LogoutOutcome>;
-  retryClears: (onPending: (n: number) => void) => () => void;
+  retryClears: (onPending: (n: number) => void) => ClearingLoop;
   notice?: string;
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
@@ -91,15 +92,19 @@ function SignedOut({
   const [busy, setBusy] = useState(false);
   const href = signInUrl(location.pathname);
   useEffect(() => {
-    // Another tab may finish (or add) clears: its writes arrive as storage events.
+    const loop = retryClears(setLeft);
+    // Another tab may finish or add clears: its writes arrive as storage
+    // events. Added ones restart the loop if it had stopped (review S4).
     const onStorage = (e: StorageEvent) => {
-      if (e.key === CLEAR_KEY || e.key === null) setLeft(pendingClears(localStorage).length);
+      if (e.key !== CLEAR_KEY && e.key !== null) return;
+      const n = pendingClears(localStorage).length;
+      setLeft(n);
+      if (n > 0) loop.kick();
     };
     window.addEventListener('storage', onStorage);
-    const stop = retryClears(setLeft);
     return () => {
       window.removeEventListener('storage', onStorage);
-      stop();
+      loop.stop();
     };
   }, [retryClears]);
   return (
@@ -117,9 +122,9 @@ function SignedOut({
         )}
         {left > 0 && (
           <Alert variant="destructive">
-            Data of {left === 1 ? 'an app' : `${left} apps`} you opened is still in this browser. Lem keeps
-            removing it while this page is open. If this message stays, close every Lem tab and window, then
-            open Lem here once more to finish.
+            App data from {left === 1 ? 'an app' : `${left} apps`} opened here is still in this browser. Lem
+            keeps removing it while this page is open. If this message stays, close every Lem tab and window,
+            then open Lem here once more to finish.
           </Alert>
         )}
         <Button asChild>
