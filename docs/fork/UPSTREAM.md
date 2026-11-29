@@ -341,6 +341,7 @@ upstream main remains in it (`cp: the live control plane`).
 | Files | Change |
 |---|---|
 | `cmd/lem-control/main.go` | `main` first hands `os.Args[1:]` to `printVersion` (`lem-control version`) and returns if it printed; nothing else changes. |
+| `cmd/lem/main.go` | The usage text and doc comment name `lem update [--from DIR \| --version vX.Y.Z]`: without `--from`, `lem update` fetches the release itself (review installer-release-1; `internal/install/fetch.go`). |
 
 New Lem files: `cmd/lem-control/version.go` (the `version` and `commit`
 variables, `printVersion`) and its test, `install.sh`, `internal/release/

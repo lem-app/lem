@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,6 +53,12 @@ type Installer struct {
 	Clock   Clock
 	Enroll  Enroller
 	Out     io.Writer
+
+	// HTTP fetches releases for `lem update` without --from (fetch.go);
+	// nil means fetching is not available. Download, if set, is a mirror
+	// directory URL (https only) instead of the GitHub release URLs.
+	HTTP     *http.Client
+	Download string
 
 	// hook, if set (tests only), is called after each named step; an error
 	// stops the run there, as a crash would (I-02).

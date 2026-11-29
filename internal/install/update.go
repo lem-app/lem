@@ -50,9 +50,31 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Rollback {
 		return in.rollbackCmd(ctx)
 	}
-	if opt.From == "" {
-		return refuse(ErrLayout, "lem update needs --from DIR in this build: a directory holding lem-release.txt, its .minisig and the tarball",
-			"to fetch and install the latest release, run install.sh (curl -fsSL https://lem.gg/install.sh | sh): over an installed Lem it updates it")
+	fetched := opt.From == ""
+	if fetched && opt.RestartTerminals && !opt.Check && in.insideLem() {
+		// The re-run outside this terminal fetches for itself: a download
+		// made here would be removed before the transient unit reads it.
+		if opt.AllowDowngrade {
+			return refuse(ErrDowngrade, "a downgrade needs an interactive yes, which a re-run outside this terminal cannot give", "run the downgrade without --restart-terminals")
+		}
+		args := []string{"update", "--restart-terminals"}
+		if opt.Version != "" {
+			args = append(args, "--version", opt.Version)
+		}
+		if opt.AcceptFormatChange {
+			args = append(args, "--accept-format-change")
+		}
+		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
+	}
+	if fetched {
+		// Fetch it (fetch.go): verified before the tarball is fetched, then
+		// the same path as --from.
+		dir, cleanup, err := in.fetch(ctx, opt.Version, opt.Check)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		opt.From = dir
 	}
 	if !filepath.IsAbs(opt.From) {
 		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
@@ -113,7 +135,7 @@ func (in *Installer) check(rel *release.Release) error {
 	}
 	in.say("release %s (%s) in the given directory; installed: %s", rel.Manifest.Version, rel.Manifest.Date, orNone(cur))
 	if v, err := release.ParseVersion(cur); err == nil && rel.Manifest.Version.Compare(v) > 0 {
-		in.say("an update is available: lem update --from DIR")
+		in.say("an update is available: lem update")
 	}
 	return nil
 }

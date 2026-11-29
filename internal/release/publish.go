@@ -17,6 +17,7 @@ package release
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
@@ -55,6 +56,24 @@ func VerifyDetached(ks KeySet, msg, sig []byte) (trustedComment, keyID string, e
 		return "", "", err
 	}
 	return tc, k.IDString(), nil
+}
+
+// Literal is the key as minisign prints it after -P, and as a binary pins
+// it (the string literal in keys_production.go): base64 of "Ed" || ID ||
+// key.
+func (k PublicKey) Literal() string {
+	b := make([]byte, 0, 42)
+	b = append(append(append(b, 'E', 'd'), k.ID[:]...), k.Key[:]...)
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// Literals are the set's keys as Literal prints them.
+func (ks KeySet) Literals() []string {
+	out := make([]string, len(ks.keys))
+	for i, k := range ks.keys {
+		out[i] = k.Literal()
+	}
+	return out
 }
 
 // Encode writes m in the v1 grammar (§5.2), the format lines and the file

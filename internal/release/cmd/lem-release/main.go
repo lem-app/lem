@@ -30,8 +30,9 @@
 // verify is the gate before publication: the manifest and install.sh
 // signed by the given key (or, with -pinned, by this build's production
 // key set, which is empty until the key ceremony), every listed file
-// present with its signed size and hash, and install.sh pinning that same
-// key; it refuses an unsigned or wrongly signed release. key-id prints a
+// present with its signed size and hash, install.sh pinning that same key,
+// and every agent tarball's lem pinning it and not the test key (a static
+// byte check); it refuses an unsigned or wrongly signed release. key-id prints a
 // key's ID ("none" for install.sh's empty development key).
 package main
 
@@ -276,6 +277,51 @@ func checkTarball(path, arch, units string) error {
 	return nil
 }
 
+// testKeyA is the test key every lem_testkeys build pins
+// (internal/release/keys_testkeys.go; its secret is in the repository, so
+// a binary pinning it accepts releases anyone can sign). A test checks the
+// literal against the key file.
+const testKeyA = "RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn"
+
+// ErrPins: a tarball's lem does not pin the release key, or pins a test key.
+var ErrPins = errors.New("a shipped lem does not pin exactly the release key")
+
+// checkPins opens an agent tarball with the installer's own archive check
+// and refuses unless its lem holds every key of ks as the string literal a
+// build pins, and does not hold test key A's (review installer-release-1,
+// S-6). Static: nothing is run, so every architecture is checked.
+func checkPins(path, arch string, ks release.KeySet) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	a, err := release.OpenArchive(f, arch)
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	var bin []byte
+	if err := a.Extract(func(e release.Entry, r io.Reader) error {
+		if e.Name != "lem" {
+			return nil
+		}
+		var err error
+		bin, err = io.ReadAll(io.LimitReader(r, release.MaxArchive+1))
+		return err
+	}); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if bytes.Contains(bin, []byte(testKeyA)) {
+		return fmt.Errorf("%w: %s's lem pins test key A (a lem_testkeys build)", ErrPins, filepath.Base(path))
+	}
+	for _, k := range ks.Literals() {
+		if !bytes.Contains(bin, []byte(k)) {
+			return fmt.Errorf("%w: %s's lem does not pin %s", ErrPins, filepath.Base(path), k)
+		}
+	}
+	return nil
+}
+
 func readPub(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -333,7 +379,11 @@ func verify(args []string, stdout io.Writer) error {
 		}
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
-		if _, err := rel.Tarball(arch); err != nil {
+		f, err := rel.Tarball(arch)
+		if err != nil {
+			return err
+		}
+		if err := checkPins(filepath.Join(dir, f.Name), arch, ks); err != nil {
 			return err
 		}
 	}

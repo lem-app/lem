@@ -27,15 +27,33 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
+// agentTarball is an agent tarball whose lem holds the literal binPin, as
+// a build pinning that key does.
+func agentTarball(arch, binPin string) []byte {
+	tmpl := releasetest.DefaultTemplates()
+	return releasetest.Tarball([]releasetest.TarEntry{
+		{Name: "lem", Body: releasetest.ELF(arch, "\x00pinnedKeys\x00"+binPin+"\x00")},
+		{Name: "units/lem-agent.service", Body: []byte(tmpl.Agent)},
+		{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
+		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
+	})
+}
+
 // signedDir is a complete release directory signed by k, with install.sh
-// pinning pin.
+// pinning pin and both agent binaries pinning pin too.
 func signedDir(t *testing.T, k *releasetest.Key, pin string) string {
+	return signedDirPins(t, k, pin, pin, pin)
+}
+
+// signedDirPins is signedDir with each architecture's binary pinning its
+// own literal.
+func signedDirPins(t *testing.T, k *releasetest.Key, pin, amd64Pin, arm64Pin string) string {
 	t.Helper()
 	dir := t.TempDir()
 	v, _ := release.ParseVersion("0.1.0")
 	files := map[string][]byte{
-		"lem_0.1.0_linux_amd64.tar.gz": []byte("amd64 tarball"),
-		"lem_0.1.0_linux_arm64.tar.gz": []byte("arm64 tarball"),
+		"lem_0.1.0_linux_amd64.tar.gz": agentTarball("amd64", amd64Pin),
+		"lem_0.1.0_linux_arm64.tar.gz": agentTarball("arm64", arm64Pin),
 		"lem-0.1.0-src.tar.gz":         []byte("source"),
 		"install.sh":                   []byte("#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n}\nmain \"$@\"\n"),
 	}
@@ -103,7 +121,7 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			write(t, d, release.SignatureName, k.Sign(b, "lem-release v1 0.0.9"))
 		}, release.ErrTrustedComment},
 		"a tarball changed after signing": {func(d string) {
-			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", []byte("arm64 tarbalL"))
+			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", agentTarball("arm64", "x"))
 		}, release.ErrHash},
 		"install.sh changed after signing": {func(d string) {
 			write(t, d, "install.sh", []byte("#!/bin/sh\nexit 0\n"))
@@ -128,6 +146,18 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			t.Errorf("install.sh pinning %s was accepted", name)
 		}
 	}
+	// S-6: what the shipped binaries pin, every architecture, statically.
+	for name, pins := range map[string][2]string{
+		"the arm64 lem pins another key":       {k.Public(), other.Public()},
+		"the amd64 lem pins no key":            {"", k.Public()},
+		"the arm64 lem also pins test key A":   {k.Public(), k.Public() + "\x00" + testKeyA},
+		"both lem pin test key A (test build)": {testKeyA, testKeyA},
+	} {
+		d := signedDirPins(t, k, k.Public(), pins[0], pins[1])
+		if err := verify([]string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrPins) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	// Verified with the wrong public key.
 	if err := verify([]string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 		t.Errorf("wrong key: %v", err)
@@ -137,6 +167,21 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 		if err := verify([]string{"-pinned", good}, &out); !errors.Is(err, release.ErrNoKeys) {
 			t.Errorf("-pinned before the ceremony: %v", err)
 		}
+	}
+}
+
+// The literal the gate refuses is test key A's, as keys_testkeys.go pins it.
+func TestTestKeyALiteral(t *testing.T) {
+	k, err := releasetest.LoadMinisignKey("../../testdata/minisign/test-a.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Public() != testKeyA {
+		t.Fatalf("test key A is %s, the gate refuses %s", k.Public(), testKeyA)
+	}
+	ks := releasetest.KeySet(k)
+	if got := ks.Literals(); len(got) != 1 || got[0] != testKeyA {
+		t.Fatalf("Literals: %v", got)
 	}
 }
 
