@@ -102,8 +102,8 @@ const (
 	// OpsPerSession caps the operation routes one session holds. A route
 	// lasts until its final result (N3), and some never get one: a result
 	// the agent produced with no control session up, or a resend answered
-	// "running" while the first request still runs. Past the cap the
-	// oldest route goes; a page that still waits on it resends and is
+	// "running" while the first request still runs. Past the cap a route
+	// goes (capOps); a page that still waits on it resends and is
 	// answered from the agent's operation log (ADR-0004 §3.4).
 	OpsPerSession = 32
 )
@@ -154,6 +154,9 @@ type Hub struct {
 	pending  map[string][]revoked // machine ID → revocations its agent has not been sent
 	live     map[*peer]bool       // every socket a handler is serving, authenticated or not
 	closing  bool                 // Close has run: no new socket is served
+	// beforeOpSend, if set (tests), runs just before an operation.request
+	// is queued for the agent.
+	beforeOpSend atomic.Pointer[func(*agentSession)]
 	serving  sync.WaitGroup       // the handlers of live, and what they started
 }
 
@@ -181,12 +184,13 @@ type revoked struct {
 }
 
 // op is one relayed operation's routing record, kept until a result for
-// its key is final, its session ends, or OpsPerSession newer ones push it
-// out.
+// its key is final, its session ends, or capOps drops it.
 type op struct {
 	requestID, machineID, key, jti, sid string
 	seq                                 uint64
 }
+
+func (o *op) routeKey() string { return o.machineID + "/" + o.requestID }
 
 // New returns a hub.
 func New(o Options) *Hub {

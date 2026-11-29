@@ -35,12 +35,18 @@ import type { OperationDoc } from './types';
 function harness(
   results: (doc: OperationDoc, n: number) => OperationResult['state'][],
   error?: OperationResult['error'],
-  opts: { holdSocket?: boolean; refuse?: (n: number) => Error | null } = {},
+  opts: {
+    holdSocket?: boolean;
+    refuse?: (n: number) => Error | null;
+    /** The ids GET /v1/machines/{id}/resources lists; null: it fails. */
+    listed?: string[] | null;
+  } = {},
 ) {
   const handlers = new Map<string, (m: OperationResult) => void>();
   const opens = new Set<() => void>();
   const sent: OperationDoc[] = [];
   const requests: string[] = [];
+  const times: number[] = [];
   const reopen = () => {
     for (const fn of [...opens]) fn();
   };
@@ -69,6 +75,7 @@ function harness(
     createOperation: async (machineId: string, request: string) => {
       const n = requests.length;
       requests.push(request);
+      times.push(Date.now());
       const refused = opts.refuse?.(n) ?? null;
       if (refused !== null) throw refused;
       const doc = JSON.parse(new TextDecoder().decode(decodeBase64Url(request))) as OperationDoc;
@@ -88,11 +95,27 @@ function harness(
       }, 0);
       return { key: doc.key };
     },
+    resources: async (machineId: string) => {
+      const ids = opts.listed ?? null;
+      if (ids === null) throw notFound;
+      return {
+        machine_id: machineId,
+        state_id: 'AAAAAAAAAAAAAAAAAAAAAA',
+        seq: 0,
+        resources: ids.map((id) => ({ ref: { kind: 'app', id }, label: 'x' })),
+        unknown: [],
+      };
+    },
   } as unknown as Api;
-  return { api, signaling, sent, requests, open, reopen, handlers };
+  return { api, signaling, sent, requests, times, open, reopen, handlers };
 }
 
-const fast = { timeoutMs: 2_000, resendMs: 30 };
+const problem = (status: number, code: 'not_found' | 'unavailable' | 'unauthenticated') =>
+  new ProblemError({ type: 'about:blank', title: code, status, code });
+const notFound = problem(404, 'not_found');
+const offline = problem(503, 'unavailable');
+const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
+const short = { timing: { timeoutMs: 150, resendMs: 20, minGapMs: 0 } };
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1';
 const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 
@@ -173,7 +196,14 @@ describe('runOperation: a lost result', () => {
   it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
     const h = harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
     const seen: string[] = [];
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'), (s) => seen.push(s));
+    const out = runOperation(
+      h.api,
+      h.signaling,
+      'm_1',
+      terminalCreate('m_1', 'shell'),
+      (s) => seen.push(s),
+      fast,
+    );
     await tick(10);
     expect(h.requests).toHaveLength(1);
     h.reopen();
@@ -183,10 +213,14 @@ describe('runOperation: a lost result', () => {
     expect(seen).toEqual(['running', 'succeeded']);
   });
 
-  it('no final result for resendMs (the agent dropped it): the same bytes go again', async () => {
-    const h = harness((_doc, n) => (n < 2 ? [] : ['succeeded']));
+  it('no final result for resendMs (the agent dropped it): the same bytes go again, each wait twice the last', async () => {
+    const h = harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
     expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
-    expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0]]);
+    expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
+    const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
+    expect(t1 - t0).toBeGreaterThanOrEqual(30);
+    expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60);
+    expect(t3 - t2, 'the third wait doubles again').toBeGreaterThanOrEqual(120);
   });
 
   it('a reopen while the first request is in flight: sent again once it is answered', async () => {
@@ -198,7 +232,7 @@ describe('runOperation: a lost result', () => {
       if (h.requests.length === 0) await gate;
       return first(m, r);
     };
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
+    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'), undefined, fast);
     await tick(10);
     h.reopen();
     answer();
@@ -206,40 +240,45 @@ describe('runOperation: a lost result', () => {
     expect(h.requests).toHaveLength(2);
   });
 
-  it('a resent stop or delete refused not_found: the resource is gone, which is success', async () => {
-    const gone = new ProblemError({
-      type: 'about:blank',
-      title: 'Not found',
-      status: 404,
-      code: 'not_found',
+  it('a burst of reopens sends at most one request per minGapMs', async () => {
+    const h = harness(() => []);
+    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
+      timing: { timeoutMs: 400, resendMs: 10_000, minGapMs: 100 },
     });
-    const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? gone : null) });
-    expect(await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).toEqual({
+    await tick(10);
+    for (let i = 0; i < 20; i++) h.reopen();
+    await tick(50);
+    expect(h.requests, 'the resend waits out the gap').toHaveLength(1);
+    await tick(100);
+    expect(h.requests, 'twenty reopens, one resend').toHaveLength(2);
+    await expect(out).rejects.toThrow('no result from the machine');
+  });
+
+  it('a resent stop or delete refused not_found is done only if the machine list shows it gone', async () => {
+    const gone = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
+    expect(await runOperation(gone.api, gone.signaling, 'm_1', appDelete(APP), undefined, fast)).toEqual({
       ok: true,
     });
-    // A create is not answered by its target's absence: it waits out the deadline.
-    const c = harness(() => [], undefined, { refuse: (n) => (n > 0 ? gone : null) });
+    // Still listed (the 404 was for something else), or the list cannot
+    // be read (the machine is gone or revoked): not success.
+    for (const listed of [[APP], null]) {
+      const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed });
+      await expect(
+        runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, short),
+        `listed ${JSON.stringify(listed)}`,
+      ).rejects.toThrow('no result from the machine');
+    }
+    // A create is not answered by its target's absence.
+    const c = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
     await expect(
-      runOperation(c.api, c.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
-        timeoutMs: 150,
-        resendMs: 20,
-      }),
+      runOperation(c.api, c.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
     ).rejects.toThrow('no result from the machine');
   });
 
   it('resends that fail are tried again until the deadline, and nothing runs after it', async () => {
-    const offline = new ProblemError({
-      type: 'about:blank',
-      title: 'Unavailable',
-      status: 503,
-      code: 'unavailable',
-    });
     const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? offline : null) });
     await expect(
-      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
-        timeoutMs: 150,
-        resendMs: 20,
-      }),
+      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
     ).rejects.toThrow('no result from the machine');
     const n = h.requests.length;
     expect(n).toBeGreaterThan(2);
@@ -249,17 +288,45 @@ describe('runOperation: a lost result', () => {
     expect(h.handlers.size, 'the result listener is gone').toBe(0);
   });
 
-  it('the first request failing is the outcome: no resend', async () => {
-    const offline = new ProblemError({
-      type: 'about:blank',
-      title: 'Unavailable',
-      status: 503,
-      code: 'unavailable',
+  it('a resend answered unauthenticated (signed out) ends the operation: nothing more is sent', async () => {
+    const h = harness(() => [], undefined, {
+      refuse: (n) => (n > 0 ? problem(401, 'unauthenticated') : null),
     });
+    await expect(
+      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+    ).rejects.toThrow('unauthenticated');
+    h.reopen();
+    await tick(100);
+    expect(h.requests).toHaveLength(2);
+  });
+
+  it('aborted (sign-out): it ends at once and nothing more is sent', async () => {
+    const h = harness(() => []);
+    const ctl = new AbortController();
+    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
+      ...fast,
+      signal: ctl.signal,
+    });
+    await tick(10);
+    ctl.abort();
+    await expect(out).rejects.toThrow('cancelled');
+    h.reopen();
+    await tick(100);
+    expect(h.requests).toHaveLength(1);
+    expect(h.handlers.size).toBe(0);
+    // Already aborted: not even the first request goes.
+    const g = harness(() => ['succeeded']);
+    await expect(
+      runOperation(g.api, g.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, { signal: ctl.signal }),
+    ).rejects.toThrow('cancelled');
+    expect(g.requests).toHaveLength(0);
+  });
+
+  it('the first request failing is the outcome: no resend', async () => {
     const h = harness(() => [], undefined, { refuse: () => offline });
     await expect(
       runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-    ).rejects.toThrow('Unavailable');
+    ).rejects.toThrow('unavailable');
     h.reopen();
     await tick(60);
     expect(h.requests).toHaveLength(1);

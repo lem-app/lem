@@ -54,7 +54,11 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Internal(w, r, err)
 		return
 	}
-	kind := h.resourceKind(ctx, req.MachineID, req.Resource)
+	kind, err := h.resourceKind(ctx, req.MachineID, req.Resource)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	action := map[string]protocol.Action{"terminal": protocol.ActTerminalAttach, "app": protocol.ActAppOpen}[kind]
 	if action == "" {
 		httpx.NotFound(w) // not on that machine: the same answer as an unknown machine
@@ -174,7 +178,10 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 			httpx.Problem(w, "bad_request")
 			return
 		}
-	} else if h.resourceKind(ctx, req.MachineID, target.ID) != target.Kind {
+	} else if k, err := h.resourceKind(ctx, req.MachineID, target.ID); err != nil {
+		httpx.Internal(w, r, err)
+		return
+	} else if k != target.Kind {
 		httpx.NotFound(w)
 		return
 	}
@@ -199,19 +206,24 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	requestID := ulidNow()
-	h.addOp(&op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID})
+	o := &op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID}
+	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
-		h.dropOp(req.MachineID + "/" + requestID)
+		h.dropOp(o)
 		httpx.Problem(w, "unauthenticated")
 		return
+	}
+	if f := h.beforeOpSend.Load(); f != nil {
+		(*f)(a)
 	}
 	// The exact bytes, as the strict base64url of what arrived.
 	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
 		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
-		h.dropOp(req.MachineID + "/" + requestID)
+		h.dropOp(o)
 		httpx.Problem(w, "unavailable")
 		return
 	}
+	h.capOps(o)
 	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
 }
 
@@ -225,34 +237,72 @@ func (h *Hub) sessionLive(ctx context.Context, p auth.Principal) bool {
 	return err == nil
 }
 
-// addOp stores an operation's route. A session holds at most
-// OpsPerSession; past that its oldest route is forgotten.
+// addOp stores an operation's route, before the request is sent: the
+// agent may answer at once.
 func (h *Hub) addOp(o *op) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.opSeq++
 	o.seq = h.opSeq
-	var oldest string
-	n := 0
-	for k, x := range h.ops {
+	h.ops[o.routeKey()] = o
+}
+
+func (h *Hub) dropOp(o *op) {
+	h.mu.Lock()
+	delete(h.ops, o.routeKey())
+	h.mu.Unlock()
+}
+
+// capOps holds o's session to OpsPerSession routes once o was sent. The
+// route dropped is, in this order: the oldest resend (a route with an
+// older one for the same machine and key: the agent pushes its final
+// result to the first); the oldest route of another operation than o's;
+// the oldest route. Never o. The dropped route's permit is revoked on the
+// host at once, since sign-out no longer finds it.
+func (h *Hub) capOps(o *op) {
+	h.mu.Lock()
+	opOf := func(x *op) string { return x.machineID + "/" + x.key }
+	first := map[string]uint64{} // operation → the seq of its first route
+	var mine []*op
+	for _, x := range h.ops {
 		if x.sid != o.sid {
 			continue
 		}
-		n++
-		if oldest == "" || x.seq < h.ops[oldest].seq {
-			oldest = k
+		mine = append(mine, x)
+		if s, ok := first[opOf(x)]; !ok || x.seq < s {
+			first[opOf(x)] = x.seq
 		}
 	}
-	if n >= OpsPerSession {
-		delete(h.ops, oldest)
+	if len(mine) <= OpsPerSession {
+		h.mu.Unlock()
+		return
 	}
-	h.ops[o.machineID+"/"+o.requestID] = o
-}
-
-func (h *Hub) dropOp(k string) {
-	h.mu.Lock()
-	delete(h.ops, k)
+	var resend, other, oldest *op
+	older := func(a, b *op) bool { return b == nil || a.seq < b.seq }
+	for _, x := range mine {
+		if x == o {
+			continue
+		}
+		if older(x, oldest) {
+			oldest = x
+		}
+		if first[opOf(x)] != x.seq && older(x, resend) {
+			resend = x
+		}
+		if opOf(x) != opOf(o) && older(x, other) {
+			other = x
+		}
+	}
+	victim := resend
+	if victim == nil {
+		victim = other
+	}
+	if victim == nil {
+		victim = oldest
+	}
+	delete(h.ops, victim.routeKey())
 	h.mu.Unlock()
+	h.revokePermits(victim.machineID, []string{victim.jti})
 }
 
 // operationResult routes an agent's result by (machine, request_id) to the
@@ -263,18 +313,26 @@ func (h *Hub) dropOp(k string) {
 // was reconnecting, the agent's control session was down) resends the same
 // document under the same key, and the agent answers from its operation
 // log (ADR-0004 §3.4). A final result for a key therefore also ends the
-// session's other routes for that key on that machine, the resends.
+// session's other routes for that key on that machine, the resends. A
+// key-less final (a refusal before the agent read the key: every slot
+// busy, a permit refused) speaks only for its own request: it ends only
+// its route, and is not relayed while another route for the key remains,
+// since that route carries the operation's outcome.
 func (h *Hub) operationResult(ctx context.Context, a *agentSession, m *wire.OperationResult) {
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
+	superseded := false
 	if o != nil && (m.State == "succeeded" || m.State == "failed") {
 		delete(h.ops, k)
-		if m.Key == "" || m.Key == o.key {
-			for k2, x := range h.ops {
-				if x.machineID == o.machineID && x.sid == o.sid && x.key == o.key {
-					delete(h.ops, k2)
-				}
+		for k2, x := range h.ops {
+			if x.machineID != o.machineID || x.sid != o.sid || x.key != o.key {
+				continue
+			}
+			if m.Key == o.key {
+				delete(h.ops, k2)
+			} else {
+				superseded = true
 			}
 		}
 	}
@@ -292,6 +350,9 @@ func (h *Hub) operationResult(ctx context.Context, a *agentSession, m *wire.Oper
 	}
 	if m.Reason != "" {
 		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
+	}
+	if superseded {
+		return
 	}
 	out := &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, OpID: m.OpID,
 		State: m.State, Target: m.Target, Error: m.Error}

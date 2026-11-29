@@ -45,11 +45,19 @@ export interface Signaling {
 
 export const SIGNALING_PATH = '/v1/signaling';
 const HEARTBEAT_MS = 25_000;
-/** The first reopen waits this long, each next one twice as long, at most REOPEN_MAX_MS. */
+/** The first reopen waits about this long (±20 %), each next one twice as
+ * long, at most REOPEN_MAX_MS. The wait starts over only once a socket has
+ * delivered a message or stayed open STABLE_MS: one that the CP accepts
+ * and closes at once (it is restarting, the socket fell behind) does not
+ * reset it. */
 export const REOPEN_MS = 500;
 const REOPEN_MAX_MS = 8_000;
-/** The CP's close for an ended session (wire.SignalingSessionEnded): no reopen. */
-const SESSION_ENDED = 4001;
+export const STABLE_MS = 5_000;
+/** The closes after which a socket is opened again: 4000 (the CP restarts,
+ * or the socket fell behind), 1001 and 1006 (the network, a refused
+ * upgrade). Never after 4001 (signed out) or 4002 (a contract violation:
+ * a bug, wire catalogue). */
+const REOPEN_AFTER = new Set([1001, 1006, 4000]);
 
 export class SignalingSocket implements Signaling {
   private ws: WebSocket | null = null;
@@ -72,14 +80,15 @@ export class SignalingSocket implements Signaling {
     if (this.opening) return this.opening;
     this.opening = new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(this.url);
+      let openedAt: number | null = null;
       ws.onopen = () => {
         this.ws = ws;
         this.opening = null;
+        openedAt = Date.now();
         this.heartbeat = setInterval(
           () => void this.send({ type: 'heartbeat', ts: Date.now() }),
           HEARTBEAT_MS,
         );
-        this.reopenMs = REOPEN_MS;
         resolve(ws);
         for (const fn of [...this.opens]) fn();
       };
@@ -95,9 +104,11 @@ export class SignalingSocket implements Signaling {
         // is tied to the opening socket, ADR-0002 §10).
         for (const [cid, fn] of [...this.byCid])
           fn({ v: 1, id: ulid(), type: 'connection.closed', cid, reason: 'failed' });
+        if (openedAt !== null && Date.now() - openedAt >= STABLE_MS) this.reopenMs = REOPEN_MS;
         this.reopen(e.code);
       };
       ws.onmessage = (e: MessageEvent) => {
+        this.reopenMs = REOPEN_MS;
         if (typeof e.data !== 'string') return;
         let m: SignalingIn;
         try {
@@ -115,12 +126,15 @@ export class SignalingSocket implements Signaling {
   /** Opens a socket again after a close (a failed attempt closes too),
    * while an operation waits for its result. */
   private reopen(code: number): void {
-    if (this.shut || code === SESSION_ENDED || this.byKey.size === 0 || this.reopenTimer !== null) return;
-    this.reopenTimer = setTimeout(() => {
-      this.reopenTimer = null;
-      if (this.shut || this.byKey.size === 0) return;
-      this.connect().catch(() => {}); // its close schedules the next attempt
-    }, this.reopenMs);
+    if (this.shut || !REOPEN_AFTER.has(code) || this.byKey.size === 0 || this.reopenTimer !== null) return;
+    this.reopenTimer = setTimeout(
+      () => {
+        this.reopenTimer = null;
+        if (this.shut || this.byKey.size === 0) return;
+        this.connect().catch(() => {}); // its close schedules the next attempt
+      },
+      this.reopenMs * (0.8 + 0.4 * Math.random()),
+    );
     this.reopenMs = Math.min(this.reopenMs * 2, REOPEN_MAX_MS);
   }
 

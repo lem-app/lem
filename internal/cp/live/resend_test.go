@@ -150,10 +150,11 @@ func TestResendIsolation(t *testing.T) {
 	bsig.Quiet(10 * time.Millisecond)
 }
 
-// The bound: a session holds at most OpsPerSession routes, and past it
-// the oldest goes (it might never get a final result: the agent drops
-// results produced with no control session up). Another session's routes
-// are not touched.
+// The bound: a session holds at most OpsPerSession routes. With no resend
+// among them the oldest goes (it might never get a final result: the agent
+// drops results produced with no control session up), and its permit is
+// revoked on the host, since sign-out would no longer find it. Another
+// session's routes are not touched.
 func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	w := setup(t)
 	other := w.h.NewBrowser()
@@ -166,6 +167,7 @@ func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	for i := range reqs {
 		reqs[i] = post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
 	}
+	revokes(t, w.ctl, jti(t, reqs[0].Permit))
 	agentResult(w, reqs[0], "op-0", "succeeded")
 	sig.Quiet(300 * time.Millisecond) // the oldest route was dropped
 	for _, i := range []int{1, live.OpsPerSession} {
@@ -178,5 +180,73 @@ func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	agentResult(w, theirs, "theirs", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, osig, wait); r.Key != "theirs" {
 		t.Fatalf("result %+v", r)
+	}
+}
+
+// Past the cap a resend's route goes before any first route: the agent
+// pushes an operation's final result to its first request's route.
+func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
+	w := setup(t)
+	sig := w.b.Signal()
+	first := post(t, w, w.b, stopDoc("op-long"))
+	resend := post(t, w, w.b, stopDoc("op-long"))
+	agentResult(w, resend, "op-long", "running") // answered from the log
+	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
+	for i := 0; i < live.OpsPerSession-1; i++ {
+		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
+	}
+	revokes(t, w.ctl, jti(t, resend.Permit))
+	agentResult(w, first, "op-long", "succeeded")
+	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-long" || r.State != "succeeded" {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+// M1 (review 1): with every slot busy the agent refuses a resend before it
+// reads the key. That refusal speaks for the resend only: it is not
+// relayed, and the first request's route still carries the outcome.
+func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
+	w := setup(t)
+	sig := w.b.Signal()
+	first := post(t, w, w.b, stopDoc("op-k"))
+	agentResult(w, first, "op-k", "running")
+	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
+	resend := post(t, w, w.b, stopDoc("op-k"))
+	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: resend.ID, State: "failed",
+		Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+	sig.Quiet(300 * time.Millisecond)
+	agentResult(w, first, "op-k", "succeeded")
+	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-k" || r.State != "succeeded" {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+// ... while a key-less refusal of a lone request is its outcome, relayed
+// under the key the CP returned.
+func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
+	w := setup(t)
+	sig := w.b.Signal()
+	req := post(t, w, w.b, stopDoc("op-l"))
+	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, State: "failed",
+		Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-l" || r.Error == nil || r.Error.Code != "busy" {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+// A request that could not be queued for the agent leaves no route, and
+// drops none of the session's others to make room for itself.
+func TestUnsentRequestLeavesNoRoute(t *testing.T) {
+	w := setup(t)
+	for i := 0; i < live.OpsPerSession; i++ {
+		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
+	}
+	w.h.Core.Hub.FailOpSends()
+	r := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(stopDoc("op-u"))})
+	if r.Error() != "unavailable" {
+		t.Fatalf("operations: %d %s", r.Status, r.Body)
+	}
+	if n := w.h.Core.Hub.OpRoutes(); n != live.OpsPerSession {
+		t.Fatalf("%d routes, want %d", n, live.OpsPerSession)
 	}
 }

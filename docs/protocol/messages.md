@@ -236,7 +236,9 @@ agents upgrade apart from the CP. The dashboard and frames are served by the CP 
   have missed one (its socket reopened, or no final result came) sends the same
   `operation.create.request` again: the same document bytes, so the same key. The CP signs it
   with a fresh permit and the agent answers from its operation log (ADR-0004 §3.4). A final
-  result for a key ends the session's other routes for that key on that machine.
+  result for a key ends the session's other routes for that key on that machine. A key-less
+  final result ends only its own route, and is not relayed while the session holds another
+  route for that machine and key.
 - The CP checks that `hello.machine_id` is the machine that authenticated, and parses an operation
   document with the operation channel's schema before minting its permit. It relays the document's
   bytes unchanged.

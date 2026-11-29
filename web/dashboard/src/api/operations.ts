@@ -23,7 +23,8 @@
  * when it arrives and keeps nothing; the agent drops a result it produces
  * while its own control session is down. So until the final result
  * arrives, the same bytes are sent again under the same key whenever a
- * signaling socket reopens and after `resendMs` without one: a
+ * signaling socket reopens and after `resendMs` without one (each such
+ * wait twice the last), never two requests within `minGapMs`: a
  * transport-level resend, which the CP signs with a fresh permit and the
  * agent answers from its operation log (ADR-0004 §3.4).
  *
@@ -44,11 +45,24 @@ export type OperationOutcome = { ok: true; target?: Target } | { ok: false; erro
 export interface OperationTiming {
   /** No final result this long after the start: the operation is reported lost. */
   timeoutMs: number;
-  /** No final result this long after the last request or result: sent again. */
+  /** No final result this long after the last request or result: sent
+   * again, and the next such wait is twice as long. */
   resendMs: number;
+  /** Requests are at least this far apart: a resend due sooner is put off.
+   * Each costs one of the user's operations a minute. */
+  minGapMs: number;
 }
 
-export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 10_000 };
+export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 10_000, minGapMs: 1_000 };
+
+const ONE_READ = { tries: 1, delayMs: 0 };
+
+export interface OperationOptions {
+  /** Aborted at sign-out: nothing is sent after it, so a document is never
+   * sent under another sign-in's cookie. */
+  signal?: AbortSignal;
+  timing?: OperationTiming;
+}
 
 /** Runs one operation to its final result. */
 export async function runOperation(
@@ -57,16 +71,20 @@ export async function runOperation(
   machineId: string,
   doc: OperationDoc,
   onProgress?: (state: OperationResult['state']) => void,
-  timing: OperationTiming = OPERATION_TIMING,
+  { signal, timing = OPERATION_TIMING }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   const request = encodeBase64Url(encodeOperation(doc));
   const removes = doc.kind === 'terminal.stop' || doc.kind === 'app.delete';
+  if (signal?.aborted) throw new Error('the operation was cancelled');
   return new Promise<OperationOutcome>((resolve, reject) => {
     let done = false;
     let opened = false; // the first socket is open: any later open is a reopen
     let sending = false; // a request is in flight
     let again = false; // a resend fell due while one was
+    let lastPost = 0;
+    let quietMs = timing.resendMs;
     let quiet: ReturnType<typeof setTimeout> | undefined;
+    let soon: ReturnType<typeof setTimeout> | undefined;
     const offs: (() => void)[] = [];
     const deadline = setTimeout(
       () => finish(() => reject(new Error('no result from the machine'))),
@@ -77,14 +95,20 @@ export async function runOperation(
       done = true;
       clearTimeout(deadline);
       clearTimeout(quiet);
+      clearTimeout(soon);
       for (const off of offs) off();
       settle();
     }
     function wait(): void {
       clearTimeout(quiet);
-      if (!done) quiet = setTimeout(resend, timing.resendMs);
+      if (done) return;
+      quiet = setTimeout(() => {
+        quietMs *= 2;
+        resend();
+      }, quietMs);
     }
     async function post(): Promise<void> {
+      lastPost = Date.now();
       const { key } = await api.createOperation(machineId, request);
       if (key !== doc.key) throw new Error('the control plane answered for another key');
     }
@@ -95,23 +119,45 @@ export async function runOperation(
         resend();
       } else wait();
     }
+    async function refused(e: unknown): Promise<void> {
+      if (!(e instanceof ProblemError)) return; // a network blip: the next trigger sends again
+      if (e.problem.code === 'unauthenticated') {
+        finish(() => reject(e)); // signed out
+        return;
+      }
+      // A stop or delete whose resource has left the CP's view gets
+      // not_found, but so does a machine gone, revoked or unreadable: it is
+      // done only if the machine's list, read now, shows it.
+      if (
+        removes &&
+        e.problem.code === 'not_found' &&
+        (await awaitInventory(api, machineId, doc, undefined, ONE_READ))
+      )
+        finish(() => resolve({ ok: true }));
+      // Anything else (the machine offline, a rate limit): the next
+      // reopen or quiet period sends again.
+    }
     function resend(): void {
       if (done || !opened) return;
       if (sending) {
         again = true;
         return;
       }
+      const early = lastPost + timing.minGapMs - Date.now();
+      if (early > 0) {
+        soon ??= setTimeout(() => {
+          soon = undefined;
+          resend();
+        }, early);
+        return;
+      }
       sending = true;
-      post()
-        .catch((e: unknown) => {
-          // The stop or delete took effect and the resource has left the
-          // machine's inventory, so the CP signs no resend for it.
-          if (removes && e instanceof ProblemError && e.problem.code === 'not_found')
-            finish(() => resolve({ ok: true }));
-          // Anything else (the machine offline, a rate limit, a network
-          // blip): the next reopen or quiet period sends again.
-        })
-        .finally(sent);
+      post().catch(refused).finally(sent);
+    }
+    if (signal) {
+      const abort = () => finish(() => reject(new Error('the operation was cancelled')));
+      signal.addEventListener('abort', abort);
+      offs.push(() => signal.removeEventListener('abort', abort));
     }
     offs.push(
       signaling.onOperation(doc.key, (m) => {
