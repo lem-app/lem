@@ -86,9 +86,14 @@ mkdir -p "$OUT"
 
 say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder
-"${COMPOSE[@]}" --profile run build --quiet --builder "$LEM_BUILDER"
+# The IDs come from the build's own metadata (lem_compose_build); an image
+# the topology names that the build did not make is recorded as not built.
+RT_IMAGES="$(LEM_BAKE_PROGRESS=quiet lem_compose_build "${COMPOSE[@]}" --profile run)"
+refs="$("${COMPOSE[@]}" --profile run config --images)"
+for r in $(sort -u <<<"$refs"); do
+  awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$RT_IMAGES" || RT_IMAGES="$RT_IMAGES"$'\n'"$r -"
+done
 lem_after_build
-RT_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
 printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
 # The topology's project, network and addresses are fixed: one run at a
@@ -138,4 +143,10 @@ check_containment
 
 say "running the suite"
 check_images "the suite"
-"${COMPOSE[@]}" run --name "$RUNNER" playwright pnpm exec playwright test "$@"
+# Detached, so the runner itself is checked against the record before its
+# output is followed; its exit status is the script's.
+"${COMPOSE[@]}" run --detach --name "$RUNNER" playwright pnpm exec playwright test "$@" >/dev/null
+check_images "the suite (its runner)"
+docker logs --follow "$RUNNER" 2>&1 || true
+code="$(docker wait "$RUNNER")"
+exit "$code"

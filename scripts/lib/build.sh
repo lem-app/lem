@@ -126,6 +126,55 @@ lem_foreign_running() {
   [ "$others" != 0 ]
 }
 
+# lem_compose_build COMPOSE-COMMAND... builds what `<compose> build` would
+# (compose's own bake definition, from `build --print`) on Lem's builder,
+# and prints "<tag> <image ID>" for every tag, the IDs taken from the
+# build's own metadata, not from the tags afterwards. Fails if a tag no
+# longer names the ID its build produced (another build of this checkout
+# moved it already) or if the build fails. LEM_BAKE_PROGRESS: bake's
+# --progress (default auto).
+lem_compose_build() {
+  local def meta rc=0 rows tag id now
+  def="$(mktemp)"
+  meta="$(mktemp)"
+  if ! "$@" build --print >"$def"; then
+    echo "lem: $* build --print failed" >&2
+    rm -f "$def" "$meta"
+    return 1
+  fi
+  if ! docker buildx bake --builder "$LEM_BUILDER" --progress "${LEM_BAKE_PROGRESS:-auto}" \
+    --file "$def" --metadata-file "$meta" >&2; then
+    rm -f "$def" "$meta"
+    return 1
+  fi
+  # One row per target: "<tag,tag...> <config digest> <manifest digest>".
+  rows="$(awk '
+    /^  "[^"]+": \{/ { if (t != "") print t, c, m; t = "-"; c = "-"; m = "-" }
+    /^    "image.name": "/ { t = $0; sub(/^[^:]*: "/, "", t); sub(/",?$/, "", t) }
+    /^    "containerimage.config.digest": "/ { c = $0; sub(/^[^:]*: "/, "", c); sub(/",?$/, "", c) }
+    /^    "containerimage.digest": "/ { m = $0; sub(/^[^:]*: "/, "", m); sub(/",?$/, "", m) }
+    END { if (t != "") print t, c, m }' "$meta")"
+  rm -f "$def" "$meta"
+  [ -n "$rows" ] || { echo "lem: the build left no metadata" >&2; return 1; }
+  while read -r tag c m; do
+    # The image store's ID is the config digest (overlay2) or the manifest
+    # digest (containerd store): whichever names an image.
+    if docker image inspect "$c" >/dev/null 2>&1; then id="$c"
+    elif docker image inspect "$m" >/dev/null 2>&1; then id="$m"
+    else echo "lem: the image built as $tag ($c) is not in the image store" >&2; rc=1; continue
+    fi
+    for tag in ${tag//,/ }; do
+      now="$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || echo -)"
+      if [ "$now" != "$id" ]; then
+        echo "lem: IMAGE MOVED: $tag is $now right after this build made it $id (another build of this checkout?)" >&2
+        rc=1
+      fi
+      printf '%s %s\n' "$tag" "$id"
+    done
+  done <<<"$rows"
+  return "$rc"
+}
+
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
 # at PATH no longer exists: PATH is absolute, and either its parent is a
 # searchable directory in which PATH does not exist, or PATH is a

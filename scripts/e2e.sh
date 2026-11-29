@@ -198,15 +198,25 @@ mkdir -p "$OUT"
 
 # The images, once per run, under this checkout's tags, with Lem's builder;
 # then what the rebuild left dangling goes, and the cache is kept bounded.
-# The IDs built are recorded for check_images.
+# The IDs are recorded for check_images from the build's own metadata
+# (lem_compose_build), not read back from the tags; an image the topology
+# names that the build did not make is recorded as not built.
 build_images() {
+  local refs r
   say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)"
   lem_builder
-  "${COMPOSE[@]}" --profile run build --builder "$LEM_BUILDER"
+  E2E_IMAGES="$(lem_compose_build "${COMPOSE[@]}" --profile run)"
+  refs="$("${COMPOSE[@]}" --profile run config --images)"
+  for r in $(sort -u <<<"$refs"); do
+    awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$E2E_IMAGES" || E2E_IMAGES="$E2E_IMAGES"$'\n'"$r -"
+  done
+  export E2E_IMAGES
   lem_after_build
-  record_images
+  printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
 }
 
+# A lane run on its own with E2E_SKIP_BUILD and no record: the tags as they
+# are now (one checkout, one harness run at a time).
 record_images() {
   E2E_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
   export E2E_IMAGES
@@ -287,6 +297,9 @@ phase() {
   "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null 2>"$OUT/run-$name.err" ||
     { cat "$OUT/run-$name.err" >&2; exit 1; }
   cat "$OUT/run-$name.err" >&2
+  # The runner just made is checked too: a tag moved between the check
+  # above and `run` would give a runner of other code.
+  check_images "phase $name (its runner)"
   # The guard above should make this unreachable: compose recreating any
   # container would leave the phase testing a topology it did not enrol.
   if grep -q Recreate "$OUT/run-$name.err"; then
