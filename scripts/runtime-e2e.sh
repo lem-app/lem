@@ -44,8 +44,8 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/build.sh"
 
 PROJECT=lem-rt
-# This checkout's tags (scripts/lib/build.sh), and the host-wide lock that
-# lets one lem-rt topology run at a time.
+# This checkout's tags (scripts/lib/build.sh), and the lock that lets one
+# lem-rt topology run at a time (below, for its limits).
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
 LOCK="${RT_LOCK:-/tmp/lem-rt-$(id -u).lock}"
 RT_WAIT="${RT_WAIT:-3600}"
@@ -91,17 +91,20 @@ lem_after_build
 RT_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
 printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
-# The topology's project, network and addresses are fixed: one run on this
-# host at a time, whichever checkout it is from. The lock is held until the
-# script exits, its cleanup included.
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$LOCK"
-  if ! flock --nonblock 9; then
-    say "waiting for another runtime run on this host (lock $LOCK)"
-    flock 9
-  fi
-else
-  echo "runtime-e2e: no flock here; runs from two checkouts at once would collide" >&2
+# The topology's project, network and addresses are fixed: one run at a
+# time, whichever checkout it is from. Two guards:
+#  - a file lock (RT_LOCK, default /tmp/lem-rt-<uid>.lock), held until the
+#    script exits, its cleanup included, waited for at most RT_WAIT s. It
+#    covers the runs of one user that share /tmp; another user's, or a
+#    sandbox's with its own /tmp, on the same Docker daemon do not see it;
+#  - so, on the daemon: while a lem-rt container of another checkout is
+#    running (another user's, a sandbox's, or an older script that takes no
+#    lock), this run waits (RT_WAIT s) and never tears it down. A failed
+#    listing counts as running. A window remains between this check and
+#    `up` in which a run that does not see the lock can start.
+if [ "$LOCK" != none ]; then
+  lem_take_lock "$LOCK" "$RT_WAIT" "another runtime run on this host" ||
+    { echo "runtime-e2e: no lock (RT_LOCK=none relies on the daemon-side check alone; see docker ps --filter label=com.docker.compose.project=$PROJECT)" >&2; exit 1; }
 fi
 foreign_running() { lem_foreign_running "$PROJECT" "$REPO_ROOT/web/tests-runtime"; }
 waited=0

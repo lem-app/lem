@@ -96,6 +96,19 @@ lem_check_images() {
   return "$bad"
 }
 
+# lem_take_lock FILE WAIT WHAT takes an exclusive flock on FILE (fd 9), held
+# until the shell exits, waiting at most WAIT seconds for WHAT (another run)
+# to release it; fails, saying so, after that.
+lem_take_lock() {
+  local file="$1" wait="$2" what="$3"
+  command -v flock >/dev/null 2>&1 || { echo "lem: flock not found (util-linux)" >&2; return 1; }
+  exec 9>"$file" || { echo "lem: cannot open the lock $file" >&2; return 1; }
+  flock --nonblock 9 && return 0
+  echo "==> waiting for $what (lock $file, up to $wait s)"
+  flock --timeout "$wait" 9 ||
+    { echo "lem: $what has held $file for $wait s; giving up (a hung run?)" >&2; return 1; }
+}
+
 # lem_foreign_running PROJECT DIR succeeds if a running container of compose
 # project PROJECT was made from a compose directory other than DIR (another
 # checkout's run), or if Docker cannot say: it fails closed.
