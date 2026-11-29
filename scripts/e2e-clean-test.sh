@@ -41,9 +41,16 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-image="$(docker image ls --filter "label=$LEM_LABEL" --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' | head -1)"
+# The first harness image that has `sleep`: fakeoidc is FROM scratch and has none.
+image=""
+for candidate in $(docker image ls --filter "label=$LEM_LABEL" --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>'); do
+  if docker run --rm --network none --entrypoint sleep "$candidate" 0 >/dev/null 2>&1; then
+    image="$candidate"
+    break
+  fi
+done
 if [ -z "$image" ]; then
-  echo "clean-test: no Lem harness image to run; run a harness first" >&2
+  echo "clean-test: no Lem harness image with sleep to run; run a harness first" >&2
   exit 2
 fi
 suffix="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
