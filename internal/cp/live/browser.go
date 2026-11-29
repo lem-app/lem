@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -173,7 +174,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 	}
 	a := h.agent(c.machineID)
 	if a == nil || !a.p.send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: c.permit,
-		Transport: c.transport, ICEServers: c.ice}) {
+		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}) {
 		h.forget(cid)
 		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
 		return
@@ -181,4 +182,33 @@ func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c.permit = "" // sent exactly once
 	h.mu.Unlock()
+}
+
+// hostICE is what the host gets of a connection's ICE servers (ADR-0006
+// §3.6): all of them for a relay-only connection, the STUN entries alone
+// otherwise. coturn's user-quota counts every allocation, and an auto
+// connection that goes direct would hold the host's for its whole life;
+// without them the browser's relay still reaches a host behind any NAT
+// (TURN permissions are per IP). Only a host whose UDP is blocked needs
+// its own relay, and its user chooses relay only.
+func hostICE(ice []wire.ICEServer, transport string) []wire.ICEServer {
+	if transport == "relay" {
+		return ice
+	}
+	out := []wire.ICEServer{}
+	for _, s := range ice {
+		if s.Username != "" || s.Credential != "" {
+			continue
+		}
+		var urls []string
+		for _, u := range s.URLs {
+			if strings.HasPrefix(u, "stun:") || strings.HasPrefix(u, "stuns:") {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) > 0 {
+			out = append(out, wire.ICEServer{URLs: urls})
+		}
+	}
+	return out
 }
