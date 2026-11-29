@@ -20,6 +20,10 @@
 # §4.2). Run twice a day by lem-renew.timer, and once by hand before the
 # first lem-up.
 #
+#   lem-renew [--fresh] [lego run flags, e.g. --renew-force]
+#   --fresh: issue anew from another CA (staging, then production), below.
+#   Exits non-zero when lego fails, and then reloads nothing.
+#
 #   CP:   app host and *.suffix, DNS-01 through Route 53 (the scoped key);
 #         a change reloads nginx (SIGHUP: new workers, old WebSockets kept).
 #   TURN: the relay's name, HTTP-01 on port 80; a change sends coturn
@@ -42,8 +46,31 @@ if ! lem_gate_open; then
 fi
 lem_turn_addresses
 
+# --fresh: a new certificate from a CA that did not issue the present one
+# (staging, then production: lightsail.md step 8). lego would send the
+# present certificate as ARI's `replaces`, which the other CA refuses ("did
+# not match a known issuer"), and may first sleep at random. So this
+# instance's certificate files are moved aside, lego issues as for a first
+# certificate, and if lego fails they are moved back (nothing is lost).
+fresh=""
+if [ "${1:-}" = --fresh ]; then
+  fresh=1
+  shift
+fi
+certs_sh() { # a shell command on lego's data directory, as lego's user
+  lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1" sh "$(lem_cert_name)"
+}
+fresh_restore() {
+  certs_sh 'cd /data && [ ! -e "certificates/$1.crt" ] && for f in certificates.replaced/"$1".*; do [ -e "$f" ] && mv -f "$f" certificates/; done; true'
+}
+
 digest() { { lem_cert_cat || true; } | sha256sum | cut -d' ' -f1; }
 before="$(digest)"
+if [ -n "$fresh" ]; then
+  certs_sh 'cd /data && rm -rf certificates.replaced && mkdir -m 0700 certificates.replaced &&
+    for f in certificates/"$1".*; do [ -e "$f" ] && mv -f "$f" certificates.replaced/; done; true'
+  lem_say "renew: --fresh: the present certificate moved aside (certificates.replaced/)"
+fi
 args=(--profile acme run --rm --no-deps)
 # HTTP-01 needs lego's port 80 published (run does not publish by default).
 if [ "$LEM_ROLE" = turn ]; then args+=(--service-ports); fi
@@ -51,7 +78,16 @@ lego_args=()
 # A DNS provider other than Route 53 (self-hosters): its credentials, as
 # lego's dotenv file, 0600 uid 64101, mounted with the other lego secrets.
 if [ "$LEM_ROLE" = cp ] && [ -f "$LEM_ETC/secrets/lego/lego.env" ]; then lego_args+=(--env-file /run/secrets/lego.env); fi
-lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@"
+st=0
+lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@" || st=$?
+if [ "$st" != 0 ]; then
+  if [ -n "$fresh" ]; then
+    fresh_restore
+    lem_say "renew: lego failed; the previous certificate is back in place"
+  fi
+  lem_die "renew: lego failed (exit $st); nothing reloaded"
+fi
+if [ -n "$fresh" ]; then certs_sh 'rm -rf /data/certificates.replaced'; fi
 after="$(digest)"
 empty="$(printf '' | sha256sum | cut -d' ' -f1)"
 [ "$after" != "$empty" ] || lem_die "renew: lego finished but there is no certificate"

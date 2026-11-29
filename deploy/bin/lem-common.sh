@@ -219,10 +219,11 @@ lem_turn_addresses() {
   local cache="$LEM_STATE_DIR/turn-addresses" id
   id="$(lem_current_instance_id)"
   if [ -z "${LEM_TURN_PUBLIC_IP:-}" ] || [ -z "${LEM_TURN_PRIVATE_IP:-}" ]; then
-    local tok md=http://169.254.169.254/latest pub="" priv=""
-    if tok="$(curl -fsS -m 3 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null)"; then
-      pub="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/public-ipv4" 2>/dev/null || true)"
-      priv="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/local-ipv4" 2>/dev/null || true)"
+    # LEM_IMDS_CURL: the bundle test's stand-in for the metadata service.
+    local tok md="${LEM_IMDS:-http://169.254.169.254/latest}" curl="${LEM_IMDS_CURL:-curl}" pub="" priv=""
+    if tok="$("$curl" -fsS -m 3 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null)"; then
+      pub="$("$curl" -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/public-ipv4" 2>/dev/null || true)"
+      priv="$("$curl" -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/local-ipv4" 2>/dev/null || true)"
     fi
     if [ -z "$pub" ] || [ -z "$priv" ]; then
       if [ -f "$cache" ] && read -r cid pub priv <"$cache" && [ "$cid" = "$id" ]; then

@@ -31,6 +31,9 @@ if ! lem_gate_open; then
   lem_say "acme-account: the restore gate is absent (a restore or a drill): lego not run"
   exit 0
 fi
+# The TURN compose file interpolates the relay's addresses for every
+# service, lego's included: fill them as lem-renew and lem-up do.
+lem_turn_addresses
 mode="${1:-register}"
 case "$mode" in
   register | --print | --route53-batch) ;;
