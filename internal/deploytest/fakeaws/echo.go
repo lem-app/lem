@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -32,6 +33,9 @@ import (
 // WebSocket upgrade is accepted and then left silent, echoing only what the
 // client sends, so an idle connection shows the terminator's read timeout.
 type Echo struct{}
+
+// HoldFor is how long a /__echo_hold request is held.
+var HoldFor = 8 * time.Second
 
 // EchoReply is the JSON body of every plain response.
 type EchoReply struct {
@@ -66,6 +70,15 @@ func (Echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err := c.WriteMessage(t, msg); err != nil {
 				return
 			}
+		}
+	}
+	// A path ending in /__echo_hold is answered after HoldFor, so a check
+	// can keep many requests in flight at once (the per-address limit).
+	if strings.HasSuffix(r.URL.Path, "/__echo_hold") {
+		select {
+		case <-time.After(HoldFor):
+		case <-r.Context().Done():
+			return
 		}
 	}
 	rep := EchoReply{Method: r.Method, Host: r.Host, URI: r.RequestURI, Proto: r.Proto, Remote: r.RemoteAddr,

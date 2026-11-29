@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -245,5 +246,27 @@ func TestEcho(t *testing.T) {
 	}
 	if r.URI != "/x?y=1" || r.CookieLen != 3 || r.Headers["Origin"][0] != "https://app.lem.test" || r.Headers["Cookie"] != nil {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestEchoHold(t *testing.T) {
+	old := HoldFor
+	HoldFor = 300 * time.Millisecond
+	defer func() { HoldFor = old }()
+	srv := httptest.NewServer(Echo{})
+	defer srv.Close()
+	for _, c := range []struct {
+		path string
+		held bool
+	}{{"/v1/__echo_hold", true}, {"/v1/x", false}} {
+		start := time.Now()
+		resp, err := http.Get(srv.URL + c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if took := time.Since(start); (took >= HoldFor) != c.held {
+			t.Fatalf("%s: answered after %s, held %v", c.path, took, c.held)
+		}
 	}
 }
