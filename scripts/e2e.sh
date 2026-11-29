@@ -199,7 +199,7 @@ serve_requests() {
 }
 
 # The output directory: deleted only if these scripts made it (lib/build.sh).
-OUT="$(lem_fresh_out "$OUT")" || exit 1
+OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/e2e/out")" || exit 1
 
 # The images, once per run, under this checkout's tags, with Lem's builder;
 # then what the rebuild left dangling goes, and the cache is kept bounded.

@@ -85,7 +85,7 @@ check_containment() {
 }
 
 # The output directory: deleted only if these scripts made it (lib/build.sh).
-OUT="$(lem_fresh_out "$OUT")" || exit 1
+OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 
 say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder

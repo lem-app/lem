@@ -208,6 +208,18 @@ mkdir -p "$T/empty"
 check "out: an empty unmarked directory is adopted" bash -c '. scripts/lib/build.sh && lem_fresh_out /tmp/ht/empty >/dev/null && test -f /tmp/ht/empty/.lem-harness-out'
 (cd "$REPO" && d="$(lem_fresh_out e2e/out)" && test "$d" = "$REPO/e2e/out" -a -f "$REPO/e2e/out/$LEM_OUT_MARKER") &&
   ok "out: a relative path inside the checkout" || bad "out: a relative path inside the checkout"
+# The default directory left unmarked by an older harness: moved aside, not
+# deleted, and the run goes on; the same directory named as a non-default
+# output is refused.
+mkdir -p "$REPO/web/tests-runtime/out/playwright" && : >"$REPO/web/tests-runtime/out/playwright/trace"
+check "out: an unmarked non-default directory is still refused" \
+  bash -c '. scripts/lib/build.sh; ! lem_fresh_out /work/repo/web/tests-runtime/out /work/repo/e2e/out >/dev/null 2>&1 && test -f /work/repo/web/tests-runtime/out/playwright/trace'
+mig="$(lem_fresh_out "$REPO/web/tests-runtime/out" "$REPO/web/tests-runtime/out" 2>&1 >/dev/null)"
+old="$(ls -d "$REPO"/web/tests-runtime/out.old-* 2>/dev/null)"
+check "out: the default directory, unmarked: moved aside (contents kept), said in one line, made afresh" \
+  test -n "$old" -a -f "$old/playwright/trace" -a -f "$REPO/web/tests-runtime/out/$LEM_OUT_MARKER" -a "$(grep -c 'moved to' <<<"$mig")" = 1
+lem_fresh_out "$REPO/web/tests-runtime/out" "$REPO/web/tests-runtime/out" >/dev/null 2>&1
+check "out: the moved-aside directory is never deleted by a later run" test -f "$old/playwright/trace"
 check "out: lem_out_dir deletes nothing" bash -c ': >/tmp/ht/new/a/b/keep && . scripts/lib/build.sh && lem_out_dir /tmp/ht/new/a/b >/dev/null && test -f /tmp/ht/new/a/b/keep'
 
 # ---- 2. --stale's evidence --------------------------------------------------

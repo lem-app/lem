@@ -217,8 +217,11 @@ lem_checkout_gone() {
 #     or a temporary directory (/tmp, $TMPDIR, $RUNNER_TEMP), and must not
 #     be the checkout, $HOME, or a parent of either;
 #   - a directory is deleted only if it carries the marker LEM_OUT_MARKER,
-#     which these functions write into every directory they create; an
-#     unmarked directory is refused, never deleted (an empty one is adopted).
+#     which these functions write into the output directory itself (never
+#     into parents they create); an unmarked directory is refused, never
+#     deleted (an empty one is adopted; the scripts' own default directory,
+#     if unmarked, is moved aside instead, see lem_fresh_out). Deletion
+#     stays on one file system.
 # ---------------------------------------------------------------------------
 LEM_OUT_MARKER=.lem-harness-out
 
@@ -282,13 +285,30 @@ lem_out_dir() {
   printf '%s\n' "$r"
 }
 
-# lem_fresh_out PATH empties PATH for a run: checked as above, deleted only
-# if it carries the marker, then made again (marked). Prints it resolved.
+# lem_fresh_out PATH [DEFAULT] empties PATH for a run: checked as above,
+# deleted only if it carries the marker, then made again (marked). Prints it
+# resolved. DEFAULT is the script's default output directory (gitignored,
+# inside the checkout): if PATH is that directory and it exists unmarked and
+# not empty (an older harness's output), it is renamed to
+# <PATH>.old-<timestamp> beside it, never deleted, and the run goes on. Any
+# other unmarked directory is refused.
 lem_fresh_out() {
-  local r
-  r="$(lem_out_dir "$1")" || return 1
+  local r entries old
+  r="$(lem_out_check "$1")" || return 1
+  if [ -n "${2:-}" ] && [ "$r" = "$(realpath -m -- "$2")" ] && [ -d "$r" ] && [ ! -L "$r" ] &&
+    [ ! -e "$r/$LEM_OUT_MARKER" ]; then
+    entries="$(ls -A -- "$r")" || { echo "lem: refusing output directory $r: cannot list it" >&2; return 1; }
+    if [ -n "$entries" ]; then
+      old="$r.old-$(date +%Y%m%d-%H%M%S)"
+      [ ! -e "$old" ] || old="$old-$$"
+      mv -- "$r" "$old" || { echo "lem: cannot move $r aside" >&2; return 1; }
+      echo "==> $r held an older run's output (no $LEM_OUT_MARKER): moved to $old, not deleted" >&2
+    fi
+  fi
+  r="$(lem_out_dir "$r")" || return 1
   [ -f "$r/$LEM_OUT_MARKER" ] || { echo "lem: $r lost its marker" >&2; return 1; }
-  rm -rf -- "$r" || return 1
+  # --one-file-system: never across into another mount below it.
+  rm -rf --one-file-system -- "$r" || return 1
   lem_out_dir "$r"
 }
 

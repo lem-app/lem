@@ -31,10 +31,13 @@ its containers, network and volumes, whatever happened.
 it: it must resolve (symlinks too) to a path strictly inside the checkout or
 a temporary directory (`/tmp`, `$TMPDIR`, `$RUNNER_TEMP`) that is not the
 checkout, `$HOME` or a parent of either, and it must carry the marker
-`.lem-harness-out` the scripts write into every directory they create. An
-existing directory without it is refused, never deleted (an empty one is
-adopted); a checkout's `e2e/out/` from before the marker must be removed by
-hand once.
+`.lem-harness-out`, which the scripts write into the output directory itself
+(not into parents they create). Deletion stays on one file system. An
+existing directory without the marker is refused, never deleted (an empty
+one is adopted). The one exception is the default directory (`e2e/out/`,
+`web/tests-runtime/out/`) left by a harness from before the marker: it is
+renamed to `out.old-<timestamp>/` beside it (gitignored), said in one line,
+and never deleted by the scripts; remove it when you no longer need it.
 
 | Lane | Phases |
 |---|---|
