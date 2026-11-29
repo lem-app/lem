@@ -130,6 +130,7 @@ cleanup() {
   say "tearing down $E2E_PROJECT"
   lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
+  [ -n "${E2E_LANE:-}" ] || lem_checkout_footprint
   exit "$rc"
 }
 
@@ -259,6 +260,7 @@ run_lanes() {
     grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
   done
   say "wall clock: $((SECONDS - started)) s"
+  lem_checkout_footprint
   return "$rc"
 }
 

@@ -62,6 +62,7 @@ cleanup() {
   docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
   docker rm -f "$RUNNER" >/dev/null 2>&1
   "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  lem_checkout_footprint
   exit "$rc"
 }
 

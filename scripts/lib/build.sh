@@ -175,6 +175,15 @@ lem_compose_build() {
   return "$rc"
 }
 
+# lem_checkout_footprint prints one line: the images of this checkout (label
+# org.lem.checkout=<its path>), their nominal size, and how to remove them.
+lem_checkout_footprint() {
+  local ids size
+  ids="$(docker image ls --filter "label=$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --format '{{.ID}}' 2>/dev/null | sort -u)" || return 0
+  size="$(xargs -r docker image inspect --format '{{.Size}}' <<<"$ids" 2>/dev/null | awk '{s+=$1} END {printf "%.2f", s/1e9}')"
+  echo "==> this checkout's images: $(grep -c . <<<"$ids") ($size GB nominal, shared layers counted in each); remove them with: scripts/e2e-clean.sh --mine --yes"
+}
+
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
 # at PATH no longer exists: PATH is absolute, and either its parent is a
 # searchable directory in which PATH does not exist, or PATH is a
