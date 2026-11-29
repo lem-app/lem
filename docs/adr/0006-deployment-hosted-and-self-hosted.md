@@ -982,17 +982,46 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
 - **R1.2. lem-control's image is not in the pin file.** It is built from the tag by
   `deploy/bin/lem-build-image` (`deploy/control/Dockerfile`, from the Go, Node and Debian digests
   that `deploy/pins.env` now pins), carried by `docker save | docker load`, and named by its image
-  id in lem.env (`LEM_CONTROL_IMAGE=sha256:…`; a registry `repo@sha256:` form works once ADR-0005
+  id in lem.env (`LEM_CONTROL_IMAGE=sha256:…`, the id `docker load` prints on the instance, which
+  another image store may give differently: the identity compared across machines is the tar's
+  SHA-256, first deployment 2026-11-29; a registry `repo@sha256:` form works once ADR-0005
   publishes one): an image's digest cannot be written into the commit it is built from. The scripts
   refuse a bare tag. The image installs `ca-certificates` (the slim base has none, and lem-control
   must verify Google's and GitHub's TLS).
 - **R1.3. Deviation from §3.3: coturn keeps `NET_BIND_SERVICE`.** The pinned image's `turnserver`
   carries `cap_net_bind_service+ep` as a file capability; with every capability dropped the kernel
-  refuses to execute it ("operation not permitted", measured), and with `no-new-privileges` it is
-  still granted. So coturn runs `cap_drop: [ALL]`, `cap_add: [NET_BIND_SERVICE]`: exactly the one
-  capability the upstream image intends, which also binds 443 for `turns:`; `NET_RAW`, the one
-  §3.3 names, is dropped. No host sysctl is needed. The §3.3 text "(it binds only ports above
-  1024)" predates `turns:` on 443.
+  refuses to execute it ("operation not permitted", measured). So coturn runs `cap_drop: [ALL]`,
+  `cap_add: [NET_BIND_SERVICE]`: exactly the one capability the upstream image intends, which also
+  binds 443 for `turns:`; `NET_RAW`, the one §3.3 names, is dropped. The §3.3 text "(it binds only
+  ports above 1024)" predates `turns:` on 443.
+  **Corrected after the first deployment (2026-11-29).** The earlier text said the file capability
+  "with `no-new-privileges` is still granted"; that is wrong. Under `no-new-privileges` the kernel
+  grants no file capability at exec. The bundle test hid it: there coturn had its own network
+  namespace, where Docker sets `ip_unprivileged_port_start=0`, so 443 needed no capability. On the
+  host's network the host's floor (1024) applies, and on Lightsail (Ubuntu 24.04, Docker 29.10.1)
+  coturn ran with CapEff 0 and could not bind 443. So coturn alone runs
+  `security_opt: ["no-new-privileges:false"]` (an empty list leaves the daemon default, `true` from
+  `provision.sh`'s `daemon.json`, in force), with its bounding set exactly `NET_BIND_SERVICE`.
+  Measured on the host after the change: CapEff 0x400, NoNewPrivs 0, 443 bound.
+  - **What it costs:** the image's setuid-root programs (`su`, `mount`, `umount`, `passwd`, `chsh`,
+    `chfn`, `gpasswd`, `newgrp`, `chage`, `expiry`, `unix_chkpwd`, listed from the pinned image) now
+    raise the effective uid at exec, still with no capability beyond `NET_BIND_SERVICE`. An attacker
+    with code execution in coturn would also need a bug in one of them to run code as uid 0. Uid 0
+    would then pass the nftables rule that blocks the metadata service by coturn's uid (64534).
+  - **Rejected:** a host sysctl (`provision.sh` changes none); running coturn as uid 0 (always uid
+    0, the same metadata exposure without needing any bug); an nftables redirect of 443 to an
+    unprivileged port (no capability at all, but host-firewall NAT that no container test can
+    show, and coturn would then report its own port).
+  - **The bundle test** now gives coturn the host's floor (`ip_unprivileged_port_start=1024` in its
+    namespace). It checks that `turns:` on 443 presents the certificate and that CapBnd = CapEff =
+    0x400. Planted with `no-new-privileges:true` back, 443 is refused.
+  - **The same class elsewhere:** only coturn uses host networking. nginx (CP), the warning
+    listener and lego run on bridge networks in their own namespaces. nginx's floor of 80 is its
+    own compose sysctl, in production as in the test (it worked on the host). The warning listener
+    is on 9201, lego (TURN) on 8080 behind the published 80, and lem-control on 8082: none needs a
+    port under 1024 in its own namespace. The test's only other such difference is `LEGO_NO_RANDOM_SLEEP`
+    on both lego services: a timer's renewal may sleep at random in production, which `lem-renew
+    --fresh` (R1.32) avoids for the first issuance.
 - **R1.4. nginx binds 80 and 443 as uid 101** with no capability: `net.ipv4.ip_unprivileged_port_start=80`
   is set on its container only (a namespaced sysctl). lego (TURN) listens on 8080 behind the
   published port 80.
@@ -1170,6 +1199,30 @@ Notes from review deploy-bundle-2 (2026-11-29):
   and an unsigned, altered or wrongly signed release is refused (the verification planted out:
   the unsigned one is accepted). It also refuses unless the tag `v<version>` names the manifest's
   commit (review deploy-bundle-3 N4): the pinned key set comes from the release's own tag; planted.
+
+Notes from the first deployment (2026-11-29, trunk bfd3984):
+
+- **R1.32. What the real hosts showed, and the fixes.**
+  - **coturn and 443:** R1.3, corrected.
+  - **`lem-acme-account` on the TURN host** did not fill the relay's addresses that the compose
+    file interpolates for every service. It now calls `lem_turn_addresses`, as `lem-renew` and
+    `lem-up` do. The bundle test runs it with both addresses empty and a stand-in for the metadata
+    service (planted).
+  - **Staging, then production:** lego sends the staging certificate as ARI's `replaces`, which
+    production refuses, and may first sleep at random. `lem-renew --fresh` moves this instance's
+    certificate files aside, issues as for a first certificate, and moves them back if lego fails.
+    `lem-renew` exits non-zero whenever lego fails, and then reloads nothing. Tested, the failure
+    path planted.
+  - **The image's identity** across machines is the tar's SHA-256: the classic and containerd
+    image stores give the same image different ids. `lem.env` pins the id `docker load` prints on
+    the instance (R1.2). An id that is stable across stores is not verified.
+  - **`lem-stack.service`** is `Type=oneshot`, `RemainAfterExit=yes`, enabled by `provision.sh` but
+    not started. After a hand-run `lem-up` it stays inactive until the next boot or `systemctl
+    start`; `deploy.md` says so. `systemctl start` is a no-op once the unit is active, so the
+    runbooks run `lem-up` to bring the stack up after a change.
+  - **Runbook corrections:** Lightsail's key-pair fingerprint is the MD5 of the DER public key;
+    the Lightsail budget is $45 and also counts the account's other Lightsail instance (owner,
+    2026-11-29); the first source build needs `LEM_ALLOW_UNTAGGED=1`.
 
 ---
 

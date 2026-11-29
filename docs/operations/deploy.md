@@ -122,7 +122,8 @@ unset s
 3. Copy the secrets in (above), and on the CP instance load the image
    ([`upgrade.md`](upgrade.md) "Getting an image onto the instance") and set `LEM_CONTROL_IMAGE`.
 4. Certificates: [`lightsail.md`](lightsail.md) steps 7 and 8 (CAA first, staging, then
-   production).
+   production: after switching `LEM_ACME_SERVER` to production, `lem-renew --fresh`, never
+   `--renew-force`, which hands production the staging certificate to replace and is refused).
 
 No swap file: the ADR asks for none, and each container's memory limit (CP 192 + 512 MB with
 lego's 256 only while it runs; TURN 256 + 32 MB) keeps the hosts inside their 1 GB and 512 MB.
@@ -136,6 +137,15 @@ sudo /opt/lem/deploy/bin/lem-admin allow google owner@example.org    # the owner
 sudo /opt/lem/deploy/bin/lem-up
 sudo /opt/lem/deploy/bin/lem-admin list                              # one entry, not yet bound
 ```
+
+**What `systemctl` shows.** `lem-stack.service` is `Type=oneshot` with `RemainAfterExit=yes`;
+`provision.sh` enables it for the next boot but does not start it. After a hand-run `lem-up`,
+`systemctl is-active lem-stack` says `inactive` while the containers run: expected. After a boot it
+says `active` (it ran `lem-up` once and exited, `active (exited)` in `systemctl status`), or
+`failed` if that `lem-up` failed (`journalctl -b -u lem-stack`). It is no health check: the
+containers (`sudo docker ps`) and `/healthz` are. Once it is active, `systemctl start lem-stack` does
+nothing, so after any change run `lem-up` itself (or `systemctl restart lem-stack`). The first
+reboot of each instance has not been observed yet; check this then.
 
 On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
 only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10, §4.4:

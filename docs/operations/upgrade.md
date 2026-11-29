@@ -22,17 +22,34 @@ the instances will run. A coturn bump also re-runs the credential-expiry measure
 ADR-0005 ships no image (its Q7): a release carries the signed, reproducible control-plane tarball
 `lem-control_V_linux_amd64.tar.gz` (the binary, the dashboard build, the frame runtime). The image
 is made from that tarball on the workstation, after the whole release has verified against the key
-set the release's own commit pins, and carried over:
+set the release's own commit pins, and carried over as a tar:
 
 ```sh
 git checkout v0.1.0                              # a clean checkout of the release's tag
 gh release download v0.1.0 --repo lem-app/lem --dir /tmp/lem-v0.1.0
 deploy/bin/lem-build-image --release /tmp/lem-v0.1.0 /tmp/lem-control-v0.1.0.tar.gz
 #   lem-build-image: release v0.1.0 (commit ...), verified and signed; manifest sha256 ...
-#   LEM_CONTROL_IMAGE=sha256:4f1c...      <- the value for lem.env, and for the release notes
-gunzip -c /tmp/lem-control-v0.1.0.tar.gz | ssh ubuntu@CP_IP sudo docker load
-#   Loaded image ID: sha256:4f1c...       <- must be the same id
+#   image id here: sha256:d5b0...         <- this machine's image store only: not for lem.env
+#   /tmp/lem-control-v0.1.0.tar.gz sha256 9e7a...   <- the identity to check on the instance
+scp /tmp/lem-control-v0.1.0.tar.gz ubuntu@CP_IP:/tmp/
+# then, on the instance:
+echo "9e7a...  /tmp/lem-control-v0.1.0.tar.gz" | sha256sum -c      # must say OK; stop otherwise
+gunzip -c /tmp/lem-control-v0.1.0.tar.gz | sudo docker load
+#   Loaded image ID: sha256:1580...       <- the value for LEM_CONTROL_IMAGE in /etc/lem/lem.env
+sudo docker image inspect --format '{{index .Config.Labels "org.lem.release.manifest-sha256"}}' sha256:1580...
+#   the manifest sha256 lem-build-image printed (a source build: org.opencontainers.image.revision)
+rm /tmp/lem-control-v0.1.0.tar.gz
 ```
+
+**Which identity to compare.** Not the image id: Docker's classic image store and its containerd
+image store (Docker 29's default on a fresh install) give the same image different ids (first
+deployment, 2026-11-29: built as `sha256:d5b0647e…` on the workstation, loaded as
+`sha256:1580f97e…` on the instance, where the workstation's id does not exist). The operator checks
+the tar's SHA-256, which `lem-build-image` printed, on the instance before `docker load`, and pins
+the id `docker load` prints there; the label check ties that id to the release (the manifest hash
+the verification checked). Whether `lem-build-image` could print an id that is the same in both
+stores (an OCI export, the manifest digest) is **not verified**: this repository's tests run on the
+classic store only, and nothing here relies on it.
 
 `--release` builds `deploy/control/Dockerfile.release`: `lem-release verify -pinned` over the whole
 directory (the manifest and `install.sh` signed by a pinned key with the release's trusted comments,
@@ -41,23 +58,32 @@ own `lem-control` and `share/` copied into the image, unchanged; the image's lab
 `/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
 wrongly signed or altered release fails the build and nothing is written; so does every release
 before the key ceremony (no key is pinned yet, `docs/release/README.md` §1), and a checkout that is
-not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit. The release notes record the tag, the manifest's SHA-256 and the image id.
+not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit.
 Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
 needs no emulation, since nothing runs inside the target image while it is built.
 
-**The fallback**, when no signed release exists yet (before the key ceremony) or for a test build:
-`deploy/bin/lem-build-image /tmp/lem-control-v0.1.0.tar.gz` (no `--release`) builds lem-control from
-source (`deploy/control/Dockerfile`) in the same tagged checkout. That image is **not the signed
-artifact**: another, unsigned build of the binary and the dashboard. When it is deployed, the
-release notes say "lem-control image built from source at <commit>, not from the signed release".
+**The release notes record** the tag and commit, the manifest's SHA-256 (or "built from source at
+<commit>, not from the signed release"), the tar's SHA-256, and the id `docker load` printed on the
+instance: the `LEM_CONTROL_IMAGE` in force.
 
-The id is the image's content digest: `docker load` of a different image prints a different id,
-and compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
-id).
+**The fallback**, when no signed release exists yet (before the key ceremony) or for a test build:
+`deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (no `--release`) builds lem-control
+from source (`deploy/control/Dockerfile`). It wants a tagged checkout, and before the key ceremony
+no release tag exists, so the first deployment builds an untagged, clean commit with
+`LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (first
+deployment, 2026-11-29). That image is **not the signed artifact**: another, unsigned build of the
+binary and the dashboard, labelled `org.lem.release.signed="no: built from source"`. When it is
+deployed, the release notes say "lem-control image built from source at <commit>, not from the
+signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
+`docker load` prints.
+
+Compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
+id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
 ## Upgrading lem-control
 
-1. The image is loaded (above) and its id recorded.
+1. The image is loaded on the instance (above: the tar's SHA-256 checked first) and the id
+   `docker load` printed there recorded.
 2. A snapshot: `aws lightsail create-instance-snapshot --instance-name lem-cp --instance-snapshot-name lem-cp-pre-v0.1.1`;
    wait until `get-instance-snapshot` says `available`.
 3. On the CP instance, bring the bundle to the same tag if it changed (`git archive … | tar`, as in

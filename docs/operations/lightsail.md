@@ -18,9 +18,11 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 
 - **Cost.** Three signals, of which two are guards (review deploy-bundle-2 M2):
   - **the guard: a Lightsail budget** (`lem-lightsail`, step 1), filtered by *service*, not by tag.
-    It sees every Lightsail charge, the transfer overage included, whatever the tags say. It is
-    Lem's only because step 1 first checks that nothing else in the account uses Lightsail, in any
-    region; if something does, stop and decide with its owner;
+    It sees every Lightsail charge, the transfer overage included, whatever the tags say, and so
+    also the account's other Lightsail use. **Owner decision, 2026-11-29:** the account's other
+    project runs one Lightsail instance in us-west-2, so `lem-lightsail` is $45 and counts both
+    (Lem's $12 of instances plus that one and some overage); the tag budget stays $30. Step 1's
+    check still runs, and anything beyond that one known instance stops it;
   - **the guard: Cost Anomaly Detection** on the account's AWS-services monitor, mailing a daily
     summary (free). It catches spend that escapes both budgets, after its 10 days of history, up to
     24 hours after the usage. It does not analyse Route 53;
@@ -49,7 +51,7 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 
 | # | Resource | Name | Region | Settings | $/month |
 |---|---|---|---|---|---|
-| 1 | Budget (guard) | `lem-lightsail` | global | COST, $30/month, filtered to the service Amazon Lightsail (Lem's only Lightsail use, checked in step 1); email at 100 % actual and 100 % forecast | 0 |
+| 1 | Budget (guard) | `lem-lightsail` | global | COST, $45/month, filtered to the service Amazon Lightsail (Lem's and the other project's one us-west-2 instance, owner decision 2026-11-29); email at 100 % actual and 100 % forecast | 0 |
 | 1a | Cost Anomaly Detection subscription (guard) | `lem-anomalies` | global | on the account's AWS-services monitor (created if there is none); daily email, anomalies ≥ $10 | 0 |
 | 1b | Budget (report) | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; made after the tag is active (step 2b) | 0 |
 | 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms; tagged | 0 |
@@ -132,16 +134,19 @@ the bundle with exactly those figures (IPv4 included, not an `_ipv6_` bundle).
 
 ## 1. Cost guards and contacts
 
-**First, check that Lem will be the account's only Lightsail user** (re-runnable, read-only). The
-Lightsail budget below is Lem's guard only if nothing else in the account runs on Lightsail, in any
+**First, check what else in the account uses Lightsail** (re-runnable, read-only). The
+Lightsail budget below counts every Lightsail charge, so it must be known what else it counts, in any
 region:
 
 ```sh
 for r in $(aws lightsail get-regions --query 'regions[].name' --output text); do
   printf '%s instances: ' "$r"; aws lightsail get-instances --region "$r" --query 'length(instances)' --output text
 done
-# every line must say 0. Any other Lightsail spend in the last three months (databases, buckets,
-# containers, distributions): must print nothing, or only zeros.
+# expected: us-west-2 says 1 (the other project's instance, the known case below; 1 more for each
+# lem-* instance once step 2 ran), every other region 0. Any other Lightsail spend in the last three
+# months (databases, buckets, containers, distributions): only that instance's cost.
+aws lightsail get-instances --region us-west-2 --query 'instances[?!starts_with(name,`lem-`)].[name,bundleId,tags]' --output table
+#   exactly the one known instance of the other project
 aws ce get-cost-and-usage --granularity MONTHLY --metrics UnblendedCost \
   --time-period Start="$(date -u -d '-3 month' +%Y-%m-01)",End="$(date -u +%Y-%m-%d)" \
   --filter '{"Dimensions":{"Key":"SERVICE","Values":["Amazon Lightsail"]}}' \
@@ -151,9 +156,12 @@ aws ce get-dimension-values --dimension SERVICE --search-string Lightsail \
 #   the service's exact name, if the account has ever used it: "Amazon Lightsail" is what the filters use
 ```
 
-**If anything is there: stop, and report it to the owner.** Do not guess whose it is or create the
-budget below; the owner decides (move Lem to its own account, or accept a budget that also counts the
-other use). On a macOS workstation, `date -d` is GNU's: use `gdate` or type the two dates.
+**The known case** (owner decision, 2026-11-29): the account's other project runs one Lightsail
+instance in us-west-2. The budget below therefore counts it too and is set to $45: Lem's two
+instances ($12), that instance, and room for overage. **Anything else** (another instance, another
+region, a database, a bucket, spend the known instance does not explain): stop and report it to the
+owner. Do not guess whose it is or create the budget; the owner decides. On a macOS workstation,
+`date -d` is GNU's: use `gdate` or type the two dates.
 
 The Lightsail budget, the guard (**once**: check with `aws budgets describe-budgets --account-id "$ACCOUNT_ID"`):
 
@@ -164,7 +172,7 @@ notify='[
   {"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
    "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]}]'
 aws budgets create-budget --account-id "$ACCOUNT_ID" \
-  --budget '{"BudgetName":"lem-lightsail","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
+  --budget '{"BudgetName":"lem-lightsail","BudgetLimit":{"Amount":"45","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
              "CostFilters":{"Service":["Amazon Lightsail"]}}' \
   --notifications-with-subscribers "$notify"
 ```
@@ -238,9 +246,14 @@ done
 aws lightsail get-instances --query 'instances[].[name,state.name,bundleId,ipAddressType]' --output table
 ```
 
-`--public-key-base64 file://…` passes the OpenSSH public key line as Lightsail's documentation
-asks for an `ssh-rsa` key; the exact encoding the API expects is not spelled out there, so check the
-fingerprint `get-key-pair` prints against `ssh-keygen -lf ~/.ssh/lem-owner.pub -E md5`.
+`--public-key-base64 file://…` passes the OpenSSH public key line, which Lightsail accepts (first
+deployment, 2026-11-29). The fingerprint `get-key-pair` prints for an imported key is the MD5 of
+the key's DER encoding, not OpenSSH's (`ssh-keygen -lf -E md5` prints another value). Compare with:
+
+```sh
+ssh-keygen -e -f ~/.ssh/lem-owner.pub -m PEM | openssl rsa -RSAPublicKey_in -outform DER 2>/dev/null | openssl md5 -c
+#   the same colon-separated hex as get-key-pair's fingerprint
+```
 
 No launch script (user data): nothing secret may go there (it is readable through the instance
 metadata), and provisioning is done over SSH in step 5.
@@ -431,10 +444,20 @@ The bundle test checks that these lines name each registered account with the ri
 right names (pebble checks no CAA, so issuance under CAA is first proven by the staging run below).
 
 Then certificates, staging first: set `LEM_ACME_SERVER` back to staging on both instances and run
-`sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run
-`sudo /opt/lem/deploy/bin/lem-renew --renew-force` (lego 5.7.0's `run` flag, listed by its
-`--help`; forced once: the staging certificate is not due, but it must be replaced). From then on
-the timers renew.
+`sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run, on each instance:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-renew --fresh; echo "exit $?"     # must end "a new certificate (...)" and exit 0
+```
+
+Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`, which production
+refuses ("path contained an Authority Key Identifier that did not match a known issuer"), and on
+the TURN host it first slept a random 6 minutes (first deployment, 2026-11-29). `--fresh` moves
+this instance's certificate files aside (`/var/lib/lem/lego/certificates.replaced/`), issues as
+for a first certificate, and moves them back if lego fails. `lem-renew` exits non-zero whenever
+lego fails, and reloads nothing then, so the `echo` shows the outcome. By hand, the same thing is:
+move `certificates/cp.*` (CP) or `certificates/turn.*` (TURN) out of `/var/lib/lem/lego/certificates/`,
+then a plain `lem-renew`. From then on the timers renew.
 
 ## 9. Start, check before DNS, then publish
 
