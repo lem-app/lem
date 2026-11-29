@@ -2,13 +2,14 @@
 # Copyright (c) 2025 Lem
 #
 # systemd --user unit for Lem's tmux server (ADR-0004 §4.1.1). A template:
-# the installer replaces @TMUX_BIN@ with the absolute path of tmux and
-# places this file and tmux.conf; nothing here installs it.
+# the installer renders tmux's absolute path into the ExecStart= word
+# (ADR-0005 §8.1) and places this file and tmux.conf.
 #
 # The server runs in the foreground (-D) on a Lem-only socket under its own
 # RuntimeDirectory, with Lem's config. The agent never starts a tmux server
 # (every command it issues carries -N); if this unit is down, terminals are
-# "unavailable".
+# "unavailable". No NoNewPrivileges= here: it would break sudo in every
+# terminal (S-04).
 
 [Unit]
 Description=Lem terminal server (tmux)

@@ -79,7 +79,7 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "Start the agent with: lem agent run\n")
+	sayTo(stdout, "Start the agent: run lem install again to finish the installation, or systemctl --user enable --now lem-agent.service\n")
 	return 0
 }
 
