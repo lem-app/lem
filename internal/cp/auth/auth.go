@@ -16,8 +16,9 @@
 // Package auth is sign-in and sessions (ADR-0002 §4, ADR-0003 §9.4):
 // OIDC Authorization Code with PKCE, state and nonce, the CP as a
 // confidential client; a server-side session behind a __Host- cookie;
-// idle and absolute lifetimes; step-up re-authentication; sign-out that
-// revokes the session server-side before anything else.
+// idle and absolute lifetimes; step-up re-authentication, whose freshness
+// is the time of Lem's own last callback for the session (ADR-0007 §3.3);
+// sign-out that revokes the session server-side before anything else.
 //
 // Libraries: golang.org/x/oauth2 (BSD-3-Clause) for the authorization
 // request, PKCE and the code exchange, and github.com/coreos/go-oidc/v3
@@ -62,7 +63,9 @@ const (
 
 // Lifetimes and limits.
 const (
-	// StepUpMaxAge is how recent auth_time must be for approvals (§4).
+	// StepUpMaxAge is how recent the session's last successful callback
+	// (its sign-in or a later step-up) must be to approve or replace a
+	// machine (ADR-0007 §3.3, Q3).
 	StepUpMaxAge = 10 * time.Minute
 	// LoginAttemptLifetime is the preauth row's lifetime (§4).
 	LoginAttemptLifetime = 10 * time.Minute
@@ -279,15 +282,15 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
-// StepUpFresh reports whether the session authenticated within
-// StepUpMaxAge. A session whose provider never sent auth_time is never
-// fresh (Q6: fail closed).
+// StepUpFresh reports whether the session's last successful callback, its
+// sign-in or a later step-up, was within StepUpMaxAge (ADR-0007 §3.3). The
+// provider's auth_time plays no part: a stale or absent one neither blocks
+// nor grants, since the round trip proves the same thing whatever it says
+// (that this browser can complete a sign-in at that issuer for that
+// identity now). LastAuthAt is the CP's own clock, so no leeway applies.
 func (s *Service) StepUpFresh(sess store.Session) bool {
-	if sess.AuthTime == nil {
-		return false
-	}
-	age := s.now().Sub(*sess.AuthTime)
-	return age <= StepUpMaxAge && age >= -clockLeeway
+	age := s.now().Sub(sess.LastAuthAt)
+	return age >= 0 && age <= StepUpMaxAge
 }
 
 // StepUpURL is where a browser goes to re-authenticate.
@@ -456,8 +459,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, err := checkIDToken(raw, tokenExpect{
-		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash,
-		MaxAgeSent: a.StepUpSID != "", Now: now,
+		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash, Now: now,
 	})
 	if err != nil {
 		fail(failType, reasonOf(err), "", a.StepUpSID)
@@ -505,9 +507,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	}
 	value := token.Secret()
 	sess := store.Session{
-		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, CreatedAt: now, LastSeenAt: now,
+		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt:    now.Add(s.cfg.SessionIdle),
 		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
+		CreatedNetwork:   httpx.Network(ip, 24, 48),
+		CreatedAgent:     AgentSummary(r.UserAgent()),
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt
@@ -526,7 +530,8 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
 	// The step-up must come back to the session that asked for it, for the
-	// same (iss, sub), with an auth_time inside the step-up window.
+	// same (iss, sub) (R-02). Its freshness is this callback's time; the
+	// provider's auth_time is recorded for display and audit only (R-03).
 	p, err := s.Authenticate(r)
 	if err != nil || p.Session.SID != a.StepUpSID {
 		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
@@ -536,19 +541,21 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
 		return
 	}
-	if c.AuthTime == nil {
-		fail(audit.StepUpFailed, "id_token.auth_time", p.User.ID, a.StepUpSID)
-		return
-	}
-	if age := now.Sub(*c.AuthTime); age > StepUpMaxAge || age < -clockLeeway {
-		fail(audit.StepUpFailed, "auth_time.stale", p.User.ID, a.StepUpSID)
-		return
+	// The audit says whether the provider reported a fresh authentication:
+	// an issuer that ignores max_age=0 (or never asks again, as GitHub)
+	// shows here, without being refused.
+	reason := "auth_time.fresh"
+	switch {
+	case c.AuthTime == nil:
+		reason = "auth_time.absent"
+	case now.Sub(*c.AuthTime) > StepUpMaxAge:
+		reason = "auth_time.stale"
 	}
 	// The session keeps its sid (leases are tied to it) but gets a new
-	// cookie value: a privilege change rotates the bearer.
+	// cookie value: a privilege change rotates the bearer (note L8).
 	value := token.Secret()
-	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), *c.AuthTime, now, audit.Event{
-		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip,
+	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
+		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
 	}); err != nil {
 		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
 		return

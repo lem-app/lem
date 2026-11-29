@@ -39,20 +39,9 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
     await expect(confirm).toContainText(MACHINES.b);
     await confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
   };
-  let start = Date.now();
+  // A live session suffices (ADR-0007 §3.3): no re-authentication first.
+  const start = Date.now();
   await removeIt();
-  // Without a recent sign-in the CP answers reauth_required: the step-up
-  // comes back to the machine's page, and the removal is asked again.
-  const stepUp = mpage.getByRole('link', { name: 'Confirm it is you' });
-  await expect(stepUp.or(mpage.getByRole('list', { name: 'Machines' }))).toBeVisible();
-  if (await stepUp.isVisible()) {
-    console.log('removal: through the step-up');
-    await stepUp.click();
-    await mpage.locator('button[data-sub="alice"]').click();
-    await expect(mpage).toHaveURL(`${D}/machines/${old}`);
-    start = Date.now();
-    await removeIt();
-  }
   await expect(mpage).toHaveURL(`${D}/`);
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });

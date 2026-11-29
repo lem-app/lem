@@ -131,7 +131,6 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	a := auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, Now: now, OnSessionRevoked: listener,
 	})
-	hub.SetStepUp(a.StepUpFresh)
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
 	c := &Core{

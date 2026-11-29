@@ -196,6 +196,21 @@ CREATE TABLE inventories (
 	updated_at INTEGER NOT NULL
 ) STRICT;
 `},
+	{4, "sessions: the last callback's time, and where and in what the session was signed in", `
+-- ADR-0007 §3.3: re-authentication freshness is the time of the session's
+-- last successful callback (its sign-in or a later step-up), not the
+-- provider's auth_time. Every existing session gets an explicit value: its
+-- sign-in time, which is no later than its last callback, so no session
+-- becomes fresher than it was. The default 0 (1970) is never fresh.
+ALTER TABLE sessions ADD COLUMN last_auth_at INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET last_auth_at = created_at;
+-- ADR-0007 §3.4's list of recent sign-ins: the network the sign-in came
+-- from (IPv4 /24 or IPv6 /48, never the address) and a browser and OS
+-- summary from a fixed vocabulary (never the User-Agent). Unknown for
+-- sessions made before this step.
+ALTER TABLE sessions ADD COLUMN created_network TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN created_agent TEXT NOT NULL DEFAULT '';
+`},
 }
 
 func checksum(m migration) []byte {

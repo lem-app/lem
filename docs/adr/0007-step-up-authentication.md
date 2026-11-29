@@ -268,6 +268,24 @@ App (§3.1), GitHub marked email-trusted (§3.1). Each can be reversed on reques
    more than 24 hours" [P24 §2.2.3]), which means more sign-ins and a shorter life for a stolen
    cookie, which reaches shells.
 
+## 7. Implementation notes (branch `feat/sign-in`, 2026-11-28)
+
+Choices made where the text above is silent, and what was checked.
+
+- **N1. Migration 4** adds `sessions.last_auth_at`, `created_network` and `created_agent`.
+  Existing sessions get `last_auth_at = created_at`, their sign-in time: never later than their
+  true last callback, so no session becomes fresher than it was. The column's default, 0, is never
+  fresh. `created_agent` is added beside §3.4's `created_network`: the browser and OS summary
+  cannot be computed later for another session. It holds a name from a fixed vocabulary
+  (`auth.AgentSummary`), never the `User-Agent`. Both are `''` for sessions made before the step.
+- **N2. Freshness** is `0 ≤ now − last_auth_at ≤ 10 min` on the CP's own clock, with no leeway.
+  `auth_time` is still parsed when present (a malformed one is refused, as any malformed
+  NumericDate), stored on the session, and summarised in the `session.step_up` audit event's
+  reason: `auth_time.fresh`, `auth_time.stale` or `auth_time.absent`. That reason is how an
+  operator sees an issuer that ignores `max_age=0`.
+- **N3. Removal** lost its step-up check; the hub's `SetStepUp` hook went with it. The dashboard's
+  removal page and `e2e/tests/specs/revoke.spec.ts` lost their step-up branch.
+
 ---
 
 ## Appendix A. Optional passkey (revision 2, compressed; not built)

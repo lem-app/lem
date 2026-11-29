@@ -143,7 +143,6 @@ type Hub struct {
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
-	stepUpFresh      atomic.Pointer[func(store.Session) bool]
 
 	mu       sync.Mutex
 	agents   map[string]*agentSession // machine ID → its routable session
@@ -157,7 +156,7 @@ type Hub struct {
 	// beforeOpSend, if set (tests), runs just before an operation.request
 	// is queued for the agent.
 	beforeOpSend atomic.Pointer[func(*agentSession)]
-	serving  sync.WaitGroup       // the handlers of live, and what they started
+	serving      sync.WaitGroup // the handlers of live, and what they started
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
