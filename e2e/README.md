@@ -23,13 +23,26 @@ The script builds the images once (the only step with network access), then
 runs the **lanes** at once, each on its own topology with its own project name
 (`lem-e2e-<checkout id>-<random>-<lane>`) and free `172.30.x.0/24`, so lanes and
 checkouts never meet. The images are the checkout's own
-(`lem-e2e/<name>:dev-<checkout id>`, see [Disk](#disk)), and before `up` and
-before every phase the run checks that each tag still names the image ID it
-built and that every container runs it; if not, it stops with
-`IMAGE MOVED` rather than let compose recreate the topology from other images. Each lane starts its topology, checks containment, runs its phases
-in order, copies its logs to `e2e/out/<lane>/` (or `$E2E_OUT/<lane>/`; its
-output is `<lane>.log` beside it) and tears down its containers, network and
-volumes, whatever happened.
+(`lem-e2e/<name>:dev-<checkout id>`, see [Disk](#disk)). Their IDs are taken
+from the build's own metadata, and before `up`, before every phase and on each
+phase's runner the run checks that each tag still names that ID and that every
+container runs it; if not, it stops with `IMAGE MOVED` rather than let compose
+recreate the topology from other images. Each lane starts its topology, checks
+containment, runs its phases in order, copies its logs to `e2e/out/<lane>/`
+(or `$E2E_OUT/<lane>/`; its output is `<lane>.log` beside it) and tears down
+its containers, network and volumes, whatever happened.
+
+**The output directory** is emptied before a run only if these scripts made
+it: it must resolve (symlinks too) to a path strictly inside the checkout or
+a temporary directory (`/tmp`, `$TMPDIR`, `$RUNNER_TEMP`) that is not the
+checkout, `$HOME` or a parent of either, and it must carry the marker
+`.lem-harness-out`, which the scripts write into the output directory itself
+(not into parents they create). Deletion stays on one file system. An
+existing directory without the marker is refused, never deleted (an empty
+one is adopted). The one exception is the default directory (`e2e/out/`,
+`web/tests-runtime/out/`) left by a harness from before the marker: it is
+renamed to `out.old-<timestamp>/` beside it (gitignored), said in one line,
+and never deleted by the scripts; remove it when you no longer need it.
 
 | Lane | Phases |
 |---|---|
@@ -125,8 +138,8 @@ ran (so every engine, and `revoke`, are covered).
 
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
-only `restart|stop|start` of `a-agent`, `b-agent`, `edge-agent` and
-`control`, and `reenrol b-agent` (machine b's state directory moved aside, as
+only `restart` of `a-agent`, `b-agent`, `edge-agent` and `control`,
+`stop|start` of `a-agent`, `b-agent` and `control`, and `reenrol b-agent` (machine b's state directory moved aside, as
 the agent's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
@@ -182,9 +195,10 @@ those listed under *Skips*.
 | `enroll` | both machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
 | `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted |
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
-| `signout` | the host closes the live terminal within seconds; O-15, O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
+| `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
+| `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
-| `revoke` | the owner removes machine b with a terminal open: the terminal closes within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+| `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
 
@@ -258,10 +272,14 @@ The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
   and only those. `go-test.sh` runs its image by the ID it just built, and
   so does the dashboard check (its tag `lem-dashboard:local` is only a name).
   The runtime harness's project, network and addresses are fixed
-  (`lem-rt`, `172.30.232.0/24`), so its runs take turns through a host-wide
-  lock (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`), and one that finds another
-  checkout's `lem-rt` topology running without the lock waits for it rather
-  than tearing it down.
+  (`lem-rt`, `172.30.232.0/24`), so its runs take turns: through a lock file
+  (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`, waited for at most `RT_WAIT`
+  seconds, default 3600), which covers one user's runs that share `/tmp`;
+  and, for runs that do not see that file (another user, a sandbox with its
+  own `/tmp`, an older script), a check on the Docker daemon: while a
+  `lem-rt` container of another checkout is running, or Docker cannot list
+  them, the run waits and never tears it down. A short window remains
+  between that check and `up`.
 - **Build cache** lives in Lem's own BuildKit builder, `lem` (the
   docker-container driver; `LEM_BUILDER`), created on first use. Its
   garbage collection keeps it under 12 GiB (`LEM_BUILD_CACHE_MAX`), and
@@ -294,12 +312,28 @@ another checkout's things, and refuse only while their own are live:
   containers were made from its `e2e/` or `web/tests-runtime/`), go-test's
   container and network, and the images labelled with its path. Safe while
   other checkouts run.
-- `--stale`: the same for every checkout that no longer exists: a path named
-  by an `org.lem.checkout` label (or a compose working directory) that is no
-  longer a git checkout (no `.git` there), as a removed worktree leaves.
+- `--stale`: the same for every checkout that no longer exists, on positive
+  evidence only: a path named by an `org.lem.checkout` label (or a compose
+  working directory) whose parent is a searchable directory without it, or
+  that is a searchable directory without `.git`, as a removed worktree
+  leaves. A path it cannot tell about (parent missing or unreadable, as from
+  another mount namespace) is kept and listed. `--stale --dry-run` is
+  read-only and cheap: run it routinely.
 
+Per-checkout images are not removed by anything automatic: before a worktree
+is removed, run `scripts/e2e-clean.sh --mine --yes` in it, and `--stale`
+clears what removed worktrees left. Every harness run ends with one line
+giving the checkout's image count and nominal size, and that command.
+
+Every Docker listing the clean makes is checked: if one fails, it removes
+nothing and exits 1 (a failed listing must not read as "nothing running").
+`--mine` and `--stale` refuse, even with `--force`, while a chosen project
+has running containers of another checkout.
 [`scripts/e2e-clean-test.sh`](../scripts/e2e-clean-test.sh) checks those
-guards without removing anything.
+guards without removing anything, against the real daemon;
+[`scripts/harness-test.sh`](../scripts/harness-test.sh) checks them, the
+output-directory guard and `--stale`'s evidence in a container, against a
+fake `docker`.
 
 ## Debugging a failure
 

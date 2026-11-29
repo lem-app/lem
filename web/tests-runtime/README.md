@@ -18,7 +18,7 @@ collides with `e2e/` and `scripts/e2e.sh`. No published ports, no bind mounts, c
 per run; images are built with network access, the run has none. Output in `out/`. The images are
 the checkout's own (`lem-rt-<name>:local-<checkout id>`, checked before the run to be the IDs just
 built); the project and subnet are fixed, so runs from several checkouts take turns through a
-host-wide lock (`e2e/README.md`, Disk).
+lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what each covers).
 
 | Service | What |
 |---|---|

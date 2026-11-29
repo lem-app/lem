@@ -33,4 +33,16 @@ describe('ReconnectLimiter (N-30)', () => {
     expect(l.left('trm_a')).toBe(3);
     expect(l.take('trm_a')).toBe(true);
   });
+
+  it('a refund gives back the last reconnect taken, and only it', () => {
+    const l = new ReconnectLimiter(() => 1_000_000);
+    l.take('trm_a');
+    l.take('trm_a');
+    l.refund('trm_a');
+    expect(l.left('trm_a')).toBe(2);
+    l.refund('trm_a');
+    l.refund('trm_a');
+    expect(l.left('trm_a')).toBe(3);
+    expect(l.left('trm_b')).toBe(3);
+  });
 });

@@ -42,7 +42,10 @@ class FakeWS {
     this.readyState = 3;
     this.onclose?.({ code });
   }
-  send(): void {}
+  sent: string[] = [];
+  send(data: string): void {
+    this.sent.push(data);
+  }
   close(): void {
     this.drop(1000);
   }
@@ -195,5 +198,80 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     off();
     await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
     expect(FakeWS.all).toHaveLength(1);
+  });
+});
+
+describe('SignalingSocket: a close does not end the connections (D-1)', () => {
+  beforeEach(() => {
+    FakeWS.all = [];
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWS);
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('a close is announced with its code; nothing is synthesised for the connections', async () => {
+    const s = new SignalingSocket('https://app.lem.test');
+    const toConn = vi.fn();
+    s.onCid('AAAAAAAAAAAAAAAAAAAAAA', toConn);
+    const closes = vi.fn();
+    s.onClose(closes);
+    await opened(s);
+    ws(0).drop(4000);
+    expect(toConn, 'no connection.closed made up for the cid').not.toHaveBeenCalled();
+    expect(closes).toHaveBeenCalledWith(4000, true);
+    await opened(s);
+    ws(1).drop(4001);
+    expect(closes).toHaveBeenLastCalledWith(4001, false);
+    await opened(s);
+    ws(2).drop(4002);
+    expect(closes).toHaveBeenLastCalledWith(4002, false);
+    expect(toConn).not.toHaveBeenCalled();
+  });
+
+  it('reopens while a connection is registered, though no operation waits', async () => {
+    const s = new SignalingSocket('https://app.lem.test');
+    const off = s.onCid('AAAAAAAAAAAAAAAAAAAAAA', () => {});
+    const opens = vi.fn();
+    s.onOpen(opens);
+    await opened(s);
+    ws(0).drop(4000);
+    await vi.advanceTimersByTimeAsync(REOPEN_MS);
+    expect(FakeWS.all, 'a connection waits for signaling').toHaveLength(2);
+    ws(1).accept();
+    expect(opens).toHaveBeenCalledTimes(2);
+    ws(1).drop(4001);
+    await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
+    expect(FakeWS.all, 'never after 4001').toHaveLength(2);
+    off();
+    await opened(s);
+    ws(2).drop(4000);
+    await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
+    expect(FakeWS.all, 'nothing registered: no reopen').toHaveLength(3);
+  });
+
+  it('an old socket that finishes closing after a new one opened leaves the new one alone (N4)', async () => {
+    const s = new SignalingSocket('https://app.lem.test');
+    s.onCid('AAAAAAAAAAAAAAAAAAAAAA', () => {});
+    const closes = vi.fn();
+    s.onClose(closes);
+    await opened(s);
+    ws(0).readyState = 2; // CLOSING: its close event has not fired yet
+    const sent = s.send({ type: 'heartbeat', ts: 1 });
+    expect(FakeWS.all, 'a new socket for the send').toHaveLength(2);
+    ws(1).accept();
+    await sent;
+    ws(0).drop(4000);
+    expect(closes, 'the superseded socket says nothing').not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
+    expect(FakeWS.all, 'and schedules no reopen').toHaveLength(2);
+    const before = ws(1).sent.length;
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(ws(1).sent.length, "the new socket's heartbeat still runs").toBe(before + 1);
+    expect(ws(0).sent, 'none on the old one').toHaveLength(0);
   });
 });

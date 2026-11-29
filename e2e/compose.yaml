@@ -60,7 +60,8 @@ x-net: &net
 # container leaves the shells (and the app) running.
 x-machine-tmux: &machine-tmux
   <<: *common
-  build: { <<: *image, target: machine }
+  # Built once, by a-tmux: two services building one tag would leave it
+  # naming whichever build loaded last, not the ID the build recorded.
   image: lem-e2e/machine:${E2E_TAG:?}
   # The machine's containers share this one's /etc/resolv.conf.
   dns: [ "${E2E_NET}.3" ]
@@ -154,6 +155,7 @@ services:
   # ---- machine a: enrolled interactively ------------------------------------
   a-tmux:
     <<: *machine-tmux
+    build: { <<: *image, target: machine }
     hostname: machine-a
     volumes: [ "a-run:/run/user/10001" ]
     networks: { e2e: { ipv4_address: "${E2E_NET}.21" } }

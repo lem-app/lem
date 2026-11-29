@@ -28,7 +28,13 @@ set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 FILE=web/tests-runtime/fakecp/mutations.json
+# Each mutation's output goes under web/tests-runtime/out/, made here as an
+# output directory of its own (marked) so a later runtime-e2e.sh run may
+# empty it; an older unmarked one is moved aside (lem_fresh_out).
+lem_fresh_out "$REPO_ROOT/web/tests-runtime/out" "$REPO_ROOT/web/tests-runtime/out" >/dev/null || exit 1
 
 names=("$@")
 if [ "${#names[@]}" -eq 0 ]; then
