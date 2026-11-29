@@ -26,9 +26,12 @@
 #   6. a LEM_BUILDER naming a builder these scripts did not create is kept;
 #   7. a harness run that starts after the answer is seen, and refused;
 #   8. another checkout's live run: the full clean refuses, --mine ignores
-#      it, --stale (its checkout gone) lists it and refuses while it runs.
+#      it, --stale (its checkout gone) lists it and refuses while it runs;
+#   9. a live run, and a `docker` (a shim in front of the real one) whose
+#      `ps` or `volume ls` fails: every mode refuses, and plans nothing.
 # It needs an image to run (any Lem harness image, e.g. after a run) and
-# Lem's builder; it removes what it starts.
+# Lem's builder; it removes what it starts. The fuller fail-closed tests,
+# against a fake docker, are in scripts/test/harness-test.sh (container).
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -54,9 +57,21 @@ pass() { echo "clean-test: $1: ok"; }
 fail() { echo "clean-test: $1: FAILED" >&2; rc=1; }
 clean() { E2E_CLEAN_NOOP=1 scripts/e2e-clean.sh "$@" </dev/null 2>&1; }
 
+real_docker="$(command -v docker)"
+shim="$(mktemp -d)"
+cat >"$shim/docker" <<EOF
+#!/usr/bin/env bash
+# A shim for test 9: fails the subcommand in SHIM_FAIL, passes the rest on.
+case "\$1 \${2:-}" in "\$SHIM_FAIL "* | "\$SHIM_FAIL") echo "shim: docker \$* fails" >&2; exit 1 ;; esac
+exec "$real_docker" "\$@"
+EOF
+chmod +x "$shim/docker"
+
 cleanup() {
   docker rm -f "$fake-c" "$other-c" >/dev/null 2>&1
   [ -n "${build:-}" ] && kill "$build" 2>/dev/null
+  # No recursive delete: the one file, then the empty directory.
+  rm -f "$shim/docker" && rmdir "$shim"
 }
 trap cleanup EXIT
 
@@ -158,6 +173,23 @@ if grep -qx "  $gone" <<<"$out" && grep -qx "  $fake" <<<"$out" && [ "$code" -ne
 else
   fail "--stale finds a removed checkout's project, and refuses while it runs"
 fi
+docker rm -f "$fake-c" >/dev/null 2>&1
+
+# 9. A failing listing never reads as "nothing there": with a live run and
+# `docker ps` (or `volume ls`) failing, every mode refuses and plans nothing.
+docker run -d --name "$fake-c" --label "com.docker.compose.project=$fake" --entrypoint sleep "$image" 300 >/dev/null
+for sub in "ps" "volume ls"; do
+  for mode in "" --mine --stale; do
+    # shellcheck disable=SC2086
+    out="$(SHIM_FAIL="$sub" PATH="$shim:$PATH" clean $mode --yes)"
+    code=$?
+    if [ "$code" -ne 0 ] && grep -q 'failed; refusing' <<<"$out" && ! grep -q 'will remove' <<<"$out"; then
+      pass "a failing \`docker $sub\` refuses ${mode:-the full clean}"
+    else
+      fail "a failing \`docker $sub\` refuses ${mode:-the full clean}"
+    fi
+  done
+done
 docker rm -f "$fake-c" >/dev/null 2>&1
 
 # 3. No --yes, no terminal (only when nothing else is live here).

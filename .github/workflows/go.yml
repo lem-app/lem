@@ -45,3 +45,9 @@ jobs:
 
       - name: Build, vet and test in Docker (scripts/go-test.sh)
         run: ./scripts/go-test.sh
+
+      # The harness scripts' own guards (output directories, --stale, Docker
+      # listings failing closed), in a container against a fake docker.
+      - name: Harness script tests (scripts/harness-test.sh)
+        if: '!cancelled()'
+        run: ./scripts/harness-test.sh

@@ -50,10 +50,14 @@
 #
 # Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
 # overrides), this checkout's alone, so checkouts running at once never run
-# each other's code. Their IDs are recorded after the build (E2E_IMAGES,
-# handed to the lanes), and before `up` and every phase the run checks that
-# the tags still name those IDs and that every container runs them; if not,
-# it aborts rather than let compose recreate the topology from other images.
+# each other's code. Their IDs are taken from the build's own metadata
+# (E2E_IMAGES, handed to the lanes), and before `up`, before every phase and
+# on every phase's runner the run checks that the tags still name those IDs
+# and that every container runs them; if not, it aborts rather than let
+# compose recreate the topology from other images.
+#
+# The output directory (E2E_OUT, default e2e/out) is deleted before a run
+# only if these scripts made it (lem_fresh_out in scripts/lib/build.sh).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -81,7 +85,8 @@ say() { printf '==> %s\n' "$*"; }
 # as arguments (the lanes of this run, picked before their networks exist).
 pick_subnet() {
   local used n i
-  used="$(docker network inspect $(docker network ls -q) --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null | tr ' ' '\n')"
+  # A failed listing would make every /24 look free: it fails the run.
+  used="$(lem_used_subnets)" || return 1
   for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
   for i in $(seq 0 99); do
     n=$(( (RANDOM % 200) + 30 ))
@@ -93,7 +98,8 @@ pick_subnet() {
   echo "e2e: no free 172.30.x.0/24" >&2
   return 1
 }
-export E2E_NET="${E2E_NET:-$(pick_subnet)}"
+if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
+export E2E_NET
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # A watcher outside this script's process group and process tree: if the
@@ -124,6 +130,7 @@ cleanup() {
   say "tearing down $E2E_PROJECT"
   lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
+  [ -n "${E2E_LANE:-}" ] || lem_checkout_footprint
   exit "$rc"
 }
 
@@ -131,12 +138,15 @@ cleanup() {
 # compose.yaml says. A machine's agent and app containers join its tmux
 # container's namespaces (network mode container:<id>).
 check_containment() {
-  local net="${E2E_PROJECT}_e2e" bad=0 id name
+  local net="${E2E_PROJECT}_e2e" bad=0 id name ids
   if [ "$(docker network inspect --format '{{.Internal}}' "$net")" != "true" ]; then
     echo "containment: network $net is not internal" >&2
     bad=1
   fi
-  for id in $("${COMPOSE[@]}" ps --all --quiet); do
+  # A failed or empty listing fails the check: it must not pass unchecked.
+  ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
+    { echo "containment: cannot list the containers of $E2E_PROJECT" >&2; return 1; }
+  for id in $ids; do
     name="$(docker inspect --format '{{.Name}}' "$id")"
     docker inspect --format \
       '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' \
@@ -185,20 +195,30 @@ serve_requests() {
   done
 }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+# The output directory: deleted only if these scripts made it (lib/build.sh).
+OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/e2e/out")" || exit 1
 
 # The images, once per run, under this checkout's tags, with Lem's builder;
 # then what the rebuild left dangling goes, and the cache is kept bounded.
-# The IDs built are recorded for check_images.
+# The IDs are recorded for check_images from the build's own metadata
+# (lem_compose_build), not read back from the tags; an image the topology
+# names that the build did not make is recorded as not built.
 build_images() {
+  local refs r
   say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)"
   lem_builder
-  "${COMPOSE[@]}" --profile run build --builder "$LEM_BUILDER"
+  E2E_IMAGES="$(lem_compose_build "${COMPOSE[@]}" --profile run)"
+  refs="$("${COMPOSE[@]}" --profile run config --images)"
+  for r in $(sort -u <<<"$refs"); do
+    awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$E2E_IMAGES" || E2E_IMAGES="$E2E_IMAGES"$'\n'"$r -"
+  done
+  export E2E_IMAGES
   lem_after_build
-  record_images
+  printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
 }
 
+# A lane run on its own with E2E_SKIP_BUILD and no record: the tags as they
+# are now (one checkout, one harness run at a time).
 record_images() {
   E2E_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
   export E2E_IMAGES
@@ -241,6 +261,7 @@ run_lanes() {
     grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
   done
   say "wall clock: $((SECONDS - started)) s"
+  lem_checkout_footprint
   return "$rc"
 }
 
@@ -279,6 +300,9 @@ phase() {
   "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null 2>"$OUT/run-$name.err" ||
     { cat "$OUT/run-$name.err" >&2; exit 1; }
   cat "$OUT/run-$name.err" >&2
+  # The runner just made is checked too: a tag moved between the check
+  # above and `run` would give a runner of other code.
+  check_images "phase $name (its runner)"
   # The guard above should make this unreachable: compose recreating any
   # container would leave the phase testing a topology it did not enrol.
   if grep -q Recreate "$OUT/run-$name.err"; then
