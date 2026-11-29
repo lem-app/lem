@@ -1,0 +1,502 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The installer cases against a real systemd --user (ADR-0005 §11.3), run
+# by lem-installer-test-entry (entry.sh) as root, which has made the
+# throwaway user LEM_T_USER; every installer command runs as that user, in
+# a real logind session (su -l, pam_systemd). Releases are the TEST
+# releases of /srv/releases (make-releases.sh), served over HTTPS at
+# https://127.0.0.1:8443/ by lem-release-server.service.
+#
+#   bootstrap   install.sh against hostile downloads (R-01, R-02, R-03,
+#               R-05), its preconditions (root, no OpenSSL 3, FIPS), the
+#               minisign and wget paths, and truncation at every line (R-07)
+#   fresh       install.sh, then lem install, onto an enrolled machine:
+#               units, links, the agent healthy, nothing outside HOME (I-01)
+#   reinstall   the same version again: nothing restarted (I-03); a unit
+#               the user edited is kept; --enable-linger (I-05)
+#   chain       install over an older version, update with a changed unit
+#               (I-09), --rollback, a crash-looping release (I-11), a
+#               downgrade (I-08), format-change consent and the rollback
+#               floor (I-10), the terminal surviving it all (I-12)
+#   uninstall   canaries survive; nothing of Lem is left; linger as it was
+#               (I-04, I-05, I-01)
+# ---------------------------------------------------------------------------
+
+set -uo pipefail
+
+U="$LEM_T_USER"
+H="$LEM_T_HOME"
+UIDN="$(id -u "$U")"
+RUN="/run/user/$UIDN"
+REL=/srv/releases
+URL=https://127.0.0.1:8443
+LIB="$H/.local/lib/lem"
+UNITS="$H/.config/systemd/user"
+LOG=/var/log/lem-release-server.log
+TOOLS=/usr/local/lib/lem-installer-test
+fails=0
+passes=0
+ok() { echo "ok   $1"; passes=$((passes + 1)); }
+diag_on_fail=0
+diagged=0
+# The first lifecycle failure prints the diagnostics (diag, below) at once,
+# while the state that failed is still there.
+bad() {
+  echo "FAIL $1" >&2
+  fails=$((fails + 1))
+  if [ "$diag_on_fail" = 1 ] && [ "$diagged" = 0 ]; then
+    diagged=1
+    diag >&2
+  fi
+}
+# On a failure: what a log reader needs to tell the harness from the product.
+diag() {
+  echo "==> diagnostics (a case failed)"
+  local u="su -l $U -c"
+  {
+    echo "--- loginctl list-sessions / show-user"
+    loginctl list-sessions --no-pager 2>&1
+    loginctl show-user "$UIDN" --no-pager 2>&1 | grep -E '^(State|Linger|Sessions|RuntimePath)='
+    echo "--- $RUN"
+    ls -la "$RUN" "$RUN/systemd" 2>&1 | head -20
+    echo "--- systemctl status user@$UIDN.service"
+    systemctl status "user@$UIDN.service" --no-pager -n 20 2>&1
+    echo "--- systemctl --user (as the user): is-system-running, status of Lem's units, show"
+    $u 'systemctl --user is-system-running; systemctl --user status lem-agent.service lem-tmux.service --no-pager -n 30;
+      systemctl --user show lem-agent.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
+    echo "--- the rendered units"
+    cat "$UNITS/lem-agent.service" "$UNITS/lem-tmux.service" 2>&1
+    echo "--- systemd-analyze --user verify (as the user)"
+    $u "systemd-analyze --user verify $UNITS/lem-agent.service $UNITS/lem-tmux.service" </dev/null 2>&1
+    echo "--- the library"
+    ls -la "$LIB" 2>&1
+    cat "$LIB/install.json" 2>&1 | head -60
+    echo "--- the agent's state directory"
+    ls -la "$H/.local/state/lem" 2>&1
+    echo "--- journal of the user's processes (last 150 lines)"
+    journalctl --no-pager _UID="$UIDN" -n 150 2>&1
+    echo "--- journal of the user manager (last 60 lines)"
+    journalctl --no-pager -u "user@$UIDN.service" -n 60 2>&1
+    echo "--- system journal, errors (last 60 lines)"
+    journalctl --no-pager -p warning -n 60 2>&1
+  } | sed 's/^/  | /'
+}
+check() { # name, command...
+  local name="$1"
+  shift
+  if "$@"; then ok "$name"; else bad "$name"; fi
+}
+note() { echo "     $*"; }
+
+# as_user CMD...: CMD as the throwaway user, in a new login session (su -l
+# opens a PAM session; pam_systemd registers it with logind), stdin
+# /dev/null (non-interactive, as `curl | sh` is). Output to OUT.
+OUT=/var/tmp/lemt.out
+as_user() {
+  su -l "$U" -c "$(printf '%q ' "$@")" </dev/null >"$OUT" 2>&1
+}
+as_user_stdin() { su -l "$U" -c "$(printf '%q ' "$@")" >"$OUT" 2>&1; }
+said() { grep -qF -- "$1" "$OUT"; }
+show() { su -l "$U" -c "systemctl --user show $1 --property=$2 --value" </dev/null 2>/dev/null; }
+# As the user: root in the container has no CAP_SYS_PTRACE, so it cannot read
+# another user's /proc/PID/exe (the first GitHub run's "agent active" failures).
+exe_of() { runuser -u "$U" -- readlink "/proc/$1/exe" 2>/dev/null; }
+agent_pid() { show lem-agent.service MainPID; }
+tmux_pid() { show lem-tmux.service MainPID; }
+home_list() { find "$H" -printf '%P %y\n' | LC_ALL=C sort; }
+# Everything the user owns outside HOME and the user manager's runtime
+# directory (I-01: an installer run changes none of it).
+outside() {
+  find / /tmp /var/tmp /dev/shm /run -xdev \( -path "$H" -o -path "$RUN" -o -path /proc -o -path /sys \) -prune -o \
+    -uid "$UIDN" -printf '%p %y %s %T@\n' 2>/dev/null | LC_ALL=C sort -u
+}
+outside_diff() { # after an I-01 check: what changed, when anything did
+  local now
+  now="$(outside)"
+  [ "$now" = "$base_outside" ] && return 0
+  note "outside HOME (- before, + now):"
+  diff <(echo "$base_outside") <(echo "$now") | grep '^[<>]' | sed 's/^</       | -/; s/^>/       | +/' | head -n 40
+}
+tree_sum() { # a digest of the installation: library, units, config
+  find "$LIB" "$UNITS" "$H/.config/lem" "$H/.local/bin" -xdev \( -type f -o -type l \) 2>/dev/null | LC_ALL=C sort |
+    while read -r f; do
+      if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; else echo "$f $(sha256sum <"$f" | cut -c1-16)"; fi
+    done | sha256sum | cut -c1-16
+}
+current() { readlink "$LIB/current" 2>/dev/null; }
+previous() { readlink "$LIB/previous" 2>/dev/null; }
+agent_on() { # VERSION: active, its MainPID's executable inside VERSION/
+  local pid
+  [ "$(show lem-agent.service ActiveState)" = active ] || return 1
+  pid="$(agent_pid)"
+  [ "${pid:-0}" -gt 0 ] && case "$(exe_of "$pid")" in "$LIB/$1/lem") return 0 ;; esac
+  return 1
+}
+dump() { note "output:"; sed 's/^/       | /' "$OUT" | tail -n "${1:-15}"; }
+
+setup() {
+echo "==> waiting for the release server"
+for _ in $(seq 1 50); do curl -fsS -o /dev/null "$URL/install.sh" 2>/dev/null && break; sleep 0.2; done
+check "the release server answers over HTTPS, trusted through the test CA" curl -fsS -o /dev/null "$URL/install.sh"
+check "/tmp is mounted noexec (staging must not need it, R-07)" bash -c 'findmnt -no OPTIONS /tmp | tr , "\n" | grep -qx noexec'
+
+if [ "${LEM_T_BOOTSTRAP_ONLY:-}" = 1 ]; then
+  note "BOOTSTRAP-ONLY: systemd is not booted; install.sh's cases, with a stub systemctl that answers only --user is-system-running"
+else
+diag_on_fail=1 # systemd is PID 1: a failure from here on prints the diagnostics
+# A login session that stays open, as a logged-in user's would, so the user
+# manager runs between the commands below (and linger is not needed).
+systemd-run --quiet --unit="lemt-session" su -l "$U" -c 'exec sleep infinity'
+for _ in $(seq 1 100); do [ -S "$RUN/systemd/private" ] && break; sleep 0.2; done
+check "a logind session of the throwaway user, and its user manager" test -S "$RUN/systemd/private"
+check "the user manager is running (systemctl --user is-system-running)" bash -c \
+  "su -l $U -c 'systemctl --user is-system-running' </dev/null | grep -Eqx 'running|degraded'"
+fi
+
+# Canaries (I-04), planted before anything of Lem.
+su -l "$U" -c 'mkdir -p ~/.lem ~/.ssh ~/.config/systemd/user && echo keep >~/.lem/keep && echo "ssh-ed25519 AAAA canary" >~/.ssh/authorized_keys &&
+  echo "set -g prefix C-a # canary" >~/.tmux.conf && printf "[Service]\nExecStart=/bin/true\n" >~/.config/systemd/user/foreign.service' </dev/null
+
+}
+
+case_bootstrap() {
+# ==== bootstrap: install.sh against hostile downloads =======================================
+echo "==> bootstrap"
+mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2"
+printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
+printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
+printf '#!/bin/sh\ncase "$1" in pkeyutl) exit 0;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/okssl/openssl"
+chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl" "$TOOLS/okssl/openssl"
+# A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
+# the restricted cases.
+for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
+  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2; do ln -sf "$p" "$TOOLS/$d/$t"; done
+done
+ln -sf "$(command -v wget)" "$TOOLS/wget/wget"
+ln -sf "$(command -v curl)" "$TOOLS/nossl/curl"
+ln -sf "$(command -v curl)" "$TOOLS/fips/curl"
+ln -sf "$(command -v curl)" "$TOOLS/okssl/curl"
+ln -sf /usr/bin/openssl "$TOOLS/wget/openssl"
+ln -sf /usr/bin/openssl "$TOOLS/wget2/openssl"
+# A wget that is not GNU Wget 1.x (wget2 is /usr/bin/wget on current Fedora): F-3.
+printf '#!/bin/sh\ncase "$1" in --version) echo "GNU Wget2 2.1.0 - multithreaded metalink/file/website downloader";; *) exec /usr/bin/wget "$@";; esac\n' >"$TOOLS/wget2/wget"
+chmod 0755 "$TOOLS/wget2/wget"
+chmod -R a+rX "$TOOLS"
+
+before_home="$(home_list)"
+before_log="$(wc -l <"$LOG")"
+hostile() { # name, release dir, expected message, [env...]
+  local name="$1" dir="$2" want="$3"
+  shift 3
+  if as_user env LEM_DOWNLOAD_URL="$URL/$dir" "$@" sh "$REL/install.sh"; then
+    bad "install.sh: $name: refused  [it succeeded]"
+    dump
+  elif ! said "$want"; then
+    bad "install.sh: $name: refused because \"$want\""
+    dump
+  elif [ "$(home_list)" != "$before_home" ]; then
+    bad "install.sh: $name: refused, and HOME is as it was  [$(diff <(echo "$before_home") <(home_list) | head -5 | tr '\n' ' ')]"
+  else
+    ok "install.sh: $name: refused (\"$want\"), nothing left in HOME"
+  fi
+}
+hostile "a tarball with one byte changed (R-01)" h-tampered "does not have the signed SHA-256"
+hostile "a manifest signed by another key (R-02)" h-wrong-key "signed by another key"
+hostile "a truncated manifest (R-03)" h-truncated "does not verify with the pinned key"
+hostile "a legacy Ed signature (R-02)" h-legacy "legacy algorithm"
+hostile "a trusted comment changed (global signature)" h-comment "trusted comment's signature does not verify"
+hostile "no tarball for this architecture (R-05)" h-no-arch "has no single lem_0.1.0_linux_"
+hostile "another version than asked for" h-other-version "is for version 0.2.0, not 0.1.0" LEM_VERSION=v0.1.0
+hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
+hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
+hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
+hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
+# S-1: a server announcing no size and never ending; the download stops
+# at the bound, curl (no Content-Length, so --max-filesize does not act
+# on the floor's curls) and wget alike.
+bounded() { # name: the server's last endless response was cut short by the client
+  local n
+  n="$(grep -o 'endless [^ ]* served [0-9]* bytes' "$LOG" | tail -n 1 | awk '{print $4}')"
+  check "install.sh: $1: the client stopped reading early (${n:-?} of 256 MiB sent)" test "${n:-268435456}" -lt 33554432
+}
+hostile "an endless manifest of unannounced size (curl, S-1)" endless "lem-release.txt is larger than 16384 bytes"
+sleep 1
+bounded "an endless manifest of unannounced size (curl, S-1)"
+hostile "an endless manifest of unannounced size (wget, S-1)" endless "lem-release.txt is larger than 16384 bytes" PATH="$TOOLS/wget"
+sleep 1
+bounded "an endless manifest of unannounced size (wget, S-1)"
+# S-2: an https→http redirect; curl refuses to follow it, wget's is caught.
+hostile "a redirect to http:// (curl, S-2)" redirect-http/v0.1.0 "could not download"
+hostile "a redirect to http:// (wget, S-2)" redirect-http/v0.1.0 "redirected to plain http://" PATH="$TOOLS/wget"
+# F-3: a wget whose log format the redirect check cannot rely on is refused,
+# before anything is downloaded (it would otherwise fetch v0.1.0 here).
+hostile "a wget that is not GNU Wget 1.x (wget2, F-3)" v0.1.0 "is not GNU Wget 1.x" PATH="$TOOLS/wget2"
+# S-3: a pkeyutl that exits 0 without its success line is no verdict.
+hostile "an openssl pkeyutl that exits 0 without saying so (S-3)" h-truncated "does not verify with the pinned key" PATH="$TOOLS/okssl"
+if command -v minisign >/dev/null; then
+  hostile "the minisign path: another key" h-wrong-key "signed by another key" LEM_VERIFIER=minisign
+  hostile "the minisign path: a truncated manifest" h-truncated "minisign: the manifest's signature does not verify" LEM_VERIFIER=minisign
+  hostile "the minisign path: a good signature, then the tampered tarball" h-tampered "does not have the signed SHA-256" LEM_VERIFIER=minisign
+else
+  note "minisign is not packaged here: its path is covered on Debian and Ubuntu"
+fi
+# A signature failure never fetches the tarball: nothing unverified is
+# downloaded past the manifest.
+check "install.sh: no tarball was fetched for a manifest that failed verification" bash -c \
+  "! tail -n +$((before_log + 1)) $LOG | grep -E 'GET [a-z]+ /h-(wrong-key|truncated|legacy|comment)/lem_'"
+# As root: refused, nothing written under /root.
+if (cd / && LEM_DOWNLOAD_URL="$URL/v0.1.0" HOME=/root sh "$REL/install.sh" >"$OUT" 2>&1); then
+  bad "install.sh: as root: refused"
+else
+  check "install.sh: as root: refused, nothing under /root/.local" bash -c "grep -q 'refusing to run as root' $OUT && test ! -e /root/.local/lib/lem"
+fi
+
+# R-07: every prefix ending at a line boundary, and every byte prefix of
+# the last line, executes nothing: no request, nothing in HOME.
+lines="$(wc -l <"$REL/install.sh")"
+log_now="$(wc -l <"$LOG")"
+trunc_bad=0
+for k in $(seq 0 $((lines - 1))); do
+  head -n "$k" "$REL/install.sh" | as_user_stdin env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh
+  [ "$(home_list)" = "$before_home" ] || { trunc_bad=1; note "prefix of $k lines changed HOME"; break; }
+done
+lastlen="$(tail -n 1 "$REL/install.sh" | wc -c)"
+total="$(wc -c <"$REL/install.sh")"
+for c in $(seq "$((total - lastlen))" "$((total - 2))"); do
+  head -c "$c" "$REL/install.sh" | as_user_stdin env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh
+  [ "$(home_list)" = "$before_home" ] || { trunc_bad=1; note "a prefix of $c bytes changed HOME"; break; }
+done
+check "install.sh truncated at each of its $lines line boundaries, and inside its last line, executes nothing (R-07)" \
+  test "$trunc_bad" = 0 -a "$(wc -l <"$LOG")" = "$log_now"
+
+}
+
+case_lifecycle() {
+# ==== fresh install ===========================================================================
+echo "==> fresh: install.sh onto an enrolled machine"
+as_user lem-installer-fixture enroll || { bad "the enrollment fixture"; dump; }
+base_home="$(home_list)"
+base_outside="$(outside)"
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"; then
+  ok "install.sh installed 0.1.0 (via lem install --release-dir)"
+else
+  bad "install.sh installed 0.1.0"
+  dump 30
+fi
+check "fresh: install.sh verified the release before the hand-over" said "verified release 0.1.0 (2025-11-29), signed by key 2D44DC0FC8A4922B"
+check "fresh: current -> 0.1.0, no previous" test "$(current)" = 0.1.0 -a -z "$(previous)"
+check "fresh: lem-tmux.service active" test "$(show lem-tmux.service ActiveState)" = active
+check "fresh: lem-agent.service active, running $LIB/0.1.0/lem" agent_on 0.1.0
+check "fresh: ~/.local/bin/lem -> current/lem, which says it is 0.1.0 and a test build" bash -c \
+  "test \"\$(readlink $H/.local/bin/lem)\" = $LIB/current/lem && su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'lem 0.1.0' &&
+   su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'TEST BUILD'"
+check "fresh: the units are rendered with absolute paths (lem, tmux)" bash -c \
+  "grep -qx 'ExecStart=\"$LIB/current/lem\" agent run' $UNITS/lem-agent.service &&
+   grep -q '^Environment=\"LEM_TMUX_BIN=/usr/bin/tmux\"' $UNITS/lem-agent.service &&
+   grep -q '^ExecStart=\"/usr/bin/tmux\" -D' $UNITS/lem-tmux.service"
+check "fresh: the staging directory is gone" bash -c "! ls -d $LIB/.staging-* 2>/dev/null"
+check "fresh: the library is 0700" test "$(stat -c %a "$LIB")" = 700
+check "fresh: linger was not enabled without consent (I-05)" bash -c "test ! -e /var/lib/systemd/linger/$U && grep -q 'Linger left off' $OUT"
+pid="$(agent_pid)"
+check "fresh: the agent runs with NoNewPrivs (S-04)" grep -qx $'NoNewPrivs:\t1' "/proc/$pid/status"
+check "fresh: install.json records the directories install.sh made" bash -c \
+  "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
+check "fresh: nothing outside HOME changed (I-01)" test "$(outside)" = "$base_outside"
+outside_diff
+check "fresh: ~/.tmux.conf was not read: the server runs Lem's config (S-08)" bash -c \
+  "su -l $U -c 'tmux -S $RUN/lem-tmux/tmux.sock show -g prefix' </dev/null | grep -q 'C-b'"
+
+# ==== reinstall ===================================================================================
+echo "==> reinstall"
+a0="$(agent_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "reinstall: lem install of the same version"; else bad "reinstall: lem install of the same version"; dump; fi
+check "reinstall: nothing restarted, nothing rewritten (I-03)" test "$(agent_pid)" = "$a0" -a "$(tmux_pid)" = "$t0" -a "$(tree_sum)" = "$s0"
+# S-2 (review installer-core-1): an agent that crash-looped into its start
+# limit before the user runs lem install again recovers. Not a test of
+# reset-failed: `systemctl --user enable --now` reloads the manager first,
+# and a reload rebuilds every unit with fresh start-limit counters
+# (systemd 249 and 252; notes §P). The agent is made to crash by a broken
+# enrollment.json, then the file is put back. The copy is root's (no -p):
+# a file of the user's outside HOME would break I-01's whole-run check.
+ENR="$H/.local/state/lem/enrollment.json"
+cp "$ENR" /var/tmp/lemt-enrollment.json
+su -l "$U" -c "printf '{}\n' >$ENR" </dev/null
+su -l "$U" -c 'systemctl --user restart lem-agent.service' </dev/null 2>/dev/null
+for _ in $(seq 1 60); do [ "$(show lem-agent.service ActiveState)" = failed ] && break; sleep 1; done
+check "reinstall: the broken agent crash-looped into its start limit [$(show lem-agent.service ActiveState), restarts=$(show lem-agent.service NRestarts)]" \
+  test "$(show lem-agent.service ActiveState)" = failed
+cat /var/tmp/lemt-enrollment.json >"$ENR" && rm -f /var/tmp/lemt-enrollment.json
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then
+  check "reinstall: an agent failed at its start limit is started again (S-2)" agent_on 0.1.0
+else
+  bad "reinstall: an agent failed at its start limit is started again (S-2)"
+  dump 20
+fi
+cp "$UNITS/lem-tmux.service" /var/tmp/lem-tmux.orig
+echo "# edited by the user" >>"$UNITS/lem-tmux.service"
+as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
+check "reinstall: a unit the user edited is reported and kept (I-03)" bash -c \
+  "grep -q 'lem-tmux.service' $OUT && grep -qx '# edited by the user' $UNITS/lem-tmux.service"
+cp /var/tmp/lem-tmux.orig "$UNITS/lem-tmux.service"
+chown "$U:$U" "$UNITS/lem-tmux.service"
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --enable-linger; then ok "reinstall: --enable-linger"; else bad "reinstall: --enable-linger"; dump; fi
+check "linger: enabled with consent, by logind, as the user (I-05)" bash -c \
+  "test -e /var/lib/systemd/linger/$U && test \"\$(loginctl show-user $UIDN --property=Linger --value)\" = yes"
+check "linger: recorded as enabled by Lem" grep -q '"linger_enabled_by_lem": true' "$LIB/install.json"
+
+# ==== the update chain ===========================================================================
+echo "==> chain"
+SOCK="$RUN/lem-tmux/tmux.sock"
+su -l "$U" -c "tmux -S $SOCK new-session -d -s lemt 'sleep 1000000'" </dev/null
+shell_pid="$(su -l "$U" -c "tmux -S $SOCK display-message -p -t lemt '#{pane_pid}'" </dev/null)"
+check "chain: a shell in Lem's terminal server" test "${shell_pid:-0}" -gt 0
+t0="$(tmux_pid)"
+alive() { kill -0 "$shell_pid" 2>/dev/null && [ "$(tmux_pid)" = "$t0" ]; }
+
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.2.0" sh "$REL/install.sh"; then ok "chain: install.sh over 0.1.0 installs 0.2.0 (an update, D1)"; else bad "chain: install.sh over 0.1.0 installs 0.2.0"; dump 30; fi
+check "chain: current 0.2.0, previous 0.1.0, the agent healthy on 0.2.0" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.2.0 -a \"\$(readlink $LIB/previous)\" = 0.1.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
+check "chain: the shell and the terminal server survived (I-12)" alive
+
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.3.0"; then ok "chain: lem update to 0.3.0"; else bad "chain: lem update to 0.3.0"; dump 30; fi
+check "chain: 0.3.0's changed agent unit is placed (I-09)" grep -q 'this release changed its agent unit' "$UNITS/lem-agent.service"
+check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health check" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
+check "chain: the agent healthy on 0.3.0" agent_on 0.3.0
+check "chain: the shell survived (I-12)" alive
+
+if as_user "$H/.local/bin/lem" update --rollback; then ok "chain: lem update --rollback"; else bad "chain: lem update --rollback"; dump 30; fi
+check "chain: rolled back: current 0.2.0, the agent healthy on 0.2.0" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
+check "chain: the rollback re-rendered 0.2.0's units over 0.3.0's" bash -c "! grep -q 'this release changed its agent unit' $UNITS/lem-agent.service"
+check "chain: 0.3.0 is kept, marked failed" bash -c "test -x $LIB/0.3.0/lem && grep -A1 '\"0.3.0\"' $LIB/install.json | grep -q '\"failed\": true'"
+check "chain: the shell survived (I-12)" alive
+
+# One case name for every way this can go wrong (the planted-defect run
+# names it): the update must fail, and say it rolled back. The health check
+# fails as soon as 0.4.0 hits its start limit (about 10 s), so the
+# rollback's start falls inside the 60 s start-limit window: without its
+# reset-failed, systemd refuses it ("start request repeated too quickly").
+crash_start=$SECONDS
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.4.0-crash"; then
+  bad "chain: a crash-looping 0.4.0 is rolled back (I-11)  [the update reported success]"
+  dump
+else
+  check "chain: a crash-looping 0.4.0 is rolled back (I-11)" said "rolled back to 0.2.0"
+  said "rolled back to 0.2.0" || dump 30
+fi
+check "chain: ... within the start-limit window, not after the 60 s health timeout ($((SECONDS - crash_start)) s)" \
+  test "$((SECONDS - crash_start))" -lt 50
+check "chain: after the crash, current 0.2.0 and the old agent healthy" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
+check "chain: lem status reports the failed update" bash -c \
+  "su -l $U -c '~/.local/bin/lem status' </dev/null | grep -q 'update to 0.4.0 failed'"
+check "chain: the shell survived the crash and the rollback (I-12)" alive
+
+s0="$(tree_sum)" a0="$(agent_pid)"
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0"; then bad "chain: an older release is refused (I-08)"; else check "chain: an older release is refused (I-08)" said "older"; fi
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0" --allow-downgrade; then bad "chain: --allow-downgrade without a terminal is refused (I-08)"; else ok "chain: --allow-downgrade without a terminal is refused (I-08)"; fi
+check "chain: the refusals changed nothing" test "$(tree_sum)" = "$s0" -a "$(agent_pid)" = "$a0"
+
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.5.0-format"; then
+  bad "chain: a format change without consent is refused (I-10)"
+else
+  check "chain: a format change without consent is refused (I-10)" said "persisted format"
+fi
+check "chain: ... before anything changed" test "$(tree_sum)" = "$s0" -a "$(agent_pid)" = "$a0"
+if as_user "$H/.local/bin/lem" update --from "$REL/v0.5.0-format" --accept-format-change; then
+  bad "chain: the migrating 0.5.0 crashes and cannot be rolled back"
+else
+  check "chain: the floor refuses the rollback across the format change (I-10)" said "cannot roll back across a format change"
+fi
+# §8.3: after the refusal the failed version, the only binary that reads
+# those files, is started again. It hit its start limit seconds ago, and
+# nothing reloads the manager in between, so only reset-failed lets that
+# start through.
+check "chain: the failed 0.5.0 was started again after the refusal (reset-failed, I-10)" bash -c "! grep -q 'starting it again failed' $OUT"
+check "chain: the failed 0.5.0 stays current; state.json keeps schema 2" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.5.0 && grep -q '\"schema\": 2' $H/.local/state/lem/state.json"
+check "chain: lem status (0.2.0's binary) says why" bash -c \
+  "su -l $U -c '$LIB/0.2.0/lem status' </dev/null | grep -q 'cannot roll back across a format change'"
+# S-05: started again after reset-failed, it crash-loops into its start
+# limit and then stays stopped. systemd 252 reports a limit reached by an
+# automatic restart as Result=exit-code ("Start request repeated too
+# quickly" in the journal), not start-limit-hit (the first GitHub run), so
+# the check is the outcome: failed, and no further restart.
+s05() { echo "$(show lem-agent.service ActiveState) restarts=$(show lem-agent.service NRestarts)"; }
+for _ in $(seq 1 60); do case "$(s05)" in failed\ *) break ;; esac; sleep 1; done
+first="$(s05)"
+sleep 6
+second="$(s05)"
+check "chain: the crash-looping agent stops at its start limit and stays stopped (S-05) [$first, then $second]" \
+  bash -c "case '$first' in failed\ *) test '$second' = '$first' ;; *) false ;; esac"
+check "chain: the shell survived (I-12)" alive
+
+# ==== uninstall ==================================================================================
+echo "==> uninstall"
+if as_user "$LIB/0.2.0/lem" uninstall --yes --disable-linger; then ok "uninstall: lem uninstall --yes --disable-linger"; else bad "uninstall"; dump 30; fi
+check "uninstall: both units are gone from the user manager" bash -c \
+  "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p LoadState --value' </dev/null)\" = not-found &&
+   test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found"
+check "uninstall: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
+check "uninstall: the canaries survive (I-04)" bash -c \
+  "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
+check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
+check "uninstall: linger disabled, as Lem had enabled it (I-05)" test ! -e "/var/lib/systemd/linger/$U"
+left="$(comm -13 <(echo "$base_home") <(home_list) | grep -v '^\.local/state/lem/' || true)"
+check "uninstall: nothing of Lem is left in HOME (only the agent's state)" test -z "$left"
+[ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
+gone="$(comm -23 <(echo "$base_home") <(home_list) || true)"
+check "uninstall: nothing that was there before the install is gone" test -z "$gone"
+[ -z "$gone" ] || note "gone: $(tr '\n' ' ' <<<"$gone")"
+check "uninstall: nothing outside HOME changed over the whole run (I-01)" test "$(outside)" = "$base_outside"
+outside_diff
+
+systemctl stop lemt-session >/dev/null 2>&1 || true
+}
+
+# R-10: a published release, downloaded by release-verify.yml and copied
+# into /srv/releases/shipped/, through its own install.sh (which pins the
+# production key) up to the hand-over. Without systemd lem install then
+# stops at its preflight, which is expected here.
+case_shipped() {
+  echo "==> shipped: the downloaded release through its own install.sh (R-10)"
+  local v id stage
+  v="$(sed -n '2s/^version //p' "$REL/shipped/lem-release.txt")"
+  as_user env LEM_DOWNLOAD_URL="$URL/shipped" LEM_VERSION="$v" sh "$REL/shipped/install.sh"
+  check "shipped: install.sh verified $v with the key it pins" said "verified release $v ("
+  check "shipped: ... and handed over to the verified lem install" said "install --release-dir"
+  id="$(sed -n 's/.*signed by key \([0-9A-F]\{16\}\)$/\1/p' "$OUT" | head -n 1)"
+  stage="$(find "$LIB" -maxdepth 1 -name '.staging-*' | head -n 1)"
+  check "shipped: the shipped lem is no test build and pins exactly that key ($id)" bash -c \
+    "test -n '$id' && test -x '$stage/lem' && test \"\$(su -l $U -c '$stage/lem version --keys' </dev/null)\" = '$id' &&
+     ! su -l $U -c '$stage/lem version' </dev/null | grep -q 'TEST BUILD'"
+}
+
+sections=("$@")
+[ "${#sections[@]}" -gt 0 ] || sections=(bootstrap lifecycle)
+setup
+for s in "${sections[@]}"; do
+  case "$s" in
+    bootstrap) case_bootstrap ;;
+    shipped) case_shipped ;;
+    lifecycle) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the lifecycle cases need systemd"; continue; }; case_lifecycle ;;
+    *) bad "unknown section $s" ;;
+  esac
+done
+[ "$fails" = 0 ] || [ "$diagged" = 1 ] || diag
+echo "installer-test: $passes passed, $fails failed"
+[ "$fails" = 0 ]

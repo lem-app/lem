@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -31,6 +32,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/enroll"
@@ -53,6 +55,8 @@ type installDeps struct {
 	clock    install.Clock
 	prompt   install.Prompter
 	enroller func(issuer, account, tenant string) install.Enroller
+	http     *http.Client // fetches releases (lem update without --from)
+	download string       // LEM_DOWNLOAD_URL: a mirror directory, https only
 }
 
 // errTestBinary: the real system is never driven from a test binary.
@@ -97,7 +101,24 @@ func productionDeps(stdin io.Reader, stdout io.Writer) (*installDeps, error) {
 		enroller: func(issuer, account, tenant string) install.Enroller {
 			return &cliEnroller{in: stdin, out: stdout, issuer: issuer, account: account, tenant: tenant}
 		},
+		http:     releaseClient(),
+		download: os.Getenv("LEM_DOWNLOAD_URL"),
 	}, nil
+}
+
+// releaseClient fetches releases: system roots, the environment's proxy,
+// bounded waits. The installer itself keeps redirects on https and bounds
+// every body (internal/install/fetch.go).
+func releaseClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			TLSHandshakeTimeout:   30 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+			ForceAttemptHTTP2:     true,
+		},
+	}
 }
 
 // execRunner runs real commands. It refuses inside a test binary: Go tests
@@ -186,6 +207,7 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 		Arch: runtime.GOARCH, Version: version, Self: d.self, Keys: d.keys,
 		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
 		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
+		HTTP: d.http, Download: d.download,
 	}
 }
 
@@ -215,8 +237,8 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&iopt.AllowDowngrade, "allow-downgrade", false, "over a newer version: allow it (needs an interactive yes)")
 		fs.BoolVar(&iopt.Force, "force", false, "replace unit files you changed (after a yes)")
 	case "update":
-		fs.StringVar(&uopt.Version, "version", "", "the release in --from must be this version (vX.Y.Z)")
-		fs.BoolVar(&uopt.Check, "check", false, "report the release in --from against the installed one")
+		fs.StringVar(&uopt.Version, "version", "", "with --from: the release there must be this version; without: fetch this release (vX.Y.Z), not the latest")
+		fs.BoolVar(&uopt.Check, "check", false, "report the latest release (or the one in --from) against the installed one")
 		fs.BoolVar(&uopt.Rollback, "rollback", false, "roll back to the previous version")
 		fs.BoolVar(&uopt.AllowDowngrade, "allow-downgrade", false, "allow an older release (needs an interactive yes)")
 		fs.BoolVar(&uopt.AcceptFormatChange, "accept-format-change", false, "accept an update that changes a persisted format (no automatic rollback)")

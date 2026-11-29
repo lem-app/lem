@@ -51,8 +51,11 @@ type Systemd interface {
 	ResetFailed(ctx context.Context, unit string) error
 	Show(ctx context.Context, unit string) (UnitStatus, error)
 	// Verify runs `systemd-analyze --user verify` on the given unit files
-	// together; only errors refuse.
-	Verify(ctx context.Context, paths []string) error
+	// together, with XDG_RUNTIME_DIR set to runtimeDir, an empty private
+	// directory of the installer's (systemd 249 binds its test manager's
+	// private socket at $XDG_RUNTIME_DIR/systemd/private, replacing the
+	// running user manager's); only errors refuse.
+	Verify(ctx context.Context, runtimeDir string, paths []string) error
 	// Linger reports logind's Linger for this user.
 	Linger(ctx context.Context) (bool, error)
 	// SetLinger runs `loginctl enable-linger` or `disable-linger` as the

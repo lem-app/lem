@@ -527,6 +527,28 @@ func behave(fn func(v string) installtest.Agent) func(string) installtest.Agent 
 // I-11: a release that never stays up is rolled back after reset-failed;
 // the old version comes up healthy under its own re-rendered units, even
 // when the new unit file is one it cannot run under.
+// A failed agent unit (no restart coming: its start limit reached, or an
+// exit status it is not restarted after) fails the health check at once,
+// not after the 60 s timeout, so the rollback's start falls inside the
+// start-limit window and depends on its reset-failed (the lifecycle plant
+// run on GitHub: a rollback 60 s later got past the limit anyway).
+func TestHealthFailsAtOnceWhenTheAgentFailed(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"}
+	})
+	start := m.Clock.Now()
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "failed and is not restarting") {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	// The rollback's own health check takes its 20 s of stability; the
+	// failed version must not have used the 60 s timeout before it.
+	if took := m.Clock.Now().Sub(start); took >= 60*time.Second {
+		t.Fatalf("the update took %s of the clock: the failed unit waited out the timeout", took)
+	}
+}
+
 func TestRollbackOnCrash(t *testing.T) {
 	m := installed(t, "0.1.0")
 	oldAgent := m.Read(".config/systemd/user/lem-agent.service")
@@ -908,6 +930,67 @@ func TestNewerRecordChangesNothing(t *testing.T) {
 	}
 	if !maps.Equal(before, m.Snapshot()) {
 		t.Fatal("a newer install.json was overridden")
+	}
+}
+
+// systemd 249's systemd-analyze --user verify rebinds
+// $XDG_RUNTIME_DIR/systemd/private (the fake does the same): the installer
+// gives it a private runtime directory inside its staging directory, so
+// the running user manager's socket is never touched, and removes what the
+// verifier left, by name (the first installer run on GitHub: Ubuntu 22.04's
+// user manager became unreachable after the first verify).
+func TestVerifyNeverTouchesTheUserManagersSocket(t *testing.T) {
+	m := installtest.NewMachine(t)
+	private := filepath.Join(m.L.RuntimeDir, "systemd", "private")
+	inode := func() uint64 {
+		var st syscall.Stat_t
+		if err := syscall.Lstat(private, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Ino
+	}
+	before := inode()
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if got := inode(); got != before {
+		t.Fatal("the user manager's private socket was replaced by systemd-analyze verify")
+	}
+	if len(m.Sys.VerifyRuntimeDirs) != 2 {
+		t.Fatalf("verify runs: %v", m.Sys.VerifyRuntimeDirs)
+	}
+	for _, d := range m.Sys.VerifyRuntimeDirs {
+		if !strings.HasPrefix(d, m.L.Lib()+"/.staging-") || strings.HasPrefix(d, m.L.RuntimeDir) {
+			t.Fatalf("verify's runtime directory %s is not the installer's own", d)
+		}
+	}
+	if names, _ := filepath.Glob(lib(m, ".staging-*")); len(names) != 0 {
+		t.Fatalf("staging left: %v", names)
+	}
+}
+
+// A run killed during verify leaves render/runtime/systemd/private; the
+// next run removes it with the rest of the marked staging directory.
+func TestVerifyRuntimeLeftoverIsRemoved(t *testing.T) {
+	m := installed(t, "0.1.0")
+	sd := lib(m, ".staging-abc/render/runtime/systemd")
+	if err := os.MkdirAll(sd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mknod(filepath.Join(sd, "private"), syscall.S_IFSOCK|0o755, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lib(m, ".staging-abc/.lem-staging"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(lib(m, ".staging-abc")); !os.IsNotExist(err) {
+		t.Fatalf("the leftover is still there: %v", err)
 	}
 }
 

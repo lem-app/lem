@@ -16,9 +16,13 @@
 package install
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // templates reads version v's units/ as it was written (each file's hash
@@ -94,10 +98,50 @@ func (s *session) verifyUnits(st *staging, v, tmux string) error {
 		}
 		paths = append(paths, rd.join(n))
 	}
-	if err := s.in.Systemd.Verify(s.ctx, paths); err != nil {
-		return refuse(ErrVerify, fmt.Sprintf("systemd-analyze --user verify refused version %s's units: %v", v, err),
+	// The verifier's own runtime directory, empty and private: never the
+	// user manager's (systemd 249 rebinds $XDG_RUNTIME_DIR/systemd/private,
+	// cutting the running user manager off). Removed by name afterwards.
+	if err := rd.mkdir(verifyRuntime); err != nil {
+		return err
+	}
+	verr := s.in.Systemd.Verify(s.ctx, rd.join(verifyRuntime), paths)
+	if err := removeVerifyRuntime(rd); err != nil {
+		return err
+	}
+	if verr != nil {
+		return refuse(ErrVerify, fmt.Sprintf("systemd-analyze --user verify refused version %s's units: %v", v, verr),
 			"nothing was changed; stay on the installed version and report it")
 	}
+	return nil
+}
+
+// verifyRuntime is the verifier's runtime directory inside render/.
+const verifyRuntime = "runtime"
+
+// removeVerifyRuntime removes, by name only, what systemd-analyze --user
+// verify leaves in its runtime directory (systemd/, and systemd/private as
+// a socket on systemd 249 and on RHEL 9's 252), then the directory itself.
+// Anything else in it is left, and so is the directory.
+func removeVerifyRuntime(rd *dir) error {
+	rt, err := rd.sub(verifyRuntime)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer rt.close()
+	if sd, err := rt.sub("systemd"); err == nil {
+		if st, ok, _ := sd.lstat("private"); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+			if err := sd.unlink("private"); err != nil {
+				sd.close()
+				return err
+			}
+		}
+		sd.close()
+		_, _ = rt.rmdir("systemd")
+	}
+	_, _ = rd.rmdir(verifyRuntime)
 	return nil
 }
 

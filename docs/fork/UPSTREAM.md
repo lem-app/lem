@@ -330,6 +330,25 @@ modified import). Outside the ledger: `go.mod` lists `golang.org/x/crypto`
 (BLAKE2b) as a direct requirement; it was already an indirect one at the
 same version.
 
+### `feat(release): lem-control version, and the release pipeline (ADR-0005 §4.2)`
+
+Reason: ADR-0005 §4.2 and §12: the control-plane tarball ships (Q7, the
+owner's answer of 2026-11-28), and `lem-control version` prints the version
+and commit the release build sets with `-ldflags -X`. `cmd/lem-control/main.go`
+is on the `scripts/fork-upstream.sh map` list, although nothing of the
+upstream main remains in it (`cp: the live control plane`).
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `main` first hands `os.Args[1:]` to `printVersion` (`lem-control version`) and returns if it printed; nothing else changes. |
+| `cmd/lem/main.go` | The usage text and doc comment name `lem update [--from DIR \| --version vX.Y.Z]`: without `--from`, `lem update` fetches the release itself (review installer-release-1; `internal/install/fetch.go`). |
+
+New Lem files: `cmd/lem-control/version.go` (the `version` and `commit`
+variables, `printVersion`) and its test, `install.sh`, `internal/release/
+publish.go`, `internal/release/cmd/lem-release`, `scripts/release*`,
+`docker/release*.Dockerfile`, `docker/installer-test.Dockerfile`,
+`e2e/installer/`. No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

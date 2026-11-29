@@ -1,0 +1,12 @@
+# Build context for docker/release-test.Dockerfile: what package.sh packs
+# and builds (the Go module, install.sh, the licence files) and the
+# release scripts under test.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!scripts/
+!install.sh
+!LICENSE
+!THIRD_PARTY_NOTICES.md

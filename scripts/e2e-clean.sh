@@ -16,14 +16,16 @@
 #
 # ---------------------------------------------------------------------------
 # Removes what the Lem harnesses (scripts/e2e.sh, runtime-e2e.sh,
-# runtime-mutations.sh, go-test.sh) keep on this machine, and nothing else.
+# runtime-mutations.sh, go-test.sh, installer-test.sh, release-test.sh) keep
+# on this machine, and nothing else.
 #
 # By default, everything, from every checkout:
 #   - every compose project named lem-e2e-* or lem-rt: containers, volumes,
 #     networks (by their compose label), and go-test.sh's container and
 #     network (label org.lem.harness);
 #   - images by their exact Lem tags (lem-e2e/*, the older lem-e2e-*:local,
-#     lem-rt-*, lem-go-test:*, lem-dashboard:*), matched by name alone,
+#     lem-rt-*, lem-go-test:*, lem-installer-test:*, lem-release-test:*,
+#     lem-dashboard:*), matched by name alone,
 #     label or not (Lem's own namespace), never by ID, so another tag on a
 #     Lem image stays with its image; and untagged images labelled
 #     org.lem.harness (a rebuild's leftovers);
@@ -94,7 +96,7 @@ harness='^(lem-e2e-[a-z0-9-]+|lem-rt)$'
 # these exact tags, never by ID, so a Lem image someone also tagged with a
 # name of their own keeps that tag and the image. An untagged image is
 # removed by ID only if it carries the harness label (a rebuild's leftover).
-lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-harness-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+)$'
+lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-harness-test:[A-Za-z0-9_.-]+|lem-installer-test:[A-Za-z0-9_.-]+|lem-release-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+)$'
 
 # Every Docker listing goes through dl: one that fails ends the script
 # (exit 1) before anything is chosen or removed. A failed listing must never

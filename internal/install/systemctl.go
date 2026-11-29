@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -204,8 +205,18 @@ func parseShow(b []byte) (UnitStatus, error) {
 	return u, nil
 }
 
-func (c *cliSystemd) Verify(ctx context.Context, paths []string) error {
-	_, err := c.run(ctx, append([]string{"systemd-analyze", "--user", "verify"}, paths...)...)
+// Verify runs systemd-analyze with XDG_RUNTIME_DIR pointed at runtimeDir.
+// systemd 249 (Ubuntu 22.04) starts its test manager with the private bus
+// set up, unlinking and rebinding $XDG_RUNTIME_DIR/systemd/private: run
+// against the real runtime directory, it leaves the running user manager
+// unreachable (every later systemctl --user: "Failed to connect to bus"),
+// as the first installer run on GitHub showed.
+func (c *cliSystemd) Verify(ctx context.Context, runtimeDir string, paths []string) error {
+	if runtimeDir == "" || !filepath.IsAbs(runtimeDir) {
+		return fmt.Errorf("systemd-analyze verify needs a private runtime directory, not %q", runtimeDir)
+	}
+	argv := append([]string{"env", "XDG_RUNTIME_DIR=" + runtimeDir, "systemd-analyze", "--user", "verify"}, paths...)
+	_, err := c.run(ctx, argv...)
 	return err
 }
 
