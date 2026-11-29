@@ -223,8 +223,54 @@ lem_builder
 IMAGES="$(lem_compose_build "${WORLDC[@]}" --profile build --profile machines --profile run --profile tools)"
 lem_after_build
 printf '%s\n' "$IMAGES" | sed 's/^/==> image /'
-CONTROL_IMAGE="$(awk -v t="lem-e2e/bcontrol:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES")"
-[[ "$CONTROL_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: the lem-control image was not built" >&2; exit 1; }
+SOURCE_IMAGE="$(awk -v t="lem-e2e/bcontrol:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES")"
+[[ "$SOURCE_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: the lem-control image was not built" >&2; exit 1; }
+
+# The production lem-control image is the signed release's (review
+# deploy-bundle-2 S8): a TEST release, signed by a throwaway key that its
+# ceremony tree pins (deploy/test/release.Dockerfile), turned into the
+# image by that tree's own `lem-build-image --release`, exactly as the
+# operator runs it in a checkout of the release's tag. The run's CP is
+# that image; the source build above is the documented fallback.
+say "a signed test release, and lem-build-image --release from it"
+REL="$STAGE/rel"
+docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-quiet}" \
+  --label "$LEM_LABEL=bundle" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+  --build-arg GO_IMAGE="$GO_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" \
+  --file deploy/test/release.Dockerfile --output "type=local,dest=$REL" . >"$OUT/release-build.log" 2>&1 ||
+  { cat "$OUT/release-build.log" >&2; echo "bundle: the test release was not built" >&2; exit 1; }
+RELV=0.1.0
+# The test release's control-plane tarball is this host's architecture
+# (deploy/test/release.Dockerfile); production's is amd64, lem-build-image's default.
+case "$(docker info --format '{{.Architecture}}')" in
+  x86_64 | amd64) RELARCH=amd64 ;;
+  aarch64 | arm64) RELARCH=arm64 ;;
+  *) echo "bundle: no test release for this architecture" >&2; exit 1 ;;
+esac
+RELT="lem-control_${RELV}_linux_${RELARCH}.tar.gz"
+# The hostile copies: unsigned, one byte of the control-plane tarball
+# changed, signed by another key (hard links, the changed file copied).
+cp -al "$REL/good" "$REL/unsigned" && rm "$REL/unsigned/lem-release.txt.minisig"
+cp -al "$REL/good" "$REL/tampered" && rm "$REL/tampered/$RELT" && cp "$REL/good/$RELT" "$REL/tampered/$RELT"
+size="$(stat -c %s "$REL/tampered/$RELT")"
+printf '\001' | dd of="$REL/tampered/$RELT" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
+cmp -s "$REL/good/$RELT" "$REL/tampered/$RELT" && { echo "bundle: tampering changed nothing" >&2; exit 1; }
+cp -al "$REL/good" "$REL/wrong-key" && rm "$REL/wrong-key/"*.minisig && cp "$REL/other-key/"*.minisig "$REL/wrong-key/"
+# release_image DIR OUT [buildx flags...]: the ceremony tree's lem-build-image.
+RELSRC="$REL/src"
+release_image() {
+  local dir="$1" out="$2"
+  shift 2
+  (cd "$RELSRC" && LEM_PLATFORM="linux/$RELARCH" \
+    LEM_BUILDX_FLAGS="--builder $LEM_BUILDER --label $LEM_LABEL=bundle --label $LEM_CHECKOUT_LABEL=$LEM_CHECKOUT $*" \
+    deploy/bin/lem-build-image --release "$dir" "$out")
+}
+release_image "$REL/good" "$STAGE/control-release.tar.gz" --progress quiet --tag "lem-e2e/bcontrol-release:$BUNDLE_TAG" \
+  >"$OUT/release-image.log" 2>&1 || { cat "$OUT/release-image.log" >&2; echo "bundle: lem-build-image --release refused the good release" >&2; exit 1; }
+cat "$OUT/release-image.log"
+CONTROL_IMAGE="$(sed -n 's/^  LEM_CONTROL_IMAGE=\(sha256:[0-9a-f]\{64\}\)$/\1/p' "$OUT/release-image.log")"
+[[ "$CONTROL_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: lem-build-image --release printed no image" >&2; exit 1; }
+rm -f "$STAGE/control-release.tar.gz"
 image_of() { awk -v t="lem-e2e/b$1:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES"; }
 say "pulling the pinned images"
 for i in "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE" "$DEBIAN_IMAGE"; do docker pull -q "$i" >/dev/null; done
@@ -715,6 +761,63 @@ c_limit() { check_probe limit '^TestBundleRateLimit$' 'TestBundleRateLimit'; }
 
 say "plants: the host scripts"
 plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
+
+# ---- the lem-control image from the signed release (review deploy-bundle-2 S8) ----------------------
+say "the release image"
+c_release_bits() {
+  local c v m
+  c="$(git -C "$RELSRC" rev-parse HEAD)"
+  v="$(docker run --rm --network none --label "$LEM_LABEL=bundle" "$CONTROL_IMAGE" lem-control version)"
+  [ "$v" = "lem-control $RELV (commit $c)" ] || { echo "the image's lem-control says: $v"; return 1; }
+  m="$(docker image inspect --format '{{index .Config.Labels "org.lem.release.manifest-sha256"}}' "$CONTROL_IMAGE")"
+  [ "$m" = "$(sha256sum <"$REL/good/lem-release.txt" | cut -d' ' -f1)" ] || { echo "manifest label $m"; return 1; }
+  [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$CONTROL_IMAGE" ]
+}
+if c_release_bits >>"$OUT/plants.log" 2>&1; then
+  row "release image: the signed bits" "lem-control version, manifest label; the CP runs it" "-" "pass"
+else
+  fail "the CP does not run the signed release's lem-control"
+  row "release image: the signed bits" "lem-control version, manifest label; the CP runs it" "-" "FAIL"
+fi
+# Each hostile release refused by the verification itself (its message),
+# and no image written. LEM_ALLOW_DIRTY lets the plant's changed
+# Dockerfile.release be used; the commit check still applies.
+c_release_refuses() {
+  local names=(unsigned tampered wrong-key) wants=("lem-release.txt.minisig" "does not match" "does not trust") i log
+  for i in 0 1 2; do
+    log="$OUT/release-refused-${names[$i]}.log"
+    rm -f "$STAGE/refused.tar.gz"
+    if LEM_ALLOW_DIRTY=1 release_image "$REL/${names[$i]}" "$STAGE/refused.tar.gz" --progress plain \
+      --label "org.lem.bundle-plant=$P" >"$log" 2>&1; then
+      echo "lem-build-image --release accepted the ${names[$i]} release"
+      rm -f "$STAGE/refused.tar.gz"
+      return 1
+    fi
+    [ ! -e "$STAGE/refused.tar.gz" ] || { echo "a refused build wrote an image"; return 1; }
+    grep -qF -- "${wants[$i]}" "$log" || { echo "${names[$i]}: refused, but not by the verification: $(tail -n 3 "$log")"; return 1; }
+  done
+}
+p_relverify() {
+  sed -i '/lem-release verify -pinned \/release;/d' "$RELSRC/deploy/control/Dockerfile.release"
+  ! git -C "$RELSRC" diff --quiet -- deploy/control/Dockerfile.release
+}
+r_relverify() { git -C "$RELSRC" checkout -q -- deploy/control/Dockerfile.release; }
+plant "release image: only a verified release" "unsigned, tampered, wrong-key: refused" "Dockerfile.release without lem-release verify" p_relverify r_relverify c_release_refuses
+# The documented fallback, built from source, serves too.
+c_fallback() {
+  local rc=0
+  setenv "$STAGE/cp.env" LEM_CONTROL_IMAGE "$SOURCE_IMAGE"
+  { cp_x deploy/bin/lem-up && wait_healthz && [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$SOURCE_IMAGE" ]; } || rc=1
+  setenv "$STAGE/cp.env" LEM_CONTROL_IMAGE "$CONTROL_IMAGE"
+  cp_x deploy/bin/lem-up && wait_healthz || rc=1
+  return "$rc"
+}
+if c_fallback >>"$OUT/plants.log" 2>&1; then
+  row "release image: the source fallback" "lem-build-image's source image serves /healthz" "-" "pass"
+else
+  fail "the source-built fallback image does not serve"
+  row "release image: the source fallback" "lem-build-image's source image serves /healthz" "-" "FAIL"
+fi
 say "plants: TLS and response headers"
 plant "HSTS (app and label hosts)" "TestBundleHeaders/hsts-*" "add_header Strict-Transport-Security removed" p_hsts nginx_restore c_hsts
 plant "unknown names refused (TLS)" "TestBundleTLS/reject-unknown-name" "ssl_reject_handshake removed" p_reject nginx_restore c_reject
@@ -726,6 +829,12 @@ plant "limit_req on static paths" "TestBundleRateLimit" "limit_req lines removed
 p_hdrto() { nginx_plant '/client_header_timeout 10s;/d' templates/lem.conf.template; }
 c_hdrto() { check_probe hdrto '^TestBundleHeaderTimeout$' TestBundleHeaderTimeout; }
 plant "slow headers cut at 10 s" "TestBundleHeaderTimeout" "client_header_timeout removed (60 s)" p_hdrto nginx_restore c_hdrto
+# One person's browser: the dashboard and ten frames, twice, one address
+# (review deploy-bundle-2 M1). The plant is the round-1 setting: 64
+# requests at once, HTTP/2 streams counted.
+p_pageload() { nginx_plant 's|limit_conn lem_h2 512;|limit_conn lem_h2 64;|' templates/lem.conf.template; }
+c_pageload() { check_probe pageload '^TestBundlePageLoad$' TestBundlePageLoad; }
+plant "a page load is never refused" "TestBundlePageLoad (dashboard + 10 frames, x2)" "limit_conn lem_h2 64 (round 1's limit)" p_pageload nginx_restore c_pageload
 
 # The terminator's request side, with the echo backend in lem-control's place.
 echo_on() {
@@ -757,9 +866,12 @@ plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_se
 plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie-h1,h2" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
 plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
 plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
-p_connlimit() { nginx_plant '/limit_conn lem_addr 64;/d' templates/lem.conf.template; }
+p_connlimit() { nginx_plant '/limit_conn lem_h1 64;/d' templates/lem.conf.template; }
 c_connlimit() { check_probe connlimit '^TestBundleConnLimit$' TestBundleConnLimit BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
-plant "64 requests at once per address" "TestBundleConnLimit (80 WebSockets)" "limit_conn removed" p_connlimit nginx_restore c_connlimit
+plant "64 HTTP/1.1 connections per address" "TestBundleConnLimit (80 WebSockets)" "limit_conn lem_h1 removed" p_connlimit nginx_restore c_connlimit
+p_connh2() { nginx_plant '/limit_conn lem_h2 512;/d' templates/lem.conf.template; }
+c_connh2() { check_probe connh2 '^TestBundleConnLimitH2$' TestBundleConnLimitH2 BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
+plant "512 HTTP/2 requests per address" "TestBundleConnLimitH2 (640 held)" "limit_conn lem_h2 removed" p_connh2 nginx_restore c_connh2
 echo_off
 
 # ---- container hardening plants: an override file, the one service recreated -------------------------
@@ -1060,6 +1172,63 @@ boot_gate
 if [ -d "$STAGE/cp-gate" ] && ! cp_down; then row "restore gate: the same instance" "a boot on the same id: nginx and lem-control up" "-" "pass"
 else fail "lem-gate-boot closed the gate on its own instance"; row "restore gate: the same instance" "a boot on the same id: nginx and lem-control up" "-" "FAIL"; fi
 gate_open >/dev/null 2>&1 || fail "the stack did not come back after the gate checks"
+
+# ---- a false closure, undone by lem-gate-boot --same-instance (review deploy-bundle-2 S1) -------------
+# The metadata service is $STAGE/imds-curl, curl's stand-in: a token for the
+# PUT, then $STAGE/imds-id (absent: no answer) for that token only.
+SAMEINST=deploy/bin/lem-gate-boot
+imds() { if [ -n "$1" ]; then echo "$1" >"$STAGE/imds-id"; else rm -f "$STAGE/imds-id"; fi; }
+same_instance() { cp_x env LEM_IMDS_CURL="$STAGE/imds-curl" "$SAMEINST" --same-instance; }
+c_false_closure() {
+  local id
+  gate_open >/dev/null 2>&1 || return 1
+  id="$(cat "$STAGE/cp-etc/instance-id")"
+  # A normal boot whose cloud-init data is gone: the gate closes (fail closed) ...
+  rm -f "$STAGE/cp-instance-id"
+  boot_gate
+  cp_down && [ ! -d "$STAGE/cp-gate" ] || { echo "the gate stayed open without cloud-init's id"; return 1; }
+  # ... and the metadata service names the recorded instance: reopened.
+  imds "$id"
+  same_instance || { echo "--same-instance refused the recorded instance"; return 1; }
+  echo "$id" >"$STAGE/cp-instance-id"
+  [ -d "$STAGE/cp-gate" ] && [ ! -f "$STAGE/cp-etc/RESTORE-IN-PROGRESS" ] || return 1
+  "${CPC[@]}" up --detach nginx control >/dev/null 2>&1
+  wait_healthz && ! cp_down
+}
+c_same_refuses() {
+  gate_open >/dev/null 2>&1 || return 1
+  # A disk from a snapshot on a new instance: cloud-init and the metadata
+  # service both name the new id; --same-instance must refuse, as with no
+  # answer at all.
+  new_instance
+  boot_gate
+  imds "i-bundle-$RUN-$IDN"
+  if same_instance; then echo "--same-instance reopened the gate on instance i-bundle-$RUN-$IDN"; return 1; fi
+  imds ""
+  if same_instance; then echo "--same-instance reopened the gate without an answer from the metadata service"; return 1; fi
+  "${CPC[@]}" restart nginx control >/dev/null 2>&1 || true
+  sleep 2
+  cp_down && [ ! -d "$STAGE/cp-gate" ]
+}
+r_same() { SAMEINST=deploy/bin/lem-gate-boot; }
+p_same() { bin_plant lem-gate-boot 'refuse "this is instance' && SAMEINST="$STAGE/plant/bin/lem-gate-boot"; }
+cat >"$STAGE/imds-curl" <<EOF
+#!/bin/sh
+case "\$*" in
+  *"-X PUT"*/api/token*) echo tok-bundle ;;
+  *"X-aws-ec2-metadata-token: tok-bundle"*/meta-data/instance-id*) cat "$STAGE/imds-id" 2>/dev/null || exit 22 ;;
+  *) exit 22 ;;
+esac
+EOF
+chmod 0755 "$STAGE/imds-curl"
+if c_false_closure >>"$OUT/plants.log" 2>&1; then
+  row "restore gate: a false closure" "no cloud-init id: closed; --same-instance reopens" "-" "pass"
+else
+  fail "a false closure was not undone by lem-gate-boot --same-instance"
+  row "restore gate: a false closure" "no cloud-init id: closed; --same-instance reopens" "-" "FAIL"
+fi
+plant "--same-instance skips no restore" "a new instance: --same-instance refused" "the metadata id never compared" p_same r_same c_same_refuses
+gate_open >/dev/null 2>&1 || fail "the stack did not come back after the --same-instance checks"
 
 # ---- a self-check that cannot run pages (OnFailure=, lem-signal-failure) ---------------------------
 SIGNAL=deploy/bin/lem-signal-failure

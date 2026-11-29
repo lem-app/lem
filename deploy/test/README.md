@@ -42,7 +42,10 @@ HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; caro
 is refused with no row written; no relay to a private, loopback or link-local peer; no query string
 in the access log; the terminator's request side with an echo backend in lem-control's place (Host
 whole, X-Real-IP overwritten, Cookie stripped on label hosts, a 700 KB Cookie over HTTP/1.1 and
-HTTP/2, no Origin added, a WebSocket idle for 95 s, at most 64 requests at once per address); slow
+HTTP/2, no Origin added, a WebSocket idle for 95 s, at most 64 HTTP/1.1 connections and 512 HTTP/2
+requests at once per address); one browser's page load (the dashboard and ten frames, twice, on one
+address over HTTP/2 with each host as :authority, as a coalescing browser sends them, eight
+WebSockets held) sees no 429 or 503; slow
 headers cut after 10 s; the static paths' rate limit; the Route 53 key's policy (each condition,
 the source address, no zone listing); the CAA values `lem-acme-account` prints name the registered
 accounts with the right method; the self-check's warnings (`/healthz` 503 on the CP, the warning
@@ -50,7 +53,11 @@ listener closed on the TURN host), and the same signal when the self-check canno
 (`lem-signal-failure`); the byte stop (899 GB up, 902 GB down, held across `lem-up`, tripped by a
 seeded count); renewal reloads nginx and coturn when, and only when, the certificate changed; the
 restore gate at boot (a new instance id keeps nginx and lem-control down until `lem-restore`; the
-same id leaves it open); backup and restore (below).
+same id leaves it open; with cloud-init's id gone the gate closes and `lem-gate-boot --same-instance`
+reopens it when the metadata service names the recorded instance, and refuses on a new one); the
+CP runs the image `lem-build-image --release` makes from a test release (the real `package.sh`,
+signed by a throwaway key the release's ceremony tree pins), and an unsigned, altered or wrongly
+signed release is refused; the source-built fallback image serves; backup and restore (below).
 
 **Plants.** For every security-relevant setting the test plants the defect in a container (a
 changed copy of the file, a compose override, a changed copy of a host script), sees that one check
@@ -83,7 +90,11 @@ The test has no systemd, no bind mount, no AWS and no real CA. So these are chec
   treats the same way: a missing path keeps the container from starting);
 - CAA: pebble checks none, so the first issuance under CAA is the staging run of
   `lightsail.md` step 8;
-- IMDSv2, the hop limit, the instance id cloud-init writes, `enable_ip_masquerade=false`;
+- IMDSv2, the hop limit, the instance id cloud-init writes (the test stands in for the metadata
+  service with a fake `curl`), `enable_ip_masquerade=false`;
+- a release signed by the real key: none exists before the key ceremony, and until then
+  `lem-build-image --release` refuses every release (the source build is the only path);
+- a real browser's load through the production nginx (the test replays what one loads);
 - real IAM (the fake evaluates the rendered policy as IAM documents it, but it is a
   re-implementation), Route 53, Lightsail's NAT, snapshots, alarms, budgets.
 

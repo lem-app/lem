@@ -35,7 +35,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -401,9 +403,9 @@ func TestBundleTerminatorIdle(t *testing.T) {
 	}
 }
 
-// TestBundleConnLimit: one address holds at most 64 requests at once
-// (limit_conn): 80 WebSockets from here, through the terminator to the echo
-// backend, some refused, most accepted.
+// TestBundleConnLimit: one address holds at most 64 HTTP/1.1 connections
+// at once (limit_conn lem_h1): 80 WebSockets from here, through the
+// terminator to the echo backend, some refused, most accepted.
 func TestBundleConnLimit(t *testing.T) {
 	echoOnly(t)
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
@@ -430,6 +432,237 @@ func TestBundleConnLimit(t *testing.T) {
 		t.Errorf("only %d of 80 accepted: the limit is below 64", len(open))
 	}
 	time.Sleep(2 * time.Second)
+}
+
+// h2Transport sends every request to the dashboard's address over HTTP/2,
+// with the request's own Host as :authority: what a browser does when it
+// coalesces the dashboard and every label host onto the connection it
+// opened for the dashboard (one certificate, one address). Where a browser
+// queues requests past the server's 128 streams, this client may open a
+// second connection: more at once than a browser, never less.
+func h2Transport(t *testing.T) *http.Transport {
+	t.Helper()
+	tr := &http.Transport{TLSClientConfig: top.TLSConfig(t), ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 8}
+	t.Cleanup(tr.CloseIdleConnections)
+	return tr
+}
+
+// h2Get is one GET to the dashboard's address with Host host over tr; it
+// fails the test if the answer did not come over HTTP/2.
+func h2Get(t *testing.T, tr *http.Transport, host, p string, hdr http.Header) (int, []byte, error) {
+	req, _ := http.NewRequest(http.MethodGet, "https://"+bundleHost()+p, nil)
+	req.Host = host
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if resp.ProtoMajor != 2 {
+		return resp.StatusCode, body, fmt.Errorf("answered over %s, not HTTP/2", resp.Proto)
+	}
+	return resp.StatusCode, body, err
+}
+
+// TestBundleConnLimitH2: one address holds at most 512 HTTP/2 requests at
+// once (limit_conn lem_h2): five connections of 128 held requests each
+// (the echo backend answers /__echo_hold after 8 s), some refused, at
+// least 500 accepted. /v1/ has no rate limit, so a 429 is limit_conn's.
+func TestBundleConnLimitH2(t *testing.T) {
+	echoOnly(t)
+	var ok, refused, other atomic.Int64
+	var wg sync.WaitGroup
+	for c := 0; c < 5; c++ {
+		tr := h2Transport(t)
+		for i := 0; i < 128; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				st, _, err := h2Get(t, tr, bundleHost(), "/v1/__echo_hold", nil)
+				if err != nil {
+					other.Add(1)
+					return
+				}
+				switch st {
+				case http.StatusOK:
+					ok.Add(1)
+				case http.StatusTooManyRequests:
+					refused.Add(1)
+				default:
+					other.Add(1)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	t.Logf("640 HTTP/2 requests held at once: %d answered, %d refused (429), %d other", ok.Load(), refused.Load(), other.Load())
+	if refused.Load() == 0 {
+		t.Fatalf("SECURE: 640 HTTP/2 requests at once from one address were all accepted (limit_conn lem_h2)")
+	}
+	if ok.Load() < 500 {
+		t.Errorf("only %d of 640 accepted: the HTTP/2 limit is below 512", ok.Load())
+	}
+}
+
+// pageRef: a same-origin reference in an HTML or JavaScript file, as a
+// browser would fetch it: src/href, static and dynamic imports, CSS url().
+var pageRef = regexp.MustCompile(`(?:src|href)="([^"#?]+)"|(?:from|import)\s*\(?\s*["']([^"'?#]+)["']|url\(\s*["']?([^"')?#]+)["']?\s*\)`)
+
+type pageFile struct {
+	host, path, dest string
+	sw               bool
+}
+
+// TestBundlePageLoad: what one person's browser does when it restores the
+// dashboard with ten frames open (five terminals, five apps), and then
+// reloads it all, from one address through the production nginx: every
+// file of the dashboard and of each frame's closure, the API calls of the
+// first render, over HTTP/2 to the dashboard's address with each host as
+// :authority (h2Transport), each round all at
+// once, and eight signaling WebSockets (HTTP/1.1, the CP's most per session) held throughout. No
+// request may get 429 or 503 (review deploy-bundle-2 M1: limit_conn
+// counts every HTTP/2 request). The numbers are logged.
+func TestBundlePageLoad(t *testing.T) {
+	bundleOnly(t)
+	if os.Getenv("LEM_E2E_ECHO") != "" {
+		t.Skip("needs lem-control")
+	}
+	b := NewBrowser(t, top)
+	b.Login(alice)
+	cpURL, _ := url.Parse(top.CP)
+	var cookie []string
+	for _, c := range b.Jar.Cookies(cpURL) {
+		cookie = append(cookie, c.Name+"="+c.Value)
+	}
+	tr := h2Transport(t)
+	get := func(f pageFile) (int, []byte, error) {
+		hdr := http.Header{"Sec-Fetch-Dest": {f.dest}, "Sec-Fetch-Site": {"same-origin"}}
+		if f.dest == "iframe" {
+			hdr.Set("Sec-Fetch-Site", "cross-site")
+			hdr.Set("Sec-Fetch-Mode", "navigate")
+		}
+		if f.sw {
+			hdr.Set("Service-Worker", "script")
+		}
+		if f.host == bundleHost() && len(cookie) > 0 {
+			hdr.Set("Cookie", strings.Join(cookie, "; "))
+		}
+		return h2Get(t, tr, f.host, f.path, hdr)
+	}
+	// The closure of each entry document, discovered once, one request at a
+	// time: only what answered 200 then is loaded in the rounds (a string
+	// in minified code that merely looks like a path is dropped).
+	dests := map[string]string{".js": "script", ".mjs": "script", ".css": "style", ".woff2": "font", ".woff": "font",
+		".ttf": "font", ".png": "image", ".svg": "image", ".ico": "image"}
+	closure := func(entry pageFile) []pageFile {
+		seen := map[string]bool{entry.path: true}
+		queue := []pageFile{entry}
+		var out []pageFile
+		for len(queue) > 0 {
+			f := queue[0]
+			queue = queue[1:]
+			st, body, err := get(f)
+			if err != nil || st != http.StatusOK {
+				if len(out) == 0 {
+					t.Fatalf("discovering %s%s: %d %v", f.host, f.path, st, err)
+				}
+				t.Logf("discovery: %s%s answered %d: not a file the page loads, dropped", f.host, f.path, st)
+				continue
+			}
+			out = append(out, f)
+			if ext := path.Ext(f.path); f.dest != "iframe" && f.dest != "document" && ext != ".js" && ext != ".css" {
+				continue
+			}
+			for _, m := range pageRef.FindAllStringSubmatch(string(body), -1) {
+				ref := m[1] + m[2] + m[3]
+				if ref == "" || strings.Contains(ref, "://") || strings.HasPrefix(ref, "//") {
+					continue
+				}
+				if !strings.HasPrefix(ref, "/") {
+					ref = path.Join(path.Dir(f.path), ref)
+				}
+				dest, ok := dests[path.Ext(ref)]
+				if seen[ref] || !ok {
+					continue
+				}
+				seen[ref] = true
+				queue = append(queue, pageFile{host: f.host, path: ref, dest: dest, sw: path.Base(ref) == "label-sw.js"})
+			}
+		}
+		return out
+	}
+	label := func(role byte, i int) string { // ADR-0003 §3: [ar][a-z2-7]{20}
+		return string(role) + strings.Repeat(string(rune('b'+i)), 20) + "." + top.Suffix
+	}
+	files := closure(pageFile{host: bundleHost(), path: "/", dest: "document"})
+	dash := len(files)
+	files = append(files, pageFile{host: bundleHost(), path: "/v1/me", dest: "empty"},
+		pageFile{host: bundleHost(), path: "/v1/machines", dest: "empty"})
+	for i := 0; i < 5; i++ {
+		files = append(files, closure(pageFile{host: label('r', i), path: "/__bb/term", dest: "iframe"})...)
+		// The start page, then the worker it registers, with its imports.
+		files = append(files, closure(pageFile{host: label('a', i), path: "/__bb/start", dest: "iframe"})...)
+		files = append(files, closure(pageFile{host: label('a', i), path: "/__bitbang__/label-sw.js", dest: "script", sw: true})...)
+	}
+	var socks []*Signal
+	for i := 0; i < 8; i++ { // lem-control allows 8 per session (live.SocketsPerSession): one per dashboard tab
+		s, resp, err := b.DialSignal(nil)
+		if err != nil {
+			st := 0
+			if resp != nil {
+				st = resp.StatusCode
+			}
+			if st == http.StatusTooManyRequests || st == http.StatusServiceUnavailable {
+				t.Fatalf("signaling WebSocket %d refused by the terminator: %d", i, st)
+			}
+			t.Fatalf("signaling WebSocket %d: %d %v", i, st, err)
+		}
+		socks = append(socks, s)
+	}
+	defer func() {
+		for _, s := range socks {
+			s.Close()
+		}
+	}()
+	var inflight, peak atomic.Int64
+	for round := 1; round <= 2; round++ {
+		statuses := map[int]int{}
+		var mu sync.Mutex
+		var bad []string
+		var wg sync.WaitGroup
+		for _, f := range files {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				n := inflight.Add(1)
+				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+				}
+				st, _, err := get(f)
+				inflight.Add(-1)
+				mu.Lock()
+				defer mu.Unlock()
+				statuses[st]++
+				if err != nil || st >= 400 {
+					bad = append(bad, fmt.Sprintf("%s%s: %d %v", f.host, f.path, st, err))
+				}
+			}()
+		}
+		wg.Wait()
+		t.Logf("round %d: %d requests (dashboard %d files, 10 frames, 2 API calls) over HTTP/2 to one address, %d WebSockets held; statuses %v",
+			round, len(files), dash, len(socks), statuses)
+		if statuses[http.StatusTooManyRequests] > 0 || statuses[http.StatusServiceUnavailable] > 0 {
+			t.Fatalf("round %d: one person's page load was refused by the terminator: %d × 429, %d × 503 (%s)",
+				round, statuses[http.StatusTooManyRequests], statuses[http.StatusServiceUnavailable], strings.Join(bad, "; "))
+		}
+		if len(bad) > 0 {
+			t.Fatalf("round %d: %d failed: %s", round, len(bad), strings.Join(bad, "; "))
+		}
+	}
+	t.Logf("at most %d requests in flight at once from this client", peak.Load())
+	time.Sleep(20 * time.Second) // let the rate-limit bucket refill for what follows
 }
 
 // TestBundleHeaderTimeout: a client that sends its request headers slowly
@@ -466,7 +699,7 @@ func TestBundleRateLimit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 80 && ctx.Err() == nil; i++ {
+			for i := 0; i < 150 && ctx.Err() == nil; i++ {
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, top.CP+"/", nil)
 				resp, err := c.Do(req)
 				if err != nil {
@@ -484,12 +717,12 @@ func TestBundleRateLimit(t *testing.T) {
 	}
 	wg.Wait()
 	if limited.Load() == 0 {
-		t.Fatalf("SECURE: 640 requests at once for the dashboard were never limited (%d answered)", ok.Load())
+		t.Fatalf("SECURE: 1200 requests at once for the dashboard were never limited (%d answered)", ok.Load())
 	}
-	if ok.Load() < 300 {
-		t.Errorf("the burst allowance is smaller than 300: %d answered before 429", ok.Load())
+	if ok.Load() < 600 {
+		t.Errorf("the burst allowance is smaller than 600: %d answered before 429", ok.Load())
 	}
-	time.Sleep(15 * time.Second) // let the bucket refill for what follows
+	time.Sleep(25 * time.Second) // let the bucket refill for what follows
 }
 
 // ---- backup and restore (ADR-0006 §9.1) ----------------------------------------
