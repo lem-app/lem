@@ -65,13 +65,15 @@ func signIn(b *cptest.Browser, issuer, sub string) *cptest.Response {
 	return b.Callback(b.Authorize(b.StartLogin(issuer, ""), sub))
 }
 
-// refused checks that a sign-in as sub at issuer ended on the not-invited
-// page and got no session.
+// refused checks that a sign-in as sub at issuer ended on a refusal page
+// ("Not invited yet", or "No access" for a disabled user) and got no
+// session.
 func refused(t *testing.T, h *cptest.Harness, issuer, sub string) {
 	t.Helper()
 	b := h.NewBrowser()
 	resp := signIn(b, issuer, sub)
-	if resp.Status != http.StatusForbidden || !strings.Contains(string(resp.Body), "Not invited yet") ||
+	page := string(resp.Body)
+	if resp.Status != http.StatusForbidden || !strings.Contains(page, "Not invited yet") && !strings.Contains(page, "No access") ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("SECURE: %s at %s was not refused: %d %s", sub, issuer, resp.Status, resp.Body)
 	}
@@ -390,8 +392,9 @@ func TestM1DisallowSticks(t *testing.T) {
 		refused(t, h, "idp", cptest.Alice.Subject)
 		// Carol's entry is still hers.
 		h.IdP.AddUser(oidctest.User{Subject: "carol-sub", Email: "carol@example.test", EmailVerified: true})
-		c := h.NewBrowser()
-		c.Login("idp", "carol-sub")
+		if resp := signIn(h.NewBrowser(), "idp", "carol-sub"); resp.Status != http.StatusFound {
+			t.Fatalf("SECURE: the disallowed account took Carol's entry: her sign-in got %d", resp.Status)
+		}
 		if n := count(t, h, `SELECT count(*) FROM users WHERE status = 'active'`); n != 1 {
 			t.Fatalf("SECURE: %d active users", n)
 		}
