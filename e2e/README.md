@@ -16,8 +16,12 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=1 E2E_PHASES="probe" 
 
 The script builds the images once (the only step with network access), then
 runs the **lanes** at once, each on its own topology with its own project name
-(`lem-e2e-<random>-<lane>`) and free `172.30.x.0/24`, so lanes and checkouts
-never meet. Each lane starts its topology, checks containment, runs its phases
+(`lem-e2e-<checkout id>-<random>-<lane>`) and free `172.30.x.0/24`, so lanes and
+checkouts never meet. The images are the checkout's own
+(`lem-e2e/<name>:dev-<checkout id>`, see [Disk](#disk)), and before `up` and
+before every phase the run checks that each tag still names the image ID it
+built and that every container runs it; if not, it stops with
+`IMAGE MOVED` rather than let compose recreate the topology from other images. Each lane starts its topology, checks containment, runs its phases
 in order, copies its logs to `e2e/out/<lane>/` (or `$E2E_OUT/<lane>/`; its
 output is `<lane>.log` beside it) and tears down its containers, network and
 volumes, whatever happened.
@@ -116,8 +120,8 @@ ran (so every engine, and `revoke`, are covered).
 
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
-only `restart|stop|start` of `a-agent`, `b-agent`, `edge-agent` and
-`control`, and `reenrol b-agent` (machine b's state directory moved aside, as
+only `restart` of `a-agent`, `b-agent`, `edge-agent` and `control`,
+`stop|start` of `a-agent`, `b-agent` and `control`, and `reenrol b-agent` (machine b's state directory moved aside, as
 the agent's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
@@ -169,9 +173,10 @@ those listed under *Skips*.
 | `enroll` | both machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
 | `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted |
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
-| `signout` | the host closes the live terminal within seconds; O-15, O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
+| `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
+| `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
-| `revoke` | the owner removes machine b with a terminal open: the terminal closes within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+| `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
 
@@ -227,14 +232,28 @@ The protocol suite has no list: every test must pass.
 ## Disk
 
 The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
-`go-test.sh`) share what they build, so the disk they use plateaus:
+`go-test.sh`) reuse what they build, so the disk they use plateaus:
 
-- **Images** have stable tags, built once per run and shared by every lane
-  and every run: `lem-e2e/<name>:dev` (or `E2E_TAG`), `lem-rt-<name>:local`,
-  `lem-go-test:local`. Each carries the label `org.lem.harness`; a rebuild
-  leaves its predecessor dangling, and the script removes dangling images
-  with that label, and only those. Runs from two checkouts with different
-  sources at the same time share the tags: give one `E2E_TAG`.
+- **Images** have per-checkout tags, built once per run and shared by every
+  lane and run of that checkout, by no other: `lem-e2e/<name>:dev-<id>` (or
+  `E2E_TAG`), `lem-rt-<name>:local-<id>` (or `RT_TAG`),
+  `lem-go-test:local-<id>`, where `<id>` is the first 8 hex digits of the
+  SHA-256 of the checkout's absolute path (`LEM_CHECKOUT_ID` in
+  [`scripts/lib/build.sh`](../scripts/lib/build.sh)). So worktrees on
+  different branches can run at once without one running the other's code,
+  and a rebuild replaces its checkout's set rather than adding one; there
+  are no per-run tags. Layers are shared between checkouts (one image store,
+  one builder cache), so another checkout's set costs only the layers that
+  differ. Each image carries the labels `org.lem.harness` and
+  `org.lem.checkout=<checkout path>`; a rebuild leaves its predecessor
+  dangling, and the script removes dangling images with the harness label,
+  and only those. `go-test.sh` runs its image by the ID it just built, and
+  so does the dashboard check (its tag `lem-dashboard:local` is only a name).
+  The runtime harness's project, network and addresses are fixed
+  (`lem-rt`, `172.30.232.0/24`), so its runs take turns through a host-wide
+  lock (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`), and one that finds another
+  checkout's `lem-rt` topology running without the lock waits for it rather
+  than tearing it down.
 - **Build cache** lives in Lem's own BuildKit builder, `lem` (the
   docker-container driver; `LEM_BUILDER`), created on first use. Its
   garbage collection keeps it under 12 GiB (`LEM_BUILD_CACHE_MAX`), and
@@ -250,14 +269,27 @@ images, about 8 GB by their nominal sizes, most of it the Playwright base
 the e2e and runtime images share (on a machine that already had the base
 images they added 1.3 GB), the same after every run; the `lem` builder's
 cache 7.2 GB after a cold build, then about 80 MB more per source change,
-capped at 12 GiB. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
-it (every `lem-e2e-*` and `lem-rt` project, every `org.lem.harness` image
-and the harness's older per-run tags, the `lem` builder with its cache) and
-nothing else. It prints exactly what it will remove and acts only after a
-typed `yes`, or with `--yes`; `--dry-run` only lists. It refuses while
-anything of a harness is live, possibly another checkout's (a running
-container of a `lem-e2e-*` or `lem-rt` project or with the harness label, a
-build running on the `lem` builder), unless given `--force`.
+capped at 12 GiB; each further checkout that runs the harness adds its own
+set of images, of which only the layers that differ from the others' take
+disk. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
+it (every `lem-e2e-*` and `lem-rt` project, every Lem-tagged image of every
+checkout, the older shared and per-run tags, the `lem` builder with its
+cache) and nothing else. It prints exactly what it will remove and acts only
+after a typed `yes`, or with `--yes`; `--dry-run` only lists. It refuses
+while anything of a harness is live, naming which checkout each running
+container belongs to (a running container of a `lem-e2e-*` or `lem-rt`
+project or with the harness label, a build running on the `lem` builder),
+unless given `--force`. Two narrower modes never touch the builder or
+another checkout's things, and refuse only while their own are live:
+
+- `--mine`: this checkout's compose projects (`lem-e2e-<id>-*`, or any whose
+  containers were made from its `e2e/` or `web/tests-runtime/`), go-test's
+  container and network, and the images labelled with its path. Safe while
+  other checkouts run.
+- `--stale`: the same for every checkout that no longer exists: a path named
+  by an `org.lem.checkout` label (or a compose working directory) that is no
+  longer a git checkout (no `.git` there), as a removed worktree leaves.
+
 [`scripts/e2e-clean-test.sh`](../scripts/e2e-clean-test.sh) checks those
 guards without removing anything.
 
@@ -272,7 +304,7 @@ guards without removing anything.
 - Keep a topology up and poke at it (pick any free /24):
 
   ```bash
-  export E2E_PROJECT=lem-e2e-dbg E2E_NET=172.30.199
+  export E2E_PROJECT=lem-e2e-dbg E2E_NET=172.30.199 E2E_TAG=dbg-$USER   # a tag no run uses
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run build --builder lem
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT up -d
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT run --rm playwright pnpm exec playwright test --project=enroll

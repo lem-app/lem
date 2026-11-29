@@ -57,14 +57,21 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local}"
+# This checkout's tag (scripts/lib/build.sh); the run uses the image by the
+# ID just built, so a build elsewhere moving a tag cannot change what runs.
+IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}"
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
+IIDFILE="$(mktemp)"
 
 lem_builder
 docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
+  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
   --file docker/go.Dockerfile --tag "$IMAGE" .
+IMAGE_ID="$(cat "$IIDFILE")"
+rm -f "$IIDFILE"
 lem_after_build
+echo "==> image $IMAGE $IMAGE_ID"
 
 # The container and network are this run's, named and labelled for it, and
 # go on any exit (an interrupted run included); scripts/e2e-clean.sh finds
@@ -76,14 +83,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
-docker network create --internal --label "$LEM_LABEL=go-test" "$NETWORK" >/dev/null
+docker network create --internal --label "$LEM_LABEL=go-test" \
+  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
 
 # Each step prints its name so a failure in CI says which gate went red.
 # Extra script arguments become `go test` arguments ("$@" inside sh -c).
 docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
-  "$IMAGE" \
+  "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> gofmt -l (installer)"; test -z "$(gofmt -l cmd/lem internal/release internal/install | tee /dev/stderr)"
     echo "==> go build ./..."; go build ./...

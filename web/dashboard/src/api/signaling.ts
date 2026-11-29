@@ -18,9 +18,11 @@
  * cookie-authenticated. Messages are validated against the signaling channel
  * both ways; connection messages are routed by cid to the connection that
  * opened it, operation results by key. A socket that closes while an
- * operation waits is opened again, and every open is announced: the control
- * plane keeps no result, so the operation resends its document over the
- * new socket (api/operations.ts).
+ * operation waits or a connection is registered is opened again, and every
+ * open and close is announced: the control plane keeps no result, so the
+ * operation resends its document over the new socket (api/operations.ts);
+ * it keeps no connection either, so a connection reconnects once signaling
+ * and its machine are back (runtime/connection.ts, ADR-0002 notes L32).
  */
 
 import { ulid } from '@/lib/ids';
@@ -41,6 +43,11 @@ export interface Signaling {
   /** fn runs each time a socket opens: whatever was routed to this session
    * while none was open is lost. */
   onOpen(fn: () => void): () => void;
+  /** fn runs each time the current socket closes (or an attempt to open one
+   * fails), with its close code and whether a socket will be opened again
+   * (reopensAfter). Nothing is synthesised for the connections: each decides
+   * for itself (runtime/connection.ts). */
+  onClose(fn: (code: number, reopens: boolean) => void): () => void;
 }
 
 export const SIGNALING_PATH = '/v1/signaling';
@@ -58,6 +65,8 @@ export const STABLE_MS = 5_000;
  * upgrade). Never after 4001 (signed out) or 4002 (a contract violation:
  * a bug, wire catalogue). */
 const REOPEN_AFTER = new Set([1001, 1006, 4000]);
+/** Whether a socket closed with code is opened again (while one is needed). */
+const reopensAfter = (code: number): boolean => REOPEN_AFTER.has(code);
 
 export class SignalingSocket implements Signaling {
   private ws: WebSocket | null = null;
@@ -65,7 +74,7 @@ export class SignalingSocket implements Signaling {
   private readonly byCid = new Map<string, (m: CidMessage) => void>();
   private readonly byKey = new Map<string, (m: OperationResult) => void>();
   private readonly opens = new Set<() => void>();
-  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private readonly closes = new Set<(code: number, reopens: boolean) => void>();
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
   private reopenMs = REOPEN_MS;
   private shut = false;
@@ -78,33 +87,47 @@ export class SignalingSocket implements Signaling {
   private connect(): Promise<WebSocket> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.opening) return this.opening;
-    this.opening = new Promise<WebSocket>((resolve, reject) => {
+    // Each socket's handlers act only on what that socket set up: an old
+    // socket that finishes closing after a new one was started leaves the
+    // new one's attempt, heartbeat and reopen alone, and says nothing to
+    // the connections (review operation-result 1, N4).
+    let mine: Promise<WebSocket> | null = null;
+    mine = new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(this.url);
       let openedAt: number | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      const settled = () => {
+        if (this.opening === mine) this.opening = null;
+      };
       ws.onopen = () => {
         this.ws = ws;
-        this.opening = null;
+        settled();
         openedAt = Date.now();
-        this.heartbeat = setInterval(
-          () => void this.send({ type: 'heartbeat', ts: Date.now() }),
-          HEARTBEAT_MS,
-        );
+        heartbeat = setInterval(() => {
+          if (this.ws === ws) ws.send(encodeSignaling({ type: 'heartbeat', ts: Date.now() }, ulid()));
+        }, HEARTBEAT_MS);
         resolve(ws);
         for (const fn of [...this.opens]) fn();
       };
       ws.onerror = () => {
-        this.opening = null;
+        settled();
         reject(new Error('signaling unavailable'));
       };
       ws.onclose = (e: CloseEvent) => {
-        if (this.ws === ws) this.ws = null;
-        if (this.heartbeat) clearInterval(this.heartbeat);
-        this.heartbeat = null;
-        // Every connection this socket opened ends with it (the host's lease
-        // is tied to the opening socket, ADR-0002 §10).
-        for (const [cid, fn] of [...this.byCid])
-          fn({ v: 1, id: ulid(), type: 'connection.closed', cid, reason: 'failed' });
-        if (openedAt !== null && Date.now() - openedAt >= STABLE_MS) this.reopenMs = REOPEN_MS;
+        if (heartbeat) clearInterval(heartbeat);
+        heartbeat = null;
+        settled();
+        if (openedAt !== null) {
+          if (this.ws !== ws) return; // superseded: a newer socket is current
+          this.ws = null;
+          if (Date.now() - openedAt >= STABLE_MS) this.reopenMs = REOPEN_MS;
+        }
+        reject(new Error('signaling closed'));
+        const reopens = !this.shut && reopensAfter(e.code);
+        // The connections are not ended here: the host keeps each until its
+        // lease lapses (ADR-0002 §10, notes L32), and each connection
+        // decides what a close means for it.
+        for (const fn of [...this.closes]) fn(e.code, reopens);
         this.reopen(e.code);
       };
       ws.onmessage = (e: MessageEvent) => {
@@ -120,17 +143,24 @@ export class SignalingSocket implements Signaling {
         else if (m.type !== 'heartbeat') this.byCid.get(m.cid)?.(m);
       };
     });
-    return this.opening;
+    this.opening = mine;
+    return mine;
+  }
+
+  /** Something still needs a socket: an operation waiting for its result,
+   * or a connection (which reconnects once signaling is back). */
+  private needed(): boolean {
+    return this.byKey.size > 0 || this.byCid.size > 0;
   }
 
   /** Opens a socket again after a close (a failed attempt closes too),
-   * while an operation waits for its result. */
+   * while one is needed. */
   private reopen(code: number): void {
-    if (this.shut || !REOPEN_AFTER.has(code) || this.byKey.size === 0 || this.reopenTimer !== null) return;
+    if (this.shut || !reopensAfter(code) || !this.needed() || this.reopenTimer !== null) return;
     this.reopenTimer = setTimeout(
       () => {
         this.reopenTimer = null;
-        if (this.shut || this.byKey.size === 0) return;
+        if (this.shut || !this.needed()) return;
         this.connect().catch(() => {}); // its close schedules the next attempt
       },
       this.reopenMs * (0.8 + 0.4 * Math.random()),
@@ -165,6 +195,13 @@ export class SignalingSocket implements Signaling {
     this.opens.add(fn);
     return () => {
       this.opens.delete(fn);
+    };
+  }
+
+  onClose(fn: (code: number, reopens: boolean) => void): () => void {
+    this.closes.add(fn);
+    return () => {
+      this.closes.delete(fn);
     };
   }
 

@@ -6,7 +6,8 @@
 # fake host, driven by Playwright. Run it through scripts/runtime-e2e.sh.
 #
 # Its own project name, network and subnet, so it never collides with the
-# end-to-end harness (e2e/, scripts/e2e.sh). Containment as there: one
+# end-to-end harness (e2e/, scripts/e2e.sh). Fixed, so one run at a time on a
+# host: scripts/runtime-e2e.sh takes a host-wide lock for the topology. Containment as there: one
 # `internal` network, no published ports, no bind mounts, no Docker socket,
 # no --privileged, no host networking; certificates are made per run.
 
@@ -25,8 +26,11 @@ volumes:
 x-image: &image
   context: ../..
   dockerfile: web/tests-runtime/images/Dockerfile
-  # Every Lem harness image carries it: the scripts remove only what does.
-  labels: { org.lem.harness: runtime }
+  # Every Lem harness image carries them: the scripts remove only what does,
+  # and a checkout's images by its path (scripts/e2e-clean.sh --mine, --stale).
+  # The tags are the checkout's own (RT_TAG, local-<checkout id>: see
+  # scripts/lib/build.sh), so a build in another checkout never moves them.
+  labels: { org.lem.harness: runtime, org.lem.checkout: "${LEM_CHECKOUT:-}" }
 
 x-common: &common
   dns: [172.30.232.2]
@@ -36,14 +40,14 @@ x-common: &common
 services:
   certs:
     build: { <<: *image, target: certs }
-    image: lem-rt-certs:local
+    image: lem-rt-certs:${RT_TAG:?}
     network_mode: none
     volumes: ["certs:/certs"]
 
   dns:
     <<: *common
     build: { <<: *image, target: dns }
-    image: lem-rt-dns:local
+    image: lem-rt-dns:${RT_TAG:?}
     depends_on:
       certs: { condition: service_completed_successfully }
     networks:
@@ -52,7 +56,7 @@ services:
   fakecp:
     <<: *common
     build: { <<: *image, target: fakecp }
-    image: lem-rt-fakecp:local
+    image: lem-rt-fakecp:${RT_TAG:?}
     environment:
       RT_MUTATE: ${RT_MUTATE:-}
       RT_DEBUG: ${RT_DEBUG:-}
@@ -68,7 +72,7 @@ services:
   fakehost:
     <<: *common
     build: { <<: *image, target: fakehost }
-    image: lem-rt-fakehost:local
+    image: lem-rt-fakehost:${RT_TAG:?}
     environment:
       CP_CONTROL_URL: ws://172.30.232.10:8090/v1/agent/control
       CP_ORIGIN: https://app.lem.test
@@ -80,7 +84,7 @@ services:
   playwright:
     <<: *common
     build: { <<: *image, target: playwright }
-    image: lem-rt-playwright:local
+    image: lem-rt-playwright:${RT_TAG:?}
     profiles: ["run"]
     init: true
     shm_size: 1gb
