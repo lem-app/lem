@@ -116,7 +116,10 @@ unset s
    installs the nftables table (never through Ubuntu's `nftables.service`, whose
    `/etc/nftables.conf` flushes the whole ruleset, Docker's included: do not enable it), makes the
    directories (above), records this instance's id and opens the restore gate (first run only),
-   and installs and enables the units. It changes no host sysctl and starts no Lem container. Run
+   and installs and enables the units. It changes one host sysctl, on the TURN instance only:
+   `net.ipv4.ip_unprivileged_port_start = 443` (`/etc/sysctl.d/60-lem-turn.conf`, applied at
+   once), so that coturn binds 443 with no capability in effect (ADR-0006 R1.3); the CP gets none.
+   It starts no Lem container. Run
    it again at any time; it changes only what differs, and ends with the list of what is still
    missing.
 3. Copy the secrets in (above), and on the CP instance load the image
@@ -150,7 +153,19 @@ reboot of each instance has not been observed yet; check this then.
 On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
 only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10, §4.4:
 if `LEM_TURN_ALLOWED_PEERS` must ever allow the instance's own private address, every UDP listener
-on the host becomes a relay target, so this list must stay this short).
+on the host becomes a relay target, so this list must stay this short). Also on the TURN instance:
+
+```sh
+sysctl net.ipv4.ip_unprivileged_port_start            # 443 (provision.sh; lem-up refuses above it)
+sudo grep -E '^(NoNewPrivs|CapEff|CapBnd)' /proc/$(pgrep -x turnserver)/status
+#   NoNewPrivs 1, CapEff 0000000000000000, CapBnd 0000000000000400 (NET_BIND_SERVICE, only so it can exec)
+sudo ss -xlp | grep -F ' @'                           # abstract UNIX sockets
+```
+
+coturn shares the host's network namespace, and abstract UNIX sockets belong to it, so coturn can
+reach every one listed. None may be a service that trusts a peer by its uid (root): Docker's and
+containerd's sockets are paths, not abstract. Write down what the last command prints, and look at
+anything new after an upgrade.
 
 From the workstation, still without the `app` and `*.u` A records, through `curl --resolve` and a
 hosts-file entry (`CP_IP app.lem.gg` and `CP_IP aaaaaaaaaaaaaaaaaaaaa.u.lem.gg`):

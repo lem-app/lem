@@ -454,7 +454,9 @@ Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`
 refuses ("path contained an Authority Key Identifier that did not match a known issuer"), and on
 the TURN host it first slept a random 6 minutes (first deployment, 2026-11-29). `--fresh` moves
 this instance's certificate files aside (`/var/lib/lem/lego/certificates.replaced/`), issues as
-for a first certificate, and moves them back if lego fails. `lem-renew` exits non-zero whenever
+for a first certificate, and moves them back (and checks they are back) if lego fails or the run
+is interrupted; a leftover from an interrupted run is put back first, and one `lem-renew` runs at a
+time (a lock). `lem-renew` exits non-zero whenever
 lego fails, and reloads nothing then, so the `echo` shows the outcome. By hand, the same thing is:
 move `certificates/cp.*` (CP) or `certificates/turn.*` (TURN) out of `/var/lib/lem/lego/certificates/`,
 then a plain `lem-renew`. From then on the timers renew.

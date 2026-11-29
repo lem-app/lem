@@ -991,30 +991,57 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
 - **R1.3. Deviation from §3.3: coturn keeps `NET_BIND_SERVICE`.** The pinned image's `turnserver`
   carries `cap_net_bind_service+ep` as a file capability; with every capability dropped the kernel
   refuses to execute it ("operation not permitted", measured). So coturn runs `cap_drop: [ALL]`,
-  `cap_add: [NET_BIND_SERVICE]`: exactly the one capability the upstream image intends, which also
-  binds 443 for `turns:`; `NET_RAW`, the one §3.3 names, is dropped. The §3.3 text "(it binds only
-  ports above 1024)" predates `turns:` on 443.
-  **Corrected after the first deployment (2026-11-29).** The earlier text said the file capability
-  "with `no-new-privileges` is still granted"; that is wrong. Under `no-new-privileges` the kernel
-  grants no file capability at exec. The bundle test hid it: there coturn had its own network
-  namespace, where Docker sets `ip_unprivileged_port_start=0`, so 443 needed no capability. On the
-  host's network the host's floor (1024) applies, and on Lightsail (Ubuntu 24.04, Docker 29.10.1)
-  coturn ran with CapEff 0 and could not bind 443. So coturn alone runs
-  `security_opt: ["no-new-privileges:false"]` (an empty list leaves the daemon default, `true` from
-  `provision.sh`'s `daemon.json`, in force), with its bounding set exactly `NET_BIND_SERVICE`.
-  Measured on the host after the change: CapEff 0x400, NoNewPrivs 0, 443 bound.
-  - **What it costs:** the image's setuid-root programs (`su`, `mount`, `umount`, `passwd`, `chsh`,
-    `chfn`, `gpasswd`, `newgrp`, `chage`, `expiry`, `unix_chkpwd`, listed from the pinned image) now
-    raise the effective uid at exec, still with no capability beyond `NET_BIND_SERVICE`. An attacker
-    with code execution in coturn would also need a bug in one of them to run code as uid 0. Uid 0
-    would then pass the nftables rule that blocks the metadata service by coturn's uid (64534).
-  - **Rejected:** a host sysctl (`provision.sh` changes none); running coturn as uid 0 (always uid
-    0, the same metadata exposure without needing any bug); an nftables redirect of 443 to an
-    unprivileged port (no capability at all, but host-firewall NAT that no container test can
-    show, and coturn would then report its own port).
-  - **The bundle test** now gives coturn the host's floor (`ip_unprivileged_port_start=1024` in its
-    namespace). It checks that `turns:` on 443 presents the certificate and that CapBnd = CapEff =
-    0x400. Planted with `no-new-privileges:true` back, 443 is refused.
+  `cap_add: [NET_BIND_SERVICE]`, the one capability the upstream image intends, and `NET_RAW`, the
+  one §3.3 names, is dropped. The §3.3 text "(it binds only ports above 1024)" predates `turns:`
+  on 443.
+
+  **Corrected after the first deployment (2026-11-29; review first-deploy-1).**
+  - **The earlier claim was wrong.** It said the file capability "with `no-new-privileges` is
+    still granted". Under `no-new-privileges` the kernel applies no file capability at exec.
+  - **The bundle test hid it.** coturn had its own network namespace there, where Docker sets
+    `ip_unprivileged_port_start=0`.
+  - **What the host showed.** On the host's network the host's floor applies (Ubuntu's 1024). On
+    Lightsail (Ubuntu 24.04, Docker 29.10.1) coturn ran with NoNewPrivs 1, CapEff 0 and CapBnd
+    0x400, and logged "Cannot bind TLS/TCP listener socket ... :443: Permission denied".
+
+  **The two options.**
+  1. `security_opt: ["no-new-privileges:false"]` on coturn alone. An empty list leaves the
+     daemon's default `true` in force. Measured on the host: CapEff 0x400, 443 bound. This was
+     branch `fix/first-deploy-findings`'s first fix.
+     - The cost: the image's setuid and setgid programs then elevate at exec. They are, listed from
+       the pinned image: setuid `su`, `passwd`, `mount`, `umount`, `chsh`, `chfn`, `gpasswd`,
+       `newgrp`; setgid `expiry`, `chage`, `unix_chkpwd`.
+     - Capabilities stay bounded to `NET_BIND_SERVICE`, so running code as uid 0 needs a second bug
+       in one of those programs.
+     - With uid 0 in the host's network namespace an attacker would reach the metadata service,
+       since the nftables rule matches uid 64534 only, and the host's abstract UNIX sockets.
+  2. On the TURN host only, `net.ipv4.ip_unprivileged_port_start=443`, written by `provision.sh`
+     to `/etc/sysctl.d/60-lem-turn.conf` and applied. coturn keeps the common hardening,
+     `no-new-privileges:true`, and binds 443 with no capability in effect. `NET_BIND_SERVICE` stays
+     in the bounding set only so that the binary can be executed.
+     - The cost: any uid on that one host may bind 443-1023. The TURN host runs nothing else
+       there: sshd is on 22, and lego's published 80 is root's docker-proxy. That is no more than
+       coturn's `NET_BIND_SERVICE` granted anyway.
+
+  **Chosen: the sysctl** (owner and reviewer, 2026-11-29). The security argument outranks the house
+  rule that `provision.sh` changes no sysctl. The CP host still gets none, since nginx's low ports
+  are its own namespace's (R1.4).
+  - `provision.sh` reports the sysctl among its changes, and lists it as missing if the live value
+    is above 443.
+  - `lem-up` on the TURN role refuses, naming the value, if the floor is above 443, rather than
+    leaving coturn looping on bind errors.
+  - Also rejected: running coturn as uid 0 (always uid 0, the same exposure without any bug), and
+    an nftables redirect of 443 to an unprivileged port (host-firewall NAT that no container test
+    can show).
+
+  **The bundle test.**
+  - `deploy/test/turn.yaml` gives coturn's namespace the provisioned host's floor, 443.
+  - It checks that `turns:` on 443 presents the certificate, and NoNewPrivs 1, CapEff 0, CapBnd
+    0x400.
+  - Planted with Ubuntu's 1024 back, 443 is refused.
+  - `lem-up`'s refusal is planted too.
+  - The hardening check requires `no-new-privileges:true` on every service, with no exception, and
+    also refuses a list that holds both forms.
   - **The same class elsewhere:** only coturn uses host networking. nginx (CP), the warning
     listener and lego run on bridge networks in their own namespaces. nginx's floor of 80 is its
     own compose sysctl, in production as in the test (it worked on the host). The warning listener
@@ -1203,16 +1230,27 @@ Notes from review deploy-bundle-2 (2026-11-29):
 Notes from the first deployment (2026-11-29, trunk bfd3984):
 
 - **R1.32. What the real hosts showed, and the fixes.**
-  - **coturn and 443:** R1.3, corrected.
+  - **coturn and 443:** R1.3, corrected: the TURN host's port floor 443 (`provision.sh`), coturn
+    under `no-new-privileges` with no capability in effect, `lem-up` refusing a higher floor, and
+    the host's abstract UNIX sockets checked at first start (`deploy.md`).
   - **`lem-acme-account` on the TURN host** did not fill the relay's addresses that the compose
     file interpolates for every service. It now calls `lem_turn_addresses`, as `lem-renew` and
     `lem-up` do. The bundle test runs it with both addresses empty and a stand-in for the metadata
     service (planted).
   - **Staging, then production:** lego sends the staging certificate as ARI's `replaces`, which
-    production refuses, and may first sleep at random. `lem-renew --fresh` moves this instance's
-    certificate files aside, issues as for a first certificate, and moves them back if lego fails.
-    `lem-renew` exits non-zero whenever lego fails, and then reloads nothing. Tested, the failure
-    path planted.
+    production refuses, and may first sleep at random.
+    - What `lem-renew --fresh` does: it moves this instance's certificate files to
+      `certificates.replaced/` and issues as for a first certificate.
+    - An EXIT trap, with HUP, INT and TERM turned into exits, moves them back unless a new
+      certificate is in place and parses. It then checks that they are back, and says loudly if
+      not.
+    - `certificates.replaced/` is removed only after that check. A leftover from an earlier run is
+      put back first, and never deleted.
+    - Every `lem-renew` takes a `flock`, so the timer cannot run during a hand-run `--fresh`.
+    - `lem-renew` exits non-zero whenever lego fails, and then reloads nothing.
+    - Planted three ways (review first-deploy-1): the trap's restore removed (lego failing), the
+      leftover's restore removed (a stranded `certificates.replaced/`), and the trap removed (a run
+      killed by SIGTERM while lego waits on a CA that never answers).
   - **The image's identity** across machines is the tar's SHA-256: the classic and containerd
     image stores give the same image different ids. `lem.env` pins the id `docker load` prints on
     the instance (R1.2). An id that is stable across stores is not verified.
