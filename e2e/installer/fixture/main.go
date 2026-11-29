@@ -46,6 +46,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
@@ -121,6 +122,7 @@ func serve(args []string) error {
 	cert := fs.String("cert", "", "certificate")
 	key := fs.String("key", "", "key")
 	logPath := fs.String("log", "", "the request log")
+	plain := fs.String("http", "", "also serve the same files over plain HTTP here (the target of /redirect-http/)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -131,9 +133,44 @@ func serve(args []string) error {
 	l := log.New(lf, "", log.LstdFlags)
 	files := http.FileServer(http.Dir(*root))
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		l.Printf("%s %s", r.Method, r.URL.Path)
-		files.ServeHTTP(w, r)
+		scheme := "https"
+		if r.TLS == nil {
+			scheme = "http"
+		}
+		l.Printf("%s %s %s", r.Method, scheme, r.URL.Path)
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/endless/"):
+			// A body of unannounced size that never ends: no Content-Length,
+			// chunked (S-1: a download must be bounded while it runs).
+			// It stops at 256 MiB and logs how much the client took, so
+			// a test sees whether the download was bounded while it ran.
+			w.Header().Set("Content-Type", "application/octet-stream")
+			buf := make([]byte, 64<<10)
+			served := 0
+			defer func() { l.Printf("endless %s served %d bytes", r.URL.Path, served) }()
+			for served < 256<<20 {
+				n, err := w.Write(buf)
+				served += n
+				if err != nil {
+					return
+				}
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+			}
+		case strings.HasPrefix(r.URL.Path, "/redirect-http/") && *plain != "":
+			// An https→http redirect (S-2), to the same file over plain HTTP.
+			http.Redirect(w, r, "http://"+*plain+strings.TrimPrefix(r.URL.Path, "/redirect-http"), http.StatusFound)
+		default:
+			files.ServeHTTP(w, r)
+		}
 	})
+	if *plain != "" {
+		go func() {
+			psrv := &http.Server{Addr: *plain, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+			l.Printf("plain http: %v", psrv.ListenAndServe())
+		}()
+	}
 	srv := &http.Server{Addr: *addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	return srv.ListenAndServeTLS(*cert, *key)
 }

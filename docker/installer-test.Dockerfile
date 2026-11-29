@@ -45,7 +45,8 @@ RUN set -e; \
       export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; \
       apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus libpam-systemd \
         policykit-1 tmux openssl curl wget ca-certificates procps passwd findutils util-linux \
-        tar gzip minisign >/dev/null; \
+        tar gzip >/dev/null; \
+      apt-get install -y -qq --no-install-recommends minisign >/dev/null 2>&1 || echo "no minisign package here"; \
       rm -rf /var/lib/apt/lists/*; \
     else \
       dnf -y -q install systemd dbus polkit tmux openssl wget ca-certificates procps-ng \
@@ -73,7 +74,9 @@ RUN set -e; \
 COPY e2e/installer/lem-release-server.service /etc/systemd/system/lem-release-server.service
 COPY e2e/installer/entry.sh /usr/local/sbin/lem-installer-test-entry
 COPY e2e/installer/cases.sh /usr/local/share/lem-installer-test/cases.sh
-RUN chmod 0755 /usr/local/sbin/lem-installer-test-entry \
+# PID 1 in bootstrap-only mode (scripts/installer-test.sh --bootstrap-only).
+COPY e2e/installer/init.sh /usr/local/sbin/lem-installer-test-init
+RUN chmod 0755 /usr/local/sbin/lem-installer-test-entry /usr/local/sbin/lem-installer-test-init \
  && systemctl enable lem-release-server.service >/dev/null 2>&1
 LABEL org.lem.harness=installer-test
 STOPSIGNAL SIGRTMIN+3

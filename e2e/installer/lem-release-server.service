@@ -10,7 +10,7 @@
 Description=Lem installer harness: local release server (TEST)
 
 [Service]
-ExecStart=/usr/local/bin/lem-installer-fixture serve -root /srv/releases -addr 127.0.0.1:8443 -cert /etc/lem-installer-test.tls/server.crt -key /etc/lem-installer-test.tls/server.key -log /var/log/lem-release-server.log
+ExecStart=/usr/local/bin/lem-installer-fixture serve -root /srv/releases -addr 127.0.0.1:8443 -cert /etc/lem-installer-test.tls/server.crt -key /etc/lem-installer-test.tls/server.key -http 127.0.0.1:8080 -log /var/log/lem-release-server.log
 Restart=on-failure
 
 [Install]

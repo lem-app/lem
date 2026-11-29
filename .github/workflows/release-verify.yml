@@ -9,7 +9,10 @@
 #     production key this commit pins, every asset's signed hash, install.sh
 #     pinning that key;
 #   - gh release verify-asset on every asset (GitHub's release attestation);
-#   - the shipped amd64 binary's `lem version --keys` is exactly that key.
+#   - the shipped amd64 binary's `lem version --keys` is exactly that key, and
+#     every tarball's lem pins it (the gate, statically, every arch);
+#   - the shipped install.sh run over the downloaded assets in the installer
+#     image (scripts/installer-test.sh --shipped).
 # Read-only: it changes nothing and cannot publish.
 
 name: Release verify
@@ -68,6 +71,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/rel"
           for f in *; do gh release verify-asset "$TAG" "$f" --repo "$GITHUB_REPOSITORY"; done
+
+      # The shipped install.sh, with the production key it pins, over the
+      # downloaded assets, in the installer image (bootstrap mode, no
+      # network): verify, select, hash, extract, hand over.
+      - name: The shipped install.sh installs it (scripts/installer-test.sh --shipped)
+        env:
+          LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
+        run: ./scripts/installer-test.sh --shipped "$RUNNER_TEMP/rel" debian12
 
       - name: The shipped binary pins exactly the production key
         run: |

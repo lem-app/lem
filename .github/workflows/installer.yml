@@ -46,8 +46,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # install.sh's own controls (R-01 to R-07), without systemd: they run
+      # even where systemd cannot boot in a container.
+      - name: install.sh, bootstrap only (scripts/installer-test.sh --bootstrap-only)
+        env:
+          LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out-bootstrap
+        run: ./scripts/installer-test.sh --bootstrap-only ${{ matrix.distro }}
 
       - name: Installer against a real systemd --user (scripts/installer-test.sh)
+        if: '!cancelled()'
         env:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
         run: ./scripts/installer-test.sh ${{ matrix.distro }}
@@ -57,7 +67,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-${{ matrix.distro }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/installer-out
+          path: |
+            ${{ runner.temp }}/installer-out-bootstrap
+            ${{ runner.temp }}/installer-out
           retention-days: 14
           if-no-files-found: warn
 
@@ -68,6 +80,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Release pipeline tests (scripts/release-test.sh)
         run: ./scripts/release-test.sh

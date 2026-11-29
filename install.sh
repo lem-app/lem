@@ -59,7 +59,8 @@
 #     key's;
 #   - `openssl dgst -blake2b512 -binary` hashes the manifest and
 #     `openssl pkeyutl -verify -pubin -rawin` checks the signature over
-#     that digest (Ed25519 needs -rawin, OpenSSL 3.0+);
+#     that digest (Ed25519 needs -rawin, OpenSSL 3.0+); its verdict is
+#     exit status 0 AND exactly the line "Signature Verified Successfully";
 #   - the global signature is checked over signature || T;
 #   - only then is the manifest read: exactly one `file` line whose name is
 #     the computed tarball name (an awk exact match), and that tarball's
@@ -105,7 +106,7 @@ main() {
 	cleanup() {
 		if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
 			for n in $staged_names $tarball \
-				key.der key.pem sig.bin gsig.bin gdata digest pub.bin sig.raw; do
+				key.der key.pem sig.bin gsig.bin gdata digest pub.bin sig.raw fetch.rc fetch.log; do
 				rm -f -- "$stage/$n"
 			done
 			# The marker goes last, so a leftover is always recognisable.
@@ -194,6 +195,7 @@ main() {
 	need awk mawk gawk
 	need grep grep grep
 	need sed sed sed
+	need head coreutils coreutils
 
 	# lem install refuses a machine without a systemd user manager (ADR-0005
 	# §6.3); say so before anything is downloaded or written.
@@ -301,23 +303,36 @@ main() {
 	else
 		base="$releases/latest/download"
 	fi
-	# fetch NAME MAX: download base/NAME into the staging directory,
-	# refusing more than MAX bytes; https only, redirects too.
+	# fetch NAME MAX: download base/NAME into the staging directory.
+	# Bounded while it downloads: the body goes through head -c MAX+1 (old
+	# curls' --max-filesize does nothing without a Content-Length, and wget
+	# has no bound), then more than MAX bytes is refused. https only: curl
+	# refuses a redirect to anything else itself; wget's --https-only binds
+	# only recursive downloads, so a redirect to http:// that wget followed
+	# is found in its log and the download refused, before any of it is read.
 	fetch() {
-		rm -f -- "$stage/$1"
+		rm -f -- "$stage/$1" "$stage/fetch.rc" "$stage/fetch.log"
 		case "$fetcher" in
 		curl)
-			curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
-				--max-filesize "$2" -o "$stage/$1" "$base/$1" ||
-				die "could not download $base/$1"
+			{
+				curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
+					--max-filesize "$2" "$base/$1" 2>"$stage/fetch.log"
+				echo "$?" >"$stage/fetch.rc"
+			} | head -c "$(($2 + 1))" >"$stage/$1"
 			;;
 		wget)
-			wget --https-only -q -O "$stage/$1" "$base/$1" ||
-				die "could not download $base/$1"
+			{
+				wget --https-only --max-redirect=5 -O - "$base/$1" 2>"$stage/fetch.log"
+				echo "$?" >"$stage/fetch.rc"
+			} | head -c "$(($2 + 1))" >"$stage/$1"
 			;;
 		esac
 		[ -f "$stage/$1" ] && [ ! -L "$stage/$1" ] || die "$1: not a file after download"
-		[ "$(size "$stage/$1")" -le "$2" ] || die "$1 is larger than $2 bytes"
+		[ "$(size "$stage/$1")" -le "$2" ] || die "$1 is larger than $2 bytes: refusing it"
+		if [ "$fetcher" = wget ] && grep -Eiq '^[[:space:]]*Location:[[:space:]]*http:' "$stage/fetch.log"; then
+			die "$base/$1 redirected to plain http://: refusing it"
+		fi
+		[ "$(cat "$stage/fetch.rc" 2>/dev/null)" = 0 ] || die "could not download $base/$1"
 	}
 	say "fetching the release manifest from $base"
 	fetch lem-release.txt 16384
@@ -359,16 +374,22 @@ main() {
 		bytes "$stage/sig.raw" 10 64 >"$stage/sig.bin"
 		openssl dgst -blake2b512 -binary -out "$stage/digest" "$m" ||
 			die "OpenSSL cannot compute BLAKE2b-512 (FIPS mode?)"
-		openssl pkeyutl -verify -pubin -inkey "$stage/key.pem" -rawin \
-			-in "$stage/digest" -sigfile "$stage/sig.bin" >/dev/null 2>&1 ||
+		# pkeyutl's verdict: exit status 0 AND exactly its success line
+		# (ADR-0005 §6.2: the exit status of -verify alone is not relied on).
+		verified() {
+			v_out="$(openssl pkeyutl -verify -pubin -inkey "$stage/key.pem" -rawin \
+				-in "$1" -sigfile "$2" 2>/dev/null)"
+			v_rc=$?
+			[ "$v_rc" = 0 ] && [ "$v_out" = "Signature Verified Successfully" ]
+		}
+		verified "$stage/digest" "$stage/sig.bin" ||
 			die "the manifest's signature does not verify with the pinned key $key_id_print: refusing the download"
 		# The global signature: over the signature and the trusted comment.
 		cp -- "$stage/sig.bin" "$stage/gdata"
 		printf '%s' "$tc" >>"$stage/gdata"
 		printf '%s' "$l4" | b64d >"$stage/gsig.bin"
 		[ "$(size "$stage/gsig.bin")" = 64 ] || die "the global signature is malformed"
-		openssl pkeyutl -verify -pubin -inkey "$stage/key.pem" -rawin \
-			-in "$stage/gdata" -sigfile "$stage/gsig.bin" >/dev/null 2>&1 ||
+		verified "$stage/gdata" "$stage/gsig.bin" ||
 			die "the trusted comment's signature does not verify: refusing the download"
 		;;
 	minisign)
@@ -407,7 +428,7 @@ main() {
 	tar -x -z -f "$stage/$tarball" -C "$stage" lem || die "cannot extract lem from $tarball"
 	[ -f "$stage/lem" ] && [ ! -L "$stage/lem" ] || die "$tarball holds no regular file lem"
 	chmod 700 "$stage/lem" || die "cannot make lem executable"
-	for n in key.der key.pem sig.bin gsig.bin gdata digest pub.bin sig.raw; do
+	for n in key.der key.pem sig.bin gsig.bin gdata digest pub.bin sig.raw fetch.rc fetch.log; do
 		rm -f -- "$stage/$n"
 	done
 	say "running $stage/lem install --release-dir $stage $*"

@@ -103,8 +103,8 @@ for _ in $(seq 1 50); do curl -fsS -o /dev/null "$URL/install.sh" 2>/dev/null &&
 check "the release server answers over HTTPS, trusted through the test CA" curl -fsS -o /dev/null "$URL/install.sh"
 check "/tmp is mounted noexec (staging must not need it, R-07)" bash -c 'findmnt -no OPTIONS /tmp | tr , "\n" | grep -qx noexec'
 
-if [ "${LEM_T_SMOKE:-}" = 1 ]; then
-  note "SMOKE RUN: no systemd here; only the bootstrap cases, with a stub systemctl (never a result for the real harness)"
+if [ "${LEM_T_BOOTSTRAP_ONLY:-}" = 1 ]; then
+  note "BOOTSTRAP-ONLY: systemd is not booted; install.sh's cases, with a stub systemctl that answers only --user is-system-running"
 else
 # A login session that stays open, as a logged-in user's would, so the user
 # manager runs between the commands below (and linger is not needed).
@@ -124,18 +124,20 @@ su -l "$U" -c 'mkdir -p ~/.lem ~/.ssh ~/.config/systemd/user && echo keep >~/.le
 case_bootstrap() {
 # ==== bootstrap: install.sh against hostile downloads =======================================
 echo "==> bootstrap"
-mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget"
+mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl"
 printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
 printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
-chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl"
+printf '#!/bin/sh\ncase "$1" in pkeyutl) exit 0;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/okssl/openssl"
+chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl" "$TOOLS/okssl/openssl"
 # A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
 # the restricted cases.
 for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
-  p="$(command -v "$t")" && for d in nossl fips wget; do ln -sf "$p" "$TOOLS/$d/$t"; done
+  p="$(command -v "$t")" && for d in nossl fips wget okssl; do ln -sf "$p" "$TOOLS/$d/$t"; done
 done
 ln -sf "$(command -v wget)" "$TOOLS/wget/wget"
 ln -sf "$(command -v curl)" "$TOOLS/nossl/curl"
 ln -sf "$(command -v curl)" "$TOOLS/fips/curl"
+ln -sf "$(command -v curl)" "$TOOLS/okssl/curl"
 ln -sf /usr/bin/openssl "$TOOLS/wget/openssl"
 chmod -R a+rX "$TOOLS"
 
@@ -167,6 +169,25 @@ hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required,
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
 hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
+# S-1: a server announcing no size and never ending; the download stops
+# at the bound, curl (no Content-Length, so --max-filesize does not act
+# on the floor's curls) and wget alike.
+bounded() { # name: the server's last endless response was cut short by the client
+  local n
+  n="$(grep -o 'endless [^ ]* served [0-9]* bytes' "$LOG" | tail -n 1 | awk '{print $4}')"
+  check "install.sh: $1: the client stopped reading early (${n:-?} of 256 MiB sent)" test "${n:-268435456}" -lt 33554432
+}
+hostile "an endless manifest of unannounced size (curl, S-1)" endless "lem-release.txt is larger than 16384 bytes"
+sleep 1
+bounded "an endless manifest of unannounced size (curl, S-1)"
+hostile "an endless manifest of unannounced size (wget, S-1)" endless "lem-release.txt is larger than 16384 bytes" PATH="$TOOLS/wget"
+sleep 1
+bounded "an endless manifest of unannounced size (wget, S-1)"
+# S-2: an https→http redirect; curl refuses to follow it, wget's is caught.
+hostile "a redirect to http:// (curl, S-2)" redirect-http/v0.1.0 "could not download"
+hostile "a redirect to http:// (wget, S-2)" redirect-http/v0.1.0 "redirected to plain http://" PATH="$TOOLS/wget"
+# S-3: a pkeyutl that exits 0 without its success line is no verdict.
+hostile "an openssl pkeyutl that exits 0 without saying so (S-3)" h-truncated "does not verify with the pinned key" PATH="$TOOLS/okssl"
 if command -v minisign >/dev/null; then
   hostile "the minisign path: another key" h-wrong-key "signed by another key" LEM_VERIFIER=minisign
   hostile "the minisign path: a truncated manifest" h-truncated "minisign: the manifest's signature does not verify" LEM_VERIFIER=minisign
@@ -177,7 +198,7 @@ fi
 # A signature failure never fetches the tarball: nothing unverified is
 # downloaded past the manifest.
 check "install.sh: no tarball was fetched for a manifest that failed verification" bash -c \
-  "! tail -n +$((before_log + 1)) $LOG | grep -E 'GET /h-(wrong-key|truncated|legacy|comment)/lem_'"
+  "! tail -n +$((before_log + 1)) $LOG | grep -E 'GET [a-z]+ /h-(wrong-key|truncated|legacy|comment)/lem_'"
 # As root: refused, nothing written under /root.
 if (cd / && LEM_DOWNLOAD_URL="$URL/v0.1.0" HOME=/root sh "$REL/install.sh" >"$OUT" 2>&1); then
   bad "install.sh: as root: refused"
@@ -340,13 +361,32 @@ check "uninstall: nothing outside HOME changed over the whole run (I-01)" test "
 systemctl stop lemt-session >/dev/null 2>&1 || true
 }
 
+# R-10: a published release, downloaded by release-verify.yml and copied
+# into /srv/releases/shipped/, through its own install.sh (which pins the
+# production key) up to the hand-over. Without systemd lem install then
+# stops at its preflight, which is expected here.
+case_shipped() {
+  echo "==> shipped: the downloaded release through its own install.sh (R-10)"
+  local v id stage
+  v="$(sed -n '2s/^version //p' "$REL/shipped/lem-release.txt")"
+  as_user env LEM_DOWNLOAD_URL="$URL/shipped" LEM_VERSION="$v" sh "$REL/shipped/install.sh"
+  check "shipped: install.sh verified $v with the key it pins" said "verified release $v ("
+  check "shipped: ... and handed over to the verified lem install" said "install --release-dir"
+  id="$(sed -n 's/.*signed by key \([0-9A-F]\{16\}\)$/\1/p' "$OUT" | head -n 1)"
+  stage="$(find "$LIB" -maxdepth 1 -name '.staging-*' | head -n 1)"
+  check "shipped: the shipped lem is no test build and pins exactly that key ($id)" bash -c \
+    "test -n '$id' && test -x '$stage/lem' && test \"\$(su -l $U -c '$stage/lem version --keys' </dev/null)\" = '$id' &&
+     ! su -l $U -c '$stage/lem version' </dev/null | grep -q 'TEST BUILD'"
+}
+
 sections=("$@")
 [ "${#sections[@]}" -gt 0 ] || sections=(bootstrap lifecycle)
 setup
 for s in "${sections[@]}"; do
   case "$s" in
     bootstrap) case_bootstrap ;;
-    lifecycle) [ "${LEM_T_SMOKE:-}" != 1 ] || { bad "the lifecycle cases need systemd"; continue; }; case_lifecycle ;;
+    shipped) case_shipped ;;
+    lifecycle) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the lifecycle cases need systemd"; continue; }; case_lifecycle ;;
     *) bad "unknown section $s" ;;
   esac
 done

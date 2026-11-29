@@ -19,23 +19,35 @@
 # distribution floor: Debian 12, Ubuntu 22.04, AlmaLinux 9 (RHEL 9
 # family). The host-side launcher: it never runs as root, only builds the
 # purpose-built image (docker/installer-test.Dockerfile) and starts its
-# container, with systemd as PID 1, never --privileged, no network, no
-# bind mount, /tmp mounted noexec. Every installer run happens inside, as
-# a throwaway user, through lem-installer-test-entry, which carries the
-# guard (e2e/installer/entry.sh); the cases are e2e/installer/cases.sh.
+# containers, never --privileged, no network, no bind mount, /tmp mounted
+# noexec. Every installer run happens inside, as a throwaway user, through
+# lem-installer-test-entry, which carries the guard (e2e/installer/
+# entry.sh); the cases are e2e/installer/cases.sh.
 #
-# First, G-1: the entry point run without the marker, with /home a mount,
-# and as a non-root user must refuse, and create no user.
+# Two phases, each first running G-1 (the entry point without the marker,
+# with a forged marker, as a non-root user, with /home a mount, and in the
+# wrong mode for its PID 1 must refuse, and create no user):
+#   bootstrap   PID 1 is the image's lem-installer-test-init, not systemd:
+#               install.sh's own cases (R-01 to R-07 and the rest of
+#               cases.sh's bootstrap section), with a stub systemctl that
+#               answers only `--user is-system-running`. Runs wherever
+#               Docker runs (review installer-release-1, M-2).
+#   lifecycle   systemd as PID 1: install, update, rollback, uninstall.
 #
-#   scripts/installer-test.sh                 # every distribution, in parallel
-#   scripts/installer-test.sh debian12        # one (debian12, ubuntu2204, alma9)
+#   scripts/installer-test.sh [DISTRO...]                  # both phases
+#   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
+#   scripts/installer-test.sh --shipped DIR [DISTRO...]    # R-10: a downloaded
+#       release, its own install.sh (pinning the production key), through
+#       install.sh's verification and hand-over, in bootstrap mode
+#
+# DISTRO: debian12, ubuntu2204, alma9 (default: all three, in parallel).
 #
 # Images: lem-installer-test:local-<checkout id>-<distro>, labelled
 # org.lem.harness=installer-test and org.lem.checkout (scripts/e2e-clean.sh
 # --mine removes them). Containers: lem-installer-test-<id>-<distro>-*,
-# removed on exit. Output: LEM_INSTALLER_OUT (default
-# e2e/installer/out/, gitignored), one log per distribution with the
-# container's journal when a case failed.
+# removed on exit. Output: LEM_INSTALLER_OUT (default e2e/installer/out/,
+# gitignored), one log per distribution and phase, with the container's
+# journal when a lifecycle case failed.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -52,6 +64,23 @@ declare -A BASES=(
   [ubuntu2204]="ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"
   [alma9]="almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047"
 )
+phases=(bootstrap lifecycle)
+SHIPPED=""
+case "${1:-}" in
+  --bootstrap-only)
+    phases=(bootstrap)
+    shift
+    ;;
+  --shipped)
+    if [ $# -lt 2 ] || [ ! -f "$2/lem-release.txt" ] || [ ! -f "$2/install.sh" ]; then
+      echo "installer-test: --shipped DIR: a directory holding a downloaded release (lem-release.txt, install.sh, ...)" >&2
+      exit 2
+    fi
+    SHIPPED="$(realpath "$2")"
+    phases=(shipped)
+    shift 2
+    ;;
+esac
 distros=("$@")
 [ "${#distros[@]}" -gt 0 ] || distros=(debian12 ubuntu2204 alma9)
 for d in "${distros[@]}"; do
@@ -73,10 +102,10 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
 LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT")
-# The container: systemd as PID 1 in a private cgroup namespace (cgroup v2),
-# its own /run and a noexec /tmp, no network. Never --privileged. --tty:
-# systemd writes its boot messages to the console, so `docker logs` has them
-# when it does not come up.
+# The container: its own /run and a noexec /tmp, no network, in a private
+# cgroup namespace (cgroup v2), for systemd as PID 1 in the lifecycle phase.
+# Never --privileged. --tty: systemd writes its boot messages to the
+# console, so `docker logs` has them when it does not come up.
 RUNOPTS=(--tty --network none --cgroupns=private --tmpfs /run:rw,nosuid,nodev,mode=755 --tmpfs /run/lock
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --stop-signal SIGRTMIN+3)
 
@@ -91,6 +120,16 @@ for d in "${distros[@]}"; do
   rm -f "$iid"
 done
 lem_after_build
+
+# boot_init NAME IMAGE [docker run options...]: start the container with
+# lem-installer-test-init as PID 1 (bootstrap mode): no systemd.
+boot_init() {
+  local name="$1" image="$2"
+  shift 2
+  containers+=("$name")
+  docker run -d --name "$name" "${LABELS[@]}" "${RUNOPTS[@]}" "$@" \
+    --entrypoint /usr/local/sbin/lem-installer-test-init "$image" >/dev/null
+}
 
 # boot NAME IMAGE [docker run options...]: start the container and wait for
 # systemd to come up (running or degraded).
@@ -116,58 +155,119 @@ users_of() { docker exec "$1" sh -c 'getent passwd | grep -c "^lemt" || true'; }
 # ---- G-1: the guard refuses, and creates no user -------------------------------------------
 g=0
 d0="${distros[0]}"
-c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1"
-boot "$c" "${IMAGE_IDS[$d0]}"
-docker exec "$c" rm -f /etc/lem-installer-test
-if out="$(docker exec "$c" lem-installer-test-entry 2>&1)"; then g=1; echo "FAIL G-1: no marker: the entry ran" >&2
-elif ! grep -q 'no root-owned marker' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then g=1; echo "FAIL G-1: no marker: [$out]" >&2
-else echo "ok   G-1: without the marker the entry refuses, and creates no user"; fi
-docker exec "$c" sh -c 'echo forged >/etc/lem-installer-test; chmod 666 /etc/lem-installer-test'
-if out="$(docker exec "$c" lem-installer-test-entry 2>&1)" || ! grep -q 'no root-owned marker' <<<"$out"; then
-  g=1; echo "FAIL G-1: a world-writable marker: [$out]" >&2
-else echo "ok   G-1: a marker anyone could write does not count"; fi
-docker exec "$c" sh -c 'echo x >/etc/lem-installer-test; chmod 644 /etc/lem-installer-test'
-if out="$(docker exec --user 1000:1000 "$c" lem-installer-test-entry 2>&1)" || ! grep -q 'run as root' <<<"$out"; then
-  g=1; echo "FAIL G-1: as a non-root user: [$out]" >&2
-else echo "ok   G-1: as a non-root user the entry refuses"; fi
-docker rm -f "$c" >/dev/null
-c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1m"
-boot "$c" "${IMAGE_IDS[$d0]}" --tmpfs /home
-if out="$(docker exec "$c" lem-installer-test-entry 2>&1)" || ! grep -q '/home is a mount point' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
-  g=1; echo "FAIL G-1: /home a mount: [$out]" >&2
-else echo "ok   G-1: with /home mounted from outside the entry refuses, and creates no user"; fi
-docker rm -f "$c" >/dev/null
-
-# ---- the cases, one container per distribution, in parallel ----------------------------------
-run_distro() {
-  local d="$1" c="lem-installer-test-$LEM_CHECKOUT_ID-$1" log="$OUT/$1.log" rc=0
-  {
-    echo "==> $d (${BASES[$d]})"
-    boot "$c" "${IMAGE_IDS[$d]}" || return 1
-    docker exec "$c" lem-installer-test-entry || rc=$?
-    if [ "$rc" != 0 ]; then
-      echo "==> $d: the container's journal (last 200 lines)"
-      docker exec "$c" journalctl --no-pager -n 200 2>&1 || true
+g1fail() {
+  g=1
+  echo "FAIL G-1 ($1): $2" >&2
+}
+# g1 PHASE: G-1 against the entry in that phase's mode.
+g1() {
+  local phase="$1" c out bootf=boot_init
+  local mode=(--bootstrap-only)
+  if [ "$phase" = lifecycle ]; then
+    bootf=boot
+    mode=()
+  fi
+  c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1-$phase"
+  "$bootf" "$c" "${IMAGE_IDS[$d0]}" || { g1fail "$phase" "the container did not start"; return 0; }
+  docker exec "$c" rm -f /etc/lem-installer-test
+  if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)"; then
+    g1fail "$phase" "no marker: the entry ran"
+  elif ! grep -q 'no root-owned marker' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
+    g1fail "$phase" "no marker: [$out]"
+  else
+    echo "ok   G-1 ($phase): without the marker the entry refuses, and creates no user"
+  fi
+  docker exec "$c" sh -c 'echo forged >/etc/lem-installer-test; chmod 666 /etc/lem-installer-test'
+  if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" || ! grep -q 'no root-owned marker' <<<"$out"; then
+    g1fail "$phase" "a world-writable marker: [$out]"
+  else
+    echo "ok   G-1 ($phase): a marker anyone could write does not count"
+  fi
+  docker exec "$c" sh -c 'echo x >/etc/lem-installer-test; chmod 644 /etc/lem-installer-test'
+  if out="$(docker exec --user 1000:1000 "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" || ! grep -q 'run as root' <<<"$out"; then
+    g1fail "$phase" "as a non-root user: [$out]"
+  else
+    echo "ok   G-1 ($phase): as a non-root user the entry refuses"
+  fi
+  # The other mode's PID 1: the full entry refuses where PID 1 is not
+  # systemd, the bootstrap entry where it is not lem-installer-test-init.
+  if [ "$phase" = lifecycle ]; then
+    if out="$(docker exec "$c" lem-installer-test-entry --bootstrap-only 2>&1)" ||
+      ! grep -q 'PID 1 is not lem-installer-test-init' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
+      g1fail "$phase" "--bootstrap-only where PID 1 is systemd: [$out]"
+    else
+      echo "ok   G-1 ($phase): --bootstrap-only refuses where PID 1 is systemd"
     fi
+  else
+    if out="$(docker exec "$c" lem-installer-test-entry 2>&1)" ||
+      ! grep -q 'PID 1 is not systemd' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
+      g1fail "$phase" "the full entry without systemd: [$out]"
+    else
+      echo "ok   G-1 ($phase): the full entry refuses where PID 1 is not systemd"
+    fi
+  fi
+  docker rm -f "$c" >/dev/null
+  c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1m-$phase"
+  "$bootf" "$c" "${IMAGE_IDS[$d0]}" --tmpfs /home || { g1fail "$phase" "the container did not start"; return 0; }
+  if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" ||
+    ! grep -q '/home is a mount point' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
+    g1fail "$phase" "/home a mount: [$out]"
+  else
+    echo "ok   G-1 ($phase): with /home mounted from outside the entry refuses, and creates no user"
+  fi
+  docker rm -f "$c" >/dev/null
+}
+
+# ---- the cases: one container per distribution and phase, in parallel ---------------------------
+run_distro() {
+  local phase="$1" d="$2" c="lem-installer-test-$LEM_CHECKOUT_ID-$2-$1" log="$OUT/$2-$1.log" rc=0
+  {
+    echo "==> $d, $phase (${BASES[$d]})"
+    case "$phase" in
+      bootstrap)
+        boot_init "$c" "${IMAGE_IDS[$d]}" || return 1
+        docker exec "$c" lem-installer-test-entry --bootstrap-only || rc=$?
+        ;;
+      shipped)
+        boot_init "$c" "${IMAGE_IDS[$d]}" || return 1
+        # Into the container by a tar stream (no bind mount).
+        docker exec "$c" mkdir -p /srv/releases/shipped
+        tar -C "$SHIPPED" -cf - . | docker exec -i "$c" tar -C /srv/releases/shipped -xf - || return 1
+        docker exec "$c" chmod -R a+rX /srv/releases/shipped
+        docker exec "$c" lem-installer-test-entry --shipped || rc=$?
+        ;;
+      lifecycle)
+        boot "$c" "${IMAGE_IDS[$d]}" || return 1
+        docker exec "$c" lem-installer-test-entry lifecycle || rc=$?
+        if [ "$rc" != 0 ]; then
+          echo "==> $d: the container's journal (last 200 lines)"
+          docker exec "$c" journalctl --no-pager -n 200 2>&1 || true
+        fi
+        ;;
+    esac
     return "$rc"
   } >"$log" 2>&1
 }
-pids=()
-for d in "${distros[@]}"; do
-  containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d")
-  run_distro "$d" &
-  pids+=("$!")
-done
+
 rc=0
-for i in "${!distros[@]}"; do
-  d="${distros[$i]}"
-  if wait "${pids[$i]}"; then
-    echo "==> $d: $(grep -E '^installer-test:' "$OUT/$d.log" | tail -n 1)"
-  else
-    rc=1
-    echo "==> $d FAILED ($OUT/$d.log):" >&2
-    grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d.log" >&2 || tail -n 20 "$OUT/$d.log" >&2
-  fi
+for phase in "${phases[@]}"; do
+  [ "$phase" = shipped ] || g1 "$phase"
+  pids=()
+  for d in "${distros[@]}"; do
+    containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-$phase")
+    run_distro "$phase" "$d" &
+    pids+=("$!")
+  done
+  for i in "${!distros[@]}"; do
+    d="${distros[$i]}"
+    if wait "${pids[$i]}"; then
+      echo "==> $d, $phase: $(grep -E '^installer-test:' "$OUT/$d-$phase.log" | tail -n 1)"
+    else
+      rc=1
+      echo "==> $d, $phase FAILED ($OUT/$d-$phase.log):" >&2
+      grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$phase.log" >&2 || tail -n 20 "$OUT/$d-$phase.log" >&2
+    fi
+  done
 done
 [ "$g" = 0 ] || rc=1
 exit "$rc"
