@@ -18,8 +18,12 @@
 # Builds the production lem-control image on the operator's workstation
 # (never on an instance), in Docker, with the base images deploy/pins.env
 # pins, and writes it as a gzipped tar for `docker load` on the CP instance
-# (docs/operations/upgrade.md). Prints the image ID, the value of
-# LEM_CONTROL_IMAGE. ADR-0005 publishes no image (its Q7): the release
+# (docs/operations/upgrade.md). Prints the tar's SHA-256, the identity to
+# check on the instance before `docker load`: the image id differs between
+# Docker's image stores (the classic store and containerd's give one image
+# different ids: first deployment, 2026-11-29), so lem.env's
+# LEM_CONTROL_IMAGE is the id `docker load` prints on the instance.
+# ADR-0005 publishes no image (its Q7): the release
 # ships lem-control_V_linux_amd64.tar.gz, and this turns it into one.
 #
 #   deploy/bin/lem-build-image --release DIR OUT.tar.gz
@@ -114,5 +118,8 @@ fi
 id="$(cat "$iid")"
 docker save "$id" | gzip -n >"$out"
 echo "lem-build-image: $what"
-echo "  LEM_CONTROL_IMAGE=$id"
-echo "  $out sha256 $(sha256sum "$out" | cut -d' ' -f1)"
+sum="$(sha256sum "$out" | cut -d' ' -f1)"
+echo "  image id here: $id (this machine's image store only: not the value for lem.env)"
+echo "  $out sha256 $sum"
+echo "  on the instance: check that sha256, docker load it, and set LEM_CONTROL_IMAGE to the id docker load prints there"
+

@@ -74,7 +74,7 @@ if [ "${1:-}" = --same-instance ]; then
   install -d -m 0755 "$LEM_GATE"
   rm -f "$LEM_ETC/RESTORE-IN-PROGRESS"
   if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" open; fi
-  say "REOPENED: the metadata service names $id, the instance the gate was opened on (cloud-init's file says $current); start the stack: systemctl start lem-stack"
+  say "REOPENED: the metadata service names $id, the instance the gate was opened on (cloud-init's file says $current); start the stack: /opt/lem/deploy/bin/lem-up"
   if [ "$current" != "$recorded" ]; then
     say "cloud-init's $LEM_INSTANCE_ID_FILE still says $current: the next boot closes the gate again until cloud-init writes $id there"
   fi

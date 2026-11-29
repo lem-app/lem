@@ -59,6 +59,12 @@ if [ "$LEM_ROLE" = cp ]; then
   fi
 else
   lem_turn_addresses
+  # coturn binds 443 on the host's network with no capability in effect
+  # (ADR-0006 R1.3): above 443 it would only loop on bind errors.
+  # LEM_PORT_FLOOR_FILE: the bundle test's stand-in for the host's value.
+  floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
+  [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 443 ] ||
+    lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
   month="$(date -u +%Y-%m)"
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then

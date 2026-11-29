@@ -31,7 +31,7 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 |---|---|
 | `LEM_ROLE` | `cp` on the control-plane host, `turn` on the relay host |
 | `LEM_APP_HOST`, `LEM_ORIGIN_SUFFIX`, `LEM_TURN_HOST` | your three names |
-| `LEM_ACME_EMAIL`, `LEM_ACME_SERVER` | your address; staging first, then `https://acme-v02.api.letsencrypt.org/directory` |
+| `LEM_ACME_EMAIL`, `LEM_ACME_SERVER` | your address; staging first, then `https://acme-v02.api.letsencrypt.org/directory`, and after that switch `sudo /opt/lem/deploy/bin/lem-renew --fresh` once (a plain renewal keeps the staging certificate, which is not due; a forced one sends it to production as the certificate to replace, which production refuses) |
 | `LEM_MAINTENANCE_CALENDAR` | your weekly reboot window, in your time zone |
 | `LEM_SIGNUP` | `allowlist` (you `allow` each person) or `open` (anyone your provider signs in) |
 | `LEM_PROVIDERS` | any of `google`, `github`, `oidc`, in button order |
@@ -71,7 +71,10 @@ holding uid 10001, 64101 or 64534 (the containers own their secrets with these: 
 account, or pick other uids in both compose files and `lem-common.sh`); Ubuntu's `docker.io`
 (remove it for Docker's `docker-ce`); an `/etc/docker/daemon.json` that differs from
 `deploy/host/daemon.json` (merge `live-restore`, `log-driver`, `log-opts` and `no-new-privileges`
-into yours, or `LEM_FORCE_DAEMON_JSON=1` to replace it). Do not enable Ubuntu's own
+into yours, or `LEM_FORCE_DAEMON_JSON=1` to replace it). On the relay host (`LEM_ROLE=turn`) it
+sets one sysctl, `net.ipv4.ip_unprivileged_port_start = 443` (`/etc/sysctl.d/60-lem-turn.conf`):
+any user of that host may then bind 443-1023, which is why the relay host should run nothing else
+(ADR-0006 R1.3); `lem-up` refuses to start coturn if the value is above 443. Do not enable Ubuntu's own
 `nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's rules included.
 
 ## Alerting

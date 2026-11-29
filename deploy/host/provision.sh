@@ -41,8 +41,10 @@
 #   7. lists what is still missing (secrets, certificate, image), and
 #      starts nothing until it is all there.
 # No swap: ADR-0006 asks for none, and every container has a memory limit.
-# No host sysctl: nginx's low ports are its own network namespace's, and
-# coturn binds 443 with the one capability its image's binary carries.
+# One host sysctl, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
+# = 443, so that coturn (host networking, no-new-privileges) binds 443 with no
+# capability in effect (ADR-0006 R1.3). The CP gets none: nginx's low ports
+# are its own network namespace's.
 # It never copies a secret: secrets reach the host by SSH (the runbook).
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -183,6 +185,22 @@ nft -c -f "$tmp"
 if install_file "$tmp" /etc/lem/nftables.nft 0644; then fw_changed=1; else fw_changed=0; fi
 rm -f "$tmp"
 
+if [ "$role" = turn ]; then
+  step "the port floor (TURN instance only)"
+  # coturn binds 443 on the host's network with no capability in effect:
+  # this host lets any uid bind 443 and up (ADR-0006 R1.3). The CP gets no
+  # sysctl (nginx's low ports are its own network namespace's).
+  floor_tmp="$(mktemp)"
+  printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
+    "net.ipv4.ip_unprivileged_port_start = 443" >"$floor_tmp"
+  install_file "$floor_tmp" /etc/sysctl.d/60-lem-turn.conf 0644 || true
+  rm -f "$floor_tmp"
+  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ]; then
+    sysctl -q -p /etc/sysctl.d/60-lem-turn.conf
+    changed "net.ipv4.ip_unprivileged_port_start = 443 (applied)"
+  fi
+fi
+
 step "directories and the restore gate"
 # The gate is opened, and this instance's id recorded, on the first
 # provisioning only: later runs leave the gate as it is (closed mid-restore).
@@ -250,6 +268,10 @@ if [ "$role" = cp ]; then
   cert=/var/lib/lem/lego/certificates/cp.crt
 else
   check_secret /etc/lem/secrets/turn/turn-secret 64534
+  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" -gt 443 ]; then
+    echo "    missing: net.ipv4.ip_unprivileged_port_start is $(sysctl -n net.ipv4.ip_unprivileged_port_start), not 443 (/etc/sysctl.d/60-lem-turn.conf): coturn cannot bind 443"
+    missing=1
+  fi
   cert=/var/lib/lem/lego/certificates/turn.crt
 fi
 if [ ! -s "$cert" ]; then

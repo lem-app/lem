@@ -107,7 +107,7 @@ unreadable on a normal boot of `lem-cp` itself. Then do not run `lem-restore` (i
 and replaces the permit key); run, on the instance:
 
 ```sh
-sudo /opt/lem/deploy/bin/lem-gate-boot --same-instance && sudo systemctl start lem-stack
+sudo /opt/lem/deploy/bin/lem-gate-boot --same-instance && sudo /opt/lem/deploy/bin/lem-up
 ```
 
 It asks the instance metadata service (IMDSv2: the hypervisor's answer, not a file on this disk) for
