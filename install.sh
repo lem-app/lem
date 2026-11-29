@@ -85,7 +85,7 @@ main() {
 	# Empty until the signing-key ceremony (docs/release/README.md); the
 	# same key is pinned in internal/release/keys_production.go, and the
 	# release build refuses when the two differ.
-	release_key=''
+	release_key='RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA'
 
 	releases='https://github.com/lem-app/lem/releases'
 
