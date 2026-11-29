@@ -3,18 +3,30 @@
 The control plane (`lem-control`) does not relay media itself. When a browser and a machine cannot
 reach each other directly, both ends relay through a TURN server, and the control plane hands both of
 them short-lived credentials for it. This page is for the operator who runs that TURN server. The
-template is [`deploy/coturn/turnserver.conf`](../../deploy/coturn/turnserver.conf).
+template is [`deploy/coturn/turnserver.conf`](../../deploy/coturn/turnserver.conf), written for the
+coturn that [`deploy/pins.env`](../../deploy/pins.env) pins (4.19.2); the end-to-end harness runs
+exactly that image with exactly that template.
 
 ## How the credentials work
 
 - The control plane mints coturn's REST-API credentials (`use-auth-secret`) in
-  `POST /v1/connections` only, after the connection's permit, and gives the same ones to the
-  browser and the machine:
-  - username: `<expiry unix time>:<cid>`, one per connection;
+  `POST /v1/connections` only, after the connection's permit. The browser gets them; the machine
+  gets the same ones for a relay-only connection, and the STUN entries alone otherwise (an `auto`
+  connection's browser relay reaches the machine, as TURN permissions are per IP):
+  - username: `<expiry unix time>:<h>`, where `h` is the user's **relay handle**: the first 16
+    characters of lower-case base32 of HMAC-SHA256(K, user ID), with K = HMAC-SHA256(secret,
+    `"lem relay handle v1"`) (ADR-0006 §3.6). It is the same for all of one user's connections
+    while the secret stays the same, and different for every user;
   - credential: base64 of HMAC-SHA1(secret, username).
+- coturn counts `user-quota` on the username without its leading timestamp, that is on `h`: one
+  quota per user, across every connection and every credential the user's apps could harvest.
+- `h` does not reveal the user ID (it is keyed with the secret), but it is a stable pseudonym that
+  an on-path observer sees in cleartext on UDP 3478; `turns:` hides it.
 - coturn and the control plane share one secret: coturn's `static-auth-secret`, and the control
-  plane's `turn.secret` or `turn.secret_file` (or `LEM_TURN_SECRET`).
-- Lifetime: `turn.ttl`, default `10m`, from `1m` to `1h`.
+  plane's `turn.secret` or `turn.secret_file` (or `LEM_TURN_SECRET`). Rotating it changes every
+  user's handle; coturn's restart, which a rotation needs, resets the quotas anyway.
+- Lifetime: `turn.ttl`, default `10m`, from `1m` to `1h`. coturn checks it once, at the first
+  allocation (see *Sessions longer than the credential*).
 - Mint limits: 60 per user and 120 per machine per 10 minutes.
 
 The control plane configuration:
@@ -23,7 +35,7 @@ The control plane configuration:
 "turn": {
   "urls": ["stun:turn.example.org:3478",
            "turn:turn.example.org:3478?transport=udp",
-           "turns:turn.example.org:5349?transport=tcp"],
+           "turns:turn.example.org:443?transport=tcp"],
   "secret_file": "/etc/lem/turn-secret",
   "ttl": "10m"
 }
@@ -32,58 +44,95 @@ The control plane configuration:
 With no `turn` section, connections asking for `relay` only are refused (`unavailable`), and the
 others go direct or fail.
 
-## What a harvested credential can do
+## What one user's credentials can do
 
 Credentials reach the resource frame, and an app's own script shares that origin (ADR-0003 §7). So
-assume any credential can be taken and used by someone else until it expires. coturn does not know
-the cid, so it cannot tell that the use is not the connection's. The template bounds that use:
+assume any credential can be taken and used by someone else until it expires, together with every
+other credential of the same user. The template bounds what they can do together:
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 4 | One username is one connection. Each end allocates once per TURN URL: 2 ends × 2 relay URLs. A harvested credential holds at most 4 relays. Raise it if you list more relay URLs. |
-| `total-quota` | 1000 | The whole server's concurrent allocations. Size it for your users. |
-| `max-bps` | 1 250 000 B/s per session | About 10 Mbit/s: ample for a terminal and most app UIs, and a ceiling on a stolen session. It is also the ceiling on a relayed transfer: measured in the e2e harness, 100 MB takes about 80 s each way over a forced relay. Raise it (and `bps-capacity`) for users who move large files over relayed connections. |
-| `bps-capacity` | set it | The server's total. |
+| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. Each end allocates once per `turn:`/`turns:` URL it is given; with the two URLs above a relay-only connection holds 4 with pion at both ends and 5 with Chromium, which opens two `turns:` allocations (both measured); an `auto` one holds the browser's only, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 4 relay-only tabs (3 in Chromium), or 5-8 `auto` ones, at once. A hostile app holds at most its own user's 16, so it can deny relay to that user only. |
+| `total-quota` | 160 | `user-quota` × the users active at once (10 here). Keep it at least 3 × `user-quota`, so no single user can deny the rest, and under the relay port range (840). |
+| `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
+| no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
+| `max-allocate-lifetime` | 120 s | How long an allocation lives without a Refresh: what bounds an abandoned one (a killed agent, a crashed browser) from holding its user's quota. coturn applies it to every Allocate, but to a Refresh only when the client asks for 600 s or more: a Refresh that asks for less, or for nothing, gets 600 s. So an abandoned allocation holds the quota for 120 s, or for **600 s** after such a Refresh, whatever this is set to (measured below). |
 | `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, mapped, NAT64, ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** |
 | `no-multicast-peers`, `no-tcp-relay` | on | No multicast; no TCP relaying (RFC 6062) to arbitrary TCP services. WebRTC needs neither. |
 | `min-port`, `max-port` | 49160–49999 | A bounded relay range. Open exactly this range in the firewall. |
-| `no-cli`, no `web-admin` | on, unset | No management listener. There are no static users, so no `userdb`. |
+| no `cli`, no `web-admin` | unset | No management listener: in 4.19.2 the telnet CLI is off unless `cli` is set (the old `no-cli` is deprecated and only logs an error). There are no static users, so no `userdb`. |
+
+When a user's quota is used up, coturn refuses the next allocation with `486 Allocation Quota
+Reached`: that end gathers no relay candidate. A connection that can go direct still does; a
+relay-only connection fails (the harness sees `connection.error` about 30 s later), and the user's
+other connections carry on. The dashboard tries a refused relay-only reconnect once more after 2 s:
+after a control-plane restart the old connections' allocations are counted off a second after the
+reconnects ask for new ones.
 
 If both ends may relay through the same server, a peer address is the server's own relay address.
 When that address falls in a denied range (a private address behind 1:1 NAT), allow it with
 `allowed-peer-ip`.
 
+## Measured on coturn 4.19.2 (ADR-0006 H1-H6)
+
+In the end-to-end harness (`e2e/probe/probe_relay_test.go`, `e2e/tests/specs/relay.spec.ts`,
+`TestTURNExpiry`), with the template's values and production's two URLs (`turn:` on UDP 3478,
+`turns:` on TCP 443):
+
+| | Result |
+|---|---|
+| H1 | A relay-only connection holds **4** allocations with pion at both ends (2 ends × 2 URLs), 5 with Chromium. An `auto` connection holds the browser end's only: pion 2, Firefox 1 (on UDP: the harness CA is not trusted for `turns:`), Chromium none logged for tabs that went direct; the machine none. A browser on relay only reaches a machine that has STUN only. One user's relay-only connections at once: **4**; the 5th failed cleanly after 32 s (`connection.error`), the 4 kept working. With the user at quota, a credential freshly minted for the same user was refused with **486**, while another user was granted all 16 of his. |
+| H2 | A connection closed by either end gives its allocations back within one poll (≤ 4 s). A page closed with a relay-only tab gives every allocation back within about 1.5 s: the frame closes its connection on `pagehide`. Without that, Chromium, which deallocates on `close()` but not when a page goes away, kept its allocations for 2-10 min, and the machine its own until ICE gave up (20-30 s). An allocation abandoned without a word (`TestRelayAbandoned`) was closed by coturn 1 min 58 s later if it had had no Refresh, 2 min later if its last Refresh was granted 120 s, and **10 min** later if it was granted 600 s; pion's Refreshes alternate between the two. After a control-plane restart with two relay-only tabs, both reconnected over the relay in all three browsers; Chromium peaked at 14 of 16 while old and new overlapped. |
+| H3 | A relayed session outlives its credential: see *Sessions longer than the credential*. |
+| H4 | One relay-only connection (`TestApp`, probe to agent): 100 MiB up in 203 s and down in 199 s, **0.52 MB/s** each way (83 % of `max-bps`; direct: 46-51 MB/s). |
+| H6 | One user's 16 allocations, offered 40 MB/s in (each socket at 2 × `max-bps`): coturn sent **9.80 MB/s** to the peer and **9.96 MB/s** to the clients, **19.77 MB/s out** in all, 1.24 MB/s per allocation: 16 × 2 × `max-bps`. |
+
+coturn logs one line per allocation (`allocation new`, `allocation refreshed`, `allocation delete`,
+`closed (2nd stage)`) and per refusal (`error 486: Allocation Quota Reached`), with the username, so
+its log shows which handle holds the quota. Note that `allocation new … lifetime=600` shows the
+lifetime before `max-allocate-lifetime` caps it.
+
 ## TLS
 
-- List a `turns:` URL on port 5349, or on 443 if the host has nothing else there. Browsers on
-  restrictive networks often reach only TCP 443.
+- The template listens for `turns:` on TCP 443 (`tls-listening-port`), as the hosted service lists
+  it on a dedicated instance; browsers on restrictive networks often reach only TCP 443. Binding 443
+  as coturn's non-root user needs `net.ipv4.ip_unprivileged_port_start` ≤ 443 (the harness sets it
+  on coturn's container) or `CAP_NET_BIND_SERVICE`. Use 5349 if the host has something else on 443.
+- A certificate from a private CA works for machines too: the agent's `turns:` client (pion)
+  verifies against the system pool only, so the agent puts `LEM_CA_FILE` (or the `ca.pem` of
+  `lem install --ca-file`) into its system pool at start (`SSL_CERT_FILE`, unless already set; the
+  public roots stay, from the certificate directories). Browsers need the CA in their own store.
 - `cert` and `pkey` must name a certificate for the host name in the `turns:` URL. Renew it as you
-  would any web certificate, then reload coturn.
-- The template refuses TLS 1.0 and 1.1 and turns DTLS off.
+  would any web certificate, then send coturn SIGUSR2, which reloads it.
+- TLS 1.0 and 1.1 and the DTLS listeners are off in coturn since 4.7.0 unless enabled; the template
+  enables neither. (The `no-tlsv1`, `no-tlsv1_1` and `no-dtls` options of older templates no longer
+  exist: coturn only warns `Bad configuration format` about them. The harness's `TestCoturn` fails
+  on that warning, on a deprecated option, and on a version other than the pinned one.)
 - `static-auth-secret` sits in the configuration file. Keep it mode 0600, owned by the coturn user.
-  Rotate it together with the control plane's secret: credentials minted with the old one stop
-  working at the next Refresh.
+  Rotate it together with the control plane's secret, and restart coturn.
 
-## Open item: sessions longer than the credential
+## Sessions longer than the credential
 
-coturn checks a REST credential's expiry on every authenticated request, Refresh and
-CreatePermission included. Permissions are refreshed every 300 s; allocations last 600 s by default.
-So a relayed connection is expected to fail some minutes after its credential expires. A terminal
-lasts hours.
+coturn checks a REST credential's expiry once per session, at the first authenticated request: it
+looks the key up only while the session has none, and keeps it for the Refreshes,
+CreatePermissions and ChannelBinds that follow. Measured (H3, `TestTURNExpiry` with 1-minute
+credentials): on coturn 4.6.2 and again on 4.19.2, a relayed terminal kept working long past its
+credential's expiry; on 4.19.2 it still answered after 13 minutes, across the allocation and
+permission Refreshes and a stale nonce (438, at 10 minutes). So no
+renewal message or ICE restart is needed, and `turn.ttl` bounds only how long a harvested credential
+can **start** an allocation. Re-run the measurement at every coturn bump:
 
-Nothing renews `ice_servers` yet. The integration run will measure what coturn actually does at
-expiry, using a short `turn.ttl` (for example `1m`). The result decides between:
-
-- a renewal message followed by an ICE restart;
-- a longer lifetime, which widens the harvest window above.
-
-Until then, keep `turn.ttl` at its default. If relayed sessions must outlive it in your deployment,
-raise it, up to `1h`, knowing that this also lengthens what a harvested credential can do.
+```bash
+E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe" \
+  scripts/e2e.sh -test.run TestTURNExpiry
+```
 
 ## Checking it
 
 - `turnutils_uclient -u "$(($(date +%s)+600)):test" -w <credential> turn.example.org` with a
   credential computed from the secret allocates.
 - The same with an expired username is refused.
+- Seventeen allocations for one username suffix (`<any expiry>:test`) at once: the seventeenth is refused
+  with 486.
 - With `-e` naming a peer in a denied range (`127.0.0.1`, `10.0.0.1`, `169.254.169.254`), the
   permission is refused (`403 Forbidden IP`).

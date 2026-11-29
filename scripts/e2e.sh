@@ -68,6 +68,11 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# The image pins the deployment bundle uses too (ADR-0006 §3.7): coturn.
+set -a
+# shellcheck source=../deploy/pins.env
+. "$REPO_ROOT/deploy/pins.env"
+set +a
 
 # The project name says which checkout (scripts/e2e-clean.sh --mine finds a
 # killed run's leftovers by it) and which run.

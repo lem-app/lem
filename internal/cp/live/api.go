@@ -96,7 +96,7 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Internal(w, r, err)
 		return
 	}
-	ice, err := h.turn.ICEServers(p.User.ID, req.MachineID, issued.CID)
+	ice, err := h.turn.ICEServers(p.User.ID, req.MachineID)
 	if errors.Is(err, turn.ErrLimited) {
 		httpx.Problem(w, "rate_limited")
 		return

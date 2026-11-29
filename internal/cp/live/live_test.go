@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,18 +128,21 @@ func TestEndToEnd(t *testing.T) {
 		claims["cid"] != cr.CID || claims["trn"] != "auto" {
 		t.Fatalf("permit claims %v", claims)
 	}
-	// TURN credentials: minted for this connection, coturn REST form,
-	// expiring at the configured lifetime, given to both ends.
+	// TURN credentials: minted with this connection for its user's relay
+	// handle (ADR-0006 §3.6), coturn REST form, expiring at the configured
+	// lifetime. This connection is auto: the host gets the STUN entries
+	// only (TestHostGetsRelayOnlyForRelayConnections).
 	var cred *wire.ICEServer
 	for i, s := range cr.ICEServers {
 		if s.Username != "" {
 			cred = &cr.ICEServers[i]
 		}
 	}
-	if cred == nil || len(req.ICEServers) != len(cr.ICEServers) {
+	if cred == nil || len(req.ICEServers) != 1 || req.ICEServers[0].Username != "" {
 		t.Fatalf("ice servers %+v / %+v", cr.ICEServers, req.ICEServers)
 	}
-	if !strings.HasSuffix(cred.Username, ":"+cr.CID) || cred.Credential != turn.Credential("turn-secret", cred.Username) {
+	_, _, aliceID := w.b.Me()
+	if !strings.HasSuffix(cred.Username, ":"+turn.Handle("turn-secret", aliceID)) || cred.Credential != turn.Credential("turn-secret", cred.Username) {
 		t.Fatalf("credential %+v", cred)
 	}
 	var exp int64
@@ -405,25 +409,115 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	// Limits: a user cannot mint beyond its window.
 	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerUser; i++ {
-		if _, err := m.ICEServers("u", "m", "c"); err != nil {
+		if _, err := m.ICEServers("u", "m"); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
-	if _, err := m.ICEServers("u", "m2", "c"); err != turn.ErrLimited {
+	if _, err := m.ICEServers("u", "m2"); err != turn.ErrLimited {
 		t.Fatalf("over the per-user limit: %v", err)
 	}
 	// ... nor can many users together beyond one machine's window.
 	m = turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerMachine; i++ {
-		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m", "c"); err != nil {
+		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m"); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
-	if _, err := m.ICEServers("u9", "m", "c"); err != turn.ErrLimited {
+	if _, err := m.ICEServers("u9", "m"); err != turn.ErrLimited {
 		t.Fatalf("over the per-machine limit: %v", err)
 	}
-	if _, err := m.ICEServers("u9", "m2", "c"); err != nil {
+	if _, err := m.ICEServers("u9", "m2"); err != nil {
 		t.Fatalf("another machine: %v", err)
+	}
+}
+
+// ADR-0006 §3.6: coturn's user-quota counts every allocation, so the host
+// gets TURN entries only for a relay-only connection. An auto connection
+// gives it the STUN entries alone (the browser's relay still reaches it);
+// a relay one, the browser's credential too.
+func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
+	w := setup(t, withTURN)
+	sig := w.b.Signal()
+	for _, tc := range []struct {
+		transport string
+		turn      bool
+	}{{"auto", false}, {"relay", true}} {
+		resp := w.b.Connections(w.m.ID, trm, tc.transport)
+		if resp.Status != http.StatusCreated {
+			t.Fatalf("%s: %d %s", tc.transport, resp.Status, resp.Body)
+		}
+		cr := cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response")
+		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+		req := cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
+		var stun, relay int
+		for _, s := range req.ICEServers {
+			for _, u := range s.URLs {
+				if strings.HasPrefix(u, "stun:") {
+					stun++
+				} else {
+					relay++
+				}
+			}
+			if s.Username != "" && (s.Username != cr.ICEServers[len(cr.ICEServers)-1].Username ||
+				s.Credential != cr.ICEServers[len(cr.ICEServers)-1].Credential) {
+				t.Fatalf("%s: the host's credential is not the browser's: %+v", tc.transport, s)
+			}
+		}
+		if stun != 1 || (relay > 0) != tc.turn {
+			t.Fatalf("%s: the host got %+v (browser %+v)", tc.transport, req.ICEServers, cr.ICEServers)
+		}
+	}
+}
+
+// SECURE (ADR-0006 §3.6, stage 1), through POST /v1/connections: every
+// connection of one user, on any of the user's machines, carries the same
+// relay handle, so coturn's user-quota counts the user; another user's
+// connections carry another handle, so one user's full quota leaves the
+// other's relay alone. The handle is not the user ID.
+func TestTURNHandlePerUser(t *testing.T) {
+	w := setup(t, withTURN)
+	_, _, aliceID := w.b.Me()
+	m2 := cptest.EnrollMachine(t, w.b, w.h.NewAgent("192.0.2.12"))
+	m2.Snapshot(t, m2.Connect(t, w.h), 1, cptest.Terminal(trm))
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	_, _, bobID := bob.Me()
+	bm := cptest.EnrollMachine(t, bob, w.h.NewAgent("192.0.2.11"))
+	bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
+	if aliceID == "" || bobID == "" || aliceID == bobID {
+		t.Fatalf("precondition: users %q and %q", aliceID, bobID)
+	}
+	handle := func(b *cptest.Browser, machine string) string {
+		t.Helper()
+		resp := b.Connections(machine, trm, "auto")
+		if resp.Status != http.StatusCreated {
+			t.Fatalf("connections: %d %s", resp.Status, resp.Body)
+		}
+		for _, s := range cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response").ICEServers {
+			if s.Username != "" {
+				exp, h, ok := strings.Cut(s.Username, ":")
+				if _, err := strconv.ParseInt(exp, 10, 64); !ok || err != nil {
+					t.Fatalf("username %q", s.Username)
+				}
+				return h
+			}
+		}
+		t.Fatal("no TURN credential")
+		return ""
+	}
+	a1, a2, a3 := handle(w.b, w.m.ID), handle(w.b, w.m.ID), handle(w.b, m2.ID)
+	b1 := handle(bob, bm.ID)
+	if a1 != a2 || a1 != a3 {
+		t.Fatalf("SECURE: alice's connections carry the handles %q, %q, %q: coturn would count each apart", a1, a2, a3)
+	}
+	if a1 == b1 {
+		t.Fatalf("SECURE: alice and bob share the handle %q: one could use up the other's relay", a1)
+	}
+	for _, h := range []string{a1, b1} {
+		if len(h) != turn.HandleLen || strings.Contains(strings.ToLower(aliceID+bobID), h) || strings.Contains(h, strings.ToLower(aliceID[2:8])) ||
+			strings.Contains(h, strings.ToLower(bobID[2:8])) {
+			t.Fatalf("SECURE: handle %q reveals a user ID (%s, %s)", h, aliceID, bobID)
+		}
 	}
 }
 

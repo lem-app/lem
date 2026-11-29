@@ -19,7 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/netip"
+	"time"
 
 	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/agent/resources/resource"
@@ -222,9 +224,14 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	var finalize func(*state.State)
 	var opErr *resource.Error
+	started := m.cfg.Now()
 	switch kind {
 	case resource.OpTerminalCreate:
 		finalize, opErr, err = m.runTerminalCreate(ctx, op, a.tc)
+		// Which half of a create that stays "starting" stalled: tmux
+		// here, or the state write and the inventory after it.
+		log.Printf("resources: %s %s %s: tmux returned after %s (error %v, %v)", op.Kind, op.ID, op.Target.ID,
+			m.cfg.Now().Sub(started).Round(time.Millisecond), opErr, err)
 	case resource.OpTerminalStop:
 		finalize, opErr = m.runTerminalStop(ctx, op, prev)
 	case resource.OpAppCreate:
@@ -256,6 +263,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	m.journalOp(op, req.Args)
 	m.kickReconcile()
+	log.Printf("resources: %s %s %s: %s after %s, inventory update kicked (state write error %v)", op.Kind, op.ID,
+		op.Target.ID, op.State, m.cfg.Now().Sub(started).Round(time.Millisecond), err)
 	if err != nil {
 		return fail(resource.AsError(err))
 	}

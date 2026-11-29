@@ -40,6 +40,15 @@
  *      when no reconnect is possible. A permit refused as rate_limited or
  *      unavailable goes back to waiting, the reconnect refunded. The wait
  *      ends after a lease (300 s), by when its host has ended the connection.
+ *  10. a relay-only reconnect (8, 9, or the user's) refused with
+ *      connection.error is tried once more after RELAY_RETRY_MS, spending
+ *      nothing: the relay's quota can still count the old connection's
+ *      allocations for a second (ADR-0006 §3.6). connection.error comes
+ *      from the host, or from the CP itself when the machine is not
+ *      connected (`rejected`); a refusal that is permanent is tried once
+ *      too, and fails about RELAY_RETRY_MS later. Never a frame's message.
+ *      A permit the retry is refused as rate_limited or unavailable goes
+ *      back to waiting, as in 9.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -129,7 +138,19 @@ interface Attempt {
   iceOut: number;
   queued: string[];
   off: () => void;
+  /** A relay-only reconnect refused with connection.error is tried once
+   * more (10). */
+  retry: boolean;
 }
+
+/** 10. A relay-only reconnect refused with connection.error (by its host,
+ * or by the CP when the machine is not connected) waits this long and is
+ * tried once more, spending nothing: coturn counts a closed allocation off
+ * about a second after its zero-lifetime Refresh, so the reconnect after a
+ * CP restart can be refused (486) while the old connection's allocations
+ * are still counted, and then the host's ICE finds no relay pair
+ * (ADR-0006 §3.6, H2). */
+export const RELAY_RETRY_MS = 2_000;
 
 export class ResourceConnection {
   private readonly d: ConnectionDeps;
@@ -264,10 +285,10 @@ export class ResourceConnection {
 
   /** recovery: the reconnect of step 9, which keeps the wait until the
    * permit is issued. */
-  private async connect(isReconnect: boolean, recovery = false): Promise<void> {
+  private async connect(isReconnect: boolean, recovery = false, retry = false): Promise<void> {
     if (this.closed) return;
     const id = this.d.resource.ref.id;
-    if (isReconnect && !this.d.limiter.take(id)) {
+    if (isReconnect && !retry && !this.d.limiter.take(id)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
       return;
     }
@@ -308,6 +329,7 @@ export class ResourceConnection {
         iceOut: 0,
         queued: [],
         off: () => {},
+        retry: isReconnect && !retry && this.snap.transport === 'relay',
       };
       this.attempt = a;
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
@@ -315,6 +337,12 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      if (retry && this.lost === null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
+        // 10. The retry spent nothing; its refused permit waits as 9 does.
+        this.startWaiting('Waiting to reconnect.');
+        this.recheckLater();
+        return;
+      }
       const l = this.lost;
       if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
         // S1: a burst of reconnects after a restart, or an agent not yet
@@ -378,10 +406,20 @@ export class ResourceConnection {
         if (a.offerSent) this.d.host.post({ v: 1, t: 'ice', cid: a.cid, candidate: m.candidate });
         else a.queued.push(m.candidate);
         return;
-      case 'connection.error':
+      case 'connection.error': {
         this.endAttempt('error');
+        if (a.retry && !this.closed) {
+          // 10. Once, after RELAY_RETRY_MS; a click meanwhile wins.
+          this.set({ status: 'connecting', path: null, detail: 'Trying again.' });
+          const gen = this.generation;
+          setTimeout(() => {
+            if (gen === this.generation && !this.closed) void this.connect(true, false, true);
+          }, RELAY_RETRY_MS);
+          return;
+        }
         this.set({ status: 'failed', detail: 'The machine refused the connection.' });
         return;
+      }
       case 'connection.established':
         return;
       case 'connection.closed': {
@@ -413,6 +451,13 @@ export class ResourceConnection {
       return;
     }
     if (this.lost !== null) return;
+    this.startWaiting('Signaling lost; reconnecting once it is back.');
+    this.recheckLater();
+  }
+
+  /** Starts the wait of 9: rechecks until signaling and the machine are
+   * back, ended by a lease at the latest. */
+  private startWaiting(detail: string): void {
     // The lease bound is its own timer: no check, however slow, holds it up.
     this.lost = {
       deadline: setTimeout(() => this.waitExpired(), LOST_MAX_MS),
@@ -420,8 +465,7 @@ export class ResourceConnection {
       timer: null,
       busy: false,
     };
-    this.set({ detail: 'Signaling lost; reconnecting once it is back.' });
-    this.recheckLater();
+    this.set(this.attempt === null ? { status: 'connecting', path: null, detail } : { detail });
   }
 
   private onSignalingOpen(): void {
