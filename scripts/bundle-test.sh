@@ -742,7 +742,7 @@ p_limit() { nginx_plant '/limit_req zone=/d' templates/lem.conf.template; }
 p_host() { nginx_plant 's|proxy_set_header Host $http_host;|proxy_set_header Host $host;|' lem-proxy.inc; }
 p_realip() { nginx_plant '/proxy_set_header X-Real-IP/d' lem-proxy.inc; }
 p_cookie() { nginx_plant '/proxy_set_header Cookie "";/d' templates/lem.conf.template; }
-p_headers() { nginx_plant 's|large_client_header_buffers 4 1m;|large_client_header_buffers 8 64k;|' templates/lem.conf.template; }
+p_headers() { nginx_plant 's|large_client_header_buffers 2 1m;|large_client_header_buffers 8 64k;|' templates/lem.conf.template; }
 p_origin() { nginx_plant 's|^proxy_redirect off;|proxy_redirect off;\nproxy_set_header Origin "https://app.lem.test";|' lem-proxy.inc; }
 p_timeout() { nginx_plant 's|proxy_read_timeout 3600s;|proxy_read_timeout 60s;|' lem-proxy.inc; }
 
@@ -803,6 +803,35 @@ p_relverify() {
 }
 r_relverify() { git -C "$RELSRC" checkout -q -- deploy/control/Dockerfile.release; }
 plant "release image: only a verified release" "unsigned, tampered, wrong-key: refused" "Dockerfile.release without lem-release verify" p_relverify r_relverify c_release_refuses
+# The release's tag must name the manifest's commit (review deploy-bundle-3 N4): refused with no
+# tag v0.1.0, and with v0.1.0 on another commit; the good release is built only with the right tag.
+c_release_tag() {
+  local c other log="$OUT/release-tag.log" rc=0 case
+  c="$(git -C "$RELSRC" rev-parse HEAD)"
+  other="$(git -C "$RELSRC" -c user.name=bundle -c user.email=bundle@lem.test commit-tree -m "another commit" "$c^{tree}")"
+  for case in missing other; do
+    git -C "$RELSRC" tag -d v0.1.0 >/dev/null 2>&1
+    [ "$case" = other ] && git -C "$RELSRC" tag v0.1.0 "$other"
+    rm -f "$STAGE/refused.tar.gz"
+    if LEM_ALLOW_DIRTY=1 release_image "$REL/good" "$STAGE/refused.tar.gz" --progress quiet \
+      --label "org.lem.bundle-plant=$P" >"$log" 2>&1; then
+      echo "lem-build-image --release accepted the release with its tag $case"
+      rc=1
+    elif ! grep -q "REFUSED: the tag v0.1.0 names" "$log"; then
+      echo "tag $case: refused, but not by the tag check: $(tail -n 2 "$log")"
+      rc=1
+    fi
+    rm -f "$STAGE/refused.tar.gz"
+  done
+  git -C "$RELSRC" tag -f v0.1.0 "$c" >/dev/null 2>&1
+  return "$rc"
+}
+p_reltag() {
+  sed -i 's/^\( *\)die "REFUSED: the tag v.*$/\1:/' "$RELSRC/deploy/bin/lem-build-image"
+  ! git -C "$RELSRC" diff --quiet -- deploy/bin/lem-build-image
+}
+r_reltag() { git -C "$RELSRC" checkout -q -- deploy/bin/lem-build-image; }
+plant "release image: the release's own tag" "tag v0.1.0 missing, or on another commit: refused" "lem-build-image without the tag check" p_reltag r_reltag c_release_tag
 # The documented fallback, built from source, serves too.
 c_fallback() {
   local rc=0
@@ -855,7 +884,10 @@ ec() { check_probe "echo-$1" '^TestBundleTerminator$' "TestBundleTerminator/$1" 
 c_host() { ec host-verbatim; }
 c_realip() { ec x-real-ip; }
 c_cookie() { ec cookie-label-stripped && [ "$(verdict echo-cookie-label-stripped TestBundleTerminator/cookie-app-passed)" = pass ]; }
-c_headers() { ec big-cookie-h1 && [ "$(verdict echo-big-cookie-h1 TestBundleTerminator/big-cookie-h2)" = pass ]; }
+c_headers() {
+  ec big-cookie-h1 && local s &&
+    for s in big-cookie-h2 big-headers-h1 big-headers-h2; do [ "$(verdict echo-big-cookie-h1 "TestBundleTerminator/$s")" = pass ] || return 1; done
+}
 c_origin() { ec request-headers-unchanged; }
 c_idle() { check_probe idle '^TestBundleTerminatorIdle$' 'TestBundleTerminatorIdle' BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
 say "plants: the terminator's request side (echo backend)"
@@ -863,7 +895,7 @@ echo_on
 plant "Host passed whole" "TestBundleTerminator/host-verbatim" "proxy_set_header Host \$host" p_host nginx_restore c_host
 plant "X-Real-IP overwritten" "TestBundleTerminator/x-real-ip" "proxy_set_header X-Real-IP removed" p_realip nginx_restore c_realip
 plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_set_header Cookie \"\" removed" p_cookie nginx_restore c_cookie
-plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie-h1,h2" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
+plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie,big-headers" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
 plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
 plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
 p_connlimit() { nginx_plant '/limit_conn lem_h1 64;/d' templates/lem.conf.template; }

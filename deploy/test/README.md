@@ -57,7 +57,8 @@ same id leaves it open; with cloud-init's id gone the gate closes and `lem-gate-
 reopens it when the metadata service names the recorded instance, and refuses on a new one); the
 CP runs the image `lem-build-image --release` makes from a test release (the real `package.sh`,
 signed by a throwaway key the release's ceremony tree pins), and an unsigned, altered or wrongly
-signed release is refused; the source-built fallback image serves; backup and restore (below).
+signed release is refused, and so is a checkout whose tag `v0.1.0` is missing or on another commit;
+the source-built fallback image serves; backup and restore (below).
 
 **Plants.** For every security-relevant setting the test plants the defect in a container (a
 changed copy of the file, a compose override, a changed copy of a host script), sees that one check

@@ -41,7 +41,7 @@ own `lem-control` and `share/` copied into the image, unchanged; the image's lab
 `/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
 wrongly signed or altered release fails the build and nothing is written; so does every release
 before the key ceremony (no key is pinned yet, `docs/release/README.md` §1), and a checkout that is
-not the release's commit. The release notes record the tag, the manifest's SHA-256 and the image id.
+not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit. The release notes record the tag, the manifest's SHA-256 and the image id.
 Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
 needs no emulation, since nothing runs inside the target image while it is built.
 

@@ -1042,7 +1042,7 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
   (an authorization code there is single-use and bound to Lem's PKCE verifier: accepted).
 - **R1.13. nginx.** Mozilla's intermediate TLS profile, HTTP/2, `ssl_reject_handshake` for names it
   does not serve, port 80 answering the dashboard's name only (301; anything else 444), HSTS
-  `max-age=31536000` on the dashboard and label hosts, `large_client_header_buffers 4 1m`,
+  `max-age=31536000` on the dashboard and label hosts, `large_client_header_buffers 2 1m` (R1.28),
   `limit_req` 30 r/s with bursts of 600 (R1.28) per address on the dashboard's and label hosts' static paths
   (not on `/auth/`, `/v1/`, `/__lem/`), every §4.3 row met; §4.3's "Harness today" column is the
   e2e template's, unchanged. `worker_processes 2`, not `auto`: on a 128-CPU host a reload (old
@@ -1142,7 +1142,10 @@ Notes from review deploy-bundle-2 (2026-11-29):
   held by a client that stops reading could still push nginx to its memory limit; that is an
   out-of-memory restart, like any flood one instance cannot absorb (reasoned). The static paths'
   burst went from 300 to 600: the dashboard and ten frames, loaded twice, from one address, see no
-  429. All three planted.
+  429. All three planted. Review 3 (N5): `large_client_header_buffers 2 1m` in place of `4 1m`, so a
+  request holds at most 2 MB of header buffers by configuration rather than by lem-control's 1 MB
+  limit; O-20's 700 KB Cookie and nearly 1 MB of headers on two lines still pass over HTTP/1.1 and
+  HTTP/2 (`big-cookie-*`, `big-headers-*`), and so does the page load.
 - **R1.29. Cost guards that work in the shared account.** The guard is a budget filtered by
   service (Amazon Lightsail), after a check that nothing else in the account, in any region, uses
   Lightsail (if anything does, stop and ask the owner), plus Cost Anomaly Detection on the
@@ -1165,7 +1168,8 @@ Notes from review deploy-bundle-2 (2026-11-29):
   not the signed artifact; it is the only path until the key ceremony. The bundle test runs its CP
   on an image made this way from a test release signed by a throwaway key its ceremony tree pins,
   and an unsigned, altered or wrongly signed release is refused (the verification planted out:
-  the unsigned one is accepted).
+  the unsigned one is accepted). It also refuses unless the tag `v<version>` names the manifest's
+  commit (review deploy-bundle-3 N4): the pinned key set comes from the release's own tag; planted.
 
 ---
 

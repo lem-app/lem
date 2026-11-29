@@ -29,7 +29,8 @@
 #       verifies DIR with the key set this checkout pins (`lem-release
 #       verify -pinned`) and puts the release's own lem-control tarball in
 #       the image: the signed bytes, not a rebuild. Refuses unless HEAD is
-#       the commit the release's manifest names; an unsigned, wrongly signed
+#       the commit the release's manifest names and the tag v<version>
+#       names that same commit; an unsigned, wrongly signed
 #       or altered release fails the build, and nothing is written.
 #
 #   deploy/bin/lem-build-image OUT.tar.gz
@@ -86,6 +87,10 @@ if [ -n "$release" ]; then
   # the release's own commit (its tag), not whatever is checked out.
   [ "$rc" = "$commit" ] ||
     die "the release $rv is of commit $rc and this checkout is at $commit: \`git checkout v$rv\` first"
+  # ... and that commit is the one the release's own tag names (git fetch --tags first).
+  tagged="$(git rev-parse -q --verify "refs/tags/v$rv^{commit}" 2>/dev/null || true)"
+  [ "$tagged" = "$rc" ] ||
+    die "REFUSED: the tag v$rv names ${tagged:-nothing in this checkout}, not the release's commit $rc"
   ctx="$(mktemp -d)"
   mkdir "$ctx/src" "$ctx/release"
   git archive --format=tar HEAD | tar -x -C "$ctx/src"

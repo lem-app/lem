@@ -366,6 +366,20 @@ func TestBundleTerminator(t *testing.T) {
 					len(big), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
 			}
 		})
+		// Nearly the 1 MB lem-control accepts, on two lines: what
+		// large_client_header_buffers 2 1m must still pass (review deploy-bundle-3 N5).
+		t.Run(strings.Replace(name, "cookie", "headers", 1), func(t *testing.T) {
+			pad := strings.Repeat("p", 300<<10)
+			resp, r := echoGet(t, bundleClient(t, h2), top.CP+"/v1/x", "", http.Header{"Cookie": {big}, "X-Lem-Pad": {pad}})
+			if (resp.ProtoMajor == 2) != h2 {
+				t.Fatalf("spoke HTTP/%d", resp.ProtoMajor)
+			}
+			if resp.StatusCode != http.StatusOK || r.CookieLen != len(big) || len(r.Headers["X-Lem-Pad"]) != 1 ||
+				len(r.Headers["X-Lem-Pad"][0]) != len(pad) {
+				t.Fatalf("SECURE: %d bytes of headers (a %d-byte Cookie and a %d-byte header) over HTTP/%d: %d, the Cookie %d bytes",
+					len(big)+len(pad), len(big), len(pad), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
+			}
+		})
 	}
 	t.Run("request-headers-unchanged", func(t *testing.T) {
 		hdr := http.Header{"Sec-Fetch-Site": {"same-origin"}, "Sec-Fetch-Mode": {"cors"}, "Sec-Fetch-Dest": {"empty"},

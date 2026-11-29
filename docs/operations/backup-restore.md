@@ -244,10 +244,19 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
    sudo /opt/lem/deploy/bin/lem-restore --yes
    ```
 2. On the drill instance: `sudo /opt/lem/deploy/bin/lem-admin check` (`integrity_check: ok`), and
-   `curl -sk --resolve app.lem.gg:443:127.0.0.1 https://app.lem.gg/healthz` (`ok`). Do not run
-   `lem-renew` there: the drill instance has another address, so the Route 53 key is refused
-   (`aws:SourceIp`), which is itself worth seeing once (`sudo /opt/lem/deploy/bin/lem-renew`, then
-   lego's AccessDenied in its log), and lego must never race production's renewals anyway.
+   `curl -sk --resolve app.lem.gg:443:127.0.0.1 https://app.lem.gg/healthz` (`ok`). Then see the
+   Route 53 key refused from the drill's address (`aws:SourceIp`), once, by forcing a renewal: a
+   plain `lem-renew` asks Route 53 nothing while the certificate is not due.
+
+   ```sh
+   sudo /opt/lem/deploy/bin/lem-renew --renew-force    # lego's `run` flag: asks for a certificate now
+   #   expected: it fails, and lego's output names AccessDenied for route53:ChangeResourceRecordSets
+   ```
+
+   If it succeeds instead, `aws:SourceIp` is not enforced: stop, and fix the policy before anything
+   else (the drill then got a certificate for `app.lem.gg`, which is harmless, since CAA allows
+   that account, but costs one issuance). Run `lem-renew` nowhere else on the drill: its timers are
+   off, and lego must never race production's renewals.
 3. A throwaway relay under its own name, `turn-drill.lem.gg` (production's `turn.lem.gg` keeps
    pointing at production, so HTTP-01 for it cannot reach a drill instance): create
    `lem-turn-drill`, `CREATE` an A record `turn-drill.lem.gg` → its address, provision it with
