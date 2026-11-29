@@ -19,7 +19,7 @@
 //	lem agent run
 //	lem status
 //	lem install --from DIR [--cp ORIGIN ...]   (ADR-0005 §6)
-//	lem update --from DIR | --rollback          (ADR-0005 §8)
+//	lem update [--from DIR | --version vX.Y.Z] | --rollback   (ADR-0005 §8)
 //	lem uninstall [--purge-state]               (ADR-0005 §6.8)
 //	lem version [--keys | --formats]
 //
@@ -48,7 +48,7 @@ const usage = `usage:
   lem agent run
   lem status
   lem install --from DIR [--cp ORIGIN [--expect-issuer URL --expect-account EMAIL]] [--ca-file F] [--enable-linger]
-  lem update --from DIR [--check] [--accept-format-change] [--restart-terminals] | lem update --rollback
+  lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] [--restart-terminals] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
   lem version [--keys | --formats]
 `

@@ -45,6 +45,7 @@ var (
 	ErrRevoked           = errors.New("the owner removed this machine")
 	ErrNotConfirmed      = errors.New("not confirmed")
 	ErrEnrollPending     = errors.New("enrollment not completed")
+	ErrFetch             = errors.New("a release could not be fetched")
 )
 
 // Refusal is an installer error: Kind (one of the Err* above), what

@@ -1,0 +1,14 @@
+# Build context for docker/installer-test.Dockerfile: what the release
+# pipeline packs and builds (the Go module, install.sh, the licence files,
+# scripts/release/), the harness's own files (e2e/installer/), and the
+# test keys (inside internal/).
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!scripts/release/
+!install.sh
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!e2e/installer/

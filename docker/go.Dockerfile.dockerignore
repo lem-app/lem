@@ -9,3 +9,4 @@
 !internal/
 !protocol/
 !docs/protocol/
+!install.sh

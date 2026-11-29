@@ -1,8 +1,9 @@
 # ADR-0005: Agent installation, releases and updates
 
-- **Status:** Proposed, revision 4, after reviews `adr-0005-1.md` to `adr-0005-3.md` (kept with the
-  review notes; the commit log records what each changed).
-- **Date:** 2026-11-28
+- **Status:** Proposed, revision 5: revision 4 (after reviews `adr-0005-1.md` to `adr-0005-3.md`,
+  kept with the review notes; the commit log records what each changed) with the owner's answers of
+  2026-11-28 recorded in §15 and lem.gg added as a place `install.sh` and the key are served (Q3).
+- **Date:** 2026-11-28 (revision 5: 2026-11-29)
 - **Deciders:** project owner
 - **Depends on:** ADR-0001 (defect 8: the installer does not verify signatures), ADR-0002 (enrollment,
   `cp_origin`, TLS trust), ADR-0004 (units, persisted state, privilege model, wire versions)
@@ -55,9 +56,9 @@ Evidence marks, as in ADR-0002 and ADR-0004:
 
 | Adversary | Can | Cannot (control) | Residual |
 |---|---|---|---|
-| Party able to alter bytes on the path of the **first** `install.sh` fetch: a compromised GitHub CDN edge, a TLS-inspecting proxy, a mis-issued certificate | Serve a script that skips verification | — | **Full code execution as the user on a first install.** The first install is authenticated by TLS plus the GitHub account's integrity. `install.sh`'s minisign check helps only when the script came by a trusted path: a copy reviewed once and reused, a script fetched from a pinned commit, or one checked against `install.sh.minisig` |
+| Party able to alter bytes on the path of the **first** `install.sh` fetch: a compromised GitHub CDN edge, a TLS-inspecting proxy, a mis-issued certificate; for `https://lem.gg/install.sh` also whoever controls the AWS account (bucket, CloudFront), lem.gg's DNS and registrar, or the homepage's deploy (Q3) | Serve a script that skips verification | — | **Full code execution as the user on a first install.** The first install is authenticated by TLS plus the integrity of whoever serves the script: the GitHub account, or for lem.gg the parties just named. `install.sh`'s minisign check helps only when the script came by a trusted path: a copy reviewed once and reused, a script fetched from a pinned commit, or one checked against `install.sh.minisig` with a key compared across lem.gg and GitHub |
 | The same party, against release assets only (a mirror, `--from DIR`, an asset CDN), or against any **update** | Withhold releases; serve an older signed release | Make a verified `install.sh` or the running binary accept unsigned or altered bytes (§5.3) | Freeze. An older signed release on a first install (§6.2 prints version and date). Updates refuse it (§8.2) |
-| Compromised maintainer GitHub account | Change `install.sh`, README and release notes (notes stay editable on immutable releases [W 3]); delete the newest release, so `latest` moves back for first installs and updates freeze; create releases | Sign a release; alter a published release's assets. (Rulesets do not stop it: an admin can edit them) | First installs that fetch the altered `install.sh`. **No key-publication channel outside the GitHub account exists yet** (Q3); every place the key is published sits behind the same account |
+| Compromised maintainer GitHub account | Change `install.sh`, README and release notes (notes stay editable on immutable releases [W 3]); delete the newest release, so `latest` moves back for first installs and updates freeze; create releases | Sign a release; alter a published release's assets. (Rulesets do not stop it: an admin can edit them) | First installs that fetch the altered `install.sh` from GitHub. lem.gg keeps serving the last `install.sh` signed by `K` (its deploy verifies with its own key copy) and publishes the key outside the account, **but only if lem.gg's deploy and its key copy cannot be changed from this GitHub account** (Q3); otherwise every place the key is published sits behind the same account |
 | Compromised maintainer machine (it builds, holds the `gh` token and, while signing, the decrypted key) | Everything: sign and publish anything | — | **No control.** Q1's hardware-key option would keep the key, though not the builds, out of its reach |
 | Compromised CI, action or npm package | Run with a read-only token (§5.4) | Sign; publish; move a tag (rulesets bind CI); push to protected branches | None: CI is not in the trust path. A malicious **commit** builds faithfully; review is the control |
 | Stolen signing key | Sign a release | Deliver it without one of the positions above | Agents that have not updated past the rotation (§5.5) accept it. GitHub's attestation log shows forgeries only to someone who looks (forensic, not detection) |
@@ -73,7 +74,7 @@ Evidence marks, as in ADR-0002 and ADR-0004:
 | `lem_V_linux_{amd64,arm64}.tar.gz` | `lem`; `units/` (`lem-agent.service`, `lem-tmux.service`, `tmux.conf`: the same files the binary embeds, R-13); `LICENSE`; `THIRD_PARTY_NOTICES.md`; `licenses/`; `SOURCE` (commit and source asset name) |
 | `lem-V-src.tar.gz` | `git archive` of the commit plus `go mod vendor`: the tree the official binaries are built from (§4.3) |
 | `lem-release.txt`, `.minisig` | The manifest (§5.2) and its signature |
-| `install.sh`, `install.sh.minisig` | The bootstrap of this release, so a cautious user can check the script with `minisign` |
+| `install.sh`, `install.sh.minisig` | The bootstrap of this release, so a cautious user can check the script with `minisign`. The latest is also served at `https://lem.gg/install.sh` (and `.minisig`), with the key at `https://lem.gg/lem-release.pub` (Q3, `docs/release/README.md` §4) |
 
 Q7's default adds `lem-control_V_linux_amd64.tar.gz` (binary, `share/dashboard/`, `share/runtime/`,
 licences); the dashboard stays files, as `dashboard_dir` expects [V `internal/cp/config/config.go:112-117`].
@@ -152,7 +153,7 @@ file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
 
 | Step | Verifier | Checks |
 |---|---|---|
-| `install.sh` | OpenSSL ≥ 3.0 | Algorithm `ED`; key ID equals `K`'s; Ed25519 over BLAKE2b-512 of the manifest; global signature; then exactly one `file` line selected by its computed name (`awk` exact match) and that tarball's SHA-256 and size |
+| `install.sh` | OpenSSL ≥ 3.0 (or `minisign`) | Algorithm `ED`; key ID equals `K`'s; Ed25519 over BLAKE2b-512 of the manifest; global signature (each `pkeyutl` verdict: status 0 and its exact success line, §6.2); then exactly one `file` line selected by its computed name (`awk` exact match) and that tarball's SHA-256 and size |
 | `lem install`, `lem update` | Go, in the running binary | All of the above, the full grammar, the trusted comment, the os/arch selection, the downgrade rule (§8.2) and the archive allowlist (§6.5). For `lem install` launched by `install.sh` this re-check is circular: it is a parser control, not a bootstrap control |
 | CI, after publication (R-10) | A fresh runner | `install.sh` and `minisign -V` with the production key; `gh release verify-asset`; the shipped binary's `lem version --keys` equals exactly `{K}` |
 
@@ -206,11 +207,19 @@ The whole script is the body of `main`, called as `main "$@"` on its last line, 
 
 On failure the script never `rm -rf`s: it removes its files by name, or leaves them for
 `lem install`, which removes marker-bearing `.staging-*` directories file by file. OpenSSL details
-(`pkeyutl -rawin` [W 9] and friends) belong in the script's comments.
+(`pkeyutl -rawin` [W 9] and friends) belong in the script's comments. **The verdict of
+`pkeyutl -verify` is its exit status 0 and exactly the line `Signature Verified Successfully` on
+its standard output, both required** (the exit status alone is not relied on; review
+installer-release-1, S-3). Every download is bounded while it runs (`head -c`), because curl
+before 8.4 ignores `--max-filesize` without a Content-Length and wget has no bound; and a redirect
+to `http://` is refused for wget too, whose `--https-only` binds only recursive downloads (S-1,
+S-2).
 
 `curl … | sh` has no terminal, so enrollment and linger are non-interactive and the install stops at
 step 6 with the command to resume. Safer paths: fetch `install.sh` from a pinned commit, or check it
-with `minisign -Vm install.sh -P <K>`, then run it.
+with `minisign -Vm install.sh -P <K>`, then run it. Wherever `install.sh` itself came from (lem.gg
+or GitHub, Q3), it fetches the release from GitHub (or a mirror named by `LEM_DOWNLOAD_URL`, which
+must be `https://`; integrity is the signature's).
 
 ### 6.3 Preflight (changes nothing)
 
@@ -629,9 +638,40 @@ may legitimately differ.
 - **LATER:** a Rekor-logged keyless signature enforced alongside minisign; an update timer; macOS;
   the image.
 
-## 15. Open questions for the owner
+## 15. Questions for the owner, and the answers
 
-Each has a recommended default; the ADR is written for the default.
+Each had a recommended default; the ADR is written for the default. **The owner answered on
+2026-11-28:** `install.sh` and the public signing key are also served from `https://lem.gg` (Q3,
+below); Linux only in v0.1.0 (Q5); no auto-update (Q4); keep the `lem` name with the preflight
+warning (Q12); control-plane artifacts are shipped (Q7); the default everywhere else (Q1, Q2, Q6,
+Q8 to Q11, Q13, Q14). Each answer is marked **Answer** after its question.
+
+**What serving from lem.gg does and does not protect (Q3), plainly.** lem.gg is an S3 bucket behind
+CloudFront, deployed by a pipeline of its own (`docs/release/README.md` §4); it serves the bytes
+itself and never redirects. **Open owner decision:** whether that deploy, and the homepage's copy of
+the key, can be changed from the GitHub account that publishes releases is not settled. Until it is
+decided and recorded here, lem.gg is not called a second channel anywhere user-facing.
+
+- It **does not** make a first `curl -fsSL https://lem.gg/install.sh | sh` safer. That fetch is
+  protected by TLS to CloudFront and nothing else, as the GitHub fetch is by TLS to GitHub. It
+  **adds** parties that can substitute the script, and a substituted script can pin any key and run
+  anything as the user: whoever controls the AWS account (the bucket, the distribution), lem.gg's
+  DNS and its registrar (and, through DNS validation, its certificate), and the homepage's deploy
+  pipeline and its credentials.
+- It **does** give a second place to read the key, `https://lem.gg/lem-release.pub`, committed in
+  the homepage's own repository, not copied from the release. A user who compares it with the key in
+  this repository's README before running a checked `install.sh` (`minisign -Vm install.sh -P`) is
+  protected against a party who controls only one of the two places. **That holds only if lem.gg's
+  deploy and its key copy cannot be changed from the GitHub account that publishes releases**; if
+  the homepage is deployed by GitHub Actions of the same account, lem.gg is no independent channel
+  and the §3 statement stands: every place the key is published sits behind one account.
+- It **does** keep lem.gg's users on the last good script if only the GitHub account is
+  compromised: the deploy verifies `install.sh` against the homepage's own key copy and refuses one
+  that pins another key, and an attacker without `K` cannot sign one. GitHub's users are not
+  protected by this; lem.gg's users are exposed to an AWS or DNS compromise that GitHub's are not.
+- It does nothing against a stolen `K` or a compromised maintainer machine (§3).
+- GitHub stays the other channel: `install.sh` and `.minisig` are release assets, and the key is in
+  the repository and its README, so the two can be compared.
 
 1. **Signing key: how many, where kept, where used.** *Default:* one pinned key, an encrypted backup
    offline in a separate place, signing on the maintainer's machine in a session separate from the
@@ -639,51 +679,57 @@ Each has a recommended default; the ADR is written for the default.
    builds and the publish token alike (§3). *If two pinned keys:* see §5.1; either one stolen is
    enough. *If a hardware-held key:* the key is out of a compromised machine's reach (the builds are
    not), and the format and `install.sh`'s verifier change to what the device supports (for example
-   `ssh-keygen -Y sign` with `ed25519-sk`).
+   `ssh-keygen -Y sign` with `ed25519-sk`). **Answer:** the default.
 2. **Succession: who can sign if the maintainer is unavailable?** *Default:* nobody; releases stop,
    and installed agents keep working. *If a second person:* they hold the backup and know the
-   ceremony; the key's exposure doubles.
+   ceremony; the key's exposure doubles. **Answer:** the default (nobody).
 3. **Where `install.sh` is served, and a key channel outside GitHub.** *Default:* the repository
    (`raw.githubusercontent.com`), and the ADR says plainly that no channel outside the GitHub
    account exists. *If a separately hosted website and DNS (or a keyoxide-style proof) publishes the
    key:* first installs gain an independent check for users who compare it; a redirect host alone
-   adds a party that can substitute the script and no protection.
+   adds a party that can substitute the script and no protection. **Answer:** both: `install.sh` and the key
+   are also served from `https://lem.gg` (S3 behind CloudFront, its own deploy), and GitHub stays the
+   other channel; what that protects is stated above this list.
 4. **Auto-update.** *Default:* none in v1. *If an opt-in timer:* §8 runs unattended, so the health
    check and rollback must first have been exercised by hand across two releases, and Q14 applies.
+   **Answer:** no auto-update.
 5. **macOS.** *Default:* not in v0.1.0. *If in:* the Apple Developer Program (USD 99/year [A]) for
-   notarization and an ADR-0004 amendment for launchd.
+   notarization and an ADR-0004 amendment for launchd. **Answer:** Linux only in v0.1.0.
 6. **Default control plane in the installer.** *Default:* none until Lem Cloud is deployed (P7).
-   *If one:* `lem install` suggests it and still asks.
+   *If one:* `lem install` suggests it and still asks. **Answer:** the default (none).
 7. **Control-plane artifacts in v0.1.0.** *Default:* ship `lem-control_V_linux_amd64.tar.gz` with
    §9's upgrade procedure, because no hosted control plane exists and an agent release is otherwise
    unusable outside the owner's own deployment. *If none:* the manifest holds agent and source only,
    §9 is dropped, and self-hosters build from source. *If an image as well:* §13's verification
-   requirement comes back.
+   requirement comes back. **Answer:** shipped (`lem-control_V_linux_amd64.tar.gz`, no image).
 8. **Compatibility window.** *Default:* until 1.0, both sides keep every control-protocol version
    shipped since v0.1.0. *If shorter (say, the last N releases):* old agents get 4003 "update
-   required" after N releases, which with manual updates will happen in the field.
+   required" after N releases, which with manual updates will happen in the field. **Answer:** the
+   default.
 9. **Distribution floor.** *Default:* a user manager, tmux ≥ 3.2, OpenSSL ≥ 3.0 for the bootstrap
    (Debian 12, Ubuntu 22.04, RHEL 9 and later [A]). *If older systems:* tmux 3.2 still excludes
-   RHEL 8; OpenSSL 1.1 hosts would use the manual minisign path.
+   RHEL 8; OpenSSL 1.1 hosts would use the manual minisign path. **Answer:** the default; the
+   floor is tested on Debian 12, Ubuntu 22.04 and AlmaLinux 9 (`scripts/installer-test.sh`).
 10. **Advisory channel and dashboard nagging.** *Default:* GitHub Security Advisories and release
     notes; `lem update --check`; no nagging. *If the dashboard warns about outdated or affected
     agents:* the control plane needs public release data (an outbound fetch that air-gapped
-    self-hosts must be able to turn off), never as an update source.
+    self-hosts must be able to turn off), never as an update source. **Answer:** the default.
 11. **Shared or network home directories.** *Default:* refused at preflight. *If supported:* state
     and the version symlink must be keyed per host (for example by `/etc/machine-id`), a change to
-    ADR-0004 §8.
+    ADR-0004 §8. **Answer:** the default (refused).
 12. **The `lem` name.** The Lem editor also installs `lem`. *Default:* keep the name, warn at
     preflight. *If renamed:* every unit, doc and command changes before v0.1.0, and never after.
+    **Answer:** keep `lem`, with the preflight warning.
 13. **Corresponding Source for the dashboard's npm dependencies.** *Default:* the source asset holds
     the lockfile with integrity hashes, pointing at the npm registry. *If owner or counsel want
-    them bundled:* the source asset grows by the pnpm store.
+    them bundled:* the source asset grows by the pnpm store. **Answer:** the default.
 14. **Migrating releases cannot be rolled back automatically** (§8.3). *Default:* accepted, with the
     format-change warning and an explicit `yes` or `--accept-format-change`; a failed migrated
     release on a machine reachable only through Lem needs local or SSH access to fix. This also
     binds Q4: an unattended update can never pass that consent, so it would have to skip migrating
     releases. *If rollback across formats is wanted:* every migrating release carries the previous
     schema's writer and defers its migration until it is healthy, the dual-writer contract this ADR
-    removed.
+    removed. **Answer:** accepted (the default).
 
 ---
 

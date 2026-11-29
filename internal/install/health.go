@@ -56,6 +56,14 @@ func (s *session) health(v string, needConnected bool) error {
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+		case u.ActiveState == "failed":
+			// Terminal: with Restart=on-failure a crashing agent is
+			// "activating (auto-restart)" between attempts, and "failed" only
+			// once no restart is coming (its start limit, or an exit status
+			// it is not restarted after). Waiting out the 60 s gains nothing,
+			// and the rollback then starts the old version while the start
+			// limit's window still counts, which is what reset-failed is for.
+			return refuse(ErrUnhealthy, fmt.Sprintf("version %s failed and is not restarting (exit code %d, status %d)", v, u.ExecMainCode, u.ExecMainStatus), "")
 		case u.ActiveState != "active" || u.MainPID <= 0:
 			reason = fmt.Sprintf("lem-agent.service is %s", u.ActiveState)
 			stableSince, lastPID = time.Time{}, -1

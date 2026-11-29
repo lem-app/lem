@@ -189,12 +189,12 @@ func TestSystemctlAdapter(t *testing.T) {
 		t.Fatalf("linger %v %v", on, err)
 	}
 	r.argv = nil
-	_ = s.Verify(ctx, []string{"/s/lem-tmux.service", "/s/lem-agent.service"})
+	_ = s.Verify(ctx, "/s/runtime", []string{"/s/lem-tmux.service", "/s/lem-agent.service"})
 	_ = s.RunTransient(ctx, "lem-uninstall-1", []string{"/l/lem", "uninstall", "--yes"})
 	_ = s.SetLinger(ctx, true)
 	_ = s.EnableNow(ctx, unitAgent)
 	want := [][]string{
-		{"systemd-analyze", "--user", "verify", "/s/lem-tmux.service", "/s/lem-agent.service"},
+		{"env", "XDG_RUNTIME_DIR=/s/runtime", "systemd-analyze", "--user", "verify", "/s/lem-tmux.service", "/s/lem-agent.service"},
 		{"systemd-run", "--user", "--collect", "--quiet", "--unit=lem-uninstall-1", "--", "/l/lem", "uninstall", "--yes"},
 		{"loginctl", "enable-linger"},
 		{"systemctl", "--user", "enable", "--now", unitAgent},

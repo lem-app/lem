@@ -143,6 +143,64 @@ func TestUninstallRemovesItsOwn(t *testing.T) {
 	}
 }
 
+// install.sh makes ~/.local, ~/.local/lib and the library before it hands
+// over, and lists them in its staging marker (§6.2). lem install records
+// exactly those as the installer's, so uninstall removes them once empty;
+// a marker line naming another directory (here an empty ~/.config the user
+// had, which uninstall leaves empty) is ignored and the directory kept.
+func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
+	m := installtest.NewMachine(t)
+	if err := os.Mkdir(filepath.Join(m.Home, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lib := m.L.Lib()
+	made := []string{filepath.Join(m.Home, ".local"), filepath.Join(m.Home, ".local/lib"), lib}
+	for _, d := range made {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := filepath.Join(lib, ".staging-0123abcd")
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := strings.Join([]string{lib, made[1], made[0], filepath.Join(m.Home, ".config"), m.Home, "/etc"}, "\n") + "\n"
+	plant(t, filepath.Join(stage, ".lem-staging"), marker)
+	rel := m.Release(spec("0.1.0"))
+	names, err := os.ReadDir(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		b, err := os.ReadFile(filepath.Join(rel, n.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plant(t, filepath.Join(stage, n.Name()), string(b))
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: stage, CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatalf("the staging directory is left: %v", err)
+	}
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{lib, made[1]} {
+		if _, err := os.Lstat(d); !os.IsNotExist(err) {
+			t.Errorf("%s, made by install.sh, is left after uninstall (%v)", d, err)
+		}
+	}
+	// ~/.local holds the agent's state directory, which is kept; the
+	// user's empty ~/.config is not the installer's.
+	for _, d := range []string{made[0], filepath.Join(m.Home, ".config"), m.Home} {
+		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
+			t.Errorf("%s was removed (%v)", d, err)
+		}
+	}
+}
+
 // I-04: a foreign ~/.local/bin/lem (the Lem editor's, say) survives, and a
 // symlink there into somewhere other than the library does too.
 func TestUninstallKeepsAForeignLem(t *testing.T) {
