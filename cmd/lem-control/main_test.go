@@ -42,6 +42,23 @@ func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	}
 }
 
+// R-2 (ADR-0006 §7.2): a configuration without signup refuses startup.
+func TestRefusesToStartWithoutSignUp(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "cp.json")
+	if err := os.WriteFile(cfg, []byte(`{"issuers":[{"slug":"corp","issuer":"https://idp.example.org","client_id":"lem","client_secret":"x"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := envOf(map[string]string{
+		"LEM_CONFIG": cfg, "LEM_PUBLIC_ORIGIN": "https://app.example.org", "LEM_ORIGIN_SUFFIX": "u.example.org",
+		"LEM_DATABASE_PATH": filepath.Join(dir, "cp.db"), "LEM_PERMIT_KEY_FILE": filepath.Join(dir, "permit.key"),
+	})
+	err := run(context.Background(), env, nil, func(http.Handler) { t.Fatal("SECURE: started without signup") })
+	if err == nil || !strings.Contains(err.Error(), "signup") {
+		t.Fatalf("SECURE: %v", err)
+	}
+}
+
 // With a configuration it serves the core, and nothing of the retired
 // upstream surface (ADR-0001 defect 2: no unauthenticated device
 // registration; no /status, /install, /setup, /firmware, pairing, plugins
@@ -49,7 +66,7 @@ func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 func TestServesTheCoreOnly(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")
-	if err := os.WriteFile(cfg, []byte(`{"issuers":[{"slug":"corp","issuer":"https://idp.example.org","client_id":"lem","client_secret":"x"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte(`{"signup":"allowlist","issuers":[{"slug":"corp","issuer":"https://idp.example.org","client_id":"lem","client_secret":"x"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env := envOf(map[string]string{
