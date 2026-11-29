@@ -348,6 +348,19 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });
     const keys = () => page.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL);
     await expect.poll(async () => (await keys())[1], { message: 'the logout went through' }).toBeNull();
+    // The sign-out's lock wait (3 s) can end before the load-time pass (5 s)
+    // does: the waiting open resumes only then. Settled once lem-frames is
+    // neither held nor wanted by anyone.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const q = await navigator.locks.query();
+            return [...(q.held ?? []), ...(q.pending ?? [])].filter((l) => l.name === 'lem-frames').length;
+          }),
+        { timeout: 15_000, message: 'lem-frames never settled' },
+      )
+      .toBe(0);
     expect((await keys())[0], `${SECURE} an origin was recorded after sign-out moved them to pending`).toBeNull();
     const held = await storageOf(await probe(context, RES.a2));
     expect(held.local, 'precondition: the refused clear left A2 data').toContain('canary-race');
