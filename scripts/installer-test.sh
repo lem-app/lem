@@ -74,8 +74,10 @@ trap 'exit 143' INT TERM HUP
 
 LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT")
 # The container: systemd as PID 1 in a private cgroup namespace (cgroup v2),
-# its own /run and a noexec /tmp, no network. Never --privileged.
-RUNOPTS=(--network none --cgroupns=private --tmpfs /run:rw,nosuid,nodev,mode=755 --tmpfs /run/lock
+# its own /run and a noexec /tmp, no network. Never --privileged. --tty:
+# systemd writes its boot messages to the console, so `docker logs` has them
+# when it does not come up.
+RUNOPTS=(--tty --network none --cgroupns=private --tmpfs /run:rw,nosuid,nodev,mode=755 --tmpfs /run/lock
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --stop-signal SIGRTMIN+3)
 
 declare -A IMAGE_IDS
