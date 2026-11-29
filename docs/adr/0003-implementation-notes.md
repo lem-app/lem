@@ -276,6 +276,22 @@ against the lease (only the permit's resource, kind and action); reply to a webs
   partitions (measured: the frame's clear succeeded while the probe still listed its own copy), so
   on WebKit the probe-based IndexedDB checks of O-15, O-15b and O-16 see only the probe's partition;
   their `localStorage` checks do see the frame's (the clear-frame spec shows it).
+- **A signed-out page keeps clearing, and says what is left.** While any origin is pending, the
+  signed-out page retries it after 1 s, doubling to 30 s, for as long as it stays open (forced, not
+  lengthening the across-loads backoff), and shows "Data of an app you opened is still in this
+  browser … close every Lem tab and window, then open Lem here once more" until none is left (a
+  signed-out load retries within a second, whatever the backoff); another tab's progress arrives as
+  `storage` events. The reason (CI, Firefox, O-15): **on Firefox, an app frame removed
+  while its `indexedDB.open` is in flight leaves a connection behind that blocks deleting that
+  database** (no `blocked` event; the deletion waits) until the tab that held the frame is closed or
+  the connection is collected. Measured with Playwright's Firefox (1.65), with and without the
+  harness: seconds to over 80 s with that tab open; a reload or navigation of either tab does not
+  release it; closing the tab does, at once. Chromium and WebKit delete at once. Lem cannot close
+  that connection, so tearing frames down first (the `lem-frames` lock) does not make the clear
+  succeed: it reports `clear_failed`, correctly, and before this change the origin then waited for a
+  later load plus 30 s, with nothing shown. The e2e O-15 app keeps opens in flight, so on Firefox it
+  usually takes this path; the spec asserts that whenever the origin holds data it is pending and
+  the user is told, and that once T2 is closed it ends empty without a reload.
 - **The reconnect limiter** (3 per resource per 5 minutes, N-30, O-17) is in memory per
   `Workspace`: a reload or a second tab starts with a fresh 3. Only D decides to reconnect, so a
   hostile frame cannot reset it; the bound is per document, not per profile.

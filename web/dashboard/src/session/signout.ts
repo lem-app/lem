@@ -29,7 +29,9 @@
  *   clear pending   the app origins still to clear. Cleared in the
  *                   background once the dashboard is interactive, at most
  *                   CLEAR_PARALLEL at a time, an origin that failed backing
- *                   off across loads; never by logging anyone out.
+ *                   off across loads; retried on a signed-out page for as
+ *                   long as it stays open, the user told what is left
+ *                   (keepClearing); never by logging anyone out.
  *
  * In order: the logout marker; the recorded origins become pending clears;
  * POST /auth/logout with keepalive (the session is revoked even if the tab
@@ -52,6 +54,8 @@ export const MAX_LOGOUT_ATTEMPTS = 5;
 export const CLEAR_PARALLEL = 2;
 const BACKOFF_FIRST_MS = 30_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
+const RETRY_FIRST_MS = 1000;
+const RETRY_MAX_MS = 30_000;
 const LOCK_WAIT_MS = 3000;
 const CLEAR_WAIT_MS = 5000;
 
@@ -235,10 +239,11 @@ function setBackoff(storage: Storage, e: OriginEntry, v: { n: number; next: numb
 
 /** Clears what is pending, CLEAR_PARALLEL at a time; skips origins still
  * backing off unless forced. Entries that did not clear stay pending, with
- * a longer wait before the next try (30 s doubling, at most an hour). */
+ * a longer wait before the next try on a later load (30 s doubling, at most
+ * an hour), unless `backoff` is false. */
 export async function clearPending(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
-  { force = false }: { force?: boolean } = {},
+  { force = false, backoff: record = true }: { force?: boolean; backoff?: boolean } = {},
 ): Promise<void> {
   const t = now(deps);
   const backoff = readBackoff(deps.storage);
@@ -256,7 +261,7 @@ export async function clearPending(
       }
       if (ok) {
         unpend(deps.storage, e);
-      } else {
+      } else if (record) {
         const n = (readBackoff(deps.storage)[backoffKey(e)]?.n ?? 0) + 1;
         setBackoff(deps.storage, e, {
           n,
@@ -266,6 +271,39 @@ export async function clearPending(
     }
   };
   await Promise.all(Array.from({ length: Math.min(CLEAR_PARALLEL, due.length) }, worker));
+}
+
+/**
+ * While a signed-out page is open and origins are still pending, it keeps
+ * clearing them: after 1 s, then doubling up to 30 s, forced, and without
+ * lengthening the across-loads backoff. A clear can fail for as long as
+ * something outside Lem holds the origin's data open: on Firefox, an app
+ * frame removed while its `indexedDB.open` was in flight leaves a connection
+ * that blocks deletion until that tab is closed or the connection is
+ * collected (ADR-0003 §9.4). `onPending` gets the number still pending after
+ * each try; the returned function stops.
+ */
+export function keepClearing(
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
+  onPending: (n: number) => void,
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wait = RETRY_FIRST_MS;
+  const tick = async () => {
+    await clearPending(deps, { force: true, backoff: false });
+    if (stopped) return;
+    const n = pendingClears(deps.storage).length;
+    onPending(n);
+    if (n === 0) return;
+    wait = Math.min(wait * 2, RETRY_MAX_MS);
+    timer = setTimeout(() => void tick(), wait);
+  };
+  if (pendingClears(deps.storage).length > 0) timer = setTimeout(() => void tick(), wait);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 /** Clears recorded origins that `which` selects (another user's, O-16), CLEAR_PARALLEL at a time. */

@@ -342,6 +342,28 @@
       }
     ]
   },
+  "signed-out-tells-what-is-left": {
+    "control": "ADR-0003 §9.4: a signed-out page says when app data is still in the browser",
+    "spec": "a clear that could not delete everything",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "      left > 0 && ",
+        "replace": "      false && "
+      }
+    ]
+  },
+  "signed-out-keeps-clearing": {
+    "control": "ADR-0003 §9.4: a signed-out page keeps clearing what is pending while it is open",
+    "spec": "a clear that could not delete everything",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const stop = retryClears(setLeft);",
+        "replace": "const stop = () => {};"
+      }
+    ]
+  },
   "sw-reserved-network": {
     "control": "ADR-0003 §6.1 / review 1 B1: the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
     "spec": "reload:",

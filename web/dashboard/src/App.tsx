@@ -37,12 +37,15 @@ import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
 import {
+  CLEAR_KEY,
   MAX_LOGOUT_ATTEMPTS,
   SESSION_CHANNEL,
   clearOriginInFrame,
   clearPending,
   clearRecorded,
   hasPendingLogout,
+  keepClearing,
+  pendingClears,
   resumeSignOut,
   sendLogout,
   sendPendingLogout,
@@ -72,10 +75,33 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // Signing in again first finishes a logout that never reached the control
 // plane, with the old cookie, so the old session ends revoked (review 1, B2);
 // the retry is bound to that session (review 2).
-function SignedOut({ retryLogout, notice }: { retryLogout: () => Promise<LogoutOutcome>; notice?: string }) {
+// App data that is still pending clearing is retried while this page is open,
+// and the user is told it is there (ADR-0003 §9.4).
+function SignedOut({
+  retryLogout,
+  retryClears,
+  notice,
+}: {
+  retryLogout: () => Promise<LogoutOutcome>;
+  retryClears: (onPending: (n: number) => void) => () => void;
+  notice?: string;
+}) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
+  const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
   const href = signInUrl(location.pathname);
+  useEffect(() => {
+    // Another tab may finish (or add) clears: its writes arrive as storage events.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CLEAR_KEY || e.key === null) setLeft(pendingClears(localStorage).length);
+    };
+    window.addEventListener('storage', onStorage);
+    const stop = retryClears(setLeft);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      stop();
+    };
+  }, [retryClears]);
   return (
     <Card className="mx-auto mt-16 max-w-md">
       <CardHeader>
@@ -87,6 +113,13 @@ function SignedOut({ retryLogout, notice }: { retryLogout: () => Promise<LogoutO
         {pending && (
           <Alert variant="destructive">
             Signing out has not reached Lem yet. It will be retried before you sign in again.
+          </Alert>
+        )}
+        {left > 0 && (
+          <Alert variant="destructive">
+            Data of {left === 1 ? 'an app' : `${left} apps`} you opened is still in this browser. Lem keeps
+            removing it while this page is open. If this message stays, close every Lem tab and window, then
+            open Lem here once more to finish.
           </Alert>
         )}
         <Button asChild>
@@ -184,6 +217,17 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     }),
     [cfg.originSuffix, cfg.originPort, probe],
   );
+  const retryClears = useCallback(
+    (onPending: (n: number) => void) =>
+      keepClearing(
+        {
+          storage: localStorage,
+          clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+        },
+        onPending,
+      ),
+    [cfg.originSuffix, cfg.originPort],
+  );
 
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
@@ -270,7 +314,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
 
   if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
-  if (boot.state === 'signed-out') return <SignedOut retryLogout={retryLogout} notice={boot.notice} />;
+  if (boot.state === 'signed-out')
+    return <SignedOut retryLogout={retryLogout} retryClears={retryClears} notice={boot.notice} />;
   if (boot.state === 'error')
     return (
       <Alert variant="destructive" className="m-4">
@@ -278,7 +323,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       </Alert>
     );
   const ws = workspace.current;
-  if (ws === null) return <SignedOut retryLogout={retryLogout} />;
+  if (ws === null) return <SignedOut retryLogout={retryLogout} retryClears={retryClears} />;
   return (
     <SignedIn
       lem={{ cfg, api, signaling, session: boot.session, workspace: ws, signOut: () => signOutRef.current() }}

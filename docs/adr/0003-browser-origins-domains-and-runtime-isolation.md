@@ -629,8 +629,12 @@ The marker is removed when no entries remain pending.
 5. It replies `cleared`.
 
 Entries that did not clear stay pending, including those behind a tab that did not release in
-time, and are finished by the marker rule above. App data can also come back after clearing, through
-an app's `about:blank` popup (§7).
+time, and are finished by the marker rule above. A signed-out page also keeps retrying them while it
+is open, and tells the user that app data is still in the browser until none is left. A clear can
+fail after every frame is gone: on Firefox, a frame removed while its `indexedDB.open` was in flight
+leaves a connection that blocks deleting that database until its tab is closed or the connection is
+collected (implementation notes E1). App data can also come back after clearing, through an app's
+`about:blank` popup (§7).
 
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.

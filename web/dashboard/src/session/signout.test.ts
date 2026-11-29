@@ -17,7 +17,7 @@
 // bound to its session and its retries are bounded; pending clears run in
 // the background, in parallel, backing off, without logging anyone out.
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
   BACKOFF_KEY,
@@ -28,6 +28,7 @@ import {
   clearPending,
   clearRecorded,
   hasPendingLogout,
+  keepClearing,
   pendingClears,
   resumeSignOut,
   signOut,
@@ -241,6 +242,68 @@ describe('sign-out', () => {
     await clearPending(d, { force: true });
     expect(most).toBe(CLEAR_PARALLEL);
     expect(pendingClears(localStorage)).toEqual([]);
+  });
+
+  it('a signed-out page keeps clearing what is left: 1 s, then doubling to 30 s, until none is left', async () => {
+    vi.useFakeTimers();
+    try {
+      recordOrigin(localStorage, { user_id: 'u1', core: A });
+      recordOrigin(localStorage, { user_id: 'u1', core: B });
+      const clock = { t: 1_000_000 };
+      // Something outside Lem holds A open (O-15 on Firefox): it fails until released.
+      let held = true;
+      await signOut(deps([], { clearable: (e) => e.core === B, clock }), 's1');
+      expect(pendingClears(localStorage)).toEqual([{ user_id: 'u1', core: A }]);
+      const backoff = localStorage.getItem(BACKOFF_KEY);
+      const log: string[] = [];
+      const seen: number[] = [];
+      const stop = keepClearing(deps(log, { clearable: () => !held, clock }), (n) => seen.push(n));
+      const tries = () => log.filter((l) => l.startsWith('clear')).length;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(tries()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(tries()).toBe(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(tries()).toBe(2);
+      await vi.advanceTimersByTimeAsync(4000 + 8000 + 16_000 + 30_000 + 30_000);
+      expect(tries(), 'the wait doubles, at most 30 s').toBe(7);
+      expect(seen).toEqual([1, 1, 1, 1, 1, 1, 1]);
+      expect(
+        localStorage.getItem(BACKOFF_KEY),
+        'the across-loads backoff is left as the sign-out set it',
+      ).toBe(backoff);
+      held = false;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(tries()).toBe(8);
+      expect(seen.at(-1)).toBe(0);
+      expect(pendingClears(localStorage)).toEqual([]);
+      expect(localStorage.getItem(BACKOFF_KEY)).toBeNull();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(tries(), 'nothing left: it stops').toBe(8);
+      expect(logouts(log), '[secure] retrying a clear logged someone out').toBe(0);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keepClearing does nothing with nothing pending, and stops when told', async () => {
+    vi.useFakeTimers();
+    try {
+      const log: string[] = [];
+      keepClearing(deps(log), () => log.push('pending'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(log).toEqual([]);
+      recordOrigin(localStorage, { user_id: 'u1', core: A });
+      await signOut(deps([], { clearable: () => false }), 's1');
+      const stop = keepClearing(deps(log, { clearable: () => false }), () => {});
+      await vi.advanceTimersByTimeAsync(1000);
+      stop();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(log).toEqual(['clear:a']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('the same user opening a pending origin again takes it off the list', async () => {

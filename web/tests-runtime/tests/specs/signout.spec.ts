@@ -233,10 +233,16 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await page.waitForTimeout(1000);
   expect((await storageOf(p)).idb, 'the deletion was blocked').toContain('canary-held');
   expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), `${SECURE} an origin not cleared was reported cleared`).not.toBeNull();
-  // Released, the next load's background clear finishes it.
+  const told = page.getByText('is still in this browser');
+  await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible();
+  // Released, the signed-out page finishes it while it stays open: no reload.
   await p.evaluate(() => (window as unknown as { held: IDBDatabase }).held.close());
-  await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
-  await page.reload();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
+      timeout: 15_000,
+      message: `${SECURE} the signed-out page did not finish clearing`,
+    })
+    .toBeNull();
   expect((await storageOf(p)).idb).not.toContain('canary-held');
+  await expect(told).toBeHidden();
 });
