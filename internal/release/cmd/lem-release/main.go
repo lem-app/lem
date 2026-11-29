@@ -336,7 +336,7 @@ func readPub(path string) (string, error) {
 
 func verify(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	pinned := fs.Bool("pinned", false, "verify with this build's production key set (lem-release.pub)")
+	pinned := fs.Bool("pinned", false, "verify with the production key set compiled into this build (keys_production.go; lem-release.pub is its public file)")
 	pub := fs.String("pub", "", "verify with this minisign public key file (tests, a throwaway key)")
 	list := fs.Bool("list", false, "print the files to publish, one per line")
 	if err := fs.Parse(args); err != nil {

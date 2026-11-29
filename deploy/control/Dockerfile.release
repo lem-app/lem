@@ -22,9 +22,9 @@
 # `lem-release verify -pinned` refuses unless the manifest and install.sh
 # are signed by a pinned key with the release's trusted comments, every
 # listed file has its signed size and hash, install.sh pins the same key,
-# and the agent tarballs pin it and not the test key. Before the key
-# ceremony the set is empty and every release is refused (docs/release/
-# README.md §1). The image's labels record the version, the commit, the
+# and the agent tarballs pin it and not the test key. A tree pinning no key
+# (one from before the key ceremony, or a fork) refuses every release
+# (docs/release/README.md §1). The image's labels record the version, the commit, the
 # manifest's SHA-256 and the tarball's.
 
 #

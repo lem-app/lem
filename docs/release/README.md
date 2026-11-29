@@ -54,6 +54,23 @@ pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for s
    single key; `scripts/release/package.sh` refuses to build if they differ.
 4. In the homepage repository (lem.gg, §4 below), commit the same `lem-release.pub` as a separate,
    separately reviewed change.
+5. **Prove the pair before the first tag** (and after any rotation). A `v*` tag can be neither moved
+   nor deleted and a published release is immutable, so a committed public key that is not the half
+   of the secret key would burn the version at step 4 of §2. In a signing session, from the
+   checkout root:
+
+   ```sh
+   p="$(mktemp)" && echo probe >"$p"
+   minisign -S -s ~/.minisign/lem-release.key -m "$p" -t probe
+   minisign -Vm "$p" -p lem-release.pub
+   rm -f "$p" "$p.minisig"
+   ```
+
+   `minisign -S` asks for the password. The verification must print `Signature and comment
+   signature verified` and the trusted comment `probe`: the secret key then is the half of
+   `lem-release.pub` (key ID `7203A5CFE7822481`, its first line), which the binary and `install.sh`
+   pin. If it fails (minisign names a key ID mismatch or a bad signature), do not tag:
+   find the right secret key, or redo the ceremony.
 
 The public key is now published in two places. Anyone can compare
 `https://lem.gg/lem-release.pub` with `lem-release.pub` in this repository and the README.
@@ -103,7 +120,8 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
 3. **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
    only here). These are the exact commands; the trusted comments are checked by the installer and
-   the gate, so they must be exactly these strings:
+   the gate, so they must be exactly these strings (before the first release, and before step 1,
+   §1 step 5 has proved the key pair):
 
    ```sh
    minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/lem-release.txt -t 'lem-release v1 X.Y.Z'

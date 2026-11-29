@@ -36,8 +36,9 @@ plane, coturn, a fake OIDC provider and two agent machines on an isolated Docker
 
 ## What is not built
 
-- **No installer and no signed releases.** The systemd user units are only simulated in the
-  harness (`e2e/userd`). Nobody has run them under a real `systemd --user`.
+- **Signed releases start with v0.1.0.** What is published is on the
+  [releases page](https://github.com/lem-app/lem/releases); how a release is built, signed and
+  verified is in [`docs/release/README.md`](./docs/release/README.md).
 - **Nothing is deployed.** `deploy/coturn` holds a TURN server template and nothing more.
 - No sharing: every resource is visible to its owner only. Also not built: workspaces,
   Compose/OCI app installs, a CLI or local API beyond `lem enroll`, `lem agent run`, `lem status`

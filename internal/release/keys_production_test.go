@@ -52,8 +52,21 @@ func TestProductionBuildPinsNoTestKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lem-release.pub: %v", err)
 	}
-	if ids := pinned.IDs(); len(ids) != 1 || !file.Equal(pinned) {
+	ids := pinned.IDs()
+	if len(ids) != 1 || !file.Equal(pinned) {
 		t.Fatalf("the binary pins %v, lem-release.pub holds %v: they must be the same single key", ids, file.IDs())
+	}
+	// release-verify.yml (R-10) reads the key ID from the comment line, and
+	// users compare the key with the README's: both must name this key.
+	if want := "untrusted comment: minisign public key " + ids[0]; lines[0] != want {
+		t.Fatalf("lem-release.pub's comment line is %q, not %q", lines[0], want)
+	}
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), lines[1]) || !strings.Contains(string(readme), ids[0]) {
+		t.Fatal("README.md does not hold the release key and its key ID")
 	}
 	if _, err := release.Verify(pinned, read(t, "manifest.txt"), read(t, "ok.minisig")); !errors.Is(err, release.ErrUnknownKey) {
 		t.Fatalf("the production build and a test-key release: %v", err)
