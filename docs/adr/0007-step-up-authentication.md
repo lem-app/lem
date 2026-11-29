@@ -1,10 +1,14 @@
 # ADR-0007: Sign-in and re-authentication
 
-- **Status:** Proposed, revision 4 (revision 3 with review 3's changes). The owner's direction
-  replaced revision 2: no mandatory passkey, no operator setup codes; revision 2's passkey design
-  is kept, compressed, in Appendix A. Amends ADR-0002 and ADR-0006 as §5 lists; neither is edited
-  here.
-- **Date:** 2026-11-28
+- **Status:** **Accepted** 2026-11-28 by the owner, with every default: Q1 Google and GitHub at
+  launch (Microsoft or any OIDC issuer by configuration); Q2 no email sign-in now; Q3 a 10-minute
+  re-authentication window before approving or replacing a machine; Q4 sessions stay 7 days idle
+  and 30 days absolute; and §6's three decisions (removal needs only a live session, a GitHub App
+  rather than an OAuth App, GitHub marked email-trusted). Revision 4 (revision 3 with review 3's
+  changes). The owner's direction replaced revision 2: no mandatory passkey, no operator setup
+  codes; revision 2's passkey design is kept, compressed, in Appendix A. ADR-0002 and ADR-0006 are
+  amended as §5 lists, by supersession marks in their text that point here.
+- **Date:** 2026-11-28 (proposed and accepted)
 - **Evidence marks:** **[V path:line]** read in this tree; **[Pn]** a primary source in Appendix B,
   read 2026-11-28; **[A]** assumed or not verified.
 
@@ -240,6 +244,9 @@ unblock an alpha with Google alone is the re-auth relaxation: about 1 day.
   Q2: becomes Q1 here.
 - **ADR-0003 notes:** `/auth/step-up` stays. **Code:** the probe's `StepUp` [V
   `e2e/probe/browser.go:172-173`] keeps working.
+
+Applied 2026-11-28 at acceptance: each passage listed above carries a mark "*Superseded by ADR-0007
+…*" in place; the superseded text itself is kept.
 
 ## 6. Owner questions
 

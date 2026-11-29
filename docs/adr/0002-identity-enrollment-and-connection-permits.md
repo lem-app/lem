@@ -67,6 +67,10 @@ connection. The host must verify a key-bound permit itself.
 1. **Users:** OIDC Authorization Code + PKCE with the control plane (CP) as a confidential client
    (backend-for-frontend). The browser gets a `__Host-` server-side session cookie. Provider tokens
    are discarded. Each user has a personal tenant. Alpha authorisation is owner-only.
+   *Superseded in part by ADR-0007 §3.1, §4: this item, §4's sequence diagram, its claim checks and
+   N-01 apply to OIDC issuers; GitHub, an OAuth 2.0 issuer of kind `github`, has its own controls
+   (`state` bound to the preauth cookie, PKCE S256, the per-issuer callback path, Lem's own code
+   exchange).*
 2. **Enrollment:** RFC 8628-style codes with the device key bound at start.
    - A signed-in human approves.
    - The **agent then displays who approved and into which tenant, and requires local confirmation**
@@ -139,7 +143,8 @@ sequenceDiagram
 ```
 
 **Providers:** Google plus any generic OIDC issuer *(provisional)*. Each issuer has its own
-`redirect_uri` path to prevent mix-up.
+`redirect_uri` path to prevent mix-up. *Superseded by ADR-0007 §3.1: Google, GitHub (kind
+`github`, not OIDC) and any OIDC issuer by configuration.*
 
 **Libraries:** `golang.org/x/oauth2` and `coreos/go-oidc/v3` [A]. **Lem runs its own checks** in
 addition to the library's, and N-01 tests them against a permissive stub:
@@ -149,7 +154,8 @@ addition to the library's, and N-01 tests them against a permissive stub:
 3. `aud` contains `client_id`, and `azp == client_id` when `aud` has more than one value.
 4. `exp`, `iat` and `sub` are present.
 5. `nonce` matches.
-6. `auth_time` is present when `max_age` was sent.
+6. `auth_time` is present when `max_age` was sent. *Dropped by ADR-0007 §3.3: `auth_time` is
+   display and audit only.*
 
 **Identity:** `(iss, sub)`. Email is for display only; it is never used to link accounts.
 
@@ -175,6 +181,11 @@ is rejected.
 
 - `now − auth_time ≤ 10 min`, otherwise re-authenticate with `max_age=0`.
 - The re-authentication must return the same `(iss, sub)`.
+
+*Superseded by ADR-0007 §3.3: freshness is the time of the session's last successful callback (its
+sign-in or a later step-up, `sessions.last_auth_at`), not `auth_time`; a stale or absent `auth_time`
+neither blocks nor grants. The round trip still goes to the same issuer (`max_age=0` for OIDC
+issuers), must return the same `(iss, sub)` for the same session, and rotates the cookie.*
 
 **Tenants:**
 
@@ -733,7 +744,8 @@ sequenceDiagram
 
 **No planned rotation in v1.** A lost key, a suspected clone or a reinstall all mean re-enrollment
 through §6. The approver chooses "replaces machine X" from a list on the approval page, **never from
-a URL parameter**, and needs owner membership and step-up. In the confirm transaction the CP:
+a URL parameter**, and needs owner membership and step-up (*re-authentication as ADR-0007 §3.3
+defines it*). In the confirm transaction the CP:
 
 - refuses any key ever recorded;
 - records the new key with `key_version + 1`;
@@ -747,7 +759,8 @@ get the new key from the next `POST /v1/connections`.
 
 **Removing a machine:** `status=revoked`, socket closed with 4010. *Integration (the architect's
 ruling): the request is `POST /v1/machines/{machine_id}/revoke`, empty body, cookie session, the
-exact `Origin` and a fresh step-up (§4), checked before the machine is looked at; anyone but the owner
+exact `Origin` and a fresh step-up (§4) (*superseded by ADR-0007 §3.3: removal needs a live session
+only, no step-up*), checked before the machine is looked at; anyone but the owner
 gets the uniform `not_found`; a second revoke answers the same (204) and changes nothing. In one
 transaction the CP sets `status=revoked` and `revoked_at`, raises the machine's epoch (every grant on
 it is void), clears its continuity tokens and records `machine.revoked`. Then it ends the machine's
@@ -825,7 +838,7 @@ overlap, the row says how each is tested alone.
 | N-02 | Callback with a reused state, a state for another preauth cookie, or an `iss` parameter mismatch → refused | State binding, RFC 9207 |
 | N-03 | The session cookie value after login equals the one before → test fails | Fresh session ID |
 | N-04 | Cookie-authenticated `POST /v1/connections`, approve, logout and signaling WSS upgrade, each with `Origin` set to an app origin and with no `Origin` → 403. Agent endpoints with no Origin → still work | Origin rule and its scope |
-| N-05 | Approve with `auth_time` older than 10 min, or step-up returning a different `(iss, sub)` → refused | Step-up |
+| N-05 | Approve with `auth_time` older than 10 min, or step-up returning a different `(iss, sub)` → refused. *Superseded by ADR-0007 R-02 and R-03: the last callback, not `auth_time`, is the age* | Step-up |
 | N-06 | B approves an agent started with `--expect-account A`, or with A's email at a different issuer (that issuer asserts `email_verified`), or with an issuer not marked authoritative → no machine, agent exits non-zero | Expectation check (issuer and email) |
 | N-07 | Interactive confirmation answered `y`, empty or `no` → denied. Non-interactive without `--expect-issuer`/`--expect-account` → refuses to start. A display name or tenant name containing ESC/CSI sequences, C0/C1 controls or bidi overrides prints with them stripped, and with the issuer and email shown before the name | Explicit `yes`; no auto-complete; sanitising |
 | N-08 | Confirm signed by another key, or naming another tenant or approver → refused | `M_confirm` binding |
@@ -907,14 +920,16 @@ overlap, the row says how each is tested alone.
 ## 16. Owner questions: provisional defaults, decided unless the owner says otherwise
 
 1. **Q1 Providers.** Google plus generic OIDC. GitHub is not OIDC and is excluded. Documentation for
-   a self-hosted IdP is deferred to the self-host phase (P7).
+   a self-hosted IdP is deferred to the self-host phase (P7). *"GitHub … is excluded" is superseded by
+   ADR-0007 §3.1: GitHub is a provider, through its own adapter.*
 2. **Q2 Lease.** 300 s, tied to the opening socket, accepted for the alpha. Terminals end ≤ 5 min
    after an iOS tab is backgrounded, a signaling blip drops the socket (R2-5), or the CP is down.
-3. **Q3 Sessions.** 7 d idle / 30 d absolute, step-up after 10 min for approvals.
+3. **Q3 Sessions.** 7 d idle / 30 d absolute, step-up after 10 min for approvals. *Kept by ADR-0007
+   (its Q3 and Q4), the 10 minutes counted from the last callback.*
 4. **Q4 Ed25519.** Browser-native only, no JS fallback, pending browser test B-1.
 5. **Q5 Signing key.** Kept in a file.
 6. **Q6 Missing `auth_time`.** Step-up fails closed when the provider omits `auth_time` on
-   `max_age`.
+   `max_age`. *Dropped by ADR-0007 §3.3.*
 7. **Q7 External review** of §5 and §8–§9 gates inviting outside users, not P2.
 
 ---
