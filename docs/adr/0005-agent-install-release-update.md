@@ -153,7 +153,7 @@ file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
 
 | Step | Verifier | Checks |
 |---|---|---|
-| `install.sh` | OpenSSL ≥ 3.0 | Algorithm `ED`; key ID equals `K`'s; Ed25519 over BLAKE2b-512 of the manifest; global signature; then exactly one `file` line selected by its computed name (`awk` exact match) and that tarball's SHA-256 and size |
+| `install.sh` | OpenSSL ≥ 3.0 (or `minisign`) | Algorithm `ED`; key ID equals `K`'s; Ed25519 over BLAKE2b-512 of the manifest; global signature (each `pkeyutl` verdict: status 0 and its exact success line, §6.2); then exactly one `file` line selected by its computed name (`awk` exact match) and that tarball's SHA-256 and size |
 | `lem install`, `lem update` | Go, in the running binary | All of the above, the full grammar, the trusted comment, the os/arch selection, the downgrade rule (§8.2) and the archive allowlist (§6.5). For `lem install` launched by `install.sh` this re-check is circular: it is a parser control, not a bootstrap control |
 | CI, after publication (R-10) | A fresh runner | `install.sh` and `minisign -V` with the production key; `gh release verify-asset`; the shipped binary's `lem version --keys` equals exactly `{K}` |
 
@@ -207,7 +207,13 @@ The whole script is the body of `main`, called as `main "$@"` on its last line, 
 
 On failure the script never `rm -rf`s: it removes its files by name, or leaves them for
 `lem install`, which removes marker-bearing `.staging-*` directories file by file. OpenSSL details
-(`pkeyutl -rawin` [W 9] and friends) belong in the script's comments.
+(`pkeyutl -rawin` [W 9] and friends) belong in the script's comments. **The verdict of
+`pkeyutl -verify` is its exit status 0 and exactly the line `Signature Verified Successfully` on
+its standard output, both required** (the exit status alone is not relied on; review
+installer-release-1, S-3). Every download is bounded while it runs (`head -c`), because curl
+before 8.4 ignores `--max-filesize` without a Content-Length and wget has no bound; and a redirect
+to `http://` is refused for wget too, whose `--https-only` binds only recursive downloads (S-1,
+S-2).
 
 `curl … | sh` has no terminal, so enrollment and linger are non-interactive and the install stops at
 step 6 with the command to resume. Safer paths: fetch `install.sh` from a pinned commit, or check it
@@ -641,8 +647,10 @@ warning (Q12); control-plane artifacts are shipped (Q7); the default everywhere 
 Q8 to Q11, Q13, Q14). Each answer is marked **Answer** after its question.
 
 **What serving from lem.gg does and does not protect (Q3), plainly.** lem.gg is an S3 bucket behind
-CloudFront, deployed by its own CI (`docs/release/README.md` §4); it serves the bytes itself and
-never redirects.
+CloudFront, deployed by a pipeline of its own (`docs/release/README.md` §4); it serves the bytes
+itself and never redirects. **Open owner decision:** whether that deploy, and the homepage's copy of
+the key, can be changed from the GitHub account that publishes releases is not settled. Until it is
+decided and recorded here, lem.gg is not called a second channel anywhere user-facing.
 
 - It **does not** make a first `curl -fsSL https://lem.gg/install.sh | sh` safer. That fetch is
   protected by TLS to CloudFront and nothing else, as the GitHub fetch is by TLS to GitHub. It

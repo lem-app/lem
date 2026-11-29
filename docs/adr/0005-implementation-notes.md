@@ -203,7 +203,7 @@ ban also covers `syscall` and `golang.org/x/sys/unix` under any import name.
 *Status after `feat/installer-release` (§H to §M below): `install.sh` and R-07, the systemd
 image, `scripts/installer-test.sh`, the entry point and its guard, the release pipeline (R-08 to
 R-11's script half, R-13), and `lem-control version` and its tarball are built. Still open: the
-shared vectors file, fetching releases, the `lem agent run` report, and the rest of §M.*
+shared vectors file, the `lem agent run` report, and the rest of §M (fetching releases: §N).*
 
 - **`install.sh`** (§6.2) and R-07. Its staging contract with `lem install` is fixed here:
   `~/.local/lib/lem/.staging-<1..64 letters or digits>/` holding the marker `.lem-staging`,
@@ -468,8 +468,8 @@ the whole run (I-04, I-05, I-01).
 
 ## K. Owner decisions built in (2026-11-28)
 
-Linux only; no auto-update (nothing fetches on its own; `lem update` without `--from` points at
-`install.sh`, which updates an installed Lem); the `lem` name kept with the preflight warning; the
+Linux only; no auto-update (nothing fetches on its own: `lem update`, typed by the user, fetches
+and verifies the release, §N); the `lem` name kept with the preflight warning; the
 control-plane tarball shipped; `install.sh` and the key also served from lem.gg, with the deploy
 design in `docs/release/README.md` §4 and what it protects in ADR-0005 §15 (Q3); defaults elsewhere.
 
@@ -531,29 +531,106 @@ installer core's and was planted over fakes on that branch (§G).
 1. **The key ceremony** (`docs/release/README.md` §1): `K` generated with a password, its encrypted
    backup offline, the public key committed in `lem-release.pub`, `keys_production.go`, `install.sh`
    and the README in one reviewed change, and in the homepage repository separately.
-2. **The real-systemd harness green on all three distributions**, locally or in `installer.yml`.
-   On this branch's machine it could not boot: systemd as PID 1 failed with "Failed to create control
-   group inotify object: Too many open files" in every container, because the host's
-   `fs.inotify.max_user_instances` (128) for root was exhausted by unrelated workloads. The
-   bootstrap cases ran green in the same image without systemd (a stub `systemctl`, §L); the
-   lifecycle cases and G-1 have not run anywhere yet, and their planted-defect runs are owed.
+2. **The lifecycle half of the real-systemd harness green on all three distributions**, locally or
+   in `installer.yml`, and its planted-defect runs (G-1 in lifecycle mode, staging with `/tmp`
+   noexec, every case of §J6). On this branch's machine systemd cannot boot: "Failed to create
+   control group inotify object: Too many open files", because the host's
+   `fs.inotify.max_user_instances` (128, for root) is exhausted by unrelated workloads; it was still
+   128 when review 1's fixes were made. The bootstrap half runs everywhere (§N, M-2) and is green.
 3. **The cases this harness does not reach**: I-02 (killed after each step: needs a test-build
    hook), I-06 and I-14 and the `connected` half of I-11 (need the `e2e/compose.yaml` control plane
    and fake issuer), I-13 (inside a Lem terminal), I-15 (a v0.1.0 test-key build updating to a later
    "next" release), I-05's denying polkit policy, S-01 (a tmux path with a space), S-02, S-03, S-04's
    setuid half, S-06, S-07 (boot ordering, linger across a container restart, `terminate-user`).
 4. **`protocol/release-v1-vectors.json`**, shared by Go, `aead.dev/minisign` and `install.sh` (§11.2).
-5. **Fetching releases**: `lem update` without `--from`, and `--check` against `releases/latest`.
-   The v0.1.0 binary is the updater of every later release, so decide before cutting it; until then
-   an installed Lem is updated by running `install.sh` again (D1).
-6. **R-10's install step and immutability check**: `release-verify.yml` checks signatures, the
-   attestation and the pinned key, but does not yet run the shipped `install.sh` (in the installer
-   image, serving the downloaded assets) nor confirm that re-uploading an asset is refused.
-7. **Licences of the dashboard's npm dependencies** in the control-plane tarball (Q13 keeps only the
+5. **R-10's immutability check** (re-uploading an asset is refused); `release-verify.yml` now runs
+   the shipped `install.sh` (§N, S-8), but has never run (no release exists).
+6. **Licences of the dashboard's npm dependencies** in the control-plane tarball (Q13 keeps only the
    lockfile in the source asset).
-8. **GitHub settings**, by the owner: immutable releases, the `v*` tag ruleset, the branch ruleset.
-9. **The homepage deploy** of `docs/release/README.md` §4, in the homepage repository, with AWS
-   credentials not reachable from the GitHub account.
-10. **One local VM run** (a real reboot and SSH login, §11.5), and the README's install section.
-11. Smaller: `lem agent run` reporting a `current` other than its own executable (§6.7); failed
-    versions never cleaned up (D8a); ADR-0002 §6's `lem-agent enroll` wording (§12).
+7. **GitHub settings**, by the owner: immutable releases, the `v*` tag ruleset, the branch ruleset.
+8. **The homepage deploy** of `docs/release/README.md` §4, and the owner's decision whether it and
+   its key copy are out of the GitHub account's reach (ADR-0005 §15, Q3: open).
+9. **One local VM run** (a real reboot and SSH login, §11.5), and the README's install section.
+10. Smaller: `lem agent run` reporting a `current` other than its own executable (§6.7); failed
+    versions never cleaned up (D8a); ADR-0002 §6's `lem-agent enroll` wording (§12); a run of
+    `lem update` against the real GitHub release URLs (the fetcher is tested against a local TLS
+    server only).
+
+## N. Review installer-release-1: what changed
+
+Merged trunk `afd1c82` first (the sign-up allowlist; no conflict, both ledger sections kept).
+
+- **M-2, a bootstrap-only mode.** `scripts/installer-test.sh --bootstrap-only` runs `cases.sh
+  bootstrap` with PID 1 the image's `lem-installer-test-init`, not systemd. The entry point
+  (`--bootstrap-only`) keeps the marker, `CAP_SYS_ADMIN` and mount checks and requires exactly that
+  init as PID 1, which no host runs; only then it puts a stub `systemctl` (answering
+  `--user is-system-running` and nothing else) first on PATH and starts the release server. G-1
+  runs in both modes, each refusing the other mode's PID 1. `installer.yml` runs it as a step of its
+  own before the lifecycle step.
+- **S-1.** Every download goes through `head -c MAX+1` while it runs, then the size check. Tested
+  with an endless body of unannounced size (no Content-Length) for curl and wget; the fixture
+  server logs how much it sent, and the case requires the client to have stopped early (about 2 MB
+  and 0.3 MB of the 256 MiB on offer).
+- **S-2.** wget's own log is searched for a `Location: http:` it followed, and the download is
+  refused; curl refuses such a redirect itself (`--proto-redir`). Tested with a redirect to the
+  same file over plain HTTP, curl and wget.
+- **S-3.** The `pkeyutl` verdict needs status 0 and exactly `Signature Verified Successfully`.
+  Tested with an `openssl` stub whose `pkeyutl` exits 0 silently; recorded in ADR-0005 §6.2.
+- **S-4.** `LEM_RELEASE_VERIFY` is honoured only with the release-test image's marker
+  `/etc/lem-release-test` and `LEM_RELEASE_TEST_CONTAINER=1`; anywhere else its presence refuses.
+- **S-5.** `release-publish.sh` refuses when a release of the tag exists, naming the command that
+  removes a leftover draft; a failure after its own draft exists removes the draft again (while it
+  is still a draft); it copies the files once into a private directory, checks each against
+  `SHA256SUMS`, runs the gate on that copy, and uploads that copy.
+- **S-6.** `lem-release verify` opens each agent tarball (every architecture) with the installer's
+  archive check and requires its `lem` to hold each verifying key's literal and not test key A's.
+  Release-test signs a real `lem_testkeys` release with test key A and the gate refuses it; it also
+  builds a "ceremony" tree (the throwaway key in `keys_production.go` and `install.sh`) for the
+  good path. R-10 inherits the check through `verify -pinned`.
+- **S-7.** `release_compare` takes the two directories (SHA256SUMS and the manifest): the
+  control-plane tarball, and then the manifest's `lem-control` line only, may differ (reported);
+  anything else in the manifest is strict. `release-build.sh` requires `--ci-hashes DIR` without
+  `--ci` and records `R-08-COMPARED`; `release-publish.sh` refuses without a record matching
+  `SHA256SUMS`. What R-08 proves is stated in `release-build.sh` and the runbook.
+- **S-8.** `persist-credentials: false` in `installer.yml`. `scripts/installer-test.sh --shipped
+  DIR` runs a downloaded release's own `install.sh` in bootstrap mode, through verification and
+  hand-over, and checks the staged `lem` is no test build and pins the key `install.sh` pinned;
+  `release-verify.yml` runs it. Exercised with a test release: everything passes except, as it
+  must, "no test build".
+- **lem update fetches** (`internal/install/fetch.go`, §8.1), because the v0.1.0 binary performs
+  every later update. Without `--from` it downloads the manifest and signature (each bounded while
+  it downloads), verifies them with its pinned keys, and only then the one tarball the manifest
+  names for this architecture, bounded by its signed size, into a fresh marked staging directory
+  in the library; the update then runs from there as with `--from` (verified again, copied while
+  hashed), and the directory is removed by its fixed names whatever happens. https only, redirects
+  too (at most five), TLS required on every response. `--check` fetches the manifest and signature
+  only. `--version vX.Y.Z` fetches that release; `LEM_DOWNLOAD_URL` names an https mirror, as for
+  `install.sh`. The HTTP client is built in `cmd/lem` (system roots, the environment's proxy,
+  timeouts). `--restart-terminals` typed inside Lem re-runs in the transient unit without a
+  download of its own, which fetches again.
+
+Planted defects for these, each caught by its named test (in containers; nothing restored, since
+nothing outside the container changed):
+
+| Control | Planted defect | Fails |
+|---|---|---|
+| install.sh: download bound (S-1) | `head -c` replaced by `cat` | bootstrap "an endless manifest … (curl, S-1)" (the client read the whole 256 MiB) |
+| install.sh: wget redirect (S-2) | the `Location: http:` check removed | "a redirect to http:// (wget, S-2)" |
+| install.sh: pkeyutl verdict (S-3) | the success line not required | "an openssl pkeyutl that exits 0 without saying so (S-3)" |
+| the 14 install.sh controls of §L | as in §L | the same named cases, now through `--bootstrap-only` (17 of 17 caught) |
+| LEM_RELEASE_VERIFY only in the test image (S-4) | the refusal removed | release-test "LEM_RELEASE_VERIFY outside the release-test image (S-4)" |
+| no existing release (S-5) | not checked | "a draft of this tag exists already (S-5)" |
+| draft removed on failure (S-5) | not removed | "the upload failed (S-5)" |
+| upload the verified copy (S-5) | upload from the original directory | "a verified release: draft, upload exactly the verified copy" |
+| copy matches SHA256SUMS | not checked | "a file altered after the R-08 comparison" |
+| R-08 record required (S-7) | not checked | "no R-08 record (S-7)" |
+| `--ci-hashes` required (S-7) | optional | "R-08: a release build without CI's hashes (S-7)" |
+| manifest strict beyond lem-control (S-7) | any manifest difference passes | "a manifest differing beyond the lem-control line is a mismatch" |
+| gate: what lem pins (S-6) | not checked; test key allowed; arm64 not checked | `TestVerifyRefusesWhatMustNotBePublished` (each) |
+| fetch: https base | any scheme | `TestFetchHTTPSOnly` |
+| fetch: https redirects | http followed | `TestFetchRefusals/a_redirect_to_http://` |
+| fetch: bounded | no `LimitReader` | `TestFetchRefusals/an_endless_manifest…` |
+| fetch: verify before the tarball | tarball fetched first | `TestFetchRefusals/signed_by_another_key` (and two more) |
+| fetch: cleanup | none on failure | `TestFetchRefusals` (staging left) |
+| fetch: the version asked for | not compared | `TestFetchRefusals/another_version_than_asked_for` |
+| `--check` fetches no tarball | the tarball fetched | `TestUpdateCheckFetchesTheManifestOnly` |

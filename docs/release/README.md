@@ -64,14 +64,23 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
    ```sh
    git checkout SHA
-   scripts/release-build.sh vX.Y.Z SHA --ci-hashes /tmp/lem-ci-vX.Y.Z/SHA256SUMS
+   scripts/release-build.sh vX.Y.Z SHA --ci-hashes /tmp/lem-ci-vX.Y.Z
    ```
 
    It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
-   and if any build tag is set. It writes `dist/vX.Y.Z/` (gitignored): both agent tarballs, the
-   source tarball, the control-plane tarball, `install.sh`, the **unsigned** `lem-release.txt` and
-   `SHA256SUMS`. Every agent asset must match CI's build; the control-plane tarball (it carries the
-   dashboard) is only reported if it differs (ADR-0005 §13). On a mismatch: stop, do not sign.
+   and if any build tag is set; `--ci-hashes` is required. It writes `dist/vX.Y.Z/` (gitignored):
+   both agent tarballs, the source tarball, the control-plane tarball, `install.sh`, the
+   **unsigned** `lem-release.txt` and `SHA256SUMS`. Every agent asset must match CI's build. The
+   control-plane tarball (it carries the dashboard, not yet proven reproducible, ADR-0005 §13) is
+   only reported if it differs, and then the manifests are compared without their `lem-control`
+   line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
+   `release-publish.sh` refuses without it.
+
+   What the comparison proves: your machine and a fresh CI runner, from the same commit and the
+   same pinned images, produced the same agent bytes, so a build input that differs between them
+   (a tampered local cache, an unnoticed local file) shows. It does not prove the pinned images
+   are honest, and says nothing about the dashboard. The in-container double build of the release
+   tests (`scripts/release-test.sh`) proves less: determinism across directories in one container.
    The build needs about 10 GB of free disk; `scripts/e2e-clean.sh --mine` afterwards removes
    nothing it needs (it keeps no image).
 
@@ -95,19 +104,29 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
    ```
 
-   Before uploading anything it checks the tag on `origin` again, then runs the publication gate:
-   `lem-release verify -pinned` in `docker/release-verify.Dockerfile`, built from `SHA`, which
-   refuses unless the manifest and `install.sh` are signed by the production key `SHA` pins, with
-   the right trusted comments, every listed file has its signed size and hash, and `install.sh`
-   pins that same key. An unsigned or wrongly signed release, or one signed by any other key, is
-   refused and nothing is uploaded. Then `gh release create --draft`, the upload of exactly the
-   verified files, the tag checked once more, and the publish, which makes the release immutable
-   and attested.
+   Before uploading anything it checks the tag on `origin` again, the R-08 record, and that no
+   release of the tag exists (an earlier run's draft is named, with `gh release delete vX.Y.Z
+   --yes` to remove it). It copies the files once into a private directory, each with the hash
+   `SHA256SUMS` lists, and runs the publication gate on that copy: `lem-release verify -pinned` in
+   `docker/release-verify.Dockerfile`, built from `SHA`, which refuses unless the manifest and
+   `install.sh` are signed by the production key `SHA` pins, with the right trusted comments,
+   every listed file has its signed size and hash, `install.sh` pins that same key, and every
+   agent tarball's `lem` pins it and not the test key. An unsigned or wrongly signed release, or one
+   signed by any other key, is refused and nothing is uploaded. Then `gh release create --draft`,
+   the upload of exactly the verified copy, the tag checked once more, and the publish, which makes
+   the release immutable and attested. If anything fails after the draft exists, the draft is
+   removed again.
 
 5. **After publication**, `release-verify.yml` (R-10) checks the release as shipped on a fresh
    runner: `minisign -V` with the committed `lem-release.pub`, the gate with the pinned key,
-   `gh release verify-asset` on every asset, and that the shipped binary's `lem version --keys` is
-   exactly the key's ID. Then update lem.gg (§4).
+   `gh release verify-asset` on every asset, that the shipped binary's `lem version --keys` is
+   exactly the key's ID, and the shipped `install.sh` over the downloaded assets in the installer
+   image (`scripts/installer-test.sh --shipped`). Then update lem.gg (§4).
+
+Installed machines update with `lem update`, which fetches the latest release (or `--version
+vX.Y.Z`) from GitHub, or from the `https://` mirror in `LEM_DOWNLOAD_URL`, and verifies it with the
+keys the installed binary pins before it fetches the tarball; running `install.sh` again does the
+same.
 
 Advisories (ADR-0005 Q10): GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.
@@ -132,9 +151,14 @@ Without OpenSSL 3 (Q9), `install.sh` verifies with `minisign` when it is install
 
 ## 4. lem.gg
 
-`https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed by its own CI from its
-own repository. The release adds three files to it, and the homepage repository owns how they get
-there. Nothing in this repository holds AWS credentials or touches AWS.
+`https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed from its own repository.
+The release adds three files to it, and the homepage repository owns how they get there. Nothing in
+this repository holds AWS credentials or touches AWS.
+
+**Open owner decision, not settled:** whether the homepage's deploy (its AWS credentials) and its
+copy of the key can be changed from the GitHub account that publishes releases. Only if they cannot
+is lem.gg a second, independent channel for the key; until the decision is made and recorded in
+ADR-0005 §15 (Q3), nothing user-facing calls it one.
 
 | URL | What | Comes from |
 |---|---|---|
