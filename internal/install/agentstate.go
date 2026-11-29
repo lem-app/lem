@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"time"
 )
 
 // The agent's state directory, read only (§6.5: the installer never writes
@@ -33,11 +32,9 @@ var stateKinds = []struct{ kind, file string }{
 	{"state", "state.json"},
 }
 
+// recordKind is install.json's kind. The floor applies to it and to
+// stateKinds; any other kind names a file this binary never touches.
 const recordKind = "install"
-
-// knownKinds are the format kinds this binary applies the floor and the
-// format-change consent to; any other kind names a file it never touches.
-var knownKinds = []string{"enrollment", "state", recordKind}
 
 type agentStatus struct {
 	PID     int    `json:"pid"`
@@ -46,6 +43,14 @@ type agentStatus struct {
 }
 
 func (in *Installer) readState(name string, v any) (bool, error) {
+	return in.readStateMax(name, 1<<20, v)
+}
+
+// maxPersisted bounds a persisted file read for its schema (state.json
+// grows with the resource rows).
+const maxPersisted = 64 << 20
+
+func (in *Installer) readStateMax(name string, max int64, v any) (bool, error) {
 	d, err := openDir(in.Layout.StateDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -54,7 +59,7 @@ func (in *Installer) readState(name string, v any) (bool, error) {
 		return false, err
 	}
 	defer d.close()
-	b, ok, err := d.readFile(name, 1<<20)
+	b, ok, err := d.readFile(name, max)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -75,12 +80,22 @@ func (in *Installer) enrolledTo() (string, error) {
 
 // diskSchema is the schema of a persisted file on disk; present is false
 // if the file does not exist.
+// diskSchema is the schema of a persisted file on disk; present is false
+// if the file does not exist. A file that exists but cannot be read, does
+// not parse or has no integer schema is an error: the floor then refuses
+// (it fails closed, S-5).
 func (in *Installer) diskSchema(file string) (n int, present bool, err error) {
 	var p struct {
-		Schema int `json:"schema"`
+		Schema *int `json:"schema"`
 	}
-	ok, err := in.readState(file, &p)
-	return p.Schema, ok, err
+	ok, err := in.readStateMax(file, maxPersisted, &p)
+	if ok && err == nil && p.Schema == nil {
+		err = errors.New("no schema member")
+	}
+	if !ok || err != nil {
+		return 0, ok, err
+	}
+	return *p.Schema, true, nil
 }
 
 // status reads status.json. Unknown members are ignored (§8.3: lenient).
@@ -90,21 +105,16 @@ func (in *Installer) status() (agentStatus, bool) {
 	return st, ok && err == nil
 }
 
-// statusSlack allows for a wall-clock step between the unit's start and
-// the agent's write; the pid match is the real check (§8.4, §8.6).
-const statusSlack = 5 * time.Second
-
 // connected reports whether status.json says the agent running as this
-// unit's MainPID is connected: the pid must equal MainPID and since must
-// not be earlier than the unit's start. A killed agent's stale
-// "connected" therefore never counts (§8.4).
+// unit's MainPID is connected. The pid decides: a killed agent's stale
+// "connected" names its own pid, never the new MainPID (§8.4). status.json's
+// since is not compared with the unit's start: both are wall-clock times,
+// and a clock step (a board without an RTC syncing NTP after boot) would
+// make a genuine connected look stale and roll back a healthy update.
 func (in *Installer) connected(u UnitStatus) bool {
 	if u.ActiveState != "active" || u.MainPID <= 0 {
 		return false
 	}
 	st, ok := in.status()
-	if !ok || st.PID != u.MainPID || st.Control != "connected" {
-		return false
-	}
-	return !time.UnixMilli(st.Since).Before(u.ExecMainStart.Add(-statusSlack))
+	return ok && st.PID == u.MainPID && st.Control == "connected"
 }

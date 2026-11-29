@@ -28,9 +28,8 @@ type UnitStatus struct {
 	UnitFileState  string // enabled, disabled, ...
 	MainPID        int
 	NRestarts      int
-	ExecMainStart  time.Time // ExecMainStartTimestamp, wall clock
-	ExecMainCode   int       // 1 exited, 2 killed, ... (CLD_*)
-	ExecMainStatus int       // the exit status when ExecMainCode is 1
+	ExecMainCode   int // 1 exited, 2 killed, ... (CLD_*)
+	ExecMainStatus int // the exit status when ExecMainCode is 1
 }
 
 // Systemd is the user manager and logind, as the installer uses them

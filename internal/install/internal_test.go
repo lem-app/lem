@@ -27,15 +27,18 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // §6.1, §11.1: nothing below main reads the environment, resolves HOME or
 // executes a command. The installer packages' non-test sources must not
-// import os/exec or os/user, nor call os.Getenv, os.LookupEnv, os.Environ,
-// os.UserHomeDir or os.Setenv. A planted os.Getenv makes this fail.
+// import os/exec or os/user, nor use the environment through os, syscall
+// or golang.org/x/sys/unix under any import name (Getenv, LookupEnv,
+// Environ, Setenv, Unsetenv, Clearenv, ExpandEnv, UserHomeDir). A planted
+// os.Getenv, or unix.Getenv, makes this fail.
 func TestNoEnvironmentOrExecBelowMain(t *testing.T) {
-	banned := map[string]bool{"Getenv": true, "LookupEnv": true, "Environ": true, "UserHomeDir": true, "Setenv": true, "ExpandEnv": true}
+	banned := map[string]bool{"Getenv": true, "LookupEnv": true, "Environ": true, "UserHomeDir": true, "Setenv": true,
+		"Unsetenv": true, "Clearenv": true, "ExpandEnv": true}
+	envPkgs := map[string]bool{"os": true, "syscall": true, "golang.org/x/sys/unix": true}
 	for _, dir := range []string{".", "../release"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
@@ -52,18 +55,28 @@ func TestNoEnvironmentOrExecBelowMain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			names := map[string]string{} // local import name -> path
 			for _, imp := range file.Imports {
-				if p, _ := strconv.Unquote(imp.Path.Value); p == "os/exec" || p == "os/user" {
+				p, _ := strconv.Unquote(imp.Path.Value)
+				if p == "os/exec" || p == "os/user" {
 					t.Errorf("%s imports %s", f, p)
 				}
+				name := p[strings.LastIndexByte(p, '/')+1:]
+				if imp.Name != nil {
+					name = imp.Name.Name
+				}
+				if name == "." && envPkgs[p] {
+					t.Errorf("%s dot-imports %s", f, p)
+				}
+				names[name] = p
 			}
 			ast.Inspect(file, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "os" && banned[sel.Sel.Name] {
-					t.Errorf("%s: os.%s at %s", f, sel.Sel.Name, fset.Position(sel.Pos()))
+				if id, ok := sel.X.(*ast.Ident); ok && envPkgs[names[id.Name]] && banned[sel.Sel.Name] {
+					t.Errorf("%s: %s.%s at %s", f, names[id.Name], sel.Sel.Name, fset.Position(sel.Pos()))
 				}
 				return true
 			})
@@ -154,19 +167,16 @@ func (f *fakeRunner) Run(_ context.Context, argv []string) ([]byte, []byte, int,
 func TestSystemctlAdapter(t *testing.T) {
 	ctx := context.Background()
 	r := &fakeRunner{out: "degraded\n", code: 1}
-	s := &cliSystemd{r: r, uid: 1000, clocks: func() (time.Time, time.Duration) {
-		return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC), 100 * time.Second
-	}}
+	s := &cliSystemd{r: r, uid: 1000}
 	if st, err := s.IsSystemRunning(ctx); err != nil || st != "degraded" {
 		t.Fatalf("is-system-running: %q %v (the exit status must not matter)", st, err)
 	}
-	r.out, r.code = "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nMainPID=4242\nNRestarts=3\nExecMainStartTimestampMonotonic=90000000\nExecMainCode=0\nExecMainStatus=0\n", 0
+	r.out, r.code = "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nMainPID=4242\nNRestarts=3\nExecMainCode=0\nExecMainStatus=0\n", 0
 	u, err := s.Show(ctx, unitAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.MainPID != 4242 || u.NRestarts != 3 || u.ActiveState != "active" || u.UnitFileState != "enabled" ||
-		!u.ExecMainStart.Equal(time.Date(2026, 11, 28, 11, 59, 50, 0, time.UTC)) {
+	if u.MainPID != 4242 || u.NRestarts != 3 || u.ActiveState != "active" || u.UnitFileState != "enabled" {
 		t.Fatalf("%+v", u)
 	}
 	r.out = "HOME=/home/u\nXDG_RUNTIME_DIR=/run/user/1000\nPATH=$'/a b:/usr/bin'\nX\n"

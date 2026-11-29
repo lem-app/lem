@@ -21,9 +21,11 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lem-app/lem/internal/release"
@@ -254,5 +256,47 @@ func TestCopyVerified(t *testing.T) {
 	// A second copy into the same name is refused (O_EXCL), not overwritten.
 	if err := release.CopyVerified(filepath.Join(src, b.Name), dir, b.Name, want); err == nil {
 		t.Fatal("an existing staged file was overwritten")
+	}
+}
+
+// S-3: the decompressed stream is bounded too, not only the declared entry
+// sizes: PAX extended headers (and GNU long names, which the allowlist's
+// name length keeps to one block) are header data outside the entries.
+// Here every entry is small and allowlisted, and the PAX records alone
+// exceed the bound.
+func TestArchiveStreamLimit(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pax.tar.gz")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zw := gzip.NewWriter(f)
+	tw := tar.NewWriter(zw)
+	for _, e := range base("amd64") {
+		mode := int64(0o644)
+		if e.Name == "lem" {
+			mode = 0o755
+		}
+		_ = tw.WriteHeader(&tar.Header{Name: e.Name, Mode: mode, Size: int64(len(e.Body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(e.Body)
+	}
+	pad := strings.Repeat("a", 1000000)
+	for i := 0; i < 140; i++ {
+		h := &tar.Header{Name: fmt.Sprintf("licenses/m%03d", i), Mode: 0o644, Typeflag: tar.TypeReg, Format: tar.FormatPAX,
+			PAXRecords: map[string]string{"LEM.pad": pad}}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tw.Close() != nil || zw.Close() != nil {
+		t.Fatal("close")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	_, err = release.OpenArchive(f, "amd64")
+	if !errors.Is(err, release.ErrArchive) || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("got %v", err)
 	}
 }

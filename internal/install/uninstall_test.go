@@ -16,16 +16,24 @@
 package install_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
@@ -316,5 +324,105 @@ func TestInsideLemReRunsInATransientUnit(t *testing.T) {
 	}
 	if link(t, lib(m, "current")) != "0.1.0" {
 		t.Fatal("the in-terminal process updated")
+	}
+}
+
+func caPEM(t *testing.T) []byte {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "self-hosted CA"}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// S-6, I-14's installer half: --ca-file is copied to
+// $XDG_CONFIG_HOME/lem/ca.pem (0600); a file that is not PEM is refused
+// before anything changes; a ca.pem the installer did not write is refused,
+// not replaced; uninstall removes only the one it wrote.
+func TestCAFile(t *testing.T) {
+	ca := caPEM(t)
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	plant(t, file, string(ca))
+	m := installtest.NewMachine(t)
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp, CAFile: file}); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(m.L.ConfDir(), "ca.pem")
+	fi, err := os.Stat(dst)
+	if err != nil || fi.Mode().Perm() != 0o600 || m.Read(".config/lem/ca.pem") != string(ca) {
+		t.Fatalf("ca.pem: %v %v", fi, err)
+	}
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatal("uninstall kept the ca.pem it wrote")
+	}
+
+	m2 := installtest.NewMachine(t)
+	bad := filepath.Join(t.TempDir(), "bad.pem")
+	plant(t, bad, "not a certificate\n")
+	before := m2.Snapshot()
+	if err := m2.Installer().Install(ctx, install.InstallOptions{From: m2.Release(spec("0.1.0")), CP: cp, CAFile: bad}); !errors.Is(err, install.ErrLayout) {
+		t.Fatalf("a non-PEM --ca-file: %v", err)
+	}
+	if !maps.Equal(before, m2.Snapshot()) {
+		t.Fatal("a refused --ca-file changed HOME")
+	}
+
+	m3 := installtest.NewMachine(t)
+	plant(t, filepath.Join(m3.L.ConfDir(), "ca.pem"), "the user's own CA\n")
+	if err := m3.Installer().Install(ctx, install.InstallOptions{From: m3.Release(spec("0.1.0")), CP: cp, CAFile: file}); !errors.Is(err, install.ErrNotOurs) {
+		t.Fatalf("a foreign ca.pem: %v", err)
+	}
+	if m3.Read(".config/lem/ca.pem") != "the user's own CA\n" || link(t, lib(m3, "current")) != "" {
+		t.Fatal("a foreign ca.pem was replaced, or the install switched before refusing")
+	}
+	if err := m3.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if m3.Read(".config/lem/ca.pem") != "the user's own CA\n" {
+		t.Fatal("uninstall removed a ca.pem it did not write")
+	}
+}
+
+// S-7: a recorded directory inside the library is reached without
+// following symlinks. A hostile install.json naming Lib/x/y/z, with Lib/x a
+// symlink to a directory outside (opening the parent Lib/x/y by path
+// would follow it), removes nothing there, not even an empty
+// directory; nor does a recorded directory outside the computed set.
+func TestUninstallFollowsNoSymlinkToRemoveADirectory(t *testing.T) {
+	m := installed(t, "0.1.0")
+	outside := filepath.Join(m.Home, "elsewhere")
+	for _, d := range []string{filepath.Join(outside, "y", "z"), filepath.Join(m.Home, "empty")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, lib(m, "x")); err != nil {
+		t.Fatal(err)
+	}
+	var r map[string]any
+	b, _ := os.ReadFile(lib(m, "install.json"))
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["dirs"] = append(r["dirs"].([]any), lib(m, "x/y/z"), lib(m, "x/y"), lib(m, "x"), filepath.Join(m.Home, "empty"))
+	b, _ = json.Marshal(r)
+	plant(t, lib(m, "install.json"), string(b))
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(outside, "y", "z"), filepath.Join(outside, "y"), filepath.Join(m.Home, "empty")} {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			t.Errorf("%s was removed: %v", d, err)
+		}
 	}
 }

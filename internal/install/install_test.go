@@ -244,6 +244,12 @@ func TestPreflightRefusals(t *testing.T) {
 		"state on sshfs": {func(m *installtest.Machine, in *install.Installer) {
 			m.Host.Mounts += "51 22 0:61 / " + m.L.StateHome + " rw - fuse.sshfs h: rw\n"
 		}, install.ErrNetworkHome},
+		"config on sshfs": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "52 22 0:62 / " + m.L.ConfigHome + " rw - fuse.sshfs h: rw\n"
+		}, install.ErrNetworkHome},
+		"library on NFS": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "53 22 0:63 / " + filepath.Join(m.Home, ".local") + " rw - nfs srv:/l rw\n"
+		}, install.ErrNetworkHome},
 		"no tmux":       {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux},
 		"tmux 3.1":      {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "tmux 3.1c" }, install.ErrTmux},
 		"tmux nonsense": {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "what" }, install.ErrTmux},
@@ -482,6 +488,7 @@ func TestDowngradeRefused(t *testing.T) {
 // change or an interactive yes; otherwise nothing changes.
 func TestFormatChangeConsent(t *testing.T) {
 	m := installed(t, "0.1.0")
+	m.StateSchema(1)
 	before := m.Snapshot()
 	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
 	from := m.Release(migrating)
@@ -591,18 +598,22 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 		t.Fatalf("a stale connected counted: %v", err)
 	}
 
-	// A status written before the unit started does not count either.
-	m3 := installed(t, "0.1.0")
-	m3.Sys.Behave = behave(func(v string) installtest.Agent {
-		if v == "0.2.0" {
-			return installtest.Agent{Silent: true, OnStart: func(_ string, pid int) {
-				m3.WriteStatus(pid, "connected", m3.Clock.Now().Add(-5*time.Minute))
-			}}
+	// S-4: the wall clock stepping (a board without an RTC syncing NTP
+	// right after boot) between the unit's start and the agent's write
+	// does not make a genuine connected look stale: the pid decides.
+	for _, step := range []time.Duration{-10 * time.Minute, 10 * time.Minute} {
+		m3 := installed(t, "0.1.0")
+		m3.Sys.Behave = behave(func(v string) installtest.Agent {
+			if v == "0.2.0" {
+				return installtest.Agent{Silent: true, OnStart: func(_ string, pid int) {
+					m3.WriteStatus(pid, "connected", m3.Clock.Now().Add(step))
+				}}
+			}
+			return installtest.Agent{Connects: true}
+		})
+		if err := m3.Installer().Update(ctx, install.UpdateOptions{From: m3.Release(spec("0.2.0"))}); err != nil || m3.Sys.Running() != "0.2.0" {
+			t.Fatalf("a clock step of %s rolled back a healthy update: %v", step, err)
 		}
-		return installtest.Agent{Connects: true}
-	})
-	if err := m3.Installer().Update(ctx, install.UpdateOptions{From: m3.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrUnhealthy) {
-		t.Fatalf("an old since counted: %v", err)
 	}
 
 	// Control plane down before the update: the old agent was not
@@ -926,5 +937,133 @@ func TestStagingLeftovers(t *testing.T) {
 	}
 	if _, err := os.Stat(m.Home); err != nil {
 		t.Fatal("a symlinked staging name was followed")
+	}
+}
+
+// I-10 and the coordinator's rule: a machine with no persisted agent state
+// (installed, never enrolled or started) needs no format-change consent:
+// nothing on disk can make the update impossible to roll back.
+func TestNoConsentWithoutPersistedState(t *testing.T) {
+	m := installtest.NewMachine(t)
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatalf("first install: %v", err)
+	}
+	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 2}, {Kind: "install", Schema: 2}, {Kind: "state", Schema: 2}}}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(migrating), CP: cp}); err != nil {
+		t.Fatalf("consent asked with no persisted state: %v", err)
+	}
+	if strings.Contains(m.Lines(), "cannot be rolled back automatically") {
+		t.Fatal("the format-change warning was shown")
+	}
+}
+
+// M-1: lem install over an older installed version is an update and then
+// the rest of the install: a non-interactive first install stopped at
+// enrollment, resumed with a newer release, ends enrolled and running,
+// with the link and linger the flags ask for.
+func TestInstallOverAnOlderVersionContinues(t *testing.T) {
+	m := installtest.NewMachine(t)
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatalf("first install: %v", err)
+	}
+	if err := os.Remove(filepath.Join(m.Home, ".local/bin/lem")); err != nil {
+		t.Fatal(err)
+	}
+	err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0")), CP: cp, EnableLinger: true})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if len(m.Enroll.Origins) != 1 || m.Enroll.Origins[0] != cp {
+		t.Fatalf("not enrolled: %v", m.Enroll.Origins)
+	}
+	if m.Sys.Running() != "0.2.0" || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("running %q, current %q", m.Sys.Running(), link(t, lib(m, "current")))
+	}
+	if link(t, filepath.Join(m.Home, ".local/bin/lem")) != m.L.CurrentBin() || !m.Sys.LingerOn {
+		t.Fatal("the link or linger were skipped")
+	}
+}
+
+// S-1: the installer takes absolute release directories only (cmd/lem
+// makes them absolute); a relative one is refused before anything changes.
+func TestRelativeReleaseDirRefused(t *testing.T) {
+	m := installtest.NewMachine(t)
+	before := m.Snapshot()
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: "release", CP: cp}); !errors.Is(err, install.ErrLayout) {
+		t.Fatalf("install: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: "release"}); !errors.Is(err, install.ErrLayout) {
+		t.Fatalf("update: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused relative path changed HOME")
+	}
+}
+
+// S-2: the old agent crash-looped into its start limit; the update to the
+// fix runs reset-failed before it restarts the agent, so the fix is not
+// refused by systemd and rolled back to the broken version.
+func TestUpdateResetsAFailedAgent(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.1.0"} })
+	if err := m.Sys.Restart(ctx, "lem-agent.service"); err != nil {
+		t.Fatal(err)
+	}
+	for range installtest.StartLimitBurst {
+		_, _ = m.Sys.Show(ctx, "lem-agent.service")
+	}
+	if err := m.Sys.Start(ctx, "lem-agent.service"); err == nil {
+		t.Fatal("the fake did not reach its start limit")
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.1.1"))}); err != nil {
+		t.Fatalf("the fix release: %v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.1.1" || m.Sys.Running() != "0.1.1" {
+		t.Fatal("rolled back to the crash-looping version")
+	}
+}
+
+// S-5: the rollback floor fails closed: a persisted file that exists but
+// cannot be read for its schema refuses the rollback.
+func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
+	for name, content := range map[string]string{"not JSON": "{\"schema\":", "no schema": "{\"state_id\":\"s\"}"} {
+		t.Run(name, func(t *testing.T) {
+			m := installed(t, "0.1.0")
+			m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+			if err := os.WriteFile(filepath.Join(m.L.StateDir(), "state.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))})
+			if !errors.Is(err, install.ErrRollbackFloor) || !strings.Contains(err.Error(), "cannot be read") {
+				t.Fatalf("got %v", err)
+			}
+			if link(t, lib(m, "current")) != "0.2.0" {
+				t.Fatal("rolled back over an unreadable state.json")
+			}
+		})
+	}
+}
+
+// S-8: a planted hard link under a temporary name (install.json.lem-tmp)
+// is unlinked, never opened: its other name's content is untouched.
+func TestTemporaryNameIsNeverOpened(t *testing.T) {
+	m := installtest.NewMachine(t)
+	if err := os.MkdirAll(m.L.Lib(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	canary := filepath.Join(m.Home, "precious.txt")
+	if err := os.WriteFile(canary, []byte("precious\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tmp := range []string{lib(m, "install.json.lem-tmp")} {
+		if err := os.Link(canary, tmp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(canary); string(b) != "precious\n" {
+		t.Fatalf("the hard link's target was overwritten: %q", b)
 	}
 }

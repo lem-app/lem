@@ -21,6 +21,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -181,5 +182,49 @@ func TestEnrollHint(t *testing.T) {
 	}
 	if strings.Contains(string(b), "Start the agent with: lem agent run") || !strings.Contains(string(b), "systemctl --user enable --now lem-agent.service") {
 		t.Fatal("the enroll hint")
+	}
+}
+
+// S-1: install.sh runs `.staging-…/lem install --release-dir .staging-…`
+// from the library directory. The relative path is made absolute, so the
+// installer recognises its own staging directory: it is not cleaned away
+// before the tarball is copied, and is removed only after the install.
+func TestRelativeReleaseDir(t *testing.T) {
+	m := installtest.NewMachine(t)
+	staging := filepath.Join(m.L.Lib(), ".staging-abc123")
+	if _, err := releasetest.Write(staging, m.Key, releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, ".lem-staging"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(m.L.Lib())
+	if code, out, stderr := lemWith(fakeDeps(m), "install", "--release-dir", ".staging-abc123", "--cp", "https://cp.example"); code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("install.sh's staging directory was not removed after the install: %v", err)
+	}
+	if m.Sys.Running() != "0.1.0" {
+		t.Fatal("not installed")
+	}
+}
+
+// S-9: the test helpers that sign releases and fake the system are never
+// part of the shipped binary (their init panics at run time too; this
+// catches it at build time).
+func TestTestHelpersAreNotInTheBinary(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	deps := strings.Fields(string(out))
+	if !slices.Contains(deps, "github.com/lem-app/lem/internal/install") {
+		t.Fatalf("go list -deps did not list the installer: %v", deps)
+	}
+	for _, d := range deps {
+		if strings.HasSuffix(d, "/releasetest") || strings.HasSuffix(d, "/installtest") {
+			t.Errorf("the lem binary depends on %s", d)
+		}
 	}
 }

@@ -37,8 +37,8 @@ type UpdateOptions struct {
 }
 
 type updateFlags struct {
-	allowDowngrade, acceptFormat, restartTerminals bool
-	ca                                             []byte
+	allowDowngrade, acceptFormat, restartTerminals, force bool
+	ca                                                    []byte
 }
 
 // Update is `lem update` (ADR-0005 §8), entirely in the installed (old)
@@ -53,6 +53,9 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.From == "" {
 		return refuse(ErrLayout, "lem update needs --from DIR in this build: a directory holding lem-release.txt, its .minisig and the tarball",
 			"fetching releases by URL is not built yet")
+	}
+	if !filepath.IsAbs(opt.From) {
+		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
 	}
 	rel, err := release.ReadDir(in.Keys, opt.From)
 	if err != nil {
@@ -122,15 +125,23 @@ func orNone(s string) string {
 	return s
 }
 
-// formatChanges lists the known format kinds whose schema differs between
-// the installed release and the new one (§8.3).
-func formatChanges(old, new *release.Manifest) []string {
+// formatChanges lists the persisted agent files whose schema differs
+// between the installed release and the new one and that exist on disk
+// (§8.3): only those can make the update impossible to roll back. A
+// machine never enrolled or started has none, so a first install (or one
+// resumed with a newer release) needs no consent. install.json is not among
+// them: the old binary, which runs the whole update and its rollback,
+// writes it itself.
+func (in *Installer) formatChanges(old, new *release.Manifest) []string {
 	var out []string
-	for _, k := range knownKinds {
-		a, aok := old.Schema(k)
-		b, bok := new.Schema(k)
+	for _, k := range stateKinds {
+		if _, present, err := in.diskSchema(k.file); err == nil && !present {
+			continue
+		}
+		a, aok := old.Schema(k.kind)
+		b, bok := new.Schema(k.kind)
 		if aok != bok || a != b {
-			out = append(out, fmt.Sprintf("%s %d -> %d", k, a, b))
+			out = append(out, fmt.Sprintf("%s %d -> %d", k.kind, a, b))
 		}
 	}
 	return out
@@ -177,7 +188,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			return refuse(ErrNotConfirmed, "downgrade not confirmed; nothing changed", "")
 		}
 	}
-	if ch := formatChanges(curMan, rel.Manifest); len(ch) > 0 {
+	if ch := in.formatChanges(curMan, rel.Manifest); len(ch) > 0 {
 		in.say("This update changes a persisted format (%s) and cannot be rolled back automatically; if this machine is reachable only through Lem, make sure you have another way in.", strings.Join(ch, ", "))
 		if !fl.acceptFormat {
 			if !in.Prompt.Interactive() {
@@ -241,15 +252,15 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err := in.step("switched"); err != nil {
 		return err
 	}
-	return s.finishUpdate(f, fl.restartTerminals)
+	return s.finishUpdate(f, fl.restartTerminals, fl.force)
 }
 
 // finishUpdate places the new units, restarts the agent and checks health;
 // on failure it rolls back (§8.4). It also finishes an interrupted update.
-func (s *session) finishUpdate(f *facts, restartTerminals bool) error {
+func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	in := s.in
 	p := s.rec.Pending
-	pl, err := s.placeUnits(p.To, f.tmux, p.From, false)
+	pl, err := s.placeUnits(p.To, f.tmux, p.From, force)
 	if err != nil {
 		return err
 	}
@@ -264,6 +275,9 @@ func (s *session) finishUpdate(f *facts, restartTerminals bool) error {
 		return err
 	}
 	if u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating" {
+		// Start limits apply to manual starts too: an old agent that hit
+		// its limit would make the restart onto the fix fail (S-2).
+		_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
 		if err := in.Systemd.Restart(s.ctx, unitAgent); err != nil {
 			return s.rollback(f, "restarting lem-agent.service failed: "+err.Error(), false)
 		}
@@ -438,9 +452,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 
 // floor is the rollback floor, read from disk after the agent is stopped
 // (§8.3): a target whose manifest does not read the schema of a persisted
-// file now on disk is refused. Unknown kinds are not this binary's
-// business; a file that does not parse is the agent's (it treats it as
-// corrupt either way).
+// file now on disk is refused, and so is a persisted file that exists but
+// cannot be read (fail closed). Unknown kinds are not this binary's
+// business.
 func (s *session) floor(target string) error {
 	m, _, err := s.storedRelease(target)
 	if err != nil {
@@ -448,7 +462,10 @@ func (s *session) floor(target string) error {
 	}
 	for _, k := range stateKinds {
 		n, present, err := s.in.diskSchema(k.file)
-		if err != nil || !present {
+		if err != nil {
+			return refuse(ErrRollbackFloor, fmt.Sprintf("%s exists but cannot be read for its schema (%v), so the rollback cannot show that version %s reads it", k.file, err, target), "")
+		}
+		if !present {
 			continue
 		}
 		if t, ok := m.Schema(k.kind); !ok || n > t {

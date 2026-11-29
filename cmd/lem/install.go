@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -245,10 +246,13 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		if iopt.From == "" {
 			iopt.From = *from
 		}
-		err = in.Install(ctx, iopt)
+		if iopt.From, err = absDir(iopt.From); err == nil {
+			err = in.Install(ctx, iopt)
+		}
 	case "update":
-		uopt.From = *from
-		err = in.Update(ctx, uopt)
+		if uopt.From, err = absDir(*from); err == nil {
+			err = in.Update(ctx, uopt)
+		}
 	case "uninstall":
 		err = in.Uninstall(ctx, xopt)
 	}
@@ -257,6 +261,16 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		return 1
 	}
 	return 0
+}
+
+// absDir makes a --from or --release-dir path absolute, so the installer
+// recognises install.sh's staging directory as this run's (ADR-0005 §6.2
+// runs `.staging-…/lem install --release-dir .staging-…`).
+func absDir(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	return filepath.Abs(p)
 }
 
 // runVersion is `lem version [--keys | --formats]`: --keys prints the

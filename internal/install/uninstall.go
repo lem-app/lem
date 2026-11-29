@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -208,17 +209,25 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
-	// Recorded directories, deepest first, only if empty; each is in the
-	// computed set (the layout's directories and the library's own).
+	// Recorded directories, deepest first, only if empty. A directory
+	// inside the library is reached from the library's descriptor one
+	// component at a time without following a symlink (a hostile record
+	// naming Lib/x/y with Lib/x a symlink to HOME reaches nothing outside);
+	// anything else must be exactly one of the layout's computed
+	// directories.
 	computed := l.createdDirs()
 	dirs := slices.Clone(s.rec.Dirs)
 	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
 	for _, p := range dirs {
-		if !slices.Contains(computed, p) && !isUnder(p, l.Lib()) {
-			continue
+		var parent *dir
+		rel, err := filepath.Rel(l.Lib(), p)
+		switch {
+		case err == nil && rel != "." && filepath.IsLocal(rel):
+			parent = s.walk(filepath.Dir(rel))
+		case slices.Contains(computed, p):
+			parent, _ = openDir(filepath.Dir(p))
 		}
-		parent, err := openDir(filepath.Dir(p))
-		if err != nil {
+		if parent == nil {
 			continue
 		}
 		if st, ok, _ := parent.lstat(filepath.Base(p)); ok && st.Mode&unix.S_IFMT == unix.S_IFDIR {
@@ -232,6 +241,27 @@ func (s *session) removeAll() (kept int, err error) {
 		in.say("kept %s: it still holds files the installer did not write", l.Lib())
 	}
 	return kept, nil
+}
+
+// walk opens rel (a relative directory path inside the library) from the
+// library's descriptor, never following a symlink; nil if it cannot.
+func (s *session) walk(rel string) *dir {
+	d, err := s.lib.sub(".")
+	if err != nil {
+		return nil
+	}
+	if rel == "." {
+		return d
+	}
+	for _, c := range strings.Split(rel, string(filepath.Separator)) {
+		next, err := d.sub(c)
+		d.close()
+		if err != nil {
+			return nil
+		}
+		d = next
+	}
+	return d
 }
 
 // purge renames the state directory to lem.purged-<UTC time> beside it and

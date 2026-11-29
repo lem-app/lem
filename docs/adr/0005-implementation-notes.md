@@ -65,13 +65,19 @@ anywhere (the installer only reads it).
 file the installer writes or deletes, are opened without following symlinks (descriptor-relative
 `openat`/`unlinkat`/`renameat`). Parent directories outside the library (a `~/.config` kept in a
 dotfiles checkout) may be symlinks the user made; that is the user's own choice, not a planted path.
+Uninstall reaches a recorded directory inside the library from the library's descriptor one
+component at a time (`sub`, `O_NOFOLLOW`), so a hostile record naming `Lib/x/y/z` with `Lib/x` a
+symlink removes nothing outside; a recorded directory outside the library must be exactly one of the
+layout's computed directories (review installer-core-1, S-7).
 
 **B3. The library directory is made before its record exists.** `install.json` lives in
 `~/.local/lib/lem`, so the directories up to it are made, then recorded as made at once. A crash in
 between leaves empty unrecorded directories, which uninstall then keeps: the safe direction.
 
 **B4. Temporary names are fixed** (`<name>.lem-tmp`), so an interrupted write leaves a computable
-path; uninstall removes it only when the path it belongs to is recorded.
+path; uninstall removes it only when the path it belongs to is recorded. A leftover under that name
+is unlinked, never opened, and the new temporary file is created `O_EXCL`: a planted hard link there
+cannot get its other name's content overwritten (S-8).
 
 **B5. A file already identical to what would be written is adopted** (recorded, not rewritten). This
 is what makes a re-install with a lost `install.json` converge without `--force`.
@@ -109,28 +115,51 @@ absent on a first install). The two renderings differ only in that path, which e
 ## D. Updates, health and rollback
 
 **D1. `lem install` over an older installed version is an update** (consent, health check,
-rollback); over a newer one, the downgrade rule. The ADR's "users reinstall by hand" for a v2
-manifest is then the same command.
+rollback) **and then the rest of the install**: the `~/.local/bin/lem` link, `lem-tmux.service`,
+enrollment (`--cp`), the agent's start and health check, linger (`--enable-linger`), `--force`, and
+removing install.sh's staging directory. A non-interactive first install stopped at enrollment is
+thus resumed with whatever release is newest by then (§6.4, §7; review installer-core-1, M-1). Over
+a newer installed version, the downgrade rule applies. The ADR's "users reinstall by hand" for a v2
+manifest is the same command.
 
-**D2. Health timing.** `ExecMainStartTimestamp` comes from `ExecMainStartTimestampMonotonic`,
-converted with the monotonic and wall clocks read together, so no locale-dependent timestamp is
-parsed. Healthy = active, `/proc/<MainPID>/exe` inside `V/` (both sides resolved), `MainPID` and
-`NRestarts` unchanged for 20 s, within 60 s; `connected` only with `status.json`'s `pid` = `MainPID`
-and `since` no earlier than the start minus 5 s. A first install requires no `connected`. An exit
-status 3 is reported as revoked and not rolled back.
+**D1a. The release directory is absolute.** `cmd/lem` makes `--from` and `--release-dir` absolute,
+and the installer refuses a relative one; the run's own staging directory is recognised by its
+resolved path (S-1). Without that, install.sh's `--release-dir .staging-…` run from the library
+directory would clean its own staging directory away.
+
+**D2. Health timing.** [amend] Healthy = active, `/proc/<MainPID>/exe` inside `V/` (both sides
+resolved), `MainPID` and `NRestarts` unchanged for 20 s, within 60 s; `connected` only with
+`status.json`'s `pid` = `MainPID` and `control` = `connected`. **`since` is not compared with
+`ExecMainStartTimestamp`** (§8.4 says to): both are wall-clock times, and a clock step inside the
+60 s window (a board without an RTC syncing NTP right after boot, an operator correcting the clock)
+would make a genuine `connected` look stale and roll back a healthy update (S-4). The pid is the real
+check: a killed agent's stale `connected` names its own pid. The residual is pid reuse between the old
+agent's exit and the new start, which needs the pid space to wrap within seconds. A first install
+requires no `connected`. An exit status 3 is reported as revoked and not rolled back. Before an update
+restarts the agent it runs `reset-failed` (start limits apply to manual starts): an old agent that
+crash-looped into its limit would otherwise make the restart onto the fix fail and roll back to the
+broken version (S-2).
 
 **D3. The floor.** Refused when a known kind's schema on disk is greater than the target's
-manifest's (or the target's manifest lacks the kind). A persisted file that does not parse is
-skipped: the agent treats it as corrupt either way. `install` is compared with the record this
+manifest's (or the target's manifest lacks the kind). It fails closed: a persisted file that exists
+but cannot be read, does not parse, has no integer `schema` or is over 64 MiB refuses the rollback
+(S-5). `install` is compared with the record this
 binary holds, so `--rollback` from a newer binary to one that cannot read its `install.json` is
 refused (§8.6's accepted case).
 
-**D4. Format-change consent covers the three known kinds**, `install` included; unknown kinds never
-need consent (they name files this binary never touches).
+**D4. Format-change consent** is asked when a schema changes for a persisted agent file that
+exists on disk (`enrollment.json`, `state.json`; a file that cannot be read counts as existing).
+A machine never enrolled or started has none, so a first install, or one resumed with a newer
+release, is never asked. `install` is not among them: the old binary runs the whole update and its
+rollback and writes `install.json` itself, so its schema cannot block the automatic rollback (review
+installer-core-1). Unknown kinds never need consent (they name files this binary never touches).
 
 **D5. Interrupted updates are judged by the `current` link, not the recorded step**: a run killed
 after renaming `current` but before saving the step has switched, and the next `install` or
-`update` restarts the agent on it and runs the pending health check.
+`update` restarts the agent on it and runs the pending health check. [amend] **That resume runs in
+the new binary**, `current/lem`, not the old one the ADR runs updates and rollbacks in: once `current` names
+V, `~/.local/bin/lem` is V's. It applies the same rules from V's code. An update that never reached
+the switch is resumed (dropped) by whichever binary runs next.
 
 **D6. `--rollback`** re-checks `previous`'s manifest, binary and templates against their recorded
 hashes, marks the version it leaves `failed` (kept, never a target), and removes the `previous`
@@ -143,6 +172,13 @@ needs an interactive yes (I-08), so it is refused with `--restart-terminals` fro
 **D8. "Ends N terminals"** says "ends every terminal": counting them needs tmux or a lenient read of
 `state.json`'s rows; left for the systemd branch.
 
+**D8a. Known gap: failed versions are never cleaned up.** A version marked `failed` (an automatic
+rollback, or the version a `--rollback` leaves) is kept for diagnosis and is never a rollback target,
+but nothing deletes it until uninstall: about one version directory per failed update. Intended rule:
+after an update to a newer version passes health, delete every failed version older than the new
+`previous` (keep at most the newest failed one), with the same computed, recorded, ours-only delete
+as the old `previous`.
+
 **D9. `lem status` reports, never acts** (§6.7): it reads `install.json` and compares
 `/proc/<status.json pid>/exe` with `current`, without the lock and without running `systemctl`.
 
@@ -153,6 +189,12 @@ decode) and `lem agent run` exit status 4; `tlstrust` reads `$XDG_CONFIG_HOME/le
 `LEM_CA_FILE` is unset (an unusable `ca.pem` is loud); the enroll hint; `-X main.commit`;
 `lem version --keys` and `--formats` (the release build can emit the manifest's `format` lines from
 the binary it ships).
+
+**E1. Network file systems** are refused for every directory the installer writes or the agent keeps
+state in: HOME, the library, `~/.local/bin`, `$XDG_CONFIG_HOME` with its `systemd/user` and `lem`,
+and the state directory (S-9). The test helpers `releasetest` and `installtest` are checked to be no
+dependency of `cmd/lem` (`go list -deps`, `TestTestHelpersAreNotInTheBinary`), and the environment
+ban also covers `syscall` and `golang.org/x/sys/unix` under any import name.
 
 ## F. Deferred to the next branches (TODO)
 

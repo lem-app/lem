@@ -51,6 +51,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return refuse(ErrLayout, "lem install needs --from DIR: a directory holding lem-release.txt, its .minisig and the tarball",
 			"fetching releases by URL is not built yet")
 	}
+	if !filepath.IsAbs(opt.From) {
+		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
+	}
 	rel, err := release.ReadDir(in.Keys, opt.From)
 	if err != nil {
 		return err
@@ -78,58 +81,65 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	v := rel.Manifest.Version.String()
-	if cur != "" && cur != v {
-		return s.update(rel, opt.From, f, updateFlags{
-			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca,
-		})
-	}
-
-	// A fresh install, or a repair of the installed version.
-	st, err := s.stage(rel, opt.From)
-	if err != nil {
-		return err
-	}
-	if err := s.buildVersion(rel, st); err != nil {
-		st.remove()
-		return err
-	}
-	err = s.verifyUnits(st, v, f.tmux)
-	st.remove()
-	if err != nil {
-		if cur == "" {
-			_ = s.removeVersion(v)
-		}
-		return err
-	}
-	if _, err := s.link(s.lib, currentLink, v, nil); err != nil {
-		return err
-	}
-	if err := s.binLink(); err != nil {
-		return err
-	}
 	force := false
 	if opt.Force {
 		if force, err = in.Prompt.Confirm("Replace unit files you changed with the release's?"); err != nil {
 			return err
 		}
 	}
-	p, err := s.placeUnits(v, f.tmux, "", force)
-	if err != nil {
-		return err
-	}
-	if err := s.putCA(ca); err != nil {
-		return err
-	}
-	if p.any() || cur == "" {
-		if err := in.Systemd.DaemonReload(ctx); err != nil {
+	agentUnitChanged := false
+	if cur != "" && cur != v {
+		// Over another installed version this is an update (§8), and then
+		// the rest of the install: a run that stopped at enrollment is
+		// resumed with whatever release is newest by then (§6.4, §7).
+		if err := s.update(rel, opt.From, f, updateFlags{
+			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
+		}); err != nil {
 			return err
 		}
+	} else {
+		// A fresh install, or a repair of the installed version.
+		st, err := s.stage(rel, opt.From)
+		if err != nil {
+			return err
+		}
+		if err := s.buildVersion(rel, st); err != nil {
+			st.remove()
+			return err
+		}
+		err = s.verifyUnits(st, v, f.tmux)
+		st.remove()
+		if err != nil {
+			if cur == "" {
+				_ = s.removeVersion(v)
+			}
+			return err
+		}
+		if err := s.putCA(ca); err != nil {
+			return err
+		}
+		if _, err := s.link(s.lib, currentLink, v, nil); err != nil {
+			return err
+		}
+		p, err := s.placeUnits(v, f.tmux, "", force)
+		if err != nil {
+			return err
+		}
+		if p.any() || cur == "" {
+			if err := in.Systemd.DaemonReload(ctx); err != nil {
+				return err
+			}
+		}
+		if p.terminalsPending() && cur != "" {
+			in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
+		}
+		agentUnitChanged = p[unitAgent]
+	}
+	if err := s.binLink(); err != nil {
+		return err
 	}
 	if err := in.Systemd.EnableNow(ctx, unitTmux); err != nil {
 		return err
-	}
-	if p.terminalsPending() && cur != "" {
-		in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
 	}
 	if err := s.in.step("units placed"); err != nil {
 		return err
@@ -298,8 +308,8 @@ func (s *session) lingerStep(flag bool) error {
 // removeFromDir removes the release directory this run came from if it is
 // install.sh's marked staging directory (by fixed names).
 func (s *session) removeFromDir(from string) {
-	from = filepath.Clean(from)
-	if filepath.Dir(from) != s.lib.path || !stagingRE.MatchString(filepath.Base(from)) {
+	from = existingReal(from)
+	if filepath.Dir(from) != existingReal(s.lib.path) || !stagingRE.MatchString(filepath.Base(from)) {
 		return
 	}
 	d, err := s.lib.sub(filepath.Base(from))
@@ -340,5 +350,5 @@ func (s *session) resume(f *facts) error {
 		}
 		return nil
 	}
-	return s.finishUpdate(f, false)
+	return s.finishUpdate(f, false, false)
 }

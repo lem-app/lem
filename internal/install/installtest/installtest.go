@@ -63,7 +63,12 @@ type unit struct {
 	restarts   int
 	code, exit int
 	version    string
+	crashes    int  // failed starts since the last good start or reset-failed
+	limitHit   bool // the start limit tripped: starts refused until reset-failed
 }
+
+// StartLimitBurst is the fake's start limit, as the agent unit sets it.
+const StartLimitBurst = 5
 
 // Systemd is a fake user manager.
 type Systemd struct {
@@ -166,9 +171,11 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("reset-failed %s", name)
-	if u := s.u(name); u.active == "failed" {
+	u := s.u(name)
+	if u.active == "failed" {
 		u.active = "inactive"
 	}
+	u.limitHit, u.crashes = false, 0
 	return nil
 }
 
@@ -192,6 +199,9 @@ func (s *Systemd) stop(name string) {
 // start runs a unit: the agent runs whatever current/lem points at now.
 func (s *Systemd) start(name string) error {
 	u := s.u(name)
+	if u.limitHit {
+		return fmt.Errorf("job for %s failed: start request repeated too quickly", name)
+	}
 	s.nextPID++
 	u.pid, u.start, u.active, u.code, u.exit = 1000+s.nextPID, s.m.Clock.Now(), "active", 0, 0
 	if name != "lem-agent.service" {
@@ -221,8 +231,10 @@ func (s *Systemd) start(name string) error {
 		u.restarts++
 	case b.Silent:
 	case b.Connects:
+		u.crashes = 0
 		s.m.WriteStatus(u.pid, "connected", s.m.Clock.Now())
 	default:
+		u.crashes = 0
 		s.m.WriteStatus(u.pid, "connecting", s.m.Clock.Now())
 	}
 	return nil
@@ -233,10 +245,14 @@ func (s *Systemd) Show(_ context.Context, name string) (install.UnitStatus, erro
 	defer s.mu.Unlock()
 	u := s.u(name)
 	if u.active == "activating" {
-		u.restarts++ // a crash loop restarts on every look
+		u.restarts++ // a crash loop restarts on every look, up to the start limit
+		u.crashes++
+		if u.crashes >= StartLimitBurst {
+			u.active, u.limitHit = "failed", true
+		}
 	}
 	st := install.UnitStatus{LoadState: "loaded", ActiveState: u.active, MainPID: u.pid, NRestarts: u.restarts,
-		ExecMainStart: u.start, ExecMainCode: u.code, ExecMainStatus: u.exit, UnitFileState: "disabled"}
+		ExecMainCode: u.code, ExecMainStatus: u.exit, UnitFileState: "disabled"}
 	if u.enabled {
 		st.UnitFileState = "enabled"
 	}

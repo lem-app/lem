@@ -123,12 +123,19 @@ func notRegular(path string, err error) error {
 }
 
 // writeAtomic replaces name with data: write name.lem-tmp (created without
-// following a symlink, truncated, fchmod), fsync, rename over name, fsync
+// following a symlink, exclusively, after any leftover is unlinked;
+// fchmod), fsync, rename over name, fsync
 // the directory. The temporary name is fixed so that an interrupted run's
 // leftover is a computable path (§6.7, §6.8).
 func (d *dir) writeAtomic(name string, data []byte, mode os.FileMode) error {
 	tmp := tmpName(name)
-	fd, err := unix.Openat(d.fd(), tmp, unix.O_CREAT|unix.O_TRUNC|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	// A leftover under the temporary name is unlinked, never opened: if it
+	// were a hard link, truncating it would overwrite its other name's
+	// content. The new file is then created exclusively.
+	if err := unix.Unlinkat(d.fd(), tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("install: remove %s: %w", d.join(tmp), err)
+	}
+	fd, err := unix.Openat(d.fd(), tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return notRegular(d.join(tmp), err)
 	}

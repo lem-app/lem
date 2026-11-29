@@ -583,7 +583,7 @@ func (s *session) cleanStaging(from string) error {
 		return err
 	}
 	for _, n := range names {
-		if !stagingRE.MatchString(n) || (from != "" && filepath.Clean(from) == s.lib.join(n)) {
+		if !stagingRE.MatchString(n) || (from != "" && existingReal(from) == existingReal(s.lib.join(n))) {
 			continue
 		}
 		d, err := s.lib.sub(n)

@@ -112,14 +112,15 @@ func compareEnv(shell, manager Layout) error {
 // home may be shared between hosts (§6.3, Q11).
 var networkFS = regexp.MustCompile(`^(nfs[0-9]*|cifs|smb3?|smbfs|afs|ceph|glusterfs|lustre|gpfs|beegfs|ocfs2|gfs2|9p|fuse\.(sshfs|rclone|s3fs|gcsfuse|glusterfs|cephfs|davfs2?|smbnetfs|curlftpfs))$`)
 
-// checkLocalFS refuses a HOME or state directory on a network file system.
+// checkLocalFS refuses a network file system under HOME or any directory
+// the installer writes or the agent keeps state in (S-9).
 func (in *Installer) checkLocalFS() error {
 	mi, err := in.Host.Mountinfo()
 	if err != nil {
 		return fmt.Errorf("install: reading mountinfo: %w", err)
 	}
 	mounts := parseMountinfo(mi)
-	for _, p := range []string{in.Layout.Home, in.Layout.StateDir()} {
+	for _, p := range []string{in.Layout.Home, in.Layout.Lib(), in.Layout.BinDir(), in.Layout.ConfigHome, in.Layout.UnitDir(), in.Layout.ConfDir(), in.Layout.StateDir()} {
 		real := existingReal(p)
 		if fs := fsTypeOf(mounts, real); networkFS.MatchString(fs) {
 			return refuse(ErrNetworkHome, fmt.Sprintf("%s is on a network file system (%s); hosts sharing it would share one machine identity and one installation", p, fs),

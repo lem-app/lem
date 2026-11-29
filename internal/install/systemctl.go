@@ -23,30 +23,18 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // NewSystemd is the Systemd interface over the real commands, run by r.
 // uid names this user to loginctl. Its parsing is tested against canned
 // output; the commands themselves run only in the installer harness.
 func NewSystemd(r Runner, uid int) Systemd {
-	return &cliSystemd{r: r, uid: uid, clocks: realClocks}
+	return &cliSystemd{r: r, uid: uid}
 }
 
 type cliSystemd struct {
 	r   Runner
 	uid int
-	// clocks returns the wall clock and CLOCK_MONOTONIC together, to turn
-	// systemd's monotonic timestamps into wall-clock times.
-	clocks func() (time.Time, time.Duration)
-}
-
-func realClocks() (time.Time, time.Duration) {
-	var ts unix.Timespec
-	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
-	return time.Now(), time.Duration(ts.Nano())
 }
 
 // run runs argv and fails on a non-zero exit status.
@@ -172,17 +160,17 @@ func (c *cliSystemd) ResetFailed(ctx context.Context, u string) error {
 	return c.systemctl(ctx, "reset-failed", u)
 }
 
-var showProps = "LoadState,ActiveState,UnitFileState,MainPID,NRestarts,ExecMainStartTimestampMonotonic,ExecMainCode,ExecMainStatus"
+var showProps = "LoadState,ActiveState,UnitFileState,MainPID,NRestarts,ExecMainCode,ExecMainStatus"
 
 func (c *cliSystemd) Show(ctx context.Context, u string) (UnitStatus, error) {
 	out, err := c.run(ctx, "systemctl", "--user", "show", u, "--property="+showProps)
 	if err != nil {
 		return UnitStatus{}, err
 	}
-	return parseShow(out, c.clocks)
+	return parseShow(out)
 }
 
-func parseShow(b []byte, clocks func() (time.Time, time.Duration)) (UnitStatus, error) {
+func parseShow(b []byte) (UnitStatus, error) {
 	var u UnitStatus
 	num := func(v string) int {
 		n, _ := strconv.Atoi(v)
@@ -208,12 +196,6 @@ func parseShow(b []byte, clocks func() (time.Time, time.Duration)) (UnitStatus, 
 			u.ExecMainCode = num(v)
 		case "ExecMainStatus":
 			u.ExecMainStatus = num(v)
-		case "ExecMainStartTimestampMonotonic":
-			us, err := strconv.ParseInt(v, 10, 64)
-			if err == nil && us > 0 {
-				wall, mono := clocks()
-				u.ExecMainStart = wall.Add(time.Duration(us)*time.Microsecond - mono)
-			}
 		}
 	}
 	if u.ActiveState == "" {
