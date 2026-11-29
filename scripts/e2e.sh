@@ -84,13 +84,9 @@ say() { printf '==> %s\n' "$*"; }
 # networks of other projects are only read, never touched), nor any given
 # as arguments (the lanes of this run, picked before their networks exist).
 pick_subnet() {
-  local used n i nets
-  # A failed listing would make every /24 look free: fail instead.
-  nets="$(docker network ls -q)" || { echo "e2e: docker network ls failed" >&2; return 1; }
-  # shellcheck disable=SC2086 # network IDs
-  used="$(docker network inspect $nets --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}')" ||
-    { echo "e2e: docker network inspect failed" >&2; return 1; }
-  used="$(tr ' ' '\n' <<<"$used")"
+  local used n i
+  # A failed listing would make every /24 look free: it fails the run.
+  used="$(lem_used_subnets)" || return 1
   for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
   for i in $(seq 0 99); do
     n=$(( (RANDOM % 200) + 30 ))

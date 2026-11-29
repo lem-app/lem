@@ -86,9 +86,19 @@ case "$key" in
   network_ls)
     case "$all" in
       *"label=org.lem.harness"*) out hnetworks ;;
+      *"--filter id="*) id="${all##*id=}"; grep -xF -- "${id%% *}" "$F/nets_left" 2>/dev/null; exit 0 ;;
+      *--no-trunc*) out nets ;;
       *-q*) ;;
       *) out networks ;;
     esac ;;
+  network_inspect)
+    # One network, or several (the old bulk form): each must exist.
+    for n in $(printf '%s\n' "$@" | grep -v '^-' | grep -vx network | grep -vx inspect | grep -v '{{'); do
+      awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$F/net_subnets" || { echo "Error: No such network: $n" >&2; exit 1; }
+    done
+    for n in $(printf '%s\n' "$@" | grep -v '^-' | grep -vx network | grep -vx inspect | grep -v '{{'); do
+      awk -v n="$n" '$1 == n {print $2 " "}' "$F/net_subnets"
+    done ;;
   image_ls)
     case "$all" in
       *dangling*) ;;
@@ -318,6 +328,20 @@ check "rt lock: held elsewhere, refused after its timeout (not hung)" test "$cod
 kill "$holder" 2>/dev/null
 wait "$holder" 2>/dev/null
 check "rt lock: free, taken" timeout 10 bash -c '. scripts/lib/build.sh; lem_take_lock /tmp/rt.lock 2 "nobody" >/dev/null'
+
+# The subnets in use (e2e.sh's pick_subnet): a network removed between the
+# listing and its inspect is skipped; a failing listing, or a failing
+# inspect of a network still there, fails.
+fake_reset
+printf 'n1\nn2\nn3\n' >"$FAKE/nets"
+printf 'n1 172.30.40.0/24\nn3 10.0.0.0/8\n' >"$FAKE/net_subnets"
+: >"$FAKE/nets_left"
+subnets="$(bash -c '. scripts/lib/build.sh; lem_used_subnets' 2>/dev/null)"
+check "subnets: a network gone since the listing is skipped, the rest read" \
+  test "$subnets" = "$(printf '172.30.40.0/24\n10.0.0.0/8')"
+printf 'n2\n' >"$FAKE/nets_left"
+check "subnets: an inspect failing for a network still listed fails" bash -c '. scripts/lib/build.sh; ! lem_used_subnets >/dev/null 2>&1'
+check "subnets: a failing listing fails" bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=network_ls lem_used_subnets >/dev/null 2>&1'
 
 # ---- 4. --stale picks only checkouts shown to be gone -----------------------
 fake_reset

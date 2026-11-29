@@ -96,6 +96,29 @@ lem_check_images() {
   return "$bad"
 }
 
+# lem_used_subnets prints the subnets of every Docker network, one a line.
+# Networks are inspected one at a time: one removed since the listing (other
+# runs tear theirs down) is skipped, once a fresh listing confirms it gone.
+# A listing that fails, or an inspect that fails for a network still
+# listed, fails it: a missed subnet could be picked again.
+lem_used_subnets() {
+  local nets n s left out=""
+  nets="$(docker network ls -q --no-trunc)" || { echo "lem: docker network ls failed" >&2; return 1; }
+  for n in $nets; do
+    if s="$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n" 2>/dev/null)"; then
+      out="$out $s"
+      continue
+    fi
+    left="$(docker network ls -q --no-trunc --filter "id=$n")" ||
+      { echo "lem: docker network ls failed" >&2; return 1; }
+    if [ -n "$left" ]; then
+      echo "lem: docker network inspect $n failed, and it still exists" >&2
+      return 1
+    fi
+  done
+  tr ' ' '\n' <<<"$out" | grep . || true
+}
+
 # lem_take_lock FILE WAIT WHAT takes an exclusive flock on FILE (fd 9), held
 # until the shell exits, waiting at most WAIT seconds for WHAT (another run)
 # to release it; fails, saying so, after that.
