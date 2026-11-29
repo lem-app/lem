@@ -675,7 +675,7 @@ second environment or a second operator.
   is "co-locate", a Unix-socket listener for the CP. *Built 2026-11-29 (branch
   `feat/deploy-bundle`) for Q3 (a), two instances; tested in containers by
   `scripts/bundle-test.sh`; the choices made where this ADR is silent, and the one deviation (coturn
-  keeps `NET_BIND_SERVICE`), are §16's notes R1.1-R1.20. Not yet run on AWS.*
+  keeps `NET_BIND_SERVICE`), are §16's notes R1.1-R1.27 (R1.21 on: review deploy-bundle-1). Not yet run on AWS.*
 - **R-2. `lem-control admin` and the sign-up gate.** It needs the `signup` mode (with the harness
   configs updated), the allowlist in the database, the commands `allow`, `disallow`,
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
@@ -1013,7 +1013,7 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
   workers. The timer runs twice a day with up to two hours' random delay. lego's Route 53 calls, as
   the test's fake recorded them: `ChangeResourceRecordSets` (one UPSERT, one DELETE per name),
   `GetChange`, `ListResourceRecordSets`; with `AWS_HOSTED_ZONE_ID` set it never calls
-  `ListHostedZonesByName`, which the policy still allows as §4.2 lists it. ACME accounts are
+  `ListHostedZonesByName`, so the policy no longer allows it (R1.22, a narrowing of §4.2). ACME accounts are
   registered first (`lem-acme-account`, lego's `accounts register`), so CAA with `accounturi` can be
   published before the first certificate, as step 6 orders.
 - **R1.8. The restore gate** (§9.1 step 1). `/etc/lem/enabled` is a directory that every
@@ -1061,7 +1061,8 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
   `nano_3_0` in us-west-2a, IPv4 only (no AAAA, no IPv6 firewall), automatic snapshots at 09:00
   UTC (Lightsail keeps 7), health checks every 30 s with 3 failures, CloudWatch alarms 2 of 2
   minutes, `NetworkOut` alarms at 1 GB (CP) and 3 GB (TURN) per 5 minutes, 2 of 3 periods, a $30
-  budget at 100 % actual and forecast. About $15.50-17.30 a month.
+  budget at 100 % actual and forecast. About $16.50-19.30 a month (the HTTPS check is an optional
+  feature, +$1-2).
 - **R1.16. Self-hosting** (`docs/operations/self-host.md`): the same bundle and lem.env; a DNS
   provider other than Route 53 by `LEM_ACME_DNS` and lego's dotenv file in the lego secrets
   directory; addresses by lem.env off AWS; `lem-backup`, which never copies the permit key, for
@@ -1082,6 +1083,51 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
   pass once restored; the table is in `deploy/test/out/plants.txt` and the run's report. What it
   cannot test (the host's provisioning, nftables, units, the gate's bind mount, IMDS, masquerade
   off) is checked on the instance (step 7, the drill).
+
+Changes after review deploy-bundle-1 (2026-11-29):
+
+- **R1.21. The shared account** (owner decision: Lem stays in the existing account for the alpha;
+  nothing else there is touched). Everything is `lem-*` and tagged `project=lem` where the service
+  takes tags; the budget is filtered to that cost-allocation tag (automatic snapshots, which keep
+  no tags, and the shared zone are outside it); Lightsail's one email contact per region is shared
+  and checked first; snapshots hold every Lem secret and anyone with Lightsail rights in the
+  account can read or delete them. A dedicated member account is recommended before sign-up opens
+  (§11.3). `lightsail.md` step 0 saves the zone and stops if any of Lem's names exists, and every
+  Lem record is made with `CREATE`, so nothing is replaced.
+- **R1.22. The Route 53 key, narrower than §4.2:** no `ListHostedZonesByName` (it lists every zone
+  in the account), `GetChange` on `change/*` only, and every statement only from the CP's static IP
+  (`aws:SourceIp`, `LEM_CP_PUBLIC_IP`; it moves with the IP on a restore). The fake evaluates
+  `IpAddress` with the caller's address; the source and the listing are planted. That Route 53
+  honours `aws:SourceIp` is reasoned from it being a global key, not read in Route 53's own
+  documentation.
+- **R1.23. Backups (§9.1) as Lightsail has them:** the restore uses automatic snapshots
+  (`create-instances-from-snapshot --source-instance-name lem-cp
+  --use-latest-restorable-auto-snapshot` or `--restore-date`); because automatic snapshots are
+  deleted with their instance, a weekly `copy-snapshot` to a manual one (the owner's calendar, 4
+  kept), and `lem-cp` is never deleted before that copy exists.
+- **R1.24. The gate fails closed without the launch script** (§9.1 step 1). `provision.sh`
+  records the instance id; `lem-gate.service` (before `docker.service`, after
+  `cloud-init-local.service`) removes the gate whenever cloud-init's id differs, so a snapshot
+  restored without user data still cannot serve; `lem-restore` records the new id. The launch
+  script stays as a second barrier. Tested in the bundle test with a volume subpath standing in
+  for the bind mount, and planted.
+- **R1.25. TURN rebuilds and CAA:** the ACME account keys of both instances are copied off the
+  host `age`-encrypted after registration and restored before a rebuilt TURN instance asks for a
+  certificate (otherwise replacing `turn.lem.gg`'s CAA is an explicit step); `lem-acme-account
+  --print`/`--route53-batch` derive the CAA values from the accounts lego holds, which the bundle
+  test checks statically (pebble checks no CAA); the drill relay has its own name,
+  `turn-drill.lem.gg`, as HTTP-01 for `turn.lem.gg` reaches production.
+- **R1.26. The self-check fails loud:** it counts and enforces the byte stop before asking the
+  metadata (stopping coturn by its labels needs no compose interpolation), keeps the last
+  addresses for the boot, and `OnFailure=` runs `lem-signal-failure`, which raises the warning
+  signal without reading lem.env. Planted.
+- **R1.27. Host details:** dedicated uids 10001, 64101 (nginx, CP lego) and 64534 (coturn, TURN
+  lego), which `provision.sh` refuses to share with a host account; it refuses Ubuntu's
+  `docker.io` and an existing `daemon.json` that differs; nftables drops only `LEM_PRIVATE_DROP`
+  (Lightsail us-west-2: 172.26.0.0/16; a self-hoster's LAN and Tailscale must not be in it) and
+  drops coturn's uid's traffic to the metadata service in `output` (host networking escapes the hop
+  limit); nginx cuts slow headers at 10 s and allows 64 requests at once per address against the 1
+  MB header allowance (both planted); off-host copies of `lem-backup` are `age`-encrypted.
 
 ---
 

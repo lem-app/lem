@@ -14,38 +14,42 @@ do when an alarm mails. Its companions:
 
 | Instance | Container | Image | User | Network | Reads |
 |---|---|---|---|---|---|
-| CP | `nginx` | `NGINX_IMAGE` (pins.env) | 101 | `public` (80, 443 published; no outbound NAT), `edge` | `deploy/nginx`, lego's certificates |
+| CP | `nginx` | `NGINX_IMAGE` (pins.env) | 64101 | `public` (80, 443 published; no outbound NAT), `edge` | `deploy/nginx`, lego's certificates |
 | CP | `control` | `LEM_CONTROL_IMAGE` (lem.env) | 10001 | `edge` (internal), `outbound` | `/etc/lem/control/control.json`, `/etc/lem/secrets/control/*`, `/var/lib/lem/control` |
-| CP | `lego` (run by the timer) | `LEGO_IMAGE` | 101 | `acme` | `/etc/lem/secrets/lego/aws-credentials`, `/var/lib/lem/lego` |
+| CP | `lego` (run by the timer) | `LEGO_IMAGE` | 64101 | `acme` | `/etc/lem/secrets/lego/aws-credentials`, `/var/lib/lem/lego` |
 | CP | `admin` (on demand) | `LEM_CONTROL_IMAGE` | 10001 | none | as `control` |
-| TURN | `coturn` | `COTURN_IMAGE` | 65534 | host (UDP 3478, TCP 443, UDP 49160-49999) | `deploy/turn`, `deploy/coturn`, `/etc/lem/secrets/turn/turn-secret`, lego's certificates |
-| TURN | `warn` | `NGINX_IMAGE` | 101 | `public` (9201 published) | `deploy/nginx` |
-| TURN | `lego` (run by the timer) | `LEGO_IMAGE` | 65534 | `acme` (80 published while it runs) | `/var/lib/lem/lego` |
+| TURN | `coturn` | `COTURN_IMAGE` | 64534 | host (UDP 3478, TCP 443, UDP 49160-49999) | `deploy/turn`, `deploy/coturn`, `/etc/lem/secrets/turn/turn-secret`, lego's certificates |
+| TURN | `warn` | `NGINX_IMAGE` | 64101 | `public` (9201 published) | `deploy/nginx` |
+| TURN | `lego` (run by the timer) | `LEGO_IMAGE` | 64534 | `acme` (80 published while it runs) | `/var/lib/lem/lego` |
 
 Every container: read-only root, every capability dropped, `no-new-privileges`, a memory and a
 process limit, `json-file` logs rotated at 20 MB × 10, restarted unless stopped. One exception:
 coturn keeps `NET_BIND_SERVICE` (its image's `turnserver` carries it as a file capability and the
 kernel will not execute it otherwise; it binds 443 with it); `NET_RAW` and every other capability
-are dropped. nginx binds 80 and 443 as uid 101 because its own network namespace's
+are dropped. nginx binds 80 and 443 as uid 64101 because its own network namespace's
 `ip_unprivileged_port_start` is 80. No host networking but coturn's, no Docker socket in any
 container, no secret in a compose file or an image. lem-control listens on 8082 inside its own
-network namespace, reachable only from nginx over `edge`.
+network namespace, reachable only from nginx over `edge`. The uids are dedicated (10001, 64101,
+64534): `provision.sh` refuses a host with an account holding one of them, so no host process owns
+a secret by accident.
 
 On the host: the bundle at `/opt/lem` (a `git archive` of the release tag), configuration in
 `/etc/lem` (root's), data in `/var/lib/lem`. Docker runs with `live-restore`; the host's nftables
-table `inet lem_host` drops new inbound connections from private ranges on the external interface
-and any container's traffic to the instance metadata service.
+table `inet lem_host` drops new inbound connections from the provider's private network
+(`LEM_PRIVATE_DROP`, Lightsail us-west-2: 172.26.0.0/16) on the external interface, any
+container's traffic to the instance metadata service, and coturn's (uid 64534, host networking).
 
 | Host path | Mode, owner | What |
 |---|---|---|
 | `/etc/lem/lem.env` | 0600 root | the variables file ([`deploy/lem.env.example`](../../deploy/lem.env.example)) |
 | `/etc/lem/enabled/` | 0755 root | the restore gate: absent while a restore runs ([`backup-restore.md`](backup-restore.md)) |
+| `/etc/lem/instance-id` | 0644 root | the instance the gate was last opened on; a different one at boot closes it |
 | `/etc/lem/control/control.json` | 0644 root | rendered by `lem-up` from `deploy/control/control.json.template`; no secret in it |
 | `/etc/lem/secrets/control/` | 0700 10001 | `turn-secret`, `google-client-secret`, `github-client-secret` (each 0600 10001) |
-| `/etc/lem/secrets/lego/` | 0700 101 | `aws-credentials` (0600 101) |
-| `/etc/lem/secrets/turn/` | 0700 65534 | `turn-secret` (0600 65534), TURN instance |
+| `/etc/lem/secrets/lego/` | 0700 64101 | `aws-credentials` (0600 64101) |
+| `/etc/lem/secrets/turn/` | 0700 64534 | `turn-secret` (0600 64534), TURN instance |
 | `/var/lib/lem/control/` | 0700 10001 | `control.db` (+ `-wal`, `-shm`), `permit-signing.key` (0600, made at the first start) |
-| `/var/lib/lem/lego/` | 0700 101 (CP) or 65534 (TURN) | the ACME account key, `certificates/cp.*` or `turn.*` |
+| `/var/lib/lem/lego/` | 0700 64101 (CP) or 64534 (TURN) | the ACME account key, `certificates/cp.*` or `turn.*` |
 | `/var/lib/lem/selfcheck/` | 0700 root | the self-check's state: this month's byte count, the byte stop's marker |
 
 The host scripts, all in `deploy/bin/` and all reading `/etc/lem/lem.env` first (they refuse a
@@ -55,11 +59,13 @@ value that does not check out):
 |---|---|---|
 | `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
-| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop |
+| `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id |
+| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked |
+| `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it |
 | `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, restore steps) |
 | `lem-backup`, `lem-restore` | by hand, CP | [`backup-restore.md`](backup-restore.md) |
-| `lem-acme-account` | once per ACME server | registers and prints the account URI (for CAA) |
+| `lem-acme-account` | once per ACME server | registers the account; `--print` the CAA values, `--route53-batch` the change batch |
 | `lem-render` | by `lem-up`; `iam-policy` by hand | the rendered `control.json` and IAM policy |
 | `lem-build-image` | on the workstation | builds the lem-control image from a tag ([`upgrade.md`](upgrade.md)) |
 
@@ -71,18 +77,18 @@ repository. Make each one on your workstation and pipe it straight into place:
 
 | Secret | Where | Make it | Rotation |
 |---|---|---|---|
-| TURN shared secret | CP `/etc/lem/secrets/control/turn-secret` (10001) **and** TURN `/etc/lem/secrets/turn/turn-secret` (65534): the same value | `openssl rand -base64 48 \| tr -d '\n'` | below, "Rotating the TURN secret" |
+| TURN shared secret | CP `/etc/lem/secrets/control/turn-secret` (10001) **and** TURN `/etc/lem/secrets/turn/turn-secret` (64534): the same value | `openssl rand -base64 48 \| tr -d '\n'` | below, "Rotating the TURN secret" |
 | Google OAuth client secret | CP `/etc/lem/secrets/control/google-client-secret` (10001) | Google Cloud console, the OAuth client of `LEM_GOOGLE_CLIENT_ID` | add a second secret, switch, restart `control`, delete the old |
 | GitHub App client secret | CP `/etc/lem/secrets/control/github-client-secret` (10001) | GitHub App settings, "Generate a new client secret" | as Google's |
-| Route 53 key (lego) | CP `/etc/lem/secrets/lego/aws-credentials` (101), `[default]` profile | [`lightsail.md`](lightsail.md) step 6 | every 90 days |
+| Route 53 key (lego) | CP `/etc/lem/secrets/lego/aws-credentials` (64101), `[default]` profile | [`lightsail.md`](lightsail.md) step 6 | every 90 days |
 | Permit-signing key | CP `/var/lib/lem/control/permit-signing.key` | made by lem-control at its first start | only on withdrawal: `lem-admin new-permit-key` with the server stopped (ADR-0002 L21) |
-| ACME account keys | `/var/lib/lem/lego/accounts/` | made by lego | rarely; update CAA to match |
+| ACME account keys | `/var/lib/lem/lego/accounts/` | made by lego; copied off the host, `age`-encrypted to the owner's key, right after registration ([`lightsail.md`](lightsail.md) step 8): a rebuilt TURN instance needs them back, or CAA refuses it | rarely; update CAA to match |
 
 ```sh
 # for example, the TURN secret, the same value to both hosts, never on disk here:
 s=$(openssl rand -base64 48 | tr -d '\n')
 printf %s "$s" | ssh ubuntu@CP_IP   'sudo install -m 0600 -o 10001 -g 10001 /dev/stdin /etc/lem/secrets/control/turn-secret'
-printf %s "$s" | ssh ubuntu@TURN_IP 'sudo install -m 0600 -o 65534 -g 65534 /dev/stdin /etc/lem/secrets/turn/turn-secret'
+printf %s "$s" | ssh ubuntu@TURN_IP 'sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-secret'
 unset s
 ```
 
@@ -97,15 +103,21 @@ unset s
    ```
 
    `LEM_ROLE=cp` on the CP instance, `turn` on the TURN instance. The hosted values are the
-   example's; fill in `LEM_ACME_EMAIL`, the two client ids and `LEM_AWS_HOSTED_ZONE_ID` (CP), leave
-   `LEM_CONTROL_IMAGE` for later and `LEM_TURN_PUBLIC_IP`/`LEM_TURN_PRIVATE_IP` empty (TURN: they
-   come from the instance metadata).
+   example's; fill in `LEM_ACME_EMAIL`, the two client ids, `LEM_AWS_HOSTED_ZONE_ID` and
+   `LEM_CP_PUBLIC_IP` (CP), leave `LEM_CONTROL_IMAGE` for later and
+   `LEM_TURN_PUBLIC_IP`/`LEM_TURN_PRIVATE_IP` empty (TURN: they come from the instance metadata).
+   `LEM_PRIVATE_DROP=172.26.0.0/16` is Lightsail us-west-2's private network.
 
-2. `ssh ubuntu@HOST sudo /opt/lem/deploy/host/provision.sh`. It installs Docker from Docker's
-   repository (key fingerprint checked), writes `/etc/docker/daemon.json`, configures unattended
-   upgrades without reboots, installs the nftables table, makes the directories (above), and
-   installs and enables the timers. It changes no host sysctl and starts no Lem container. Run it
-   again at any time; it changes only what differs, and ends with the list of what is still
+2. `ssh ubuntu@HOST sudo /opt/lem/deploy/host/provision.sh`. It refuses, and changes nothing,
+   if a host account holds uid 10001, 64101 or 64534, if Ubuntu's `docker.io` is installed, or if
+   an `/etc/docker/daemon.json` exists that differs from the bundle's (merge its four settings by
+   hand, or `LEM_FORCE_DAEMON_JSON=1`). Otherwise it installs Docker from Docker's repository (key
+   fingerprint checked), writes `daemon.json`, configures unattended upgrades without reboots,
+   installs the nftables table (never through Ubuntu's `nftables.service`, whose
+   `/etc/nftables.conf` flushes the whole ruleset, Docker's included: do not enable it), makes the
+   directories (above), records this instance's id and opens the restore gate (first run only),
+   and installs and enables the units. It changes no host sysctl and starts no Lem container. Run
+   it again at any time; it changes only what differs, and ends with the list of what is still
    missing.
 3. Copy the secrets in (above), and on the CP instance load the image
    ([`upgrade.md`](upgrade.md) "Getting an image onto the instance") and set `LEM_CONTROL_IMAGE`.
@@ -125,7 +137,7 @@ sudo /opt/lem/deploy/bin/lem-up
 sudo /opt/lem/deploy/bin/lem-admin list                              # one entry, not yet bound
 ```
 
-On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
+On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
 only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10, §4.4:
 if `LEM_TURN_ALLOWED_PEERS` must ever allow the instance's own private address, every UDP listener
 on the host becomes a relay target, so this list must stay this short).
@@ -213,8 +225,8 @@ act:
 - Never stop the self-check timer to get relay back: it is the cost bound.
 
 A rebuilt TURN instance starts counting from zero, but Lightsail's count for the month does not
-reset: seed it from the console (Lightsail → `lem-turn` → Metrics → "Network out" and "Network in",
-this month, added) with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
+reset: seeding it is a step of the rebuild ([`backup-restore.md`](backup-restore.md) "Rebuilding the
+TURN instance"), with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
 
 ### Reading the alarms
 
@@ -222,9 +234,10 @@ this month, added) with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
 |---|---|---|
 | `lem-app-https` ALARM | `https://app.lem.gg/healthz` failed 3 checks: nginx or lem-control down, or a warning on the CP | `curl -sS https://app.lem.gg/healthz`: `warning` → `journalctl -t lem \| grep WARNING` (a certificate within 14 days: `lem-renew` and its log; the disk over 80 %: `df -h`, `docker system df`; the clock: `timedatectl`); no answer → `docker compose -p lem-cp ps`, `docker logs lem-cp-control-1` |
 | `lem-turn-tls` ALARM | TCP 443 on `turn.lem.gg` refuses: coturn is down, or **the byte stop** | `lem-selfcheck status`; if not the stop, `docker compose -p lem-turn ps` and coturn's log |
-| `lem-turn-warning` ALARM | the TURN self-check holds a warning (certificate, disk, clock); coturn still runs | `journalctl -t lem \| grep WARNING` on the TURN instance |
+| `lem-turn-warning` ALARM | the TURN self-check holds a warning (certificate, disk, clock), or could not run at all; coturn still runs | `journalctl -t lem \| grep WARNING` on the TURN instance; "the self-check failed" → `systemctl status lem-selfcheck` and `journalctl -u lem-selfcheck` (a broken lem.env, Docker down, the metadata) |
 | `lem-*-network-out` ALARM | more than 1 GB (CP) or 3 GB (TURN) left the instance in two of three 5-minute periods | CP: nginx's log by address (`docker logs lem-cp-nginx-1 \| jq -r .addr \| sort \| uniq -c \| sort -rn \| head`); TURN: the handle count above. The byte stop bounds TURN's cost; nothing but this alarm bounds the CP's (ADR-0006 §9.3) |
 | Budgets: `lem-monthly` | actual or forecast spend over $30 this month | AWS Billing → Bills, by service; usually transfer: the two rows above |
+| `lem-app-https` with `/healthz` saying "the self-check failed" | the CP self-check could not run (`OnFailure=`) | `systemctl status lem-selfcheck`, `journalctl -u lem-selfcheck` |
 | `… OK` | the alarm cleared | nothing |
 
 An alarm you cannot explain within a day: take a manual snapshot of `lem-cp` and stop the
@@ -236,5 +249,5 @@ instance's public traffic (`put-instance-public-ports` with SSH only) before inv
 configuration in containers, with no route out, against fakes (a throwaway CA, Let's Encrypt's test
 server, a Route 53 that enforces the rendered IAM policy, the fake OIDC provider), and for every
 security-relevant setting plants the defect and sees its check fail. [`deploy/test/README.md`](../../deploy/test/README.md)
-lists what it proves and what it cannot (the host's own provisioning, nftables and systemd units run
-only on a real instance: the drill and §10's steps check them).
+lists what it proves and what only a real instance can show (provisioning, nftables, the systemd
+units and their ordering, CAA, AWS itself: the drill and §10's steps check them).

@@ -6,36 +6,63 @@ this is the plan the owner executes. The bundle that runs on the two instances i
 [`deploy.md`](deploy.md)); this page is only the AWS side of it.
 
 Conventions: run the commands from a workstation with AWS CLI v2, signed in as the owner's
-daily-use identity (MFA, not root). Values you must supply are shell variables set in step 0. Every
-command is idempotent or says what to do if it was already run.
+daily-use identity (MFA, not root). Values you must supply are shell variables set in step 0.
+Each command is marked **re-runnable** (safe to run again) or **once** (a second run fails or makes
+a duplicate; check with the `get`/`list` command given before running it again).
+
+## The account: shared, for now (owner decision, 2026-11-29)
+
+Lem lives in the owner's existing AWS account, beside unrelated resources that must never be
+touched. Everything here is named `lem-*` and tagged `project=lem` where the service takes tags,
+and nothing here lists, changes or deletes anything else. What sharing the account means, plainly:
+
+- **Cost.** The budget (step 1) is filtered to the cost-allocation tag `project=lem`, not the whole
+  account. Untagged Lem costs it does not see: automatic snapshots (Lightsail does not keep tags on
+  them, about $1-2), the `lem.gg` zone itself (shared with the homepage), Route 53 queries.
+- **Alarm contacts.** Lightsail allows one email contact per region, and every Lightsail alarm in
+  us-west-2 notifies it: other projects' Lightsail alarms go to the same address, and if one exists
+  already, Lem's alarms go to *that* address (step 1 checks).
+- **Secrets.** Every Lem snapshot (automatic or manual) holds every Lem secret: the permit key, the
+  Route 53 key, the OIDC client secrets, the TURN secret, the ACME account keys. Anyone with
+  Lightsail rights in this account can create an instance from a snapshot and read them all, or
+  delete the snapshots (and deleting `lem-cp` deletes its automatic snapshots too). The account's
+  other principals are therefore inside Lem's trust boundary.
+- **Recommended before sign-up opens beyond the allowlist:** move Lem to its own member account
+  (AWS Organizations, consolidated billing keeps one bill). The budget, contact methods, IAM and
+  snapshots then mean Lem and nothing else.
 
 ## The resources at a glance
 
 | # | Resource | Name | Region | Settings | $/month |
 |---|---|---|---|---|---|
-| 1 | Budget | `lem-monthly` | global | COST, $30/month; email at 100 % actual and 100 % forecast | 0 |
-| 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms | 0 |
-| 3 | Lightsail contact method | email | us-west-2 | receives the Lightsail `NetworkOut` alarms | 0 |
-| 4 | Lightsail key pair | `lem-owner` | us-west-2 | the owner's SSH public key, imported | 0 |
-| 5 | Lightsail instance (CP) | `lem-cp` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; blueprint `ubuntu_24_04`; IPv4 only | 7.00 |
-| 6 | Lightsail instance (TURN) | `lem-turn` | us-west-2a | bundle `nano_3_0`: 512 MB RAM, 2 vCPU, 20 GB SSD, 1 TB transfer; blueprint `ubuntu_24_04`; IPv4 only | 5.00 |
-| 7 | Static IPv4 | `lem-cp-ip` → `lem-cp` | us-west-2 | attached | 0 (attached) |
+| 1 | Budget | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; email at 100 % actual and 100 % forecast | 0 |
+| 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms; tagged | 0 |
+| 3 | Lightsail contact method | email | us-west-2 | one per region, shared with any other Lightsail use there | 0 |
+| 4 | Lightsail key pair | `lem-owner` | us-west-2 | the owner's RSA public key, imported; tagged | 0 |
+| 5 | Lightsail instance (CP) | `lem-cp` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; blueprint `ubuntu_24_04`; IPv4 only; tagged | 7.00 |
+| 6 | Lightsail instance (TURN) | `lem-turn` | us-west-2a | bundle `nano_3_0`: 512 MB RAM, 2 vCPU, 20 GB SSD, 1 TB transfer; IPv4 only; tagged | 5.00 |
+| 7 | Static IPv4 | `lem-cp-ip` → `lem-cp` | us-west-2 | attached (static IPs take no tags) | 0 (attached) |
 | 8 | Static IPv4 | `lem-turn-ip` → `lem-turn` | us-west-2 | attached | 0 (attached) |
-| 9 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from the owner's /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
-| 10 | Instance firewall (IPv4) | `lem-turn` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
-| 11 | Instance metadata options | both | — | IMDSv2 required, hop limit 1 (containers cannot reach it) | 0 |
-| 12 | Automatic snapshots | `lem-cp` | — | daily at 09:00 UTC, the 7 newest kept (Lightsail's fixed retention) | 1-2 |
-| 13 | IAM user | `lem-cp-dns01` | global | no console access; one inline policy; one access key, rotated every 90 days | 0 |
-| 14 | IAM inline policy | `lem-cp-dns01-route53` | global | `deploy/aws/route53-acme-policy.json.template`, rendered (below) | 0 |
-| 15 | Route 53 records in zone `lem.gg` | see step 9 and 13 | global | A `app`, `*.u`, `turn` (TTL 300); CAA `app`, `u`, `turn` (TTL 300); nothing at the apex | < 0.10 |
-| 16 | Route 53 health check | `lem-app-https` | global | HTTPS `app.lem.gg:443/healthz`, SNI, every 30 s, 3 failures | 0.50-0.75 |
-| 17 | Route 53 health check | `lem-turn-tls` | global | TCP `turn.lem.gg:443`, every 30 s, 3 failures | 0.50-0.75 |
-| 18 | Route 53 health check | `lem-turn-warning` | global | TCP `<TURN static IP>:9201`, every 30 s, 3 failures | 0.50-0.75 |
-| 19 | CloudWatch alarms | `lem-app-https`, `lem-turn-tls`, `lem-turn-warning` | us-east-1 | `AWS/Route53 HealthCheckStatus` Minimum < 1 for 2 of 2 minutes → `lem-alerts` | 0.30 |
-| 20 | Lightsail metric alarm | `lem-cp-network-out` | us-west-2 | `NetworkOut` ≥ 1 GB per 5 min, 2 of 3 periods → email | 0 |
-| 21 | Lightsail metric alarm | `lem-turn-network-out` | us-west-2 | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
+| 9 | Lightsail metric alarm | `lem-cp-network-out` | us-west-2 | `NetworkOut` ≥ 1 GB per 5 min, 2 of 3 periods → email | 0 |
+| 10 | Lightsail metric alarm | `lem-turn-network-out` | us-west-2 | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
+| 11 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from the owner's /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
+| 12 | Instance firewall (IPv4) | `lem-turn` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
+| 13 | Instance metadata options | both | — | IMDSv2 required, hop limit 1 (containers cannot reach it) | 0 |
+| 14 | Automatic snapshots | `lem-cp` | — | daily at 09:00 UTC, the 7 newest kept (Lightsail's rule); deleted with the instance | 1-2 |
+| 15 | Weekly manual snapshot | `lem-cp-weekly-<date>` | us-west-2 | a copy of the newest automatic snapshot every Sunday, the 4 newest kept ([`backup-restore.md`](backup-restore.md)) | 0.50-1 |
+| 16 | IAM user | `lem-cp-dns01` | global | no console access; one inline policy; one access key, rotated every 90 days; tagged | 0 |
+| 17 | IAM inline policy | `lem-cp-dns01-route53` | global | `deploy/aws/route53-acme-policy.json.template`, rendered (step 6): TXT at the two `_acme-challenge` names only, UPSERT/DELETE only, only from `lem-cp-ip` | 0 |
+| 18 | Route 53 records in zone `lem.gg` | see steps 7-9 | global | A `app`, `*.u`, `turn` (TTL 300); CAA `app`, `u`, `turn` (TTL 300); created, never replacing anything | < 0.10 |
+| 19 | Route 53 health check | `lem-app-https` | global | HTTPS `app.lem.gg:443/healthz`, SNI, every 30 s, 3 failures; tagged | 1.50-2.75 |
+| 20 | Route 53 health check | `lem-turn-tls` | global | TCP `turn.lem.gg:443`, every 30 s, 3 failures; tagged | 0.50-0.75 |
+| 21 | Route 53 health check | `lem-turn-warning` | global | TCP `<TURN static IP>:9201`, every 30 s, 3 failures; tagged | 0.50-0.75 |
+| 22 | CloudWatch alarms | `lem-app-https`, `lem-turn-tls`, `lem-turn-warning` | us-east-1 | `AWS/Route53 HealthCheckStatus` Minimum < 1 for 2 of 2 minutes → `lem-alerts`; tagged | 0.30 |
 | — | The 900 GB transfer stop | on `lem-turn` | — | not an AWS resource: the TURN host's self-check (`LEM_BYTE_STOP_GB=900`, `deploy/bin/lem-selfcheck`) | 0 |
-| | **Total** | | | plus the zone's own $0.50, which already exists | **≈ 15.50-17.30** |
+| | **Total** | | | plus the zone's own $0.50, which already exists | **≈ 16.50-19.30** |
+
+HTTPS is a Route 53 "optional feature" (+$1.00 for an AWS endpoint, +$2.00 otherwise, on the
+$0.50/$0.75 base: https://aws.amazon.com/route53/pricing/). Whether a Lightsail static IP counts as
+an AWS endpoint is not settled by that page, hence the ranges.
 
 Not created: a second domain's records (`lemhost.app` stays unused until the browser measurements,
 ADR-0006 §5.3), anything at the `lem.gg` apex, MX or SPF, a load balancer, any IPv6 address, an
@@ -47,19 +74,36 @@ MB/s, half of what one hostile user's 16 allocations can send (20 MB/s, ADR-0006
 three periods: an alarm within 10-15 minutes, not on a single burst. The health checks fail after
 3 × 30 s, the alarms after 2 more minutes: an outage mails within about 4 minutes.
 
-## 0. Variables
+## 0. Variables, and what is already in `lem.gg` (re-runnable)
 
 ```sh
 export AWS_REGION=us-west-2 AWS_DEFAULT_REGION=us-west-2
 OWNER_IP=$(curl -4 -s https://checkip.amazonaws.com)     # your IPv4; re-run step 4 when it changes
 ALERT_EMAIL=you@example.org                              # where alarms go
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-ZONE_ID=$(aws route53 list-hosted-zones-by-name --dns-name lem.gg --max-items 1 \
-  --query 'HostedZones[?Name==`lem.gg.`].Id' --output text | sed 's|/hostedzone/||')
-echo "$ACCOUNT_ID $ZONE_ID $OWNER_IP"                    # ZONE_ID must be non-empty (Q1: the zone is in this account)
+ZONE_ID=$(aws route53 list-hosted-zones-by-name --dns-name lem.gg \
+  --query 'HostedZones[?Name==`lem.gg.` && Config.PrivateZone==`false`].Id' --output text | sed 's|/hostedzone/||')
+echo "$ACCOUNT_ID $ZONE_ID $OWNER_IP"                    # exactly one ZONE_ID: the public zone
 ```
 
-Check the bundles before creating anything (prices and sizes change rarely, but check):
+Save the whole zone as it is now, and stop if any name Lem uses exists already:
+
+```sh
+aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" > lem.gg-before-$(date +%F).json
+aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" --query "ResourceRecordSets[?
+  Name=='app.lem.gg.' || Name=='u.lem.gg.' || Name=='\\052.u.lem.gg.' || Name=='turn.lem.gg.' ||
+  Name=='turn-drill.lem.gg.' || starts_with(Name,'_acme-challenge.') || Name=='\\052.lem.gg.'].[Name,Type]" --output text
+#   must print nothing. If it prints anything: STOP, and decide with whoever owns that record.
+aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" --query "ResourceRecordSets[?Name=='lem.gg.' && Type=='CAA']"
+#   write down what it prints: an apex CAA does not limit names that carry their own, but know it.
+```
+
+Every Lem record below is made with `CREATE`, which fails if the record set exists, so nothing of
+anyone else's can be replaced. One consequence to know: if a wildcard `*.lem.gg` exists (it must
+not, by the check above), a CAA at `u.lem.gg` would make `u.lem.gg` an existing name and the
+wildcard would stop answering for `x.u.lem.gg`.
+
+Check the bundles (prices and sizes change rarely, but check):
 
 ```sh
 aws lightsail get-bundles --query "bundles[?bundleId=='micro_3_0' || bundleId=='nano_3_0'].[bundleId,price,ramSizeInGb,diskSizeInGb,transferPerMonthInGb]" --output table
@@ -68,32 +112,58 @@ aws lightsail get-bundles --query "bundles[?bundleId=='micro_3_0' || bundleId=='
 Expected: `micro_3_0` 7.0, 1.0, 40, 2048; `nano_3_0` 5.0, 0.5, 20, 1024. If an id differs, pick
 the bundle with exactly those figures (IPv4 included, not an `_ipv6_` bundle).
 
-## 1. Cost guards first: the budget, the alert topic, the Lightsail contact
+## 1. Cost guards and contacts
+
+The tag first: activate `project` as a cost-allocation tag (Billing → Cost allocation tags, or the
+CLI below). AWS can take up to 24 hours to offer a new tag key for activation, and a tag counts only
+for usage after activation, so do this first.
+
+```sh
+aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=project,Status=Active   # re-runnable
+```
+
+The budget, filtered to Lem (**once**: check with `aws budgets describe-budgets --account-id "$ACCOUNT_ID"`):
 
 ```sh
 aws budgets create-budget --account-id "$ACCOUNT_ID" \
-  --budget '{"BudgetName":"lem-monthly","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+  --budget '{"BudgetName":"lem-monthly","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
+             "CostFilters":{"TagKeyValue":["user:project$lem"]}}' \
   --notifications-with-subscribers '[
     {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
      "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]},
     {"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
      "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]}]'
+```
 
-TOPIC=$(aws sns create-topic --region us-east-1 --name lem-alerts --query TopicArn --output text)
+The alert topic (`create-topic` is re-runnable; `subscribe` sends a new confirmation each time):
+
+```sh
+TOPIC=$(aws sns create-topic --region us-east-1 --name lem-alerts --tags Key=project,Value=lem --query TopicArn --output text)
 aws sns subscribe --region us-east-1 --topic-arn "$TOPIC" --protocol email --notification-endpoint "$ALERT_EMAIL"
+```
 
+The Lightsail contact: one email per region, shared. Look first:
+
+```sh
+aws lightsail get-contact-methods --query 'contactMethods[].[protocol,contactEndpoint,status]' --output table
+# none: create it (once)
 aws lightsail create-contact-method --protocol Email --contact-endpoint "$ALERT_EMAIL"
+# one exists for another address: Lem's Lightsail alarms will go there. Either accept that, or agree with its owner
+# to change it (delete-contact-method, then create): it changes every Lightsail alarm in the region.
 ```
 
 Confirm both emails (SNS's "AWS Notification - Subscription Confirmation" and Lightsail's
-verification) before going on; an unconfirmed subscription delivers nothing.
+verification) before going on: an unconfirmed subscription delivers nothing.
 
 ## 2. The key pair and the two instances
 
 ```sh
-aws lightsail import-key-pair --key-pair-name lem-owner --public-key-base64 "$(base64 -w0 ~/.ssh/id_ed25519.pub)"
-# (if Lightsail refuses the key type, import an RSA 4096 key instead)
+# once (check: aws lightsail get-key-pair --key-pair-name lem-owner). Lightsail takes ssh-rsa keys only.
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/lem-owner -C lem-owner      # if you have no RSA key for this
+aws lightsail import-key-pair --key-pair-name lem-owner --public-key-base64 file://~/.ssh/lem-owner.pub
+aws lightsail get-key-pair --key-pair-name lem-owner --query 'keyPair.fingerprint'
 
+# once each (check: aws lightsail get-instances --query 'instances[].name')
 for i in cp turn; do
   bundle=micro_3_0; [ "$i" = turn ] && bundle=nano_3_0
   aws lightsail create-instances --instance-names "lem-$i" --availability-zone us-west-2a \
@@ -103,29 +173,41 @@ done
 aws lightsail get-instances --query 'instances[].[name,state.name,bundleId,ipAddressType]' --output table
 ```
 
-No launch script (user data): nothing secret may go there (it is readable through the instance
-metadata), and provisioning is done over SSH in step 5. A restore uses the restore launch script
-([`backup-restore.md`](backup-restore.md)).
+`--public-key-base64 file://…` passes the OpenSSH public key line as Lightsail's documentation
+asks for an `ssh-rsa` key; the exact encoding the API expects is not spelled out there, so check the
+fingerprint `get-key-pair` prints against `ssh-keygen -lf ~/.ssh/lem-owner.pub -E md5`.
 
-## 3. Static IPs, IPv4 only, instance metadata
+No launch script (user data): nothing secret may go there (it is readable through the instance
+metadata), and provisioning is done over SSH in step 5.
+
+## 3. Static IPs, instance metadata, transfer alarms
 
 ```sh
 for i in cp turn; do
-  aws lightsail allocate-static-ip --static-ip-name "lem-$i-ip"
-  aws lightsail attach-static-ip --static-ip-name "lem-$i-ip" --instance-name "lem-$i"
+  aws lightsail allocate-static-ip --static-ip-name "lem-$i-ip"                                    # once
+  aws lightsail attach-static-ip --static-ip-name "lem-$i-ip" --instance-name "lem-$i"             # re-runnable
   aws lightsail update-instance-metadata-options --instance-name "lem-$i" \
-    --http-tokens required --http-endpoint enabled --http-put-response-hop-limit 1
+    --http-tokens required --http-endpoint enabled --http-put-response-hop-limit 1                 # re-runnable
 done
 CP_IP=$(aws lightsail get-static-ip --static-ip-name lem-cp-ip --query staticIp.ipAddress --output text)
 TURN_IP=$(aws lightsail get-static-ip --static-ip-name lem-turn-ip --query staticIp.ipAddress --output text)
 echo "CP $CP_IP  TURN $TURN_IP"
+
+alarm() { # instance threshold-bytes (put-alarm is re-runnable: it replaces the alarm of that name)
+  aws lightsail put-alarm --alarm-name "$1-network-out" --monitored-resource-name "$1" \
+    --metric-name NetworkOut --comparison-operator GreaterThanOrEqualToThreshold --threshold "$2" \
+    --evaluation-periods 3 --datapoints-to-alarm 2 --treat-missing-data notBreaching \
+    --contact-protocols Email --notification-triggers ALARM OK --notification-enabled
+}
+alarm lem-cp 1000000000
+alarm lem-turn 3000000000
 ```
 
-The instances were created IPv4 only (`--ip-address-type ipv4`), so the IPv6 firewall, whose
-default opens SSH to everyone, does not exist. Keep it so: no AAAA records (ADR-0006 §4.1 "IPv4
-only at first").
+The transfer alarms go up as soon as the instances exist: traffic, and cost, can start before DNS.
+The instances were created IPv4 only, so the IPv6 firewall, whose default opens SSH to everyone,
+does not exist. Keep it so: no AAAA records (ADR-0006 §4.1).
 
-## 4. The instance firewalls
+## 4. The instance firewalls (re-runnable)
 
 `put-instance-public-ports` replaces every rule of the instance at once (and closes the default
 open SSH). `lightsail-connect` keeps the browser SSH of the Lightsail console working: the way back
@@ -151,116 +233,143 @@ for i in cp turn; do aws lightsail get-instance-port-states --instance-name "lem
 What each port is: CP 80 redirects `app.lem.gg` to HTTPS and answers nothing else; CP 443 is nginx
 (dashboard, API, the label hosts). TURN 80 is lego's HTTP-01 listener, only while `lem-renew`
 runs (otherwise closed at the host); TURN 443 is `turns:`; UDP 3478 is STUN and `turn:`; UDP
-49160-49999 is coturn's relay range (840 ports, `min-port`/`max-port`); TCP 9201 is the warning
-listener the `lem-turn-warning` health check connects to (it answers 204 and nothing else). The
-Lightsail firewall does not filter the private network between the two instances, nor anything
-outbound: the hosts' own nftables table does the former (`deploy/host/nftables.nft.template`).
+49160-49999 is coturn's relay range (840 ports); TCP 9201 is the warning listener the
+`lem-turn-warning` health check connects to (it answers 204 and nothing else). The Lightsail
+firewall does not filter the private network between the two instances, nor anything outbound:
+the hosts' own nftables table does the former (`LEM_PRIVATE_DROP=172.26.0.0/16`, us-west-2's
+Lightsail VPC).
 
 ## 5. Provision both instances (on each, over SSH)
 
 Follow [`deploy.md`](deploy.md) "Provisioning" for each instance: copy the bundle to `/opt/lem`,
-write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh`. Come back here for step 6
-when the CP instance's `lem.env` holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID`.
+write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh` (it refuses a host account
+holding one of the containers' uids, an existing `daemon.json` that differs, or Ubuntu's
+`docker.io`). On the CP instance `lem.env` holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID` and
+`LEM_CP_PUBLIC_IP=$CP_IP`.
 
 ## 6. The IAM user and its scoped Route 53 policy (CP instance only)
 
-The CP's lego writes TXT records at the two `_acme-challenge` names and nothing else (ADR-0006
-§4.2). Render the policy on the CP instance (it fills in the zone id and the two names from
-`lem.env`) and bring it back:
+The CP's lego writes TXT records at the two `_acme-challenge` names and nothing else, and only from
+the CP's static IP (ADR-0006 §4.2; review deploy-bundle-1 S1). Render the policy on the CP instance
+(the zone id, the two names and the address come from `lem.env`) and bring it back:
 
 ```sh
 ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-render iam-policy > route53-acme-policy.json
-cat route53-acme-policy.json   # Allow ChangeResourceRecordSets on hostedzone/$ZONE_ID only when every
-                               # name is _acme-challenge.app.lem.gg or _acme-challenge.u.lem.gg, every
-                               # type TXT, every action UPSERT or DELETE; ListResourceRecordSets on the
-                               # zone; GetChange and ListHostedZonesByName
-aws iam create-user --user-name lem-cp-dns01 --tags Key=project,Value=lem
+cat route53-acme-policy.json   # ChangeResourceRecordSets on hostedzone/$ZONE_ID only when every name is
+                               # _acme-challenge.app.lem.gg or _acme-challenge.u.lem.gg, every type TXT, every
+                               # action UPSERT or DELETE; ListResourceRecordSets on the zone; GetChange on
+                               # change/*; every statement only from $CP_IP/32. No ListHostedZonesByName.
+aws iam create-user --user-name lem-cp-dns01 --tags Key=project,Value=lem                 # once
 aws iam put-user-policy --user-name lem-cp-dns01 --policy-name lem-cp-dns01-route53 \
-  --policy-document file://route53-acme-policy.json
+  --policy-document file://route53-acme-policy.json                                       # re-runnable
 aws iam create-access-key --user-name lem-cp-dns01 \
   --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text |
   { read -r id secret; printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$id" "$secret"; } |
-  ssh ubuntu@"$CP_IP" 'sudo install -m 0600 -o 101 -g 101 /dev/stdin /etc/lem/secrets/lego/aws-credentials'
+  ssh ubuntu@"$CP_IP" 'sudo install -m 0600 -o 64101 -g 64101 /dev/stdin /etc/lem/secrets/lego/aws-credentials'   # once
 ```
 
-The key never touches the workstation's disk or shell history. The bundle test runs lego against a
-fake Route 53 that enforces this same rendered policy (lego's calls all allowed; an A record, a TXT
-at another name and a CREATE refused), so a policy that lego cannot work with fails there first.
+The key never touches the workstation's disk or shell history. **If the SSH half fails**, the
+key was created and is now lost: `aws iam list-access-keys --user-name lem-cp-dns01`, then
+`aws iam delete-access-key --user-name lem-cp-dns01 --access-key-id <that id>` before trying again
+(a user holds at most two keys).
+
+The bundle test runs lego against a fake Route 53 that enforces this same rendered policy: every
+call lego makes is allowed, and an A record, a TXT at another name, a CREATE, the same change from
+another address, and a zone listing are refused; each condition removed in turn lets its call
+through. `aws:SourceIp` is a global condition key; that Route 53 honours it for these calls is
+reasoned, not read in Route 53's own documentation: the first `lem-renew` in step 8 proves the
+allowed side, and the drill can prove the refused side (the same key from another address).
 
 Rotation, every 90 days: `aws iam create-access-key` again into the same file (as above), run
-`sudo /opt/lem/deploy/bin/lem-renew` once to see it work, then
-`aws iam delete-access-key --user-name lem-cp-dns01 --access-key-id <the old id>`
-(`aws iam list-access-keys --user-name lem-cp-dns01` shows both).
+`sudo /opt/lem/deploy/bin/lem-renew` once to see it work, then delete the old key
+(`list-access-keys`, `delete-access-key`).
 
 ## 7. The TURN name (before the TURN certificate)
 
 HTTP-01 needs `turn.lem.gg` to point at the TURN instance; this record does not expose the
-dashboard, so it can go first.
+dashboard, so it can go first (**once**: `CREATE` fails if it exists).
 
 ```sh
 aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch '{"Changes":[
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"turn.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$TURN_IP"'"}]}}]}'
+  {"Action":"CREATE","ResourceRecordSet":{"Name":"turn.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$TURN_IP"'"}]}}]}'
 ```
 
 ## 8. ACME accounts, then CAA, then certificates
 
 On each instance, with `LEM_ACME_SERVER` at the **staging** URL (lem.env's default), register the
-account and note its URI; then switch `/etc/lem/lem.env` to the production URL and do it again:
+account; then switch `/etc/lem/lem.env` to the production URL and register again. Then print the
+CAA record values from the accounts lego now holds (never type a URI by hand):
 
 ```sh
-sudo /opt/lem/deploy/bin/lem-acme-account     # prints the account and its URI
+ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-acme-account          # staging, then again after switching to production
+ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account
+ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-acme-account --print > caa-cp.txt
+ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account --print > caa-turn.txt
+cat caa-cp.txt caa-turn.txt     # "account <uri>" per account, then "CAA <name>. 0 issue|issuewild "<value>"" lines
 ```
 
-That gives four URIs: `CP_STAGING_URI`, `CP_PROD_URI` (CP instance), `TURN_STAGING_URI`,
-`TURN_PROD_URI` (TURN instance). Publish the CAA records that pin them, before any certificate is
-asked for (CAA values are additive; nothing at the apex is touched):
+**Copy both instances' ACME accounts off the host now**, encrypted to your own key: a rebuilt TURN
+instance needs its accounts back before it asks for a certificate, or its CAA records refuse it
+(review deploy-bundle-1 M2). `age` is in Ubuntu's archive; the key is yours, on your workstation
+(and in your password manager), never on an instance:
 
 ```sh
-caa() { printf '{"Value":"0 %s \\"letsencrypt.org;validationmethods=%s;accounturi=%s\\""}' "$1" "$2" "$3"; }
-aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch '{"Changes":[
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"app.lem.gg.","Type":"CAA","TTL":300,"ResourceRecords":[
-    '"$(caa issue dns-01 "$CP_PROD_URI")"','"$(caa issue dns-01 "$CP_STAGING_URI")"']}},
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"u.lem.gg.","Type":"CAA","TTL":300,"ResourceRecords":[
-    '"$(caa issue dns-01 "$CP_PROD_URI")"','"$(caa issue dns-01 "$CP_STAGING_URI")"',
-    '"$(caa issuewild dns-01 "$CP_PROD_URI")"','"$(caa issuewild dns-01 "$CP_STAGING_URI")"']}},
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"turn.lem.gg.","Type":"CAA","TTL":300,"ResourceRecords":[
-    '"$(caa issue http-01 "$TURN_PROD_URI")"','"$(caa issue http-01 "$TURN_STAGING_URI")"']}}]}'
-dig +short CAA app.lem.gg CAA u.lem.gg CAA turn.lem.gg
+for h in "$CP_IP" "$TURN_IP"; do
+  ssh ubuntu@"$h" 'sudo tar -C /var/lib/lem/lego -cf - accounts' | age -r "$(cat ~/.age/lem.pub)" > "lego-accounts-$h.tar.age"
+done
 ```
+
+Publish the CAA records (**once**, `CREATE`): each instance prints its own Route 53 change batch,
+built from the same accounts:
+
+```sh
+for h in "$CP_IP" "$TURN_IP"; do
+  batch=$(ssh ubuntu@"$h" sudo /opt/lem/deploy/bin/lem-acme-account --route53-batch)
+  echo "$batch" | jq .   # CP: app.lem.gg. (issue x2) and u.lem.gg. (issue x2, issuewild x2); TURN: turn.lem.gg. (issue x2)
+  aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "$batch"
+done
+dig +short CAA app.lem.gg; dig +short CAA u.lem.gg; dig +short CAA turn.lem.gg
+```
+
+The bundle test checks that these lines name each registered account with the right method at the
+right names (pebble checks no CAA, so issuance under CAA is first proven by the staging run below).
 
 Then certificates, staging first: set `LEM_ACME_SERVER` back to staging on both instances and run
 `sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run
-`sudo /opt/lem/deploy/bin/lem-renew --renew-force` (forced once: the staging certificate is not
-due for renewal, but it must be replaced). From then on the timers renew.
+`sudo /opt/lem/deploy/bin/lem-renew --renew-force` (lego 5.7.0's `run` flag, listed by its
+`--help`; forced once: the staging certificate is not due, but it must be replaced). From then on
+the timers renew.
 
 ## 9. Start, check before DNS, then publish
 
 Start both stacks and run every pre-DNS check of [`deploy.md`](deploy.md) "First start" (the
 owner's `allow`, a refused stranger with no row written, the terminator checks over
-`curl --resolve`, `ss -ulpn` on the TURN host). Only then publish the dashboard's names:
+`curl --resolve`, `ss -tulpn` on both hosts, `getent passwd 10001 64101 64534` empty). Only then
+publish the dashboard's names (**once**, `CREATE`):
 
 ```sh
 aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch '{"Changes":[
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"app.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$CP_IP"'"}]}},
-  {"Action":"UPSERT","ResourceRecordSet":{"Name":"\\052.u.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$CP_IP"'"}]}}]}'
+  {"Action":"CREATE","ResourceRecordSet":{"Name":"app.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$CP_IP"'"}]}},
+  {"Action":"CREATE","ResourceRecordSet":{"Name":"\\052.u.lem.gg.","Type":"A","TTL":300,"ResourceRecords":[{"Value":"'"$CP_IP"'"}]}}]}'
 dig +short app.lem.gg x1.u.lem.gg turn.lem.gg
 ```
 
-(`\052` is Route 53's escape for `*`; the CLI also accepts a literal `*.u.lem.gg.`.)
+(`\052` is Route 53's escape for `*`.)
 
 ## 10. Health checks and their alarms
 
 ```sh
-hc() { # name config-json
+hc() { # name config-json (once per name: check aws route53 list-health-checks first)
   local id
   id=$(aws route53 create-health-check --caller-reference "$1-$(date +%s)" --health-check-config "$2" \
     --query HealthCheck.Id --output text)
-  aws route53 change-tags-for-resource --resource-type healthcheck --resource-id "$id" --add-tags Key=Name,Value="$1"
+  aws route53 change-tags-for-resource --resource-type healthcheck --resource-id "$id" \
+    --add-tags Key=Name,Value="$1" Key=project,Value=lem
   aws cloudwatch put-metric-alarm --region us-east-1 --alarm-name "$1" \
     --namespace AWS/Route53 --metric-name HealthCheckStatus --dimensions Name=HealthCheckId,Value="$id" \
     --statistic Minimum --period 60 --evaluation-periods 2 --datapoints-to-alarm 2 --threshold 1 \
     --comparison-operator LessThanThreshold --treat-missing-data breaching \
-    --alarm-actions "$TOPIC" --ok-actions "$TOPIC"
+    --alarm-actions "$TOPIC" --ok-actions "$TOPIC" --tags Key=project,Value=lem
   echo "$1 $id"
 }
 hc lem-app-https '{"Type":"HTTPS","FullyQualifiedDomainName":"app.lem.gg","Port":443,"ResourcePath":"/healthz","RequestInterval":30,"FailureThreshold":3,"EnableSNI":true}'
@@ -268,50 +377,48 @@ hc lem-turn-tls '{"Type":"TCP","FullyQualifiedDomainName":"turn.lem.gg","Port":4
 hc lem-turn-warning '{"Type":"TCP","IPAddress":"'"$TURN_IP"'","Port":9201,"RequestInterval":30,"FailureThreshold":3}'
 ```
 
-Run `hc` once per check: a second run makes a second check (`aws route53 list-health-checks`, and
-`delete-health-check` the extra). Route 53 does not validate certificates (ADR-0006 §9.3), so
-certificate expiry is the self-check's: within 14 days it turns `lem-app-https` (503) or
-`lem-turn-warning` (closed) red.
+A second `hc` of the same name makes a second check (`delete-health-check` the extra). Route 53
+does not validate certificates (ADR-0006 §9.3), so certificate expiry is the self-check's: within
+14 days it turns `lem-app-https` (503) or `lem-turn-warning` (closed) red, and so does a self-check
+that cannot run at all (its `OnFailure=` unit).
 
-## 11. Transfer alarms and snapshots
+## 11. Snapshots
 
 ```sh
-alarm() { # instance threshold-bytes
-  aws lightsail put-alarm --alarm-name "$1-network-out" --monitored-resource-name "$1" \
-    --metric-name NetworkOut --comparison-operator GreaterThanOrEqualToThreshold --threshold "$2" \
-    --evaluation-periods 3 --datapoints-to-alarm 2 --treat-missing-data notBreaching \
-    --contact-protocols Email --notification-triggers ALARM OK --notification-enabled
-}
-alarm lem-cp 1000000000
-alarm lem-turn 3000000000
-
 aws lightsail enable-add-on --resource-name lem-cp \
-  --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=09:00}'
+  --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=09:00}'   # re-runnable
 aws lightsail get-auto-snapshots --resource-name lem-cp
 ```
 
-09:00 UTC is 01:00 or 02:00 in Oregon, before the Sunday 03:00 maintenance window, so a weekly reboot
-never coincides with the snapshot. The TURN instance has no snapshots: it is rebuilt (ADR-0006
-§9.1).
+09:00 UTC is 01:00 or 02:00 in Oregon, before the Sunday 03:00 maintenance window. Lightsail keeps
+the 7 newest automatic snapshots and **deletes all of them with the instance**: the weekly copy to
+a manual snapshot ([`backup-restore.md`](backup-restore.md) "The weekly copy") is what survives a
+deleted `lem-cp`. The TURN instance has no snapshots: it is rebuilt (ADR-0006 §9.1), with its ACME
+accounts restored from step 8's encrypted copy.
 
 ## 12. Check that everything exists
 
 ```sh
-aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name lem-monthly --query 'Budget.BudgetLimit'
+aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name lem-monthly --query 'Budget.[BudgetLimit,CostFilters]'
 aws lightsail get-instances --query 'instances[].[name,bundleId,publicIpAddress,ipAddressType,metadataOptions.httpTokens]' --output table
-aws lightsail get-static-ips --query 'staticIps[].[name,ipAddress,attachedTo]' --output table
-aws lightsail get-alarms --query 'alarms[].[name,metricName,threshold,state]' --output table
+aws lightsail get-static-ips --query 'staticIps[?starts_with(name,`lem-`)].[name,ipAddress,attachedTo]' --output table
+aws lightsail get-alarms --query 'alarms[?starts_with(name,`lem-`)].[name,metricName,threshold,state]' --output table
 aws iam list-user-policies --user-name lem-cp-dns01
 aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" \
   --query "ResourceRecordSets[?contains(Name,'app.lem.gg') || contains(Name,'u.lem.gg') || contains(Name,'turn.lem.gg')].[Name,Type,TTL]" --output table
 aws route53 list-health-checks --query 'HealthChecks[].[Id,HealthCheckConfig.Type,HealthCheckConfig.FullyQualifiedDomainName,HealthCheckConfig.IPAddress,HealthCheckConfig.Port]' --output table
 aws cloudwatch describe-alarms --region us-east-1 --alarm-name-prefix lem- --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+diff <(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" | jq -S .) <(jq -S . lem.gg-before-*.json)
+#   only Lem's A and CAA records may differ
 ```
 
 ## Removing it all
 
-In this order: CloudWatch alarms (`delete-alarms --region us-east-1`), health checks
-(`delete-health-check`), the A and CAA records (`DELETE` with the same record sets), the Lightsail
-alarms (`delete-alarm`), the auto-snapshot add-on (`disable-add-on`) and snapshots, static IPs
-(`detach-static-ip`, `release-static-ip`), instances (`delete-instance`), the IAM key, policy and
-user, the SNS topic, the budget.
+In this order, Lem's resources only (every name starts `lem-` or is listed here): CloudWatch
+alarms (`delete-alarms --region us-east-1 --alarm-names lem-app-https lem-turn-tls lem-turn-warning`),
+health checks (`delete-health-check`, by the ids `list-health-checks` shows for Lem's names), the A
+and CAA records (`DELETE` with exactly the record sets created above), the Lightsail alarms
+(`delete-alarm`), the auto-snapshot add-on (`disable-add-on`) and the `lem-cp-*` snapshots, static
+IPs (`detach-static-ip`, `release-static-ip`), instances (`delete-instance`), the IAM key, policy and
+user, the SNS topic, the budget. Never the zone, the contact method if it is shared, or anything not
+named here.

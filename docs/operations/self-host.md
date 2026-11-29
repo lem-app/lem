@@ -41,6 +41,7 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_TURN_PUBLIC_IP`, `LEM_TURN_PRIVATE_IP` | the relay's addresses, unless the host has AWS-style instance metadata (the same address twice when there is no NAT) |
 | `LEM_TURN_TOTAL_QUOTA` | 16 × the users you expect relaying at once (48-840) |
 | `LEM_TURN_DENIED_PEERS` | your own networks that the template's private ranges do not already cover |
+| `LEM_PRIVATE_DROP` | your provider's private network, whose traffic between your hosts its firewall does not filter, or empty. **Never** your LAN, your router's range or Tailscale's 100.64.0.0/10: the host drops new connections from these ranges on its external interface, so LAN clients, NAT loopback through the router and Tailscale peers would lose the dashboard |
 | `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
 
 Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's
@@ -52,7 +53,7 @@ stops the scripts before anything starts.
 As [`deploy.md`](deploy.md) "Secrets", with your provider's client secret in
 `/etc/lem/secrets/control/<provider>-client-secret` (`oidc-client-secret` for `oidc`). For a DNS
 provider other than Route 53, its credentials go in `/etc/lem/secrets/lego/lego.env` (mode 0600,
-owner 101), in lego's dotenv form, for example `CLOUDFLARE_DNS_API_TOKEN=...` (`lego dnshelp -c
+owner 64101), in lego's dotenv form, for example `CLOUDFLARE_DNS_API_TOKEN=...` (`lego dnshelp -c
 <code>` lists the names); `lem-renew` passes it to lego (`--env-file`) when the file exists. Scope
 that credential to the two `_acme-challenge` TXT records if your provider can.
 
@@ -63,10 +64,26 @@ daily (a cron line or a timer of your own) and copy the file off the host with `
 no permit key: [`backup-restore.md`](backup-restore.md) restores it with
 `lem-restore --from <file>`.
 
+## On a host that is not fresh
+
+`provision.sh` refuses, and changes nothing, rather than override what is there: a host account
+holding uid 10001, 64101 or 64534 (the containers own their secrets with these: renumber that
+account, or pick other uids in both compose files and `lem-common.sh`); Ubuntu's `docker.io`
+(remove it for Docker's `docker-ce`); an `/etc/docker/daemon.json` that differs from
+`deploy/host/daemon.json` (merge `live-restore`, `log-driver`, `log-opts` and `no-new-privileges`
+into yours, or `LEM_FORCE_DAEMON_JSON=1` to replace it). Do not enable Ubuntu's own
+`nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's rules included.
+
+## Alerting
+
+The health checks and alarms of the hosted service are AWS resources. Without AWS you have none
+unless you point your own monitor at `https://app.example.org/healthz` (503 on a warning or a failed
+self-check) and at TCP 443 and 9201 on the relay host (9201 closes on a warning).
+
 ## What is not covered
 
 - A port other than 443 for the dashboard (ADR-0006 R-7, the `selfhost` lane: not built).
 - A LAN-only install with your own CA: lego needs a public ACME server. Put your own certificate
-  and key in `/var/lib/lem/lego/certificates/cp.crt`, `cp.key` (0600, owner 101) and `turn.crt`,
-  `turn.key` (0600, owner 65534), skip `lem-renew`, and give the agents `LEM_CA_FILE`.
+  and key in `/var/lib/lem/lego/certificates/cp.crt`, `cp.key` (0600, owner 64101) and `turn.crt`,
+  `turn.key` (0600, owner 64534), skip `lem-renew`, and give the agents `LEM_CA_FILE`.
 - "Upstream domains blocked" (P7's gate, ADR-0006 §8.2): the lab instance's measurement.
