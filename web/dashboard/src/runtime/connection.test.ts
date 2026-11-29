@@ -27,7 +27,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { FrameIn, FrameOut, SignalingOut, TerminalItem } from '@/api/types';
-import { LOST_MAX_MS, RECHECK_MS, ResourceConnection } from './connection';
+import { CHECK_TIMEOUT_MS, LOST_MAX_MS, OPEN_JITTER_MS, RECHECK_MS, ResourceConnection } from './connection';
 import type { FrameHostLike } from './frame-host';
 import { ReconnectLimiter } from './reconnect';
 
@@ -109,13 +109,23 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
     ready: async () => {},
   };
   // The machine list the connection reads while signaling is lost.
-  const machine = { status: 'active' as 'active' | 'revoked', online: true, refuse: null as Error | null };
+  // hang: a request that never answers (a half-open TCP connection).
+  const machine = {
+    status: 'active' as 'active' | 'revoked',
+    online: true,
+    refuse: null as Error | null,
+    hang: false,
+  };
   let listed = 0;
   const creates: { fp_b: string; transport: string }[] = [];
+  // Refusals of the next permit requests, in order.
+  const refuseCreate: Error[] = [];
   let n = 0;
   const api = {
     createConnection: async (req: { fp_b: string; transport: string }) => {
       creates.push(req);
+      const refused = refuseCreate.shift();
+      if (refused !== undefined) throw refused;
       n++;
       return {
         cid: n === 1 ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
@@ -126,6 +136,7 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
     },
     machines: async () => {
       listed++;
+      if (machine.hang) return new Promise<never>(() => {});
       if (machine.refuse !== null) throw machine.refuse;
       return {
         machines: [
@@ -140,7 +151,8 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
       };
     },
   } as unknown as Api;
-  const conn = new ResourceConnection({
+  const limiter = new ReconnectLimiter();
+  const deps = {
     cpOrigin: v.cp_origin,
     build: BUILD,
     userId: 'u_1',
@@ -149,8 +161,9 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
     api,
     signaling,
     host,
-    limiter: new ReconnectLimiter(),
-  });
+    limiter,
+  };
+  const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
   const signal = (cid: string, m: Bare<CidMessage>) =>
     handlers.get(cid)?.({ v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB', ...m } as CidMessage);
@@ -172,6 +185,9 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
     listed: () => listed,
     signalingClosed,
     signalingOpened,
+    limiter,
+    refuseCreate,
+    deps,
   };
 }
 
@@ -378,7 +394,7 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
     // Signaling is back but the machine is not yet (its agent reconnects).
     s.machine.online = false;
     s.signalingOpened();
-    await flush();
+    await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
     expect(s.creates.length, 'no reconnect while the machine is offline').toBe(1);
     s.machine.online = true;
     await vi.advanceTimersByTimeAsync(8_000);
@@ -395,10 +411,11 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
     expect(s.listed(), 'the wait ended with the reconnect').toBe(checks);
   });
 
-  it('a signaling open with the machine online reconnects at once', async () => {
+  it('a signaling open with the machine online reconnects within the open jitter', async () => {
     const s = await live();
     s.signalingClosed(1006, true);
     s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
     await flush();
     expect(s.creates.length).toBe(2);
   });
@@ -450,7 +467,7 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
     s.machine.status = 'revoked';
     s.signalingClosed(4000, true);
     s.signalingOpened();
-    await flush();
+    await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
     expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
     await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
     expect(s.creates.length).toBe(1);
@@ -496,5 +513,139 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(s.creates.length).toBe(1);
     expect(s.listed()).toBe(checks);
+  });
+});
+
+describe('ResourceConnection: signaling lost, review 1 (M1, S1, S2)', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const live = async () => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    vi.useFakeTimers();
+    return s;
+  };
+  const closesPosted = (s: { posted: FrameOut[] }) => s.posted.filter((m) => m.t === 'close');
+  const unauthenticated = () =>
+    new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' });
+
+  for (const gone of ['signed out', 'machine removed'] as const) {
+    it(`[secure] over the reconnect cap the kept connection is still watched: ${gone} ends it at the next check`, async () => {
+      const s = await live();
+      for (let i = 0; i < 3; i++) s.limiter.take(terminal.ref.id);
+      s.signalingClosed(4000, true);
+      s.signalingOpened();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.creates.length, 'no reconnect over the cap').toBe(1);
+      expect(closesPosted(s), 'the frame is kept while it may live').toEqual([]);
+      expect(s.conn.snapshot.detail).toMatch(/reconnect limit/);
+      if (gone === 'signed out') s.machine.refuse = unauthenticated();
+      else s.machine.status = 'revoked';
+      await vi.advanceTimersByTimeAsync(8_000 * 1.2 + 100);
+      expect(closesPosted(s)).toEqual([
+        { v: 1, t: 'close', cid: base.cid, reason: gone === 'signed out' ? 'signout' : 'revoked' },
+      ]);
+    });
+  }
+
+  it('[secure] a machine-list request that never answers does not stop the checks', async () => {
+    const s = await live();
+    s.machine.hang = true;
+    s.signalingClosed(1006, true);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 1.2);
+    expect(s.listed(), 'the first check hangs').toBe(1);
+    s.machine.hang = false;
+    s.machine.status = 'revoked';
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS + 2_000 * 1.2 + 100);
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
+  });
+
+  it('[secure] the lease bound is its own timer: it ends the wait on time, whatever the checks do', async () => {
+    const s = await live();
+    s.machine.hang = true;
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS - 1);
+    expect(closesPosted(s)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'error' }]);
+  });
+
+  for (const code of ['rate_limited', 'unavailable'] as const) {
+    it(`a reconnect refused ${code} waits and tries again, without spending the reconnect`, async () => {
+      const s = await live();
+      s.refuseCreate.push(new ProblemError({ type: 'about:blank', title: code, status: 429, code }));
+      s.signalingClosed(4000, true);
+      s.signalingOpened();
+      await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
+      await flush();
+      expect(s.creates.length, 'the refused permit request').toBe(2);
+      expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 3 });
+      await vi.advanceTimersByTimeAsync(8_000 * 1.2);
+      await flush();
+      expect(s.creates.length, 'tried again').toBe(3);
+      expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(2);
+      expect(s.conn.snapshot.reconnectsLeft, 'one reconnect spent in all').toBe(2);
+    });
+  }
+
+  it('the check after a socket opens is jittered, so that tabs spread out', async () => {
+    const s = await live();
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const before = s.listed();
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(0.9 * OPEN_JITTER_MS - 100);
+    expect(s.listed(), 'not at once').toBe(before);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.listed()).toBe(before + 1);
+  });
+
+  it("a page's connections share one machine-list request", async () => {
+    const s = await live();
+    const host2: FrameHostLike = {
+      onMessage: null,
+      mount: () => {},
+      reload: () => {},
+      unmount: () => {},
+      post: (m) => {
+        if (m.t === 'prepare')
+          setTimeout(() => host2.onMessage?.({ v: 1, t: 'fp', fp_b: encodeBase64Url(FP) }), 0);
+      },
+    };
+    const other = new ResourceConnection({
+      ...s.deps,
+      host: host2,
+      resource: { ...terminal, ref: { kind: 'terminal', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX' } },
+    });
+    void other.start(document.createElement('div'));
+    host2.onMessage?.({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.creates.length, 'precondition: the second connection has its permit').toBe(2);
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 1.2);
+    expect(s.listed(), 'one request for both').toBe(1);
+  });
+
+  it('a tab shown again checks at once (its timers were throttled)', async () => {
+    const s = await live();
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const before = s.listed();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.listed()).toBe(before + 1);
   });
 });

@@ -30,13 +30,16 @@
  *      revoked. A frame's own state message never causes a reconnect.
  *   9. signaling lost (a CP restart, a network blip): the frame stays up,
  *      since the data channel is peer to peer and the host keeps it until
- *      its lease lapses (ADR-0002 §10, notes L32). No CP, restarted or not,
- *      extends it again: its lease is tied to the socket that opened it, and
- *      a new socket cannot adopt it. So once signaling is open again and the
- *      machine is online, the connection reconnects, within the cap. It ends
- *      at once on 4001 (signed out) or any close that is not reopened, and
- *      when the session or the machine turns out gone; it stops waiting
- *      after a lease (300 s), by when its host has ended it.
+ *      its lease lapses (ADR-0002 §10, notes L32, N.12). No CP, restarted or
+ *      not, extends it again: its lease is tied to the socket that opened
+ *      it, and a new socket cannot adopt it. So the machine list is checked
+ *      until signaling is open again and the machine online; then the
+ *      connection reconnects, within the cap. It ends at once on 4001
+ *      (signed out) or any close that is not reopened, and at the first
+ *      check that finds the session or the machine gone, also over the cap,
+ *      when no reconnect is possible. A permit refused as rate_limited or
+ *      unavailable goes back to waiting, the reconnect refunded. The wait
+ *      ends after a lease (300 s), by when its host has ended the connection.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -57,6 +60,7 @@ import type {
   FrameIn,
   FrameInit,
   InventoryItem,
+  MachineListResponse,
   MachineSummary,
   Transport,
 } from '@/api/types';
@@ -73,6 +77,14 @@ const READY_TIMEOUT_MS = 15_000;
 export const LOST_MAX_MS = 300_000;
 export const RECHECK_MS = 1_000;
 const RECHECK_MAX_MS = 8_000;
+/** A check of the machine list that has not answered by then has failed. */
+export const CHECK_TIMEOUT_MS = 5_000;
+/** A socket opens for every page at once after a CP restart: the check that
+ * follows is put off by up to this long, so that pages and tabs spread out. */
+export const OPEN_JITTER_MS = 2_000;
+/** A machine list read this recently (or still being read) serves every
+ * connection of the page. */
+const SHARE_MS = 1_000;
 /** The signaling close that ends the session (wire catalogue). */
 const SESSION_ENDED = 4001;
 
@@ -130,15 +142,16 @@ export class ResourceConnection {
   private attempt: Attempt | null = null;
   private generation = 0;
   private closed = false;
-  /** Set while signaling is lost under a live attempt (step 9). */
+  /** Set while signaling is lost under a live attempt, and while a
+   * refused reconnect waits to try again (step 9). */
   private lost: {
-    until: number;
+    deadline: ReturnType<typeof setTimeout>;
     wait: number;
     timer: ReturnType<typeof setTimeout> | null;
-    checking: boolean;
+    busy: boolean; // a check or a reconnect is in flight
   } | null = null;
   private signalingOpen = true;
-  private readonly offSignaling: () => void;
+  private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
     this.d = d;
@@ -152,9 +165,16 @@ export class ResourceConnection {
     d.host.onMessage = (m) => this.onFrame(m);
     const offOpen = d.signaling.onOpen(() => this.onSignalingOpen());
     const offClose = d.signaling.onClose((code, reopens) => this.onSignalingClose(code, reopens));
-    this.offSignaling = () => {
+    // A hidden tab's timers are throttled (Chrome: once a minute after five
+    // minutes hidden): a tab shown again checks at once.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') this.recheckIn(0);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    this.offEvents = () => {
       offOpen();
       offClose();
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }
 
@@ -242,14 +262,16 @@ export class ResourceConnection {
     await this.connect(true);
   }
 
-  private async connect(isReconnect: boolean): Promise<void> {
+  /** recovery: the reconnect of step 9, which keeps the wait until the
+   * permit is issued. */
+  private async connect(isReconnect: boolean, recovery = false): Promise<void> {
     if (this.closed) return;
     const id = this.d.resource.ref.id;
     if (isReconnect && !this.d.limiter.take(id)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
       return;
     }
-    this.endAttempt('user');
+    this.endAttempt('user', recovery);
     const gen = ++this.generation;
     this.set({ status: 'connecting', path: null, detail: '' });
     try {
@@ -275,6 +297,7 @@ export class ResourceConnection {
         transport: this.snap.transport,
       });
       if (gen !== this.generation || this.closed) return;
+      if (recovery) this.stopWaiting();
       const a: Attempt = {
         cid: resp.cid,
         resp,
@@ -292,6 +315,17 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      const l = this.lost;
+      if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
+        // S1: a burst of reconnects after a restart, or an agent not yet
+        // routable: the reconnect is not spent, and the wait goes on.
+        this.d.limiter.refund(id);
+        l.busy = false;
+        this.set({ status: 'connecting', path: null, detail: 'Waiting to reconnect.' });
+        this.recheckLater();
+        return;
+      }
+      this.stopWaiting();
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'Connection failed.' });
     }
   }
@@ -368,7 +402,7 @@ export class ResourceConnection {
   // 9. Signaling lost.
   private onSignalingClose(code: number, reopens: boolean): void {
     this.signalingOpen = false;
-    if (this.closed || this.attempt === null) return;
+    if (this.closed || (this.attempt === null && this.lost === null)) return;
     if (code === SESSION_ENDED) {
       this.endSignedOut();
       return;
@@ -379,70 +413,96 @@ export class ResourceConnection {
       return;
     }
     if (this.lost !== null) return;
-    this.lost = { until: Date.now() + LOST_MAX_MS, wait: RECHECK_MS, timer: null, checking: false };
+    // The lease bound is its own timer: no check, however slow, holds it up.
+    this.lost = {
+      deadline: setTimeout(() => this.waitExpired(), LOST_MAX_MS),
+      wait: RECHECK_MS,
+      timer: null,
+      busy: false,
+    };
     this.set({ detail: 'Signaling lost; reconnecting once it is back.' });
     this.recheckLater();
   }
 
   private onSignalingOpen(): void {
     this.signalingOpen = true;
-    const l = this.lost;
-    if (l === null || l.checking) return; // a check in flight reads signalingOpen after its request
-    if (l.timer !== null) clearTimeout(l.timer);
-    void this.recheck();
+    this.recheckIn(Math.random() * OPEN_JITTER_MS);
   }
 
+  private waitExpired(): void {
+    if (this.lost === null || this.closed) return;
+    this.endAttempt('error');
+    this.set({ status: 'closed', path: null, detail: 'Signaling or the machine did not come back in time.' });
+  }
+
+  /** The next check, after the current wait, which then doubles. */
   private recheckLater(): void {
     const l = this.lost;
     if (l === null) return;
-    l.timer = setTimeout(() => void this.recheck(), l.wait * (0.8 + 0.4 * Math.random()));
+    this.recheckIn(l.wait * (0.8 + 0.4 * Math.random()));
     l.wait = Math.min(l.wait * 2, RECHECK_MAX_MS);
   }
 
-  /** Reconnects once signaling is open and the machine is online; the
-   * reconnect is spent only then. */
+  /** The next check in ms, replacing the one scheduled; none while one is
+   * in flight (it reads the state after its request). */
+  private recheckIn(ms: number): void {
+    const l = this.lost;
+    if (l === null || l.busy) return;
+    if (l.timer !== null) clearTimeout(l.timer);
+    l.timer = setTimeout(() => void this.recheck(), ms);
+  }
+
+  /** Watches the kept connection, and reconnects once signaling is open
+   * and the machine online; the reconnect is spent only then. */
   private async recheck(): Promise<void> {
     const l = this.lost;
-    if (l === null || this.closed) return;
+    if (l === null || this.closed || l.busy) return;
     l.timer = null;
-    if (Date.now() >= l.until) {
-      this.endAttempt('error');
-      this.set({
-        status: 'closed',
-        path: null,
-        detail: 'Signaling or the machine did not come back in time.',
-      });
-      return;
-    }
-    l.checking = true;
+    l.busy = true;
     let machine: MachineSummary | undefined;
     try {
-      machine = (await this.d.api.machines()).machines.find((m) => m.machine_id === this.d.machineId);
+      machine = (await machineList(this.d.api)).machines.find((m) => m.machine_id === this.d.machineId);
     } catch (e) {
-      l.checking = false;
+      l.busy = false;
       if (this.lost !== l || this.closed) return;
       if (e instanceof ProblemError && e.problem.code === 'unauthenticated') this.endSignedOut();
-      else this.recheckLater(); // the CP is still down
+      else this.recheckLater(); // the CP is still down, or did not answer in time
       return;
     }
-    l.checking = false;
+    l.busy = false;
     if (this.lost !== l || this.closed) return;
     if (machine?.status !== 'active') {
       this.endAttempt('revoked');
       this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
       return;
     }
-    if (!machine.online || !this.signalingOpen) {
+    // A kept connection needs the signaling socket back; after a refused
+    // reconnect there is none to keep, and the reconnect opens a socket.
+    if (!machine.online || (this.attempt !== null && !this.signalingOpen)) {
       this.recheckLater();
       return;
     }
-    // Over the cap, the old connection runs on until its lease lapses.
-    this.stopWaiting();
-    await this.connect(true);
+    if (this.d.limiter.left(this.d.resource.ref.id) === 0) {
+      // M1: over the cap there is no reconnect, but the checks go on: the
+      // connection still ends at the first one that finds the session or
+      // the machine gone, and with the lease at the latest.
+      this.set({ detail: 'Signaling lost; over the reconnect limit, this connection ends with its lease.' });
+      this.recheckLater();
+      return;
+    }
+    l.busy = true;
+    await this.connect(true, true);
+    if (this.lost === l && l.busy) {
+      l.busy = false; // refused by the cap after all: keep watching
+      this.recheckLater();
+    }
   }
 
   private stopWaiting(): void {
-    if (this.lost !== null && this.lost.timer !== null) clearTimeout(this.lost.timer);
+    const l = this.lost;
+    if (l === null) return;
+    clearTimeout(l.deadline);
+    if (l.timer !== null) clearTimeout(l.timer);
     this.lost = null;
   }
 
@@ -506,10 +566,10 @@ export class ResourceConnection {
     }
   }
 
-  private endAttempt(reason: 'user' | 'host' | 'revoked' | 'signout' | 'error'): void {
+  private endAttempt(reason: 'user' | 'host' | 'revoked' | 'signout' | 'error', keepWaiting = false): void {
     const a = this.attempt;
     this.fpWaiter = null;
-    this.stopWaiting(); // the wait (9) belongs to the attempt
+    if (!keepWaiting) this.stopWaiting(); // the wait (9) belongs to the attempt
     if (a === null) return;
     this.attempt = null;
     a.off();
@@ -520,9 +580,41 @@ export class ResourceConnection {
   close(reason: 'user' | 'signout' = 'user'): void {
     this.closed = true;
     this.generation++;
-    this.offSignaling();
+    this.offEvents();
     this.endAttempt(reason);
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });
   }
+}
+
+/** The permit refusals after which a recovery waits and tries again. */
+const WAIT_AGAIN = new Set(['rate_limited', 'unavailable']);
+
+/** The machine list, read at most once per SHARE_MS for all of a page's
+ * connections, and failed after CHECK_TIMEOUT_MS: a request that hangs (a
+ * half-open TCP connection after a blip) must not stop the checks. */
+const lists = new WeakMap<Api, { at: number; list: Promise<MachineListResponse> }>();
+function machineList(api: Api): Promise<MachineListResponse> {
+  const now = Date.now();
+  const got = lists.get(api);
+  if (got !== undefined && now - got.at < SHARE_MS) return got.list;
+  const ctl = new AbortController();
+  const list = new Promise<MachineListResponse>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ctl.abort();
+      reject(new Error('the machine list did not answer'));
+    }, CHECK_TIMEOUT_MS);
+    api.machines({ signal: ctl.signal }).then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error('the machine list failed'));
+      },
+    );
+  });
+  lists.set(api, { at: now, list });
+  return list;
 }

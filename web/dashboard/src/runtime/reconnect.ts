@@ -44,6 +44,12 @@ export class ReconnectLimiter {
     return true;
   }
 
+  /** Gives back the last reconnect taken: one the CP refused before it
+   * issued a permit (rate_limited, unavailable) was not spent. */
+  refund(resourceId: string): void {
+    this.recent(resourceId).pop();
+  }
+
   left(resourceId: string): number {
     return RECONNECT_LIMIT - this.recent(resourceId).length;
   }

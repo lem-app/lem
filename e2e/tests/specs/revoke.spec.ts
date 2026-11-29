@@ -19,7 +19,7 @@
 // message and exit status 3, which lem-agent.service does not restart, and
 // the same host enrols again only as a new machine. A second page's terminal
 // on the machine is in a signaling blip when the machine is removed (D-1:
-// the blip keeps it); it closes within seconds too.
+// the blip keeps it); it closes within seconds too, ended by its host.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
@@ -72,8 +72,10 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
-  // The page in a blip hears nothing from the CP: its host's exit, or the
-  // dashboard's own check of the machine list, ends it.
+  // The page in a blip hears nothing from the CP. The agent's exit (4010)
+  // ends its connection first, about 300 ms after the removal, so this
+  // guards the host, not the dashboard's own check of the machine list
+  // (which the vitest [secure] test guards; ADR-0002 notes N.12).
   await expect(tab(blip, t2), `${SECURE} the terminal in a signaling blip outlived the removal`).not.toHaveAttribute('data-status', 'open', {
     timeout: 20_000,
   });
