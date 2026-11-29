@@ -115,6 +115,45 @@ func TestInstallCommands(t *testing.T) {
 	}
 }
 
+// lem install's control-plane flags: the binary enrols to the hosted
+// service without --cp (the fake enroller contacts nothing), --cp
+// overrides it, --ca-file needs --cp, --no-enroll takes no enrollment flag.
+func TestInstallControlPlaneFlags(t *testing.T) {
+	m := installtest.NewMachine(t)
+	if code, out, stderr := lemWith(fakeDeps(m), "install", "--release-dir", m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})); code != 0 ||
+		!strings.Contains(out, "enrolling this machine to https://app.lem.gg, the hosted service") {
+		t.Fatalf("no --cp: %d\n%s\n%s", code, out, stderr)
+	}
+	if len(m.Enroll.Origins) != 1 || m.Enroll.Origins[0] != "https://app.lem.gg" {
+		t.Fatalf("enrolled to %v", m.Enroll.Origins)
+	}
+	m = installtest.NewMachine(t)
+	if code, _, stderr := lemWith(fakeDeps(m), "install", "--release-dir", m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH}), "--cp", "https://cp.example/"); code != 0 {
+		t.Fatalf("--cp: %d %s", code, stderr)
+	}
+	if len(m.Enroll.Origins) != 1 || m.Enroll.Origins[0] != "https://cp.example" {
+		t.Fatalf("--cp: enrolled to %v", m.Enroll.Origins)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--ca-file", "ca.pem"}, "--ca-file needs --cp"},
+		{[]string{"--no-enroll", "--cp", "https://cp.example"}, "--no-enroll cannot be combined"},
+		{[]string{"--no-enroll", "--expect-issuer", "https://accounts.google.com"}, "--no-enroll cannot be combined"},
+		{[]string{"--cp", "http://cp.example"}, "--cp must be an https origin"},
+	} {
+		code, _, stderr := lemWith(fakeDeps(m), append([]string{"install", "--release-dir", "/nonexistent"}, c.args...)...)
+		if code != 2 || !strings.Contains(stderr, c.want) {
+			t.Errorf("%v: exit %d, %q", c.args, code, stderr)
+		}
+	}
+	o := install.InstallOptions{CP: "https://cp.example", CAFile: "ca.pem"}
+	if err := checkInstallFlags(&o, "", "", ""); err != nil {
+		t.Fatalf("--ca-file with --cp: %v", err)
+	}
+}
+
 // ADR-0005 §8.3: given a newer enrollment.json, lem agent run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.

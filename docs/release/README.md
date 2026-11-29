@@ -171,7 +171,16 @@ fix release names the advisory.
 ```sh
 curl -fsSL https://lem.gg/install.sh | sh                                         # lem.gg
 curl -fsSL https://github.com/lem-app/lem/releases/latest/download/install.sh | sh  # GitHub
+curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example.org        # self-hosted
 ```
+
+Without `--cp` the machine is enrolled to the hosted service, `https://app.lem.gg`; `lem install`
+names the control plane on one line before it enrols, and a machine already enrolled stays where
+it is. A self-hosted control plane needs `--cp` (and `--ca-file`, which needs `--cp`, for a
+private CA; `docs/operations/self-host.md`). `curl … | sh` has no terminal, so the enrollment
+there is unattended and needs `--expect-issuer` and `--expect-account`; without them the install
+stops before enrolling and prints the command to resume from a terminal (ADR-0005 §6.2).
+`--no-enroll` installs without enrolling.
 
 The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at

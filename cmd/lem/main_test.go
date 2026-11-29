@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/enroll"
 	"github.com/lem-app/lem/internal/agent/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -85,8 +86,38 @@ func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
 		t.Fatal("a key was made")
 	}
-	if code, _, _ := lem(t, "enroll"); code != 2 {
-		t.Fatal("enroll without --cp")
+	// Without --cp: the hosted service, named first; unattended it still
+	// stops before anything is created or contacted.
+	code, out, stderr := lem(t, "enroll")
+	if code != 2 || !strings.Contains(out, "Enrolling this machine to https://app.lem.gg, the hosted service") ||
+		!strings.Contains(stderr, "--expect-issuer and --expect-account") {
+		t.Fatalf("enroll without --cp: exit %d, %q, %q", code, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
+		t.Fatal("a key was made")
+	}
+}
+
+// The control plane lem enroll uses: --cp, else the default (the one
+// constant a fork changes); an explicit --cp must be an https origin.
+func TestEnrollOrigin(t *testing.T) {
+	if enroll.DefaultCPOrigin != "https://app.lem.gg" {
+		t.Fatalf("the default is %s", enroll.DefaultCPOrigin)
+	}
+	for in, want := range map[string]string{
+		"":                     "https://app.lem.gg",
+		"https://lem.example":  "https://lem.example",
+		"https://lem.example/": "https://lem.example",
+	} {
+		got, line, err := enrollOrigin(in)
+		if err != nil || got != want || !strings.Contains(line, want) {
+			t.Errorf("%q: %q %q %v", in, got, line, err)
+		}
+	}
+	for _, bad := range []string{"http://lem.example", "lem.example", "https://lem.example/x"} {
+		if _, _, err := enrollOrigin(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }
 

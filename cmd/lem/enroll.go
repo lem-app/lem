@@ -25,29 +25,37 @@ import (
 	"os/signal"
 	"regexp"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"golang.org/x/term"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/enroll"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cp := fs.String("cp", "", "the control plane's origin, e.g. https://lem.example (required)")
+	cp := fs.String("cp", "", "the control plane's origin, e.g. https://lem.example (default: the hosted service, "+enroll.DefaultCPOrigin+")")
 	issuer := fs.String("expect-issuer", "", "unattended: the approver's identity provider, exactly")
 	account := fs.String("expect-account", "", "unattended: the approver's verified email")
 	tenant := fs.String("expect-tenant", "", "unattended, optional: the tenant ID the machine must join")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *cp == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]")
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]")
 		return 2
 	}
+	origin, line, err := enrollOrigin(*cp)
+	if err != nil {
+		sayTo(stderr, "lem enroll: %v\n", err)
+		return 2
+	}
+	sayTo(stdout, "%s\n", line)
 	dir, err := openState()
 	if err != nil {
 		sayTo(stderr, "%v\n", err)
@@ -56,7 +64,7 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	_, err = enroll.Run(ctx, enroll.Config{
-		CPOrigin:    *cp,
+		CPOrigin:    origin,
 		Dir:         dir,
 		Hints:       hints(),
 		In:          stdin,
@@ -81,6 +89,31 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	sayTo(stdout, "Start the agent: run lem install again to finish the installation, or systemctl --user enable --now lem-agent.service\n")
 	return 0
+}
+
+// enrollOrigin is the control plane lem enroll uses: --cp (an https
+// origin; one trailing slash is dropped), or without it the hosted service
+// (enroll.DefaultCPOrigin), and the one line that says which before
+// anything is done.
+func enrollOrigin(cp string) (origin, line string, err error) {
+	if cp == "" {
+		return enroll.DefaultCPOrigin, "Enrolling this machine to " + enroll.DefaultCPOrigin +
+			", the hosted service (the default: for your own control plane, stop and pass --cp https://<yours>).", nil
+	}
+	if cp, err = cpFlag(cp); err != nil {
+		return "", "", err
+	}
+	return cp, "Enrolling this machine to " + cp + ".", nil
+}
+
+// cpFlag checks an explicit --cp: an https origin such as
+// https://lem.example (one trailing slash is dropped).
+func cpFlag(cp string) (string, error) {
+	cp = strings.TrimSuffix(cp, "/")
+	if err := protocol.ValidateOrigin(cp); err != nil {
+		return "", fmt.Errorf("--cp must be an https origin such as https://lem.example: %w", err)
+	}
+	return cp, nil
 }
 
 var osHint = regexp.MustCompile(`^[a-z0-9_.-]{1,32}$`)

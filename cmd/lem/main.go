@@ -15,13 +15,16 @@
 
 // Command lem is the Lem host agent and its installer:
 //
-//	lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
+//	lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
 //	lem agent run
 //	lem status
-//	lem install --from DIR [--cp ORIGIN ...]   (ADR-0005 §6)
+//	lem install --from DIR [--cp ORIGIN ... | --no-enroll]   (ADR-0005 §6)
 //	lem update [--from DIR | --version vX.Y.Z] | --rollback   (ADR-0005 §8)
 //	lem uninstall [--purge-state]               (ADR-0005 §6.8)
 //	lem version [--keys | --formats]
+//
+// Without --cp, an unenrolled machine is enrolled to the hosted service
+// (enroll.DefaultCPOrigin, https://app.lem.gg); self-hosters pass --cp.
 //
 // State lives in $XDG_STATE_HOME/lem (default ~/.local/state/lem). The
 // agent and the installer refuse to run as root.
@@ -44,10 +47,12 @@ var (
 )
 
 const usage = `usage:
-  lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
+  lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
   lem agent run
   lem status
-  lem install --from DIR [--cp ORIGIN [--expect-issuer URL --expect-account EMAIL]] [--ca-file F] [--enable-linger]
+  lem install --from DIR [--cp ORIGIN [--ca-file F]] [--expect-issuer URL --expect-account EMAIL] [--enable-linger]
+  lem install --from DIR --no-enroll [--enable-linger]
+  (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] [--restart-terminals] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
   lem version [--keys | --formats]

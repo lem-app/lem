@@ -226,6 +226,70 @@ func TestEnrollmentHandOff(t *testing.T) {
 	}
 }
 
+// The default control plane (the hosted service; cmd/lem sets
+// enroll.DefaultCPOrigin): without --cp an unenrolled machine is enrolled
+// there, after one line naming it; --cp overrides it; an existing
+// enrollment wins over it; --no-enroll stops before enrolling. The fake
+// enroller contacts nothing.
+func TestDefaultControlPlane(t *testing.T) {
+	const hosted = "https://app.lem.gg"
+	withDefault := func(m *installtest.Machine) *install.Installer {
+		in := m.Installer()
+		in.DefaultCP = hosted
+		return in
+	}
+
+	// No --cp, not enrolled: enrolled to the default, said first.
+	m := installtest.NewMachine(t)
+	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if len(m.Enroll.Origins) != 1 || m.Enroll.Origins[0] != hosted || m.Sys.Running() != "0.1.0" {
+		t.Fatalf("enrolled to %v, running %q", m.Enroll.Origins, m.Sys.Running())
+	}
+	if !strings.Contains(m.Lines(), "enrolling this machine to "+hosted+", the hosted service") {
+		t.Fatalf("the control plane was not named before enrolling:\n%s", m.Lines())
+	}
+
+	// --cp overrides the default.
+	m = installtest.NewMachine(t)
+	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Enroll.Origins) != 1 || m.Enroll.Origins[0] != cp || !strings.Contains(m.Lines(), "enrolling this machine to "+cp) {
+		t.Fatalf("--cp: enrolled to %v", m.Enroll.Origins)
+	}
+
+	// Enrolled to a self-hosted control plane: no --cp keeps it there.
+	m = installtest.NewMachine(t)
+	m.Enrolled("https://self.example", 1)
+	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Enroll.Origins) != 0 || !strings.Contains(m.Lines(), "enrolled to https://self.example") || strings.Contains(m.Lines(), hosted) {
+		t.Fatalf("an existing enrollment was re-pointed: %v\n%s", m.Enroll.Origins, m.Lines())
+	}
+
+	// Unattended without consent: stops at enrollment, the resume command
+	// needs no --cp.
+	m = installtest.NewMachine(t)
+	m.Enroll.NeedsTerm = true
+	err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))})
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "lem install --from DIR (from a terminal") {
+		t.Fatalf("unattended: %v", err)
+	}
+
+	// --no-enroll: installed, not enrolled, the agent not started.
+	m = installtest.NewMachine(t)
+	err = withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), NoEnroll: true})
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--no-enroll") {
+		t.Fatalf("--no-enroll: %v", err)
+	}
+	if len(m.Enroll.Origins) != 0 || m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
+		t.Fatalf("--no-enroll enrolled %v or started the agent", m.Enroll.Origins)
+	}
+}
+
 // I-07 and §6.3: each preflight refusal is typed and changes nothing.
 func TestPreflightRefusals(t *testing.T) {
 	for name, c := range map[string]struct {
