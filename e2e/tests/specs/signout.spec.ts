@@ -136,7 +136,7 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   await expectProbeSees(before, 'o16');
   await before.page().close();
   const p2 = await context.newPage();
-  await p2.goto(`${D}/auth/login?return_to=%2F`);
+  await p2.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await p2.locator('button[data-sub="bob"]').click();
   await expect(p2.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
   // The machine list is bob's view: by now the rule has run, or never will.
@@ -210,7 +210,7 @@ test('a logout held back while the same user signs in again ends the old session
   await expect.poll(() => sent.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(sent[0], `${SECURE} the logout names no session`).toBe(first);
   const fresh = await context.newPage();
-  await fresh.goto(`${D}/auth/login?return_to=%2F`);
+  await fresh.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await fresh.locator('button[data-sub="alice"]').click();
   await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
   const second = (await me(fresh)).session_id;
