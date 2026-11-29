@@ -56,7 +56,15 @@ const (
 var (
 	Alice = oidctest.User{Subject: "alice-sub", Email: "alice@example.test", EmailVerified: true, Name: "Alice"}
 	Bob   = oidctest.User{Subject: "bob-sub", Email: "bob@example.test", EmailVerified: true, Name: "Bob"}
+	// GitHub accounts at the "gh" issuer. AliceGH has Alice's verified email.
+	AliceGH = oidctest.GitHubUser{ID: 583231, Login: "alice-gh", Name: "Alice",
+		Emails: []oidctest.GitHubEmail{{Email: "alice@example.test", Primary: true, Verified: true}}}
+	BobGH = oidctest.GitHubUser{ID: 9001, Login: "bob-gh",
+		Emails: []oidctest.GitHubEmail{{Email: "bob@old.example.test", Verified: true}, {Email: "bob@example.test", Primary: true, Verified: true}}}
 )
+
+// GitHubClientID is the GitHub App's client id at the "gh" issuer.
+const GitHubClientID = "Iv23liTESTCLIENT"
 
 // Clock is a settable wall clock shared by the CP and the providers.
 type Clock struct {
@@ -85,9 +93,13 @@ type Harness struct {
 	// IdP is the trusted-for-email issuer "idp"; Other is a second issuer,
 	// "other", whose users have the same emails, not trusted for email.
 	IdP, Other *oidctest.Server
-	Core       *server.Core
-	CP         *httptest.Server
-	Dir        string
+	// GitHub is the fake GitHub behind the github-kind issuer "gh",
+	// trusted for email, whose issuer URL is the fake's own (endpoint
+	// overrides need one other than https://github.com).
+	GitHub *oidctest.GitHubServer
+	Core   *server.Core
+	CP     *httptest.Server
+	Dir    string
 }
 
 // Setup is what an option may adjust before the core starts.
@@ -113,6 +125,8 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	for _, p := range []*oidctest.Server{idp, other} {
 		p.Set(func(s *oidctest.Settings) { s.Now = clock.Now })
 	}
+	gh := oidctest.NewGitHubServer(GitHubClientID, ClientSecret, AliceGH, BobGH)
+	gh.SetClock(clock.Now)
 	dir := t.TempDir()
 	cfg := &config.Config{
 		PublicOrigin:      Origin,
@@ -127,6 +141,10 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
 			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
+			{Slug: "gh", Kind: config.KindGitHub, URL: gh.URL(), ClientID: GitHubClientID, ClientSecret: ClientSecret,
+				EmailVerifiedTrusted: true, DisplayName: "GitHub", Endpoints: config.GitHubEndpoints{
+					AuthorizeURL: gh.URL() + "/login/oauth/authorize", TokenURL: gh.URL() + "/login/oauth/access_token",
+					APIURL: gh.URL() + "/api"}},
 		},
 	}
 	// One client trusting both test servers' certificates (httptest uses
@@ -141,7 +159,7 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		t.Fatal(err)
 	}
 	cp := httptest.NewServer(core)
-	h := &Harness{T: t, Clock: clock, IdP: idp, Other: other, Core: core, CP: cp, Dir: dir}
+	h := &Harness{T: t, Clock: clock, IdP: idp, Other: other, GitHub: gh, Core: core, CP: cp, Dir: dir}
 	runCtx, stop := context.WithCancel(context.Background())
 	running := make(chan struct{})
 	go func() { core.Hub.Run(runCtx); close(running) }()
@@ -154,6 +172,7 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		core.Close()
 		idp.Close()
 		other.Close()
+		gh.Close()
 	})
 	return h
 }
@@ -340,7 +359,7 @@ func (b *Browser) Authorize(authorizeURL string, sub string) string {
 	q := u.Query()
 	q.Set("login_hint", sub)
 	u.RawQuery = q.Encode()
-	c := *b.H.IdP.Client() // a copy: the CP uses the original
+	c := *b.H.IdP.Client() // a copy: the CP uses the original (it trusts every test server)
 	c.CheckRedirect = noRedirect
 	resp, err := c.Get(u.String())
 	if err != nil {

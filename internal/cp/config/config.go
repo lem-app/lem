@@ -16,7 +16,23 @@
 // Package config is the control plane's one configuration struct
 // (ADR-0002 §4, ADR-0003 §8.4), loaded from a JSON file named by
 // LEM_CONFIG plus LEM_* environment variables. example.json beside this
-// file is a complete example (Google, marked authoritative for email).
+// file is a complete example: Google and GitHub, both marked authoritative
+// for email (ADR-0007 §3.1).
+//
+// An issuer is OIDC (kind "oidc", the default: Google, Microsoft, a
+// self-hoster's IdP) or GitHub (kind "github": OAuth 2.0 through a GitHub
+// App, not OIDC). A github issuer at https://github.com uses GitHub's own
+// endpoints, fixed in code; endpoint overrides are accepted only with
+// another issuer URL (a fake in tests, or a GitHub Enterprise Server), so
+// no configuration can point github.com's identity at other endpoints.
+//
+// email_verified_trusted: mark an issuer only if its verified-email claim
+// is the provider's own word about a mailbox it checked. Never mark a
+// single-tenant Microsoft Entra issuer: its email claim is controlled by
+// that tenant's administrators (ADR-0007 §3.1). Microsoft personal accounts
+// send no email_verified at all. A GitHub address stays "verified" after
+// its owner loses the mailbox; marking GitHub (as the example does) accepts
+// that, including for agents' --expect-account matching.
 //
 // public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
 // signed layout, and internal/protocol refuses anything else). ADR-0003
@@ -153,6 +169,44 @@ type Issuer struct {
 	EmailVerifiedTrusted bool
 	// DisplayName is shown on the sign-in choice; defaults to the slug.
 	DisplayName string
+	// Kind is KindOIDC (the default; "" means it too) or KindGitHub.
+	Kind string
+	// Endpoints overrides a github issuer's endpoints. Allowed only when URL
+	// is not GitHubIssuer, and then required (see the package comment).
+	Endpoints GitHubEndpoints
+}
+
+// Issuer kinds (ADR-0007 §3.1).
+const (
+	KindOIDC   = "oidc"
+	KindGitHub = "github"
+)
+
+// GitHubIssuer is the issuer identifier of github.com sign-ins: the iss of
+// their (iss, sub), where sub is the account's numeric id.
+const GitHubIssuer = "https://github.com"
+
+// GitHubEndpoints are where a github issuer's flow goes.
+type GitHubEndpoints struct {
+	AuthorizeURL string // the browser's authorization request
+	TokenURL     string // the CP's code exchange
+	APIURL       string // the REST API's base: /user, /user/emails, /applications/{client_id}/token
+}
+
+// gitHubDotCom are github.com's own endpoints, fixed in code.
+var gitHubDotCom = GitHubEndpoints{
+	AuthorizeURL: "https://github.com/login/oauth/authorize",
+	TokenURL:     "https://github.com/login/oauth/access_token",
+	APIURL:       "https://api.github.com",
+}
+
+// GitHub returns a github issuer's endpoints: github.com's own for
+// GitHubIssuer, else the configured overrides.
+func (i Issuer) GitHub() GitHubEndpoints {
+	if i.URL == GitHubIssuer {
+		return gitHubDotCom
+	}
+	return i.Endpoints
 }
 
 // RedirectURI is this issuer's callback URL.
@@ -242,12 +296,18 @@ type fileConfig struct {
 
 type fileIssuer struct {
 	Slug                 string `json:"slug"`
+	Kind                 string `json:"kind"`
 	Issuer               string `json:"issuer"`
 	ClientID             string `json:"client_id"`
 	ClientSecret         string `json:"client_secret"`
 	ClientSecretFile     string `json:"client_secret_file"`
 	EmailVerifiedTrusted bool   `json:"email_verified_trusted"`
 	DisplayName          string `json:"display_name"`
+	Endpoints            *struct {
+		Authorize string `json:"authorize"`
+		Token     string `json:"token"`
+		API       string `json:"api"`
+	} `json:"endpoints"`
 }
 
 // Load builds and validates the configuration. It returns ErrDisabled when
@@ -426,6 +486,13 @@ func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (
 		ClientID:             fi.ClientID,
 		EmailVerifiedTrusted: fi.EmailVerifiedTrusted,
 		DisplayName:          fi.DisplayName,
+		Kind:                 fi.Kind,
+	}
+	if iss.Kind == "" {
+		iss.Kind = KindOIDC
+	}
+	if fi.Endpoints != nil {
+		iss.Endpoints = GitHubEndpoints{AuthorizeURL: fi.Endpoints.Authorize, TokenURL: fi.Endpoints.Token, APIURL: fi.Endpoints.API}
 	}
 	sources := 0
 	if fi.ClientSecret != "" {
@@ -579,6 +646,30 @@ func (c *Config) Validate() error {
 		}
 		if !printable.MatchString(iss.DisplayName) {
 			bad("issuer %q: display_name must be 1-64 printable ASCII characters", iss.Slug)
+		}
+		overrides := iss.Endpoints != GitHubEndpoints{}
+		switch iss.Kind {
+		case KindOIDC, "":
+			if overrides {
+				bad("issuer %q: endpoints are for a github issuer only (an OIDC issuer is discovered)", iss.Slug)
+			}
+		case KindGitHub:
+			switch {
+			case iss.URL == GitHubIssuer && overrides:
+				// G-02: github.com's identity never comes from other endpoints.
+				bad("issuer %q: a github issuer at %s uses GitHub's own endpoints; overrides need another issuer URL",
+					iss.Slug, GitHubIssuer)
+			case iss.URL != GitHubIssuer:
+				for name, u := range map[string]string{"authorize": iss.Endpoints.AuthorizeURL,
+					"token": iss.Endpoints.TokenURL, "api": iss.Endpoints.APIURL} {
+					if err := validIssuerURL(u); err != nil {
+						bad("issuer %q: a github issuer other than %s needs every endpoint: %s: %v",
+							iss.Slug, GitHubIssuer, name, err)
+					}
+				}
+			}
+		default:
+			bad("issuer %q: kind %q must be %q or %q", iss.Slug, iss.Kind, KindOIDC, KindGitHub)
 		}
 	}
 	return errors.Join(errs...)

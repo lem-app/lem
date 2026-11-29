@@ -148,9 +148,11 @@ var _ SessionAuthenticator = (*Service)(nil)
 type provider struct {
 	iss              config.Issuer
 	oauth            oauth2.Config
-	verifier         *oidc.IDTokenVerifier
+	verifier         *oidc.IDTokenVerifier // OIDC issuers only
 	issParamRequired bool
 }
+
+func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 
 // New returns a Service. Providers are discovered on first use, so an
 // unreachable provider makes its sign-in fail, not the server's start.
@@ -186,6 +188,17 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 	iss, ok := s.cfg.Issuer(slug)
 	if !ok {
 		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
+	}
+	if iss.Kind == config.KindGitHub {
+		// No discovery: the endpoints are fixed (github.com) or configured.
+		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug))}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if existing := s.providers[slug]; existing != nil {
+			return existing, nil
+		}
+		s.providers[slug] = p
+		return p, nil
 	}
 	op, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), iss.URL)
 	if err != nil {
@@ -360,9 +373,14 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		httpx.Internal(w, r, err)
 		return
 	}
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
-	if stepUpSID != "" {
-		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+	// PKCE S256 for every issuer. A nonce and max_age=0 are OIDC's; GitHub
+	// has neither (its round trip is a plain one, ADR-0007 §3.3).
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	if !p.github() {
+		opts = append(opts, oidc.Nonce(nonce))
+		if stepUpSID != "" {
+			opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+		}
 	}
 	setCookie(w, PreauthCookie, cookie, LoginAttemptLifetime)
 	http.Redirect(w, r, p.oauth.AuthCodeURL(state, opts...), http.StatusFound)
@@ -438,39 +456,47 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(failType, "code.missing", "", a.StepUpSID)
 		return
 	}
-	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
-		oauth2.VerifierOption(a.PKCEVerifier))
-	if err != nil {
-		slog.Info("cp: code exchange failed", "issuer", slug, "err", err)
-		fail(failType, "code.exchange", "", a.StepUpSID)
-		return
+	var claims idClaims
+	if p.github() {
+		claims, err = s.gitHubIdentity(ctx, p, code, a.PKCEVerifier)
+	} else {
+		claims, err = s.oidcIdentity(ctx, p, code, a, now)
 	}
-	raw, _ := tok.Extra("id_token").(string)
-	if raw == "" {
-		fail(failType, "id_token.missing", "", a.StepUpSID)
-		return
-	}
-	s.mu.Lock()
-	libVerify := s.libVerify
-	s.mu.Unlock()
-	if err := libVerify(ctx, p, raw); err != nil {
-		slog.Info("cp: id_token refused by the OIDC library", "issuer", slug, "err", err)
-		fail(failType, "id_token.library", "", a.StepUpSID)
-		return
-	}
-	claims, err := checkIDToken(raw, tokenExpect{
-		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash, Now: now,
-	})
 	if err != nil {
 		fail(failType, reasonOf(err), "", a.StepUpSID)
 		return
 	}
-	// Provider tokens are discarded here: nothing of tok is kept.
+	// Provider tokens are discarded here: nothing of them is kept.
 	if a.StepUpSID != "" {
 		s.finishStepUp(w, r, a, claims, ipAddr, fail)
 		return
 	}
 	s.finishLogin(w, r, a, claims, ipAddr, fail)
+}
+
+// oidcIdentity exchanges the code (with the PKCE verifier and the client
+// secret) and validates the id_token: the library's checks, then Lem's own.
+func (s *Service) oidcIdentity(ctx context.Context, p *provider, code string, a store.LoginAttempt, now time.Time) (idClaims, error) {
+	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
+		oauth2.VerifierOption(a.PKCEVerifier))
+	if err != nil {
+		slog.Info("cp: code exchange failed", "issuer", p.iss.Slug, "err", err)
+		return idClaims{}, refuse("code.exchange")
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	if raw == "" {
+		return idClaims{}, refuse("id_token.missing")
+	}
+	s.mu.Lock()
+	libVerify := s.libVerify
+	s.mu.Unlock()
+	if err := libVerify(ctx, p, raw); err != nil {
+		slog.Info("cp: id_token refused by the OIDC library", "issuer", p.iss.Slug, "err", err)
+		return idClaims{}, refuse("id_token.library")
+	}
+	return checkIDToken(raw, tokenExpect{
+		Issuer: p.iss.URL, ClientID: p.iss.ClientID, NonceHash: a.NonceHash, Now: now,
+	})
 }
 
 func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,

@@ -286,6 +286,31 @@ Choices made where the text above is silent, and what was checked.
 - **N3. Removal** lost its step-up check; the hub's `SetStepUp` hook went with it. The dashboard's
   removal page and `e2e/tests/specs/revoke.spec.ts` lost their step-up branch.
 
+- **N4. GitHub App: the two [A]s of §3.1, checked in GitHub's documentation (2026-11-28).**
+  Installation is not needed: "An app does not need to be installed in order for a user to
+  authorize the app", and account permissions such as *Email addresses* are granted when the user
+  authorizes ([P32]). Revocation works: `DELETE /applications/{client_id}/token` (basic auth with
+  the client ID and secret, `{"access_token"}` in the body, 204) serves "both types of OAuth
+  tokens", the OAuth App's `gho_` and the GitHub App's `ghu_` ([P33]). So the GitHub App stays;
+  no fallback to an OAuth App. Also read there: PKCE S256 only ("the `plain` code challenge
+  method is not supported", a 43-character challenge), the `redirect_uri` must match a
+  registered callback URL, user tokens expire after 8 hours, and `GET /user` returns `id`
+  (int64), `login` and `name` (nullable) ([P30], [P34]).
+- **N5. The GitHub adapter** (`internal/cp/auth/github.go`). The authorization request carries
+  `client_id`, `redirect_uri`, `state` and the S256 challenge; no scope (a GitHub App's
+  permissions are the app's), no nonce, no `max_age`, no `prompt`. The code exchange is
+  `golang.org/x/oauth2`'s, with the verifier and the client secret in the body. `sub` is the
+  decimal `id`, `name` falls back to the `login`, the email is the address marked `primary`, with
+  `verified` as GitHub says. If `/user` or `/user/emails` fails, the sign-in fails
+  (`github.user`, `github.emails`: an app without *Email addresses: read* is a configuration
+  error). The token is revoked in a `defer`, so it is revoked whether the sign-in succeeds or not;
+  a failed revocation is logged at Warn without the token, and the sign-in still completes (the
+  token would expire in 8 hours). The issuer of github.com sign-ins is `https://github.com`.
+- **N6. Endpoint overrides** (`issuers[].endpoints.{authorize,token,api}`) are refused for an
+  OIDC issuer and for a github issuer at `https://github.com`, and required (all three, https) for
+  a github issuer at any other URL: a fake in the tests, or a GitHub Enterprise Server. Even
+  without that check, `Issuer.GitHub()` returns github.com's own endpoints for that issuer URL.
+
 ---
 
 ## Appendix A. Optional passkey (revision 2, compressed; not built)
@@ -349,3 +374,6 @@ challenges keyed by hash, a few per session (S4); a domain-tagged binding and
 | P29 | Cloudflare Access, one-time PIN — https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/ |
 | P30 | GitHub, user access tokens for a GitHub App — https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app |
 | P31 | Microsoft, migrate off email claims for authorization (via review 3) — https://learn.microsoft.com/en-us/entra/identity-platform/migrate-off-email-claim-authorization |
+| P32 | GitHub, authenticating with a GitHub App on behalf of a user — https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user ; choosing permissions — https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app |
+| P33 | GitHub REST, OAuth authorizations ("Delete an app token") — https://docs.github.com/en/rest/apps/oauth-applications |
+| P34 | GitHub REST, users ("Get the authenticated user") — https://docs.github.com/en/rest/users/users |
