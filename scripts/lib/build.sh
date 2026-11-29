@@ -240,28 +240,31 @@ lem_out_check() {
     echo "lem: refusing output directory $p ($r): not inside this checkout or a temporary directory" >&2
     return 1
   fi
+  # The only check that stops a marked directory being emptied when it is
+  # the checkout, HOME, or holds either (harness-test.sh, B1 cases).
   for root in "$checkout" "$home"; do
-    case "$root/" in "$r"/*)
-      echo "lem: refusing output directory $p ($r): it is $root or a parent of it" >&2
+    if [ "$r" = "$root" ]; then
+      echo "lem: refusing output directory $p ($r): it is $root" >&2
+      return 1
+    fi
+    case "$root" in "$r"/*)
+      echo "lem: refusing output directory $p ($r): it holds $root" >&2
       return 1 ;;
     esac
   done
   printf '%s\n' "$r"
 }
 
-# lem_out_dir PATH makes PATH (checked as above) exist, writing the marker
-# into every directory it creates, and prints it resolved. Deletes nothing.
+# lem_out_dir PATH makes PATH (checked as above) exist and prints it
+# resolved. Deletes nothing. Only PATH itself is marked: parents it creates
+# stay unmarked, so they are never emptied later with whatever has been put
+# in them since (an empty one may still be adopted).
 lem_out_dir() {
-  local r d missing=()
+  local r
   r="$(lem_out_check "$1")" || return 1
-  d="$r"
-  while [ ! -e "$d" ] && [ ! -L "$d" ]; do
-    missing=("$d" "${missing[@]}")
-    d="$(dirname -- "$d")"
-  done
-  for d in "${missing[@]}"; do
-    mkdir -- "$d" && : >"$d/$LEM_OUT_MARKER" || { echo "lem: cannot create $d" >&2; return 1; }
-  done
+  if [ ! -e "$r" ] && [ ! -L "$r" ]; then
+    mkdir -p -- "$r" || { echo "lem: cannot create $r" >&2; return 1; }
+  fi
   if [ ! -d "$r" ] || [ -L "$r" ]; then
     echo "lem: refusing output directory $r: not a directory" >&2
     return 1

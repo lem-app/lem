@@ -170,11 +170,37 @@ check "out: nothing refused was deleted" \
   lem_fresh_out /tmp/hh/.. >/dev/null 2>&1 && exit 1
   test -f /tmp/hh/sentinel-h
 ) && ok "out: HOME under /tmp, and its parent, refused" || bad "out: HOME under /tmp, and its parent, refused"
-# Accepted: a new directory is made and marked, parents too; a marked one
-# is emptied; an empty unmarked one is adopted.
+# The refusal of HOME, the checkout and their parents, reached: each of these
+# carries the marker and lies under /tmp, so only that refusal stands
+# between it and deletion.
+(
+  HOME=/tmp/b1h
+  plant "$HOME" h && : >"$HOME/$LEM_OUT_MARKER"
+  ! lem_fresh_out /tmp/b1h >/dev/null 2>&1 && test -f /tmp/b1h/sentinel-h
+) && ok "out: a MARKED HOME under /tmp is refused, contents kept" || bad "out: a MARKED HOME under /tmp is refused, contents kept"
+(
+  HOME=/tmp/b1hp/h
+  plant /tmp/b1hp p && : >/tmp/b1hp/$LEM_OUT_MARKER && plant "$HOME" h
+  ! lem_fresh_out /tmp/b1hp >/dev/null 2>&1 && test -f /tmp/b1hp/sentinel-p -a -f /tmp/b1hp/h/sentinel-h
+) && ok "out: a MARKED parent of HOME under /tmp is refused, contents kept" || bad "out: a MARKED parent of HOME under /tmp is refused, contents kept"
+(
+  LEM_CHECKOUT=/tmp/runs/co
+  plant /tmp/runs p && : >/tmp/runs/$LEM_OUT_MARKER
+  plant /tmp/runs/co c && : >/tmp/runs/co/$LEM_OUT_MARKER
+  ! lem_fresh_out /tmp/runs/co >/dev/null 2>&1 && test -f /tmp/runs/co/sentinel-c
+) && ok "out: a MARKED checkout under /tmp is refused, contents kept" || bad "out: a MARKED checkout under /tmp is refused, contents kept"
+(
+  LEM_CHECKOUT=/tmp/runs/co
+  ! lem_fresh_out /tmp/runs >/dev/null 2>&1 && test -f /tmp/runs/sentinel-p -a -f /tmp/runs/co/sentinel-c
+) && ok "out: a MARKED parent of a checkout under /tmp is refused, contents kept" || bad "out: a MARKED parent of a checkout under /tmp is refused, contents kept"
+# Accepted: a new directory is made and marked, its new parents are not; a
+# marked one is emptied; an empty unmarked one is adopted.
 d="$(lem_fresh_out "$T/new/a/b")"
-check "out: a new directory is made, marked, with its new parents" \
-  test "$d" = "$T/new/a/b" -a -f "$T/new/a/b/$LEM_OUT_MARKER" -a -f "$T/new/a/$LEM_OUT_MARKER" -a -f "$T/new/$LEM_OUT_MARKER"
+check "out: a new directory is made and marked; the parents it made are not" \
+  test "$d" = "$T/new/a/b" -a -f "$T/new/a/b/$LEM_OUT_MARKER" -a ! -e "$T/new/a/$LEM_OUT_MARKER" -a ! -e "$T/new/$LEM_OUT_MARKER"
+: >"$T/new/a/user-notes"
+check "out: a parent it made, given a file since, named as output: refused, file kept" \
+  bash -c '. scripts/lib/build.sh; ! lem_fresh_out /tmp/ht/new/a >/dev/null 2>&1 && test -f /tmp/ht/new/a/user-notes'
 : >"$T/new/a/b/old-log"
 d="$(lem_fresh_out "$T/new/a/b")"
 check "out: a marked directory is emptied and marked again" test ! -e "$T/new/a/b/old-log" -a -f "$T/new/a/b/$LEM_OUT_MARKER"

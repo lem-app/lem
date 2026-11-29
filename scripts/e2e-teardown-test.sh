@@ -34,6 +34,9 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/build.sh"
 # Made (and marked) as e2e.sh makes its output directories, so a later run
 # may delete it (lem_out_dir in lib/build.sh).
+# The base first, as an output directory of its own (marked), so a later
+# e2e.sh run on it may empty it.
+lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}" >/dev/null || exit 1
 OUT="$(lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test")" || exit 1
 rc=0
 
