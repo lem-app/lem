@@ -806,7 +806,9 @@ ADRs are silent.
   matches. A match re-enables a disabled user. Only `disallow` disables a user, and it removes the
   user's entries, so a matching entry means the operator allowed the account again: `disallow` then
   `allow` restores the same account, with its machines. This is also ADR-0007's "`disallow` plus
-  `allow`" for an account recreated with a new `sub`: the new account binds the fresh entry.
+  `allow`" for an account recreated with a new `sub`: the new account binds the fresh entry. A
+  deployment switched from `open` to `allowlist` keeps its users' live sessions (and they can always
+  sign out), but each one's next sign-in is refused until it is allowed; `list` shows them.
 - **R2.7. The restore commands write the database directly** and the running server is not told:
   after `revoke-sessions --all` its connections end at the lease check (within about 120 s) and the
   sessions are refused at once; after `revoke-machine`, the machine's connections end at the lease
@@ -828,11 +830,14 @@ ADRs are silent.
   `(issuer, email)` and on `(issuer, subject)`), `audit_events.allowlist_id`, and an index on
   `audit_events (type, id)` for the trim. Because the command opens the file beside the server,
   either may migrate first: each migration step now re-reads `schema_migrations` inside its own
-  write-locked transaction and skips a step another process applied.
+  write-locked transaction and skips a step another process applied, and `store.Open` retries a
+  busy first contact for up to 5 s (switching a new file to WAL is not covered by the busy
+  timeout; two processes opening a fresh file at once hit it).
 - **R2.11. Configuration.** `signup` is a JSON-file setting only (no `LEM_` variable), required,
   `"allowlist"` or `"open"`; the example and both harness configurations say `"allowlist"`. The Go
   test harness (`cptest`) runs `open` unless a test asks for the allowlist.
-- **R2.12. Tests,** each `SECURE:`/`[secure]` and each seen to fail with its control removed:
+- **R2.12. Tests,** with `SECURE:`/`[secure]` assertions; for each control, the control was removed
+  in a test build and the named test seen to fail (18 plants, 2026-11-28):
   `TestR2RefusedSignUpWritesNothing` (refused at three providers, no rows, the browser's session
   kept), `TestR2AllowAdmits`, `TestA01AllowlistBinding` (ADR-0007's A-01: per provider, trusted
   issuers only, binding survives an email change and refuses a new account with the old address,
@@ -841,7 +846,8 @@ ADRs are silent.
   (`internal/cp/admin`); `TestR2DisallowEndsConnections` (`internal/cp/live`: `policy.revoke` and the
   connection closed after a `disallow` from outside the process); `TestSignUpIsRequired` and
   `TestRefusesToStartWithoutSignUp` (a missing `signup` refuses startup);
-  `TestConcurrentOpensMigrateOnce`. In the harness, `scripts/e2e.sh` allows the fake users with the
+  `TestConcurrentOpensMigrateOnce`; and, without a security control, `TestAllowBeforeTheServerRuns`
+  and `TestAdminBesideARunningServer`. In the harness, `scripts/e2e.sh` allows the fake users with the
   real command in the control container, and `e2e/tests/specs/signup.spec.ts` checks, in all three
   engines, that an identity without an entry (carol at the OIDC fake) and one whose entry is for an
   address the provider has not verified (bob-gh) get the page and no session, that allowed ones sign
