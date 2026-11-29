@@ -113,6 +113,26 @@ lem_foreign_running() {
   [ "$others" != 0 ]
 }
 
+# lem_checkout_gone PATH succeeds only on positive evidence that the checkout
+# at PATH no longer exists: PATH is absolute, and either its parent is a
+# searchable directory in which PATH does not exist, or PATH is a
+# searchable directory without .git. Exit 1: it exists; 2: cannot tell
+# (parent missing or unsearchable, PATH unsearchable, relative).
+lem_checkout_gone() {
+  local p="$1" parent
+  case "$p" in /?*) ;; *) return 2 ;; esac
+  p="${p%/}"
+  parent="$(dirname -- "$p")"
+  if [ -d "$parent" ] && [ -x "$parent" ] && [ ! -e "$p" ] && [ ! -L "$p" ]; then
+    return 0
+  fi
+  if [ -d "$p" ] && [ -x "$p" ]; then
+    [ -e "$p/.git" ] && return 1
+    return 0
+  fi
+  return 2
+}
+
 # lem_builder creates Lem's builder if it does not exist yet.
 # The mark a builder created here carries (an environment variable of its
 # BuildKit container): LEM_BUILDER comes from the environment, so nothing

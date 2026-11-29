@@ -41,9 +41,14 @@
 # org.lem.checkout=<this checkout's path>). Never the builder, never another
 # checkout's. Refuses only while this checkout's own harness is live.
 #
-# --stale: the same, for every checkout that no longer exists: a path named
-# by an org.lem.checkout label (or a compose working directory) that is no
-# longer a git checkout (no .git), as a removed worktree leaves.
+# --stale: the same, for every checkout that no longer exists, on positive
+# evidence only: a path named by an org.lem.checkout label (or a compose
+# working directory) whose parent is a searchable directory without it, or
+# that is a searchable directory without .git (lem_checkout_gone in
+# lib/build.sh). A path it cannot tell about (parent missing or unreadable:
+# another mount namespace, an unmounted volume) is kept, and listed.
+# `--stale --dry-run` is read-only and cheap (a few listings, one inspect):
+# run it any time.
 #
 # Every Docker listing is checked: if one fails, nothing is removed and the
 # script exits 1. --mine and --stale refuse, even with --force, when a
@@ -131,15 +136,25 @@ all_images="$(scan_images)" || exit 1
 all_networks="$(dl network ls --filter "label=$LEM_LABEL" --format "{{.Name}}|{{.Label \"$LEM_CHECKOUT_LABEL\"}}")" || exit 1
 
 # The checkouts in scope (--mine, --stale), one path a line, and their ids.
+# --stale takes a path only on positive evidence that it is gone
+# (lem_checkout_gone); one it cannot tell about is kept, and listed.
 scope=""
+undetermined=""
 case "$mode" in
   mine) scope="$REPO_ROOT" ;;
   stale)
-    scope="$({
+    while read -r p; do
+      [ -n "$p" ] || continue
+      lem_checkout_gone "$p"
+      case $? in
+        0) scope="$scope$p"$'\n' ;;
+        2) undetermined="$undetermined$p"$'\n' ;;
+      esac
+    done < <({
       cut -d'|' -f4 <<<"$all_containers"
       cut -d'|' -f2 <<<"$all_images"
       cut -d'|' -f2 <<<"$all_networks"
-    } | grep -v '^-\?$' | sort -u | while read -r p; do [ -e "$p/.git" ] || echo "$p"; done)" ;;
+    } | grep -v '^-\?$' | sort -u) ;;
 esac
 scope_ids="$(while read -r p; do [ -n "$p" ] && printf '%s' "$p" | sha256sum | cut -c1-8; done <<<"$scope")"
 in_scope() { [ "$mode" = all ] || { [ -n "$1" ] && grep -qxF -- "$1" <<<"$scope"; }; }
@@ -226,7 +241,8 @@ case "$mode" in
   all) echo "e2e-clean will remove (every checkout's):" ;;
   mine) echo "e2e-clean --mine will remove (this checkout's, $REPO_ROOT, id $LEM_CHECKOUT_ID):" ;;
   stale) echo "e2e-clean --stale will remove (checkouts that no longer exist):"
-    list "stale checkouts" "$scope" ;;
+    list "stale checkouts" "$scope"
+    [ -z "$undetermined" ] || list "kept: cannot tell whether these checkouts exist (parent missing or unreadable)" "$undetermined" ;;
 esac
 list "compose projects (containers, volumes, networks)" "$projects"
 list "harness containers" "$labelled_containers"
