@@ -27,6 +27,8 @@ export const SUFFIX = 'u.lem.test';
 export const LOGS = '/logs';
 export const APP_PORT = 8080;
 export const MACHINES = { a: 'machine-a', b: 'machine-b' } as const;
+/** The enroll phase's signed-in browser state, kept for the revoke phase. */
+export const ENROLL_SESSION = '/logs/alice-enroll-session.json';
 export type MachineName = keyof typeof MACHINES;
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -92,6 +94,7 @@ export interface Me {
   user: { id: string; email?: string };
   tenant: { id: string };
   session_id?: string;
+  notices?: { kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
 
 export async function me(page: Page): Promise<Me> {

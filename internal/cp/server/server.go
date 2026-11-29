@@ -210,6 +210,14 @@ func (c *Core) routes() {
 		}
 	})
 
+	// Sign out everywhere (ADR-0007 §3.4) needs a live session and the
+	// Origin rule; the list of sign-ins is read-only.
+	c.HandleCookie("POST /auth/logout-all", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "auth.logout_all.request") {
+			c.Auth.LogoutAll(w, r, p)
+		}
+	})
+	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)

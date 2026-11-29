@@ -674,12 +674,18 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	if len(email) < 3 {
 		email = ""
 	}
+	notices, err := s.notices(r.Context(), p.Tenant.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
 		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
 		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
 		StepUpFresh: s.StepUpFresh(p.Session),
 		CPOrigin:    s.cfg.PublicOrigin,
 		SessionID:   SessionDiscriminator(p.Session.SID),
+		Notices:     notices,
 	})
 }
 

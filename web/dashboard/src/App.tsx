@@ -28,6 +28,8 @@ import { LemContext, type Lem } from '@/app-context';
 import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineView } from '@/components/MachineView';
+import { MachineNotices } from '@/components/MachineNotices';
+import { SessionsPage } from '@/components/SessionsPage';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -151,6 +153,7 @@ function SignedIn({ lem }: { lem: Lem }) {
           {link('/', 'Machines')}
           {link('/workspace', 'Workspace')}
           {link('/enroll', 'Enroll')}
+          {link('/sessions', 'Sign-ins')}
         </nav>
         <span className="ml-auto text-sm text-neutral-600">
           {lem.session.user.name}
@@ -161,9 +164,11 @@ function SignedIn({ lem }: { lem: Lem }) {
         </Button>
       </header>
       <main className="p-4">
+        <MachineNotices notices={lem.session.notices ?? []} />
         {route.name === 'machines' && <MachineList />}
         {route.name === 'machine' && <MachineView machineId={route.machineId} />}
         {route.name === 'enroll' && <EnrollPage />}
+        {route.name === 'sessions' && <SessionsPage />}
         {route.name === 'not-found' && <Alert>Nothing here.</Alert>}
         <WorkspaceView visible={route.name === 'workspace'} />
       </main>
@@ -299,7 +304,20 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   if (ws === null) return <SignedOut retryLogout={retryLogout} providers={cfg.providers} />;
   return (
     <SignedIn
-      lem={{ cfg, api, signaling, session: boot.session, workspace: ws, signOut: () => signOutRef.current() }}
+      lem={{
+        cfg,
+        api,
+        signaling,
+        session: boot.session,
+        workspace: ws,
+        signOut: () => signOutRef.current(),
+        // The CP revokes every session first; this tab then runs its own
+        // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.
+        signOutEverywhere: async () => {
+          await api.logoutAll();
+          signOutRef.current();
+        },
+      }}
     />
   );
 }

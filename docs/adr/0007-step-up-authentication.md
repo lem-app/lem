@@ -310,6 +310,35 @@ Choices made where the text above is silent, and what was checked.
   OIDC issuer and for a github issuer at `https://github.com`, and required (all three, https) for
   a github issuer at any other URL: a fake in the tests, or a GitHub Enterprise Server. Even
   without that check, `Issuer.GitHub()` returns github.com's own endpoints for that issuer URL.
+- **N7. Sign out everywhere** (`POST /auth/logout-all`, `auth.logout_all.request`, empty body)
+  is a cookie route: a live session and the exact `Origin`. It revokes every unrevoked session of
+  the user in one transaction (audit reason `sign_out_everywhere`), then calls the revocation
+  listener for each, which revokes their permits on the hosts and closes their signaling sockets
+  with 4001. It sends no `Set-Cookie`, as a bound logout does not (ADR-0003 §9.4): the cookie it
+  carried is revoked and inert, and a clearing header could end a sign-in this browser made
+  meanwhile. The dashboard then runs its ordinary sign-out, whose bound logout finds the session
+  revoked and answers 204. The button is on the sign-ins page only, behind a confirmation.
+- **N8. Recent sign-ins** (`GET /v1/sessions`, `session.list.response`): live sessions, newest
+  first, at most 100, each by `session_id` (the `sd_` discriminator), `signed_in_at`, `network`
+  and `agent` (both omitted when unknown) and `current`; `provider` (the issuer's display name) is
+  given once for the list, since every session of a user is at one issuer.
+- **N9. The banner's data** is a new optional `notices` member of `me.response`, not an endpoint:
+  the dashboard reads `me.response` on every load, so every session shows it without another
+  request. A notice is a `machine.enrolled` audit event of the tenant in the last 14 days (newest
+  first, at most 20), `rekeyed` when the same enrollment also recorded `machine.key_replaced`,
+  with the machine's current alias, the confirmation time, and the network of the request that
+  approved it (`enrollment.approved`'s client address as a /24 or /48). An approval that was never
+  confirmed added nothing and shows nothing. The banner cannot be dismissed (§3.4 does not ask
+  for it). The harness checks an added machine end to end; a replacement only in Go
+  (`TestB01MachineNotices`), since the harness never replaces a machine.
+- **N10. The allowlist binding (§3.1, A-01) is not built.** ADR-0006 R-2, the sign-up allowlist it
+  amends, is not on trunk, and this branch does not build R-2. `email_verified_trusted` stays a
+  per-issuer configuration field, set on Google and GitHub in the example, ready for it. A-01 is
+  R-2's test.
+- **N11. Review 2's session-state notes** (store-layer refusal of a not fully authenticated session,
+  the routing registry) need a session state, which this design does not have; they apply again
+  if the optional passkey (Appendix A) is built. Its rotation rule holds: every step-up, of either
+  kind, rotates the cookie in the step-up's own transaction.
 
 ---
 

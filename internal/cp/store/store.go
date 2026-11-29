@@ -588,6 +588,61 @@ func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time,
 	return s, err
 }
 
+// LiveSessionsOfUser lists the user's live sessions, newest first, at most
+// limit (ADR-0007 §3.4's recent sign-ins).
+func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Time, limit int) ([]Session, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE user_id = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?
+		ORDER BY created_at DESC, sid LIMIT ?`, userID, unix(now), unix(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// RevokeUserSessions revokes every unrevoked session of the user (sign out
+// everywhere, ADR-0007 §3.4), each with its audit event e, in one
+// transaction, and returns them.
+func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Time, e audit.Event) ([]Session, error) {
+	var out []Session
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE sessions SET revoked_at = ?
+			WHERE user_id = ? AND revoked_at IS NULL RETURNING `+sessionCols, unix(now), userID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			s, err := scanSession(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, s)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, s := range out {
+			ev := e
+			ev.SessionSID, ev.ActorID = s.SID, s.UserID
+			if err := insertAudit(ctx, tx, now, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ---- machines --------------------------------------------------------------
 
 // Machine is an enrolled machine (ADR-0002 §3). Continuity tokens are kept
@@ -696,6 +751,46 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 		return insertAudit(ctx, tx, now, ev)
 	})
 	return changed, err
+}
+
+// MachineNotice is a machine added to a tenant, or re-keyed (a
+// replacement), as the audit recorded its confirmation (ADR-0007 §3.4).
+type MachineNotice struct {
+	MachineID  string
+	Alias      string // the machine's alias now
+	At         time.Time
+	Rekeyed    bool
+	ApproverIP string // the approving request's address; "" if unknown
+}
+
+// MachineNotices returns the tenant's machines confirmed (enrolled or
+// re-keyed) at or after since, newest first, at most limit, each with the
+// address its approval came from. A replacement records machine.enrolled
+// and machine.key_replaced for one enrollment; it is one notice.
+func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, limit int) ([]MachineNotice, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT c.machine_id, m.alias, c.at,
+		EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
+			AND k.enrollment_id = c.enrollment_id AND k.type = 'machine.key_replaced'),
+		coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
+			AND a.enrollment_id = c.enrollment_id AND a.type = 'enrollment.approved' ORDER BY a.id DESC LIMIT 1), '')
+		FROM audit_events c JOIN machines m ON m.id = c.machine_id
+		WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ?
+		ORDER BY c.id DESC LIMIT ?`, tenantID, unix(since), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MachineNotice
+	for rows.Next() {
+		var n MachineNotice
+		var at int64
+		if err := rows.Scan(&n.MachineID, &n.Alias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
+			return nil, err
+		}
+		n.At = fromUnix(at)
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // KeyEverRecorded reports whether any machine ever held pub.

@@ -20,10 +20,14 @@
 // the same host enrols again only as a new machine.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
-import { D, MACHINES, ask, createTerminal, log, machineId, machines, open, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
+import {
+  D, ENROLL_SESSION, MACHINES, ask, createTerminal, log, machineId, machines, me, open, resourceFrame, sessionCookie, signIn, tab, typeIn,
+} from '../lib/lem.ts';
 
-test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page }) => {
-  test.setTimeout(300_000);
+test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page, browser, playwright }) => {
+  // Up to 11 minutes of it may be the wait for the enroll phase's session
+  // to pass the re-authentication window (below).
+  test.setTimeout(1_200_000);
   await signIn(page);
   const old = await machineId(page, 'b');
   const t = await createTerminal(page, old);
@@ -64,20 +68,58 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // lem enroll rewrites the log: wait for a code that is not the first one.
   await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
   const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
-  await page.goto(`${D}/enroll`);
-  if (await page.getByRole('link', { name: 'Confirm it is you' }).isVisible()) {
-    await page.getByRole('link', { name: 'Confirm it is you' }).click();
-    await page.locator('button[data-sub="alice"]').click();
-    await page.goto(`${D}/enroll`);
-  }
-  await page.getByLabel('Code').fill(code);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Name it').fill(MACHINES.b);
-  await page.getByRole('button', { name: 'Approve' }).click();
+
+  // The approval, through the enroll phase's session (ADR-0007 §3.3): its
+  // last callback is over 10 minutes old by now (polled, with a deadline),
+  // so the CP refuses until a re-authentication round trip, which rotates
+  // the cookie and keeps the session.
+  const staleCtx = await browser.newContext({ storageState: ENROLL_SESSION });
+  const sp = await staleCtx.newPage();
+  await sp.goto(D);
+  const fresh = async () => ((await (await sp.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
+  await expect.poll(fresh, { timeout: 11 * 60_000, intervals: [5_000] }).toBe(false);
+  const staleMe = await me(sp);
+  const refused = await sp.request.post(`${D}/v1/enrollments/approve`, {
+    headers: { Origin: D },
+    data: { user_code: 'BCDFGHJK', enrollment_id: 'enr_00000000000000000000000000', tenant_id: staleMe.tenant.id, alias: 'x' },
+  });
+  expect(refused.status(), `${SECURE} an approval past the window was not refused`).toBe(401);
+  expect(((await refused.json()) as { code: string }).code).toBe('reauth_required');
+  await sp.goto(`${D}/enroll`);
+  const confirmIt = sp.getByRole('link', { name: 'Confirm it is you' });
+  await expect(confirmIt).toBeVisible();
+  await expect(sp.getByLabel('Code'), `${SECURE} the approval page offered a code past the window`).toHaveCount(0);
+  const cookieBefore = await sessionCookie(staleCtx);
+  await confirmIt.click();
+  await sp.locator('button[data-sub="alice"]').click();
+  await expect(sp).toHaveURL(`${D}/enroll`);
+  expect(await fresh(), 'fresh after the round trip').toBe(true);
+  expect(await sessionCookie(staleCtx), `${SECURE} the re-authentication did not rotate the cookie`).not.toBe(cookieBefore);
+  expect((await me(sp)).session_id, 'the re-authentication kept the session').toBe(staleMe.session_id);
+  const oldCookie = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `__Host-lem_session=${cookieBefore}` } });
+  expect((await oldCookie.get(`${D}/v1/me`)).status(), `${SECURE} the cookie from before the round trip still works`).toBe(401);
+  await oldCookie.dispose();
+
+  await sp.getByLabel('Code').fill(code);
+  await sp.getByRole('button', { name: 'Continue' }).click();
+  await sp.getByLabel('Name it').fill(MACHINES.b);
+  await sp.getByRole('button', { name: 'Approve' }).click();
   await expect.poll(() => log('b-enroll.log'), { timeout: 60_000 }).toContain('Enrolled as machine');
   await expect
     .poll(async () => (await machines(page)).filter((m) => m.alias === MACHINES.b && m.status === 'active' && m.online).map((m) => m.machine_id), { timeout: 90_000 })
     .toHaveLength(1);
   const now = (await machines(page)).find((m) => m.alias === MACHINES.b && m.status === 'active');
   expect(now?.machine_id, 'a new machine, not the removed one').not.toBe(old);
+
+  // B-01 (ADR-0007 §3.4): another live session of the owner, this spec's
+  // own, shows the banner for the machine just added, with the network the
+  // approval came from (this lane's /24).
+  const notice = (await me(page)).notices?.find((n) => n.machine_id === now?.machine_id);
+  expect(notice, `${SECURE} no notice for the machine added`).toMatchObject({ kind: 'added', alias: MACHINES.b });
+  expect(notice?.network ?? '').toMatch(/^172\.30\.\d+\.0\/24$/);
+  await page.goto(D);
+  const banner = page.getByRole('list', { name: 'Machines added or re-keyed' });
+  await expect(banner.getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` }), `${SECURE} the banner does not show the machine added`).toHaveCount(2);
+  await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
+  await staleCtx.close();
 });

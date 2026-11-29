@@ -27,6 +27,8 @@ export interface Lem {
   session: MeResponse;
   workspace: Workspace;
   signOut: () => void;
+  /** Revokes every session of the user, then signs this tab out (ADR-0007 §3.4). */
+  signOutEverywhere: () => Promise<void>;
 }
 
 export const LemContext = createContext<Lem | null>(null);

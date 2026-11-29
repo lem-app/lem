@@ -50,6 +50,38 @@ test('sign-in with GitHub is its own account, not linked to the same email at th
   await oidc.close();
 });
 
+test('sign out everywhere: the recent sign-ins, then every session of the user ends, and only theirs', async ({ browser }) => {
+  // Bob, so that the machines' owner keeps her sessions for the later phases.
+  const one = await browser.newContext();
+  const p1 = await one.newPage();
+  await signIn(p1, 'bob');
+  const two = await browser.newContext();
+  const p2 = await two.newPage();
+  await signIn(p2, 'bob');
+  const alice = await browser.newContext();
+  const pa = await alice.newPage();
+  await signIn(pa, 'alice');
+
+  await p1.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Sign-ins' }).click();
+  const list = p1.getByRole('list', { name: 'Sessions' });
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await expect(list.getByRole('listitem').filter({ hasText: (await me(p1)).session_id ?? '?' })).toContainText('This session');
+  await expect(list.getByRole('listitem').filter({ hasText: (await me(p2)).session_id ?? '?' })).not.toContainText('This session');
+  await expect(list).toContainText('172.30.');
+
+  await p1.getByRole('button', { name: 'Sign out everywhere' }).click();
+  const start = Date.now();
+  await p1.getByRole('alertdialog', { name: 'Sign out everywhere' }).getByRole('button', { name: 'Sign out of every session' }).click();
+  // This tab runs its own sign-out; the other browser's session is gone too.
+  await expect(p1.getByRole('link', { name: PROVIDERS.idp })).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => (await p2.request.get(`${D}/v1/me`)).status(), { timeout: 5_000, message: `${SECURE} bob's other session outlived sign out everywhere` })
+    .toBe(401);
+  console.log(`other session ended ${Date.now() - start} ms after sign out everywhere`);
+  expect((await pa.request.get(`${D}/v1/me`)).status(), `${SECURE} sign out everywhere ended another user's session`).toBe(200);
+  for (const c of [one, two, alice]) await c.close();
+});
+
 test('a GitHub re-authentication rotates the cookie and keeps the session', async ({ page, context, playwright }) => {
   await signIn(page, 'alice-gh');
   const before = await sessionCookie(context);
