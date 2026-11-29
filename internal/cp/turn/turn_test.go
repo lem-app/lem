@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package turn_test
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base32"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/turn"
+)
+
+const secret = "turn-secret-0123456789abcdef0123456789"
+
+// Two user IDs in Lem's form (internal/cp/token: "u_" + 26 Crockford).
+const (
+	alice = "u_01J00000000000000000000ALC"
+	bob   = "u_01J00000000000000000000B0B"
+)
+
+// stage 2's grammar for the username (ADR-0006 Appendix C.3).
+var usernameRe = regexp.MustCompile(`^(\d+):([a-z2-7]{16})$`)
+
+func mint(t *testing.T, m *turn.Minter, user, machine string) (expiry int64, handle string) {
+	t.Helper()
+	ice, err := m.ICEServers(user, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ice {
+		if s.Username == "" {
+			continue
+		}
+		g := usernameRe.FindStringSubmatch(s.Username)
+		if g == nil {
+			t.Fatalf("username %q is not <expiry>:<16 base32>", s.Username)
+		}
+		if s.Credential != turn.Credential(secret, s.Username) {
+			t.Fatalf("credential %q for %q", s.Credential, s.Username)
+		}
+		expiry, _ = strconv.ParseInt(g[1], 10, 64)
+		return expiry, g[2]
+	}
+	t.Fatalf("no TURN entry in %+v", ice)
+	return 0, ""
+}
+
+// SECURE (ADR-0006 §3.6, stage 1): coturn's user-quota keys on the
+// username minus its timestamp, so the part after the colon must name the
+// user: the same for every one of a user's connections, on any machine
+// and at any time, and different for another user. Per-connection names
+// (the earlier "<expiry>:<cid>") would give every credential, harvested
+// or not, a quota of its own.
+func TestHandleIsPerUser(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478?transport=udp"}, Secret: secret, TTL: 10 * time.Minute},
+		func() time.Time { return now })
+	e1, a1 := mint(t, m, alice, "m_one")
+	now = now.Add(7 * time.Minute)
+	e2, a2 := mint(t, m, alice, "m_two")
+	_, b1 := mint(t, m, bob, "m_one")
+	if a1 != a2 {
+		t.Fatalf("SECURE: one user's connections have handles %q and %q", a1, a2)
+	}
+	if e2-e1 != 7*60 {
+		t.Fatalf("expiries %d, %d: want each mint's own", e1, e2)
+	}
+	if a1 == b1 {
+		t.Fatalf("SECURE: alice and bob share the handle %q", a1)
+	}
+	if a1 != turn.Handle(secret, alice) || b1 != turn.Handle(secret, bob) {
+		t.Fatal("the minted handle is not Handle(secret, user)")
+	}
+	// Many users: no two share a handle (80 bits; a collision here would be
+	// a derivation that ignores most of the ID).
+	seen := map[string]string{}
+	for i := 0; i < 5000; i++ {
+		u := "u_01J" + strings.Repeat("0", 17) + strconv.FormatInt(int64(100000+i), 10)[:6]
+		h := turn.Handle(secret, u)
+		if o, ok := seen[h]; ok {
+			t.Fatalf("SECURE: %s and %s share the handle %s", o, u, h)
+		}
+		seen[h] = u
+	}
+}
+
+// SECURE: the handle does not reveal the user ID. It is keyed (another
+// secret gives another handle, so it cannot be recomputed from the ID
+// alone), it holds no encoding of the ID (no run of the ID's characters,
+// and it is not any base32 of it), and it is exactly the derivation ADR-0006
+// §3.6 fixes, which stage 2's table and meter depend on.
+func TestHandleHidesTheUserID(t *testing.T) {
+	h := turn.Handle(secret, alice)
+	if len(h) != turn.HandleLen || !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(h) {
+		t.Fatalf("handle %q", h)
+	}
+	if turn.Handle("another-secret-0123456789abcdef0123", alice) == h {
+		t.Fatal("SECURE: the handle does not depend on the secret, so anyone can compute it from the ID")
+	}
+	lower := strings.ToLower(alice)
+	for i := 0; i+4 <= len(lower); i++ {
+		if strings.Contains(h, lower[i:i+4]) {
+			t.Fatalf("SECURE: handle %q contains %q of the user ID", h, lower[i:i+4])
+		}
+	}
+	for _, enc := range []*base32.Encoding{base32.StdEncoding, base32.HexEncoding} {
+		plain := strings.ToLower(enc.WithPadding(base32.NoPadding).EncodeToString([]byte(alice)))
+		if strings.HasPrefix(plain, h) || strings.Contains(plain, h[:8]) {
+			t.Fatalf("SECURE: handle %q is a base32 encoding of the user ID", h)
+		}
+	}
+	// The derivation itself, computed independently.
+	k := hmac.New(sha256.New, []byte(secret))
+	k.Write([]byte("lem relay handle v1"))
+	mac := hmac.New(sha256.New, k.Sum(nil))
+	mac.Write([]byte(alice))
+	want := strings.ToLower(base32.StdEncoding.EncodeToString(mac.Sum(nil)))[:16]
+	if h != want {
+		t.Fatalf("Handle = %q, want %q (ADR-0006 §3.6)", h, want)
+	}
+}
+
+// Without a secret no TURN entry is minted, so no handle leaves the CP.
+func TestNoSecretNoHandle(t *testing.T) {
+	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478"}, TTL: time.Minute}, nil)
+	ice, err := m.ICEServers(alice, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ice {
+		if s.Username != "" || s.Credential != "" {
+			t.Fatalf("minted without a secret: %+v", s)
+		}
+	}
+}
