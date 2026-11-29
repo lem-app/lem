@@ -70,7 +70,10 @@
 # key ID are still checked here.
 #
 # The whole script is the body of main, called on its last line, so a
-# truncated download (curl | sh) executes nothing.
+# truncated download (curl | sh) executes nothing. The call is a brace
+# group, `{ main "$@"; }`, so that no prefix of that line runs either: a
+# bare `main "$@"` cut after `main` would run the script without its
+# arguments.
 # ---------------------------------------------------------------------------
 
 main() {
@@ -190,6 +193,16 @@ main() {
 	need awk mawk gawk
 	need grep grep grep
 	need sed sed sed
+
+	# lem install refuses a machine without a systemd user manager (ADR-0005
+	# §6.3); say so before anything is downloaded or written.
+	command -v systemctl >/dev/null 2>&1 || die "systemd is required: Lem runs under systemd --user (systemctl not found)"
+	st="$(systemctl --user is-system-running 2>/dev/null)"
+	case "$st" in
+	'' | offline | unknown)
+		die "no systemd user manager answers (systemctl --user is-system-running: ${st:-nothing}). Lem needs systemd --user: log in through a normal session (on WSL2 enable systemd in /etc/wsl.conf)"
+		;;
+	esac
 
 	openssl_ok=no
 	openssl_why='openssl is not installed'
@@ -405,4 +418,4 @@ main() {
 	exit "$rc"
 }
 
-main "$@"
+{ main "$@"; }

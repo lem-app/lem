@@ -49,7 +49,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	if opt.From == "" {
 		return refuse(ErrLayout, "lem install needs --from DIR: a directory holding lem-release.txt, its .minisig and the tarball",
-			"fetching releases by URL is not built yet")
+			"to fetch and install the latest release, run install.sh (curl -fsSL https://lem.gg/install.sh | sh): over an installed Lem it updates it")
 	}
 	if !filepath.IsAbs(opt.From) {
 		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
