@@ -36,6 +36,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -522,15 +523,38 @@ func (s *Service) oidcIdentity(ctx context.Context, p *provider, code string, a 
 func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
+	iss, _ := s.cfg.Issuer(a.IssuerSlug) // the callback path's issuer, checked in Callback
+	// The sign-up gate (ADR-0006 §7.2): checked on every sign-in, inside
+	// the transaction that would create the user, so a refusal writes no
+	// user, tenant or binding. A refusal changes no cookie either: a session
+	// the browser holds stays as it was.
 	u, _, _, err := s.db.SignInUser(ctx, store.Identity{
 		Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: c.EmailVerified, DisplayName: c.Name,
-	}, token.NewID("u", now), token.NewID("t", now), "Personal", now)
+	}, store.Admission{Open: s.cfg.SignUp == config.SignUpOpen, EmailTrusted: iss.EmailVerifiedTrusted},
+		token.NewID("u", now), token.NewID("t", now), "Personal", now)
+	if errors.Is(err, store.ErrNotInvited) {
+		// Bounded: the store keeps the newest audit.MaxSignUpRefusals.
+		if err := s.db.RecordSignUpRefused(ctx, audit.Event{Type: audit.SignUpRefused, Reason: "not_invited", ClientIP: ip},
+			audit.MaxSignUpRefusals); err != nil {
+			slog.Error("cp: audit", "err", err)
+		}
+		// The (iss, sub) is what the operator copies into `admin allow`
+		// (ADR-0006 §7.2: also how the owner bootstraps). No email: an
+		// email entry is the operator's own knowledge.
+		slog.Info("cp: sign-up refused, no allowlist entry; to admit it: lem-control admin allow PROVIDER ISSUER SUBJECT",
+			"provider", iss.Slug, "issuer", c.Issuer, "subject", c.Subject, "email_verified", c.EmailVerified)
+		noAccess(w, iss.DisplayName, false)
+		return
+	}
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
 	if !u.Active() {
-		fail(audit.SignInFailed, "user.disabled", u.ID, "")
+		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "user.disabled", ActorID: u.ID, ClientIP: ip}); err != nil {
+			slog.Error("cp: audit", "err", err)
+		}
+		noAccess(w, iss.DisplayName, true)
 		return
 	}
 	// A sign-in always gets a new session cookie (N-03). A live session
@@ -570,6 +594,26 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	}
 	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
+}
+
+// noAccess is the page a refused sign-in ends on: plain HTML, with no
+// script, style or other origin, and nothing of the provider's answer.
+func noAccess(w http.ResponseWriter, provider string, disabled bool) {
+	p := html.EscapeString(provider)
+	title, body := "Not invited yet", "Lem is invite-only for now, and the "+p+" account you signed in with "+
+		"is not on the list. Nothing was created for it. If you expected access, ask the person who runs "+
+		"this Lem to allow your account, then sign in again."
+	if disabled {
+		title, body = "No access", "The "+p+" account you signed in with no longer has access to this Lem. "+
+			"Ask the person who runs it if you think that is a mistake."
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'none'")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
+		`<title>` + title + `</title><h1>` + title + `</h1><p>` + body + `</p>` +
+		`<p><a href="/">Back to the sign-in page</a></p>` + "\n"))
 }
 
 func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,

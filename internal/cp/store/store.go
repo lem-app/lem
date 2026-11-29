@@ -48,6 +48,7 @@ var (
 	ErrTooManyPending = errors.New("store: too many pending")
 	ErrCodeTaken      = errors.New("store: user code collision")
 	ErrKeyWithdrawn   = errors.New("store: signing key was withdrawn")
+	ErrNotInvited     = errors.New("store: no allowlist entry admits this identity")
 )
 
 // DB is the control plane's database.
@@ -157,10 +158,10 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 		return err
 	}
 	_, err := ex.ExecContext(ctx, `INSERT INTO audit_events
-		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, client_ip, reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		unix(at), string(e.Type), nullStr(e.ActorID), nullStr(e.TenantID), nullStr(e.MachineID),
-		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.ClientIP), nullStr(e.Reason))
+		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.Entry), nullStr(e.ClientIP), nullStr(e.Reason))
 	if err != nil {
 		return fmt.Errorf("store: audit: %w", err)
 	}
@@ -179,7 +180,7 @@ type AuditRecord struct {
 func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, at, type,
 		coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
-		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''),
+		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''), coalesce(allowlist_id,''),
 		coalesce(client_ip,''), coalesce(reason,'')
 		FROM audit_events WHERE ? = '' OR type = ? ORDER BY id`, string(typ), string(typ))
 	if err != nil {
@@ -192,7 +193,7 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 		var at int64
 		var t string
 		if err := rows.Scan(&r.ID, &at, &t, &r.ActorID, &r.TenantID, &r.MachineID,
-			&r.Enrollment, &r.SessionSID, &r.KID, &r.ClientIP, &r.Reason); err != nil {
+			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason); err != nil {
 			return nil, err
 		}
 		r.At, r.Type = fromUnix(at), audit.Type(t)
@@ -248,14 +249,23 @@ type Identity struct {
 	DisplayName   string
 }
 
-// SignInUser finds the user for (iss, sub) or creates it with its personal
-// tenant and owner membership, in one transaction, and refreshes the
-// display fields. created reports a new user.
-func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
+// SignInUser admits the identity (Admission), then finds the user for
+// (iss, sub) or creates it with its personal tenant and owner membership,
+// and refreshes the display fields, all in one transaction. created reports
+// a new user. An identity the allowlist refuses gets ErrNotInvited and the
+// transaction writes nothing: no user, no tenant, no binding.
+func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
-		var uid string
-		switch err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE issuer = ? AND subject = ?`,
-			id.Issuer, id.Subject).Scan(&uid); {
+		entry, bound, err := admit(ctx, tx, id, adm, now)
+		if err != nil {
+			return err
+		}
+		if entry == "" && !adm.Open {
+			return ErrNotInvited
+		}
+		var uid, status string
+		switch err := tx.QueryRowContext(ctx, `SELECT id, status FROM users WHERE issuer = ? AND subject = ?`,
+			id.Issuer, id.Subject).Scan(&uid, &status); {
 		case errors.Is(err, sql.ErrNoRows):
 			created = true
 			uid = newUserID
@@ -273,7 +283,7 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID
 				VALUES (?, ?, 'owner', ?)`, newTenantID, uid, unix(now)); err != nil {
 				return err
 			}
-			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserCreated, ActorID: uid, TenantID: newTenantID}); err != nil {
+			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserCreated, ActorID: uid, TenantID: newTenantID, Entry: entry}); err != nil {
 				return err
 			}
 		case err != nil:
@@ -283,8 +293,22 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID
 				WHERE id = ?`, id.Email, id.EmailVerified, id.DisplayName, uid); err != nil {
 				return err
 			}
+			// Only `admin disallow` disables a user, and it removes the user's
+			// entries; an entry matching again is the operator's allow.
+			if status != "active" && entry != "" {
+				if _, err := tx.ExecContext(ctx, `UPDATE users SET status = 'active' WHERE id = ?`, uid); err != nil {
+					return err
+				}
+				if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserEnabled, ActorID: uid, Entry: entry}); err != nil {
+					return err
+				}
+			}
 		}
-		var err error
+		if bound {
+			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.AllowlistBound, ActorID: uid, Entry: entry}); err != nil {
+				return err
+			}
+		}
 		if u, err = userByID(ctx, tx, uid); err != nil {
 			return err
 		}

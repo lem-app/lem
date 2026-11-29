@@ -46,6 +46,40 @@ func open(t *testing.T, path string) *store.DB {
 	return db
 }
 
+// `lem-control admin` opens the database beside the server, and either may
+// be first on a new file or after an upgrade: concurrent Opens migrate once
+// and all succeed (each step is re-checked under the write lock).
+func TestConcurrentOpensMigrateOnce(t *testing.T) {
+	for round := range 5 {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("cp%d.db", round))
+		var wg sync.WaitGroup
+		errs := make(chan error, 6)
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				db, err := store.Open(context.Background(), path)
+				if err == nil {
+					db.Close()
+				}
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		var n int
+		if err := open(t, path).SQL().QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil ||
+			n != len(store.Migrations()) {
+			t.Fatalf("round %d: %d migrations recorded (%v)", round, n, err)
+		}
+	}
+}
+
 type applied struct {
 	Version int
 	Name    string
@@ -97,7 +131,7 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	if err != nil || v != len(store.Migrations()) {
 		t.Fatalf("version %d %v", v, err)
 	}
-	want := []string{"audit_events", "enrollments", "inventories", "login_attempts", "machine_keys", "machines",
+	want := []string{"allowlist", "audit_events", "enrollments", "inventories", "login_attempts", "machine_keys", "machines",
 		"memberships", "schema_migrations", "sessions", "signing_keys", "tenants", "users"}
 	if got := tables(t, db); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables %v", got)
@@ -119,7 +153,7 @@ func TestMigrationsRerunIsNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, "u_1", "t_1", "Personal", time.Unix(1, 0)); err != nil {
+	if _, _, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, store.Admission{Open: true}, "u_1", "t_1", "Personal", time.Unix(1, 0)); err != nil {
 		t.Fatal(err)
 	}
 	before := history(t, db)
@@ -279,7 +313,7 @@ func TestOpenRefusesNewerDatabase(t *testing.T) {
 func approvedEnrollment(t *testing.T, db *store.DB, now time.Time) ed25519.PublicKey {
 	t.Helper()
 	ctx := context.Background()
-	u, tn, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, "u_1", "t_1", "Personal", now)
+	u, tn, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, store.Admission{Open: true}, "u_1", "t_1", "Personal", now)
 	if err != nil {
 		t.Fatal(err)
 	}
