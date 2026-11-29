@@ -49,7 +49,7 @@ args=(--profile acme run --rm --no-deps)
 if [ "$LEM_ROLE" = turn ]; then args+=(--service-ports); fi
 lego_args=()
 # A DNS provider other than Route 53 (self-hosters): its credentials, as
-# lego's dotenv file, 0600 uid 101, mounted with the other lego secrets.
+# lego's dotenv file, 0600 uid 64101, mounted with the other lego secrets.
 if [ "$LEM_ROLE" = cp ] && [ -f "$LEM_ETC/secrets/lego/lego.env" ]; then lego_args+=(--env-file /run/secrets/lego.env); fi
 lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@"
 after="$(digest)"

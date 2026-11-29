@@ -9,7 +9,7 @@
 # them empty.
 #
 # coturn is the one container with host networking, as the ADR requires:
-# 840 relay ports and UDP 3478 behind a stable address. It runs as nobody
+# 840 relay ports and UDP 3478 behind a stable address. It runs as uid 64534
 # with one capability, NET_BIND_SERVICE, and no other: the image's
 # turnserver carries that file capability, and with it outside the bounding
 # set the kernel refuses to execute the binary at all (measured: "exec
@@ -47,7 +47,7 @@ services:
   coturn:
     <<: *hardening
     image: ${COTURN_IMAGE:?from deploy/pins.env}
-    user: "65534:65534"
+    user: "64534:64534"
     network_mode: host
     cap_add: [NET_BIND_SERVICE]
     entrypoint: ["sh", "/etc/lem-turn/coturn-entrypoint.sh", "/etc/lem-coturn/turnserver.conf"]
@@ -63,14 +63,14 @@ services:
       # template).
       - { type: bind, source: ., target: /etc/lem-turn, read_only: true }
       - { type: bind, source: ../coturn, target: /etc/lem-coturn, read_only: true }
-      # turn-secret: the control plane's TURN secret, 0600, uid 65534.
+      # turn-secret: the control plane's TURN secret, 0600, uid 64534.
       - { type: bind, source: /etc/lem/secrets/turn, target: /run/secrets, read_only: true }
-      # lego's certificates (turn.crt, turn.key: 0600, uid 65534).
+      # lego's certificates (turn.crt, turn.key: 0600, uid 64534).
       - { type: bind, source: /var/lib/lem/lego/certificates, target: /etc/coturn/tls, read_only: true }
       - *gate
     tmpfs:
       # The rendered configuration (it holds the secret): 0600 in here.
-      - /tmp:uid=65534,gid=65534,mode=0700,size=8m
+      - /tmp:uid=64534,gid=64534,mode=0700,size=8m
     # coturn's own default is ~10 s to close sessions on SIGTERM.
     stop_grace_period: 15s
     mem_limit: 256m
@@ -81,7 +81,7 @@ services:
   warn:
     <<: *hardening
     image: ${NGINX_IMAGE:?from deploy/pins.env}
-    user: "101:101"
+    user: "64101:64101"
     ports: ["${LEM_WARN_PORT:-9201}:9201"]
     networks: [public]
     command: ["nginx", "-c", "/etc/lem-nginx/nginx.conf", "-g", "daemon off;"]
@@ -93,8 +93,8 @@ services:
       - { type: bind, source: ../nginx, target: /etc/lem-nginx, read_only: true }
       - *gate
     tmpfs:
-      - /tmp:uid=101,gid=101,mode=0700,size=1m
-      - /etc/nginx/conf.d:uid=101,gid=101,mode=0755,size=1m
+      - /tmp:uid=64101,gid=64101,mode=0700,size=1m
+      - /etc/nginx/conf.d:uid=64101,gid=64101,mode=0755,size=1m
     mem_limit: 32m
     pids_limit: 32
 
@@ -107,7 +107,7 @@ services:
     profiles: [acme]
     restart: "no"
     # coturn's uid: the key lego writes (0600) is readable by coturn only.
-    user: "65534:65534"
+    user: "64534:64534"
     ports: ["80:8080"]
     networks: [acme]
     environment:
@@ -123,6 +123,6 @@ services:
     volumes:
       - { type: bind, source: /var/lib/lem/lego, target: /data }
     tmpfs:
-      - /tmp:uid=65534,gid=65534,mode=0700,size=16m
+      - /tmp:uid=64534,gid=64534,mode=0700,size=16m
     mem_limit: 192m
     pids_limit: 128

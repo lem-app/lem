@@ -9,6 +9,8 @@
 #
 # bootcmd runs early in boot, before docker.service, and cloud-init-per
 # makes it run once for this new instance (not again at later reboots).
+# A second barrier: lem-gate.service (deploy/bin/lem-gate-boot) closes the
+# gate on any new instance id with or without this script.
 # It removes the restore gate /etc/lem/enabled: every long-running
 # container bind-mounts it without creating it, so Docker cannot start
 # nginx or lem-control from the snapshot, and lem-up, lem-renew,

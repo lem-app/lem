@@ -59,8 +59,8 @@ services:
   nginx:
     <<: *hardening
     image: ${NGINX_IMAGE:?from deploy/pins.env}
-    user: "101:101"
-    # nginx binds 80 and 443 itself, as uid 101 with no capability: this
+    user: "64101:64101"
+    # nginx binds 80 and 443 itself, as uid 64101 with no capability: this
     # sysctl is its own network namespace's, not the host's.
     sysctls: { net.ipv4.ip_unprivileged_port_start: 80 }
     ports: ["80:80", "443:443"]
@@ -77,15 +77,15 @@ services:
     volumes:
       # The bundle's deploy/nginx: nginx.conf, lem-proxy.inc, templates/.
       - { type: bind, source: ../nginx, target: /etc/lem-nginx, read_only: true }
-      # lego's certificates (cp.crt, cp.key: 0600, uid 101), never its
+      # lego's certificates (cp.crt, cp.key: 0600, uid 64101), never its
       # account key or the Route 53 key.
       - { type: bind, source: /var/lib/lem/lego/certificates, target: /etc/nginx/tls, read_only: true }
       - *gate
     tmpfs:
-      - /tmp:uid=101,gid=101,mode=0700,size=64m
-      - /etc/nginx/conf.d:uid=101,gid=101,mode=0755,size=1m
+      - /tmp:uid=64101,gid=64101,mode=0700,size=64m
+      - /etc/nginx/conf.d:uid=64101,gid=64101,mode=0755,size=1m
       # /run/lem/warning: the self-check's flag (/healthz answers 503).
-      - /run/lem:uid=101,gid=101,mode=0755,size=1m
+      - /run/lem:uid=64101,gid=64101,mode=0755,size=1m
     mem_limit: 192m
     pids_limit: 256
     # No depends_on: nginx finds lem-control by name at each request (502
@@ -152,7 +152,7 @@ services:
     profiles: [acme]
     restart: "no"
     # nginx's uid: the key lego writes (0600) is readable by nginx only.
-    user: "101:101"
+    user: "64101:64101"
     networks: [acme]
     environment:
       LEGO_PATH: /data
@@ -172,10 +172,10 @@ services:
       AWS_SDK_LOAD_CONFIG: "false"
       AWS_EC2_METADATA_DISABLED: "true"
     volumes:
-      # aws-credentials: the Route 53 key, 0600, uid 101.
+      # aws-credentials: the Route 53 key, 0600, uid 64101.
       - { type: bind, source: /etc/lem/secrets/lego, target: /run/secrets, read_only: true }
       - { type: bind, source: /var/lib/lem/lego, target: /data }
     tmpfs:
-      - /tmp:uid=101,gid=101,mode=0700,size=16m
+      - /tmp:uid=64101,gid=64101,mode=0700,size=16m
     mem_limit: 256m
     pids_limit: 128

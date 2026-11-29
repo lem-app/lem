@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The self-check failed (lem-selfcheck.service's OnFailure=, review
+# deploy-bundle-1 S2): raise the same signal a warning raises, so that a
+# self-check that cannot run (a broken lem.env, Docker, the metadata, a
+# script error) pages instead of leaving the health checks green:
+#   CP:   the /healthz flag in nginx (503);
+#   TURN: the warning listener stopped.
+# It reads no lem.env (that may be what failed): it finds the containers by
+# their compose labels, in the projects LEM_PROJECTS names (default
+# "lem-cp lem-turn"). The next good self-check clears the signal.
+# ---------------------------------------------------------------------------
+set -uo pipefail
+rc=0
+for p in ${LEM_PROJECTS:-lem-cp lem-turn}; do
+  nginx="$(docker ps -q --filter "label=com.docker.compose.project=$p" --filter "label=com.docker.compose.service=nginx")"
+  for c in $nginx; do
+    docker exec "$c" sh -c 'printf "%s\n" "the self-check failed" >/run/lem/warning' || rc=1
+  done
+  warn="$(docker ps -q --filter "label=com.docker.compose.project=$p" --filter "label=com.docker.compose.service=warn")"
+  for c in $warn; do docker stop "$c" >/dev/null || rc=1; done
+done
+echo "lem-signal-failure: the self-check failed; the warning signal is raised" >&2
+command -v logger >/dev/null 2>&1 && logger -t lem -- "WARNING: the self-check failed; the warning signal is raised" || true
+exit "$rc"

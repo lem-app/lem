@@ -163,6 +163,44 @@ lem_compose() { "${LEM_COMPOSE[@]}" "$@"; }
 # lem_gate_open: the restore gate is in place (not mid-restore).
 lem_gate_open() { [ -d "$LEM_GATE" ]; }
 
+# The instance id the gate was opened on (provision.sh, lem-restore), and
+# where cloud-init's local stage writes the current one before the network
+# (and so before Docker) is up. A host without cloud-init has neither:
+# "none" on both sides, and the gate stays as it is.
+LEM_INSTANCE_ID_FILE="${LEM_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}"
+LEM_RECORDED_ID_FILE="${LEM_RECORDED_ID_FILE:-$LEM_ETC/instance-id}"
+lem_current_instance_id() { cat "$LEM_INSTANCE_ID_FILE" 2>/dev/null || echo none; }
+
+# lem_gate_close REASON / lem_gate_reopen: remove or restore the gate.
+# LEM_GATE_HOOK, if set, runs after either with "close" or "open" (the
+# bundle test mirrors the gate into its volume with it; unset on a host).
+lem_gate_close() {
+  rm -rf "$LEM_GATE"
+  printf '%s\n' "restore in progress ($1): run /opt/lem/deploy/bin/lem-restore (docs/operations/backup-restore.md)" \
+    >"$LEM_ETC/RESTORE-IN-PROGRESS"
+  if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" close; fi
+}
+lem_gate_reopen() {
+  install -d -m 0755 "$LEM_GATE"
+  lem_current_instance_id >"$LEM_RECORDED_ID_FILE.new" && mv "$LEM_RECORDED_ID_FILE.new" "$LEM_RECORDED_ID_FILE"
+  rm -f "$LEM_ETC/RESTORE-IN-PROGRESS"
+  if [ -n "${LEM_GATE_HOOK:-}" ]; then "$LEM_GATE_HOOK" open; fi
+}
+
+# The container uids (dedicated: provision.sh refuses a host account that
+# holds one of them, so that no host process owns a secret by accident).
+LEM_UID_CONTROL=10001 LEM_UID_NGINX=64101 LEM_UID_TURN=64534
+
+# lem_stop_service SERVICE: stop that service's container by its compose
+# labels: works without lem.env's compose interpolation (the byte stop and
+# the failure signal must act even when the addresses cannot be had).
+lem_stop_service() {
+  local ids
+  ids="$(docker ps -q --filter "label=com.docker.compose.project=$LEM_PROJECT" \
+    --filter "label=com.docker.compose.service=$1")" || return 1
+  [ -z "$ids" ] || docker stop $ids >/dev/null
+}
+
 # lem_running SERVICE: its container is running.
 lem_running() {
   local id
@@ -173,17 +211,31 @@ lem_running() {
 # lem_turn_addresses fills LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP from
 # the instance metadata (IMDSv2) when lem.env leaves them empty, and
 # exports them for compose. A rebuilt instance has a new private address,
-# so this runs at every start (ADR-0006 §3.1).
+# so this runs at every start (ADR-0006 §3.1). The last good answer is kept
+# (LEM_STATE_DIR/turn-addresses) for this boot: a metadata blip then costs
+# nothing, and a rebuilt instance never reuses an old one (new instance id).
 lem_turn_addresses() {
   [ "$LEM_ROLE" = turn ] || return 0
+  local cache="$LEM_STATE_DIR/turn-addresses" id
+  id="$(lem_current_instance_id)"
   if [ -z "${LEM_TURN_PUBLIC_IP:-}" ] || [ -z "${LEM_TURN_PRIVATE_IP:-}" ]; then
-    local tok md=http://169.254.169.254/latest
-    tok="$(curl -fsS -m 3 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')" ||
-      lem_die "no instance metadata: set LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP in $LEM_ENV"
-    [ -n "${LEM_TURN_PUBLIC_IP:-}" ] ||
-      LEM_TURN_PUBLIC_IP="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/public-ipv4")"
-    [ -n "${LEM_TURN_PRIVATE_IP:-}" ] ||
-      LEM_TURN_PRIVATE_IP="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/local-ipv4")"
+    local tok md=http://169.254.169.254/latest pub="" priv=""
+    if tok="$(curl -fsS -m 3 -X PUT "$md/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null)"; then
+      pub="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/public-ipv4" 2>/dev/null || true)"
+      priv="$(curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $tok" "$md/meta-data/local-ipv4" 2>/dev/null || true)"
+    fi
+    if [ -z "$pub" ] || [ -z "$priv" ]; then
+      if [ -f "$cache" ] && read -r cid pub priv <"$cache" && [ "$cid" = "$id" ]; then
+        lem_say "no instance metadata now: using this instance's last addresses ($pub $priv)"
+      else
+        lem_die "no instance metadata: set LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP in $LEM_ENV"
+      fi
+    fi
+    [ -n "${LEM_TURN_PUBLIC_IP:-}" ] || LEM_TURN_PUBLIC_IP="$pub"
+    [ -n "${LEM_TURN_PRIVATE_IP:-}" ] || LEM_TURN_PRIVATE_IP="$priv"
+  fi
+  if install -d -m 0700 "$LEM_STATE_DIR" 2>/dev/null; then
+    printf '%s %s %s\n' "$id" "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >"$cache" 2>/dev/null || true
   fi
   lem_need LEM_TURN_PUBLIC_IP "$LEM_RE_IPV4" "an IPv4 address (or empty, for the instance metadata)"
   lem_need LEM_TURN_PRIVATE_IP "$LEM_RE_IPV4" "an IPv4 address (or empty, for the instance metadata)"

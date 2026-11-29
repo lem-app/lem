@@ -56,6 +56,14 @@ ssl_session_tickets off;
 client_header_buffer_size 4k;
 large_client_header_buffers 4 1m;
 client_max_body_size 1m;
+# The 1 MB allowance must not become a memory DoS (4 × 1 MB per
+# connection, against nginx's 192 MB limit; review deploy-bundle-1 S4): a
+# request's headers must arrive within 10 s, and one address holds at most
+# 64 requests at once (an HTTP/2 stream counts as one; a dashboard tab and
+# its agents' control channels stay far below it).
+client_header_timeout 10s;
+limit_conn_zone $binary_remote_addr zone=lem_addr:10m;
+limit_conn_status 429;
 
 # ---- port 80: the dashboard's name redirects; nothing
 # else answers.
@@ -84,6 +92,7 @@ server {
     listen 443 ssl;
     http2 on;
     server_name ${LEM_APP_HOST};
+    limit_conn lem_addr 64;
     # No includeSubDomains, never preloaded (ADR-0006 §4.2).
     add_header Strict-Transport-Security "max-age=31536000" always;
     set $lem_control http://control:8082;
@@ -116,6 +125,7 @@ server {
     listen 443 ssl;
     http2 on;
     server_name *.${LEM_ORIGIN_SUFFIX};
+    limit_conn lem_addr 64;
     add_header Strict-Transport-Security "max-age=31536000" always;
     set $lem_control http://control:8082;
 

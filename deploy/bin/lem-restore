@@ -18,7 +18,8 @@
 # ADR-0006 §9.1's restore, steps 2-6, on a CP instance whose data directory
 # came from a snapshot (or, with --from, from lem-backup's tar), with
 # lem-control not running: the instance booted with the restore gate
-# removed (deploy/host/restore-user-data.yaml), and the secrets were copied
+# removed (lem-gate-boot, on a new instance id; and the restore launch
+# script, deploy/host/restore-user-data.yaml), and the secrets were copied
 # in by SSH (docs/operations/backup-restore.md, step 1).
 #
 #   lem-restore [--from backup.tar] [--revoke-machine m_...]... --yes
@@ -79,8 +80,9 @@ for m in ${revoke[@]+"${revoke[@]}"}; do
 done
 
 lem_say "restore 6: opening the restore gate and starting the stack"
-install -d -m 0755 "$LEM_GATE"
-rm -f "$LEM_ETC/RESTORE-IN-PROGRESS"
+# Opened on this instance: its id is recorded, so lem-gate-boot leaves the
+# gate open at the next boot here, and closes it on any other instance.
+lem_gate_reopen
 "$LEM_BUNDLE/deploy/bin/lem-up"
 cat >&2 <<EOF
 lem: restore done. Now, by hand (docs/operations/backup-restore.md):

@@ -73,7 +73,7 @@ esac
 [ "$total" -ge 48 ] && [ "$total" -le 840 ] || fail "LEM_TURN_TOTAL_QUOTA must be 48-840 (3 x user-quota, the relay port range): $total"
 
 secret_file=/run/secrets/turn-secret
-[ -r "$secret_file" ] || fail "$secret_file is missing or unreadable (0600, uid 65534)"
+[ -r "$secret_file" ] || fail "$secret_file is missing or unreadable (0600, uid 64534)"
 secret="$(cat "$secret_file")"
 case "$secret" in
   *[!A-Za-z0-9+/=_-]*) fail "$secret_file holds characters other than base64 or base64url" ;;

@@ -7,6 +7,8 @@
 Description=Lem host self-check
 Requires=docker.service
 After=docker.service
+# A self-check that fails must page, not leave the checks green.
+OnFailure=lem-selfcheck-failed.service
 
 [Service]
 Type=oneshot

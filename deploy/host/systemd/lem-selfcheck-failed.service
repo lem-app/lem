@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Started when lem-selfcheck.service fails (its OnFailure=): raises the
+# warning signal (deploy/bin/lem-signal-failure), so a self-check that
+# cannot run pages through the health checks.
+[Unit]
+Description=Lem self-check failed: raise the warning signal
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lem/deploy/bin/lem-signal-failure

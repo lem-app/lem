@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The restore gate at boot (deploy/bin/lem-gate-boot): closed before Docker
+# starts whenever this disk runs on another instance than the one it was
+# last opened on, so a snapshot restored without the restore launch script
+# still cannot serve its old sessions, key and machines.
+[Unit]
+Description=Lem restore gate (close it on a new instance)
+DefaultDependencies=no
+After=local-fs.target cloud-init-local.service
+Before=docker.service lem-stack.service
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lem/deploy/bin/lem-gate-boot
+
+[Install]
+WantedBy=multi-user.target docker.service

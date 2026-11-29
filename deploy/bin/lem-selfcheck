@@ -81,19 +81,23 @@ count() {
   echo "$total"
 }
 
+# byte_stop TOTAL: at the limit, mark the month and stop coturn, by its
+# container labels: nothing here needs the instance metadata or compose's
+# interpolation, so the stop acts even when those fail.
 byte_stop() {
   local total="$1" limit
   limit="$(limit_bytes)"
-  if [ "$total" -ge "$limit" ]; then
-    if [ ! -e "$LEM_STATE_DIR/stopped-$month" ]; then
-      : >"$LEM_STATE_DIR/stopped-$month"
-      lem_say "BYTE STOP: $((total / 1000000000)) GB in and out this month (limit $LEM_BYTE_STOP_GB GB): stopping coturn until $(date -u -d "$month-01 +1 month" +%Y-%m-%d) (docs/operations/runbook.md)"
-    fi
-    if lem_running coturn; then lem_compose stop coturn; fi
-    return
+  [ "$total" -ge "$limit" ] || return 1
+  if [ ! -e "$LEM_STATE_DIR/stopped-$month" ]; then
+    : >"$LEM_STATE_DIR/stopped-$month"
+    lem_say "BYTE STOP: $((total / 1000000000)) GB in and out this month (limit $LEM_BYTE_STOP_GB GB): stopping coturn until $(date -u -d "$month-01 +1 month" +%Y-%m-%d) (docs/operations/deploy.md)"
   fi
-  # Under the limit: a new month, or the limit raised. Start coturn again
-  # if an earlier stop left it down.
+  lem_stop_service coturn
+}
+
+# byte_lift: under the limit (a new month, or the limit raised), start
+# coturn again if an earlier stop left it down. Needs the addresses.
+byte_lift() {
   if compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null; then
     rm -f "$LEM_STATE_DIR"/stopped-*
     lem_say "byte stop lifted ($((total / 1000000000)) GB of $LEM_BYTE_STOP_GB GB this month): starting coturn"
@@ -142,11 +146,14 @@ case "${1:-check}" in
       lem_say "selfcheck: the restore gate is absent: nothing checked"
       exit 0
     fi
-    lem_turn_addresses
+    # Count and stop first: they need neither the metadata nor compose.
+    stopped=1
     if [ "$LEM_ROLE" = turn ]; then
       total="$(count)"
-      byte_stop "$total"
+      if byte_stop "$total"; then stopped=0; fi
     fi
+    lem_turn_addresses
+    if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
     reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"

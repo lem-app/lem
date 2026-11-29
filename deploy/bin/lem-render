@@ -42,6 +42,7 @@ $one"; fi
   iam-policy)
     [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"
     [ "$LEM_ACME_DNS" = route53 ] || lem_die "iam-policy is for LEM_ACME_DNS=route53"
+    lem_need LEM_CP_PUBLIC_IP "$LEM_RE_IPV4" "the CP's static IPv4 address (the policy's aws:SourceIp)"
     lem_render_template "$LEM_BUNDLE/deploy/aws/route53-acme-policy.json.template"
     ;;
   *)
