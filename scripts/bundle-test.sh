@@ -489,7 +489,6 @@ c_exec() {
 }
 p_exec() { rm -rf "$STAGE/plant/bin" && cp -a deploy/bin "$STAGE/plant/bin" && chmod -x "$STAGE/plant/bin/lem-acme-account" && EXEC_DIR="$STAGE/plant/bin"; }
 r_exec() { EXEC_DIR=deploy/bin; }
-plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
 
 out="$(static_checks)"
 if [ -z "$out" ]; then row "the production compose files" "coturn alone on host networking; ports; pins" "-" "pass"; else
@@ -714,6 +713,8 @@ c_log() {
 }
 c_limit() { check_probe limit '^TestBundleRateLimit$' 'TestBundleRateLimit'; }
 
+say "plants: the host scripts"
+plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
 say "plants: TLS and response headers"
 plant "HSTS (app and label hosts)" "TestBundleHeaders/hsts-*" "add_header Strict-Transport-Security removed" p_hsts nginx_restore c_hsts
 plant "unknown names refused (TLS)" "TestBundleTLS/reject-unknown-name" "ssl_reject_handshake removed" p_reject nginx_restore c_reject
