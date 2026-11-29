@@ -17,21 +17,38 @@
  * Operations (ADR-0004 §3.4, §9; ADR-0002 §8.2): the dashboard builds one
  * JSON document, sends its exact bytes base64url-encoded in
  * POST /v1/operations, and hears the agent's results as signaling
- * operation.result for the document's key (the socket is opened first). A resend is a new document with
- * a new key: the listener-owner approval re-submits app.create with
- * listener_uid set to the UID the agent reported (ADR-0004 §4.2).
+ * operation.result for the document's key (the socket is opened first).
+ *
+ * The control plane relays a result to the sockets the session has open
+ * when it arrives and keeps nothing; the agent drops a result it produces
+ * while its own control session is down. So until the final result
+ * arrives, the same bytes are sent again under the same key whenever a
+ * signaling socket reopens and after `resendMs` without one: a
+ * transport-level resend, which the CP signs with a fresh permit and the
+ * agent answers from its operation log (ADR-0004 §3.4).
+ *
+ * A retry is not a resend: the listener-owner approval re-submits
+ * app.create as a new document with a new key and listener_uid set to the
+ * UID the agent reported (ADR-0004 §4.2).
  */
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { opKey } from '@/lib/ids';
-import type { Api } from './client';
+import { ProblemError, type Api } from './client';
 import type { Signaling, OperationResult } from './signaling';
 import type { OpError, OperationDoc, Target } from './types';
 import { encodeOperation } from './wire';
 
 export type OperationOutcome = { ok: true; target?: Target } | { ok: false; error: OpError };
 
-const RESULT_TIMEOUT_MS = 60_000;
+export interface OperationTiming {
+  /** No final result this long after the start: the operation is reported lost. */
+  timeoutMs: number;
+  /** No final result this long after the last request or result: sent again. */
+  resendMs: number;
+}
+
+export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 10_000 };
 
 /** Runs one operation to its final result. */
 export async function runOperation(
@@ -40,43 +57,90 @@ export async function runOperation(
   machineId: string,
   doc: OperationDoc,
   onProgress?: (state: OperationResult['state']) => void,
+  timing: OperationTiming = OPERATION_TIMING,
 ): Promise<OperationOutcome> {
-  const bytes = encodeOperation(doc);
-  let off: () => void = () => {};
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const result = new Promise<OperationOutcome>((resolve, reject) => {
-    timer = setTimeout(() => {
-      off();
-      reject(new Error('no result from the machine'));
-    }, RESULT_TIMEOUT_MS);
-    off = signaling.onOperation(doc.key, (m) => {
-      if (m.machine_id !== machineId) return;
-      onProgress?.(m.state);
-      if (m.state !== 'succeeded' && m.state !== 'failed') return;
-      clearTimeout(timer);
-      off();
-      if (m.state === 'succeeded') resolve(m.target ? { ok: true, target: m.target } : { ok: true });
-      else
-        resolve({
-          ok: false,
-          error: m.error ?? { code: 'internal', message: 'The operation failed.', retryable: false },
-        });
-    });
+  const request = encodeBase64Url(encodeOperation(doc));
+  const removes = doc.kind === 'terminal.stop' || doc.kind === 'app.delete';
+  return new Promise<OperationOutcome>((resolve, reject) => {
+    let done = false;
+    let opened = false; // the first socket is open: any later open is a reopen
+    let sending = false; // a request is in flight
+    let again = false; // a resend fell due while one was
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const offs: (() => void)[] = [];
+    const deadline = setTimeout(
+      () => finish(() => reject(new Error('no result from the machine'))),
+      timing.timeoutMs,
+    );
+    function finish(settle: () => void): void {
+      if (done) return;
+      done = true;
+      clearTimeout(deadline);
+      clearTimeout(quiet);
+      for (const off of offs) off();
+      settle();
+    }
+    function wait(): void {
+      clearTimeout(quiet);
+      if (!done) quiet = setTimeout(resend, timing.resendMs);
+    }
+    async function post(): Promise<void> {
+      const { key } = await api.createOperation(machineId, request);
+      if (key !== doc.key) throw new Error('the control plane answered for another key');
+    }
+    function sent(): void {
+      sending = false;
+      if (again) {
+        again = false;
+        resend();
+      } else wait();
+    }
+    function resend(): void {
+      if (done || !opened) return;
+      if (sending) {
+        again = true;
+        return;
+      }
+      sending = true;
+      post()
+        .catch((e: unknown) => {
+          // The stop or delete took effect and the resource has left the
+          // machine's inventory, so the CP signs no resend for it.
+          if (removes && e instanceof ProblemError && e.problem.code === 'not_found')
+            finish(() => resolve({ ok: true }));
+          // Anything else (the machine offline, a rate limit, a network
+          // blip): the next reopen or quiet period sends again.
+        })
+        .finally(sent);
+    }
+    offs.push(
+      signaling.onOperation(doc.key, (m) => {
+        if (m.machine_id !== machineId) return;
+        onProgress?.(m.state);
+        if (m.state === 'succeeded')
+          finish(() => resolve(m.target ? { ok: true, target: m.target } : { ok: true }));
+        else if (m.state === 'failed')
+          finish(() =>
+            resolve({
+              ok: false,
+              error: m.error ?? { code: 'internal', message: 'The operation failed.', retryable: false },
+            }),
+          );
+        else if (!sending) wait();
+      }),
+      signaling.onOpen(resend),
+    );
+    // The first request waits for an open socket: a result routed before
+    // one is open goes nowhere. Its failure is the operation's.
+    sending = true;
+    signaling
+      .ready()
+      .then(() => {
+        opened = true;
+        return post();
+      })
+      .then(sent, (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))));
   });
-  try {
-    // The result is routed to the sockets this session has open when it
-    // arrives and is not kept: a request sent before the socket is open
-    // can be answered into nothing, and the page then waits out the
-    // timeout for a result that was already delivered nowhere.
-    await signaling.ready();
-    const { key } = await api.createOperation(machineId, encodeBase64Url(bytes));
-    if (key !== doc.key) throw new Error('the control plane answered for another key');
-  } catch (e) {
-    clearTimeout(timer);
-    off();
-    throw e;
-  }
-  return result;
 }
 
 /**

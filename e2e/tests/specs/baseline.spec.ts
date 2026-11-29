@@ -80,6 +80,43 @@ for (const transport of ['direct', 'relay'] as const) {
   });
 }
 
+// The control plane keeps no operation result: one that arrives while the
+// page's signaling socket is reconnecting goes nowhere. The socket here is
+// closed from the page's side in place of delivering the final result; the
+// dashboard opens a new one, resends the same document under the same key,
+// and the agent answers from its operation log (ADR-0004 §3.4).
+test('a final operation result lost to a signaling reconnect: the page resends and gets it', async ({ page }) => {
+  let sockets = 0;
+  let dropped = 0;
+  await page.routeWebSocket(/\/v1\/signaling$/, (ws) => {
+    sockets++;
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      if (dropped === 0 && typeof m === 'string' && m.includes('"type":"operation.result"') && /"state":"(succeeded|failed)"/.test(m)) {
+        dropped++;
+        ws.close({ code: 4000, reason: 'e2e: closed before the result' });
+        server.close();
+        return;
+      }
+      ws.send(m);
+    });
+  });
+  const posts: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url() === `${D}/v1/operations`) posts.push(r.postData() ?? '');
+  });
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  expect(dropped, 'the final result was withheld once').toBe(1);
+  expect(sockets, 'signaling reopened').toBeGreaterThanOrEqual(2);
+  expect(posts.length, 'the document was sent again').toBeGreaterThanOrEqual(2);
+  expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
+  await expect(page.getByRole('button', { name: 'Create terminal' })).toBeVisible();
+  const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`);
+  const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);
+  expect(same, 'the resend created nothing more').toHaveLength(1);
+});
+
 test('the agent restarts: the terminal reattaches to the same shell', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'one restart per run is enough; Chromium is the required engine');
   await signIn(page);
