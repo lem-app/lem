@@ -94,9 +94,8 @@ not, and its disk use.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`).
-New source files need the SPDX header, and changes to imported BitBang files need a patch-ledger
-entry ([CLAUDE.md](./CLAUDE.md)).
+See [CONTRIBUTING.md](./CONTRIBUTING.md). New source files need the SPDX header, and changes to
+imported BitBang files need a patch-ledger entry ([CLAUDE.md](./CLAUDE.md)).
 
 ## License
 

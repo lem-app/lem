@@ -8,68 +8,7 @@ Lem is licensed under the GNU Affero General Public License v3.0 or later (AGPL-
 
 By contributing to this project, you agree that your contributions will be licensed under the same AGPL-3.0-or-later license.
 
-## 🔏 Developer Certificate of Origin (DCO)
-
-To ensure that all contributions are properly licensed, we use the Developer Certificate of Origin (DCO). This is a lightweight way for contributors to certify that they have the right to submit their code.
-
-### What is DCO?
-
-By signing off on your commits, you certify that you wrote the code or have the right to submit it under the project's license. The full DCO text is available at https://developercertificate.org/
-
-### How to Sign Off
-
-Add a `Signed-off-by` line to your commit messages:
-
-```
-git commit -s -m "Add new feature"
-```
-
-This adds a sign-off line that looks like:
-
-```
-Signed-off-by: Your Name <your.email@example.com>
-```
-
-**Important:** The name and email must match the commit's own author identity.
-
-This is enforced by the `dco` CI check, which compares every non-merge commit's
-`Signed-off-by:` line against that commit's author name and email (ignoring
-case and surrounding whitespace). A syntactically valid sign-off belonging to
-*someone else* is rejected. Using `git commit -s` derives the line from your
-git config, so it matches automatically.
-
-If a commit is rejected because the author identity itself is wrong, fix your
-config and amend:
-
-```bash
-git config user.name "Your Name"
-git config user.email "your.email@example.com"
-git commit --amend --reset-author -s
-```
-
-### Configure Git
-
-Make sure your git config is set correctly:
-
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "your.email@example.com"
-```
-
-### Amending Past Commits
-
-If you forgot to sign off on previous commits:
-
-```bash
-# For the last commit
-git commit --amend --signoff
-
-# For multiple commits (rebase and sign off each)
-git rebase -i HEAD~3  # Replace 3 with number of commits
-# Mark commits as 'edit', then for each:
-git commit --amend --signoff
-git rebase --continue
-```
+Lem is pre-release and has not yet accepted outside code. Before the first outside contribution is merged, the project will decide how contributions are licensed (a sign-off or a contributor agreement); if you plan a substantial contribution, please open an issue first.
 
 ## 🚀 Getting Started
 
@@ -79,7 +18,7 @@ git rebase --continue
 ### Prerequisites
 
 - **Docker** with Compose and buildx. Everything builds and runs in containers.
-- **Git** with DCO sign-off configured.
+- **Git**.
 - Free disk for the harness images and build cache; see [`e2e/README.md`](./e2e/README.md) for how much.
 
 You do not need Go, Node or pnpm on your machine, and the project rule is that the code is not
@@ -142,10 +81,10 @@ git checkout -b feature/your-feature-name
 - Update documentation as needed
 - Add SPDX license headers to new files (see existing files for format)
 
-3. **Sign off your commits**
+3. **Commit**
 
 ```bash
-git commit -s -m "feat: add new feature"
+git commit -m "feat: add new feature"
 ```
 
 4. **Push and create a pull request**
@@ -162,7 +101,6 @@ Then open a PR on GitHub with:
 5. **PR Review Process**
 
 - CI checks must pass (linting, type checking, tests)
-- All commits must be signed off (DCO)
 - At least one maintainer approval required
 - Address review feedback
 

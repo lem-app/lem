@@ -122,7 +122,6 @@ automatically. Moving a pin is its own reviewed change.
 - [ ] `scripts/go-test.sh` and the dashboard checks pass. Also run `scripts/runtime-e2e.sh` and
       `scripts/e2e.sh` when the runtime, agent or control plane changed
 - [ ] Nothing left running; no images outside the shared tags
-- [ ] Commits signed off (`git commit -s`, DCO)
 
 ---
 
