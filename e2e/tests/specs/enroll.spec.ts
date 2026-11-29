@@ -21,7 +21,7 @@
 
 import { appendFileSync, closeSync, constants, openSync, writeSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
-import { D, MACHINES, log, machines, signIn, type MachineName } from '../lib/lem.ts';
+import { D, ENROLL_SESSION, MACHINES, log, machines, signIn, type MachineName } from '../lib/lem.ts';
 
 function enrollCode(m: MachineName): { code: string; fingerprint: string; host: string } {
   const s = log(`${m}-enroll.log`);
@@ -66,4 +66,7 @@ test('both machines enrol: approved on the dashboard showing name and key finger
   const list = page.getByRole('list', { name: 'Machines' });
   for (const m of [MACHINES.a, MACHINES.b]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
   appendFileSync('/logs/enrolled', `${Date.now()}\n`);
+  // This session approves again in the revoke phase, by then past the
+  // 10-minute re-authentication window (ADR-0007 §3.3).
+  await page.context().storageState({ path: ENROLL_SESSION });
 });

@@ -548,7 +548,9 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
 - **L2. No default email-authoritative issuer (flagged).** §6 says Google is authoritative for email
   "by default". The task rules out hard-coded domains and silent dependence on a hosted service, so
   no issuer is trusted for email unless the operator sets `email_verified_trusted: true`. A Google
-  deployment must set it. Amend §6.
+  deployment must set it. Amend §6. *ADR-0007 §3.1: GitHub may be marked email-trusted (its example
+  configuration does), with the caveat that a GitHub address stays "verified" after its owner loses
+  the mailbox, which also feeds `--expect-account`.*
 - **L3.** A value given in both the file and the environment must be identical; otherwise startup is
   refused rather than one silently winning. Issuer URLs must be `https`. The client secret comes
   from exactly one of `client_secret`, `client_secret_file`, `LEM_OIDC_<SLUG>_CLIENT_SECRET`.
@@ -573,7 +575,8 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
   whose leases are tied to that session (§10). The step-up is bound to the session that asked for
   it, must return the same `(iss, sub)`, and its `auth_time` must itself be within 10 minutes (a
   provider that ignores `max_age=0` fails). A session whose provider never sent `auth_time` is
-  never fresh (Q6).
+  never fresh (Q6). *Superseded by ADR-0007 §3.3: the `auth_time` rules here are void (freshness is
+  the last callback's time); the rotation rule ("L8 revised" below) stays, for every issuer kind.*
 - **L9.** A sign-in always issues a new cookie (N-03) and revokes any session the browser still
   presented, since it is being replaced.
 - **L10.** `Sec-Fetch-Site: same-site|cross-site` is refused on every cookie-authenticated route,
@@ -970,12 +973,15 @@ types, generated vectors and catalogue together.
     had the owner remove a machine, and the hub handled a revoked status, but no request set it.
     The contract gains `machine.revoke.request` (`POST /v1/machines/{machine_id}/revoke`, empty
     body, 204); §11 now gives the sequence. Choices: step-up is checked before the machine is
-    looked at, so the answer to a stranger does not depend on the machine; `authz.MachineRemove`
+    looked at, so the answer to a stranger does not depend on the machine (*superseded by ADR-0007
+    §3.3: removal needs no step-up, so there is no such check*); `authz.MachineRemove`
     no longer needs an active machine, so a second revoke answers 204 and changes nothing; the
     machine stays in `machine.list` with `status: revoked` (the contract's existing enum) rather
     than disappearing, so the owner sees what happened. `TestMachineRevoke`,
     `TestMachineRevokeByAnotherAccount` and `TestMachineRevokeChecks` (`internal/cp/live`) fail
     without, in turn, the step-up check, the connection and session teardown, and the epoch raise.
+    (*ADR-0007 §3.3: `TestMachineRevokeChecks` loses its step-up case and instead asserts that a
+    session past the re-authentication window removes a machine.*)
 11. **Defect found: a final operation result could be lost for good.** L34 routes a result to the
     sockets the requesting session has open when it arrives and keeps nothing, and M.9 drops a
     result the agent produces while no control session is up. So a signaling reconnect between

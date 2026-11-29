@@ -17,6 +17,7 @@ package config_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -37,6 +38,15 @@ const goodFile = `{
      "client_secret_file": "/run/secrets/corp", "email_verified_trusted": true}
   ]
 }`
+
+// seventeen gives file seventeen issuers.
+func seventeen(file string) string {
+	var more []string
+	for i := 2; i <= 17; i++ {
+		more = append(more, fmt.Sprintf(`{"slug": "i%d", "issuer": "https://idp%d.example.org", "client_id": "lem", "client_secret": "s"}`, i, i))
+	}
+	return strings.Replace(file, `"email_verified_trusted": true}`, `"email_verified_trusted": true}, `+strings.Join(more, ", "), 1)
+}
 
 func load(env map[string]string, files map[string]string) (*config.Config, error) {
 	return config.Load(
@@ -87,20 +97,106 @@ func TestEnvOnlyAndDefaults(t *testing.T) {
 	}
 }
 
-// The example configuration stays valid. It is the one place Google is
-// marked authoritative for email: the binary marks no issuer by default.
+// The example configuration stays valid. It is the one place Google and
+// GitHub are marked authoritative for email: the binary marks no issuer by
+// default.
 func TestExampleConfiguration(t *testing.T) {
 	raw, err := os.ReadFile("example.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c, err := load(map[string]string{config.EnvConfig: "/etc/lem/cp.json"},
-		map[string]string{"/etc/lem/cp.json": string(raw), "/run/secrets/lem-google-client-secret": "x", "/run/secrets/lem-turn-secret": "t"})
+		map[string]string{"/etc/lem/cp.json": string(raw), "/run/secrets/lem-google-client-secret": "x",
+			"/run/secrets/lem-github-client-secret": "y", "/run/secrets/lem-turn-secret": "t"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Issuers) != 1 || !c.Issuers[0].EmailVerifiedTrusted || c.Issuers[0].URL != "https://accounts.google.com" {
+	if len(c.Issuers) != 2 || !c.Issuers[0].EmailVerifiedTrusted || c.Issuers[0].URL != "https://accounts.google.com" ||
+		c.Issuers[0].Kind != config.KindOIDC {
 		t.Fatalf("%+v", c.Issuers)
+	}
+	gh := c.Issuers[1]
+	if gh.Kind != config.KindGitHub || gh.URL != config.GitHubIssuer || !gh.EmailVerifiedTrusted ||
+		gh.GitHub().TokenURL != "https://github.com/login/oauth/access_token" || gh.GitHub().APIURL != "https://api.github.com" {
+		t.Fatalf("%+v %+v", gh, gh.GitHub())
+	}
+}
+
+// G-02 (ADR-0007 §4): a github issuer at https://github.com with endpoint
+// overrides is refused at startup, so no configuration can send
+// github.com's identity elsewhere; overrides go with another issuer URL
+// only, and then all three are needed.
+func TestGitHubEndpointOverrides(t *testing.T) {
+	gh := func(issuer, endpoints string) string {
+		return strings.Replace(goodFile, `"email_verified_trusted": true}`, `"email_verified_trusted": true},
+    {"slug": "gh", "kind": "github", "issuer": "`+issuer+`", "client_id": "Iv1.x", "client_secret": "s"`+endpoints+`}`, 1)
+	}
+	all := `, "endpoints": {"authorize": "https://gh.test/login/oauth/authorize", "token": "https://gh.test/login/oauth/access_token", "api": "https://gh.test/api"}`
+	for name, c := range map[string]struct{ file, want string }{
+		"github.com with overrides": {gh(config.GitHubIssuer, all), "uses GitHub's own endpoints"},
+		"github.com with one override": {gh(config.GitHubIssuer, `, "endpoints": {"token": "https://evil.test/t"}`),
+			"uses GitHub's own endpoints"},
+		"another issuer without endpoints": {gh("https://gh.test", ""), "needs every endpoint"},
+		"another issuer, no api":           {gh("https://gh.test", strings.Replace(all, `"api": "https://gh.test/api"`, `"api": ""`, 1)), "api"},
+		"an http endpoint":                 {gh("https://gh.test", strings.Replace(all, "https://gh.test/api", "http://gh.test/api", 1)), "api"},
+		"an oidc issuer with endpoints": {strings.Replace(goodFile, `"email_verified_trusted": true}`,
+			`"email_verified_trusted": true`+all+`}`, 1), "for a github issuer only"},
+		"an unknown kind": {strings.Replace(goodFile, `"slug": "corp"`, `"slug": "corp", "kind": "saml"`, 1), "kind"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := withFile(nil, c.file); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("SECURE: got %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+	// S1: no spelling of github.com, nor any host below it, nor another kind
+	// there, can claim github.com's identity with other endpoints.
+	for _, variant := range []string{"https://github.com/", "https://GitHub.com", "https://github.com:443",
+		"https://www.github.com", "https://github.com.", "https://api.github.com", "https://GITHUB.COM:443/",
+		"https://github.com/login"} {
+		if _, err := withFile(nil, gh(variant, all)); err == nil {
+			t.Errorf("SECURE: a github issuer %q with endpoints elsewhere was accepted", variant)
+		}
+	}
+	for _, variant := range []string{"https://www.github.com", "https://api.github.com", "https://github.com/login"} {
+		if _, err := withFile(nil, gh(variant, "")); err == nil {
+			t.Errorf("SECURE: a github issuer %q was accepted", variant)
+		}
+	}
+	oidcAtGitHub := strings.Replace(goodFile, `"https://idp.example.org"`, `"https://github.com"`, 1)
+	if _, err := withFile(nil, oidcAtGitHub); err == nil || !strings.Contains(err.Error(), "must be exactly") {
+		t.Errorf("SECURE: an OIDC issuer at github.com: %v", err)
+	}
+	// The spellings of github.com itself, with no overrides, are github.com,
+	// stored as one exact string.
+	for _, variant := range []string{"https://github.com/", "https://GitHub.com", "https://github.com:443", "https://github.com."} {
+		c, err := withFile(nil, gh(variant, ""))
+		if err != nil {
+			t.Fatalf("%s: %v", variant, err)
+		}
+		if c.Issuers[1].URL != config.GitHubIssuer {
+			t.Errorf("SECURE: %q is stored as %q", variant, c.Issuers[1].URL)
+		}
+	}
+	// Validate refuses a non-canonical URL however the Config was built.
+	c, err := withFile(nil, gh(config.GitHubIssuer, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Issuers[1].URL = "https://GitHub.com"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "not canonical") {
+		t.Errorf("SECURE: a non-canonical issuer URL validated: %v", err)
+	}
+
+	// Accepted: github.com with no overrides, and another issuer with all three.
+	for _, file := range []string{gh(config.GitHubIssuer, ""), gh("https://gh.test", all)} {
+		c, err := withFile(nil, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Issuers[1].GitHub(); got.AuthorizeURL == "" || got.TokenURL == "" || got.APIURL == "" {
+			t.Fatalf("endpoints %+v", got)
+		}
 	}
 }
 
@@ -147,6 +243,9 @@ func TestRefused(t *testing.T) {
 		"key equals db":         {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
 		"idle above absolute":   {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
 		"zero idle":             {file: edit(`"24h"`, `"0s"`), want: "positive"},
+		"reauth window longer":  {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "11m"`), want: "reauth_window"},
+		"reauth window zero":    {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "0s"`), want: "reauth_window"},
+		"seventeen issuers":     {file: seventeen(goodFile), want: "at most 16"},
 		"no issuers": {file: goodFile[:strings.Index(goodFile, `,
   "issuers"`)] + "}", want: "at least one OIDC issuer"},
 		"http issuer":          {file: edit(`"https://idp.example.org"`, `"http://idp.example.org"`), want: "https"},

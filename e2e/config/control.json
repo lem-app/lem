@@ -3,7 +3,7 @@
   "origin_suffix": "u.lem.test",
   "database_path": "/var/lib/lem-control/control.db",
   "permit_key_file": "/var/lib/lem-control/permit-signing.key",
-  "session": {"idle": "168h", "absolute": "720h"},
+  "session": {"idle": "168h", "absolute": "720h", "reauth_window": "1m"},
   "trust_proxy_headers": true,
   "listen": "0.0.0.0:8082",
   "log_level": "debug",
@@ -22,6 +22,20 @@
       "client_secret": "e2e-client-secret",
       "email_verified_trusted": true,
       "display_name": "Test IdP"
+    },
+    {
+      "slug": "github",
+      "kind": "github",
+      "issuer": "https://github.lem.test",
+      "endpoints": {
+        "authorize": "https://github.lem.test/login/oauth/authorize",
+        "token": "https://github.lem.test/login/oauth/access_token",
+        "api": "https://github.lem.test/api"
+      },
+      "client_id": "Iv23lie2eGITHUBAPP",
+      "client_secret": "e2e-github-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "GitHub (fake)"
     }
   ]
 }

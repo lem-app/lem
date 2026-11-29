@@ -30,7 +30,7 @@ const SEED = 0x1e2e;
 
 test('signed out, then signed in: both machines listed online', async ({ page }) => {
   await page.goto(D);
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible();
   await signIn(page);
   const list = page.getByRole('list', { name: 'Machines' });
   for (const m of [MACHINES.a, MACHINES.b]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');

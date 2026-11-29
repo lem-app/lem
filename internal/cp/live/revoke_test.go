@@ -97,7 +97,9 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond) // the agent's session is untouched
 }
 
-// The request needs the exact Origin, an empty body and a fresh step-up.
+// The request needs the exact Origin and an empty body, and a live
+// session only: no step-up (ADR-0007 §3.3, a change from ADR-0002 §11's
+// ruling), so a session past the re-authentication window removes it.
 func TestMachineRevokeChecks(t *testing.T) {
 	w := setup(t)
 	if r := w.b.DoHeader(http.MethodPost, revokePath(w.m.ID), nil, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
@@ -106,15 +108,15 @@ func TestMachineRevokeChecks(t *testing.T) {
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), map[string]string{"machine_id": w.m.ID}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a body: %d %s", r.Status, r.Body)
 	}
-	w.h.Clock.Advance(11 * time.Minute) // the sign-in is no longer a fresh step-up
-	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
-		t.Fatalf("stale step-up: %d %s", r.Status, r.Body)
+	signedOut := w.h.NewBrowser()
+	if r := signedOut.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "unauthenticated" {
+		t.Fatalf("SECURE: no session: %d %s", r.Status, r.Body)
 	}
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" {
-		t.Fatal("revoked without a fresh step-up")
+		t.Fatal("SECURE: a refused request revoked the machine")
 	}
-	w.b.StepUp(cptest.Alice.Subject)
+	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
-		t.Fatalf("after step-up: %d %s", r.Status, r.Body)
+		t.Fatalf("a live session past the window: %d %s", r.Status, r.Body)
 	}
 }

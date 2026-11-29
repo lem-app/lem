@@ -75,8 +75,11 @@ type Core struct {
 
 // Options are Open's optional inputs.
 type Options struct {
-	// HTTPClient reaches the OIDC providers; nil means http.DefaultClient.
+	// HTTPClient is the base for reaching the providers; nil means a fresh
+	// one (auth adds a deadline and a body cap either way).
 	HTTPClient *http.Client
+	// ProviderTimeout bounds each provider call (tests); 0 is the default.
+	ProviderTimeout time.Duration
 	// Now is the wall clock; nil means time.Now.
 	Now func() time.Time
 	// OnSessionRevoked is passed to auth (ADR-0002 §10 fan-out).
@@ -111,8 +114,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	for _, kid := range withdrawn {
 		slog.Warn("cp: permit-signing key withdrawn; every machine's epoch was raised", "kid", kid)
 	}
+	providers := make([]serve.Provider, 0, len(cfg.Issuers))
+	for _, iss := range cfg.Issuers {
+		providers = append(providers, serve.Provider{Slug: iss.Slug, Name: iss.DisplayName})
+	}
 	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
-		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir})
+		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers})
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -129,9 +136,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		}
 	}
 	a := auth.New(auth.Options{
-		Config: cfg, DB: db, HTTPClient: o.HTTPClient, Now: now, OnSessionRevoked: listener,
+		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 	})
-	hub.SetStepUp(a.StepUpFresh)
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
 	c := &Core{
@@ -207,6 +213,14 @@ func (c *Core) routes() {
 		}
 	})
 
+	// Sign out everywhere (ADR-0007 §3.4) needs a live session and the
+	// Origin rule; the list of sign-ins is read-only.
+	c.HandleCookie("POST /auth/logout-all", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "auth.logout_all.request") {
+			c.Auth.LogoutAll(w, r, p)
+		}
+	})
+	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)

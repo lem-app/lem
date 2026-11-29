@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { ProblemError, type Api } from '@/api/client';
 import type { EnrollmentApproveRequest } from '@/api/types';
+import { encodeHttp } from '@/api/wire';
 import { EnrollPage } from './EnrollPage';
 
 const NOW = 1_800_000_000_000;
@@ -91,6 +92,44 @@ describe('enrollment approval', () => {
       alias: 'build-box',
     });
     await waitFor(() => expect(screen.getByText(/Answer yes on the machine/)).toBeTruthy());
+  });
+
+  it('a replacement sends replaces_machine_id and no alias, and keeps the old name (review sign-in-1, S4)', async () => {
+    const approved: EnrollmentApproveRequest[] = [];
+    renderWith(
+      {
+        machines: async () => ({
+          machines: [
+            { machine_id: 'm_1', alias: 'old box', status: 'active', online: false, key_version: 1 },
+          ],
+        }),
+        lookupEnrollment: lookup,
+        approveEnrollment: async (r: EnrollmentApproveRequest) => {
+          approved.push(r);
+        },
+      },
+      true,
+    );
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => screen.getByLabelText('This replaces (optional)'));
+    // The name is pre-filled from the hint for a new machine...
+    expect((screen.getByLabelText('Name it') as HTMLInputElement).value).toBe('build-box');
+    fireEvent.change(screen.getByLabelText('This replaces (optional)'), { target: { value: 'm_1' } });
+    // ...and gone for a replacement, which keeps its name.
+    expect(screen.queryByLabelText('Name it')).toBeNull();
+    expect(screen.getByTestId('keeps-name').textContent).toContain('old box');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(approved.length).toBe(1));
+    expect(approved[0]).toEqual({
+      user_code: 'BCDFGHJK',
+      enrollment_id: 'enr_1',
+      tenant_id: 't_1',
+      replaces_machine_id: 'm_1',
+    });
+    // Through the real contract: the body this sends is one the CP accepts.
+    expect(() => encodeHttp('enrollment.approve.request', approved[0] as object)).not.toThrow();
+    await waitFor(() => expect(screen.getByText(/finish enrolling old box/)).toBeTruthy());
   });
 
   it('an old sign-in asks for step-up before any code is typed', () => {

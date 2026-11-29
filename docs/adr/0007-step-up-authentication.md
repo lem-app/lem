@@ -1,10 +1,14 @@
 # ADR-0007: Sign-in and re-authentication
 
-- **Status:** Proposed, revision 4 (revision 3 with review 3's changes). The owner's direction
-  replaced revision 2: no mandatory passkey, no operator setup codes; revision 2's passkey design
-  is kept, compressed, in Appendix A. Amends ADR-0002 and ADR-0006 as §5 lists; neither is edited
-  here.
-- **Date:** 2026-11-28
+- **Status:** **Accepted** 2026-11-28 by the owner, with every default: Q1 Google and GitHub at
+  launch (Microsoft or any OIDC issuer by configuration); Q2 no email sign-in now; Q3 a 10-minute
+  re-authentication window before approving or replacing a machine; Q4 sessions stay 7 days idle
+  and 30 days absolute; and §6's three decisions (removal needs only a live session, a GitHub App
+  rather than an OAuth App, GitHub marked email-trusted). Revision 4 (revision 3 with review 3's
+  changes). The owner's direction replaced revision 2: no mandatory passkey, no operator setup
+  codes; revision 2's passkey design is kept, compressed, in Appendix A. ADR-0002 and ADR-0006 are
+  amended as §5 lists, by supersession marks in their text that point here.
+- **Date:** 2026-11-28 (proposed and accepted)
 - **Evidence marks:** **[V path:line]** read in this tree; **[Pn]** a primary source in Appendix B,
   read 2026-11-28; **[A]** assumed or not verified.
 
@@ -241,6 +245,9 @@ unblock an alpha with Google alone is the re-auth relaxation: about 1 day.
 - **ADR-0003 notes:** `/auth/step-up` stays. **Code:** the probe's `StepUp` [V
   `e2e/probe/browser.go:172-173`] keeps working.
 
+Applied 2026-11-28 at acceptance: each passage listed above carries a mark "*Superseded by ADR-0007
+…*" in place; the superseded text itself is kept.
+
 ## 6. Owner questions
 
 Decided in the text, without a question: removal ungated (§3.3), a GitHub App rather than an OAuth
@@ -260,6 +267,103 @@ App (§3.1), GitHub marked email-trusted (§3.1). Each can be reversed on reques
    shorter (for example 1 day idle, 14 days absolute; NIST AAL2's overall timeout "SHOULD be no
    more than 24 hours" [P24 §2.2.3]), which means more sign-ins and a shorter life for a stolen
    cookie, which reaches shells.
+
+## 7. Implementation notes (branch `feat/sign-in`, 2026-11-28)
+
+Choices made where the text above is silent, and what was checked.
+
+- **N1. Migration 4** adds `sessions.last_auth_at`, `created_network` and `created_agent`.
+  Existing sessions get `last_auth_at = created_at`, their sign-in time: never later than their
+  true last callback, so no session becomes fresher than it was. The column's default, 0, is never
+  fresh. `created_agent` is added beside §3.4's `created_network`: the browser and OS summary
+  cannot be computed later for another session. It holds a name from a fixed vocabulary
+  (`auth.AgentSummary`), never the `User-Agent`. Both are `''` for sessions made before the step.
+- **N2. Freshness** is `0 ≤ now − last_auth_at ≤ 10 min` on the CP's own clock, with no leeway.
+  `auth_time` is still parsed when present (a malformed one is refused, as any malformed
+  NumericDate), stored on the session, and summarised in the `session.step_up` audit event's
+  reason: `auth_time.fresh`, `auth_time.stale` or `auth_time.absent`. That reason is how an
+  operator sees an issuer that ignores `max_age=0`.
+- **N3. Removal** lost its step-up check; the hub's `SetStepUp` hook went with it. The dashboard's
+  removal page and `e2e/tests/specs/revoke.spec.ts` lost their step-up branch.
+
+- **N4. GitHub App: the two [A]s of §3.1, checked in GitHub's documentation (2026-11-28).**
+  Installation is not needed: "An app does not need to be installed in order for a user to
+  authorize the app", and account permissions such as *Email addresses* are granted when the user
+  authorizes ([P32]). Revocation works: `DELETE /applications/{client_id}/token` (basic auth with
+  the client ID and secret, `{"access_token"}` in the body, 204) serves "both types of OAuth
+  tokens", the OAuth App's `gho_` and the GitHub App's `ghu_` ([P33]). So the GitHub App stays;
+  no fallback to an OAuth App. Also read there: PKCE S256 only ("the `plain` code challenge
+  method is not supported", a 43-character challenge), the `redirect_uri` must match a
+  registered callback URL, user tokens expire after 8 hours, and `GET /user` returns `id`
+  (int64), `login` and `name` (nullable) ([P30], [P34]).
+- **N5. The GitHub adapter** (`internal/cp/auth/github.go`). The authorization request carries
+  `client_id`, `redirect_uri`, `state` and the S256 challenge; no scope (a GitHub App's
+  permissions are the app's), no nonce, no `max_age`, no `prompt`. The code exchange is
+  `golang.org/x/oauth2`'s, with the verifier and the client secret in the body. `sub` is the
+  decimal `id`, `name` falls back to the `login`, the email is the address marked `primary`, with
+  `verified` as GitHub says. If `/user` or `/user/emails` fails, the sign-in fails
+  (`github.user`, `github.emails`: an app without *Email addresses: read* is a configuration
+  error). The token is revoked in a `defer`, so it is revoked whether the sign-in succeeds or not;
+  a failed revocation is logged at Warn without the token, and the sign-in still completes (the
+  token would expire in 8 hours). The issuer of github.com sign-ins is `https://github.com`.
+- **N6. Endpoint overrides** (`issuers[].endpoints.{authorize,token,api}`) are refused for an
+  OIDC issuer and for a github issuer at `https://github.com`, and required (all three, https) for
+  a github issuer at any other URL: a fake in the tests, or a GitHub Enterprise Server. Even
+  without that check, `Issuer.GitHub()` returns github.com's own endpoints for that issuer URL.
+- **N7. Sign out everywhere** (`POST /auth/logout-all`, `auth.logout_all.request`, empty body)
+  is a cookie route: a live session and the exact `Origin`. It revokes every unrevoked session of
+  the user in one transaction (audit reason `sign_out_everywhere`), then calls the revocation
+  listener for each, which revokes their permits on the hosts and closes their signaling sockets
+  with 4001. It sends no `Set-Cookie`, as a bound logout does not (ADR-0003 §9.4): the cookie it
+  carried is revoked and inert, and a clearing header could end a sign-in this browser made
+  meanwhile. The dashboard then runs its ordinary sign-out, whose bound logout finds the session
+  revoked and answers 204. The button is on the sign-ins page only, behind a confirmation.
+- **N8. Recent sign-ins** (`GET /v1/sessions`, `session.list.response`): live sessions, newest
+  first, at most 100, each by `session_id` (the `sd_` discriminator), `signed_in_at`, `network`
+  and `agent` (both omitted when unknown) and `current`; `provider` (the issuer's display name) is
+  given once for the list, since every session of a user is at one issuer.
+- **N9. The banner's data** is a new optional `notices` member of `me.response`, not an endpoint:
+  the dashboard reads `me.response` on every load, so every session shows it without another
+  request. A notice is a `machine.enrolled` audit event of the tenant in the last 14 days (newest
+  first, at most 20), `rekeyed` when the same enrollment also recorded `machine.key_replaced`,
+  with the machine's current alias, the confirmation time, and the network of the request that
+  approved it (`enrollment.approved`'s client address as a /24 or /48). An approval that was never
+  confirmed added nothing and shows nothing. The banner cannot be dismissed (§3.4 does not ask
+  for it). The harness checks an added machine end to end; a replacement only in Go
+  (`TestB01MachineNotices`), since the harness never replaces a machine.
+- **N10. The allowlist binding (§3.1, A-01) is not built.** ADR-0006 R-2, the sign-up allowlist it
+  amends, is not on trunk, and this branch does not build R-2. `email_verified_trusted` stays a
+  per-issuer configuration field, set on Google and GitHub in the example, ready for it. A-01 is
+  R-2's test.
+- **N11. Review 2's session-state notes** (store-layer refusal of a not fully authenticated session,
+  the routing registry) need a session state, which this design does not have; they apply again
+  if the optional passkey (Appendix A) is built. Its rotation rule holds: every step-up, of either
+  kind, rotates the cookie in the step-up's own transaction.
+
+Changes after code review 1 (`sign-in-1.md`):
+
+- **N12. Issuer URLs are canonicalised at load** (`config.CanonicalIssuerURL`): the host in lower
+  case without a trailing dot or `:443`, the path kept for an OIDC issuer (its `iss` is compared
+  exactly), an empty or `/` path dropped for a github issuer; `Validate` refuses a non-canonical
+  value however the configuration was built. An issuer on `github.com` or any host below it must
+  be exactly `https://github.com`, kind `github`, with no overrides: `https://github.com/`,
+  `https://GitHub.com` and `:443` load as `https://github.com`; `www.github.com`,
+  `api.github.com`, a path, or an OIDC issuer there are refused (S1).
+- **N13. Provider calls are bounded** (`internal/cp/auth/client.go`): one client for discovery,
+  keys, both kinds' code exchange, GitHub's API and revocation, with a 15 s deadline (the
+  response headers and the whole call) and a 1 MiB cap on any answer (S3).
+- **N14. Sanitising** of provider text is done once, for both kinds; an email that it changes is
+  stored unverified (S5).
+- **N15. The re-authentication window is configurable downward only:** `session.reauth_window`,
+  1 minute to 10 minutes, default 10 (Q3). It cannot be lengthened, so ADR-0006 §8.1's "fixed in
+  code" still bounds it. The harness sets 1 minute, so the revoke spec's stale-session wait is
+  at most about a minute in a narrowed run; R-01 tests the 10-minute default with an injected
+  clock.
+- **N16.** At most 16 issuers (the dashboard's limit, now also the CP's). The notices query reads
+  through a new index, `audit_events (tenant_id, type, at)` (migration 5), so `/v1/me` reads the
+  14-day window only. Replacing a machine from the dashboard sends `replaces_machine_id` without
+  `alias` (the contract takes one or the other; trunk sent both and was refused) and shows the
+  name the machine keeps.
 
 ---
 
@@ -324,3 +428,6 @@ challenges keyed by hash, a few per session (S4); a domain-tagged binding and
 | P29 | Cloudflare Access, one-time PIN — https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/ |
 | P30 | GitHub, user access tokens for a GitHub App — https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app |
 | P31 | Microsoft, migrate off email claims for authorization (via review 3) — https://learn.microsoft.com/en-us/entra/identity-platform/migrate-off-email-claim-authorization |
+| P32 | GitHub, authenticating with a GitHub App on behalf of a user — https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user ; choosing permissions — https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app |
+| P33 | GitHub REST, OAuth authorizations ("Delete an app token") — https://docs.github.com/en/rest/apps/oauth-applications |
+| P34 | GitHub REST, users ("Get the authenticated user") — https://docs.github.com/en/rest/users/users |

@@ -14,16 +14,19 @@
 // Public License for more details.
 
 // Command fakeoidc runs the oidctest provider for the end-to-end harness
-// (e2e/fakeoidc). Tests only: anyone who can reach it signs in as any
-// configured user. It speaks plain HTTP; the harness's TLS terminator
-// fronts it at the issuer URL.
+// (e2e/fakeoidc), or with FAKE_KIND=github the fake GitHub (ADR-0007).
+// Tests only: anyone who can reach it signs in as any configured user. It
+// speaks plain HTTP; the harness's TLS terminator fronts it at the issuer
+// URL.
 //
 // Environment:
 //
-//	FAKE_OIDC_ISSUER         issuer identifier, e.g. https://idp.lem.test (required)
+//	FAKE_KIND                "oidc" (default) or "github"
+//	FAKE_OIDC_ISSUER         issuer identifier, e.g. https://idp.lem.test (required for oidc)
 //	FAKE_OIDC_CLIENT_ID      the control plane's client_id (required)
 //	FAKE_OIDC_CLIENT_SECRET  its client secret (required)
-//	FAKE_OIDC_USERS          JSON array of {sub, email, email_verified, name} (required)
+//	FAKE_OIDC_USERS          JSON array of {sub, email, email_verified, name} for oidc, or
+//	                         of {id, login, name, emails: [{email, primary, verified}]} for github (required)
 //	FAKE_OIDC_LISTEN         listen address (default :8090)
 package main
 
@@ -53,10 +56,6 @@ func run() error {
 		}
 		return v, nil
 	}
-	issuer, err := need("FAKE_OIDC_ISSUER")
-	if err != nil {
-		return err
-	}
 	clientID, err := need("FAKE_OIDC_CLIENT_ID")
 	if err != nil {
 		return err
@@ -66,6 +65,26 @@ func run() error {
 		return err
 	}
 	rawUsers, err := need("FAKE_OIDC_USERS")
+	if err != nil {
+		return err
+	}
+	addr := os.Getenv("FAKE_OIDC_LISTEN")
+	if addr == "" {
+		addr = ":8090"
+	}
+	serve := func(h http.Handler) error {
+		srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		return srv.ListenAndServe()
+	}
+	if os.Getenv("FAKE_KIND") == "github" {
+		var users []oidctest.GitHubUser
+		if err := json.Unmarshal([]byte(rawUsers), &users); err != nil || len(users) == 0 {
+			return fmt.Errorf("FAKE_OIDC_USERS: GitHub accounts: %v", err)
+		}
+		slog.Info("fake GitHub listening", "addr", addr, "accounts", len(users))
+		return serve(oidctest.NewGitHub(clientID, secret, users...).Handler())
+	}
+	issuer, err := need("FAKE_OIDC_ISSUER")
 	if err != nil {
 		return err
 	}
@@ -80,11 +99,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	addr := os.Getenv("FAKE_OIDC_LISTEN")
-	if addr == "" {
-		addr = ":8090"
-	}
 	slog.Info("fakeoidc listening", "addr", addr, "issuer", issuer, "users", len(users))
-	srv := &http.Server{Addr: addr, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	return srv.ListenAndServe()
+	return serve(p.Handler())
 }

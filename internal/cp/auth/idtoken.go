@@ -26,7 +26,6 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // allowedAlgs is ADR-0002 §4 check 1.
@@ -60,18 +59,18 @@ type idClaims struct {
 
 // tokenExpect is what the id_token must match.
 type tokenExpect struct {
-	Issuer     string
-	ClientID   string
-	NonceHash  []byte
-	MaxAgeSent bool
-	Now        time.Time
+	Issuer    string
+	ClientID  string
+	NonceHash []byte
+	Now       time.Time
 }
 
 // clockLeeway allows for clock skew between the CP and the provider on iat.
 const clockLeeway = time.Minute
 
 // checkIDToken is Lem's own validation of an id_token (ADR-0002 §4,
-// checks 1-6), run in addition to the OIDC library's. It decodes the token
+// checks 1-5; check 6 is dropped by ADR-0007 §3.3), run in addition to the
+// OIDC library's. It decodes the token
 // itself and relies on nothing the library decided, so N-01 can replace the
 // library with a stub that accepts anything and still see every bad token
 // refused. The signature is the library's job and is not checked here.
@@ -144,7 +143,9 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 	if !ok || subtle.ConstantTimeCompare(token.HashString(nonce), want.NonceHash) != 1 {
 		return idClaims{}, refuse("id_token.nonce")
 	}
-	// 6. auth_time is present when max_age was sent.
+	// auth_time, when present, is kept for display and audit only
+	// (ADR-0007 §3.3: neither its absence nor its age refuses anything). A
+	// malformed one is still refused, as any malformed NumericDate is.
 	out := idClaims{Issuer: iss, Subject: sub}
 	if _, present := c["auth_time"]; present {
 		at, ok := numericDate(c["auth_time"])
@@ -152,8 +153,6 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 			return idClaims{}, refuse("id_token.auth_time")
 		}
 		out.AuthTime = &at
-	} else if want.MaxAgeSent {
-		return idClaims{}, refuse("id_token.auth_time")
 	}
 
 	out.Email, _ = str(c, "email")
@@ -164,11 +163,7 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		}
 	}
 	out.Name, _ = str(c, "name")
-	// Provider text is sanitised, never refused: the wire contract's
-	// display-text rule (C0, C1, bidi and invisible characters stripped).
-	out.Email = wire.SanitizeText(out.Email, 254)
-	out.Name = wire.SanitizeText(out.Name, 128)
-	return out, nil
+	return out, nil // sanitised by sanitiseClaims, for every issuer kind
 }
 
 func str(c map[string]json.RawMessage, name string) (string, bool) {

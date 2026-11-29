@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package install
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/lem-app/lem/internal/release"
+)
+
+// InstallOptions are `lem install`'s flags.
+type InstallOptions struct {
+	From               string // the release directory (--from DIR; install.sh passes its staging directory)
+	CP                 string // --cp: the control plane to enrol to
+	CAFile             string // --ca-file: a private CA, copied to $XDG_CONFIG_HOME/lem/ca.pem
+	EnableLinger       bool   // --enable-linger
+	AcceptFormatChange bool   // --accept-format-change (an install over an older version)
+	AllowDowngrade     bool   // --allow-downgrade (and an interactive yes)
+	Force              bool   // --force: replace user-edited units (after a yes)
+}
+
+// Install is `lem install` (ADR-0005 §6.4). Re-running it verifies every
+// recorded file, repairs missing ones, reports changed ones and restarts
+// nothing unchanged; a run that stopped at enrollment resumes there; over
+// an older installed version it is an update (§8).
+func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
+	f, err := in.preflight(ctx, opt.CP)
+	if err != nil {
+		return err
+	}
+	if opt.From == "" {
+		return refuse(ErrLayout, "lem install needs --from DIR: a directory holding lem-release.txt, its .minisig and the tarball",
+			"fetching releases by URL is not built yet")
+	}
+	if !filepath.IsAbs(opt.From) {
+		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
+	}
+	rel, err := release.ReadDir(in.Keys, opt.From)
+	if err != nil {
+		return err
+	}
+	in.say("release %s (%s), signed by key %s", rel.Manifest.Version, rel.Manifest.Date, rel.KeyID)
+	var ca []byte
+	if opt.CAFile != "" {
+		if ca, err = readCA(opt.CAFile); err != nil {
+			return err
+		}
+	}
+	s, err := in.open(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	if err := s.cleanStaging(opt.From); err != nil {
+		return err
+	}
+	if err := s.resume(f); err != nil {
+		return err
+	}
+	cur, err := s.versionLink(currentLink)
+	if err != nil {
+		return err
+	}
+	v := rel.Manifest.Version.String()
+	force := false
+	if opt.Force {
+		if force, err = in.Prompt.Confirm("Replace unit files you changed with the release's?"); err != nil {
+			return err
+		}
+	}
+	agentUnitChanged := false
+	if cur != "" && cur != v {
+		// Over another installed version this is an update (§8), and then
+		// the rest of the install: a run that stopped at enrollment is
+		// resumed with whatever release is newest by then (§6.4, §7).
+		if err := s.update(rel, opt.From, f, updateFlags{
+			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
+		}); err != nil {
+			return err
+		}
+	} else {
+		// A fresh install, or a repair of the installed version.
+		st, err := s.stage(rel, opt.From)
+		if err != nil {
+			return err
+		}
+		if err := s.buildVersion(rel, st); err != nil {
+			st.remove()
+			return err
+		}
+		err = s.verifyUnits(st, v, f.tmux)
+		st.remove()
+		if err != nil {
+			if cur == "" {
+				_ = s.removeVersion(v)
+			}
+			return err
+		}
+		if err := s.putCA(ca); err != nil {
+			return err
+		}
+		if _, err := s.link(s.lib, currentLink, v, nil); err != nil {
+			return err
+		}
+		p, err := s.placeUnits(v, f.tmux, "", force)
+		if err != nil {
+			return err
+		}
+		if p.any() || cur == "" {
+			if err := in.Systemd.DaemonReload(ctx); err != nil {
+				return err
+			}
+		}
+		if p.terminalsPending() && cur != "" {
+			in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
+		}
+		agentUnitChanged = p[unitAgent]
+	}
+	if err := s.binLink(); err != nil {
+		return err
+	}
+	if err := in.Systemd.EnableNow(ctx, unitTmux); err != nil {
+		return err
+	}
+	if err := s.in.step("units placed"); err != nil {
+		return err
+	}
+	if err := s.enrollStep(opt.CP); err != nil {
+		return err
+	}
+	if err := s.startAgent(v, agentUnitChanged); err != nil {
+		return err
+	}
+	if err := s.lingerStep(opt.EnableLinger); err != nil {
+		return err
+	}
+	s.removeFromDir(opt.From)
+	in.say("Lem %s is installed and running. lem status shows the machine.", v)
+	return nil
+}
+
+// binLink points ~/.local/bin/lem at current/lem, unless something else is
+// there: then it says so and leaves it.
+func (s *session) binLink() error {
+	bd, err := s.dirAt(s.in.Layout.BinDir())
+	if err != nil {
+		return err
+	}
+	defer bd.close()
+	_, err = s.link(bd, "lem", s.in.Layout.CurrentBin(), func(cur string) bool { return isUnder(cur, s.in.Layout.Lib()) })
+	if errors.Is(err, ErrNotOurs) {
+		s.in.say("note: %s is not Lem's (%v); it is left alone. Run Lem as %s.", bd.join("lem"), err, s.in.Layout.CurrentBin())
+		return nil
+	}
+	return err
+}
+
+// readCA reads --ca-file: PEM with at least one certificate.
+func readCA(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, refuse(ErrLayout, "--ca-file: "+err.Error(), "")
+	}
+	if len(b) > 1<<20 {
+		return nil, refuse(ErrLayout, "--ca-file is larger than 1 MiB", "")
+	}
+	pool := x509.NewCertPool()
+	if blk, _ := pem.Decode(b); blk == nil || !pool.AppendCertsFromPEM(b) {
+		return nil, refuse(ErrLayout, "--ca-file holds no PEM certificate", "pass the control plane's CA certificate in PEM form")
+	}
+	return b, nil
+}
+
+// putCA copies --ca-file to $XDG_CONFIG_HOME/lem/ca.pem, which the agent
+// reads when present (LEM_CA_FILE, when set, wins). A ca.pem the installer
+// did not write is not replaced.
+func (s *session) putCA(ca []byte) error {
+	if ca == nil {
+		return nil
+	}
+	d, err := s.dirAt(s.in.Layout.ConfDir())
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	_, err = s.put(d, caFile, ca, 0o600, strict, nil)
+	return err
+}
+
+// enrollStep is §6.4 step 6: already enrolled, show it and go on; else run
+// the enroll flow if a control plane is given (or typed at a prompt); a
+// non-interactive run without consent stops here with the command to
+// resume.
+func (s *session) enrollStep(cp string) error {
+	in := s.in
+	have, err := in.enrolledTo()
+	if err != nil {
+		return err
+	}
+	if have != "" {
+		in.say("enrolled to %s", have)
+		return nil
+	}
+	if cp == "" && in.Prompt.Interactive() {
+		if cp, err = in.Prompt.Ask("Control plane to enrol this machine to (for example https://lem.example): "); err != nil {
+			return err
+		}
+		cp = strings.TrimSpace(cp)
+	}
+	resume := "resume with: lem install --from DIR --cp https://<control plane> (from a terminal, or with --expect-issuer and --expect-account)"
+	if cp == "" {
+		return refuse(ErrEnrollPending, "installed, but not enrolled: the agent starts only once this machine is enrolled", resume)
+	}
+	err = in.Enroll.Enroll(s.ctx, cp)
+	if errors.Is(err, ErrEnrollmentNeedsConsent) {
+		return refuse(ErrEnrollPending, "installed, but not enrolled: not run from a terminal, so enrollment needs both --expect-issuer and --expect-account", resume)
+	}
+	if err != nil {
+		return refuse(ErrEnrollPending, "enrollment did not complete: "+err.Error(), resume)
+	}
+	return s.in.step("enrolled")
+}
+
+// startAgent is §6.4 step 7: enable and start the agent (or restart it if
+// its unit changed), then the health check. A running, unchanged agent on
+// this version is left alone.
+func (s *session) startAgent(v string, unitChanged bool) error {
+	in := s.in
+	u, err := in.Systemd.Show(s.ctx, unitAgent)
+	if err != nil {
+		return err
+	}
+	if u.ActiveState == "active" && !unitChanged {
+		if exe, err := in.Host.Exe(u.MainPID); err == nil && isUnder(exe, existingReal(filepath.Join(s.lib.path, v))) {
+			if u.UnitFileState != "enabled" {
+				return in.Systemd.EnableNow(s.ctx, unitAgent)
+			}
+			return nil
+		}
+	}
+	if u.ActiveState == "active" {
+		err = in.Systemd.Restart(s.ctx, unitAgent)
+		if err == nil && u.UnitFileState != "enabled" {
+			err = in.Systemd.EnableNow(s.ctx, unitAgent)
+		}
+	} else {
+		_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
+		err = in.Systemd.EnableNow(s.ctx, unitAgent)
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.in.step("agent started"); err != nil {
+		return err
+	}
+	return s.health(v, false)
+}
+
+// lingerStep is §6.4 step 8: linger only with consent.
+func (s *session) lingerStep(flag bool) error {
+	in := s.in
+	on, err := in.Systemd.Linger(s.ctx)
+	if err != nil || on {
+		return nil
+	}
+	in.say("Linger is off: when you log out, the agent and every shell in Lem stop (ADR-0004 §11).")
+	yes := flag
+	if !yes {
+		if yes, err = in.Prompt.Confirm("Enable linger, so Lem keeps running after you log out (loginctl enable-linger)?"); err != nil {
+			return err
+		}
+	}
+	if !yes {
+		in.say("Linger left off. To enable it later: loginctl enable-linger")
+		return nil
+	}
+	s.rec.Linger = true
+	if err := s.save(); err != nil {
+		return err
+	}
+	if err := in.Systemd.SetLinger(s.ctx, true); err != nil {
+		s.rec.Linger = false
+		_ = s.save()
+		in.say("loginctl enable-linger was refused (%v). This distribution needs an administrator: sudo loginctl enable-linger %s", err, in.Env["USER"])
+	}
+	return nil
+}
+
+// removeFromDir removes the release directory this run came from if it is
+// install.sh's marked staging directory (by fixed names).
+func (s *session) removeFromDir(from string) {
+	from = existingReal(from)
+	if filepath.Dir(from) != existingReal(s.lib.path) || !stagingRE.MatchString(filepath.Base(from)) {
+		return
+	}
+	d, err := s.lib.sub(filepath.Base(from))
+	if err != nil {
+		return
+	}
+	if err := s.removeStagingDir(d, filepath.Base(from)); err != nil {
+		s.in.say("note: could not remove %s: %v", from, err)
+	}
+}
+
+// resume finishes an interrupted update or rollback (§6.7): an update that
+// had switched current runs the pending health check (restarting the agent
+// on the new version first); one that had not is dropped.
+func (s *session) resume(f *facts) error {
+	p := s.rec.Pending
+	if p == nil {
+		return nil
+	}
+	in := s.in
+	in.say("an earlier %s from %s to %s was interrupted (%s); finishing it first", p.Op, p.From, p.To, p.Step)
+	if p.Op == "rollback" {
+		return s.rollback(f, p.Reason, p.Manual)
+	}
+	cur, err := s.versionLink(currentLink)
+	if err != nil {
+		return err
+	}
+	// The link is the truth, not the recorded step: a run killed between
+	// renaming current and saving the step has switched.
+	if cur != p.To {
+		s.rec.Pending = nil
+		if err := s.save(); err != nil {
+			return err
+		}
+		if prev, _ := s.versionLink(previousLink); prev != p.To {
+			return s.removeVersion(p.To)
+		}
+		return nil
+	}
+	return s.finishUpdate(f, false, false)
+}

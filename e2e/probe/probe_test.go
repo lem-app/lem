@@ -1011,7 +1011,7 @@ func TestZZEgress(t *testing.T) {
 			t.Fatalf("SECURE: %s is reachable from the topology", addr)
 		}
 	}
-	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
+	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
 	for _, log := range []string{"dnsmasq.log", "dnsmasq-agent.log"} {
 		ms := query.FindAllStringSubmatch(top.Log(log), -1)

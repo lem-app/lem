@@ -25,14 +25,17 @@
 // and __LEM_ORIGIN_PORT__ (lem-config.js, the entry pages) get the build
 // stamp and the configured values spliced in: the runtime never derives
 // them from location. The dashboard's index.html gets the same values (its
-// meta tags), so that D and the frames agree on the build.
+// meta tags), so that D and the frames agree on the build, and
+// __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1).
 package serve
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"html"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -59,6 +62,15 @@ type Options struct {
 	Port         int    // origin port, 0 for the default
 	DashboardDir string // the dashboard build; "" = none
 	RuntimeDir   string // the runtime (internal/control/web); "" = none
+	// Providers are the sign-in choices, in order, spliced into the
+	// dashboard's index.html (ADR-0007 §3.1: no endpoint serves them).
+	Providers []Provider
+}
+
+// Provider is one sign-in choice: its issuer slug and display name.
+type Provider struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 // Server serves both.
@@ -154,7 +166,19 @@ func (s *Server) replacer() *strings.Replacer {
 		port = strconv.Itoa(s.o.Port)
 	}
 	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
-		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port)
+		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port,
+		"__LEM_PROVIDERS__", providersAttr(s.o.Providers))
+}
+
+// providersAttr is the provider list as an HTML attribute value: JSON, then
+// HTML-escaped, since a display name is any printable ASCII (a quote or an
+// angle bracket included). It is meant for index.html's meta tag only.
+func providersAttr(ps []Provider) string {
+	if ps == nil {
+		ps = []Provider{}
+	}
+	b, _ := json.Marshal(ps) // a slice of two strings: cannot fail
+	return html.EscapeString(string(b))
 }
 
 // Build is the runtime's build stamp.

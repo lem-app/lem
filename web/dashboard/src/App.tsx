@@ -28,10 +28,12 @@ import { LemContext, type Lem } from '@/app-context';
 import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineView } from '@/components/MachineView';
+import { MachineNotices } from '@/components/MachineNotices';
+import { SessionsPage } from '@/components/SessionsPage';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import type { DashboardConfig } from '@/lib/config';
+import type { DashboardConfig, Provider } from '@/lib/config';
 import { navigate, useRoute } from '@/lib/router';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
@@ -77,20 +79,23 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // plane, with the old cookie, so the old session ends revoked (review 1, B2);
 // the retry is bound to that session (review 2).
 // App data that is still pending clearing is retried while this page is open,
-// and the user is told it is there (ADR-0003 §9.4).
+// and the user is told it is there (ADR-0003 §9.4). One button per configured
+// provider (ADR-0007 §3.1); each account is that provider's (iss, sub), never
+// linked to another by email.
 function SignedOut({
   retryLogout,
   retryClears,
   notice,
+  providers,
 }: {
   retryLogout: () => Promise<LogoutOutcome>;
   retryClears: (onPending: (n: number) => void) => ClearingLoop;
   notice?: string;
+  providers: Provider[];
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
-  const href = signInUrl(location.pathname);
   useEffect(() => {
     const loop = retryClears(setLeft);
     // Another tab may finish or add clears: its writes arrive as storage
@@ -127,24 +132,32 @@ function SignedOut({
             then open Lem here once more to finish.
           </Alert>
         )}
-        <Button asChild>
-          <a
-            href={href}
-            aria-disabled={busy}
-            onClick={(e) => {
-              if (!hasPendingLogout(localStorage)) return;
-              e.preventDefault();
-              setBusy(true);
-              void retryLogout().then((o) => {
-                setBusy(false);
-                setPending(o.kind === 'pending');
-                if (o.kind !== 'pending') location.assign(href);
-              });
-            }}
-          >
-            Sign in
-          </a>
-        </Button>
+        {providers.map((p) => {
+          const href = signInUrl(location.pathname, p.slug);
+          return (
+            <Button asChild key={p.slug}>
+              <a
+                href={href}
+                aria-disabled={busy}
+                onClick={(e) => {
+                  if (!hasPendingLogout(localStorage)) return;
+                  e.preventDefault();
+                  setBusy(true);
+                  void retryLogout().then((o) => {
+                    setBusy(false);
+                    setPending(o.kind === 'pending');
+                    if (o.kind !== 'pending') location.assign(href);
+                  });
+                }}
+              >
+                Sign in with {p.name}
+              </a>
+            </Button>
+          );
+        })}
+        <p className="text-xs text-neutral-600">
+          Your account&apos;s security is your provider&apos;s: turn on two-step verification there.
+        </p>
       </CardContent>
     </Card>
   );
@@ -172,6 +185,7 @@ function SignedIn({ lem }: { lem: Lem }) {
           {link('/', 'Machines')}
           {link('/workspace', 'Workspace')}
           {link('/enroll', 'Enroll')}
+          {link('/sessions', 'Sign-ins')}
         </nav>
         <span className="ml-auto text-sm text-neutral-600">
           {lem.session.user.name}
@@ -182,9 +196,11 @@ function SignedIn({ lem }: { lem: Lem }) {
         </Button>
       </header>
       <main className="p-4">
+        <MachineNotices notices={lem.session.notices ?? []} />
         {route.name === 'machines' && <MachineList />}
         {route.name === 'machine' && <MachineView machineId={route.machineId} />}
         {route.name === 'enroll' && <EnrollPage />}
+        {route.name === 'sessions' && <SessionsPage />}
         {route.name === 'not-found' && <Alert>Nothing here.</Alert>}
         <WorkspaceView visible={route.name === 'workspace'} />
       </main>
@@ -322,7 +338,14 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
   if (boot.state === 'signed-out')
-    return <SignedOut retryLogout={retryLogout} retryClears={retryClears} notice={boot.notice} />;
+    return (
+      <SignedOut
+        retryLogout={retryLogout}
+        retryClears={retryClears}
+        notice={boot.notice}
+        providers={cfg.providers}
+      />
+    );
   if (boot.state === 'error')
     return (
       <Alert variant="destructive" className="m-4">
@@ -330,10 +353,24 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       </Alert>
     );
   const ws = workspace.current;
-  if (ws === null) return <SignedOut retryLogout={retryLogout} retryClears={retryClears} />;
+  if (ws === null)
+    return <SignedOut retryLogout={retryLogout} retryClears={retryClears} providers={cfg.providers} />;
   return (
     <SignedIn
-      lem={{ cfg, api, signaling, session: boot.session, workspace: ws, signOut: () => signOutRef.current() }}
+      lem={{
+        cfg,
+        api,
+        signaling,
+        session: boot.session,
+        workspace: ws,
+        signOut: () => signOutRef.current(),
+        // The CP revokes every session first; this tab then runs its own
+        // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.
+        signOutEverywhere: async () => {
+          await api.logoutAll();
+          signOutRef.current();
+        },
+      }}
     />
   );
 }

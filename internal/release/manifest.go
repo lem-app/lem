@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package release
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The manifest lem-release.txt, grammar v1 (ADR-0005 §5.2), frozen at
+// v0.1.0 (§8.1):
+//
+//	lem-release v1
+//	version X.Y.Z
+//	commit <40 lower-case hex>
+//	date YYYY-MM-DD
+//	format <kind> <n>                       zero or more
+//	file <64 lower-case hex> <size> <name>  one or more
+//
+// ASCII, LF line ends (the last line too), single spaces, at most 16 KiB.
+// The first four lines appear once each, in this order; every format line
+// comes before the first file line. Kinds are any [a-z]+, unique: a binary
+// applies the rollback floor only to kinds it knows. File names match
+// fileNameRE and are unique. Any other line type is a new manifest
+// version, lem-release v2, which this parser refuses (ErrManifestVersion).
+
+// MaxManifest is the manifest's size limit.
+const MaxManifest = 16 << 10
+
+// Errors for a manifest that does not parse.
+var (
+	// ErrManifest: the manifest breaks the v1 grammar.
+	ErrManifest = errors.New("release: the release manifest is malformed")
+	// ErrManifestVersion: a later manifest version (lem-release v2, ...).
+	ErrManifestVersion = errors.New("release: this release uses a newer manifest format than this lem can read; install it by hand as its release notes say")
+)
+
+// File is one file line.
+type File struct {
+	Name   string
+	Size   int64
+	SHA256 [32]byte
+}
+
+// Format is one format line: release V reads and writes schema N of the
+// persisted file of this kind (§8.3).
+type Format struct {
+	Kind   string
+	Schema int
+}
+
+// Manifest is a parsed lem-release v1 manifest.
+type Manifest struct {
+	Version Version
+	Commit  string
+	Date    string
+	Formats []Format
+	Files   []File
+}
+
+var (
+	headerRE   = regexp.MustCompile(`^lem-release v([1-9][0-9]{0,3})$`)
+	commitRE   = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	dateRE     = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	kindRE     = regexp.MustCompile(`^[a-z]{1,32}$`)
+	numberRE   = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})$`)
+	sha256RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	fileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+)
+
+func manifestErr(line int, format string, args ...any) error {
+	return fmt.Errorf("%w: line %d: %s", ErrManifest, line, fmt.Sprintf(format, args...))
+}
+
+// ParseManifest parses b by the v1 grammar. Callers parse only bytes whose
+// signature has passed (Verify).
+func ParseManifest(b []byte) (*Manifest, error) {
+	if len(b) > MaxManifest {
+		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
+	}
+	if len(b) == 0 || b[len(b)-1] != '\n' {
+		return nil, fmt.Errorf("%w: does not end with a line feed", ErrManifest)
+	}
+	for _, c := range b {
+		if c != '\n' && (c < 0x20 || c > 0x7e) {
+			return nil, fmt.Errorf("%w: a byte that is not printable ASCII (0x%02x)", ErrManifest, c)
+		}
+	}
+	lines := strings.Split(string(b[:len(b)-1]), "\n")
+	if m := headerRE.FindStringSubmatch(lines[0]); m == nil {
+		return nil, manifestErr(1, "not a lem-release header")
+	} else if m[1] != "1" {
+		return nil, fmt.Errorf("%w (lem-release v%s)", ErrManifestVersion, m[1])
+	}
+	if len(lines) < 5 {
+		return nil, fmt.Errorf("%w: too few lines", ErrManifest)
+	}
+	m := &Manifest{}
+	fixed := []struct {
+		key string
+		re  *regexp.Regexp
+		dst *string
+	}{{"version", versionRE, nil}, {"commit", commitRE, &m.Commit}, {"date", dateRE, &m.Date}}
+	for i, f := range fixed {
+		val, ok := strings.CutPrefix(lines[i+1], f.key+" ")
+		if !ok || !f.re.MatchString(val) {
+			return nil, manifestErr(i+2, "want %q", f.key+" ...")
+		}
+		if f.dst != nil {
+			*f.dst = val
+		} else {
+			m.Version, _ = ParseVersion(val) // matched versionRE
+		}
+	}
+	if d, err := time.Parse(time.DateOnly, m.Date); err != nil || d.Format(time.DateOnly) != m.Date {
+		return nil, manifestErr(4, "not a calendar date")
+	}
+	kinds := map[string]bool{}
+	names := map[string]bool{}
+	for i, l := range lines[4:] {
+		n := i + 5
+		f := strings.Split(l, " ")
+		switch {
+		case f[0] == "format" && len(f) == 3:
+			if len(m.Files) > 0 {
+				return nil, manifestErr(n, "format after a file line")
+			}
+			if !kindRE.MatchString(f[1]) || !numberRE.MatchString(f[2]) || kinds[f[1]] {
+				return nil, manifestErr(n, "bad or repeated format line")
+			}
+			s, err := strconv.Atoi(f[2])
+			if err != nil || s < 1 || s > 1<<30 {
+				return nil, manifestErr(n, "bad schema number")
+			}
+			kinds[f[1]] = true
+			m.Formats = append(m.Formats, Format{Kind: f[1], Schema: s})
+		case f[0] == "file" && len(f) == 4:
+			if !sha256RE.MatchString(f[1]) || !numberRE.MatchString(f[2]) || !fileNameRE.MatchString(f[3]) {
+				return nil, manifestErr(n, "bad file line")
+			}
+			if names[f[3]] {
+				return nil, manifestErr(n, "file %s twice", f[3])
+			}
+			size, err := strconv.ParseInt(f[2], 10, 64)
+			if err != nil || size > MaxTarball {
+				return nil, manifestErr(n, "file size out of range")
+			}
+			var file File
+			file.Name, file.Size = f[3], size
+			_, _ = hex.Decode(file.SHA256[:], []byte(f[1])) // matched sha256RE
+			names[f[3]] = true
+			m.Files = append(m.Files, file)
+		default:
+			return nil, manifestErr(n, "unknown or malformed line")
+		}
+	}
+	if len(m.Files) == 0 {
+		return nil, fmt.Errorf("%w: no file line", ErrManifest)
+	}
+	return m, nil
+}
+
+// Schema returns the schema this release declares for kind, if any.
+func (m *Manifest) Schema(kind string) (int, bool) {
+	for _, f := range m.Formats {
+		if f.Kind == kind {
+			return f.Schema, true
+		}
+	}
+	return 0, false
+}
+
+// File returns the file line for name.
+func (m *Manifest) File(name string) (File, bool) {
+	for _, f := range m.Files {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return File{}, false
+}

@@ -35,7 +35,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   const before = log('b-agent.log').length;
   const start = Date.now();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // The terminal's attachment on the host ended (the probe suite shows the
   // host closing on policy.revoke with no browser teardown at all).
   await expect.poll(() => log('b-agent.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
@@ -100,9 +100,9 @@ async function twoTabs(context: import('@playwright/test').BrowserContext, tag: 
 
 async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
   await t1.getByRole('button', { name: 'Sign out' }).click();
-  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
+  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
-  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
 }
 
 /** The strict property: the sign-out's own clear cleared the origin (as T1
@@ -245,7 +245,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status(), { message: SECURE }).toBe(401);
   const t2 = await context.newPage();
   await t2.goto(D);
-  await expect(t2.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible();
   await expect.poll(() => t2.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS), { timeout: 15_000 }).toEqual([null, null, null]);
   expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
 });
@@ -268,7 +268,7 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   await expectProbeSees(before, 'o16');
   await before.page().close();
   const p2 = await context.newPage();
-  await p2.goto(`${D}/auth/login?return_to=%2F`);
+  await p2.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await p2.locator('button[data-sub="bob"]').click();
   await expect(p2.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
   // The machine list is bob's view: by now the rule has run, or never will.
@@ -342,7 +342,7 @@ test('a logout held back while the same user signs in again ends the old session
   await expect.poll(() => sent.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(sent[0], `${SECURE} the logout names no session`).toBe(first);
   const fresh = await context.newPage();
-  await fresh.goto(`${D}/auth/login?return_to=%2F`);
+  await fresh.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await fresh.locator('button[data-sub="alice"]').click();
   await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
   const second = (await me(fresh)).session_id;

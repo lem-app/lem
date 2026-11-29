@@ -52,7 +52,9 @@ partitioning (ADR-0003 B-4, B-6, B-8).
 7. **The second domain is not decided.** The suffix stays replaceable; a throwaway lab measures B-4,
    B-6 and B-8 cross-site (§5).
 8. **OIDC: neither candidate is proven for step-up.** One sign-in per candidate, measured before
-   anything is registered for real, decides; Microsoft if both pass (§7.1, Q2).
+   anything is registered for real, decides; Microsoft if both pass (§7.1, Q2). *Void, superseded by
+   ADR-0007 (accepted 2026-11-28): Google and GitHub at launch; re-authentication is a round trip
+   whose freshness is Lem's own callback time, so nothing depends on `auth_time`.*
 9. **A sign-up allowlist** is checked on every sign-in, held in the database, changed without a
    restart, and in force before DNS is published (§7.2).
 10. **A restore** installs a fresh permit key, revokes every session, raises every epoch by 1000 and
@@ -428,6 +430,10 @@ copied off-host.
 
 ### 7.1 What each provider requires
 
+*Superseded by ADR-0007 §3.3: the step-up rows of this table (`auth_time`, forced
+re-authentication, the R-3 code row, what an approval costs) and "the measurement" below are void;
+freshness is the time of Lem's own callback, and `auth_time` is display and audit only.*
+
 The CP asks for step-up with `max_age=0` only [V `auth.go:360-363`], and fails closed when
 `auth_time` is missing [V `idtoken.go:147-157`, `auth.go:282-291`] (ADR-0002 Q6). Approving an
 enrollment and replacing a machine both need step-up. **Neither candidate is proven to provide it.**
@@ -452,7 +458,8 @@ verification.
 (§11.3). If neither passes, Q2's option (c) or an ADR-0002 amendment is needed before step 8.
 
 Redirect URIs are exact: `https://app.lem.gg/auth/callback/<slug>` [V `config.go:158-161`]. These
-are not registered: GitHub, which is not OIDC (ADR-0002 Q1); GitLab.com, which lists no `auth_time`
+are not registered: GitHub, which is not OIDC (ADR-0002 Q1) (*superseded by ADR-0007 §3.1: GitHub is
+registered, as a GitHub App, through its own adapter*); GitLab.com, which lists no `auth_time`
 [W15]; and Apple, which needs a JWT client secret and a `form_post` callback [A].
 
 ### 7.2 The sign-up gate (R-2)
@@ -466,6 +473,10 @@ without it. That breaks `e2e/config/control.json` and every existing config unti
 which is intended. The hosted service runs `allowlist`.
 
 **Entries** are `(issuer, subject)` pairs, or verified emails at an `email_verified_trusted` issuer.
+*Amended by ADR-0007 §3.1: an entry names its provider (`allow <provider> <email>` or `allow
+<provider> <iss> <sub>`); an email entry matches only at that provider, only if it is marked
+`email_verified_trusted` and its claim says verified, and is bound to the `(iss, sub)` of its first
+match by a conditional update.*
 They live in the database and are changed by `lem-control admin allow|disallow` beside the running
 process (`docker compose exec`). That is safe because the store uses `busy_timeout` and immediate
 transactions [V `store.go:77-80`].
@@ -496,7 +507,8 @@ bring: **A domain.** A dashboard name plus a wildcard one level below a dedicate
 (`app.example.org`, `*.u.example.org`), with DNS that lego can drive for DNS-01, or manual renewals
 (ADR-0003 §8.3). **A Linux host.** amd64 or arm64, 1-2 GB of RAM, Docker and Compose, and a public
 IPv4 address with TCP 443, UDP 3478 and the relay range open inbound. **An OIDC provider** whose
-confidential client returns `auth_time` on `max_age=0` and re-authenticates (Q6). **For a LAN-only
+confidential client returns `auth_time` on `max_age=0` and re-authenticates (Q6) (*superseded by
+ADR-0007 §3.3: any OIDC confidential client will do; `auth_time` is not needed*). **For a LAN-only
 setup**, their own CA, plus `LEM_CA_FILE` on the agents [V
 `internal/agent/tlstrust/tlstrust.go:34`].
 
@@ -506,7 +518,7 @@ because the template passes `$http_host`; R-7 tests that.
 
 **Configurable:** everything in `internal/cp/config` [V `config.go:86-122`], plus `signup`. Nothing
 defaults to a domain [V `config.go:27-31`, `cmd/lem/enroll.go:40`]. **Fixed in code:** rate limits,
-lifetimes, the step-up window and the label scheme.
+lifetimes, the step-up window and the label scheme. (*ADR-0007 notes N15: the window may be configured shorter, never longer.*)
 
 ### 8.2 "Upstream domains blocked"
 
@@ -628,7 +640,7 @@ For the closed alpha, the allowlist is the control that matters. One /64 holds a
 |---|---|---|---|
 | 1 | Land §11.1, and a tagged release (ADR-0005) or an image built from a tagged commit | Yes | No |
 | 2 | Answer §14; confirm the zone (Q1); AWS root MFA, a daily-use identity with MFA, Budgets | Yes | **Yes** |
-| 3a | **Measure step-up**: one throwaway sign-in per candidate provider (§7.1), no deployment needed | Yes | **Yes** (accounts) |
+| 3a | **Measure step-up**: one throwaway sign-in per candidate provider (§7.1), no deployment needed. *Void (ADR-0007 §3.3)* | Yes | **Yes** (accounts) |
 | 3 | Register the chosen OIDC client (Q2). For Google, also the homepage, privacy policy, Search Console and verification, all of which take time | Mostly | **Yes** |
 | 4 | Create both instances and their static IPs; set the firewalls and the CP's nftables (§3.1) on both IP families | Yes | **Yes** |
 | 5 | Create the IAM user and policy for the CP's DNS-01; copy that key and the shared secrets in by SSH | Yes | **Yes** |
@@ -663,6 +675,7 @@ second environment or a second operator.
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
   first drill needs it too.
 - **R-3. Step-up for the provider Q2 chooses:** `prompt=login` for Microsoft, `claims` for Google.
+  *Void (ADR-0007 §3.3); a per-issuer `reauth_param` may come later.*
 - **R-4. Every audit event logged**, with identifiers only; alert-class events at Warn.
 - **R-5. Terminator conformance tests:** the table in §4.3, plus O-20 over HTTP/1.1 and HTTP/2.
 - **R-6. coturn 4.19.2 in the harness and stage 1 of §3.6** (about 20 lines): the handle username,
@@ -721,7 +734,7 @@ AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if 
 
 ## 12. Tensions with ADR-0001 to ADR-0004
 
-**ADR-0002 Q1 against Q6.** Google satisfies Q6's step-up only with verification and the `claims`
+**ADR-0002 Q1 against Q6.** *Resolved by ADR-0007 §3.3, which drops Q6.* Google satisfies Q6's step-up only with verification and the `claims`
 request, and never re-authenticates on demand [W11]. Microsoft's personal accounts are not
 documented to carry `auth_time` [W26]. ADR-0002 §4 should record which issuers can do step-up, and
 how (R-3). **ADR-0002 §3/§12 assume coturn shares nothing with the CP.** Co-location breaks that
@@ -751,7 +764,8 @@ Each question gives the default this ADR assumes, and what changes otherwise.
    *Otherwise:* create a small Route 53 zone (for example `acme.lem.gg`, delegated by NS) and CNAME
    the two `_acme-challenge` names into it, which lego follows [A]. The A and CAA records stay at
    your DNS host, and §4.2's scoping still holds.
-2. **Which OIDC provider for the closed alpha?** Neither is proven to give step-up. Step 3a measures
+2. **Which OIDC provider for the closed alpha?** *Superseded: this question became ADR-0007's Q1,
+   answered 2026-11-28 (Google and GitHub, Microsoft by configuration).* Neither is proven to give step-up. Step 3a measures
    one sign-in for each against a throwaway redirect, with no deployment needed. **(a) Microsoft
    personal accounts.** A free Azure account and an app registration with the `auth_time` optional
    claim configured. No verification, homepage or privacy policy. Microsoft does not document

@@ -15,15 +15,45 @@
 
 /**
  * What the dashboard needs to know about the deployment (ADR-0003 §8.4):
- * cp_origin is this page's own origin; the origin suffix, its port and the
- * runtime build are spliced into index.html by the control plane. Nothing
- * is derived from a hostname's first dot.
+ * cp_origin is this page's own origin; the origin suffix, its port, the
+ * runtime build and the sign-in choices (ADR-0007 §3.1) are spliced into
+ * index.html by the control plane. Nothing is derived from a hostname's
+ * first dot.
  */
 export interface DashboardConfig {
   cpOrigin: string;
   originSuffix: string;
   originPort: string;
   build: string;
+  providers: Provider[];
+}
+
+/** A sign-in choice: the issuer's slug (its /auth/login?issuer=) and name. */
+export interface Provider {
+  slug: string;
+  name: string;
+}
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const NAME_RE = /^[\x20-\x7e]{1,64}$/;
+
+/** The spliced provider list; throws unless it is one or more valid entries. */
+export function parseProviders(raw: string): Provider[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new Error('lem-providers is not configured');
+  }
+  if (!Array.isArray(v) || v.length === 0 || v.length > 16) throw new Error('lem-providers is invalid');
+  return v.map((p: unknown) => {
+    if (typeof p !== 'object' || p === null) throw new Error('lem-providers is invalid');
+    const { slug, name } = p as Record<string, unknown>;
+    if (Object.keys(p).length !== 2 || typeof slug !== 'string' || !SLUG_RE.test(slug))
+      throw new Error('lem-providers is invalid');
+    if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('lem-providers is invalid');
+    return { slug, name };
+  });
 }
 
 const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -41,5 +71,6 @@ export function readConfig(doc: Document = document, origin: string = location.o
   if (originPort !== '' && !/^[1-9][0-9]{0,4}$/.test(originPort))
     throw new Error('lem-origin-port is invalid');
   if (!/^[0-9a-f]{12}$/.test(build)) throw new Error('lem-build is not configured');
-  return { cpOrigin: origin, originSuffix, originPort, build };
+  const providers = parseProviders(meta(doc, 'lem-providers'));
+  return { cpOrigin: origin, originSuffix, originPort, build, providers };
 }

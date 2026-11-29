@@ -461,10 +461,21 @@ func examples() map[string][]example {
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin}),
 			ex("session-id", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW"}),
+			ex("notices", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://github.com", Name: "ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
+				Notices: []wire.MachineNotice{
+					{Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
+					{Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 86400000},
+				}}),
 		},
-		"http/auth.logout.request":    {ex("ok", wire.LogoutRequest{})},
-		"http/machine.revoke.request": {ex("ok", wire.MachineRevokeRequest{})},
-		"http/problem":                {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
+		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
+			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
+			{SessionID: "sd_AAAAAAAAAAAAAAAAAAAA", SignedInAt: now - 3600000, Current: false},
+		}})},
+		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
+		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
+		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
+		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
 
 		// frame
 		"frame/init": {
@@ -582,6 +593,10 @@ func handRejects(channel string) []Case {
 		return []Case{
 			rj("unknown-body", "enrollment.bypass", `{}`, "unknown body name"),
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
+			rj("logout-all-with-body", "auth.logout_all.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "sign out everywhere names no session; the body is empty"),
+			rj("sessions-with-sid", "session.list.response", `{"provider":"G","sessions":[{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW","signed_in_at":1,"current":true,"sid":"AAAAAAAAAAAAAAAAAAAAAA"}]}`, "the list never carries the sid permits carry"),
+			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),
+			rj("notice-address", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","notices":[{"kind":"added","machine_id":"m","alias":"x","at":1,"network":"203.0.113.9 "}]}`, "a network, never an address with text"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),

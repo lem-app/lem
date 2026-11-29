@@ -73,6 +73,43 @@ func TestProviderDisplayTextSanitised(t *testing.T) {
 	}
 }
 
+// S5 (review sign-in-1): an email that sanitising changes is not the
+// address the provider verified, so it is stored unverified, for an OIDC
+// issuer and for GitHub; an untouched one stays verified.
+func TestSanitisedEmailIsUnverified(t *testing.T) {
+	h := cptest.New(t)
+	h.IdP.Set(func(s *oidctest.Settings) {
+		s.Mutate = func(_, c map[string]any) {
+			if c["sub"] == cptest.Alice.Subject {
+				c["email"] = "alice\u202e@example.test"
+			}
+		}
+	})
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	_, _, id := b.Me()
+	u, _ := h.Core.DB.UserByID(t.Context(), id)
+	if u.Email != "alice@example.test" || u.EmailVerified {
+		t.Fatalf("SECURE: OIDC: a sanitised email stayed verified: %q %v", u.Email, u.EmailVerified)
+	}
+	h.GitHub.AddUser(oidctest.GitHubUser{ID: 4242, Login: "zed", Emails: []oidctest.GitHubEmail{
+		{Email: "zed\u2066@example.test", Primary: true, Verified: true}}})
+	g := h.NewBrowser()
+	g.Login("gh", "zed")
+	_, _, gid := g.Me()
+	gu, _ := h.Core.DB.UserByID(t.Context(), gid)
+	if gu.Email != "zed@example.test" || gu.EmailVerified {
+		t.Fatalf("SECURE: GitHub: a sanitised email stayed verified: %q %v", gu.Email, gu.EmailVerified)
+	}
+	// Control: Bob's plain address stays verified.
+	bob := h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	_, _, bid := bob.Me()
+	if bu, _ := h.Core.DB.UserByID(t.Context(), bid); !bu.EmailVerified {
+		t.Fatal("an untouched verified email lost its verification")
+	}
+}
+
 // email_verified must be the JSON boolean true; the string "true" is false.
 func TestEmailVerifiedMustBeBoolean(t *testing.T) {
 	h := cptest.New(t)

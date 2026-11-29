@@ -385,9 +385,12 @@ func TestUnits(t *testing.T) {
 			t.Fatalf("units must not use %s", bad)
 		}
 	}
-	// RestartPreventExitStatus=3: lem agent run's status for a removed
-	// machine (cmd/lem exitRevoked), which a restart would only repeat.
-	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700", "RestartPreventExitStatus=3\n"} {
+	// RestartPreventExitStatus=3 4: lem agent run's status for a removed
+	// machine (cmd/lem exitRevoked) and for a newer enrollment.json
+	// (exitNewerState, ADR-0005 §8.3), which a restart would only repeat;
+	// the start limit and the tmux binary are ADR-0005 §12's.
+	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700",
+		"RestartPreventExitStatus=3 4\n", "StartLimitIntervalSec=60\n", "StartLimitBurst=5\n", "Environment=LEM_TMUX_BIN=@TMUX_BIN@\n"} {
 		if !strings.Contains(string(agent), want) {
 			t.Fatalf("agent unit lacks %q", want)
 		}
@@ -396,6 +399,9 @@ func TestUnits(t *testing.T) {
 		if !strings.Contains(string(tm), want) {
 			t.Fatalf("tmux unit lacks %q", want)
 		}
+	}
+	if strings.Contains(string(tm), "\nNoNewPrivileges") {
+		t.Fatal("lem-tmux.service must not set NoNewPrivileges (it would break sudo in every terminal)")
 	}
 	if argv := unitExecStart(t, "lem-tmux.service"); argv[1] != "-D" || argv[3] != "%t/lem-tmux/tmux.sock" {
 		t.Fatalf("ExecStart %v", argv)

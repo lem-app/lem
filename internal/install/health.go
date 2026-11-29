@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package install
+
+import (
+	"fmt"
+	"path/filepath"
+	"time"
+)
+
+// Health-check timing (§8.4).
+const (
+	healthTimeout = 60 * time.Second
+	healthStable  = 20 * time.Second
+	healthPoll    = time.Second
+)
+
+// exitRevoked is lem agent run's status for a machine its owner removed.
+const exitRevoked = 3
+
+// health waits until lem-agent.service is healthy on version v (§8.4):
+// active, /proc/<MainPID>/exe inside V/, NRestarts and MainPID unchanged
+// for 20 s, and, if needConnected (the old agent was connected), connected
+// by a status.json whose pid is MainPID and whose since is not before the
+// unit's start. It gives up after 60 s. An agent that exits with status 3
+// (revoked) is reported as such, not as unhealthy: it is not rolled back.
+func (s *session) health(v string, needConnected bool) error {
+	in := s.in
+	want := filepath.Join(s.lib.path, v)
+	if real, err := filepath.EvalSymlinks(want); err == nil {
+		want = real
+	}
+	deadline := in.Clock.Now().Add(healthTimeout)
+	var stableSince time.Time
+	lastPID, lastRestarts := -1, -1
+	reason := "lem-agent.service did not start"
+	for {
+		u, err := in.Systemd.Show(s.ctx, unitAgent)
+		now := in.Clock.Now()
+		switch {
+		case err != nil:
+			reason = "systemctl --user show failed: " + err.Error()
+		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
+			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+		case u.ActiveState != "active" || u.MainPID <= 0:
+			reason = fmt.Sprintf("lem-agent.service is %s", u.ActiveState)
+			stableSince, lastPID = time.Time{}, -1
+		default:
+			exe, err := in.Host.Exe(u.MainPID)
+			if err != nil || !isUnder(exe, want) {
+				reason = fmt.Sprintf("lem-agent.service runs %s, not version %s", exe, v)
+				stableSince, lastPID = time.Time{}, -1
+				break
+			}
+			if u.MainPID != lastPID || u.NRestarts != lastRestarts {
+				stableSince, lastPID, lastRestarts = now, u.MainPID, u.NRestarts
+			}
+			if now.Sub(stableSince) < healthStable {
+				reason = "lem-agent.service kept restarting"
+				break
+			}
+			if needConnected && !in.connected(u) {
+				reason = "the agent did not connect to the control plane, and the version before it was connected"
+				break
+			}
+			return nil
+		}
+		if !now.Before(deadline) {
+			return refuse(ErrUnhealthy, fmt.Sprintf("version %s is not healthy after %s: %s", v, healthTimeout, reason), "")
+		}
+		if err := in.Clock.Sleep(s.ctx, healthPoll); err != nil {
+			return err
+		}
+	}
+}
