@@ -1,0 +1,175 @@
+# Releasing Lem
+
+The maintainer's runbook for ADR-0005 §5.4: the one-time key ceremony, the per-release ceremony,
+and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
+write token: CI rebuilds and compares (`release-check.yml`) and checks what was published
+(`release-verify.yml`); signing and publishing happen on the maintainer's machine.
+
+Everything that builds runs in the pinned containers (`docker/release.Dockerfile`); the host needs
+Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
+
+## 1. The key ceremony (once, before v0.1.0)
+
+The key `K` does not exist yet. Until this ceremony is done, `internal/release/keys_production.go`
+pins no key, `install.sh` pins none, every production binary verifies no release (`lem version`
+says "none"), `install.sh` refuses to run, `scripts/release-build.sh` refuses to build a release,
+and the publication gate refuses everything.
+
+1. In a session with no other work open (no build, no browser), generate the key **with a
+   password** (never `-W`):
+
+   ```sh
+   umask 077
+   mkdir -p ~/.minisign
+   minisign -G -p lem-release.pub -s ~/.minisign/lem-release.key
+   ```
+
+2. Copy `~/.minisign/lem-release.key` (it is encrypted with the password) to the offline backup,
+   kept in a separate place from the machine (ADR-0005 Q1). Keep the password apart from both.
+3. In a branch, commit the public half, and only it, in four places in one change:
+   - `lem-release.pub` at the repository root (the file `minisign -G` wrote);
+   - `internal/release/keys_production.go`: the key's base64 line (line 2 of `lem-release.pub`) as
+     the one entry of `pinnedKeys`, with its key ID in a comment;
+   - `install.sh`: the same base64 between the quotes of the one `release_key=''` line;
+   - `README.md`: a "Release key" section with the key ID and the base64 line.
+
+   `TestInstallScriptPinsTheProductionKey` fails unless `install.sh` and the binary pin the same
+   single key; `scripts/release/package.sh` refuses to build if they differ.
+4. In the homepage repository (lem.gg, §4 below), commit the same `lem-release.pub` as a separate,
+   separately reviewed change.
+
+The public key is now published in two places. Anyone can compare
+`https://lem.gg/lem-release.pub` with `lem-release.pub` in this repository and the README.
+
+## 2. A release
+
+Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging).
+
+1. **Tag and let CI rebuild it.**
+
+   ```sh
+   git tag -a vX.Y.Z -m "Lem X.Y.Z" SHA
+   git push origin vX.Y.Z
+   ```
+
+   The tag ruleset protects `v*` tags. The push runs `release-check.yml`, which builds `SHA` in the
+   same containers, read-only, and publishes only `SHA256SUMS` and the unsigned manifest as the
+   artifact `release-hashes-vX.Y.Z`. Wait for it to finish, then fetch its hashes:
+
+   ```sh
+   gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
+   ```
+
+2. **Build from your own checkout and compare** (R-08, R-09, R-11):
+
+   ```sh
+   git checkout SHA
+   scripts/release-build.sh vX.Y.Z SHA --ci-hashes /tmp/lem-ci-vX.Y.Z/SHA256SUMS
+   ```
+
+   It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
+   and if any build tag is set. It writes `dist/vX.Y.Z/` (gitignored): both agent tarballs, the
+   source tarball, the control-plane tarball, `install.sh`, the **unsigned** `lem-release.txt` and
+   `SHA256SUMS`. Every agent asset must match CI's build; the control-plane tarball (it carries the
+   dashboard) is only reported if it differs (ADR-0005 §13). On a mismatch: stop, do not sign.
+   The build needs about 10 GB of free disk; `scripts/e2e-clean.sh --mine` afterwards removes
+   nothing it needs (it keeps no image).
+
+3. **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
+   only here). These are the exact commands; the trusted comments are checked by the installer and
+   the gate, so they must be exactly these strings:
+
+   ```sh
+   minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/lem-release.txt -t 'lem-release v1 X.Y.Z'
+   minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/install.sh      -t 'lem install.sh v1 X.Y.Z'
+   minisign -Vm dist/vX.Y.Z/lem-release.txt -p lem-release.pub
+   minisign -Vm dist/vX.Y.Z/install.sh -p lem-release.pub
+   ```
+
+   minisign writes `lem-release.txt.minisig` and `install.sh.minisig` next to the files. (The
+   default `minisign -S` is the prehashed `ED` algorithm; never pass `-l`.)
+
+4. **Publish:**
+
+   ```sh
+   scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
+   ```
+
+   Before uploading anything it checks the tag on `origin` again, then runs the publication gate:
+   `lem-release verify -pinned` in `docker/release-verify.Dockerfile`, built from `SHA`, which
+   refuses unless the manifest and `install.sh` are signed by the production key `SHA` pins, with
+   the right trusted comments, every listed file has its signed size and hash, and `install.sh`
+   pins that same key. An unsigned or wrongly signed release, or one signed by any other key, is
+   refused and nothing is uploaded. Then `gh release create --draft`, the upload of exactly the
+   verified files, the tag checked once more, and the publish, which makes the release immutable
+   and attested.
+
+5. **After publication**, `release-verify.yml` (R-10) checks the release as shipped on a fresh
+   runner: `minisign -V` with the committed `lem-release.pub`, the gate with the pinned key,
+   `gh release verify-asset` on every asset, and that the shipped binary's `lem version --keys` is
+   exactly the key's ID. Then update lem.gg (§4).
+
+Advisories (ADR-0005 Q10): GitHub Security Advisories on `lem-app/lem` and the release notes; a
+fix release names the advisory.
+
+## 3. What users run
+
+```sh
+curl -fsSL https://lem.gg/install.sh | sh                                         # lem.gg
+curl -fsSL https://github.com/lem-app/lem/releases/latest/download/install.sh | sh  # GitHub
+```
+
+The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch
+`install.sh` and `install.sh.minisig` (from either place), compare the key published at
+`https://lem.gg/lem-release.pub` with the one in the GitHub README, check
+`minisign -Vm install.sh -P <that key>`, read the script, then run `sh install.sh`.
+
+Without OpenSSL 3 (Q9), `install.sh` verifies with `minisign` when it is installed
+(`LEM_VERIFIER=minisign`). By hand, with no script at all: download `lem-release.txt`, its
+`.minisig` and `lem_X.Y.Z_linux_<arch>.tar.gz` into one directory,
+`minisign -Vm lem-release.txt -P <key>`, compare the tarball's `sha256sum` with its `file` line,
+`tar -xzf lem_X.Y.Z_linux_<arch>.tar.gz lem`, and run `./lem install --from .`.
+
+## 4. lem.gg
+
+`https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed by its own CI from its
+own repository. The release adds three files to it, and the homepage repository owns how they get
+there. Nothing in this repository holds AWS credentials or touches AWS.
+
+| URL | What | Comes from |
+|---|---|---|
+| `https://lem.gg/install.sh` | the latest release's `install.sh`, byte for byte | the GitHub release asset, verified |
+| `https://lem.gg/install.sh.minisig` | its signature | the GitHub release asset |
+| `https://lem.gg/lem-release.pub` | the release public key | **the homepage repository's own committed copy** (§1 step 4), never the release |
+
+The homepage deploy, for a release `vX.Y.Z` named in a reviewed commit of the homepage repository
+(a one-line file such as `lem-release-version`), does exactly this and fails closed:
+
+```sh
+gh release download vX.Y.Z --repo lem-app/lem --pattern install.sh --pattern install.sh.minisig --dir site-in
+minisign -Vm site-in/install.sh -p lem-release.pub                   # the homepage's own key copy
+grep -qx "trusted comment: lem install.sh v1 X.Y.Z" site-in/install.sh.minisig
+grep -qxF "$(printf '\trelease_key=%s' "'$(sed -n 2p lem-release.pub)'")" site-in/install.sh
+aws s3 cp site-in/install.sh        s3://<bucket>/install.sh        --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=300'
+aws s3 cp site-in/install.sh.minisig s3://<bucket>/install.sh.minisig --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=300'
+aws s3 cp lem-release.pub           s3://<bucket>/lem-release.pub   --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=3600'
+aws cloudfront create-invalidation --distribution-id <id> --paths /install.sh /install.sh.minisig /lem-release.pub
+```
+
+Rules for that deploy:
+
+- **Content, never a redirect.** lem.gg serves the bytes itself. A redirect to GitHub adds a party
+  that can substitute the script and checks nothing (ADR-0005 Q3).
+- **Verify with the homepage's own key copy**, and refuse an `install.sh` that pins another key.
+  A compromised GitHub account cannot then get a new `install.sh` onto lem.gg without `K`: lem.gg
+  keeps serving the last good one.
+- **The deploy's AWS credentials, and the right to change the homepage's `lem-release.pub`, must
+  not be reachable from the GitHub account** that publishes releases, for lem.gg to be a second
+  channel at all: deploy from the maintainer's machine with AWS credentials kept outside GitHub,
+  or from a CI in a separately controlled account. If the homepage is deployed by GitHub Actions
+  of the same account (an OIDC role, say), lem.gg is not independent: say so in the README and
+  do not call it a second channel.
+- **Keep GitHub as the other channel**: `install.sh` and its `.minisig` stay release assets, the
+  key stays in this repository and its README, so the two can be compared.
+
+What this does and does not protect is in ADR-0005 §15, Q3.

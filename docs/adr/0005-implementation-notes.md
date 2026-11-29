@@ -200,6 +200,11 @@ ban also covers `syscall` and `golang.org/x/sys/unix` under any import name.
 
 ## F. Deferred to the next branches (TODO)
 
+*Status after `feat/installer-release` (§H to §M below): `install.sh` and R-07, the systemd
+image, `scripts/installer-test.sh`, the entry point and its guard, the release pipeline (R-08 to
+R-11's script half, R-13), and `lem-control version` and its tarball are built. Still open: the
+shared vectors file, fetching releases, the `lem agent run` report, and the rest of §M.*
+
 - **`install.sh`** (§6.2) and R-07. Its staging contract with `lem install` is fixed here:
   `~/.local/lib/lem/.staging-<1..64 letters or digits>/` holding the marker `.lem-staging`,
   `lem-release.txt`, `lem-release.txt.minisig`, the tarball and `lem`; `lem install --release-dir`
@@ -284,3 +289,270 @@ updated unattended to a release that bumps `state`). The fake agent now writes `
 version's schema on start, as the real one does. `TestPreflightRefusals` gained cases with only
 `~/.local/lib` and only `~/.local/bin` on a network file system, which the state directory does not
 share.
+
+---
+
+# Branch `feat/installer-release`: the bootstrap, the real-systemd tests, the release pipeline
+
+Cut from `refactor/platform` at `9594322`, after the installer core. It builds what ADR-0005 still
+needed before a v0.1.0 could be cut, short of the key itself (§M), and records the owner's answers
+of 2026-11-28 in ADR-0005 §15 (revision 5).
+
+| Path | What |
+|---|---|
+| `install.sh` | The bootstrap (§6.2): POSIX sh, verify with the pinned key, hand over to `lem install --release-dir` |
+| `internal/release/publish.go` | `Manifest.Encode`, `LicenseName` (frozen), `VerifyDetached`, `InstallScriptKey`, the two trusted comments |
+| `internal/release/cmd/lem-release` | The pipeline's tool: `licenses`, `manifest`, `verify` (the gate), `key-id`. Never shipped |
+| `scripts/release/package.sh`, `compare.sh` | Builds every asset of one commit inside the pinned image; R-08's comparison |
+| `docker/release.Dockerfile` | The pinned builder: `git archive`, `go mod vendor`, the dashboard, then `package.sh` with `--network=none` |
+| `scripts/release-build.sh`, `scripts/release-publish.sh` | Ceremony steps 2 and 4 (§5.4); `docker/release-verify.Dockerfile` is step 4's gate |
+| `.github/workflows/release-check.yml`, `release-verify.yml` | Step 1's read-only rebuild (hashes only) and R-10 after publication |
+| `scripts/release-test.sh`, `scripts/test/release-test.sh`, `docker/release-test.Dockerfile` | The pipeline's tests (48 checks) |
+| `scripts/installer-test.sh`, `docker/installer-test.Dockerfile`, `e2e/installer/` | The real-systemd harness: image, entry point and guard, cases, test releases, fixtures |
+| `.github/workflows/installer.yml` | Both harnesses in CI, one job per distribution |
+| `cmd/lem-control/version.go` | `lem-control version` (imported `main.go`: ledger entry) |
+| `docs/release/README.md` | The key ceremony, the release ceremony, what users run, lem.gg |
+
+## H. `install.sh`
+
+**H1. Two verifiers.** OpenSSL ≥ 3.0 is the default (§5.3): the pinned key is wrapped as DER
+SubjectPublicKeyInfo (`302a300506032b6570032100 || key`) and converted with `openssl pkey`, the
+manifest hashed with `openssl dgst -blake2b512 -binary`, both signatures checked with
+`openssl pkeyutl -verify -pubin -rawin`. Without a usable OpenSSL 3 (older, LibreSSL, FIPS without
+BLAKE2b) `minisign -V -P` is used when installed (Q9's manual path; `LEM_VERIFIER` forces one).
+Either way the script itself checks the algorithm (`ED` only; `Ed` named as legacy) and the key ID
+before any signature check, so "another key" and "legacy" are reported as such.
+
+**H2. What it checks that the ADR leaves implicit.** The signature file is exactly four LF lines with
+canonical-length base64 (100 and 88 characters); the manifest's `version` must match `--version` /
+`LEM_VERSION` when given (a `latest` redirect cannot substitute another signed release for the one
+asked for); the selected `file` line's hash is 64 lower-case hex and its size at most 128 MiB;
+`lem` must be a regular file after extraction (`tar -x … lem`, the one member). The trusted comment
+is not checked in the shell (ADR §5.2); its global signature is.
+
+**H3. [amend] A user-manager precheck before any download.** `lem install`'s preflight refuses a
+machine without `systemctl --user`, but only after `install.sh` has downloaded and staged a release,
+which then stays in `~/.local/lib/lem/.staging-*` (no lock is taken before preflight, so
+`lem install` cannot clean it there). `install.sh` therefore runs `systemctl --user
+is-system-running` first and stops, writing nothing, on no answer, `offline` or `unknown`. It is a
+hint, not a control: `lem install` checks again.
+
+**H4. The directories it makes are recorded.** `install.sh` makes `~/.local`, `~/.local/lib` and the
+library when missing and lists exactly those it made, one per line, in the staging marker
+`.lem-staging` (still written first). `lem install`, when `--release-dir` is a marked staging
+directory directly in the library, records as made by the installer only marker lines that are one
+of those three paths (`adoptBootstrapDirs`); any other line is ignored. Without this, a first
+install through `install.sh` left `~/.local/lib/lem` and `~/.local/lib` behind after uninstall,
+since they existed before `lem install` ran (B3).
+
+**H5. Downloads.** curl with `--proto =https --proto-redir =https --tlsv1.2 --max-filesize`, or
+wget with `--https-only`; every file's size is checked after the download (wget cannot bound it
+while it downloads). `LEM_DOWNLOAD_URL` names a mirror directory and must be `https://`. Without it:
+`releases/latest/download/`, or `releases/download/vX.Y.Z/` for `--version`.
+
+**H6. Hand-over.** Without a terminal on stdin (`curl | sh`), `lem install` gets `</dev/null`, so
+nothing it starts can read the rest of the piped script, and it runs non-interactively (§6.2). On its
+failure the script exits with its status and says the verified release stays staged until the next
+`lem install`; it never deletes after the hand-over.
+
+**H7. The pinned key line** is exactly `<tab>release_key='<base64>'`, once (`InstallScriptKey`).
+Empty until the key ceremony: the script then refuses to run. `TestInstallScriptPinsTheProductionKey`
+requires it to equal the production key set (both empty now), and `package.sh` refuses a build whose
+`install.sh` pins another key than the binary.
+
+**H8. [amend] The last line is `{ main "$@"; }`, not `main "$@"`.** R-07's test also cuts the
+script inside its last line, byte by byte, and found that `main "$@"` cut after `main` runs the whole
+script without its arguments (with `--cp` lost, say). Every proper prefix of the brace group is an
+unterminated compound command, which the shell refuses to run.
+
+## I. The release pipeline
+
+**I1. Where it runs.** `scripts/release/package.sh` refuses to run outside an image that writes
+`/etc/lem-release-builder` and sets `LEM_RELEASE_CONTAINER=1`. The release builder is
+`docker/release.Dockerfile`, exported with `--output type=local`: no image is kept. Its context is
+only `repo.bundle` (`git bundle create … HEAD`, after `HEAD = SHA` is checked); `git archive` and
+`go mod vendor` run inside, as §4.3 asks.
+
+**I2. Built from the source asset.** `package.sh` writes `lem-V-src.tar.gz` first, extracts it afresh
+and builds everything from the extraction with `-mod=vendor`, `GOPROXY=off` and `--network=none`, so
+the published source is shown to build the published binaries.
+
+**I3. Reproducibility details.** Files are listed explicitly in byte order with no directory entries
+(GNU tar `--format=gnu`, so no PAX headers; long licence names use GNU long-name records, which Go's
+reader folds into the header), modes normalised to 0644/0755, `--mtime=@EPOCH` with EPOCH the
+commit's time, `--owner=0 --group=0 --numeric-owner`, `gzip -n -9`. The manifest's `date` is the
+commit's date (UTC), not the build's. The test builds the same commit twice in different
+directories and compares every asset (R-08). The real builder (`docker/release.Dockerfile`, with the
+dashboard) was run once on this branch at `b36fc17` and produced all six assets.
+
+**I4. Licences.** One file per Go module the binary links (`go list -deps` for both architectures),
+named by `release.LicenseName`, frozen with the allowlist (review installer-core-1, A5): lower-case,
+`/` to `_`, anything else outside `[a-z0-9._-]` to `-`, never shortened. Each holds every
+licence-like file of the module root, concatenated with headers when there are several; `go` is the
+toolchain's own. A module with no licence file fails the build.
+
+**I5. The manifest lists** `install.sh`, the source tarball, both agent tarballs and the
+control-plane tarball, sorted, with the format lines `lem version --formats` prints from the built
+binary of the host architecture. Before writing it, the tool runs the installer's own
+`OpenArchive` on each agent tarball (allowlist, ELF architecture) and compares its `units/` with the
+source tree's templates byte for byte (R-13).
+
+**I6. The gate (`lem-release verify`).** Before publication, and in R-10: the manifest signed by the
+key (prehashed, both signatures, trusted comment `lem-release v1 V`), every listed file with its
+signed size and hash, both agent tarballs and the source tarball present, `install.sh.minisig` by the
+same key with trusted comment `lem install.sh v1 V`, and `install.sh` pinning exactly that key.
+`-pinned` uses the production key set and refuses in a test-key build; before the ceremony it
+refuses everything (`ErrNoKeys`).
+
+**I7. The ceremony scripts' guards** (R-09, R-11): `release-build.sh` refuses a dirty checkout
+(untracked files included), `HEAD ≠ SHA`, a short SHA, a tag missing on `origin` or naming another
+commit (peeled, so annotated tags work), any `LEM_BUILD_TAGS` or `-tags` in `GOFLAGS`, and (without
+`--ci`) a tree whose `install.sh` pins no key. `release-publish.sh` checks the remote tag before the
+gate and again between the upload and the publish; the draft is never published if it moved.
+`--not-latest` sets `make_latest=false`. `LEM_RELEASE_GUARDS_ONLY` and `LEM_RELEASE_VERIFY` exist
+for the tests only (the first only makes the build do less; the second replaces the container gate
+with the same tool built in the test image).
+
+**I8. Control plane (Q7).** `lem-control_V_linux_amd64.tar.gz`: the binary, `share/dashboard/`
+(vite build), `share/runtime/` (`internal/control/web` without its tests), the Go licences,
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, `SOURCE`, under one top directory. It is not under the agent
+allowlist. Its hash is compared with CI's only informationally (§13).
+
+## J. The real-systemd harness
+
+**J1. Docker, not Podman.** The repository's harnesses are Docker-only. The container runs
+systemd as PID 1 (`/sbin/init`) with `--cgroupns=private`, its own tmpfs `/run` and `/run/lock`, a
+`noexec` tmpfs `/tmp` (R-07's last clause), `--network none`, and nothing else: no `--privileged`, no
+added capability, no bind mount, no volume. **[amend]** §11.5 names Debian 12, Ubuntu 24.04 and
+Fedora; this harness runs the floor instead (Debian 12, Ubuntu 22.04, AlmaLinux 9 as the RHEL 9
+family), all pinned by digest.
+
+**J2. The guard** (`lem-installer-test-entry`, §11.1). It refuses unless it is root, the root-owned
+mode-0644 marker `/etc/lem-installer-test` exists, PID 1 is systemd, `CAP_SYS_ADMIN` is not in the
+bounding set (a privileged container or a host has it), and no component of the home it will
+create is a mount point. Only then it creates the throwaway user `lemt<random>`. §11.1's CI-VM mode
+(the marker with `boot_id` and `GITHUB_RUN_ID`) is not built: CI runs the same container, so the VM
+mode is not needed. G-1 is run by `scripts/installer-test.sh` before the cases.
+
+**J3. Sessions.** A systemd service holding `su -l <user> -c 'exec sleep infinity'` keeps one logind
+session (pam_systemd) open, as a logged-in user's would, so the user manager runs between commands
+and linger is not needed; every installer command then runs in its own `su -l` session, with stdin
+`/dev/null`.
+
+**J4. An enrolled machine without a control plane.** `lem-installer-fixture enroll` writes what
+`lem enroll` leaves (a device key and a valid `enrollment.json`) naming
+`https://cp.lem-installer-test.invalid`. The agent then retries forever and stays active, which is
+what the health check of a machine that was not connected requires (§8.4). The `connected` half of
+the health check (I-11's "never connects"), enrollment itself (I-06) and `--ca-file` (I-14) need the
+control plane of `e2e/compose.yaml` and are not in this harness (§M).
+
+**J5. Test releases** are made in the image's builder stage by the real `package.sh` as
+`lem_testkeys` builds (test key A only, in the binary and in `install.sh`), signed by real minisign
+with test key A: 0.1.0, 0.2.0, 0.3.0 (its agent unit changed: I-09), 0.4.0 whose `lem` is
+`e2e/installer/fakelem` exiting 1 (I-11), and 0.5.0 declaring `format state 2` whose `lem` writes
+`state.json` in schema 2 and exits 1 (I-10); and the hostile downloads of the bootstrap cases. They
+are served by `lem-installer-fixture serve` over HTTPS on 127.0.0.1:8443 with a test CA trusted
+system-wide.
+
+**J6. What the cases cover** (`e2e/installer/cases.sh`): bootstrap (R-01, R-02, R-03, R-05, R-07,
+preconditions, the wget and minisign paths), then on one machine in order: fresh install through
+`install.sh` (units, links, agent healthy, NoNewPrivs, nothing outside HOME: I-01), re-install
+(I-03, a user-edited unit kept), `--enable-linger` (I-05), `install.sh` over the older version
+(D1), `lem update` with a changed unit (I-09), `--rollback`, a crash-looping release rolled back
+(I-11), downgrade refused (I-08), format-change consent refused unattended and the floor refusing
+the rollback after `--accept-format-change`, with the failed version current and its start limit
+reached (I-10, S-05), a shell in Lem's tmux surviving everything (I-12), and uninstall: canaries
+kept, nothing of Lem left, linger disabled as Lem had enabled it, nothing outside HOME changed over
+the whole run (I-04, I-05, I-01).
+
+## K. Owner decisions built in (2026-11-28)
+
+Linux only; no auto-update (nothing fetches on its own; `lem update` without `--from` points at
+`install.sh`, which updates an installed Lem); the `lem` name kept with the preflight warning; the
+control-plane tarball shipped; `install.sh` and the key also served from lem.gg, with the deploy
+design in `docs/release/README.md` §4 and what it protects in ADR-0005 §15 (Q3); defaults elsewhere.
+
+## L. Controls and the tests that fail without them (this branch)
+
+Every defect was planted inside a container (never in the worktree): Go controls in the go-test
+image, then `go test -run <test>`; pipeline controls in the release-test image, then the whole
+`scripts/test/release-test.sh`; `install.sh` controls in its test copy in the installer image, then
+`cases.sh bootstrap` **without systemd** (a stub `systemctl` that answers `--user
+is-system-running`, since systemd could not boot on this machine, §M 2). Each named test or check
+failed; nothing was restored, because nothing outside the container changed.
+
+| Control | Planted defect | Fails |
+|---|---|---|
+| install.sh's directories adopted (H4) | adoption off | `TestUninstallRemovesTheDirectoriesInstallShMade` (`~/.local/lib/lem` left) |
+| ... only the library chain | any marker line adopted | the same (the user's `~/.config` removed) |
+| Frozen licence names (I4) | no lower-casing | `TestLicenseNameIsFrozen` |
+| Encode writes only what parses (I5) | the parse-back skipped | `TestManifestEncode` |
+| Gate: signed hashes (I6) | hashes not compared | `TestVerifyRefusesWhatMustNotBePublished` |
+| Gate: install.sh signed | its signature and comment unchecked | the same |
+| Gate: install.sh pins the signing key | not compared | the same ("another key", "no key" accepted) |
+| R-13 before signing | units not compared | `TestManifestChecksTheTarballs` |
+| Archive check before signing | `OpenArchive` refusal ignored | the same (amd64 `lem` in the arm64 tarball) |
+| install.sh = production key set (H7) | test key A in install.sh | `TestInstallScriptPinsTheProductionKey` |
+| Detached signature: pinned key only | unknown key accepted | `TestVerifyDetached` |
+| R-09 dirty checkout | check removed | release-test "R-09: a dirty checkout" |
+| R-09 HEAD = SHA | removed | "R-09: HEAD is not SHA" |
+| R-09 remote tag (build) | removed | "R-09: the remote tag names another commit" |
+| R-11 no build tags | removed | "R-11: LEM_BUILD_TAGS=lem_testkeys" |
+| No release before the ceremony | removed | "the ceremony first: a tree pinning no key" |
+| R-09 remote tag before publish | removed | "publish: R-09: the tag moved on origin since the build" |
+| R-09 remote tag after upload | removed | "publish: R-09: the tag moved between upload and publish" |
+| Publication gate | replaced by `ls` | "publish: signed by another key" |
+| package.sh: one key in both | removed | "package.sh refuses install.sh pinning another key than the binary" |
+| R-08 comparison | always equal | "R-08: the comparison catches a changed input" |
+| R-08 fixed tar mtime | `--mtime` dropped | "R-08: A and B are identical, asset for asset" |
+| package.sh only in the builder image | guard removed | "package.sh refuses to run without the builder image's marker" |
+| install.sh: tarball SHA-256 (R-01) | not compared | "install.sh: a tarball with one byte changed (R-01)" |
+| install.sh: pinned key ID (R-02) | not compared | "... a manifest signed by another key (R-02)" |
+| install.sh: manifest signature (R-03) | pkeyutl result ignored | "... a truncated manifest (R-03)" |
+| install.sh: legacy `Ed` refused (R-02) | accepted | "... a legacy Ed signature (R-02)" |
+| install.sh: global signature | result ignored | "... a trusted comment changed (global signature)" |
+| install.sh: exact tarball selection (R-05) | any `lem_` line | "... no tarball for this architecture (R-05)" |
+| install.sh: the version asked for | not compared | "... another version than asked for" |
+| install.sh: https only | any scheme | "... an http:// mirror" |
+| install.sh: cleanup on failure | cleanup a no-op | every hostile case ("nothing left in HOME") |
+| install.sh: body of main (R-07) | `main() {` removed | "install.sh truncated at each of its … line boundaries …" |
+| install.sh: brace-group call (H8) | bare `main "$@"` | the same (a prefix of the last line ran) |
+| install.sh: not as root | removed | "install.sh: as root: refused" |
+| install.sh: OpenSSL ≥ 3.0 | any version | "... no OpenSSL 3 and no minisign" |
+| install.sh: BLAKE2b (FIPS) | not probed | "... OpenSSL in FIPS mode (no BLAKE2b)" |
+
+**Not yet planted** (they need systemd to boot): the guard (G-1), staging under HOME with `/tmp`
+noexec (R-07's last clause), and every lifecycle case of §J6. Their logic in the installer is the
+installer core's and was planted over fakes on that branch (§G).
+
+## M. What remains before v0.1.0
+
+1. **The key ceremony** (`docs/release/README.md` §1): `K` generated with a password, its encrypted
+   backup offline, the public key committed in `lem-release.pub`, `keys_production.go`, `install.sh`
+   and the README in one reviewed change, and in the homepage repository separately.
+2. **The real-systemd harness green on all three distributions**, locally or in `installer.yml`.
+   On this branch's machine it could not boot: systemd as PID 1 failed with "Failed to create control
+   group inotify object: Too many open files" in every container, because the host's
+   `fs.inotify.max_user_instances` (128) for root was exhausted by unrelated workloads. The
+   bootstrap cases ran green in the same image without systemd (a stub `systemctl`, §L); the
+   lifecycle cases and G-1 have not run anywhere yet, and their planted-defect runs are owed.
+3. **The cases this harness does not reach**: I-02 (killed after each step: needs a test-build
+   hook), I-06 and I-14 and the `connected` half of I-11 (need the `e2e/compose.yaml` control plane
+   and fake issuer), I-13 (inside a Lem terminal), I-15 (a v0.1.0 test-key build updating to a later
+   "next" release), I-05's denying polkit policy, S-01 (a tmux path with a space), S-02, S-03, S-04's
+   setuid half, S-06, S-07 (boot ordering, linger across a container restart, `terminate-user`).
+4. **`protocol/release-v1-vectors.json`**, shared by Go, `aead.dev/minisign` and `install.sh` (§11.2).
+5. **Fetching releases**: `lem update` without `--from`, and `--check` against `releases/latest`.
+   The v0.1.0 binary is the updater of every later release, so decide before cutting it; until then
+   an installed Lem is updated by running `install.sh` again (D1).
+6. **R-10's install step and immutability check**: `release-verify.yml` checks signatures, the
+   attestation and the pinned key, but does not yet run the shipped `install.sh` (in the installer
+   image, serving the downloaded assets) nor confirm that re-uploading an asset is refused.
+7. **Licences of the dashboard's npm dependencies** in the control-plane tarball (Q13 keeps only the
+   lockfile in the source asset).
+8. **GitHub settings**, by the owner: immutable releases, the `v*` tag ruleset, the branch ruleset.
+9. **The homepage deploy** of `docs/release/README.md` §4, in the homepage repository, with AWS
+   credentials not reachable from the GitHub account.
+10. **One local VM run** (a real reboot and SSH login, §11.5), and the README's install section.
+11. Smaller: `lem agent run` reporting a `current` other than its own executable (§6.7); failed
+    versions never cleaned up (D8a); ADR-0002 §6's `lem-agent enroll` wording (§12).
