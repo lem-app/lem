@@ -149,7 +149,7 @@ services:
   # is Alice's, verified, so the same person is two Lem accounts).
   github:
     <<: *common
-    image: lem-e2e/fakeoidc:${E2E_TAG:-dev}
+    image: lem-e2e/fakeoidc:${E2E_TAG:?}
     environment:
       FAKE_KIND: github
       FAKE_OIDC_CLIENT_ID: Iv23lie2eGITHUBAPP
