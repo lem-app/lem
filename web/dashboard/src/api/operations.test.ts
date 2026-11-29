@@ -213,14 +213,15 @@ describe('runOperation: a lost result', () => {
     expect(seen).toEqual(['running', 'succeeded']);
   });
 
-  it('no final result for resendMs (the agent dropped it): the same bytes go again, each wait twice the last', async () => {
+  it('no final result for resendMs (the agent dropped it): the same bytes go again, the wait doubling once', async () => {
     const h = harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
     expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
     expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
     const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
     expect(t1 - t0).toBeGreaterThanOrEqual(30);
     expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60);
-    expect(t3 - t2, 'the third wait doubles again').toBeGreaterThanOrEqual(120);
+    expect(t3 - t2, 'the third is capped at twice resendMs').toBeGreaterThanOrEqual(60);
+    expect(t3 - t2, 'the third is capped at twice resendMs').toBeLessThan(110);
   });
 
   it('a reopen while the first request is in flight: sent again once it is answered', async () => {

@@ -23,8 +23,8 @@
  * when it arrives and keeps nothing; the agent drops a result it produces
  * while its own control session is down. So until the final result
  * arrives, the same bytes are sent again under the same key whenever a
- * signaling socket reopens and after `resendMs` without one (each such
- * wait twice the last), never two requests within `minGapMs`: a
+ * signaling socket reopens and after `resendMs` without one (then twice
+ * that, and no longer), never two requests within `minGapMs`: a
  * transport-level resend, which the CP signs with a fresh permit and the
  * agent answers from its operation log (ADR-0004 §3.4).
  *
@@ -46,7 +46,9 @@ export interface OperationTiming {
   /** No final result this long after the start: the operation is reported lost. */
   timeoutMs: number;
   /** No final result this long after the last request or result: sent
-   * again, and the next such wait is twice as long. */
+   * again. Each later such wait is twice this (10, 20, 20… s): a longer
+   * one would leave a final result lost after about 30 s unrecovered
+   * before the 60 s deadline. */
   resendMs: number;
   /** Requests are at least this far apart: a resend due sooner is put off.
    * Each costs one of the user's operations a minute. */
@@ -103,7 +105,7 @@ export async function runOperation(
       clearTimeout(quiet);
       if (done) return;
       quiet = setTimeout(() => {
-        quietMs *= 2;
+        quietMs = Math.min(quietMs * 2, 2 * timing.resendMs);
         resend();
       }, quietMs);
     }

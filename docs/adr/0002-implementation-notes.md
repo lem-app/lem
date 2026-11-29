@@ -979,7 +979,9 @@ types, generated vectors and catalogue together.
     contract change: the fix is the resend ADR-0004 §3.4 and §9 already define. Until the final
     result arrives, the dashboard sends the same `operation.create.request` again (the same
     document bytes, so the same key and RequestHash) each time its signaling socket reopens, and
-    after 10 s without a final result, each such wait twice the last (10, 20, 40 s). The CP signs
+    after 10 s without a final result, each later such wait 20 s (10, 20, 20… s; a longer one
+    would leave a final result lost after about 30 s unrecovered before the 60 s deadline,
+    review 2). The CP signs
     each send with a fresh permit, and the agent answers from its operation log:
     `succeeded`/`failed` if the operation has finished, `running` if it has not (the first
     request's final result then reaches the new socket). Choices:
@@ -996,8 +998,8 @@ types, generated vectors and catalogue together.
     - **What a resend may cost.** Each resend is a full request and spends one of the user's 60
       operations a minute, which every tab of that user shares. Requests for one operation are
       at least 1 s apart, a reopen within that gap puts the resend off rather than sending it,
-      and the quiet-period wait doubles. One operation thus sends at most two quiet resends in
-      its 60 s, plus one per reopen.
+      and the quiet-period wait doubles once. One operation thus sends at most three quiet
+      resends in its 60 s, plus one per reopen.
     - **Ending.** The loop ends with the final result, at the 60 s deadline, on an
       `unauthenticated` answer, and when the workspace's `AbortSignal` is aborted: `closeAll`,
       which this tab's sign-out and another tab's (the BroadcastChannel) both run. A document is
@@ -1016,7 +1018,9 @@ types, generated vectors and catalogue together.
       carries the operation's outcome. A keyed final ends all of them. Before this rule a
       key-less refusal of a resend was relayed as the operation's failure, and it ended the
       route the real result was coming back on (review 1, M1). A key-less refusal of a lone
-      request is still its outcome.
+      request is still its outcome. The cost: if the sibling route that swallows the refusal
+      never answers (its result was lost too, and no later resend gets through), the page sees
+      no outcome and reports "no result from the machine" at the 60 s deadline, not the refusal.
     - **The routes are bounded.** A route has no fixed lifetime (N3), but some never get a final
       result: a result dropped by M.9, or a resend answered `running`. A session holds at most
       `OpsPerSession` (32) routes. Past that, once the new request has been sent, one route is
