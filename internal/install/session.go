@@ -555,6 +555,11 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 		return err
 	}
 	if rd, err := d.sub("render"); err == nil {
+		// A run killed during verify leaves the verifier's runtime directory.
+		if err := removeVerifyRuntime(rd); err != nil {
+			rd.close()
+			return err
+		}
 		for _, n := range []string{unitAgent, unitTmux} {
 			if err := rd.unlink(n); err != nil {
 				rd.close()

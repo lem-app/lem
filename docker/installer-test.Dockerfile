@@ -57,6 +57,11 @@ RUN set -e; \
     systemctl mask systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
       getty.target console-getty.service systemd-firstboot.service systemd-resolved.service \
       systemd-networkd.service systemd-timesyncd.service >/dev/null 2>&1 || true; \
+    # logind is what the harness tests sessions and linger with; the
+    # almalinux:9 image ships it masked (a container image's default, not
+    # the distribution's: a real AlmaLinux 9 host runs it).
+    systemctl unmask systemd-logind.service >/dev/null 2>&1 || true; \
+    test ! -L /etc/systemd/system/systemd-logind.service; \
     # The marker the entry point's guard requires (ADR-0005 §11.1), root-owned.
     printf 'Lem installer test image (%s). Installer runs only here.\n' "$BASE" >/etc/lem-installer-test; \
     chmod 0644 /etc/lem-installer-test

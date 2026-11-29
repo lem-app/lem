@@ -64,6 +64,38 @@ bad() {
     diag >&2
   fi
 }
+# On a failure: what a log reader needs to tell the harness from the product.
+diag() {
+  echo "==> diagnostics (a case failed)"
+  local u="su -l $U -c"
+  {
+    echo "--- loginctl list-sessions / show-user"
+    loginctl list-sessions --no-pager 2>&1
+    loginctl show-user "$UIDN" --no-pager 2>&1 | grep -E '^(State|Linger|Sessions|RuntimePath)='
+    echo "--- $RUN"
+    ls -la "$RUN" "$RUN/systemd" 2>&1 | head -20
+    echo "--- systemctl status user@$UIDN.service"
+    systemctl status "user@$UIDN.service" --no-pager -n 20 2>&1
+    echo "--- systemctl --user (as the user): is-system-running, status of Lem's units, show"
+    $u 'systemctl --user is-system-running; systemctl --user status lem-agent.service lem-tmux.service --no-pager -n 30;
+      systemctl --user show lem-agent.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
+    echo "--- the rendered units"
+    cat "$UNITS/lem-agent.service" "$UNITS/lem-tmux.service" 2>&1
+    echo "--- systemd-analyze --user verify (as the user)"
+    $u "systemd-analyze --user verify $UNITS/lem-agent.service $UNITS/lem-tmux.service" </dev/null 2>&1
+    echo "--- the library"
+    ls -la "$LIB" 2>&1
+    cat "$LIB/install.json" 2>&1 | head -60
+    echo "--- the agent's state directory"
+    ls -la "$H/.local/state/lem" 2>&1
+    echo "--- journal of the user's processes (last 150 lines)"
+    journalctl --no-pager _UID="$UIDN" -n 150 2>&1
+    echo "--- journal of the user manager (last 60 lines)"
+    journalctl --no-pager -u "user@$UIDN.service" -n 60 2>&1
+    echo "--- system journal, errors (last 60 lines)"
+    journalctl --no-pager -p warning -n 60 2>&1
+  } | sed 's/^/  | /'
+}
 check() { # name, command...
   local name="$1"
   shift
@@ -355,9 +387,18 @@ check "chain: the failed 0.5.0 stays current; state.json keeps schema 2" bash -c
   "test \"\$(readlink $LIB/current)\" = 0.5.0 && grep -q '\"schema\": 2' $H/.local/state/lem/state.json"
 check "chain: lem status (0.2.0's binary) says why" bash -c \
   "su -l $U -c '$LIB/0.2.0/lem status' </dev/null | grep -q 'cannot roll back across a format change'"
-# S-05: started again after reset-failed, it crash-loops into its start limit.
-for _ in $(seq 1 60); do [ "$(show lem-agent.service Result)" = start-limit-hit ] && break; sleep 1; done
-check "chain: the crash-looping agent stops at its start limit (S-05)" test "$(show lem-agent.service Result)" = start-limit-hit
+# S-05: started again after reset-failed, it crash-loops into its start
+# limit and then stays stopped. systemd 252 reports a limit reached by an
+# automatic restart as Result=exit-code ("Start request repeated too
+# quickly" in the journal), not start-limit-hit (the first GitHub run), so
+# the check is the outcome: failed, and no further restart.
+s05() { echo "$(show lem-agent.service ActiveState) restarts=$(show lem-agent.service NRestarts)"; }
+for _ in $(seq 1 60); do case "$(s05)" in failed\ *) break ;; esac; sleep 1; done
+first="$(s05)"
+sleep 6
+second="$(s05)"
+check "chain: the crash-looping agent stops at its start limit and stays stopped (S-05) [$first, then $second]" \
+  bash -c "case '$first' in failed\ *) test '$second' = '$first' ;; *) false ;; esac"
 check "chain: the shell survived (I-12)" alive
 
 # ==== uninstall ==================================================================================
@@ -411,38 +452,6 @@ for s in "${sections[@]}"; do
     *) bad "unknown section $s" ;;
   esac
 done
-# On a failure: what a log reader needs to tell the harness from the product.
-diag() {
-  echo "==> diagnostics (a case failed)"
-  local u="su -l $U -c"
-  {
-    echo "--- loginctl list-sessions / show-user"
-    loginctl list-sessions --no-pager 2>&1
-    loginctl show-user "$UIDN" --no-pager 2>&1 | grep -E '^(State|Linger|Sessions|RuntimePath)='
-    echo "--- $RUN"
-    ls -la "$RUN" "$RUN/systemd" 2>&1 | head -20
-    echo "--- systemctl status user@$UIDN.service"
-    systemctl status "user@$UIDN.service" --no-pager -n 20 2>&1
-    echo "--- systemctl --user (as the user): is-system-running, status of Lem's units, show"
-    $u 'systemctl --user is-system-running; systemctl --user status lem-agent.service lem-tmux.service --no-pager -n 30;
-      systemctl --user show lem-agent.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
-    echo "--- the rendered units"
-    cat "$UNITS/lem-agent.service" "$UNITS/lem-tmux.service" 2>&1
-    echo "--- systemd-analyze --user verify (as the user)"
-    $u "systemd-analyze --user verify $UNITS/lem-agent.service $UNITS/lem-tmux.service" </dev/null 2>&1
-    echo "--- the library"
-    ls -la "$LIB" 2>&1
-    cat "$LIB/install.json" 2>&1 | head -60
-    echo "--- the agent's state directory"
-    ls -la "$H/.local/state/lem" 2>&1
-    echo "--- journal of the user's processes (last 150 lines)"
-    journalctl --no-pager _UID="$UIDN" -n 150 2>&1
-    echo "--- journal of the user manager (last 60 lines)"
-    journalctl --no-pager -u "user@$UIDN.service" -n 60 2>&1
-    echo "--- system journal, errors (last 60 lines)"
-    journalctl --no-pager -p warning -n 60 2>&1
-  } | sed 's/^/  | /'
-}
-[ "$fails" = 0 ] || diag
+[ "$fails" = 0 ] || [ "$diagged" = 1 ] || diag
 echo "installer-test: $passes passed, $fails failed"
 [ "$fails" = 0 ]

@@ -34,6 +34,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/release"
 	"github.com/lem-app/lem/internal/release/releasetest"
@@ -93,6 +95,8 @@ type Systemd struct {
 	Calls     []string
 	Transient [][]string
 	Verified  [][]byte // the unit files given to Verify
+	// VerifyRuntimeDirs are the runtime directories Verify was given.
+	VerifyRuntimeDirs []string
 }
 
 func (s *Systemd) call(format string, args ...any) {
@@ -278,10 +282,24 @@ func (s *Systemd) Running() string {
 	return ""
 }
 
-func (s *Systemd) Verify(_ context.Context, paths []string) error {
+// Verify behaves as systemd 249's systemd-analyze --user verify does to its
+// runtime directory: it unlinks and rebinds runtimeDir/systemd/private (a
+// unix socket, left behind, no longer listening). Given the machine's real
+// XDG_RUNTIME_DIR, that cuts the user manager off, as on Ubuntu 22.04.
+func (s *Systemd) Verify(_ context.Context, runtimeDir string, paths []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("verify")
+	s.VerifyRuntimeDirs = append(s.VerifyRuntimeDirs, runtimeDir)
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "systemd"), 0o755); err != nil {
+		return err
+	}
+	sock := filepath.Join(runtimeDir, "systemd", "private")
+	_ = os.Remove(sock)
+	// A socket inode (mknod, so the path may be longer than a sockaddr's).
+	if err := unix.Mknod(sock, unix.S_IFSOCK|0o755, 0); err != nil {
+		return err
+	}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {

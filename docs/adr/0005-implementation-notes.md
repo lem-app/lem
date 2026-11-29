@@ -689,3 +689,35 @@ The likely shape is two releases, and the changes they need:
 Before a rotation is ever needed: write that procedure into `docs/release/README.md`, make the
 three pipeline changes above, and add R-12 as a release-test case (a binary on `{K1}` accepting a
 `K1`-signed release pinning `{K1, K3}`, then a `K3`-signed one).
+
+## P. The lifecycle harness on GitHub's runners: what the first runs found
+
+The lifecycle phase boots only on GitHub's hosted runners (this machine's root inotify limit is
+128), so each finding below came from a run there (PR #116).
+
+| Run | Finding | Harness or product | Fix |
+|---|---|---|---|
+| 46255138104 | systemd as PID 1: "Failed to create /init.scope control group: Read-only file system" | harness | `--security-opt writable-cgroups=true` for the lifecycle container (§J1); a probe fails closed with diagnostics otherwise |
+| 46256782392 | Debian: the harness could not read the agent's `/proc/PID/exe` (root without `CAP_SYS_PTRACE`) | harness | read as the user (`runuser`) |
+| 46256782392 | AlmaLinux: no logind session: `pam_systemd.so` missing | harness (minimal image) | install `systemd-pam` |
+| 46257857425 | AlmaLinux: still no session: the `almalinux:9` image masks `systemd-logind.service` | harness (container image) | unmask it in the image |
+| 46257857425 | **Ubuntu 22.04: after `lem install`'s `systemd-analyze --user verify`, every `systemctl --user` fails "Failed to connect to bus"** | **product** | below |
+| 46257857425 | Debian: S-05 expected `Result=start-limit-hit`; systemd 252 reports an automatic restart that hits the limit as `Result=exit-code` ("Start request repeated too quickly") | harness (the expectation) | check the outcome: failed, and no further restart for 6 s. **[amend]** S-05's "`Result=start-limit-hit`" |
+| 46257857425 | the first failure's diagnostics: `diag` was called before it was defined | harness | defined before the cases |
+
+**The product bug, systemd 249.** systemd 249's `systemd-analyze --user verify` runs a test
+manager that sets up its private bus unconditionally (`bus_init_private`, `src/core/dbus.c` at
+v249.11): it unlinks and rebinds `$XDG_RUNTIME_DIR/systemd/private`, then exits. Run against the
+real runtime directory, as the installer's render-then-verify step (§8.6) did, it replaces the
+running user manager's private socket with a dead one; `systemctl --user` then falls back to the
+session bus, absent without `dbus-user-session`, and fails. On a real Ubuntu 22.04 host that is
+every `lem install` and `lem update`, and the user's own `systemctl --user` until the next login.
+Shown in the installer images without booting systemd (Ubuntu 22.04: the socket replaced; Debian
+12: left alone; AlmaLinux 9's 252 binds one in an empty directory but left an existing one alone).
+**Fix:** `Systemd.Verify` takes a runtime directory; the installer creates `render/runtime/`
+(0700) in its staging directory and runs `env XDG_RUNTIME_DIR=<that> systemd-analyze --user
+verify …`, then removes by name what the verifier leaves there (`systemd/private` if a socket,
+`systemd/`, the directory), as staging cleanup also does for a run killed mid-verify.
+`TestVerifyNeverTouchesTheUserManagersSocket` (the fake verifier does what 249 does; the user
+manager's socket inode must be unchanged after an install and an update) and
+`TestVerifyRuntimeLeftoverIsRemoved`.
