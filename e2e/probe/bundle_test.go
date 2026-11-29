@@ -120,7 +120,13 @@ func TestBundleTLS(t *testing.T) {
 		}
 	})
 	t.Run("reject-unknown-name", func(t *testing.T) {
-		if c, err := dial("nobody-serves-this."+strings.TrimPrefix(bundleHost(), "app."), tls.VersionTLS12, 0); err == nil {
+		// Whether any certificate is presented at all, valid for the name or
+		// not: without ssl_reject_handshake nginx would hand out the
+		// dashboard's certificate to whoever asks for another name.
+		tc := &tls.Config{ServerName: "nobody-serves-this." + strings.TrimPrefix(bundleHost(), "app."),
+			InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // the point is to see what is presented
+		c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", addr, tc)
+		if err == nil {
 			cn := c.ConnectionState().PeerCertificates[0].Subject
 			c.Close()
 			t.Fatalf("SECURE: a name nginx does not serve got a handshake (certificate %s): ssl_reject_handshake is missing", cn)

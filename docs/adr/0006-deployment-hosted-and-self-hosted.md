@@ -1045,7 +1045,9 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
   `max-age=31536000` on the dashboard and label hosts, `large_client_header_buffers 4 1m`,
   `limit_req` 30 r/s with bursts of 300 per address on the dashboard's and label hosts' static paths
   (not on `/auth/`, `/v1/`, `/__lem/`), every §4.3 row met; §4.3's "Harness today" column is the
-  e2e template's, unchanged.
+  e2e template's, unchanged. `worker_processes 2`, not `auto`: on a 128-CPU host a reload (old
+  workers kept, new ones started) took nginx past its 256-process limit and the container was
+  killed (found by the bundle test); the instances have 2 vCPUs.
 - **R1.14. Host.** No swap (silent here; every container has a memory limit). No host sysctl.
   Provisioning is a script run over SSH (`deploy/host/provision.sh`, idempotent), not a launch
   script: nothing secret may be in user data, and the only launch script is the restore flag.

@@ -453,23 +453,27 @@ if [ -z "$out" ]; then row "container hardening (all)" "inspect every container"
 
 # ---- secrets: never in an image, a compose file or a container's settings -----------------------
 # scan_secrets prints where a secret value was found.
+# Counted, never `grep -q`: an early exit would end the writer with SIGPIPE,
+# and under pipefail the pipeline would report the find as a failure.
 scan_secrets() {
   local s f id img found=""
   local grep_args=()
   for s in "${SECRETS[@]}"; do grep_args+=(-e "$s"); done
+  hits() { grep -caF "${grep_args[@]}" || true; }
   for f in deploy/control/compose.yaml deploy/turn/compose.yaml deploy/test/cp.yaml deploy/test/turn.yaml \
     deploy/pins.env "$STAGE/cp.env" "$STAGE/turn.env" "$STAGE/cp-etc/control/control.json" "$STAGE/world-fakeaws/route53-acme-policy.json"; do
-    grep -qF "${grep_args[@]}" "$f" && found="$found compose-or-config:$f"
+    [ "$(hits <"$f")" = 0 ] || found="$found compose-or-config:$f"
   done
-  { "${CPC[@]}" --profile acme --profile admin config; "${TURNC[@]}" --profile acme config; } 2>/dev/null |
-    grep -qF "${grep_args[@]}" && found="$found compose-config"
+  [ "$({ "${CPC[@]}" --profile acme --profile admin config; "${TURNC[@]}" --profile acme config; } 2>/dev/null | hits)" = 0 ] ||
+    found="$found compose-config"
   for id in $(docker ps -aq --filter "label=com.docker.compose.project=$CP") $(docker ps -aq --filter "label=com.docker.compose.project=$TURN"); do
-    docker inspect --format '{{json .Config}}{{json .HostConfig.Binds}}' "$id" | grep -qF "${grep_args[@]}" &&
+    [ "$(docker inspect --format '{{json .Config}}{{json .HostConfig.Binds}}' "$id" | hits)" = 0 ] ||
       found="$found container:$(docker inspect --format '{{.Name}}' "$id")"
   done
   for img in "$@"; do
-    { docker image inspect "$img"; docker history --no-trunc "$img"; docker image save "$img"; } 2>/dev/null |
-      grep -qaF "${grep_args[@]}" && found="$found image:$img"
+    [ -n "$img" ] || continue
+    [ "$({ docker image inspect "$img"; docker history --no-trunc "$img"; docker image save "$img"; } 2>/dev/null | hits)" = 0 ] ||
+      found="$found image:$img"
   done
   echo "$found"
 }
@@ -550,7 +554,7 @@ query_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c LEMQUERYMARK || tr
 callback_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c '"path":"/auth/callback/idp"' || true; }
 if [ "$(query_in_log)" = 0 ] && [ "$(callback_in_log)" -gt 0 ]; then row "access log: no query string" "nginx log after a callback with ?code=" "-" "pass"
 else fail "nginx's access log shows a query string (or no callback at all)"; row "access log: no query string" "nginx log after a callback with ?code=" "-" "FAIL"; fi
-if ! cp_x deploy/bin/lem-admin list 2>/dev/null | grep -qw carol; then row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "pass"
+if [ "$(cp_x deploy/bin/lem-admin list 2>/dev/null | grep -cw carol || true)" = 0 ]; then row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "pass"
 else fail "carol has a users row"; row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "FAIL"; fi
 probe healthz BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz 200"
 
@@ -561,7 +565,8 @@ r53() { # action name type → HTTP status
     --data "<?xml version=\"1.0\"?><ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><ChangeBatch><Changes><Change><Action>$1</Action><ResourceRecordSet><Name>$2</Name><Type>$3</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>$4</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>" \
     http://fakeaws.lem.test:8080/2013-04-01/hostedzone/ZLEMBUNDLETEST/rrset/
 }
-r53_types() { [ "$(r53 UPSERT app.lem.test. A 192.0.2.66)" = 403 ]; }
+# Each forbidden change is refused by one condition alone: the others hold.
+r53_types() { [ "$(r53 UPSERT _acme-challenge.app.lem.test. A 192.0.2.66)" = 403 ]; }
 r53_names() { [ "$(r53 UPSERT _acme-challenge.turn.lem.test. TXT '"x"')" = 403 ]; }
 r53_actions() { [ "$(r53 CREATE _acme-challenge.app.lem.test. TXT '"x"')" = 403 ]; }
 
@@ -762,7 +767,7 @@ p_types() { policy_plant '/ChangeResourceRecordSetsRecordTypes/d'; }
 p_names() { policy_plant '/ChangeResourceRecordSetsNormalizedRecordNames/,/\]/d'; }
 p_actions() { policy_plant '/ChangeResourceRecordSetsActions/d; s/\("route53:ChangeResourceRecordSetsRecordTypes": \["TXT"\]\),/\1/'; }
 say "plants: the Route 53 key's policy"
-plant "Route 53: TXT records only" "UPSERT A app.lem.test: 403" "RecordTypes condition removed" p_types policy_restore r53_types
+plant "Route 53: TXT records only" "UPSERT A _acme-challenge.app: 403" "RecordTypes condition removed" p_types policy_restore r53_types
 plant "Route 53: the two challenge names" "UPSERT TXT _acme-challenge.turn: 403" "NormalizedRecordNames condition removed" p_names policy_restore r53_names
 plant "Route 53: UPSERT and DELETE only" "CREATE TXT _acme-challenge.app: 403" "Actions condition removed" p_actions policy_restore r53_actions
 
@@ -787,13 +792,19 @@ plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the t
 # A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
 bin_plant() { # script pattern
   rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
-  sed -i "/$2/d" "$STAGE/plant/bin/$1"
+  # The line replaced by a no-op, so the script still parses.
+  sed -i "s/^\\( *\\).*$2.*\$/\\1:/" "$STAGE/plant/bin/$1"
   if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
 }
 SELFCHECK=deploy/bin/lem-selfcheck
 warn_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 0; cp_x "$SELFCHECK"; }
 clear_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 100; cp_x deploy/bin/lem-selfcheck; }
-c_healthz_warn() { warn_cp >/dev/null 2>&1; check_probe healthz503 '^TestBundleHealthz$' TestBundleHealthz BUNDLE_HEALTHZ=503 LEM_E2E_HEALTHZ=503; }
+c_healthz_warn() {
+  # From a known state: no flag (the real self-check), then the warning.
+  clear_cp >/dev/null 2>&1
+  warn_cp >/dev/null 2>&1
+  check_probe healthz503 '^TestBundleHealthz$' TestBundleHealthz BUNDLE_HEALTHZ=503 LEM_E2E_HEALTHZ=503
+}
 r_healthz() { SELFCHECK=deploy/bin/lem-selfcheck; clear_cp; nginx_restore; }
 p_sc_nginx() { bin_plant lem-selfcheck 'warning.new' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 say "the self-check: /healthz while a warning holds"
@@ -802,7 +813,9 @@ plant "/healthz 503 on a warning (self-check)" "TestBundleHealthz (expects 503)"
 clear_cp >/dev/null 2>&1
 probe healthz-clear BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz back to 200 after the warning"
 
-port_open() { tb sh -c "curl -s -o /dev/null --connect-timeout 3 --max-time 3 telnet://$1 </dev/null; test \$? -ne 7"; }
+# A TCP connection was made (a stopped container's address times out rather
+# than refusing, so the exit status alone cannot tell).
+port_open() { [ "$(tb curl -s -o /dev/null --connect-timeout 2 --max-time 3 -w '%{time_connect}' "telnet://$1" </dev/null 2>/dev/null)" != 0.000000 ]; }
 c_warn_listener() {
   # From a known state: the listener up, no warning.
   setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
@@ -884,7 +897,7 @@ r_renew_cp() { RENEW=deploy/bin/lem-renew; "${CPC[@]}" kill --signal HUP nginx >
 r_renew_turn() { RENEW=deploy/bin/lem-renew; "${TURNC[@]}" kill --signal USR2 coturn >/dev/null; }
 say "renewal"
 a="$(serial "$N.20" app.lem.test)"
-if cp_x deploy/bin/lem-renew 2>&1 | tee -a "$OUT/renew-cp.log" | grep -q 'unchanged; nothing reloaded' && [ "$(serial "$N.20" app.lem.test)" = "$a" ]; then
+if [ "$(cp_x deploy/bin/lem-renew 2>&1 | tee -a "$OUT/renew-cp.log" | grep -c 'unchanged; nothing reloaded' || true)" != 0 ] && [ "$(serial "$N.20" app.lem.test)" = "$a" ]; then
   row "renewal: nothing due, nothing reloaded" "lem-renew twice: same serial" "-" "pass"
 else fail "a renewal that was not due changed something"; row "renewal: nothing due, nothing reloaded" "lem-renew twice: same serial" "-" "FAIL"; fi
 plant "renewal reloads nginx" "a forced renewal changes the served serial" "lem-renew sends no SIGHUP" p_renew_cp r_renew_cp c_reload_cp
@@ -913,7 +926,7 @@ probe prep -- -test.run '^TestBundleBeforeSnapshot$' || fail "the snapshot prepa
 echo "snapshot kid: $KID_SNAP" >>"$OUT/snapshot.log"
 MACHINE_B="$("${WORLDC[@]}" exec -T fakeaws cat /logs/bundle-world.json | sed -n 's/.*"b":"\(m_[0-9A-Z]*\)".*/\1/p')"
 [[ "$MACHINE_B" =~ ^m_[0-9A-Z]{26}$ ]] || { fail "machine b's id"; exit 1; }
-if tar -tf "$STAGE/backup.tar" | grep -q permit-signing.key; then fail "lem-backup copied the permit-signing key"
+if [ "$(tar -tf "$STAGE/backup.tar" | grep -c permit-signing.key || true)" != 0 ]; then fail "lem-backup copied the permit-signing key"
   row "backups hold no permit key" "tar -t of lem-backup's file" "-" "FAIL"; else row "backups hold no permit key" "tar -t of lem-backup's file" "-" "pass"; fi
 
 # restore HOW SCRIPT ARGS...: the CP instance lost and restored.
