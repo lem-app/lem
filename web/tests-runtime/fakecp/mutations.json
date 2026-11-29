@@ -134,8 +134,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true });\n  return sent;",
-        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true });\n  return attempt(deps, marker);"
+        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return attempt(deps, marker);"
       }
     ]
   },
@@ -339,6 +339,72 @@
       {
         "find": "window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, CP_ORIGIN);",
         "replace": "window.parent.postMessage({ v: 1, t: 'cleared' }, CP_ORIGIN);"
+      }
+    ]
+  },
+  "signed-out-tells-what-is-left": {
+    "control": "ADR-0003 §9.4: a signed-out page says when app data is still in the browser",
+    "spec": "a clear that could not delete everything",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "      left > 0 && ",
+        "replace": "      false && "
+      }
+    ]
+  },
+  "signed-out-keeps-clearing": {
+    "control": "ADR-0003 §9.4: a signed-out page keeps clearing what is pending while it is open",
+    "spec": "a clear that could not delete everything",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const loop = retryClears(setLeft);",
+        "replace": "const loop = { stop: () => {}, kick: () => {} };"
+      }
+    ]
+  },
+  "signed-out-waits-for-frames": {
+    "control": "ADR-0003 §9.4 / review signout-clear-1 S1: a signed-out page's retries skip while any tab holds frames",
+    "spec": "a signed-out page does not clear while another tab has frames open",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const gate = deps.whenNoFrames ?? whenNoFrames;",
+        "replace": "const gate = (pass) => pass().then(() => true);"
+      }
+    ]
+  },
+  "open-gives-up-after-signout": {
+    "control": "ADR-0003 §9.4 / review signout-clear-2 M1: an app open that waited for lem-frames gives up if the workspace was closed meanwhile",
+    "spec": "sign-out while an app open waits for lem-frames",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    if (this.signal.aborted) {\n      if (this.view.tabs.length === 0) this.dropLock();\n      throw closed();\n    }",
+        "replace": "    if (false) {\n      throw closed();\n    }"
+      }
+    ]
+  },
+  "signout-waits-for-tabs": {
+    "control": "ADR-0003 §9.4 / review signout-clear-2 S1: the sign-out waits for every tab to drop its frames before it clears",
+    "spec": "sign-out waits for a busy tab to tear down",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "      waitForTabs: waitForFrameLocks,",
+        "replace": "      waitForTabs: async () => {},"
+      }
+    ]
+  },
+  "signed-out-picks-up-new": {
+    "control": "ADR-0003 §9.4 / review signout-clear-1 S4: entries another tab leaves pending restart a stopped loop",
+    "spec": "a signed-out page picks up what another tab left pending",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (n > 0) loop.kick();",
+        "replace": "if (n > 0) void 0;"
       }
     ]
   },

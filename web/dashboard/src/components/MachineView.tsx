@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { useState, type FormEvent } from 'react';
+import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import {
   appCreate,
@@ -53,10 +53,19 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [appLabel, setAppLabel] = useState('');
   const [appPort, setAppPort] = useState('');
   const [removing, setRemoving] = useState<'ask' | 'step-up' | 'busy' | null>(null);
+  const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
 
   const machine =
     machines.state === 'ok' ? machines.value.machines.find((m) => m.machine_id === machineId) : undefined;
   const alias = machine?.alias ?? machineId;
+  // An open given up because this sign-in ended meanwhile is no error.
+  const openAndShow = (r: InventoryItem) =>
+    void workspace.open(machineId, alias, r).then(
+      () => navigate('/workspace'),
+      (e: unknown) => {
+        if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+      },
+    );
   const revoked = machine?.status === 'revoked';
 
   // Removing a machine is final (ADR-0002 §11): the confirmation names it,
@@ -130,6 +139,11 @@ export function MachineView({ machineId }: { machineId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {waiting > 0 && (
+        <p role="status" className="text-sm text-neutral-600">
+          Waiting for sign-out clean-up in this browser to finish before opening…
+        </p>
+      )}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{alias}</h1>
         <div className="flex gap-2">
@@ -213,13 +227,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                       <Badge variant={t.state === 'running' ? 'success' : 'outline'}>{t.state}</Badge>
                     </div>
                     <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        disabled={t.state !== 'running'}
-                        onClick={() =>
-                          void workspace.open(machineId, alias, t).then(() => navigate('/workspace'))
-                        }
-                      >
+                      <Button size="sm" disabled={t.state !== 'running'} onClick={() => openAndShow(t)}>
                         Open
                       </Button>
                       <Button
@@ -268,13 +276,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                       </Badge>
                     </div>
                     <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        disabled={!a.published}
-                        onClick={() =>
-                          void workspace.open(machineId, alias, a).then(() => navigate('/workspace'))
-                        }
-                      >
+                      <Button size="sm" disabled={!a.published} onClick={() => openAndShow(a)}>
                         Open
                       </Button>
                       <Button
