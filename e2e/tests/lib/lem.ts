@@ -47,6 +47,29 @@ export function log(name: string): string {
   }
 }
 
+/** The relay allocations coturn holds now, by its log (coturn.log in the
+ * logs volume): each `allocation new` until its `closed (2nd stage)`. A
+ * lane has one user with machines, so this is that user's count against
+ * user-quota (ADR-0006 §3.6). */
+export function relayHeld(): number {
+  const held = new Set<string>();
+  for (const l of log('coturn.log').split('\n')) {
+    const s = /\(session (\d+)\)$/.exec(l)?.[1];
+    if (s === undefined) continue;
+    if (l.includes(' allocation new, ')) held.add(s);
+    else if (l.includes(' closed (2nd stage), ')) held.delete(s);
+  }
+  return held.size;
+}
+
+/** Waits until the user holds no relay allocation, so that a spec that
+ * needs the relay does not depend on what earlier specs left behind. */
+export async function relayIdle(timeoutMs = 120_000): Promise<void> {
+  await expect
+    .poll(relayHeld, { timeout: timeoutMs, intervals: [500], message: 'the relay allocations of earlier specs to end' })
+    .toBe(0);
+}
+
 /** Asks scripts/e2e.sh to act on the topology (a fixed list: restart
  * a-agent, b-agent, edge-agent or control; stop or start a-agent, b-agent
  * or control; reenrol b). */

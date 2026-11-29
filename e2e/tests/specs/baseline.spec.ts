@@ -21,7 +21,7 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, resourceFrame, signIn, sseUntil,
+  D, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, relayIdle, resourceFrame, signIn, sseUntil,
   tab, typeIn, type Res,
 } from '../lib/lem.ts';
 
@@ -53,6 +53,8 @@ for (const transport of ['direct', 'relay'] as const) {
   test(`a terminal on each machine (${transport}): input, resize, close the tab and reattach to the same shell`, async ({ page }) => {
     test.setTimeout(240_000);
     await signIn(page);
+    // The quota is the user's: start with nothing left by earlier specs.
+    if (transport === 'relay') await relayIdle();
     for (const m of ['a', 'b'] as const) {
       const t = await createTerminal(page, await machineId(page, m));
       await open(page, t);
@@ -138,6 +140,8 @@ test('the agent restarts: the terminal reattaches to the same shell', async ({ p
 for (const transport of ['direct', 'relay'] as const) {
   test(`the test app (${transport}): cookie login across a reload, WebSocket echo`, async ({ page }) => {
     await signIn(page);
+    // The quota is the user's: start with nothing left by earlier specs.
+    if (transport === 'relay') await relayIdle();
     const app = await publishApp(page, await machineId(page, 'b'));
     await open(page, app);
     if (transport === 'relay') {
@@ -184,6 +188,8 @@ for (const transport of ['direct', 'relay'] as const) {
     // docs/operations/coturn.md) makes 100 MB take about 80 s each way.
     test.setTimeout(transport === 'relay' ? 600_000 : 240_000);
     await signIn(page);
+    // The quota is the user's: start with nothing left by earlier specs.
+    if (transport === 'relay') await relayIdle();
     const app = await publishApp(page, await machineId(page, 'a'));
     await open(page, app);
     if (transport === 'relay') {

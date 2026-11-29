@@ -134,7 +134,9 @@ services:
     build: { <<: *image, target: coturn }
     image: lem-e2e/coturn:${E2E_TAG:?}
     environment: { <<: *net, TURN_SECRET: *turn-secret }
-    # logs: coturn's log file, which the probe reads (TestCoturn).
+    # turns: on 443, as in production, bound by coturn's non-root user.
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 443 }
+    # logs: coturn's log file, which the probe and the specs read.
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
@@ -236,6 +238,8 @@ services:
       LEM_E2E_TURN_SECRET: *turn-secret
       # The coturn the topology runs, whose version its log must show.
       LEM_E2E_COTURN_IMAGE: ${COTURN_IMAGE:?}
+      # pion's turns: client verifies coturn's certificate (the run's CA).
+      SSL_CERT_FILE: /certs/ca.crt
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
       a-agent: { condition: service_started }

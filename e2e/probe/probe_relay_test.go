@@ -50,7 +50,7 @@ import (
 
 // deploy/coturn/turnserver.conf, which the harness's coturn runs.
 const (
-	userQuota = 8
+	userQuota = 16
 	maxBPS    = 625_000
 	// max-allocate-lifetime, and coturn's floor on a Refresh's lifetime
 	// (STUN_MIN_ALLOCATE_LIFETIME).
@@ -231,10 +231,12 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		c    *Conn
 		term *Terminal
 	}
-	open := func(transport string) (relayed, error) {
+	// forced: the browser end gathers relay candidates only, on an auto
+	// connection, whose host has no relay of its own.
+	openWith := func(transport string, forced bool) (relayed, error) {
 		n++
 		id := tempTerminal(t, sig, m, fmt.Sprintf("quota-%d", n))
-		c, err := sig.Connect(m, id, ConnOpts{Transport: transport, RelayOnly: transport == "relay"})
+		c, err := sig.Connect(m, id, ConnOpts{Transport: transport, RelayOnly: transport == "relay" || forced})
 		if err != nil {
 			return relayed{}, err
 		}
@@ -245,6 +247,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		}
 		return relayed{c, term}, nil
 	}
+	open := func(transport string) (relayed, error) { return openWith(transport, false) }
 	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-mint"))
 	// Precondition: alice holds nothing (an earlier run's leftovers expire).
 	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation", func() bool { return free(t, cred) == userQuota })
@@ -255,9 +258,17 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	echo(t, first.term, "first")
 	per := userQuota - free(t, cred)
-	t.Logf("MEASURE H1: a relay-only connection holds %d allocations (the harness lists one turn: URL; both ends allocate on it)", per)
-	if per < 1 || per > userQuota/2 {
-		t.Fatalf("a relay-only connection holds %d allocations: two do not fit in user-quota %d", per, userQuota)
+	urls := 0
+	for _, s := range first.c.Created.ICEServers {
+		for _, u := range s.URLs {
+			if strings.HasPrefix(u, "turn:") || strings.HasPrefix(u, "turns:") {
+				urls++
+			}
+		}
+	}
+	t.Logf("MEASURE H1: a relay-only connection holds %d allocations (%d relay URLs, turn: and turns: as in production; both ends allocate on each)", per, urls)
+	if per != 2*urls || per > userQuota/2 {
+		t.Fatalf("a relay-only connection holds %d allocations, want 2 ends x %d URLs, and two within user-quota %d", per, urls, userQuota)
 	}
 
 	auto, err := open("auto")
@@ -268,7 +279,10 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	echo(t, auto.term, "auto")
 	time.Sleep(5 * time.Second)
 	held := userQuota - per - free(t, cred)
-	t.Logf("MEASURE H1: an auto connection on the %s path holds %d allocations (relay candidates are gathered whatever the path)", path, held)
+	t.Logf("MEASURE H1: an auto connection on the %s path holds %d allocations (the browser end's; the host gets STUN only)", path, held)
+	if held != urls {
+		t.Fatalf("an auto connection holds %d allocations, want the browser end's %d: the host allocated relays it does not need", held, urls)
+	}
 	auto.c.Close()
 	start := time.Now()
 	Eventually(t, refreshLifetime+time.Minute, "the closed connection's allocations to be given back", func() bool {
@@ -276,6 +290,26 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	})
 	t.Logf("MEASURE H2: an auto connection closed by its browser end gave back its %d allocations within %s (each poll takes ~2 s)",
 		held, time.Since(start).Round(time.Second))
+
+	// A host with no relay of its own is still reached through the
+	// browser's: TURN permissions are per IP, so the browser's relay reaches
+	// the host's own address (as behind a symmetric NAT, which the harness
+	// does not model; only a host whose UDP is blocked needs relay only).
+	forced, err := openWith("auto", true)
+	if err != nil {
+		t.Fatalf("an auto connection with the browser on relay only: %v", err)
+	}
+	if p, _ := forced.c.Path(); p != "relay" {
+		t.Fatalf("the forced connection's path is %q", p)
+	}
+	echo(t, forced.term, "forced")
+	if held := userQuota - per - free(t, cred); held != urls {
+		t.Fatalf("the forced auto connection holds %d allocations, want the browser end's %d", held, urls)
+	}
+	forced.c.Close()
+	Eventually(t, time.Minute, "the forced connection's allocations to be given back", func() bool {
+		return free(t, cred) == userQuota-per
+	})
 
 	// Fill the quota with relay-only connections; the one that does not fit fails.
 	conns := []relayed{first}
@@ -354,11 +388,11 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	again.c.Close()
 }
 
-// H6: the most one user's harvested credentials can move. One user's 8
+// H6: the most one user's harvested credentials can move. One user's 16
 // allocations are driven both ways at twice max-bps (client to peer, and
 // peer to client); coturn limits each socket and direction to max-bps, so
 // an allocation sends at most 2 x max-bps out (to the peer and to the
-// client), and the user at most 8 x 2 x max-bps = 10 MB/s.
+// client), and the user at most 16 x 2 x max-bps = 20 MB/s.
 func TestRelayEgressPerUser(t *testing.T) {
 	setup(t)
 	b := aliceFor(t)
