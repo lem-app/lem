@@ -75,8 +75,11 @@ type Core struct {
 
 // Options are Open's optional inputs.
 type Options struct {
-	// HTTPClient reaches the OIDC providers; nil means http.DefaultClient.
+	// HTTPClient is the base for reaching the providers; nil means a fresh
+	// one (auth adds a deadline and a body cap either way).
 	HTTPClient *http.Client
+	// ProviderTimeout bounds each provider call (tests); 0 is the default.
+	ProviderTimeout time.Duration
 	// Now is the wall clock; nil means time.Now.
 	Now func() time.Time
 	// OnSessionRevoked is passed to auth (ADR-0002 §10 fan-out).
@@ -133,7 +136,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		}
 	}
 	a := auth.New(auth.Options{
-		Config: cfg, DB: db, HTTPClient: o.HTTPClient, Now: now, OnSessionRevoked: listener,
+		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 	})
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged

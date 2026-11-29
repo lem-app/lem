@@ -457,7 +457,7 @@ because the template passes `$http_host`; R-7 tests that.
 
 **Configurable:** everything in `internal/cp/config` [V `config.go:86-122`], plus `signup`. Nothing
 defaults to a domain [V `config.go:27-31`, `cmd/lem/enroll.go:40`]. **Fixed in code:** rate limits,
-lifetimes, the step-up window and the label scheme.
+lifetimes, the step-up window and the label scheme. (*ADR-0007 notes N15: the window may be configured shorter, never longer.*)
 
 ### 8.2 "Upstream domains blocked"
 

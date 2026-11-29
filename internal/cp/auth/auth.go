@@ -63,10 +63,11 @@ const (
 
 // Lifetimes and limits.
 const (
-	// StepUpMaxAge is how recent the session's last successful callback
-	// (its sign-in or a later step-up) must be to approve or replace a
-	// machine (ADR-0007 §3.3, Q3).
-	StepUpMaxAge = 10 * time.Minute
+	// StepUpMaxAge is the default re-authentication window: how recent the
+	// session's last successful callback (its sign-in or a later step-up)
+	// must be to approve or replace a machine (ADR-0007 §3.3, Q3). The
+	// configuration may shorten it (config.ReauthWindow).
+	StepUpMaxAge = config.DefaultReauthWindow
 	// LoginAttemptLifetime is the preauth row's lifetime (§4).
 	LoginAttemptLifetime = 10 * time.Minute
 	// MaxLoginAttemptsPerNet caps live preauth rows per IPv4 address or
@@ -118,8 +119,12 @@ type RevocationListener func(ctx context.Context, s store.Session)
 type Options struct {
 	Config *config.Config
 	DB     *store.DB
-	// HTTPClient reaches the OIDC providers; nil means http.DefaultClient.
+	// HTTPClient is the base for reaching providers (its transport is kept);
+	// nil means a fresh one. Either way the Service adds a deadline and a
+	// body cap (client.go).
 	HTTPClient *http.Client
+	// ProviderTimeout bounds each provider call; 0 means ProviderTimeout.
+	ProviderTimeout time.Duration
 	// Now is the wall clock; nil means time.Now.
 	Now func() time.Time
 	// OnSessionRevoked, if set, is called after a session is revoked.
@@ -160,13 +165,10 @@ func New(o Options) *Service {
 	s := &Service{
 		cfg:       o.Config,
 		db:        o.DB,
-		client:    o.HTTPClient,
+		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
 		now:       o.Now,
 		onRevoked: o.OnSessionRevoked,
 		providers: map[string]*provider{},
-	}
-	if s.client == nil {
-		s.client = http.DefaultClient
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -303,7 +305,9 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 // identity now). LastAuthAt is the CP's own clock, so no leeway applies.
 func (s *Service) StepUpFresh(sess store.Session) bool {
 	age := s.now().Sub(sess.LastAuthAt)
-	return age >= 0 && age <= StepUpMaxAge
+	// age >= 0: a last callback in the future (the clock stepped back) is
+	// not fresh, or it would stay fresh for as long as the clock error.
+	return age >= 0 && age <= s.cfg.ReauthWindow
 }
 
 // StepUpURL is where a browser goes to re-authenticate.
@@ -466,12 +470,28 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(failType, reasonOf(err), "", a.StepUpSID)
 		return
 	}
+	claims = sanitiseClaims(claims)
 	// Provider tokens are discarded here: nothing of them is kept.
 	if a.StepUpSID != "" {
 		s.finishStepUp(w, r, a, claims, ipAddr, fail)
 		return
 	}
 	s.finishLogin(w, r, a, claims, ipAddr, fail)
+}
+
+// sanitiseClaims applies the wire contract's display-text rule to what a
+// provider said (C0, C1, bidi and invisible characters stripped, length
+// capped): provider text is sanitised, never refused. An email that this
+// changes is no longer the address the provider verified, so it is not
+// verified (review sign-in-1, S5).
+func sanitiseClaims(c idClaims) idClaims {
+	email := wire.SanitizeText(c.Email, 254)
+	if email != c.Email {
+		c.EmailVerified = false
+	}
+	c.Email = email
+	c.Name = wire.SanitizeText(c.Name, 128)
+	return c
 }
 
 // oidcIdentity exchanges the code (with the PKCE verifier and the client
@@ -574,7 +594,7 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	switch {
 	case c.AuthTime == nil:
 		reason = "auth_time.absent"
-	case now.Sub(*c.AuthTime) > StepUpMaxAge:
+	case now.Sub(*c.AuthTime) > s.cfg.ReauthWindow:
 		reason = "auth_time.stale"
 	}
 	// The session keeps its sid (leases are tied to it) but gets a new

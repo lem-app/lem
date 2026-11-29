@@ -26,12 +26,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"golang.org/x/oauth2"
 
 	"github.com/lem-app/lem/internal/cp/config"
-	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Sign-in with GitHub (ADR-0007 §3.1), through a GitHub App's web flow:
@@ -50,8 +48,8 @@ import (
 // no installation to sign a user in, and its user token reaches only what
 // both the user and the app may (the app asks for "Email addresses: read").
 
-// gitHubTimeout bounds each API call.
-const gitHubTimeout = 15 * time.Second
+// gitHubTimeout bounds each API call (the provider client bounds it too).
+const gitHubTimeout = ProviderTimeout
 
 // maxGitHubBody caps an API answer.
 const maxGitHubBody = 1 << 20
@@ -118,10 +116,7 @@ func (s *Service) gitHubIdentity(ctx context.Context, p *provider, code, verifie
 	if user.Name != nil && strings.TrimSpace(*user.Name) != "" {
 		out.Name = *user.Name
 	}
-	// Provider text is sanitised, never refused (as for OIDC issuers).
-	out.Email = wire.SanitizeText(out.Email, 254)
-	out.Name = wire.SanitizeText(out.Name, 128)
-	return out, nil
+	return out, nil // sanitised by sanitiseClaims, as for OIDC issuers
 }
 
 // gitHubGet is an authenticated GET of the REST API, decoded into v.

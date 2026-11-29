@@ -28,9 +28,9 @@ import {
 } from '../lib/lem.ts';
 
 test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page, browser, playwright }) => {
-  // Up to 11 minutes of it may be the wait for the enroll phase's session
-  // to pass the re-authentication window (below).
-  test.setTimeout(1_200_000);
+  // Up to 2 minutes of it may be the wait for the enroll phase's session to
+  // pass the harness's 1-minute re-authentication window (below).
+  test.setTimeout(420_000);
   await signIn(page);
   const old = await machineId(page, 'b');
   const t = await createTerminal(page, old);
@@ -95,14 +95,15 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
 
   // The approval, through the enroll phase's session (ADR-0007 §3.3): its
-  // last callback is over 10 minutes old by now (polled, with a deadline),
+  // last callback is older than the window by now (e2e/config/control.json
+  // shortens it to 1 minute; polled, with a deadline),
   // so the CP refuses until a re-authentication round trip, which rotates
   // the cookie and keeps the session.
   const staleCtx = await browser.newContext({ storageState: ENROLL_SESSION });
   const sp = await staleCtx.newPage();
   await sp.goto(D);
   const fresh = async () => ((await (await sp.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
-  await expect.poll(fresh, { timeout: 11 * 60_000, intervals: [5_000] }).toBe(false);
+  await expect.poll(fresh, { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
   const staleMe = await me(sp);
   const refused = await sp.request.post(`${D}/v1/enrollments/approve`, {
     headers: { Origin: D },

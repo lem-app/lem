@@ -69,6 +69,14 @@ import (
 const (
 	DefaultSessionIdle     = 7 * 24 * time.Hour
 	DefaultSessionAbsolute = 30 * 24 * time.Hour
+	// DefaultReauthWindow is how recent a session's last sign-in or step-up
+	// must be to approve or replace a machine (ADR-0007 §3.3, Q3: 10
+	// minutes). It may be configured shorter, never longer (MinReauthWindow).
+	DefaultReauthWindow = 10 * time.Minute
+	MinReauthWindow     = time.Minute
+	// MaxIssuers is the most sign-in providers configured; the dashboard
+	// refuses a longer list (lib/config.ts).
+	MaxIssuers = 16
 )
 
 // Environment variable names. EnvConfig names the JSON file; the others
@@ -117,6 +125,10 @@ type Config struct {
 	// SessionIdle and SessionAbsolute bound a sign-in session.
 	SessionIdle     time.Duration
 	SessionAbsolute time.Duration
+	// ReauthWindow is the re-authentication window (session.reauth_window):
+	// DefaultReauthWindow unless set shorter. The harness shortens it so its
+	// stale-session test does not wait 10 minutes.
+	ReauthWindow time.Duration
 	// TrustProxyHeaders makes X-Real-IP the client address for rate limits.
 	// Enable only behind a proxy that overwrites it.
 	TrustProxyHeaders bool
@@ -280,6 +292,7 @@ type fileConfig struct {
 	Session           *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
+		Reauth   *string `json:"reauth_window"`
 	} `json:"session"`
 	Issuers      []fileIssuer `json:"issuers"`
 	Listen       *string      `json:"listen"`
@@ -375,6 +388,14 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: session idle %q: %w", s, err))
 		}
 		c.SessionIdle = d
+	}
+	c.ReauthWindow = DefaultReauthWindow
+	if f.Session != nil && f.Session.Reauth != nil {
+		d, err := time.ParseDuration(*f.Session.Reauth)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: session reauth_window %q: %w", *f.Session.Reauth, err))
+		}
+		c.ReauthWindow = d
 	}
 	c.SessionAbsolute = DefaultSessionAbsolute
 	if s := pick(EnvSessionAbsolute, absFile); s != "" {
@@ -482,7 +503,7 @@ func secretEnvName(slug string) string {
 func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (Issuer, error) {
 	iss := Issuer{
 		Slug:                 fi.Slug,
-		URL:                  fi.Issuer,
+		URL:                  CanonicalIssuerURL(fi.Issuer, fi.Kind == KindGitHub),
 		ClientID:             fi.ClientID,
 		EmailVerifiedTrusted: fi.EmailVerifiedTrusted,
 		DisplayName:          fi.DisplayName,
@@ -583,6 +604,10 @@ func (c *Config) Validate() error {
 		bad("permit key file and database path are the same file")
 	}
 
+	if c.ReauthWindow < MinReauthWindow || c.ReauthWindow > DefaultReauthWindow {
+		bad("session reauth_window %s must be between %s and %s (it can only be shortened)",
+			c.ReauthWindow, MinReauthWindow, DefaultReauthWindow)
+	}
 	if c.SessionIdle <= 0 || c.SessionAbsolute <= 0 {
 		bad("session lifetimes must be positive")
 	} else if c.SessionIdle > c.SessionAbsolute {
@@ -617,6 +642,9 @@ func (c *Config) Validate() error {
 	if hasRelay != (c.TURN.Secret != "") {
 		bad("turn: urls and a turn secret go together")
 	}
+	if len(c.Issuers) > MaxIssuers {
+		bad("at most %d issuers (the dashboard shows one button each)", MaxIssuers)
+	}
 	if len(c.Issuers) == 0 {
 		bad("at least one OIDC issuer is required")
 	}
@@ -632,6 +660,16 @@ func (c *Config) Validate() error {
 		slugs[iss.Slug] = true
 		if err := validIssuerURL(iss.URL); err != nil {
 			bad("issuer %q: %v", iss.Slug, err)
+		} else if c := CanonicalIssuerURL(iss.URL, iss.Kind == KindGitHub); c != iss.URL {
+			// One exact string is stored, compared and shown (the file's
+			// value is canonicalised at load; this catches a Config built
+			// another way).
+			bad("issuer %q: issuer URL %q is not canonical (%q)", iss.Slug, iss.URL, c)
+		} else if gitHubHost(iss.URL) && (iss.Kind != KindGitHub || iss.URL != GitHubIssuer) {
+			// github.com's identity is only ever https://github.com, kind
+			// github, on GitHub's own endpoints (G-02 below): no other host
+			// of github.com, path or kind can claim it.
+			bad("issuer %q: an issuer at github.com must be exactly %s, kind %q", iss.Slug, GitHubIssuer, KindGitHub)
 		}
 		if urls[iss.URL] {
 			bad("issuer URL %q is listed twice", iss.URL)
@@ -678,6 +716,41 @@ func (c *Config) Validate() error {
 // validIssuerURL accepts an https URL with a host and no query, fragment or
 // user info. OIDC Discovery §3 compares the issuer exactly, so the value is
 // kept as written; a trailing slash is the operator's business.
+// CanonicalIssuerURL is the one form an issuer URL is kept in: the host in
+// lower case without a trailing dot or the default port 443. The path is
+// kept as written for an OIDC issuer, whose iss is compared exactly with
+// it; for a github issuer, whose identity is Lem's own, an empty or "/"
+// path is dropped. A value that does not parse is returned as is (Validate
+// refuses it).
+func CanonicalIssuerURL(s string, github bool) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return s
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // an IPv6 literal
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), host
+	if github && u.Path == "/" {
+		u.Path = ""
+	}
+	return u.String()
+}
+
+// gitHubHost reports an issuer URL on github.com or any host below it.
+func gitHubHost(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return h == "github.com" || strings.HasSuffix(h, ".github.com")
+}
+
 func validIssuerURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil {

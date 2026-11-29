@@ -26,7 +26,6 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // allowedAlgs is ADR-0002 §4 check 1.
@@ -164,11 +163,7 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		}
 	}
 	out.Name, _ = str(c, "name")
-	// Provider text is sanitised, never refused: the wire contract's
-	// display-text rule (C0, C1, bidi and invisible characters stripped).
-	out.Email = wire.SanitizeText(out.Email, 254)
-	out.Name = wire.SanitizeText(out.Name, 128)
-	return out, nil
+	return out, nil // sanitised by sanitiseClaims, for every issuer kind
 }
 
 func str(c map[string]json.RawMessage, name string) (string, bool) {

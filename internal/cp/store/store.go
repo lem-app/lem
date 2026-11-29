@@ -763,19 +763,27 @@ type MachineNotice struct {
 	ApproverIP string // the approving request's address; "" if unknown
 }
 
+// machineNoticesSQL reads only the window: the outer rows through
+// audit_events_tenant_type_at (migration 5), and each correlated lookup by
+// its type and time there too, so /v1/me never walks a tenant's whole audit
+// history. A confirmation's events share its transaction's time; the
+// approval came before it.
+var machineNoticesSQL = `SELECT c.machine_id, m.alias, c.at,
+	EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
+		AND k.type = 'machine.key_replaced' AND k.at = c.at AND k.enrollment_id = c.enrollment_id),
+	coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
+		AND a.type = 'enrollment.approved' AND a.at <= c.at AND a.enrollment_id = c.enrollment_id
+		ORDER BY a.at DESC LIMIT 1), '')
+	FROM audit_events c JOIN machines m ON m.id = c.machine_id
+	WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ?
+	ORDER BY c.at DESC, c.id DESC LIMIT ?`
+
 // MachineNotices returns the tenant's machines confirmed (enrolled or
 // re-keyed) at or after since, newest first, at most limit, each with the
 // address its approval came from. A replacement records machine.enrolled
 // and machine.key_replaced for one enrollment; it is one notice.
 func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, limit int) ([]MachineNotice, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT c.machine_id, m.alias, c.at,
-		EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
-			AND k.enrollment_id = c.enrollment_id AND k.type = 'machine.key_replaced'),
-		coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
-			AND a.enrollment_id = c.enrollment_id AND a.type = 'enrollment.approved' ORDER BY a.id DESC LIMIT 1), '')
-		FROM audit_events c JOIN machines m ON m.id = c.machine_id
-		WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ?
-		ORDER BY c.id DESC LIMIT ?`, tenantID, unix(since), limit)
+	rows, err := d.db.QueryContext(ctx, machineNoticesSQL, tenantID, unix(since), limit)
 	if err != nil {
 		return nil, err
 	}

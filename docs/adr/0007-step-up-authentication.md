@@ -340,6 +340,31 @@ Choices made where the text above is silent, and what was checked.
   if the optional passkey (Appendix A) is built. Its rotation rule holds: every step-up, of either
   kind, rotates the cookie in the step-up's own transaction.
 
+Changes after code review 1 (`sign-in-1.md`):
+
+- **N12. Issuer URLs are canonicalised at load** (`config.CanonicalIssuerURL`): the host in lower
+  case without a trailing dot or `:443`, the path kept for an OIDC issuer (its `iss` is compared
+  exactly), an empty or `/` path dropped for a github issuer; `Validate` refuses a non-canonical
+  value however the configuration was built. An issuer on `github.com` or any host below it must
+  be exactly `https://github.com`, kind `github`, with no overrides: `https://github.com/`,
+  `https://GitHub.com` and `:443` load as `https://github.com`; `www.github.com`,
+  `api.github.com`, a path, or an OIDC issuer there are refused (S1).
+- **N13. Provider calls are bounded** (`internal/cp/auth/client.go`): one client for discovery,
+  keys, both kinds' code exchange, GitHub's API and revocation, with a 15 s deadline (the
+  response headers and the whole call) and a 1 MiB cap on any answer (S3).
+- **N14. Sanitising** of provider text is done once, for both kinds; an email that it changes is
+  stored unverified (S5).
+- **N15. The re-authentication window is configurable downward only:** `session.reauth_window`,
+  1 minute to 10 minutes, default 10 (Q3). It cannot be lengthened, so ADR-0006 §8.1's "fixed in
+  code" still bounds it. The harness sets 1 minute, so the revoke spec's stale-session wait is
+  at most about a minute in a narrowed run; R-01 tests the 10-minute default with an injected
+  clock.
+- **N16.** At most 16 issuers (the dashboard's limit, now also the CP's). The notices query reads
+  through a new index, `audit_events (tenant_id, type, at)` (migration 5), so `/v1/me` reads the
+  14-day window only. Replacing a machine from the dashboard sends `replaces_machine_id` without
+  `alias` (the contract takes one or the other; trunk sent both and was refused) and shows the
+  name the machine keeps.
+
 ---
 
 ## Appendix A. Optional passkey (revision 2, compressed; not built)

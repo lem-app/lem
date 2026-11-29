@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -227,6 +228,38 @@ func TestMigration4ExistingSessions(t *testing.T) {
 			t.Fatalf("SECURE: %s after migration: last_auth_at %d (want the sign-in time %d), %q %q",
 				sid, s.LastAuthAt.Unix(), want, s.CreatedNetwork, s.CreatedAgent)
 		}
+	}
+}
+
+// The notices query (on every /v1/me) reads a tenant's events through the
+// (tenant_id, type, at) index, never by scanning its whole audit history.
+func TestMachineNoticesUseTheIndex(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.MachineNoticesSQL(), "t_1", 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	uses := 0
+	for _, d := range plan {
+		if strings.HasPrefix(d, "SCAN") && !strings.Contains(d, "USING") {
+			t.Fatalf("the notices query scans a table: %v", plan)
+		}
+		if strings.Contains(d, "audit_events_tenant_type_at") {
+			uses++
+		}
+	}
+	if uses < 3 {
+		t.Fatalf("the notices query does not read through the index everywhere: %v", plan)
 	}
 }
 

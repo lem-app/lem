@@ -135,6 +135,7 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		PermitKeyFile:     filepath.Join(dir, "permit.key"),
 		SessionIdle:       config.DefaultSessionIdle,
 		SessionAbsolute:   config.DefaultSessionAbsolute,
+		ReauthWindow:      config.DefaultReauthWindow,
 		TrustProxyHeaders: true,
 		LogLevel:          "info",
 		TURN:              config.TURN{TTL: config.DefaultTURNTTL},

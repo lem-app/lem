@@ -211,6 +211,12 @@ UPDATE sessions SET last_auth_at = created_at;
 ALTER TABLE sessions ADD COLUMN created_network TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN created_agent TEXT NOT NULL DEFAULT '';
 `},
+	{5, "audit: events of a tenant by type and time", `
+-- ADR-0007 §3.4's notices read a tenant's machine.enrolled events of the
+-- last 14 days on every /v1/me, and the approval and re-key events of
+-- each: by (tenant_id, type, at), so the read is bounded by the window.
+CREATE INDEX audit_events_tenant_type_at ON audit_events (tenant_id, type, at);
+`},
 }
 
 func checksum(m migration) []byte {

@@ -53,6 +53,7 @@ type GitHub struct {
 	revoked   map[string]bool
 	lastToken url.Values // the last token request's form
 	failPath  string     // an API path that refuses every token
+	stall     map[string]time.Duration
 	now       func() time.Time
 }
 
@@ -121,6 +122,16 @@ func (g *GitHub) Issued() map[string]bool {
 	return out
 }
 
+// Stall delays every answer on path by d (a stalled GitHub).
+func (g *GitHub) Stall(path string, d time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stall == nil {
+		g.stall = map[string]time.Duration{}
+	}
+	g.stall[path] = d
+}
+
 // FailPath makes one API path refuse every token (401).
 func (g *GitHub) FailPath(path string) {
 	g.mu.Lock()
@@ -144,7 +155,19 @@ func (g *GitHub) Handler() http.Handler {
 	mux.HandleFunc("GET /api/user", g.user)
 	mux.HandleFunc("GET /api/user/emails", g.emails)
 	mux.HandleFunc("DELETE /api/applications/{client_id}/token", g.revoke)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		d := g.stall[r.URL.Path]
+		g.mu.Unlock()
+		if d > 0 {
+			select {
+			case <-time.After(d):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 var ghChooser = template.Must(template.New("c").Parse(`<!doctype html>

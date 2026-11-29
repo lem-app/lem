@@ -94,6 +94,26 @@ func TestR01FreshnessWindow(t *testing.T) {
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 		reauthRequired(t, "approve with a future auth_time", b.Approve("BCDFGHJK", tenant, noLookup))
 	})
+	t.Run("a last callback in the future is not fresh", func(t *testing.T) {
+		// S2: the CP's clock stepped back (an NTP correction, a restore onto
+		// a host behind): without the age >= 0 rule the session would stay
+		// fresh for as long as the error.
+		h := cptest.New(t)
+		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		if _, err := h.Core.DB.SQL().Exec(`UPDATE sessions SET last_auth_at = last_auth_at + 300`); err != nil {
+			t.Fatal(err)
+		}
+		reauthRequired(t, "approve with a last callback 5 minutes ahead", b.Approve("BCDFGHJK", tenant, noLookup))
+		if meOf(t, b).StepUpFresh {
+			t.Fatal("SECURE: me.response says fresh for a last callback in the future")
+		}
+	})
+	t.Run("a configured shorter window", func(t *testing.T) {
+		h := cptest.New(t, func(s *cptest.Setup) { s.Config.ReauthWindow = 2 * time.Minute })
+		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		h.Clock.Advance(2*time.Minute + time.Second)
+		reauthRequired(t, "approve past a 2-minute window", b.Approve("BCDFGHJK", tenant, noLookup))
+	})
 	t.Run("the step-up request still asks OIDC issuers for max_age=0", func(t *testing.T) {
 		h := cptest.New(t)
 		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

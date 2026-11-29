@@ -64,7 +64,9 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
 
   await p1.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Sign-ins' }).click();
   const list = p1.getByRole('list', { name: 'Sessions' });
-  await expect(list.getByRole('listitem')).toHaveCount(2);
+  // Both of this test's sessions are listed (another spec may have left
+  // more of bob's: the count is not asserted, so the order does not matter).
+  await expect(list.getByRole('listitem').first()).toBeVisible();
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p1)).session_id ?? '?' })).toContainText('This session');
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p2)).session_id ?? '?' })).not.toContainText('This session');
   await expect(list).toContainText('172.30.');
