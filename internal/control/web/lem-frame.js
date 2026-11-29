@@ -102,6 +102,17 @@ export class ResourceFrame {
         }
         this.state = 'waiting';
         w.addEventListener('message', (event) => this.onMessage(event));
+        // A page going away closes its connection, so that both ends give
+        // their relay allocations back at once: Chromium does not when a
+        // page closes with an RTCPeerConnection open, and coturn then counts
+        // them against the user's quota for 2-10 min; the host would learn
+        // of it only when ICE consent lapses, 20-30 s later (ADR-0006 H2).
+        // Not on a bfcache hide (persisted): the page may come back, as
+        // BitBang's connection.js reasons too.
+        w.addEventListener('pagehide', (event) => {
+            if (event && event.persisted) return;
+            this.teardown('closed');
+        });
         this.post({ v: 1, t: 'ready', build: this.config.build });
         return true;
     }

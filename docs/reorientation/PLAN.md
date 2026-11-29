@@ -122,4 +122,6 @@ Still open before any outside user:
   `revoke-sessions --all`, `raise-epochs --by N`, `revoke-machine`); no network admin API.
 
 Measured: coturn 4.6.2 checks a TURN credential's lifetime only at the first allocation, so
-a relayed session outlives its credential and no renewal is needed.
+a relayed session outlives its credential and no renewal is needed. Re-measured 2026-11-28 on
+coturn 4.19.2 (the harness's pin since ADR-0006 R-6): the same; a relayed terminal on 1-minute
+credentials still worked after 13 minutes, across Refreshes and a stale nonce (438) at 10 minutes.

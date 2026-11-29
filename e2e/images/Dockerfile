@@ -8,6 +8,10 @@
 # apt/apk and npm downloads); the topology runs on an internal network with
 # no route out.
 
+# The coturn image, from the pin file deploy/pins.env (ADR-0006 §3.7), which
+# the deployment bundle reads too; e2e/compose.yaml passes it to every build.
+ARG COTURN_IMAGE
+
 # golang:1.25-bookworm, the same digest as docker/go.Dockerfile.
 FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS go-build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
@@ -82,6 +86,8 @@ USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \
     LEM_CA_FILE=/certs/ca.crt LANG=C.UTF-8
+# No SSL_CERT_FILE: the agent puts LEM_CA_FILE into its system pool itself,
+# for pion's turns: client (tlstrust.ExportToSystemPool).
 CMD ["lem", "--help"]
 
 # --- wildcard DNS, no upstream -------------------------------------------------
@@ -103,7 +109,7 @@ COPY e2e/config/evil /srv/evil
 RUN rm -f /etc/nginx/conf.d/default.conf
 
 # --- TURN: the shipped template, filled in for the run -------------------------
-FROM coturn/coturn:4.6.2@sha256:4873c54f213ec81f6b4c4c4938b69c922f50b2293ded427f5191472b9a127227 AS coturn
+FROM ${COTURN_IMAGE} AS coturn
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
 COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]

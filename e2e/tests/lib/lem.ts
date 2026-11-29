@@ -19,7 +19,7 @@
 // is evaluating in the app's content frame.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { expect, type BrowserContext, type Frame, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
@@ -47,6 +47,60 @@ export function log(name: string): string {
   } catch {
     return '';
   }
+}
+
+/** userID's relay handle, as the CP mints it (internal/cp/turn Handle):
+ * the first 16 characters of lower-case base32 of HMAC-SHA256(K, userID),
+ * K = HMAC-SHA256(TURN secret, "lem relay handle v1"). */
+export function relayHandleOf(userId: string): string {
+  const secret = process.env.LEM_E2E_TURN_SECRET ?? '';
+  if (secret === '') throw new Error('LEM_E2E_TURN_SECRET is not set (e2e/compose.yaml)');
+  const k = createHmac('sha256', secret).update('lem relay handle v1').digest();
+  const mac = createHmac('sha256', k).update(userId).digest();
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of mac) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5 && out.length < 16) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  return out;
+}
+
+/** The signed-in user's relay handle. */
+export async function relayHandle(page: Page): Promise<string> {
+  return relayHandleOf((await me(page)).user.id);
+}
+
+/** The relay allocations coturn holds now for the user with this handle,
+ * by its log (coturn.log in the logs volume): each `allocation new` until
+ * its `closed (2nd stage)` (ADR-0006 §3.6). Other identities of the lane
+ * (the sign-in specs) are not counted. */
+export function relayHeld(handle: string): number {
+  const held = new Set<string>();
+  const mine = `:${handle}>`;
+  for (const l of log('coturn.log').split('\n')) {
+    if (!l.includes(mine)) continue;
+    const s = /\(session (\d+)\)$/.exec(l)?.[1];
+    if (s === undefined) continue;
+    if (l.includes(' allocation new, ')) held.add(s);
+    else if (l.includes(' closed (2nd stage), ')) held.delete(s);
+  }
+  return held.size;
+}
+
+/** Waits until the signed-in user holds no relay allocation, so that a
+ * spec that needs the relay does not depend on what earlier specs left. */
+export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> {
+  const handle = await relayHandle(page);
+  await expect
+    .poll(() => relayHeld(handle), { timeout: timeoutMs, intervals: [500], message: 'the relay allocations of earlier specs to end' })
+    .toBe(0);
 }
 
 /** Asks scripts/e2e.sh to act on the topology (a fixed list: restart

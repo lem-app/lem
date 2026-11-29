@@ -80,9 +80,13 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const posted = [];
     const parent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
     const listeners = [];
+    const others = {};
     const win = {
         location: { hostname: host, port: '', protocol: 'https:' },
-        addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
+        addEventListener: (type, fn) => {
+            if (type === 'message') listeners.push(fn);
+            else (others[type] ??= []).push(fn);
+        },
     };
     win.parent = topLevel ? win : parent;
     win.top = win.parent;
@@ -95,7 +99,8 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
         for (const fn of listeners) fn({ data, source, origin, ports });
     };
-    return { frame, posted, send, parent, started, sessions, types: () => posted.map((p) => p.msg.t) };
+    const fire = (type, event) => { for (const fn of others[type] ?? []) fn(event); };
+    return { frame, posted, send, parent, started, sessions, fire, types: () => posted.map((p) => p.msg.t) };
 }
 
 const initFor = (id, kind = 'terminal') => {
@@ -354,6 +359,20 @@ test('close ends the connection; a new prepare makes a new certificate', async (
     s.send({ v: 1, t: 'prepare' });
     await settle();
     assert.notEqual(s.frame.cert, first);
+});
+
+// ADR-0006 H2: Chromium gives a peer connection's relay allocations back on
+// close(), not when the page goes away; the frame closes it on pagehide.
+test('pagehide closes the connection; a bfcache hide (persisted) does not', async () => {
+    const { s, pc } = await withChannel();
+    s.fire('pagehide', { persisted: true });
+    await settle();
+    assert.ok(!pc.closed, 'kept for a page that may come back');
+    s.fire('pagehide', { persisted: false });
+    await settle();
+    assert.ok(pc.closed, 'closed when the page goes away');
+    assert.equal(s.frame.pc, null);
+    assert.ok(s.posted.some((p) => p.msg.t === 'state' && p.msg.cid === CID && p.msg.s === 'closed'));
 });
 
 test('selectedPath: relay when either end is relay', async () => {

@@ -89,3 +89,55 @@ func rootCAs() (*x509.CertPool, error) {
 	}
 	return pool, nil
 }
+
+// systemPoolEnv is Go's variable naming the system pool's certificate
+// file (crypto/x509, Unix).
+const systemPoolEnv = "SSL_CERT_FILE"
+
+// systemCertDirs are directories Go scans for the system pool on Linux
+// whatever SSL_CERT_FILE names (crypto/x509 root_linux.go): the public
+// roots stay in the pool as long as one of them holds them.
+var systemCertDirs = []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+
+// ExportToSystemPool puts the agent's extra CA (LEM_CA_FILE, or the ca.pem
+// `lem install --ca-file` placed) into this process's system pool, for the
+// TLS clients that take no tls.Config from Lem: pion's turns: client
+// (ADR-0006 §3.6), which verifies coturn against the system pool alone. It
+// sets SSL_CERT_FILE to that file, so Go reads it instead of the
+// distribution's bundle file while still scanning the certificate
+// directories, where the public roots are. It does nothing, and says why,
+// when SSL_CERT_FILE is already set, when there is no extra CA, or when no
+// certificate directory holds anything (the public roots would be lost).
+// Call it before anything loads the system pool.
+func ExportToSystemPool() (string, error) {
+	if os.Getenv(systemPoolEnv) != "" {
+		return systemPoolEnv + " is set already", nil
+	}
+	path := os.Getenv(CAFileEnv)
+	if path == "" {
+		path = ConfigCAFile()
+		if path == "" {
+			return "no extra CA", nil
+		}
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return "no extra CA", nil
+		}
+	}
+	// Checked without loading the system pool, which Go loads once.
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(pem) {
+		return "", fmt.Errorf("no PEM certificate in %s", path)
+	}
+	for _, d := range systemCertDirs {
+		if es, err := os.ReadDir(d); err == nil && len(es) > 0 {
+			if err := os.Setenv(systemPoolEnv, path); err != nil {
+				return "", err
+			}
+			return systemPoolEnv + "=" + path, nil
+		}
+	}
+	return "no system certificate directory to keep the public roots in the pool", nil
+}
