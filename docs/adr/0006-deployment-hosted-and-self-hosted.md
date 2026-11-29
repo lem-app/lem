@@ -416,6 +416,7 @@ which is intended. The hosted service runs `allowlist`.
 <provider> <iss> <sub>`); an email entry matches only at that provider, only if it is marked
 `email_verified_trusted` and its claim says verified, and is bound to the `(iss, sub)` of its first
 match by a conditional update.*
+*Built as R2.1-R2.4 in §15.*
 They live in the database and are changed by `lem-control admin allow|disallow` beside the running
 process (`docker compose exec`). That is safe because the store uses `busy_timeout` and immediate
 transactions [V `store.go:77-80`].
@@ -425,7 +426,8 @@ transactions [V `store.go:77-80`].
 bootstraps: the first sign-in is refused, then `allow`. Any account at the provider can write refusal
 rows, bounded by the per-address sign-in limit.
 
-**`disallow`** disables the user and revokes their sessions. `Authenticate` and the lease checks
+**`disallow`** disables the user and revokes their sessions (*the revocation is the server's
+sweep, within a minute: R2.5*). `Authenticate` and the lease checks
 already honour a disabled user [V `auth.go:263-265`, `store.go:522`], so their connections end at the
 next lease-extension tick, within about 120 s [V `hub.go:341-364`].
 
@@ -612,7 +614,8 @@ second environment or a second operator.
 - **R-2. `lem-control admin` and the sign-up gate.** It needs the `signup` mode (with the harness
   configs updated), the allowlist in the database, the commands `allow`, `disallow`,
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
-  first drill needs it too.
+  first drill needs it too. *Done 2026-11-28 (branch `feat/signup-allowlist`), with ADR-0007's
+  A-01; the choices made where this ADR and ADR-0007 are silent are §15's notes R2.1-R2.12.*
 - **R-3. Step-up for the provider Q2 chooses:** `prompt=login` for Microsoft, `claims` for Google.
   *Void (ADR-0007 §3.3); a per-issuer `reauth_param` may come later.*
 - **R-4. Every audit event logged**, with identifiers only; alert-class events at Warn.
@@ -754,6 +757,98 @@ Each question gives the default this ADR assumes, and what changes otherwise.
     flood events and must sit in an `EnvironmentFile=` with mode 0600. Ingestion is billed per GB
     with no byte stop. Log delivery blocks request handling by default, or is lossy with
     `mode=non-blocking`.
+
+## 15. Implementation notes: R-2 (2026-11-28, branch `feat/signup-allowlist`)
+
+What was built for §7.2 and R-2, as amended by ADR-0007 §3.1, and the choices made where the two
+ADRs are silent.
+
+- **R2.1. The commands.** `lem-control admin <command>`, from the server's binary, reading the
+  server's configuration (`LEM_CONFIG`) and acting on its database file directly (no network admin
+  API): `allow <provider> <email>`, `allow <provider> <issuer> <subject>`, `disallow` with the same
+  two forms, `list`, `revoke-sessions --all`, `raise-epochs --by N` (1 to 1,000,000) and
+  `revoke-machine <machine-id>`. `<provider>` is an issuer's slug; the `<issuer>` of the second
+  form must be that provider's issuer URL (it is checked, as the configuration canonicalises it),
+  so a line copied from a refusal cannot name the wrong provider. Exit 0, 1 on failure, 2 on a usage
+  error. `list` also shows the users no entry admits (signed up while `open`, or disallowed), with
+  their `(iss, sub)`, since `disallow` needs that form for them. In the bundle:
+  `docker compose exec control lem-control admin allow google alice@example.org`.
+- **R2.2. Entries.** Keyed by the provider's issuer URL, not its slug (a slug is configuration and
+  can be renamed; the issuer is the identity's `iss`). An `(iss, sub)` entry has its subject from
+  the start. An email entry holds the address with ASCII letters lower-cased and nothing else
+  changed (no Unicode case mapping, which folds characters such as the Kelvin sign onto ASCII
+  letters); the command takes only an ASCII address with a dotted domain, and anything else (an
+  internationalised address) takes the `(iss, sub)` form. `allow` refuses an email entry at a
+  provider not marked `email_verified_trusted`, and the sign-in path ignores one there anyway (a
+  flag removed later). No domain or `hd` entries: not asked for in the alpha (ADR-0007 §3.1's `hd`
+  caveat applies if they are added).
+- **R2.3. Where it is enforced.** Inside the transaction of `store.SignInUser`, before any row is
+  written: a refused identity writes no user, tenant, membership, session or binding. The match is
+  `(issuer, subject)` first; else, at a trusted issuer whose claim says verified, the conditional
+  update `… SET subject = ? WHERE issuer = ? AND email = ? AND subject IS NULL` binds an email
+  entry, once, to the first identity that matches it. An email that sanitising changed is stored
+  unverified (ADR-0007 notes N14), so it never matches. The step-up is not gated: it needs a live
+  session of an active user already.
+- **R2.4. The refusal.** The callback answers 403 with a plain page, "Not invited yet" (no
+  script, no style, `default-src 'none'`, a link back to `/`), and changes no cookie: a session the
+  browser already holds, another user's, stays as it was (unlike a successful sign-in, which
+  replaces it). A disabled user's sign-in ends on the same page, worded "No access" (it was a JSON
+  `bad_request` before). Signing out is never gated.
+- **R2.5. `disallow`** removes the identity's entries (the email entry, or the entries bound to
+  that `(iss, sub)`) and disables its user, in one transaction, audited. It does not revoke the
+  sessions itself: a separate process cannot reach the server's hub, so a revocation it wrote would
+  skip the fan-out. The user's next request is unauthenticated at once (`Authenticate` checks the
+  status); the server's sweep (every minute) revokes the sessions with reason `user_disabled` and
+  tells the live side, which closes the signaling sockets and sends `policy.revoke`; and the lease
+  check ends any connection at its next tick, as §7.2 says. A server that is not running sweeps when
+  it starts. In `open` mode, `disallow` of a user who has no entry is a ban.
+- **R2.6. Entries are consulted in both modes;** `open` changes only what happens when none
+  matches. A match re-enables a disabled user. Only `disallow` disables a user, and it removes the
+  user's entries, so a matching entry means the operator allowed the account again: `disallow` then
+  `allow` restores the same account, with its machines. This is also ADR-0007's "`disallow` plus
+  `allow`" for an account recreated with a new `sub`: the new account binds the fresh entry.
+- **R2.7. The restore commands write the database directly** and the running server is not told:
+  after `revoke-sessions --all` its connections end at the lease check (within about 120 s) and the
+  sessions are refused at once; after `revoke-machine`, the machine's connections end at the lease
+  check and its agent is refused at its next connect. §9.1 runs them with the services masked, which
+  is what they are for; on a live server the dashboard's Remove and `disallow` act at once.
+- **R2.8. Audit.** New events: `allowlist.added` (reason `email` or `subject`), `allowlist.removed`,
+  `allowlist.bound`, `signup.refused` (reason `not_invited`, the client address), `user.disabled`,
+  `user.enabled`, and `machine.epoch_raised` (one per machine); `revoke-sessions --all` records
+  `session.revoked` with reason `admin_all`, `revoke-machine` `machine.revoked` with reason `admin`.
+  Events name an entry by its id (`al_…`, a new `allowlist_id` column); no email reaches the audit
+  table. **Bounded:** `signup.refused` events are kept to the newest 1,000, deleted in the
+  refusal's own transaction, so strangers cannot grow the table whatever the sign-in rate. The
+  refused `(iss, sub)` goes to the log at Info (provider, issuer, subject, whether the email was
+  verified; never the email), which is what the owner copies into `allow`.
+- **R2.9. Bootstrap.** Two ways, both tested: `allow <provider> <owner's email>` before the first
+  sign-in (the command creates and migrates the database if the server has not run yet), or §10
+  step 6 as written: sign in, be refused, copy the `(iss, sub)` from the log.
+- **R2.10. Schema and concurrency.** Migration 6: the `allowlist` table (unique on
+  `(issuer, email)` and on `(issuer, subject)`), `audit_events.allowlist_id`, and an index on
+  `audit_events (type, id)` for the trim. Because the command opens the file beside the server,
+  either may migrate first: each migration step now re-reads `schema_migrations` inside its own
+  write-locked transaction and skips a step another process applied.
+- **R2.11. Configuration.** `signup` is a JSON-file setting only (no `LEM_` variable), required,
+  `"allowlist"` or `"open"`; the example and both harness configurations say `"allowlist"`. The Go
+  test harness (`cptest`) runs `open` unless a test asks for the allowlist.
+- **R2.12. Tests,** each `SECURE:`/`[secure]` and each seen to fail with its control removed:
+  `TestR2RefusedSignUpWritesNothing` (refused at three providers, no rows, the browser's session
+  kept), `TestR2AllowAdmits`, `TestA01AllowlistBinding` (ADR-0007's A-01: per provider, trusted
+  issuers only, binding survives an email change and refuses a new account with the old address,
+  unverified and sanitised addresses, eight concurrent first sign-ins bind once),
+  `TestR2Disallow`, `TestOpenSignUpAndBan`, `TestSignUpRefusalsAreBounded`, `TestRestoreCommands`
+  (`internal/cp/admin`); `TestR2DisallowEndsConnections` (`internal/cp/live`: `policy.revoke` and the
+  connection closed after a `disallow` from outside the process); `TestSignUpIsRequired` and
+  `TestRefusesToStartWithoutSignUp` (a missing `signup` refuses startup);
+  `TestConcurrentOpensMigrateOnce`. In the harness, `scripts/e2e.sh` allows the fake users with the
+  real command in the control container, and `e2e/tests/specs/signup.spec.ts` checks, in all three
+  engines, that an identity without an entry (carol at the OIDC fake) and one whose entry is for an
+  address the provider has not verified (bob-gh) get the page and no session, that allowed ones sign
+  in at both providers, and that a refusal leaves the browser's session alone.
+
+Left for the deployment itself: §7.2's manual check before DNS is published (step 7) and the
+runbook text (R-1), which should carry R2.1's commands.
 
 ---
 
