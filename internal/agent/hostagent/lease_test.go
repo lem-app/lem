@@ -144,6 +144,12 @@ func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	b := h.establish(browserOpts{res: trmA})
 	h.session().close(4000)
 	h.nextSession()
+	// The fake CP hands the session over once hello_ack is written, before
+	// the agent has read it and started serving; what the agent sends
+	// before that is dropped by design (no control session is up). The
+	// barrier is answered from the serving session, so connection.closed
+	// below has a session to go out on.
+	h.barrier()
 	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("connection lost with the control channel: %+v", reset)
 	}
