@@ -19,7 +19,7 @@
 // without signing the next session out.
 
 import { expect, test } from '@playwright/test';
-import { D, RES, SECURE, U2, contentFrame, cpState, open, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
+import { D, RES, SECURE, U2, contentFrame, cpState, go, open, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
@@ -314,4 +314,75 @@ test('a signed-out page picks up what another tab left pending, and clears it', 
     .toBeNull();
   expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-kick');
   await expect(told).toBeHidden();
+});
+
+const KEYS_ALL = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
+
+// Review signout-clear-2, M1 (the reviewer's spec, made deterministic by the
+// waiting state): an app open waiting for lem-frames when this tab signs out
+// must give up. Recording, un-pending or framing it after sign-out moved the
+// recorded origins to pending would leave its data behind, untold.
+test('sign-out while an app open waits for lem-frames: the open gives up, the data stays pending and told', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await open(page, RES.a2);
+  await plant(await contentFrame(page, RES.a2), 'race');
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
+    await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
+    await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    // The load-time pass holds lem-frames on A2 (its refused clear takes 5 s):
+    // the open waits, and says so.
+    await go(page, `/machines/${RES.a2.machine}`);
+    await page
+      .getByRole('list', { name: 'Apps' })
+      .getByRole('listitem')
+      .filter({ hasText: RES.a2.label })
+      .getByRole('button', { name: 'Open' })
+      .click();
+    await expect(page.getByRole('status').filter({ hasText: 'Waiting for sign-out clean-up' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });
+    const keys = () => page.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL);
+    await expect.poll(async () => (await keys())[1], { message: 'the logout went through' }).toBeNull();
+    expect((await keys())[0], `${SECURE} an origin was recorded after sign-out moved them to pending`).toBeNull();
+    const held = await storageOf(await probe(context, RES.a2));
+    expect(held.local, 'precondition: the refused clear left A2 data').toContain('canary-race');
+    expect((await keys())[2], `${SECURE} A2 holds data and nothing is pending`).not.toBeNull();
+    await expect(page.getByText('is still in this browser'), `${SECURE} A2 holds data and the user was not told`).toBeVisible();
+  } finally {
+    await setGlobalHooks([]);
+  }
+});
+
+// Review signout-clear-2, S1: the sign-out waits for every tab to drop its
+// frames. T2's main thread is busy for 2 s as T1 signs out, so T2 tears down
+// late; a sign-out that did not wait would find T2 still framing A1.
+test('sign-out waits for a busy tab to tear down, then the app origin holds nothing', async ({ context, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  const t1 = await context.newPage();
+  await signIn(t1);
+  await open(t1, RES.a1);
+  await plant(await contentFrame(t1, RES.a1), 'slow');
+  const t2 = await context.newPage();
+  await t2.goto(D);
+  await open(t2, RES.a1);
+  void t2.evaluate(() => {
+    const end = Date.now() + 2000;
+    while (Date.now() < end);
+  });
+  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
+  // Read as T1 first shows it is signed out, before any retry (1 s later):
+  // the sign-out's own clear did it.
+  expect(
+    await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL),
+    `${SECURE} the sign-out's own clear left the app origin pending`,
+  ).toEqual([null, null, null]);
+  const p = await probe(context, RES.a1);
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} A1 still holds data` }).toEqual(empty);
+  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible();
 });

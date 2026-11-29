@@ -617,7 +617,8 @@ The marker is removed when no entries remain pending.
 2. The signing-out tab broadcasts `signout` on `BroadcastChannel('lem-session')`.
 3. Every tab then removes all its frames, which closes their PCs and stops app script, and releases
    the lock.
-4. The signing-out tab waits up to 3 s for the exclusive lock, and holds it while it clears.
+4. The signing-out tab waits up to 3 s for the exclusive lock. It then clears two origins at a
+   time, each pair only while no tab holds the lock, holding it exclusively for that pair alone.
 
 **Then clear each recorded origin.**
 
@@ -632,10 +633,14 @@ The marker is removed when no entries remain pending.
 Entries that did not clear stay pending, including those behind a tab that did not release in
 time, and are finished by the marker rule above. A signed-out page also keeps retrying them while it
 is open, skipping a try while any tab holds `lem-frames`, and tells the user that app data is still
-in the browser until none is left. A clear can fail after every frame is gone. In Playwright's
-Firefox build, a frame removed while its `indexedDB.open` was in flight left a connection that
-blocked deleting that database until its tab was closed (a reload did not free it); the clear page
-cannot release it (implementation notes E1). App data can also come back after clearing, through an
+in the browser until none is left. An app open that waited for the lock gives up if the user signed
+out meanwhile. A clear can fail after every frame is gone. In Playwright's Firefox build, a frame
+removed while its `indexedDB.open` was in flight left a connection that blocked deleting that
+database until its tab was closed (a reload did not free it). The clear page's `deleteDatabase`
+cannot release it. A same-origin `POST` answered with `Clear-Site-Data: "storage"` did, in that
+build: `indexedDB.databases()` then came back empty (a fresh open was not tested). That is not
+adopted (implementation notes E1); if it is, only `"storage"`, never `"cookies"` or `"*"`, because
+`D` and the app origins share one site. App data can also come back after clearing, through an
 app's `about:blank` popup (§7).
 
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`

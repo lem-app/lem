@@ -134,8 +134,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs(() => clearPending(deps, { force: true }));\n  return sent;",
-        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs(() => clearPending(deps, { force: true }));\n  return attempt(deps, marker);"
+        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return attempt(deps, marker);"
       }
     ]
   },
@@ -372,6 +372,28 @@
       {
         "find": "const gate = deps.whenNoFrames ?? whenNoFrames;",
         "replace": "const gate = (pass) => pass().then(() => true);"
+      }
+    ]
+  },
+  "open-gives-up-after-signout": {
+    "control": "ADR-0003 §9.4 / review signout-clear-2 M1: an app open that waited for lem-frames gives up if the workspace was closed meanwhile",
+    "spec": "sign-out while an app open waits for lem-frames",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    if (this.signal.aborted) {\n      if (this.view.tabs.length === 0) this.dropLock();\n      throw closed();\n    }",
+        "replace": "    if (false) {\n      throw closed();\n    }"
+      }
+    ]
+  },
+  "signout-waits-for-tabs": {
+    "control": "ADR-0003 §9.4 / review signout-clear-2 S1: the sign-out waits for every tab to drop its frames before it clears",
+    "spec": "sign-out waits for a busy tab to tear down",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "      waitForTabs: waitForFrameLocks,",
+        "replace": "      waitForTabs: async () => {},"
       }
     ]
   },

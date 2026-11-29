@@ -27,6 +27,7 @@ import {
   MAX_LOGOUT_ATTEMPTS,
   clearPending,
   clearRecorded,
+  clearOnLoad,
   hasPendingLogout,
   keepClearing,
   pendingClears,
@@ -70,10 +71,8 @@ function deps(
     },
     broadcast: () => log.push('broadcast'),
     teardownLocal: () => log.push('teardown'),
-    waitForTabs: async (clear) => {
+    waitForTabs: async () => {
       log.push('locks');
-      await clear();
-      log.push('unlocked');
     },
     clearOrigin: async (e) => {
       log.push(`clear:${e.core[0]}`);
@@ -90,14 +89,13 @@ const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).len
 beforeEach(() => localStorage.clear());
 
 describe('sign-out', () => {
-  it('marker first, logout first, then teardown, the lock wait and clearing under the lock; both markers gone', async () => {
+  it('marker first, logout first, then teardown, the lock wait and clearing; both markers gone', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u1', core: B });
     const log: string[] = [];
     expect(await signOut(deps(log), 's1')).toEqual({ kind: 'done' });
     expect(log.slice(0, 4)).toEqual(['logout(marker=true)', 'broadcast', 'teardown', 'locks']);
-    expect(log.slice(4, 6).sort()).toEqual(['clear:a', 'clear:b']);
-    expect(log.slice(6), 'the clears ran while the lock was held').toEqual(['unlocked']);
+    expect(log.slice(4).sort()).toEqual(['clear:a', 'clear:b']);
     expect(hasPendingLogout(localStorage)).toBe(false);
     expect(pendingClears(localStorage)).toEqual([]);
     expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
@@ -411,6 +409,57 @@ describe('sign-out', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('[secure] sign-out clears a batch only while no tab holds frames; a skipped one stays pending', async () => {
+    for (const core of [A, B, C]) recordOrigin(localStorage, { user_id: 'u1', core });
+    const log: string[] = [];
+    const gated: string[][] = [];
+    const d = deps(log);
+    let calls = 0;
+    // The first batch finds no frames; a tab still holds them for the second.
+    d.whenNoFrames = async (run) => {
+      calls++;
+      if (calls > 1) return false;
+      gated.push(['batch']);
+      await run();
+      return true;
+    };
+    await signOut(d, 's1');
+    expect(
+      log.filter((l) => l.startsWith('clear')).sort(),
+      'one batch of CLEAR_PARALLEL, under the gate',
+    ).toEqual(['clear:a', 'clear:b']);
+    expect(calls, 'the gate is taken per batch, not for the whole pass').toBe(2);
+    expect(pendingClears(localStorage), '[secure] a skipped origin was dropped').toEqual([
+      { user_id: 'u1', core: C },
+    ]);
+    expect(localStorage.getItem(BACKOFF_KEY), 'a skipped batch was not tried, so no backoff').toBeNull();
+  });
+
+  it("[secure] a load clears another user's entries whatever the frames, its own user's only without frames (review S2)", async () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    recordOrigin(localStorage, { user_id: 'u2', core: B });
+    await signOut(deps([], { clearable: () => false }), 's1');
+    localStorage.removeItem(BACKOFF_KEY);
+    const log: string[] = [];
+    const framesHeld = async () => false; // a tab holds frames
+    await clearOnLoad(deps(log), 'u2', framesHeld);
+    expect(log, 'u1 (another user) cleared; u2 (this user) left while frames are held').toEqual(['clear:a']);
+    expect(pendingClears(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
+    const log2: string[] = [];
+    await clearOnLoad(deps(log2), 'u2', async (run) => {
+      await run();
+      return true;
+    });
+    expect(log2).toEqual(['clear:b']);
+    // Signed out: nobody's entries while frames are held.
+    recordOrigin(localStorage, { user_id: 'u3', core: C });
+    await signOut(deps([], { clearable: () => false }), 's3');
+    localStorage.removeItem(BACKOFF_KEY);
+    const log3: string[] = [];
+    await clearOnLoad(deps(log3), null, framesHeld);
+    expect(log3).toEqual([]);
   });
 
   it('the same user opening a pending origin again takes it off the list', async () => {

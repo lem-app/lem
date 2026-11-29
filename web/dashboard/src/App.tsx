@@ -41,7 +41,7 @@ import {
   MAX_LOGOUT_ATTEMPTS,
   SESSION_CHANNEL,
   clearOriginInFrame,
-  clearPending,
+  clearOnLoad,
   clearRecorded,
   hasPendingLogout,
   keepClearing,
@@ -51,7 +51,6 @@ import {
   sendPendingLogout,
   signOut,
   waitForFrameLocks,
-  whenNoFrames,
   type ClearingLoop,
   type LogoutOutcome,
   type SessionProbe,
@@ -247,10 +246,10 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     };
     // Pending clears run once D is interactive, never ahead of it: an
     // origin that cannot clear costs seconds (review 2).
-    // Not while any tab holds frames, and holding lem-frames, so no tab frames
-    // an origin while it is wiped (review signout-clear-1, S1).
-    const clearInBackground = () => {
-      setTimeout(() => void whenNoFrames(() => clearPending(deps(channel))).catch(() => {}), 0);
+    // This user's (or, signed out, everyone's) only while no tab holds
+    // frames, a batch at a time under lem-frames (clearOnLoad).
+    const clearInBackground = (userId: string | null = null) => {
+      setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
     const start = async () => {
       // A sign-out that did not finish (tab closed, crashed, logout failed):
@@ -278,7 +277,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       sessionId.current = session.session_id ?? null;
       if (live) setBoot({ state: 'in', session });
-      clearInBackground();
+      clearInBackground(session.user.id);
     };
     start().catch(
       (e: unknown) =>
