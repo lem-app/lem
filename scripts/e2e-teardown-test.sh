@@ -36,9 +36,13 @@ OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test"
 mkdir -p "$OUT"
 rc=0
 
+# How many objects carry the project's label; "?" if a listing fails, which
+# never reads as "none left".
 left() {
-  local label="label=com.docker.compose.project=$1"
-  { docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l
+  local label="label=com.docker.compose.project=$1" c v n
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" || { echo "?"; return; }
+  printf '%s\n%s\n%s\n' "$c" "$v" "$n" | grep -c . || true
 }
 
 for sig in TERM KILL; do

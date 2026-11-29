@@ -66,9 +66,12 @@ cleanup() {
 }
 
 check_containment() {
-  local net="${PROJECT}_rt" id
+  local net="${PROJECT}_rt" id ids
   [ "$(docker network inspect --format '{{.Internal}}' "$net")" = "true" ] || { echo "containment: $net is not internal" >&2; return 1; }
-  for id in $("${COMPOSE[@]}" ps --all --quiet); do
+  # A failed or empty listing fails the check: it must not pass unchecked.
+  ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
+    { echo "containment: cannot list the containers of $PROJECT" >&2; return 1; }
+  for id in $ids; do
     docker inspect --format '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' "$id" | {
       read -r name privileged mode ports mounts || true
       case "$mode" in "$net" | none) ;; *) echo "containment: $name uses $mode" >&2; exit 1 ;; esac
@@ -100,20 +103,18 @@ if command -v flock >/dev/null 2>&1; then
 else
   echo "runtime-e2e: no flock here; runs from two checkouts at once would collide" >&2
 fi
-# A lem-rt topology still running under the lock is a run that does not
-# take it (another checkout's older script): wait for it rather than tear it
-# down. A leftover of this checkout's own killed run goes.
+foreign_running() { lem_foreign_running "$PROJECT" "$REPO_ROOT/web/tests-runtime"; }
 waited=0
-while docker ps --filter "label=com.docker.compose.project=$PROJECT" \
-  --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -qvx "$REPO_ROOT/web/tests-runtime"; do
+while foreign_running; do
   [ "$waited" = 0 ] && say "waiting for another checkout's running $PROJECT topology to end (up to $RT_WAIT s)"
   if [ "$waited" -ge "$RT_WAIT" ]; then
-    echo "runtime-e2e: another checkout's $PROJECT topology is still running; end it (scripts/e2e-clean.sh --mine in that checkout)" >&2
+    echo "runtime-e2e: another checkout's $PROJECT topology is still running (or Docker cannot list it); refusing to tear it down. End it in that checkout (scripts/e2e-clean.sh --mine)" >&2
     exit 1
   fi
   sleep 10
   waited=$((waited + 10))
 done
+# What is left is this checkout's own (a killed run's): it goes.
 "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
 docker rm -f "$RUNNER" >/dev/null 2>&1 || true
 trap cleanup EXIT

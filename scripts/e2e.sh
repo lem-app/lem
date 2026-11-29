@@ -80,8 +80,13 @@ say() { printf '==> %s\n' "$*"; }
 # networks of other projects are only read, never touched), nor any given
 # as arguments (the lanes of this run, picked before their networks exist).
 pick_subnet() {
-  local used n i
-  used="$(docker network inspect $(docker network ls -q) --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null | tr ' ' '\n')"
+  local used n i nets
+  # A failed listing would make every /24 look free: fail instead.
+  nets="$(docker network ls -q)" || { echo "e2e: docker network ls failed" >&2; return 1; }
+  # shellcheck disable=SC2086 # network IDs
+  used="$(docker network inspect $nets --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}')" ||
+    { echo "e2e: docker network inspect failed" >&2; return 1; }
+  used="$(tr ' ' '\n' <<<"$used")"
   for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
   for i in $(seq 0 99); do
     n=$(( (RANDOM % 200) + 30 ))
@@ -93,7 +98,8 @@ pick_subnet() {
   echo "e2e: no free 172.30.x.0/24" >&2
   return 1
 }
-export E2E_NET="${E2E_NET:-$(pick_subnet)}"
+if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
+export E2E_NET
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # A watcher outside this script's process group and process tree: if the
@@ -131,12 +137,15 @@ cleanup() {
 # compose.yaml says. A machine's agent and app containers join its tmux
 # container's namespaces (network mode container:<id>).
 check_containment() {
-  local net="${E2E_PROJECT}_e2e" bad=0 id name
+  local net="${E2E_PROJECT}_e2e" bad=0 id name ids
   if [ "$(docker network inspect --format '{{.Internal}}' "$net")" != "true" ]; then
     echo "containment: network $net is not internal" >&2
     bad=1
   fi
-  for id in $("${COMPOSE[@]}" ps --all --quiet); do
+  # A failed or empty listing fails the check: it must not pass unchecked.
+  ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
+    { echo "containment: cannot list the containers of $E2E_PROJECT" >&2; return 1; }
+  for id in $ids; do
     name="$(docker inspect --format '{{.Name}}' "$id")"
     docker inspect --format \
       '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' \

@@ -66,7 +66,7 @@ lem_image_ids() {
 # containers whose image ID changed behind their tag, so a moved tag would
 # otherwise silently replace the topology with other code.
 lem_check_images() {
-  local record="$1" project="$2" ref id now c name cref cid want bad=0
+  local record="$1" project="$2" ref id now ids c name cref cid want bad=0
   while read -r ref id; do
     [ -n "$ref" ] || continue
     now="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || echo -)"
@@ -78,8 +78,15 @@ lem_check_images() {
       bad=1
     fi
   done <<<"$record"
-  for c in $(docker ps -aq --filter "label=com.docker.compose.project=$project"); do
-    read -r name cref cid < <(docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null) || continue
+  # A failed listing fails the check: it must not pass for lack of containers.
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ||
+    { echo "lem: docker ps failed; cannot check the containers of $project" >&2; return 1; }
+  for c in $ids; do
+    if ! read -r name cref cid < <(docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null); then
+      echo "lem: cannot inspect container $c of $project" >&2
+      bad=1
+      continue
+    fi
     want="$(awk -v r="$cref" '$1 == r {print $2}' <<<"$record")"
     if [ "$cid" != "$want" ]; then
       echo "lem: IMAGE MOVED: container ${name#/} runs $cref as $cid, not ${want:-an image this run built}" >&2
@@ -87,6 +94,23 @@ lem_check_images() {
     fi
   done
   return "$bad"
+}
+
+# lem_foreign_running PROJECT DIR succeeds if a running container of compose
+# project PROJECT was made from a compose directory other than DIR (another
+# checkout's run), or if Docker cannot say: it fails closed.
+lem_foreign_running() {
+  local dirs others
+  # Each line "d:<compose directory>", so a container without one is a line.
+  dirs="$(docker ps --filter "label=com.docker.compose.project=$1" \
+    --format 'd:{{.Label "com.docker.compose.project.working_dir"}}')" ||
+    { echo "lem: docker ps failed; treating $1 as in use" >&2; return 0; }
+  [ -n "$dirs" ] || return 1
+  # No pipeline into grep -q: its early exit (SIGPIPE upstream, under
+  # pipefail) would read as "none running". A container without a compose
+  # directory counts as another checkout's.
+  others="$(grep -cvxF -- "d:$2" <<<"$dirs" || true)"
+  [ "$others" != 0 ]
 }
 
 # lem_builder creates Lem's builder if it does not exist yet.
@@ -151,12 +175,20 @@ lem_footprint() {
 # file's interpolation) is in: compose's own down by project name, then
 # whatever still carries the label. Fails if anything is left.
 lem_teardown_project() {
-  local p="$1" label="label=com.docker.compose.project=$1" left
+  local p="$1" label="label=com.docker.compose.project=$1" c v n left
   docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
-  docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null 2>&1
-  docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null 2>&1
-  docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null 2>&1
-  left="$({ docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l)"
+  # Each listing is by this project's exact label; one that fails is a
+  # failed teardown, never "nothing left".
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" ||
+    { echo "lem: docker listing failed while tearing down $p" >&2; return 1; }
+  xargs -r docker rm -f <<<"$c" >/dev/null 2>&1
+  xargs -r docker volume rm -f <<<"$v" >/dev/null 2>&1
+  xargs -r docker network rm <<<"$n" >/dev/null 2>&1
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" ||
+    { echo "lem: docker listing failed while checking the teardown of $p" >&2; return 1; }
+  left="$(printf '%s\n%s\n%s\n' "$c" "$v" "$n" | grep -c . || true)"
   if [ "$left" != 0 ]; then
     echo "lem: $left containers, volumes or networks of $p are left" >&2
     return 1

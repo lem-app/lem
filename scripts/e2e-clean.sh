@@ -23,8 +23,9 @@
 #     networks (by their compose label), and go-test.sh's container and
 #     network (label org.lem.harness);
 #   - images by their exact Lem tags (lem-e2e/*, the older lem-e2e-*:local,
-#     lem-rt-*, lem-go-test:*, lem-dashboard:*), never by ID, so another tag
-#     on a Lem image stays with its image; and untagged images labelled
+#     lem-rt-*, lem-go-test:*, lem-dashboard:*), matched by name alone,
+#     label or not (Lem's own namespace), never by ID, so another tag on a
+#     Lem image stays with its image; and untagged images labelled
 #     org.lem.harness (a rebuild's leftovers);
 #   - Lem's builder (LEM_BUILDER, default "lem") with its whole cache, only
 #     if these scripts created it (lem_builder's mark): a LEM_BUILDER naming
@@ -43,6 +44,10 @@
 # --stale: the same, for every checkout that no longer exists: a path named
 # by an org.lem.checkout label (or a compose working directory) that is no
 # longer a git checkout (no .git), as a removed worktree leaves.
+#
+# Every Docker listing is checked: if one fails, nothing is removed and the
+# script exits 1. --mine and --stale refuse, even with --force, when a
+# chosen project has running containers of another checkout.
 #
 # Checked before the question and again right before removing. It prints
 # exactly what it will remove (and what it keeps as not Lem's), and removes
@@ -84,29 +89,46 @@ harness='^(lem-e2e-[a-z0-9-]+|lem-rt)$'
 # these exact tags, never by ID, so a Lem image someone also tagged with a
 # name of their own keeps that tag and the image. An untagged image is
 # removed by ID only if it carries the harness label (a rebuild's leftover).
-lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+)$'
+lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-harness-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+)$'
+
+# Every Docker listing goes through dl: one that fails ends the script
+# (exit 1) before anything is chosen or removed. A failed listing must never
+# read as "nothing there": that would hide a live run, or leave projects
+# chosen from the listings that did succeed.
+dl() {
+  local out
+  if ! out="$(docker "$@")"; then
+    echo "e2e-clean: \`docker $1 $2\` failed; refusing (a failed listing could hide a live harness). Nothing removed." >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
+}
 
 # Every harness container, as "name|state|project|checkout": a compose
 # project's (by name) or one labelled org.lem.harness. Its checkout is its
 # org.lem.checkout label (go-test.sh), else its compose project's directory
 # less e2e/ or web/tests-runtime/; "-" when neither says.
 scan_containers() {
-  docker ps -a --format '{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "org.lem.checkout"}}|{{.Label "org.lem.harness"}}' |
-    awk -F'|' -v re="$harness" '$3 ~ re || $6 != ""' |
+  local raw
+  raw="$(dl ps -a --format '{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "org.lem.checkout"}}|{{.Label "org.lem.harness"}}')" || return 1
+  awk -F'|' -v re="$harness" '$3 ~ re || $6 != ""' <<<"$raw" |
     while IFS='|' read -r name state project wd co _; do
       if [ -z "$co" ] && [ -n "$wd" ]; then co="${wd%/e2e}"; co="${co%/web/tests-runtime}"; fi
       printf '%s|%s|%s|%s\n' "$name" "$state" "$project" "${co:--}"
     done
 }
-# Every harness image, as "id|checkout|tag tag ...".
+# Every harness image, as "id|checkout|tag tag ...", in one inspect.
 scan_images() {
-  docker image ls --filter "label=$LEM_LABEL" --format '{{.ID}}' | sort -u | while read -r id; do
-    docker image inspect --format "{{.Id}}|{{range \$k, \$v := .Config.Labels}}{{if eq \$k \"$LEM_CHECKOUT_LABEL\"}}{{\$v}}{{end}}{{end}}|{{range .RepoTags}}{{.}} {{end}}" "$id" 2>/dev/null
-  done
+  local ids
+  ids="$(dl image ls --filter "label=$LEM_LABEL" --format '{{.ID}}')" || return 1
+  ids="$(grep . <<<"$ids" | sort -u)"
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086 # image IDs, no spaces
+  dl image inspect --format "{{.Id}}|{{range \$k, \$v := .Config.Labels}}{{if eq \$k \"$LEM_CHECKOUT_LABEL\"}}{{\$v}}{{end}}{{end}}|{{range .RepoTags}}{{.}} {{end}}" $ids
 }
-all_containers="$(scan_containers)"
-all_images="$(scan_images)"
-all_networks="$(docker network ls --filter "label=$LEM_LABEL" --format "{{.Name}}|{{.Label \"$LEM_CHECKOUT_LABEL\"}}")"
+all_containers="$(scan_containers)" || exit 1
+all_images="$(scan_images)" || exit 1
+all_networks="$(dl network ls --filter "label=$LEM_LABEL" --format "{{.Name}}|{{.Label \"$LEM_CHECKOUT_LABEL\"}}")" || exit 1
 
 # The checkouts in scope (--mine, --stale), one path a line, and their ids.
 scope=""
@@ -123,11 +145,10 @@ scope_ids="$(while read -r p; do [ -n "$p" ] && printf '%s' "$p" | sha256sum | c
 in_scope() { [ "$mode" = all ] || { [ -n "$1" ] && grep -qxF -- "$1" <<<"$scope"; }; }
 
 # Compose projects: by name, or by the checkout of their containers.
-projects="$({
-  cut -d'|' -f3 <<<"$all_containers"
-  docker volume ls --format '{{.Label "com.docker.compose.project"}}'
-  docker network ls --format '{{.Label "com.docker.compose.project"}}'
-} | grep -E "$harness" | sort -u | while read -r p; do
+volume_projects="$(dl volume ls --format '{{.Label "com.docker.compose.project"}}')" || exit 1
+network_projects="$(dl network ls --format '{{.Label "com.docker.compose.project"}}')" || exit 1
+projects="$(printf '%s\n%s\n%s\n' "$(cut -d'|' -f3 <<<"$all_containers")" "$volume_projects" "$network_projects" |
+  grep -E "$harness" | sort -u | while read -r p; do
   if [ "$mode" = all ]; then echo "$p"; continue; fi
   for id in $scope_ids; do
     case "$p" in "lem-e2e-$id-"*) echo "$p"; continue 2 ;; esac
@@ -142,10 +163,13 @@ labelled_containers="$(awk -F'|' '$3 == "" {print $1 "|" $4}' <<<"$all_container
   while IFS='|' read -r n co; do in_scope "$co" && echo "$n"; done)"
 labelled_networks="$(grep . <<<"$all_networks" | while IFS='|' read -r n co; do in_scope "$co" && echo "$n"; done)"
 
-# Images: everything with a Lem tag, or, scoped, the checkout's own images.
+# Images: everything with a Lem tag (by name alone, label or not: Lem's own
+# namespace), or, scoped, the checkout's own images.
 if [ "$mode" = all ]; then
-  tags="$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "$lem_tag" | sort -u)"
-  untagged="$(docker image ls --filter "label=$LEM_LABEL" --filter dangling=true --format '{{.ID}}' | sort -u)"
+  tags="$(dl image ls --format '{{.Repository}}:{{.Tag}}')" || exit 1
+  tags="$(grep -E "$lem_tag" <<<"$tags" | sort -u)"
+  untagged="$(dl image ls --filter "label=$LEM_LABEL" --filter dangling=true --format '{{.ID}}')" || exit 1
+  untagged="$(grep . <<<"$untagged" | sort -u)"
   chosen="$all_images"
 else
   chosen="$(grep . <<<"$all_images" | while IFS='|' read -r id co t; do in_scope "$co" && echo "$id|$co|$t"; done)"
@@ -164,21 +188,29 @@ fi
 
 # Live: running containers in scope (a harness project's or labelled), each
 # with its checkout; and, for the full clean, builds running on Lem's
-# builder. Checked before the prompt, and again right before removing.
+# builder. Checked before the prompt, and again right before removing. A
+# listing that fails ends the script (dl); builds that cannot be listed
+# count as live.
 live_now() {
-  live_containers="$(scan_containers | while IFS='|' read -r n state p co; do
+  local raw
+  raw="$(scan_containers)" || exit 1
+  live_containers="$(grep . <<<"$raw" | while IFS='|' read -r n state p co; do
     [ "$state" = running ] || continue
     if [ "$mode" = all ] || grep -qxF -- "$n" <<<"$labelled_containers" || { [ -n "$p" ] && grep -qxF -- "$p" <<<"$projects"; }; then
       case "$co" in
         "$REPO_ROOT") echo "$n (this checkout)" ;;
         -) echo "$n (checkout unknown)" ;;
-        *) echo "$n (ANOTHER CHECKOUT: $co)" ;;
+        *) if [ "$mode" != all ] && in_scope "$co"; then echo "$n (in scope: $co)"; else echo "$n (ANOTHER CHECKOUT: $co)"; fi ;;
       esac
     fi
   done | sort -u)"
   live_builds=""
   if [ -n "$builder" ]; then
-    live_builds="$(docker buildx history ls --builder "$LEM_BUILDER" 2>/dev/null | grep -w Running || true)"
+    if raw="$(docker buildx history ls --builder "$LEM_BUILDER" 2>/dev/null)"; then
+      live_builds="$(grep -w Running <<<"$raw" || true)"
+    else
+      live_builds="(cannot list the builds on $LEM_BUILDER: counted as live)"
+    fi
   fi
   [ -n "$live_containers$live_builds" ]
 }
@@ -215,6 +247,14 @@ fi
 [ "$dry" = 1 ] && exit 0
 
 refuse_if_live() {
+  # Scoped (--mine, --stale): another checkout's running container in a
+  # chosen project (lem-rt is one name for every checkout) refuses even with
+  # --force.
+  if live_now && [ "$mode" != all ] && grep -q 'ANOTHER CHECKOUT\|checkout unknown' <<<"$live_containers"; then
+    echo "e2e-clean: a chosen project has running containers of another checkout; refusing, even with --force." >&2
+    printf '%s\n' "$live_containers" | sed 's/^/  /' >&2
+    exit 1
+  fi
   if live_now && [ "$force" = 0 ]; then
     if grep -q 'ANOTHER CHECKOUT\|checkout unknown' <<<"$live_containers"; then
       echo "e2e-clean: ANOTHER CHECKOUT'S HARNESS MAY BE RUNNING (below); a full clean would remove what it is using, so refusing. Use --mine for this checkout's only, or wait; --force overrides." >&2
@@ -237,7 +277,8 @@ if [ "$yes" = 0 ]; then
   fi
 fi
 # Something may have started while the question was open.
-[ -n "${E2E_CLEAN_AFTER_CONFIRM:-}" ] && eval "$E2E_CLEAN_AFTER_CONFIRM" # e2e-clean-test.sh only
+# e2e-clean-test.sh only, and only together with E2E_CLEAN_NOOP.
+if [ -n "${E2E_CLEAN_AFTER_CONFIRM:-}" ] && [ -n "${E2E_CLEAN_NOOP:-}" ]; then eval "$E2E_CLEAN_AFTER_CONFIRM"; fi
 refuse_if_live
 
 # E2E_CLEAN_NOOP=1 (scripts/e2e-clean-test.sh): every check above, nothing
