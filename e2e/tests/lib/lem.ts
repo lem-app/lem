@@ -140,6 +140,15 @@ export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'al
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
 }
 
+/** Runs a sign-in at a provider as who, by the sign-in button's own link
+ * (typed, so that it works in a browser already signed in), and waits for
+ * the page it ends on, whatever it is. */
+export async function signInAttempt(page: Page, who: string, provider: ProviderName): Promise<void> {
+  await page.goto(`${D}/auth/login?issuer=${provider}&return_to=%2F`);
+  await page.locator(`button[data-sub="${who}"]`).click();
+  await page.waitForURL((u) => u.pathname.startsWith(`/auth/callback/${provider}`) || u.pathname === '/');
+}
+
 /** The session cookie's value in a context (it is HttpOnly: never in a page). */
 export async function sessionCookie(context: BrowserContext): Promise<string> {
   return (await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value ?? '';

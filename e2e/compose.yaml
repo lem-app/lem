@@ -141,7 +141,8 @@ services:
       FAKE_OIDC_CLIENT_SECRET: e2e-client-secret
       FAKE_OIDC_USERS: >-
         [{"sub":"alice","email":"alice@lem.test","email_verified":true,"name":"Alice"},
-         {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"}]
+         {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"},
+         {"sub":"carol","email":"carol@lem.test","email_verified":true,"name":"Carol"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
   # The fake GitHub (ADR-0007): the same binary in its github mode, at
