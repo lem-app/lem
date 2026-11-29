@@ -24,7 +24,9 @@
 #   4. a container of a project that is not Lem's is never listed;
 #   5. a non-Lem tag on a Lem image is kept (images go by Lem's tags);
 #   6. a LEM_BUILDER naming a builder these scripts did not create is kept;
-#   7. a harness run that starts after the answer is seen, and refused.
+#   7. a harness run that starts after the answer is seen, and refused;
+#   8. another checkout's live run: the full clean refuses, --mine ignores
+#      it, --stale (its checkout gone) lists it and refuses while it runs.
 # It needs an image to run (any Lem harness image, e.g. after a run) and
 # Lem's builder; it removes what it starts.
 # ---------------------------------------------------------------------------
@@ -123,6 +125,38 @@ elif grep -q refusing <<<"$(clean --dry-run >/dev/null; docker rm -f "$fake-c" >
   echo "clean-test: re-check after the answer: skipped, something else is live on this machine"
 else
   fail "a run started after the answer is seen"
+fi
+docker rm -f "$fake-c" >/dev/null 2>&1
+
+# 8. Another checkout's live topology (its compose directory a checkout that
+# does not exist): the full clean refuses, naming it another checkout's;
+# --mine neither lists it nor refuses for it; --stale lists that checkout
+# and its project, and refuses while it runs.
+gone="/nonexistent-lem-cleantest$suffix"
+docker run -d --name "$fake-c" --label "com.docker.compose.project=$fake" \
+  --label "com.docker.compose.project.working_dir=$gone/e2e" --entrypoint sleep "$image" 300 >/dev/null
+out="$(clean --yes)"
+code=$?
+if [ "$code" -ne 0 ] && grep -q "ANOTHER CHECKOUT" <<<"$out" && grep -q "$fake-c (ANOTHER CHECKOUT: $gone)" <<<"$out"; then
+  pass "another checkout's live run refuses the full clean"
+else
+  fail "another checkout's live run refuses the full clean"
+fi
+out="$(clean --mine --yes)"
+if grep -q "$fake" <<<"$out"; then
+  fail "--mine leaves another checkout's run alone"
+elif grep -q refusing <<<"$out"; then
+  echo "clean-test: --mine: skipped, this checkout's own harness is live"
+else
+  pass "--mine leaves another checkout's run alone"
+fi
+out="$(clean --stale --dry-run)"
+out2="$(clean --stale --yes)"
+code=$?
+if grep -qx "  $gone" <<<"$out" && grep -qx "  $fake" <<<"$out" && [ "$code" -ne 0 ] && grep -q refusing <<<"$out2"; then
+  pass "--stale finds a removed checkout's project, and refuses while it runs"
+else
+  fail "--stale finds a removed checkout's project, and refuses while it runs"
 fi
 docker rm -f "$fake-c" >/dev/null 2>&1
 

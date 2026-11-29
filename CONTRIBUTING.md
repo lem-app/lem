@@ -54,8 +54,8 @@ scripts/check-license-headers.sh
 scripts/go-test.sh                  # Go: build, vet, tests (with -race where race-clean)
 
 # Dashboard: tsc -b, eslint, prettier --check, vitest, build
-docker build -f web/dashboard/Dockerfile -t lem-dashboard:local . \
-  && docker run --rm --network none lem-dashboard:local
+id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
+  && docker run --rm --network none "$id"
 
 scripts/runtime-e2e.sh              # browser runtime against fakes
 scripts/e2e.sh                      # end-to-end gate: four lanes, about 20 minutes

@@ -28,8 +28,12 @@
 # a run shows the spec that guards it failing.
 #
 # Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
-# it never touches the e2e harness. Images are built with network access;
-# the run itself has none. Output: web/tests-runtime/out/ (or $RT_OUT).
+# it never touches the e2e harness. Those are fixed, so runs from several
+# checkouts take turns (a host-wide lock, RT_LOCK); the images are each
+# checkout's own (lem-rt-<name>:local-<checkout id>, or RT_TAG), checked
+# before `up` and the suite to be the IDs just built. Images are built with
+# network access; the run itself has none. Output: web/tests-runtime/out/
+# (or $RT_OUT).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -40,6 +44,11 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/build.sh"
 
 PROJECT=lem-rt
+# This checkout's tags (scripts/lib/build.sh), and the host-wide lock that
+# lets one lem-rt topology run at a time.
+export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
+LOCK="${RT_LOCK:-/tmp/lem-rt-$(id -u).lock}"
+RT_WAIT="${RT_WAIT:-3600}"
 COMPOSE=(docker compose --file web/tests-runtime/compose.yaml --project-name "$PROJECT")
 RUNNER="$PROJECT-playwright-run"
 OUT="${RT_OUT:-$REPO_ROOT/web/tests-runtime/out}"
@@ -72,17 +81,57 @@ check_containment() {
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-say "building images (lem-rt-*:local, builder $LEM_BUILDER)"
+say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder
 "${COMPOSE[@]}" --profile run build --quiet --builder "$LEM_BUILDER"
 lem_after_build
+RT_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
+printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
+
+# The topology's project, network and addresses are fixed: one run on this
+# host at a time, whichever checkout it is from. The lock is held until the
+# script exits, its cleanup included.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK"
+  if ! flock --nonblock 9; then
+    say "waiting for another runtime run on this host (lock $LOCK)"
+    flock 9
+  fi
+else
+  echo "runtime-e2e: no flock here; runs from two checkouts at once would collide" >&2
+fi
+# A lem-rt topology still running under the lock is a run that does not
+# take it (another checkout's older script): wait for it rather than tear it
+# down. A leftover of this checkout's own killed run goes.
+waited=0
+while docker ps --filter "label=com.docker.compose.project=$PROJECT" \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -qvx "$REPO_ROOT/web/tests-runtime"; do
+  [ "$waited" = 0 ] && say "waiting for another checkout's running $PROJECT topology to end (up to $RT_WAIT s)"
+  if [ "$waited" -ge "$RT_WAIT" ]; then
+    echo "runtime-e2e: another checkout's $PROJECT topology is still running; end it (scripts/e2e-clean.sh --mine in that checkout)" >&2
+    exit 1
+  fi
+  sleep 10
+  waited=$((waited + 10))
+done
 "${COMPOSE[@]}" --profile run down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
 docker rm -f "$RUNNER" >/dev/null 2>&1 || true
 trap cleanup EXIT
 
+# The guard, as in scripts/e2e.sh: the tags still name the IDs just built,
+# and the containers run them.
+check_images() {
+  if ! lem_check_images "$RT_IMAGES" "$PROJECT"; then
+    echo "runtime-e2e: ABORTING before $1: the images changed under this run (another build moved lem-rt-*:$RT_TAG?)" >&2
+    exit 1
+  fi
+}
+
 say "starting (mutations: ${RT_MUTATE:-none})"
+check_images up
 "${COMPOSE[@]}" up --detach --quiet-pull fakecp fakehost
 check_containment
 
 say "running the suite"
+check_images "the suite"
 "${COMPOSE[@]}" run --name "$RUNNER" playwright pnpm exec playwright test "$@"

@@ -63,8 +63,8 @@ them locally first saves you a round trip.
 
 ```bash
 scripts/go-test.sh                 # Go: build, vet, node --test, go test (-race where race-clean)
-docker build -f web/dashboard/Dockerfile --target check -t lem-dashboard:local . \
-  && docker run --rm --network none lem-dashboard:local   # dashboard: tsc -b, eslint, prettier, vitest, build
+id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile --target check -t lem-dashboard:local .)" \
+  && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
 scripts/runtime-e2e.sh             # browser runtime against fakes
 scripts/e2e.sh                     # the merge gate: real control plane and agents, four lanes
 scripts/check-license-headers.sh
