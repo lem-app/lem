@@ -517,6 +517,11 @@ failed; nothing was restored, because nothing outside the container changed.
 | R-09 remote tag after upload | removed | "publish: R-09: the tag moved between upload and publish" |
 | Publication gate | replaced by `ls` | "publish: signed by another key" |
 | package.sh: one key in both | removed | "package.sh refuses install.sh pinning another key than the binary" |
+| package.sh: no test key in a production build | the `lem_testkeys` check for `LEM_TEST_INSTALL_KEY` removed | "package.sh refuses LEM_TEST_INSTALL_KEY for a production build" (the one-key check above still refuses it: "install.sh pins key 2D44DC0FC8A4922B, the binary pins 7203A5CFE7822481") |
+| pin-key.sh: exactly one pinned-key line | count check removed | "pin-key.sh refuses an install.sh with two pinned-key lines" and "... with no pinned-key line" (its result check still refuses) |
+| pin-key.sh: exactly one key set | count check removed | "pin-key.sh refuses a keys_production.go with two key sets" |
+| `-pinned`: the production key only | `-pinned` trusts the key the release's own `install.sh` pins | "gate: -pinned (the production key 7203A5CFE7822481) refuses a release signed by a throwaway key"; `TestVerifyRefusesWhatMustNotBePublished` |
+| The binary pins `lem-release.pub`'s key | `lem-release.pub` holds test key A | `TestProductionBuildPinsNoTestKey` |
 | R-08 comparison | always equal | "R-08: the comparison catches a changed input" |
 | R-08 fixed tar mtime | `--mtime` dropped | "R-08: A and B are identical, asset for asset" |
 | package.sh only in the builder image | guard removed | "package.sh refuses to run without the builder image's marker" |
