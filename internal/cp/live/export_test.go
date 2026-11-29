@@ -15,9 +15,25 @@
 
 package live
 
+import "github.com/lem-app/lem/internal/protocol/wire"
+
 // LiveSockets is how many sockets a handler is still serving.
 func (h *Hub) LiveSockets() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.live)
+}
+
+// FailOpSends makes every later operation.request fail to queue, as when
+// the agent's socket is closing.
+func (h *Hub) FailOpSends() {
+	f := func(a *agentSession) { a.p.close(wire.CloseReauth, "test: closing") }
+	h.beforeOpSend.Store(&f)
+}
+
+// OpRoutes is how many operation routes the hub holds.
+func (h *Hub) OpRoutes() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.ops)
 }

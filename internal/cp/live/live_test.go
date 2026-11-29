@@ -499,9 +499,9 @@ func TestCloseWaitsForEverySocketHandler(t *testing.T) {
 	w := setup(t)
 	w.b.Signal()                        // an authenticated browser socket
 	w.h.DialControl("192.0.2.77", true) // a control socket still in its handshake
-	if n := w.h.Core.Hub.LiveSockets(); n != 3 {
-		t.Fatalf("%d sockets served before Close, want 3", n)
-	}
+	// A dial returns once the upgrade is done, which can be before the
+	// handler has registered its socket.
+	eventually(t, "3 sockets served before Close", func() bool { return w.h.Core.Hub.LiveSockets() == 3 })
 	w.h.Core.Hub.Close()
 	if n := w.h.Core.Hub.LiveSockets(); n != 0 {
 		t.Fatalf("%d socket handlers still running after Close", n)

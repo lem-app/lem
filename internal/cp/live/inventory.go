@@ -126,20 +126,25 @@ func (h *Hub) intake(ctx context.Context, a *agentSession, snap *wire.InventoryS
 
 // resourceKind returns the inventory kind of a resource on a machine, or
 // "" if the stored view does not list it (review 2, I3: the CP checks the
-// resource is on that machine before it mints a permit for it).
-func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) string {
+// resource is on that machine before it mints a permit for it). A view
+// that cannot be read is an error, not an absence: the dashboard takes a
+// not_found for a resent stop or delete as a sign the resource is gone.
+func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (string, error) {
 	inv, err := h.db.InventoryOf(ctx, machineID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var items []wire.InventoryItem
-	if json.Unmarshal(inv.Resources, &items) != nil {
-		return ""
+	if err := json.Unmarshal(inv.Resources, &items); err != nil {
+		return "", err
 	}
 	for _, it := range items {
 		if it.Ref.ID == resourceID {
-			return it.Ref.Kind
+			return it.Ref.Kind, nil
 		}
 	}
-	return ""
+	return "", nil
 }

@@ -758,9 +758,11 @@ or the contract are silent; **flagged** ones change or add to them.
 - **L34. Operations.** The document is parsed with the operation schema before the permit is
   minted; `*.create` must target the request's machine, other kinds a resource in its inventory.
   Results are routed by (machine, `request_id`) to the requesting session's sockets, and no other
-  session's, with the key the CP returned; a result naming another key is dropped. The route lasts
-  until a final state (`succeeded`, `failed`) or the session's end, not a fixed time, so a long
-  operation keeps its result (N3). `reason` goes to the audit only. Agent text (inventory labels,
+  session's, with the key the CP returned; a result naming another key is dropped. The route has
+  no fixed lifetime, so a long operation keeps its result (N3). *Integration (N.11): a route ends
+  at a final state (`succeeded`, `failed`) for its key, which also ends the session's other routes
+  for that key, at the session's end, when the request cannot be sent to the agent, or when the
+  session's 32-route cap drops it; a page that missed a result resends.* `reason` goes to the audit only. Agent text (inventory labels,
   `error.message`) is format-checked on intake like every agent message; the catalogue tells the
   dashboard to render it as text, never markup (N6).
 - **L35. Inventory** follows ADR-0004 §8 exactly; dismissing an `unknown` entry has no endpoint in
@@ -863,7 +865,8 @@ message's shape, the contract wins; those items are marked **(wire)**.
    request (`reason: operation`) if the two readings disagree on key, kind or target. A verified
    request whose args the contract refuses gets `invalid_argument` with its `key` and no reason; every
    permit or document refusal gets `not_found`, no `key`, and the §8.3 code only in `reason`.
-   Results produced while no control session is up are dropped (no resend; YAGNI).
+   Results produced while no control session is up are dropped (no resend; YAGNI). *Integration:
+   the dashboard's resend recovers them from the operation log (N.11).*
 10. **Stream admission.** A SYN is read strictly (`protocol.ParseStrictObject`, so `Resource` cannot
     shadow `resource`); `type`, `resource` and, for a terminal, `mode` are read by exact name. A
     malformed SYN, an unknown or legacy type (`shell`, `file`, `tcp`, a missing type), another
@@ -968,3 +971,92 @@ types, generated vectors and catalogue together.
     than disappearing, so the owner sees what happened. `TestMachineRevoke`,
     `TestMachineRevokeByAnotherAccount` and `TestMachineRevokeChecks` (`internal/cp/live`) fail
     without, in turn, the step-up check, the connection and session teardown, and the epoch raise.
+11. **Defect found: a final operation result could be lost for good.** L34 routes a result to the
+    sockets the requesting session has open when it arrives and keeps nothing, and M.9 drops a
+    result the agent produces while no control session is up. So a signaling reconnect between
+    the request and the final result, or an agent control blip, left the page waiting out its
+    60 s and reporting "no result from the machine" for an operation that had succeeded. No
+    contract change: the fix is the resend ADR-0004 §3.4 and §9 already define. Until the final
+    result arrives, the dashboard sends the same `operation.create.request` again (the same
+    document bytes, so the same key and RequestHash) each time its signaling socket reopens, and
+    after 10 s without a final result, each later such wait 20 s (10, 20, 20… s; a longer one
+    would leave a final result lost after about 30 s unrecovered before the 60 s deadline,
+    review 2). The CP signs
+    each send with a fresh permit, and the agent answers from its operation log:
+    `succeeded`/`failed` if the operation has finished, `running` if it has not (the first
+    request's final result then reaches the new socket). Choices:
+    - **No result store in the CP.** Keeping final results per session and replaying them when a
+      socket attaches would cover only the browser side. An agent-side loss, or a CP restart,
+      would still lose the result. The resend covers all three without new state or wire.
+    - **Reopening.** `SignalingSocket` reopens itself while an operation waits, only after 4000
+      (the CP restarts, or the socket fell behind) and 1001/1006 (the network, a refused
+      upgrade). Never after 4001 (signed out) or 4002, which the wire catalogue says does not
+      reconnect because it is a bug. The wait starts at 0.5 s, doubles to at most 8 s, carries
+      ±20 % jitter so that tabs do not reconnect in step, and starts over only once a socket has
+      delivered a message or stayed open 5 s. A CP that accepts and closes at once therefore
+      does not get a reopen every half second (review 1, S1: 19 in 10 s before this).
+    - **What a resend may cost.** Each resend is a full request and spends one of the user's 60
+      operations a minute, which every tab of that user shares. Requests for one operation are
+      at least 1 s apart, a reopen within that gap puts the resend off rather than sending it,
+      and the quiet-period wait doubles once. One operation thus sends at most three quiet
+      resends in its 60 s, plus one per reopen.
+    - **Ending.** The loop ends with the final result, at the 60 s deadline, on an
+      `unauthenticated` answer, and when the workspace's `AbortSignal` is aborted: `closeAll`,
+      which this tab's sign-out and another tab's (the BroadcastChannel) both run. A document is
+      thus never sent under another sign-in's cookie from the same tab.
+    - **A resent stop or delete answered `not_found`.** The CP's 404 means any of: the resource
+      has left its inventory view; the machine is gone, another tenant's or not active; the
+      signer refused (`ErrNotAllowed`, which also covers a session it could not read). So the
+      dashboard reads the machine's resource list once. Only if that read succeeds and shows the
+      resource gone (a terminal: gone or not running) is the operation done. Otherwise it keeps
+      resending until the deadline. An inventory that cannot be read is now a 500, not a 404
+      (`resourceKind` returns the error).
+    - **A key-less final result** (refused before the agent read the key: all 16 operation slots
+      busy, or a permit the verifier refused, for example while the control session changed)
+      speaks only for its own request. It ends only its own route, and it is not relayed while
+      the session still holds another route for the same machine and key, since that route
+      carries the operation's outcome. A keyed final ends all of them. Before this rule a
+      key-less refusal of a resend was relayed as the operation's failure, and it ended the
+      route the real result was coming back on (review 1, M1). A key-less refusal of a lone
+      request is still its outcome. The cost: if the sibling route that swallows the refusal
+      never answers (its result was lost too, and no later resend gets through), the page sees
+      no outcome and reports "no result from the machine" at the 60 s deadline, not the refusal.
+    - **The routes are bounded.** A route has no fixed lifetime (N3), but some never get a final
+      result: a result dropped by M.9, or a resend answered `running`. A session holds at most
+      `OpsPerSession` (32) routes. Past that, once the new request has been sent, one route is
+      dropped: the oldest resend (the agent pushes an operation's final result to its first
+      request's route), else the oldest route of another operation, else the oldest. The new
+      route never is. The dropped route's permit is revoked on its host at once, since sign-out
+      would no longer find it; a permit already used is spent anyway, and one still in transit
+      is refused, which the page's next resend covers. A page still waiting on a dropped route
+      resends and is answered from the log. A route is also dropped, and drops no other, when
+      its request cannot be sent to the agent.
+    - **Who can resend.** A resend is an ordinary request. Another account gets the uniform
+      `not_found`, and nothing reaches the agent. Another session of the same account could
+      resend only if it had the document's bytes, which hold a random key known to the page that
+      made it. The agent's idempotency is per principal (ADR-0004 §3.4), so that session would
+      get the result of its own request for the same user's operation, which is no more than it
+      can already read.
+    - **Not covered:** a page reload forgets the operations it was waiting on, so a failure
+      (`foreign_listener`, say) is not shown after a reload; the inventory still shows the
+      outcome. A first request whose 202 is lost to the network is still reported as failed,
+      although it may have run (review 1, N5). The agent-side loss has no end-to-end test, only
+      the dashboard unit test with a fake (review 1, S6).
+
+    Tests that fail without the change they guard:
+    - `internal/cp/live`: `TestResendWhileRunning` (a final ends the resend routes),
+      `TestKeylessRefusalOfAResendIsNotTheOutcome` (the key-less rule),
+      `TestOperationRoutesPerSessionAreBounded` (the cap, and the revocation of the dropped
+      route's permit), `TestRouteCapKeepsTheFirstRoute` (the eviction order),
+      `TestUnsentRequestLeavesNoRoute` (no route, and no eviction, for an unsent request).
+      `TestResendIsolation` fails without the change only on its sibling-ending assertion; its
+      isolation assertions pin earlier behaviour. `TestResendAfterSignalingReconnect` and
+      `TestKeylessRefusalOfALoneRequestIsRelayed` pass without it: they pin what the resend
+      relies on (nothing replayed, a fresh permit, the bytes unchanged; a lone refusal relayed).
+    - Dashboard: `operations.test.ts` "a lost result" (the resend, its doubling wait, the 1 s
+      gap, the inventory check, the 401 and abort ends) and `signaling.test.ts` (the reopen, the
+      codes it follows, the backoff under accept-then-close, the jitter, the stable reset). The
+      exclusion tests (nothing waiting, 4001, `close()`) pass without the reopen, since they
+      test what it must not do.
+    - End to end: baseline `a final operation result lost to a signaling reconnect` withholds the
+      final result and closes the page's socket.

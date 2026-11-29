@@ -91,6 +91,7 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
       return () => handlers.delete(cid);
     },
     onOperation: () => () => {},
+    onOpen: () => () => {},
     ready: async () => {},
   };
   const creates: { fp_b: string; transport: string }[] = [];
