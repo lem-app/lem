@@ -26,12 +26,16 @@ snapshot, or delete them.
 the host, ADR-0006 §6) and no secret, but it does hold every user's email, the allowlist, audit
 events with client addresses, session and token hashes and enrollment rows. Off the host, encrypt it
 to your own `age` key, which lives on your workstation and in your password manager, never on an
-instance:
+instance. Every line below runs **on the workstation**; `HOST` is the CP's address:
 
 ```sh
-sudo /opt/lem/deploy/bin/lem-backup /root/lem-$(date +%F).tar
-sudo cat /root/lem-$(date +%F).tar | age -r "$(cat ~/.age/lem.pub)" > lem-$(date +%F).tar.age   # on the workstation
-sudo shred -u /root/lem-$(date +%F).tar
+# once: the age key pair (keep lem.key in the password manager too)
+[ -f ~/.age/lem.key ] || { mkdir -p -m 0700 ~/.age && age-keygen -o ~/.age/lem.key && age-keygen -y ~/.age/lem.key > ~/.age/lem.pub; }
+d=$(date +%F)
+ssh ubuntu@"$HOST" sudo /opt/lem/deploy/bin/lem-backup "/root/lem-$d.tar"
+ssh ubuntu@"$HOST" sudo cat "/root/lem-$d.tar" | age -r "$(cat ~/.age/lem.pub)" > "lem-$d.tar.age"
+age -d -i ~/.age/lem.key "lem-$d.tar.age" | tar -tf - >/dev/null && echo "the copy decrypts and reads"
+ssh ubuntu@"$HOST" sudo shred -u "/root/lem-$d.tar"
 ```
 
 **What a restore loses.** Everything after the snapshot: sign-ins (everyone signs in again anyway,
@@ -45,25 +49,39 @@ restore, asks each alpha user to re-check their machine list.
 Automatic snapshots die with the instance; a manual copy does not. Copy the newest one every week
 and keep the four newest copies. There is no AWS key on the instances (by design), so this runs from
 the owner's workstation: a recurring calendar entry, "Lem: weekly snapshot copy", Sundays 10:00
-Pacific, with these lines in it:
+Pacific, with these lines in it.
+
+**`CP_INSTANCE` is the name of the instance that serves `app.lem.gg` now**: `lem-cp`, and after a
+restore the restored instance's name (`lem-cp-restored`). The weekly copy, the restore and the
+transfer alarm all use it; after a restore, change it in this calendar entry the same day.
 
 ```sh
-aws lightsail copy-snapshot --source-region us-west-2 --source-resource-name lem-cp \
-  --use-latest-restorable-auto-snapshot --target-snapshot-name "lem-cp-weekly-$(date +%F)"
-aws lightsail get-instance-snapshots \
-  --query 'sort_by(instanceSnapshots[?starts_with(name,`lem-cp-weekly-`)],&createdAt)[].[name,state,createdAt]' --output table
-# delete all but the 4 newest:
-for s in $(aws lightsail get-instance-snapshots --query 'sort_by(instanceSnapshots[?starts_with(name,`lem-cp-weekly-`)],&createdAt)[].name' --output text | tr '\t' '\n' | head -n -4); do
+CP_INSTANCE=lem-cp                                   # the serving CP instance: change it after a restore
+export AWS_REGION=us-west-2
+# 1. the add-on still runs: the newest automatic snapshot is today's or yesterday's (UTC)
+aws lightsail get-auto-snapshots --resource-name "$CP_INSTANCE" --query 'sort_by(autoSnapshots,&date)[-1].[date,status]' --output text
+# 2. the copy (once a week), tagged: Lightsail copies no tags
+w="lem-cp-weekly-$(date +%F)"
+aws lightsail copy-snapshot --source-region us-west-2 --source-resource-name "$CP_INSTANCE" \
+  --use-latest-restorable-auto-snapshot --target-snapshot-name "$w"
+aws lightsail tag-resource --resource-name "$w" --tags key=project,value=lem key=source,value="$CP_INSTANCE"
+# 3. the copies, newest first; delete all but the 4 newest (JMESPath's slice: no GNU-only head -n -4)
+aws lightsail get-instance-snapshots --output table \
+  --query 'reverse(sort_by(instanceSnapshots[?starts_with(name,`lem-cp-weekly-`)],&createdAt))[].[name,state,createdAt,fromInstanceName]'
+for s in $(aws lightsail get-instance-snapshots --output text \
+    --query 'reverse(sort_by(instanceSnapshots[?starts_with(name,`lem-cp-weekly-`)],&createdAt))[4:].name'); do
   aws lightsail delete-instance-snapshot --instance-snapshot-name "$s"
 done
 ```
 
-Each copy costs about $0.05 per GB-month. Rules that keep the backups alive:
+If step 1's date is older than yesterday, the automatic snapshots have stopped: look at the add-on
+(`aws lightsail get-instance --instance-name "$CP_INSTANCE" --query 'instance.addOns'`) before
+anything else. Each copy costs about $0.05 per GB-month. Rules that keep the backups alive:
 
 - **Never delete `lem-cp`** (or the restored instance that replaces it) before a manual copy of its
   newest automatic snapshot exists and the replacement's own automatic snapshots have started.
-- A restored instance does not keep the source's tags (Lightsail does not copy them): add
-  `project=lem` again (`aws lightsail tag-resource`).
+- A restored instance does not keep the source's tags (Lightsail does not copy them): the restore
+  below passes `project=lem` again.
 
 ## The restore gate
 
@@ -73,8 +91,8 @@ Two barriers keep nginx and lem-control down on a restored instance:
 
 1. **The instance id** (always, with or without anything the operator passes). `provision.sh`
    records the instance's id in `/etc/lem/instance-id`; at every boot `lem-gate.service`, ordered
-   before Docker, compares it with the id cloud-init's local stage writes
-   (`/var/lib/cloud/data/instance-id`). An instance created from a snapshot has a new id, so the
+   before Docker and after both cloud-init stages that can write it (local and network), compares
+   it with cloud-init's `/var/lib/cloud/data/instance-id`. An instance created from a snapshot has a new id, so the
    gate `/etc/lem/enabled` is removed before Docker starts. Every long-running container
    bind-mounts the gate without creating it, so Docker cannot start them; `lem-up`, `lem-renew`,
    `lem-selfcheck` and `lem-maintenance` refuse to act; `/etc/lem/RESTORE-IN-PROGRESS` says why.
@@ -84,8 +102,25 @@ Two barriers keep nginx and lem-control down on a restored instance:
    offers a launch-script field; whether it pre-fills one is not documented, so the CLI form below is
    the one to use.
 
+**A false closure.** The gate also closes, failing closed, when cloud-init's file is missing or
+unreadable on a normal boot of `lem-cp` itself. Then do not run `lem-restore` (it signs everyone out
+and replaces the permit key); run, on the instance:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-gate-boot --same-instance && sudo systemctl start lem-stack
+```
+
+It asks the instance metadata service (IMDSv2: the hypervisor's answer, not a file on this disk) for
+the instance id, and reopens the gate only if that is exactly the id in `/etc/lem/instance-id`, the
+instance the gate was last opened on. It refuses without an answer, without a record, and on any
+other id. It cannot skip a real restore: an instance made from a snapshot always has a new id, which
+is what the metadata service then names. It changes neither file, so until cloud-init writes the
+id again, the next boot closes the gate again (it says so).
+
 The bundle test checks barrier 1: with a changed instance id, a boot leaves nginx and lem-control
-down until `lem-restore` (and with the check planted out, they start). The real ordering of
+down until `lem-restore` (and with the check planted out, they start); with cloud-init's file gone,
+the gate closes and `--same-instance` reopens it when the metadata service names the recorded id;
+on a new instance it refuses (and with its comparison planted out, it reopens). The real ordering of
 `lem-gate.service`, cloud-init and Docker on the Lightsail image is checked by the drill.
 
 ## The restore
@@ -93,21 +128,23 @@ down until `lem-restore` (and with the check planted out, they start). The real 
 Onto a new instance from the newest automatic snapshot (or a weekly copy, if `lem-cp` itself is
 gone). About 30 minutes.
 
-1. **Create the instance from the snapshot**, with nothing attached yet:
+1. **Create the instance from the snapshot**, with nothing attached yet. `CP_INSTANCE` is the
+   instance that served until now (the weekly copy's variable, above); `NEW` the one being made:
 
    ```sh
-   aws lightsail get-auto-snapshots --resource-name lem-cp --query 'autoSnapshots[].[date,status]' --output table
-   aws lightsail create-instances-from-snapshot --source-instance-name lem-cp --use-latest-restorable-auto-snapshot \
-     --instance-names lem-cp-restored --availability-zone us-west-2a --bundle-id micro_3_0 \
+   CP_INSTANCE=lem-cp NEW=lem-cp-restored         # after a second restore: CP_INSTANCE=lem-cp-restored NEW=lem-cp-restored-2
+   aws lightsail get-auto-snapshots --resource-name "$CP_INSTANCE" --query 'autoSnapshots[].[date,status]' --output table
+   aws lightsail create-instances-from-snapshot --source-instance-name "$CP_INSTANCE" --use-latest-restorable-auto-snapshot \
+     --instance-names "$NEW" --availability-zone us-west-2a --bundle-id micro_3_0 \
      --key-pair-name lem-owner --ip-address-type ipv4 --tags key=project,value=lem \
      --user-data "$(cat deploy/host/restore-user-data.yaml)"
    #  an older day: --restore-date YYYY-MM-DD instead of --use-latest-restorable-auto-snapshot.
-   #  lem-cp gone (its automatic snapshots with it): --instance-snapshot-name lem-cp-weekly-<date> instead of both.
-   aws lightsail update-instance-metadata-options --instance-name lem-cp-restored \
+   #  $CP_INSTANCE gone (its automatic snapshots with it): --instance-snapshot-name lem-cp-weekly-<date> instead of both.
+   aws lightsail update-instance-metadata-options --instance-name "$NEW" \
      --http-tokens required --http-endpoint enabled --http-put-response-hop-limit 1
-   aws lightsail put-instance-public-ports --instance-name lem-cp-restored --port-infos \
+   aws lightsail put-instance-public-ports --instance-name "$NEW" --port-infos \
      '[{"fromPort":22,"toPort":22,"protocol":"tcp","cidrs":["'"$OWNER_IP"'/32"],"cidrListAliases":["lightsail-connect"]}]'
-   aws lightsail put-alarm --alarm-name lem-cp-restored-network-out --monitored-resource-name lem-cp-restored \
+   aws lightsail put-alarm --alarm-name "$NEW-network-out" --monitored-resource-name "$NEW" \
      --metric-name NetworkOut --comparison-operator GreaterThanOrEqualToThreshold --threshold 1000000000 \
      --evaluation-periods 3 --datapoints-to-alarm 2 --treat-missing-data notBreaching \
      --contact-protocols Email --notification-triggers ALARM OK --notification-enabled
@@ -134,22 +171,27 @@ gone). About 30 minutes.
    5. `revoke-machine` for each `--revoke-machine`;
    6. reopens the gate (recording this instance's id) and runs `lem-up`.
 
-3. **Move the static IP** and open the firewall:
+3. **Move the static IP** and open the firewall: the CP's three rules, exactly those of
+   [`lightsail.md`](lightsail.md) step 4 (`put-instance-public-ports` replaces every rule):
 
    ```sh
    aws lightsail detach-static-ip --static-ip-name lem-cp-ip       # from the old instance, if it still exists
-   aws lightsail attach-static-ip --static-ip-name lem-cp-ip --instance-name lem-cp-restored
-   aws lightsail put-instance-public-ports --instance-name lem-cp-restored --port-infos '[...]'   # lightsail.md step 4, lem-cp's rules
-   aws lightsail enable-add-on --resource-name lem-cp-restored \
+   aws lightsail attach-static-ip --static-ip-name lem-cp-ip --instance-name "$NEW"
+   aws lightsail put-instance-public-ports --instance-name "$NEW" --port-infos '[
+     {"fromPort":22,"toPort":22,"protocol":"tcp","cidrs":["'"$OWNER_IP"'/32"],"cidrListAliases":["lightsail-connect"]},
+     {"fromPort":80,"toPort":80,"protocol":"tcp","cidrs":["0.0.0.0/0"]},
+     {"fromPort":443,"toPort":443,"protocol":"tcp","cidrs":["0.0.0.0/0"]}]'
+   aws lightsail get-instance-port-states --instance-name "$NEW" --output table   # 22 (your /32), 80, 443: nothing else
+   aws lightsail enable-add-on --resource-name "$NEW" \
      --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=09:00}'
    ```
 
    The Route 53 key's policy allows `lem-cp-ip` only, and it moved with the instance, so
    `lem-renew` keeps working. Then `curl https://app.lem.gg/healthz`, sign in, open a terminal on a
    machine. Every machine raises an expected `machine.clone_or_rollback` (ADR-0002 §7.2). Ask every
-   user to re-check their machine list. The old instance: stop it, and delete it only after the
-   weekly copy of the new one's automatic snapshot exists (above); its `lem-cp-network-out` alarm
-   goes with it.
+   user to re-check their machine list. **Set `CP_INSTANCE="$NEW"` in the weekly-copy calendar entry
+   today.** The old instance: stop it, and delete it (and its `$CP_INSTANCE-network-out` alarm) only
+   after a weekly copy of the new one's automatic snapshot exists (above).
 
 **Self-hosted, from `lem-backup`'s tar** on a provisioned host (steps 1-4 of
 [`deploy.md`](deploy.md) "Provisioning", secrets copied in, the data directory empty), after
@@ -179,15 +221,33 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
 
 ## The drill (step 10, then quarterly)
 
-1. Steps 1-2 of the restore with the newest automatic snapshot, as `lem-cp-drill`, and **without**
-   moving the static IP or touching production's DNS. Check first that the gate closed without the
-   launch script: create it once without `--user-data` (barrier 1 alone), SSH in, and see
-   `RESTORE-IN-PROGRESS` and no Lem container; then run `lem-restore`.
+1. Steps 1-2 of the restore with the newest automatic snapshot, with `NEW=lem-cp-drill` (the
+   instance, its alarm `lem-cp-drill-network-out`), and **without** moving the static IP or
+   touching production's DNS. The first creation is **without** `--user-data`, to see barrier 1
+   alone on the real image (this is the check of `lem-gate.service`'s ordering after cloud-init):
+
+   ```sh
+   CP_INSTANCE=lem-cp NEW=lem-cp-drill
+   aws lightsail create-instances-from-snapshot --source-instance-name "$CP_INSTANCE" --use-latest-restorable-auto-snapshot \
+     --instance-names "$NEW" --availability-zone us-west-2a --bundle-id micro_3_0 \
+     --key-pair-name lem-owner --ip-address-type ipv4 --tags key=project,value=lem
+   # then step 1's metadata options, SSH-only firewall and alarm, all with --instance-name "$NEW"
+   ```
+
+   SSH in and see `cat /etc/lem/RESTORE-IN-PROGRESS`, `sudo docker ps` with no Lem container, and
+   `journalctl -b -u lem-gate.service` saying CLOSED; then, still before `lem-restore`, **stop the
+   drill host's timers**, so that the restored production identity does no renewal or maintenance
+   there (the Route 53 key would refuse lego anyway, by `aws:SourceIp`):
+
+   ```sh
+   sudo systemctl disable --now lem-renew.timer lem-maintenance.timer
+   sudo /opt/lem/deploy/bin/lem-restore --yes
+   ```
 2. On the drill instance: `sudo /opt/lem/deploy/bin/lem-admin check` (`integrity_check: ok`), and
    `curl -sk --resolve app.lem.gg:443:127.0.0.1 https://app.lem.gg/healthz` (`ok`). Do not run
    `lem-renew` there: the drill instance has another address, so the Route 53 key is refused
-   (`aws:SourceIp`), which is itself worth seeing once in lego's log, and lego must never race
-   production's renewals anyway.
+   (`aws:SourceIp`), which is itself worth seeing once (`sudo /opt/lem/deploy/bin/lem-renew`, then
+   lego's AccessDenied in its log), and lego must never race production's renewals anyway.
 3. A throwaway relay under its own name, `turn-drill.lem.gg` (production's `turn.lem.gg` keeps
    pointing at production, so HTTP-01 for it cannot reach a drill instance): create
    `lem-turn-drill`, `CREATE` an A record `turn-drill.lem.gg` → its address, provision it with
@@ -195,9 +255,10 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
    record set (`lem-acme-account --route53-batch`), `lem-renew`, `lem-up`, then one allocation from
    the workstation: `turnutils_uclient -u <user> -w <credential> -y turn-drill.lem.gg` with a
    credential made as [`coturn.md`](coturn.md) shows (the drill's TURN secret).
-4. Delete both drill instances (`aws lightsail delete-instance`), the `turn-drill.lem.gg` A and CAA
-   records (`DELETE`, the same record sets), and check that they are gone. Record the date and how
-   long each step took.
+4. Delete both drill instances (`aws lightsail delete-instance --instance-name lem-cp-drill`, and
+   `lem-turn-drill`), their alarms (`aws lightsail delete-alarm --alarm-name lem-cp-drill-network-out`),
+   the `turn-drill.lem.gg` A and CAA records (`DELETE`, the same record sets), and check that they are
+   gone. Record the date and how long each step took.
 
 ## What the bundle test proves of this
 

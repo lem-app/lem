@@ -59,7 +59,7 @@ value that does not check out):
 |---|---|---|
 | `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
-| `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id |
+| `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
 | `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it |
@@ -67,7 +67,7 @@ value that does not check out):
 | `lem-backup`, `lem-restore` | by hand, CP | [`backup-restore.md`](backup-restore.md) |
 | `lem-acme-account` | once per ACME server | registers the account; `--print` the CAA values, `--route53-batch` the change batch |
 | `lem-render` | by `lem-up`; `iam-policy` by hand | the rendered `control.json` and IAM policy |
-| `lem-build-image` | on the workstation | builds the lem-control image from a tag ([`upgrade.md`](upgrade.md)) |
+| `lem-build-image` | on the workstation | `--release DIR`: the lem-control image from the signed release, verified; without it, the source-built fallback ([`upgrade.md`](upgrade.md)) |
 
 ## Secrets
 

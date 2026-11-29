@@ -6,7 +6,7 @@
 - **Depends on:** PLAN P7 (gate: "clean self-host with upstream domains blocked") and YAGNI;
   ADR-0001; ADR-0002 §3, §4, §7, §10-§12, Q1, Q6; ADR-0003 §7, §8, §11.2, §12; ADR-0004 §9; ADR-0005
   (proposed, branch `adr/0005-install-release`). ADR-0005 §4.1 defines the release artifacts deployed
-  here: `lem-control_V_*.tar.gz`, `ghcr.io/lem-app/lem-control:V` and the signed manifest. How they
+  here: `lem-control_V_*.tar.gz` and the signed manifest (ADR-0005 publishes no image, its Q7: R1.31). How they
   are built and signed, and how the agent is installed, is ADR-0005's subject.
 
 Scope: a **closed alpha** for a handful of allowlisted users. Anything that serves only public
@@ -675,7 +675,7 @@ second environment or a second operator.
   is "co-locate", a Unix-socket listener for the CP. *Built 2026-11-29 (branch
   `feat/deploy-bundle`) for Q3 (a), two instances; tested in containers by
   `scripts/bundle-test.sh`; the choices made where this ADR is silent, and the one deviation (coturn
-  keeps `NET_BIND_SERVICE`), are §16's notes R1.1-R1.27 (R1.21 on: review deploy-bundle-1). Not yet run on AWS.*
+  keeps `NET_BIND_SERVICE`), are §16's notes R1.1-R1.31 (R1.21-R1.27: review deploy-bundle-1; R1.28 on: deploy-bundle-2). Not yet run on AWS.*
 - **R-2. `lem-control admin` and the sign-up gate.** It needs the `signup` mode (with the harness
   configs updated), the allowlist in the database, the commands `allow`, `disallow`,
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
@@ -1043,7 +1043,7 @@ the runbooks in `docs/operations/` (`deploy.md`, `lightsail.md`, `backup-restore
 - **R1.13. nginx.** Mozilla's intermediate TLS profile, HTTP/2, `ssl_reject_handshake` for names it
   does not serve, port 80 answering the dashboard's name only (301; anything else 444), HSTS
   `max-age=31536000` on the dashboard and label hosts, `large_client_header_buffers 4 1m`,
-  `limit_req` 30 r/s with bursts of 300 per address on the dashboard's and label hosts' static paths
+  `limit_req` 30 r/s with bursts of 600 (R1.28) per address on the dashboard's and label hosts' static paths
   (not on `/auth/`, `/v1/`, `/__lem/`), every §4.3 row met; §4.3's "Harness today" column is the
   e2e template's, unchanged. `worker_processes 2`, not `auto`: on a 128-CPU host a reload (old
   workers kept, new ones started) took nginx past its 256-process limit and the container was
@@ -1097,9 +1097,9 @@ Changes after review deploy-bundle-1 (2026-11-29):
 - **R1.22. The Route 53 key, narrower than §4.2:** no `ListHostedZonesByName` (it lists every zone
   in the account), `GetChange` on `change/*` only, and every statement only from the CP's static IP
   (`aws:SourceIp`, `LEM_CP_PUBLIC_IP`; it moves with the IP on a restore). The fake evaluates
-  `IpAddress` with the caller's address; the source and the listing are planted. That Route 53
-  honours `aws:SourceIp` is reasoned from it being a global key, not read in Route 53's own
-  documentation.
+  `IpAddress` with the caller's address; the source and the listing are planted. Route 53's own
+  page on IAM conditions documents `aws:SourceIp` (review deploy-bundle-2; `lightsail.md` step 6
+  cites it); a wrong address shows as AccessDenied on the first staging renewal.
 - **R1.23. Backups (§9.1) as Lightsail has them:** the restore uses automatic snapshots
   (`create-instances-from-snapshot --source-instance-name lem-cp
   --use-latest-restorable-auto-snapshot` or `--restore-date`); because automatic snapshots are
@@ -1126,8 +1126,46 @@ Changes after review deploy-bundle-1 (2026-11-29):
   `docker.io` and an existing `daemon.json` that differs; nftables drops only `LEM_PRIVATE_DROP`
   (Lightsail us-west-2: 172.26.0.0/16; a self-hoster's LAN and Tailscale must not be in it) and
   drops coturn's uid's traffic to the metadata service in `output` (host networking escapes the hop
-  limit); nginx cuts slow headers at 10 s and allows 64 requests at once per address against the 1
-  MB header allowance (both planted); off-host copies of `lem-backup` are `age`-encrypted.
+  limit); nginx cuts slow headers at 10 s and limits requests at once per address against the 1
+  MB header allowance (both planted; the limit's shape is R1.28); off-host copies of `lem-backup`
+  are `age`-encrypted.
+
+Notes from review deploy-bundle-2 (2026-11-29):
+
+- **R1.28. Requests at once, by protocol.** nginx counts every concurrent HTTP/2 request as a
+  connection, and a browser coalesces the dashboard and every label host onto one HTTP/2
+  connection, so round 1's single 64 refused one person's page load (the bundle test's
+  `TestBundlePageLoad` shows it with 64 planted back). Two zones keyed by `$http2`: HTTP/1.1
+  connections (the WebSockets, held for hours, each with up to the 1 MB lem-control accepts) 64
+  per address, 128 MB of held headers, under nginx's 192 MB; HTTP/2 requests 512 per address with
+  `http2_max_concurrent_streams 128` (four browsers behind one address). Short HTTP/2 requests
+  held by a client that stops reading could still push nginx to its memory limit; that is an
+  out-of-memory restart, like any flood one instance cannot absorb (reasoned). The static paths'
+  burst went from 300 to 600: the dashboard and ten frames, loaded twice, from one address, see no
+  429. All three planted.
+- **R1.29. Cost guards that work in the shared account.** The guard is a budget filtered by
+  service (Amazon Lightsail), after a check that nothing else in the account, in any region, uses
+  Lightsail (if anything does, stop and ask the owner), plus Cost Anomaly Detection on the
+  account's AWS-services monitor with a daily email (free; 10 days of history; no Route 53). The
+  tag budget is a report, made a day after tagged resources exist. Unverified: whether Lightsail's
+  transfer-overage line items carry the instance's tags.
+- **R1.30. The gate's ordering and false closures.** `lem-gate.service` is also ordered after
+  cloud-init's network stage (`cloud-init.service`, `cloud-init-network.service`), which writes the
+  instance id when the datasource is found only there. A gate closed on the instance it was opened
+  on (cloud-init's data lost) is reopened by `lem-gate-boot --same-instance`, which asks the
+  metadata service (IMDSv2) and reopens only when it names exactly the recorded id; a snapshot's
+  new instance has another id, so it cannot skip a restore. Tested with a stand-in for the
+  metadata service, and planted.
+- **R1.31. The production image is the signed release's.** `lem-build-image --release DIR`, in a
+  clean checkout of the release's tag, builds `deploy/control/Dockerfile.release`: `lem-release
+  verify -pinned` (the checkout's pinned key set) over the release directory, then the release's own
+  `lem-control_V_linux_amd64.tar.gz` unpacked into the image (labels and
+  `/usr/share/doc/lem-control/RELEASE` record version, commit and manifest hash). The source build
+  (`deploy/control/Dockerfile`) stays as the documented fallback, recorded in the release notes as
+  not the signed artifact; it is the only path until the key ceremony. The bundle test runs its CP
+  on an image made this way from a test release signed by a throwaway key its ceremony tree pins,
+  and an unsigned, altered or wrongly signed release is refused (the verification planted out:
+  the unsigned one is accepted).
 
 ---
 

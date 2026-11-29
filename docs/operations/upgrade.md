@@ -19,21 +19,41 @@ the instances will run. A coturn bump also re-runs the credential-expiry measure
 
 ## Getting an image onto the instance
 
-Until ADR-0005 publishes `ghcr.io/lem-app/lem-control:V`, the image is built from the release tag
-on the workstation and carried over:
+ADR-0005 ships no image (its Q7): a release carries the signed, reproducible control-plane tarball
+`lem-control_V_linux_amd64.tar.gz` (the binary, the dashboard build, the frame runtime). The image
+is made from that tarball on the workstation, after the whole release has verified against the key
+set the release's own commit pins, and carried over:
 
 ```sh
-git checkout v0.1.0
-deploy/bin/lem-build-image /tmp/lem-control-v0.1.0.tar.gz
+git checkout v0.1.0                              # a clean checkout of the release's tag
+gh release download v0.1.0 --repo lem-app/lem --dir /tmp/lem-v0.1.0
+deploy/bin/lem-build-image --release /tmp/lem-v0.1.0 /tmp/lem-control-v0.1.0.tar.gz
+#   lem-build-image: release v0.1.0 (commit ...), verified and signed; manifest sha256 ...
 #   LEM_CONTROL_IMAGE=sha256:4f1c...      <- the value for lem.env, and for the release notes
 gunzip -c /tmp/lem-control-v0.1.0.tar.gz | ssh ubuntu@CP_IP sudo docker load
 #   Loaded image ID: sha256:4f1c...       <- must be the same id
 ```
 
+`--release` builds `deploy/control/Dockerfile.release`: `lem-release verify -pinned` over the whole
+directory (the manifest and `install.sh` signed by a pinned key with the release's trusted comments,
+every file with its signed size and hash, every agent tarball pinning that key), then the release's
+own `lem-control` and `share/` copied into the image, unchanged; the image's labels and
+`/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
+wrongly signed or altered release fails the build and nothing is written; so does every release
+before the key ceremony (no key is pinned yet, `docs/release/README.md` §1), and a checkout that is
+not the release's commit. The release notes record the tag, the manifest's SHA-256 and the image id.
+Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
+needs no emulation, since nothing runs inside the target image while it is built.
+
+**The fallback**, when no signed release exists yet (before the key ceremony) or for a test build:
+`deploy/bin/lem-build-image /tmp/lem-control-v0.1.0.tar.gz` (no `--release`) builds lem-control from
+source (`deploy/control/Dockerfile`) in the same tagged checkout. That image is **not the signed
+artifact**: another, unsigned build of the binary and the dashboard. When it is deployed, the
+release notes say "lem-control image built from source at <commit>, not from the signed release".
+
 The id is the image's content digest: `docker load` of a different image prints a different id,
 and compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
-id). Once the registry image exists, `LEM_CONTROL_IMAGE=ghcr.io/lem-app/lem-control:V@sha256:<the
-manifest's digest>` works the same way, verified against ADR-0005's signed manifest first.
+id).
 
 ## Upgrading lem-control
 

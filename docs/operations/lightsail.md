@@ -16,9 +16,23 @@ Lem lives in the owner's existing AWS account, beside unrelated resources that m
 touched. Everything here is named `lem-*` and tagged `project=lem` where the service takes tags,
 and nothing here lists, changes or deletes anything else. What sharing the account means, plainly:
 
-- **Cost.** The budget (step 1) is filtered to the cost-allocation tag `project=lem`, not the whole
-  account. Untagged Lem costs it does not see: automatic snapshots (Lightsail does not keep tags on
-  them, about $1-2), the `lem.gg` zone itself (shared with the homepage), Route 53 queries.
+- **Cost.** Three signals, of which two are guards (review deploy-bundle-2 M2):
+  - **the guard: a Lightsail budget** (`lem-lightsail`, step 1), filtered by *service*, not by tag.
+    It sees every Lightsail charge, the transfer overage included, whatever the tags say. It is
+    Lem's only because step 1 first checks that nothing else in the account uses Lightsail, in any
+    region; if something does, stop and decide with its owner;
+  - **the guard: Cost Anomaly Detection** on the account's AWS-services monitor, mailing a daily
+    summary (free). It catches spend that escapes both budgets, after its 10 days of history, up to
+    24 hours after the usage. It does not analyse Route 53;
+  - **a report: the tag budget** (`lem-monthly`, step 2b), filtered to the cost-allocation tag
+    `project=lem`. It shows Lem's share, but it starts only once the tag is active (up to 24 hours
+    after tagged resources exist), and it does not see automatic or manual snapshots (Lightsail
+    copies no tags to them), the `lem.gg` zone and its queries (shared with the homepage), or,
+    possibly, the transfer overage: whether overage line items carry the instance's tags is
+    **unverified**.
+
+  What escapes all three: Route 53 (the zone, queries, health checks: under $4 a month, step 10),
+  and anything costing less than the anomaly threshold.
 - **Alarm contacts.** Lightsail allows one email contact per region, and every Lightsail alarm in
   us-west-2 notifies it: other projects' Lightsail alarms go to the same address, and if one exists
   already, Lem's alarms go to *that* address (step 1 checks).
@@ -35,7 +49,9 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 
 | # | Resource | Name | Region | Settings | $/month |
 |---|---|---|---|---|---|
-| 1 | Budget | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; email at 100 % actual and 100 % forecast | 0 |
+| 1 | Budget (guard) | `lem-lightsail` | global | COST, $30/month, filtered to the service Amazon Lightsail (Lem's only Lightsail use, checked in step 1); email at 100 % actual and 100 % forecast | 0 |
+| 1a | Cost Anomaly Detection subscription (guard) | `lem-anomalies` | global | on the account's AWS-services monitor (created if there is none); daily email, anomalies ≥ $10 | 0 |
+| 1b | Budget (report) | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; made after the tag is active (step 2b) | 0 |
 | 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms; tagged | 0 |
 | 3 | Lightsail contact method | email | us-west-2 | one per region, shared with any other Lightsail use there | 0 |
 | 4 | Lightsail key pair | `lem-owner` | us-west-2 | the owner's RSA public key, imported; tagged | 0 |
@@ -86,10 +102,12 @@ ZONE_ID=$(aws route53 list-hosted-zones-by-name --dns-name lem.gg \
 echo "$ACCOUNT_ID $ZONE_ID $OWNER_IP"                    # exactly one ZONE_ID: the public zone
 ```
 
-Save the whole zone as it is now, and stop if any name Lem uses exists already:
+Save the whole zone as it is now, and stop if any name Lem uses exists already. `ZONE_BEFORE` is
+the one file step 12 compares against: set it once, and keep it with these notes.
 
 ```sh
-aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" > lem.gg-before-$(date +%F).json
+ZONE_BEFORE=lem.gg-before-$(date +%F).json                # once; set it to that same name in a later session
+[ -e "$ZONE_BEFORE" ] || aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" > "$ZONE_BEFORE"
 aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" --query "ResourceRecordSets[?
   Name=='app.lem.gg.' || Name=='u.lem.gg.' || Name=='\\052.u.lem.gg.' || Name=='turn.lem.gg.' ||
   Name=='turn-drill.lem.gg.' || starts_with(Name,'_acme-challenge.') || Name=='\\052.lem.gg.'].[Name,Type]" --output text
@@ -114,26 +132,62 @@ the bundle with exactly those figures (IPv4 included, not an `_ipv6_` bundle).
 
 ## 1. Cost guards and contacts
 
-The tag first: activate `project` as a cost-allocation tag (Billing → Cost allocation tags, or the
-CLI below). AWS can take up to 24 hours to offer a new tag key for activation, and a tag counts only
-for usage after activation, so do this first.
+**First, check that Lem will be the account's only Lightsail user** (re-runnable, read-only). The
+Lightsail budget below is Lem's guard only if nothing else in the account runs on Lightsail, in any
+region:
 
 ```sh
-aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=project,Status=Active   # re-runnable
+for r in $(aws lightsail get-regions --query 'regions[].name' --output text); do
+  printf '%s instances: ' "$r"; aws lightsail get-instances --region "$r" --query 'length(instances)' --output text
+done
+# every line must say 0. Any other Lightsail spend in the last three months (databases, buckets,
+# containers, distributions): must print nothing, or only zeros.
+aws ce get-cost-and-usage --granularity MONTHLY --metrics UnblendedCost \
+  --time-period Start="$(date -u -d '-3 month' +%Y-%m-01)",End="$(date -u +%Y-%m-%d)" \
+  --filter '{"Dimensions":{"Key":"SERVICE","Values":["Amazon Lightsail"]}}' \
+  --query 'ResultsByTime[].[TimePeriod.Start,Total.UnblendedCost.Amount]' --output text
+aws ce get-dimension-values --dimension SERVICE --search-string Lightsail \
+  --time-period Start="$(date -u -d '-3 month' +%Y-%m-01)",End="$(date -u +%Y-%m-%d)" --query 'DimensionValues[].Value'
+#   the service's exact name, if the account has ever used it: "Amazon Lightsail" is what the filters use
 ```
 
-The budget, filtered to Lem (**once**: check with `aws budgets describe-budgets --account-id "$ACCOUNT_ID"`):
+**If anything is there: stop, and report it to the owner.** Do not guess whose it is or create the
+budget below; the owner decides (move Lem to its own account, or accept a budget that also counts the
+other use). On a macOS workstation, `date -d` is GNU's: use `gdate` or type the two dates.
+
+The Lightsail budget, the guard (**once**: check with `aws budgets describe-budgets --account-id "$ACCOUNT_ID"`):
 
 ```sh
+notify='[
+  {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
+   "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]},
+  {"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
+   "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]}]'
 aws budgets create-budget --account-id "$ACCOUNT_ID" \
-  --budget '{"BudgetName":"lem-monthly","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
-             "CostFilters":{"TagKeyValue":["user:project$lem"]}}' \
-  --notifications-with-subscribers '[
-    {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
-     "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]},
-    {"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
-     "Subscribers":[{"SubscriptionType":"EMAIL","Address":"'"$ALERT_EMAIL"'"}]}]'
+  --budget '{"BudgetName":"lem-lightsail","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
+             "CostFilters":{"Service":["Amazon Lightsail"]}}' \
+  --notifications-with-subscribers "$notify"
 ```
+
+Cost Anomaly Detection, the account-wide signal (free; the Cost Explorer API calls cost $0.01 each).
+An account holds one AWS-services monitor, and new accounts get one by default, so look first:
+
+```sh
+aws ce get-anomaly-monitors --query 'AnomalyMonitors[].[MonitorName,MonitorType,MonitorDimension,MonitorArn]' --output table
+# a DIMENSIONAL / SERVICE monitor exists: use its ARN. None: create it (once)
+MON=$(aws ce create-anomaly-monitor \
+  --anomaly-monitor '{"MonitorName":"lem-aws-services","MonitorType":"DIMENSIONAL","MonitorDimension":"SERVICE"}' \
+  --query MonitorArn --output text)
+# Lem's own subscription on it (once: check aws ce get-anomaly-subscriptions). Email takes DAILY or WEEKLY.
+aws ce create-anomaly-subscription --anomaly-subscription '{"SubscriptionName":"lem-anomalies",
+  "MonitorArnList":["'"$MON"'"],"Subscribers":[{"Type":"EMAIL","Address":"'"$ALERT_EMAIL"'"}],"Frequency":"DAILY",
+  "ThresholdExpression":{"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","Values":["10"],"MatchOptions":["GREATER_THAN_OR_EQUAL"]}}}'
+```
+
+The monitor needs about 10 days of history before it reports, reports up to 24 hours after the
+usage, and leaves out Route 53. A shared monitor is the account's: Lem's subscription only adds
+Lem's address to it, and the removal at the end deletes the subscription, not a monitor it did not
+create.
 
 The alert topic (`create-topic` is re-runnable; `subscribe` sends a new confirmation each time):
 
@@ -179,6 +233,26 @@ fingerprint `get-key-pair` prints against `ssh-keygen -lf ~/.ssh/lem-owner.pub -
 
 No launch script (user data): nothing secret may go there (it is readable through the instance
 metadata), and provisioning is done over SSH in step 5.
+
+## 2b. The tag budget, a report (24 hours after step 2)
+
+A cost-allocation tag key can be activated only once resources carry it, and AWS takes up to 24
+hours to offer it; it counts only usage after activation. So, a day after step 2:
+
+```sh
+aws ce list-cost-allocation-tags --tag-keys project --query 'CostAllocationTags[].[TagKey,Status]' --output text
+#   "project Inactive": activate it (re-runnable). Nothing printed yet: wait, and try again later.
+aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=project,Status=Active
+# once (check: aws budgets describe-budgets --account-id "$ACCOUNT_ID"); $notify is from step 1
+aws budgets create-budget --account-id "$ACCOUNT_ID" \
+  --budget '{"BudgetName":"lem-monthly","BudgetLimit":{"Amount":"30","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST",
+             "CostFilters":{"TagKeyValue":["user:project$lem"]}}' \
+  --notifications-with-subscribers "$notify"
+```
+
+A day or two later, check that it shows the instances' cost (`aws budgets describe-budget
+--account-id "$ACCOUNT_ID" --budget-name lem-monthly --query Budget.CalculatedSpend`). It is a
+report of Lem's tagged share; the guards are step 1's.
 
 ## 3. Static IPs, instance metadata, transfer alarms
 
@@ -276,9 +350,15 @@ key was created and is now lost: `aws iam list-access-keys --user-name lem-cp-dn
 The bundle test runs lego against a fake Route 53 that enforces this same rendered policy: every
 call lego makes is allowed, and an A record, a TXT at another name, a CREATE, the same change from
 another address, and a zone listing are refused; each condition removed in turn lets its call
-through. `aws:SourceIp` is a global condition key; that Route 53 honours it for these calls is
-reasoned, not read in Route 53's own documentation: the first `lem-renew` in step 8 proves the
-allowed side, and the drill can prove the refused side (the same key from another address).
+through. Route 53 documents `aws:SourceIp` for its IAM conditions ("you can use the `aws:SourceIp`
+condition key to check the requester's IP address before allowing an action to be performed",
+https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-rrset-conditions.html), and IAM
+says the key is in every request except through a VPC endpoint
+(https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html). lego
+calls Route 53's public endpoint from the CP's static address. If the address Route 53 sees were
+another, the first staging `lem-renew` in step 8 would get AccessDenied, before any DNS or user
+exists: correct the address in `lem.env` and render the policy again. That run proves the allowed
+side; the drill can prove the refused side (the same key from another address).
 
 Rotation, every 90 days: `aws iam create-access-key` again into the same file (as above), run
 `sudo /opt/lem/deploy/bin/lem-renew` once to see it work, then delete the old key
@@ -302,7 +382,7 @@ CAA record values from the accounts lego now holds (never type a URI by hand):
 
 ```sh
 ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-acme-account          # staging, then again after switching to production
-ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account
+ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account        # staging, then again after switching to production
 ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-acme-account --print > caa-cp.txt
 ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account --print > caa-turn.txt
 cat caa-cp.txt caa-turn.txt     # "account <uri>" per account, then "CAA <name>. 0 issue|issuewild "<value>"" lines
@@ -314,6 +394,9 @@ instance needs its accounts back before it asks for a certificate, or its CAA re
 (and in your password manager), never on an instance:
 
 ```sh
+# once, on the workstation: the age key (its secret half goes in the password manager too)
+[ -f ~/.age/lem.key ] || { mkdir -p -m 0700 ~/.age && age-keygen -o ~/.age/lem.key && age-keygen -y ~/.age/lem.key > ~/.age/lem.pub; }
+# re-runnable: run on the workstation; the tar is made on the host and encrypted here
 for h in "$CP_IP" "$TURN_IP"; do
   ssh ubuntu@"$h" 'sudo tar -C /var/lib/lem/lego -cf - accounts' | age -r "$(cat ~/.age/lem.pub)" > "lego-accounts-$h.tar.age"
 done
@@ -325,6 +408,8 @@ built from the same accounts:
 ```sh
 for h in "$CP_IP" "$TURN_IP"; do
   batch=$(ssh ubuntu@"$h" sudo /opt/lem/deploy/bin/lem-acme-account --route53-batch)
+  # jq -e: anything but a JSON batch (an error message, nothing at all) stops here
+  echo "$batch" | jq -e '.Changes | length > 0' >/dev/null || { echo "not a change batch from $h: $batch"; break; }
   echo "$batch" | jq .   # CP: app.lem.gg. (issue x2) and u.lem.gg. (issue x2, issuewild x2); TURN: turn.lem.gg. (issue x2)
   aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "$batch"
 done
@@ -344,8 +429,11 @@ the timers renew.
 
 Start both stacks and run every pre-DNS check of [`deploy.md`](deploy.md) "First start" (the
 owner's `allow`, a refused stranger with no row written, the terminator checks over
-`curl --resolve`, `ss -tulpn` on both hosts, `getent passwd 10001 64101 64534` empty). Only then
-publish the dashboard's names (**once**, `CREATE`):
+`curl --resolve`, `ss -tulpn` on both hosts, `getent passwd 10001 64101 64534` empty), and one
+real browser session through a hosts entry (`$CP_IP app.lem.gg` and a few label hosts): sign in,
+open ten terminals and app frames, reload them all, and see no 429 in the browser's network panel
+or in nginx's log (`docker logs lem-cp-nginx-1 | grep '"status":429'`). Only then publish the
+dashboard's names (**once**, `CREATE`):
 
 ```sh
 aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch '{"Changes":[
@@ -399,7 +487,10 @@ accounts restored from step 8's encrypted copy.
 ## 12. Check that everything exists
 
 ```sh
-aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name lem-monthly --query 'Budget.[BudgetLimit,CostFilters]'
+for b in lem-lightsail lem-monthly; do
+  aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "$b" --query 'Budget.[BudgetName,BudgetLimit.Amount,CostFilters,CalculatedSpend.ActualSpend.Amount]'
+done
+aws ce get-anomaly-subscriptions --query 'AnomalySubscriptions[?SubscriptionName==`lem-anomalies`].[Frequency,Subscribers[0].Status]'
 aws lightsail get-instances --query 'instances[].[name,bundleId,publicIpAddress,ipAddressType,metadataOptions.httpTokens]' --output table
 aws lightsail get-static-ips --query 'staticIps[?starts_with(name,`lem-`)].[name,ipAddress,attachedTo]' --output table
 aws lightsail get-alarms --query 'alarms[?starts_with(name,`lem-`)].[name,metricName,threshold,state]' --output table
@@ -408,8 +499,8 @@ aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" \
   --query "ResourceRecordSets[?contains(Name,'app.lem.gg') || contains(Name,'u.lem.gg') || contains(Name,'turn.lem.gg')].[Name,Type,TTL]" --output table
 aws route53 list-health-checks --query 'HealthChecks[].[Id,HealthCheckConfig.Type,HealthCheckConfig.FullyQualifiedDomainName,HealthCheckConfig.IPAddress,HealthCheckConfig.Port]' --output table
 aws cloudwatch describe-alarms --region us-east-1 --alarm-name-prefix lem- --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
-diff <(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" | jq -S .) <(jq -S . lem.gg-before-*.json)
-#   only Lem's A and CAA records may differ
+diff <(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" | jq -S .) <(jq -S . "$ZONE_BEFORE")
+#   only Lem's A and CAA records may differ (ZONE_BEFORE: the one file step 0 saved)
 ```
 
 ## Removing it all
@@ -420,5 +511,6 @@ health checks (`delete-health-check`, by the ids `list-health-checks` shows for 
 and CAA records (`DELETE` with exactly the record sets created above), the Lightsail alarms
 (`delete-alarm`), the auto-snapshot add-on (`disable-add-on`) and the `lem-cp-*` snapshots, static
 IPs (`detach-static-ip`, `release-static-ip`), instances (`delete-instance`), the IAM key, policy and
-user, the SNS topic, the budget. Never the zone, the contact method if it is shared, or anything not
-named here.
+user, the SNS topic, both budgets, the `lem-anomalies` subscription (`delete-anomaly-subscription`)
+and the anomaly monitor only if step 1 created it (`lem-aws-services`). Never the zone, the contact
+method if it is shared, a monitor that was there before, or anything not named here.
