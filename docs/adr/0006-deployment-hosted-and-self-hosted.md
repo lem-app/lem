@@ -152,7 +152,8 @@ enrollment (R-1, R-6); stage 2, a monthly allowance per user, specified in Appen
 before sign-up opens beyond the allowlist or any paid tier (R-8). Stage 1 fixes the credential
 format for both. coturn 4.19.2 has no byte quota; it keys `user-quota` on the username minus its
 numeric timestamp, and checks a REST credential's expiry once per session [W27 `userdb.c:368-397`,
-`:687-727`; `ns_turn_server.c:3933`]. The CP mints `<expiry>:<cid>` [V `turn.go:122`]: per connection.
+`:687-727`; `ns_turn_server.c:3933`]. The CP minted `<expiry>:<cid>`, per connection, until R-6; it
+now mints `<expiry>:<h>` [V `turn.go:135`, `Handle` at `:151`].
 
 **Stage 1.** The username becomes `<expiry>:<h>`: h is the first 16 characters of lower-case base32
 of HMAC-SHA256(K, `user_id`), with K = HMAC-SHA256(TURN secret, "lem relay handle v1"). h is stable
@@ -162,9 +163,9 @@ is a stable pseudonym in cleartext on UDP 3478 (`turns:` hides it); Synapse send
 
 | Setting | Value | Meaning |
 |---|---|---|
-| `user-quota` / `total-quota` | 8 / 24 | 2 relayed connections per user (H1); 3 users at full concurrency, so one cannot deny the rest |
-| `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 10 MB/s out per user. A relayed 100 MB takes about 160 s |
-| `no-tcp-relay`, `max-allocate-lifetime` | on; 120-300 s, by H2 | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota |
+| `user-quota` / `total-quota` | 8 / 24 | 2 connections per user with relay at once, **relayed or direct**: each end allocates once per relay URL whatever path ICE picks (H1), so with `turn:` and `turns:` a connection holds 4. 3 users at full concurrency, so one cannot deny the rest |
+| `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 10 MB/s out per user (H6: 9.96 MB/s). A relayed 100 MiB took 205 s each way (H4) |
+| `no-tcp-relay`, `max-allocate-lifetime` | on; 120 s (H2) | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota, **up to 600 s**: coturn gives a Refresh that asks for less than 600 s (or none) 600 s [W27 `ns_turn_msg.c:1494-1510`, `ns_turn_server.c:2147-2150`] |
 
 **What stage 1 gives:** per-user concurrency and rate; a hostile app can deny relay only to its own
 user. **Not a monthly volume per user:** at 20 MB/s in and out, one user's app can use up the
@@ -190,16 +191,30 @@ pool for new accounts, an allowance after an account age or a verified email, or
 
 **Measurements** on the pinned coturn (H7 at step 8): H1-H6 **gate step 8**, H3 every bump, H8-H10 R-8.
 
-| | Measures |
-|---|---|
-| H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs |
-| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime` |
-| H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay |
-| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs |
-| H5 | What rotating the secret without a restart ends |
-| H6 | One user's harvested credentials: ≤ 8 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways |
-| H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days |
-| H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (8 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM |
+| | Measures | Result, coturn 4.19.2 in the harness (R-6, 2026-11-28; one `turn:` URL, both ends pion) |
+|---|---|---|
+| H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs | 2 per relay-only connection, and **2 per `auto` connection that went direct**, held while it is open: relay candidates are gathered whatever the path. So one user's 4 relay-only connections worked and the 5th failed cleanly (`connection.error` after 32 s; the 4 kept working); with `turns:` too, 4 per connection, so 2 and a 3rd fails. A credential freshly minted for the user at quota: 486; another user meanwhile got all 8. Across a CP restart, 2 relayed connections kept working, their allocations held, the handle unchanged. `SECURE:` `TestRelayQuotaPerUser` |
+| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime` | Closed by either end: given back within 4 s (both ends deallocate). Abandoned (`max-allocate-lifetime` 120): closed 1 min 58 s later before any Refresh, 2 min after a Refresh granted 120 s, **10 min** after one granted 600 s; pion's Refreshes (every 60 s) alternate 600 and 120. Tabs (the browser lanes' coturn logs): Firefox and WebKit deallocate (0 of 104 and 0 of 55 allocations expired); **Chromium does not**: 3 of its allocations expired, 2 at 120 s and 1 600 s after its last Refresh. The agent gives a closed page's allocations back about 20-30 s later, when ICE gives up |
+| H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay | Checked only at the first allocation, as on 4.6.2: on 1-minute credentials a relayed terminal still worked after 13 min, across Refreshes and a stale nonce (438) at 10 min (`TestTURNExpiry`) |
+| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs | 100 MiB relay-only, probe to agent: 205 s up, 207 s down, **0.51 MB/s** each way (82 % of `max-bps`; direct 41 MB/s). Firefox, 100 MB up and down: 6.6 min of the spec's 10 |
+| H5 | What rotating the secret without a restart ends | Not measured |
+| H6 | One user's harvested credentials: ≤ 8 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways | 8 allocations offered 20 MB/s in (2 × `max-bps` per socket, pion clients rather than `turnutils_uclient`): 4.98 MB/s out to the peer, 4.98 MB/s out to the clients, **9.96 MB/s out**, 1.25 MB/s per allocation. `SECURE:` `TestRelayEgressPerUser` (≤ 1.2 × 10 MB/s; 19.97 MB/s without `max-bps`) |
+| H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days | Step 8 |
+| H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (8 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM | R-8 |
+
+**What H1 and H2 change (owner decision).** `user-quota` counts every open connection, not only
+relayed ones, so with both relay URLs a user's third open tab (a terminal, an app) gets no relay
+candidates: fine where direct works, a failed connection where it does not. And an abandoned
+allocation holds quota for up to 10 min, not 120-300 s; Chromium abandons one at every page close,
+and the agent holds a closed page's for 20-30 s. **8 is too tight for one harness user:** at 8, the
+Chromium lane's relay-only terminal spec failed (two 486s; 8 held: the agents' allocations of the
+previous spec's closed pages, and the spec's own close-and-reattach), while Firefox peaked at 6 and
+WebKit at 4. With `user-quota` 16 (an uncommitted run) the Chromium lane passed, peaking at 12. Options: keep 8 and accept it for the
+closed alpha (the default here, nothing changed quietly); raise `user-quota` to 16 and
+`total-quota` with it, doubling what one hostile app holds and moves (20 MB/s out); or give an
+`auto` connection TURN entries only after a direct attempt fails, as the upstream does with its
+STUN-only first phase, which needs a second connection or an ICE restart (Lem never restarts ICE,
+Appendix C.1).
 
 ### 3.7 Versions and patching
 
@@ -207,10 +222,18 @@ pool for new accounts, an allowance after an account age or a verified email, or
 [W19]. Upstream tags 4.18.0 and 4.19.2 exist (4.19.2 is current [W27]); R-6 pins its digest. One,
 CVE-2026-27624 ("IPv4-mapped IPv6 bypasses denied-peer-ip ACL", fixed in 4.9.0 [W20]), undermines
 the control that keeps a harvested credential from reaching inward. Whether the template's `::ffff:`
-deny line mitigates it is unknown. The harness pins 4.6.2 [V `e2e/images/Dockerfile:106`].
+deny line mitigates it is unknown. The harness runs 4.19.2 since R-6 [V `deploy/pins.env`]; it
+pinned 4.6.2 before.
 
-**One pin file**, read by both the harness and the bundle, holds the digests of nginx, coturn, lego,
-the base images and `lem-control`. The coturn version is a visible line in it and in release notes.
+**One pin file**, `deploy/pins.env`, read by both the harness (`scripts/e2e.sh`) and the bundle
+(`docker compose --env-file`), holds the digests of nginx, coturn, lego, the base images and
+`lem-control`; so far it holds coturn only (the index digest of `coturn/coturn:4.19.2`), and R-1
+moves the rest in. The coturn version is a visible line in it and in release notes. Between 4.6.2
+and 4.19.2, 4.7.0 removed `no-tlsv1`, `no-tlsv1_1` and `no-dtls` (TLS 1.0/1.1 and DTLS are now off
+unless enabled); coturn only warns about an unknown option, so the probe fails on that warning
+(`TestCoturn`) and on a version other than the pinned one. `no-software-attribute` and `no-cli` are
+deprecated (the attribute and the CLI are off by default; `no-cli` logs an error) and leave the
+template too; no other option it sets changed.
 
 **Patching.** The maintainer bumps every digest monthly, and within 7 days of a CVE in an exposed
 component (coturn, nginx, the Go toolchain). Each bump passes `scripts/e2e.sh` before deploy;
@@ -606,6 +629,9 @@ second environment or a second operator.
   the values, H1-H6, `turns:` on 443, the forced-relay lanes. `SECURE:` tests: one user's
   connections share h and two users' differ (unit); one user's 9th allocation is refused while
   another user allocates (probe). `TestTURNCredentials` changes from per connection to per user.
+  *Done on `feat/relay-stage1`:* the handle, the values, `deploy/pins.env`, the tests
+  (`internal/cp/turn`, `TestTURNHandlePerUser`, `TestRelayQuotaPerUser`, `TestRelayEgressPerUser`,
+  `TestCoturn`), H1-H4 and H6 (§3.6). *Left:* `turns:` on 443 in the harness, and H5.
 
 ### 11.2 Code defect recorded for scheduling
 
