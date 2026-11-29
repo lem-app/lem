@@ -76,7 +76,9 @@ func TestDisabledUser(t *testing.T) {
 		t.Fatalf("disabled user's session: %d", st)
 	}
 	b2 := h.NewBrowser()
-	if resp := b2.Callback(b2.Authorize(b2.StartLogin("idp", ""), cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
+	// The "No access" page (ADR-0006 §15, R2.4), and no session.
+	if resp := b2.Callback(b2.Authorize(b2.StartLogin("idp", ""), cptest.Alice.Subject)); resp.Status != http.StatusForbidden ||
+		b2.Jar[auth.SessionCookie] != "" {
 		t.Fatalf("disabled user signed in: %d", resp.Status)
 	}
 }

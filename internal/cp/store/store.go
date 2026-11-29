@@ -48,6 +48,9 @@ var (
 	ErrTooManyPending = errors.New("store: too many pending")
 	ErrCodeTaken      = errors.New("store: user code collision")
 	ErrKeyWithdrawn   = errors.New("store: signing key was withdrawn")
+	ErrNotInvited     = errors.New("store: no allowlist entry admits this identity")
+	// ErrApproverInactive: the enrollment's approver was disabled since.
+	ErrApproverInactive = errors.New("store: the approver is no longer active")
 )
 
 // DB is the control plane's database.
@@ -85,11 +88,41 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	if err := migrate(ctx, db, migrations); err != nil {
-		db.Close()
-		return nil, err
+	// Another process may be opening the same file (lem-control admin beside
+	// the server): switching a new file to WAL is not covered by the busy
+	// timeout, so a busy first contact is retried, for a few seconds.
+	for attempt := 0; ; attempt++ {
+		err = migrate(ctx, db, migrations)
+		if err == nil {
+			break
+		}
+		if !isBusy(err) || attempt >= openRetries {
+			db.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			db.Close()
+			return nil, ctx.Err()
+		case <-time.After(openRetryEvery):
+		}
 	}
 	return &DB{db: db, now: time.Now}, nil
+}
+
+const (
+	openRetries    = 50
+	openRetryEvery = 100 * time.Millisecond
+)
+
+// isBusy reports SQLITE_BUSY or SQLITE_LOCKED, extended codes included.
+func isBusy(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	c := se.Code() & 0xff
+	return c == sqlite3.SQLITE_BUSY || c == sqlite3.SQLITE_LOCKED
 }
 
 // Close closes the database.
@@ -157,10 +190,10 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 		return err
 	}
 	_, err := ex.ExecContext(ctx, `INSERT INTO audit_events
-		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, client_ip, reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		unix(at), string(e.Type), nullStr(e.ActorID), nullStr(e.TenantID), nullStr(e.MachineID),
-		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.ClientIP), nullStr(e.Reason))
+		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.Entry), nullStr(e.ClientIP), nullStr(e.Reason))
 	if err != nil {
 		return fmt.Errorf("store: audit: %w", err)
 	}
@@ -179,7 +212,7 @@ type AuditRecord struct {
 func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, at, type,
 		coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
-		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''),
+		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''), coalesce(allowlist_id,''),
 		coalesce(client_ip,''), coalesce(reason,'')
 		FROM audit_events WHERE ? = '' OR type = ? ORDER BY id`, string(typ), string(typ))
 	if err != nil {
@@ -192,7 +225,7 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 		var at int64
 		var t string
 		if err := rows.Scan(&r.ID, &at, &t, &r.ActorID, &r.TenantID, &r.MachineID,
-			&r.Enrollment, &r.SessionSID, &r.KID, &r.ClientIP, &r.Reason); err != nil {
+			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason); err != nil {
 			return nil, err
 		}
 		r.At, r.Type = fromUnix(at), audit.Type(t)
@@ -248,11 +281,20 @@ type Identity struct {
 	DisplayName   string
 }
 
-// SignInUser finds the user for (iss, sub) or creates it with its personal
-// tenant and owner membership, in one transaction, and refreshes the
-// display fields. created reports a new user.
-func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
+// SignInUser admits the identity (Admission), then finds the user for
+// (iss, sub) or creates it with its personal tenant and owner membership,
+// and refreshes the display fields, all in one transaction. created reports
+// a new user. An identity the allowlist refuses gets ErrNotInvited and the
+// transaction writes nothing: no user, no tenant, no binding.
+func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
+		entry, bound, err := admit(ctx, tx, id, adm, now)
+		if err != nil {
+			return err
+		}
+		if entry == "" && !adm.Open {
+			return ErrNotInvited
+		}
 		var uid string
 		switch err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE issuer = ? AND subject = ?`,
 			id.Issuer, id.Subject).Scan(&uid); {
@@ -273,7 +315,7 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID
 				VALUES (?, ?, 'owner', ?)`, newTenantID, uid, unix(now)); err != nil {
 				return err
 			}
-			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserCreated, ActorID: uid, TenantID: newTenantID}); err != nil {
+			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserCreated, ActorID: uid, TenantID: newTenantID, Entry: entry}); err != nil {
 				return err
 			}
 		case err != nil:
@@ -283,8 +325,15 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, newUserID, newTenantID
 				WHERE id = ?`, id.Email, id.EmailVerified, id.DisplayName, uid); err != nil {
 				return err
 			}
+			// The status is never changed here: only `admin disallow` disables
+			// and only `admin allow <provider> <issuer> <subject>` re-enables
+			// (review signup-allowlist-1, M1).
 		}
-		var err error
+		if bound {
+			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.AllowlistBound, ActorID: uid, Entry: entry}); err != nil {
+				return err
+			}
+		}
 		if u, err = userByID(ctx, tx, uid); err != nil {
 			return err
 		}
@@ -1026,6 +1075,17 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			c.EnrollmentID))
 		if err != nil {
 			return err
+		}
+		// An approval stands only while its approver may act: one made before
+		// `admin disallow` is not confirmed after it (review
+		// signup-allowlist-1, S3). Checked here, in the consuming transaction.
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = ?`,
+			e.ApproverUserID).Scan(&active); err != nil || !active {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			return ErrApproverInactive
 		}
 		id := c.NewMachineID
 		if e.ReplacesMachineID == "" {

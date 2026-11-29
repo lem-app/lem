@@ -419,6 +419,16 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		Now:            now,
 	}, events...)
 	switch {
+	case errors.Is(err, store.ErrApproverInactive):
+		// Disallowed since the approval (ADR-0006 §15): nothing is created.
+		if err := h.db.Record(ctx, audit.Event{
+			Type: audit.EnrollmentBadConfirm, Enrollment: e.ID, TenantID: e.TenantID,
+			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "approver_disabled",
+		}); err != nil {
+			slog.Error("cp: audit", "err", err)
+		}
+		httpx.Problem(w, "access_denied")
+		return
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotFound):
 		httpx.Problem(w, "conflict")
 		return

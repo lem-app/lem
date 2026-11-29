@@ -29,7 +29,9 @@
 # One lane, or a single topology with E2E_PHASES / E2E_PROJECTS set:
 #   1. bring up e2e/compose.yaml on its internal network;
 #   2. check containment: the network is internal, nothing is published,
-#      privileged, host-networked or bind-mounted;
+#      privileged, host-networked or bind-mounted; allow the fake providers'
+#      users with `lem-control admin allow` in the control container, as an
+#      operator does (the control plane runs signup "allowlist");
 #   3. run the phases in order, answering their requests to act on the
 #      topology (restart a container) from a fixed list:
 #        enroll    Playwright: both machines enrol, approved on the dashboard
@@ -289,6 +291,20 @@ check_images up
 
 say "checking containment"
 check_containment
+
+# The control plane runs signup "allowlist" (e2e/config/control.json): the
+# fake providers' users are allowed through the real admin command, beside
+# the running server, as an operator does (ADR-0006 §7.2). carol at the
+# OIDC fake is left out, and bob-gh's address is unverified at the fake
+# GitHub, so that entry admits nobody: e2e/tests/specs/signup.spec.ts.
+say "allowing the harness's users (lem-control admin allow)"
+for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test"; do
+  # shellcheck disable=SC2086 # the provider and the address are two words
+  if ! "${COMPOSE[@]}" exec -T control lem-control admin allow $entry; then
+    echo "e2e: lem-control admin allow $entry failed" >&2
+    exit 1
+  fi
+done
 
 # One phase: a runner container, the requests it makes, its exit status.
 phase() {

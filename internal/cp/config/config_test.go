@@ -32,6 +32,7 @@ const goodFile = `{
   "origin_suffix": "u.example.org",
   "database_path": "/var/lib/lem/cp.db",
   "permit_key_file": "/var/lib/lem/permit.key",
+  "signup": "allowlist",
   "session": {"idle": "24h", "absolute": "72h"},
   "issuers": [
     {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem",
@@ -82,7 +83,7 @@ func TestLoadFile(t *testing.T) {
 }
 
 func TestEnvOnlyAndDefaults(t *testing.T) {
-	f := `{"issuers":[{"slug":"g","issuer":"https://accounts.example.com","client_id":"x"}]}`
+	f := `{"signup":"open","issuers":[{"slug":"g","issuer":"https://accounts.example.com","client_id":"x"}]}`
 	c, err := withFile(map[string]string{
 		config.EnvPublicOrigin: "https://lem.example.net:8443", config.EnvOriginSuffix: "lem.example.net",
 		config.EnvDatabasePath: "/d/cp.db", config.EnvPermitKeyFile: "/d/k.pem",
@@ -200,6 +201,31 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	}
 }
 
+// R-2 (ADR-0006 §7.2): signup is required and has no default, so a
+// configuration that does not say "allowlist" or "open" never starts a
+// control plane that admits anyone by accident.
+func TestSignUpIsRequired(t *testing.T) {
+	without := strings.Replace(goodFile, `  "signup": "allowlist",
+`, "", 1)
+	if without == goodFile {
+		t.Fatal("fixture lacks signup")
+	}
+	if _, err := withFile(nil, without); err == nil || !strings.Contains(err.Error(), "signup is required") {
+		t.Fatalf("SECURE: a configuration without signup loaded: %v", err)
+	}
+	for mode, want := range map[string]string{"allowlist": config.SignUpAllowlist, "open": config.SignUpOpen} {
+		c, err := withFile(nil, strings.Replace(goodFile, `"allowlist"`, `"`+mode+`"`, 1))
+		if err != nil || c.SignUp != want {
+			t.Fatalf("signup %s: %v %+v", mode, err, c)
+		}
+	}
+	c, _ := withFile(nil, goodFile)
+	c.SignUp = ""
+	if err := c.Validate(); err == nil {
+		t.Fatal("SECURE: Validate accepted a configuration without signup")
+	}
+}
+
 func TestUnrecognisedVariables(t *testing.T) {
 	got := config.Unrecognised([]string{
 		"LEM_PUBLIC_ORIGN=https://x", "LEM_PUBLIC_ORIGIN=https://y", "LEM_OIDC_CORP_CLIENT_SECRET=s",
@@ -258,6 +284,8 @@ func TestRefused(t *testing.T) {
 		"env contradicts file": {env: map[string]string{config.EnvPublicOrigin: "https://other.example.org"}, file: goodFile, want: "disagree"},
 		"bad duration":         {file: edit(`"24h"`, `"a day"`), want: "session idle"},
 		"origin port 443":      {file: edit(`"origin_suffix"`, `"origin_port": 443, "origin_suffix"`), want: "origin port"},
+		"signup unknown":       {file: edit(`"allowlist"`, `"invite"`), want: "signup"},
+		"signup empty":         {file: edit(`"allowlist"`, `""`), want: "signup is required"},
 		"duplicate issuer":     {file: edit(`"email_verified_trusted": true}`, `"email_verified_trusted": true}, {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem", "client_secret": "y"}`), want: "twice"},
 	}
 	for name, c := range cases {

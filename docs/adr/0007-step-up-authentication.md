@@ -334,7 +334,8 @@ Choices made where the text above is silent, and what was checked.
 - **N10. The allowlist binding (§3.1, A-01) is not built.** ADR-0006 R-2, the sign-up allowlist it
   amends, is not on trunk, and this branch does not build R-2. `email_verified_trusted` stays a
   per-issuer configuration field, set on Google and GitHub in the example, ready for it. A-01 is
-  R-2's test.
+  R-2's test. *Built with R-2 on 2026-11-28 (branch `feat/signup-allowlist`): ADR-0006 §15, notes
+  R2.2-R2.3; A-01 is `TestA01AllowlistBinding` in `internal/cp/admin`.*
 - **N11. Review 2's session-state notes** (store-layer refusal of a not fully authenticated session,
   the routing registry) need a session state, which this design does not have; they apply again
   if the optional passkey (Appendix A) is built. Its rotation rule holds: every step-up, of either

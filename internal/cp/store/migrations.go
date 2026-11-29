@@ -217,6 +217,31 @@ ALTER TABLE sessions ADD COLUMN created_agent TEXT NOT NULL DEFAULT '';
 -- each: by (tenant_id, type, at), so the read is bounded by the window.
 CREATE INDEX audit_events_tenant_type_at ON audit_events (tenant_id, type, at);
 `},
+	{6, "the sign-up allowlist", `
+-- ADR-0006 §7.2 (R-2), amended by ADR-0007 §3.1: who may sign up. An entry
+-- names its provider by issuer URL, the iss of the identities it admits (a
+-- slug is configuration and can be renamed). An (iss, sub) entry has its
+-- subject from the start. An email entry has a lower-case address and no
+-- subject until its first match, when a conditional update binds it to that
+-- identity; from then on only that (iss, sub) matches it, whatever email the
+-- provider asserts later. Emails are never used to link accounts.
+CREATE TABLE allowlist (
+	id         TEXT PRIMARY KEY,
+	issuer     TEXT NOT NULL,
+	email      TEXT,
+	subject    TEXT,
+	created_at INTEGER NOT NULL,
+	bound_at   INTEGER,
+	CHECK (email IS NOT NULL OR subject IS NOT NULL)
+) STRICT;
+CREATE UNIQUE INDEX allowlist_email ON allowlist (issuer, email);
+CREATE UNIQUE INDEX allowlist_subject ON allowlist (issuer, subject);
+-- Audit events about an entry name it by id, never by its email.
+ALTER TABLE audit_events ADD COLUMN allowlist_id TEXT;
+-- Refused sign-ups are kept to the newest audit.MaxSignUpRefusals, found
+-- by type.
+CREATE INDEX audit_events_type ON audit_events (type, id);
+`},
 }
 
 func checksum(m migration) []byte {
@@ -290,6 +315,20 @@ func applyOne(ctx context.Context, db *sql.DB, m migration) error {
 		return fmt.Errorf("store: migration %d: %w", m.version, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	// Another process (lem-control admin beside the server) may have applied
+	// it since migrate read the history: the transaction holds the write
+	// lock (_txlock=immediate), so this second look is the one that counts.
+	var sum []byte
+	switch err := tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE version = ?`,
+		m.version).Scan(&sum); {
+	case err == nil:
+		if string(sum) != string(checksum(m)) {
+			return fmt.Errorf("%w: version %d", ErrSchemaHistory, m.version)
+		}
+		return nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("store: migration %d: %w", m.version, err)
+	}
 	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
 		return fmt.Errorf("store: migration %d (%s): %w", m.version, m.name, err)
 	}
