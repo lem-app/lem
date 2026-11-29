@@ -30,6 +30,8 @@ set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test"
 mkdir -p "$OUT"
 rc=0
@@ -40,7 +42,8 @@ left() {
 }
 
 for sig in TERM KILL; do
-  project="lem-e2e-td$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+  # Named for this checkout, as e2e.sh names its runs (e2e-clean.sh --mine).
+  project="lem-e2e-$LEM_CHECKOUT_ID-td$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
   E2E_PROJECT="$project" E2E_PHASES=enroll E2E_PROJECTS=chromium E2E_OUT="$OUT/$sig" \
     bash scripts/e2e.sh >"$OUT/$sig.log" 2>&1 &
   pid=$!
