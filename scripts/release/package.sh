@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Builds every release asset of one commit (ADR-0005 §4), INSIDE the
+# pinned release-builder image only (docker/release.Dockerfile, or a test
+# image that pins the same Go image): never on a host. No network: the
+# source tree carries vendor/ (go mod vendor), and GOPROXY=off.
+#
+#   package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST]
+#
+#   SRC        the source tree: `git archive` of COMMIT plus vendor/
+#   OUT        an empty directory for the assets
+#   VERSION    X.Y.Z (no v)
+#   COMMIT     the 40-hex commit
+#   DATE       the commit's date, YYYY-MM-DD (UTC): the manifest's date
+#   EPOCH      the commit's time (SOURCE_DATE_EPOCH): every tar mtime
+#   DASHBOARD_DIST  the built dashboard (vite build): with it, the
+#              control-plane tarball is built too (ADR-0005 Q7)
+#
+# LEM_BUILD_TAGS: empty for a release. Test releases (the installer
+# harness) set lem_testkeys, which pins test keys only; scripts/release-
+# build.sh refuses to build with any tag (R-11).
+#
+# What it writes into OUT:
+#   lem-V-src.tar.gz            the source tree, which everything below is
+#                               then built from (extracted afresh)
+#   lem_V_linux_{amd64,arm64}.tar.gz
+#   lem-control_V_linux_amd64.tar.gz   (with DASHBOARD_DIST)
+#   install.sh                  the tree's, pinning the key the binary pins
+#   lem-release.txt             the manifest, UNSIGNED (signing is the
+#                               maintainer's ceremony, docs/release/README.md)
+#   SHA256SUMS                  of all of the above, for the CI comparison
+#
+# Reproducibility (ADR-0005 §4.3): CGO_ENABLED=0 GOTOOLCHAIN=local go build
+# -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -X main.version=V
+# -X main.commit=SHA"; tarballs by GNU tar --format=gnu --mtime=@EPOCH
+# --owner=0 --group=0 --numeric-owner, files listed explicitly in byte
+# order, modes set to 0644/0755, then gzip -n -9.
+# ---------------------------------------------------------------------------
+
+set -euo pipefail
+
+# The image writes the marker and sets the variable; a host has neither.
+if [ "${LEM_RELEASE_CONTAINER:-}" != 1 ] || [ ! -f /etc/lem-release-builder ]; then
+  echo "package.sh: runs only inside the release-builder image (/etc/lem-release-builder), never on a host" >&2
+  exit 2
+fi
+if [ $# -lt 6 ] || [ $# -gt 7 ]; then
+  echo "usage: package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST]" >&2
+  exit 2
+fi
+SRC="$(realpath "$1")"
+OUT="$(realpath "$2")"
+V="$3"
+COMMIT="$4"
+DATE="$5"
+EPOCH="$6"
+DASH="${7:-}"
+TAGS="${LEM_BUILD_TAGS:-}"
+
+die() { echo "package.sh: $*" >&2; exit 1; }
+[[ "$V" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?$ ]] || die "not a version: $V"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $COMMIT"
+[[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "not a date: $DATE"
+[[ "$EPOCH" =~ ^[0-9]{1,12}$ ]] || die "not an epoch: $EPOCH"
+case "$TAGS" in '' | lem_testkeys) ;; *) die "LEM_BUILD_TAGS may be empty or lem_testkeys, not $TAGS" ;; esac
+[ -d "$SRC/vendor" ] || die "$SRC has no vendor/ (go mod vendor)"
+[ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ] || die "$OUT must be an empty directory"
+
+export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off GOOS=linux
+export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="$EPOCH"
+umask 022
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+
+# tarball OUTFILE DIR [PREFIX]: the files under DIR (no directory entries),
+# byte-ordered, reproducibly; PREFIX/ is put before every name.
+tarball() {
+  local out="$1" dir="$2" prefix="${3:-}"
+  (cd "$dir" && find . -type f -printf '%P\n' | sort) >"$W/list"
+  [ -s "$W/list" ] || die "nothing to pack in $dir"
+  local xf=()
+  [ -n "$prefix" ] && xf=(--transform "s,^,$prefix/,")
+  tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner \
+    --no-recursion "${xf[@]}" -C "$dir" -T "$W/list" -cf - | gzip -n -9 >"$out"
+}
+# normalize DIR: directories 0755, files 0644, executables 0755.
+normalize() {
+  find "$1" -type d -exec chmod 0755 {} +
+  find "$1" -type f -perm /0111 -exec chmod 0755 {} +
+  find "$1" -type f ! -perm /0111 -exec chmod 0644 {} +
+}
+
+# ---- 1. the source asset, and the tree everything is built from ------------
+echo "==> source: lem-$V-src.tar.gz"
+cp -a "$SRC" "$W/src-in"
+normalize "$W/src-in"
+tarball "$OUT/lem-$V-src.tar.gz" "$W/src-in" "lem-$V"
+mkdir "$W/b"
+tar -xzf "$OUT/lem-$V-src.tar.gz" -C "$W/b"
+B="$W/b/lem-$V"
+cd "$B"
+
+LDFLAGS="-s -w -X main.version=$V -X main.commit=$COMMIT"
+build() { # GOARCH OUTPUT PACKAGE [tags]
+  GOARCH="$1" go build -mod=vendor -trimpath -buildvcs=false ${4:+-tags "$4"} -ldflags "$LDFLAGS" -o "$2" "$3"
+}
+
+# ---- 2. the tool, never tagged ---------------------------------------------
+GOARCH="$(go env GOHOSTARCH)" go build -mod=vendor -trimpath -buildvcs=false -o "$W/lem-release" ./internal/release/cmd/lem-release
+TOOL="$W/lem-release"
+
+# ---- 3. the agent binaries --------------------------------------------------
+for arch in amd64 arm64; do
+  echo "==> lem linux/$arch${TAGS:+ (tags $TAGS)}"
+  mkdir -p "$W/agent-$arch/units" "$W/agent-$arch/licenses"
+  build "$arch" "$W/agent-$arch/lem" ./cmd/lem "$TAGS"
+done
+host="$(go env GOHOSTARCH)"
+"$W/agent-$host/lem" version --formats >"$W/formats"
+keys="$("$W/agent-$host/lem" version --keys | tr '\n' ' ' | sed 's/ $//')"
+[ -n "$keys" ] || keys=none
+if [ -n "$TAGS" ]; then
+  "$W/agent-$host/lem" version | grep -q 'TEST BUILD' || die "a lem_testkeys build does not say it is one"
+else
+  if "$W/agent-$host/lem" version | grep -q 'TEST BUILD'; then die "a release build calls itself a test build"; fi
+fi
+
+# ---- 4. install.sh pins what the binary pins ---------------------------------
+cp "$B/install.sh" "$OUT/install.sh"
+chmod 0644 "$OUT/install.sh"
+if [ -n "${LEM_TEST_INSTALL_KEY:-}" ]; then
+  # Test releases only: install.sh pins the test key the test build pins.
+  [ -n "$TAGS" ] || die "LEM_TEST_INSTALL_KEY is for test-key builds only"
+  sed -i "s|^\trelease_key=''\$|\trelease_key='$LEM_TEST_INSTALL_KEY'|" "$OUT/install.sh"
+fi
+script_key="$("$TOOL" key-id -installsh "$OUT/install.sh")"
+[ "$script_key" = "$keys" ] ||
+  die "install.sh pins key $script_key, the binary pins $keys: pin the same key in both (docs/release/README.md, the key ceremony)"
+echo "==> release key: $keys"
+
+# ---- 5. licences and the agent tarballs ------------------------------------------
+mods() { # the non-main modules a package of this tree links, for both arches
+  for arch in "${@:2}"; do
+    GOARCH="$arch" go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps \
+      -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' "$1"
+  done | sort -u
+}
+# shellcheck disable=SC2046
+"$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$W/licenses-agent" $(mods ./cmd/lem amd64 arm64)
+for arch in amd64 arm64; do
+  d="$W/agent-$arch"
+  cp internal/agent/resources/internal/tmux/units/lem-agent.service \
+    internal/agent/resources/internal/tmux/units/lem-tmux.service \
+    internal/agent/resources/internal/tmux/units/tmux.conf "$d/units/"
+  cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
+  cp "$W"/licenses-agent/* "$d/licenses/"
+  printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
+  normalize "$d"
+  tarball "$OUT/lem_${V}_linux_${arch}.tar.gz" "$d"
+done
+names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_linux_arm64.tar.gz")
+
+# ---- 6. the control plane (ADR-0005 Q7: shipped, amd64) ---------------------------
+if [ -n "$DASH" ]; then
+  echo "==> lem-control linux/amd64"
+  [ -f "$DASH/index.html" ] || die "$DASH holds no built dashboard (index.html)"
+  d="$W/control"
+  mkdir -p "$d/share/runtime" "$d/licenses"
+  build amd64 "$d/lem-control" ./cmd/lem-control
+  cp -a "$DASH" "$d/share/dashboard"
+  cp -a internal/control/web/. "$d/share/runtime/"
+  rm -rf "$d/share/runtime/test" # the runtime's tests are not served
+  # shellcheck disable=SC2046
+  "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$d/licenses" $(mods ./cmd/lem-control amd64)
+  cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
+  printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
+  normalize "$d"
+  tarball "$OUT/lem-control_${V}_linux_amd64.tar.gz" "$d" "lem-control_${V}_linux_amd64"
+  names+=("lem-control_${V}_linux_amd64.tar.gz")
+fi
+
+# ---- 7. the manifest (unsigned) and the hashes ------------------------------------
+"$TOOL" manifest -version "$V" -commit "$COMMIT" -date "$DATE" -formats "$W/formats" \
+  -units internal/agent/resources/internal/tmux/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
+(cd "$OUT" && sha256sum -- * | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
+echo "==> $OUT:"
+cat "$OUT/SHA256SUMS"
