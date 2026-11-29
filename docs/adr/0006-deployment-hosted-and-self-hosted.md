@@ -182,12 +182,13 @@ and each end of a connection allocates once per relay URL it is given, whatever 
 
 What a tab costs, with production's two relay URLs (`turn:` and `turns:` on 443, which the harness
 now lists too; H1): relay only 4 (pion at both ends), 5 with Chromium, which opens a second `turns:`
-allocation; `auto` at most the browser's 2 (pion), and in the harness Chromium logged none for
-`auto` tabs that went direct.
+allocation (measured); `auto` the browser's only: pion 2 and Firefox 1 measured (Firefox 2 where it
+trusts the certificate), Chromium **unmeasured**: the harness logged none for `auto` tabs that went
+direct, and up to 3 if it gathers as for relay only. A real-machine measurement is open (Q6).
 
 | Setting | Value | Meaning |
 |---|---|---|
-| `user-quota` / `total-quota` | 16 / 160 | 8 `auto` tabs or 4 relay-only ones per user at once (3 relay-only in Chromium), with no reload residue. `total-quota` = `user-quota` × the users active at once (10 for the hosted alpha); at least 3 × `user-quota`, so one user cannot deny the rest, and under the relay port range (840) |
+| `user-quota` / `total-quota` | 16 / 160 | 4 relay-only tabs per user at once with pion at both ends, 3 in Chromium (5 each, measured); about 8 `auto` tabs with pion (2 each). Chromium's `auto` cost is unmeasured: the harness logged none; up to 3 per tab if it gathers as for relay only, which would be 5 `auto` tabs. No reload residue. `total-quota` = `user-quota` × the users active at once (10 for the hosted alpha); at least 3 × `user-quota`, so one user cannot deny the rest, and under the relay port range (840) |
 | `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 20 MB/s out per user (H6: 19.8 MB/s). A relayed 100 MiB took 205 s each way (H4) |
 | `bps-capacity` | unset | It reserves `max-bps` per allocation and refuses past it: at 125 MB/s a hidden second admission limit of 200 allocations. `total-quota` and `max-bps` already bound the server's rate |
 | `no-tcp-relay`, `max-allocate-lifetime` | on; 120 s (H2) | No RFC 6062 relaying. How long an abandoned allocation holds its user's quota: coturn caps every Allocate at 120 s, but a Refresh that asks for less than 600 s, or for nothing, gets 600 s; only a request of 600 s or more is capped [W27 `ns_turn_msg.c:1494-1510`, `ns_turn_server.c:2147-2150`]. So **up to 600 s** after such a Refresh. A CP restart makes each relayed tab reconnect once (§9.2): with 2 relayed tabs the user's new connections fit only if the old ones' allocations are freed when the dashboard closes them, which H2 measures |
@@ -220,9 +221,9 @@ instance seeds its file from the console figure. `NetworkOut` alarms and Budgets
 
 | [E] | Stage 1 | Stage 2 (Appendix C) |
 |---|---|---|
-| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 17 minutes |
-| Relay denied to everyone | 3 users' apps together, or 1 app through the stop | 3 users' apps together |
-| The stop fails | ~$155 a day per hostile user (20 MB/s out), ~$465 for three, until the alarms are acted on | $0 while the meter works; else as stage 1 |
+| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 8 minutes |
+| Relay denied to everyone | 10 users' apps together, or 1 app through the stop | 10 users' apps together |
+| The stop fails | ~$155 a day per hostile user (20 MB/s out), ~$465 for three, ~$1,550 a day for ten, until the alarms are acted on | $0 while the meter works; else as stage 1 |
 
 **Sign-up abuse.** A per-user cap is worth what an account costs: now the owner's `allow` (§7.2),
 so N is the allowlist. Before sign-up opens (§11.3), relay must cost more than an OIDC account: a
@@ -239,7 +240,7 @@ pool for new accounts, an allowance after an account age or a verified email, or
 | H5 | What rotating the secret without a restart ends | Not measured. A rotation changes every handle; allocations made before it keep running under the old ones (key and expiry are checked once), so a user can briefly hold up to twice the quota |
 | H6 | One user's harvested credentials: ≤ 16 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways | 16 allocations offered 40 MB/s in (2 × `max-bps` per socket, pion clients rather than `turnutils_uclient`): 9.80 MB/s out to the peer, 9.96 MB/s out to the clients, **19.77 MB/s out**, 1.24 MB/s per allocation. `SECURE:` `TestRelayEgressPerUser` (≤ 1.2 × 20 MB/s; 39.77 MB/s without `max-bps`) |
 | H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days | Step 8 |
-| H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (8 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM | R-8 |
+| H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (16 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM | R-8 |
 
 **What H1 and H2 changed (review relay-stage1-1, accepted).** At 8, with the host on TURN for every
 connection and Chromium leaving allocations behind at every page close, the cap counted open
@@ -789,19 +790,28 @@ Each question gives the default this ADR assumes, and what changes otherwise.
    half-allowance regions (Mumbai, Sydney, Jakarta, Malaysia, Hong Kong, São Paulo [W1]).
    *Otherwise:* only latency changes.
 6. **Relay caps per user, staged.** *Default:* **stage 1 now**: a per-user handle in the TURN
-   username, so coturn allows a user 2 relayed connections (8 allocations; 24 server-wide) at 5
-   Mbit/s per socket and direction; the 900 GB byte stop and the alarms bound cost. **Stage 2 before
+   username, so coturn allows a user 16 allocations (4 relay-only connections, 3 in Chromium, or
+   about 8 `auto` ones with pion; Chromium's `auto` cost is unmeasured, §3.6) and 160 server-wide,
+   at 5 Mbit/s per socket and direction; the 900 GB byte stop and the alarms bound cost. **Stage 2 before
    sign-up opens** beyond the allowlist or any paid tier: 20 GB per user per month, bytes in and out
    at both ends (a relayed 1 GB download counts 2-4 GB). **You accept, in stage 1:** no per-user
-   volume, so one user's app can use the server's month in about 12.5 h, relay off for everyone
-   until you act; three users' apps can hold every allocation; an inbound flood can trip the stop;
-   if the stop fails, about $2,300 a month per hostile user until the alarms are acted on; the handle
+   volume, so one user's app can use the server's month in about 6.3 h, relay off for everyone
+   until you act; ten users' apps can hold every allocation; an inbound flood can trip the stop;
+   if the stop fails, about $4,700 a month (~$155 a day) per hostile user until the alarms are acted on; the handle
    is a stable pseudonym in cleartext on UDP. *Otherwise:* (a) stage 2 now: about 1,500 lines and a
    log-parsing security control before any user exists, and its residuals (Appendix C): an app burns
-   its user's 20 GB in about 17 minutes, a stalled meter leaves running sessions uncapped until the
+   its user's 20 GB in about 8 minutes, a stalled meter leaves running sessions uncapped until the
    stop, fail-closed periods refuse relay to users behind symmetric NAT; (b) 10 or 50 GB in stage 2
-   (the stop then carries 66 or 16 users); (c) stop at 450 GB outbound and only alarm on inbound: a
+   (the stop then carries 52 or 15 users); (c) stop at 450 GB outbound and only alarm on inbound: a
    flood cannot turn relay off, at a risk of about $40 a month.
+   **Open before the hosted deploy (owner, 2026-11-29):** stage 1 keeps `user-quota` 16 and both relay
+   URLs for `auto` connections, so that users on networks that block UDP need not find "Relay only".
+   Step 9 measures Chromium's `auto` cost on a real machine (the harness logged none; up to 3 per
+   tab if it gathers as for relay only); then choose between (i) relay only after a direct attempt
+   fails (preferred: it fixes the cost and UDP-blocked users together; needs a second connection,
+   as Lem never restarts ICE), (ii) `auto` on the UDP `turn:` URL only (`turns:` for relay only or a
+   TLS retry; about 1 per Chromium `auto` tab, but `auto` fails where UDP is blocked), or (iii)
+   `user-quota` 24 (`total-quota` 240; about 30 MB/s out per hostile user, the stop in about 4.2 h).
 7. **Availability.** RPO 24 h and RTO about 30 minutes. A CP restart makes every open tab reconnect
    once, without a click, if it is over within a lease (D-1, fixed). Upgrades and reboots happen in a
    weekly window, for example Sunday 03:00 your time.
@@ -888,10 +898,10 @@ contract (the format changed after 4.6.2).
    warning listener closed) on: no report for 60 s (`seen_at` persisted; one interval of grace after
    a CP start); ≥ 5 mints in 5 minutes with `allocs` = 0; `unmapped` over 50 MB in 5 minutes.
 
-**Numbers.** 20 GB per user per month, in and out at both ends. With R = 8 × 4 × `max-bps` = 20
-MB/s, the overshoot O ≤ (F + TTL) × R + 8 × 4,095 × P is 1.45 GB at P = 1,500 B and 3.6 GB at 64 KB
-[A]; a legitimate user is cut within F, under 0.1 GB over. N × 23.6 GB fits under the stop for N ≤
-38, as the TURN bundle's 1 TB does not pool [W28]. The user sees "Relay this month: 3.2 of 20 GB,
+**Numbers.** 20 GB per user per month, in and out at both ends. With R = 16 × 4 × `max-bps` = 40
+MB/s, the overshoot O ≤ (F + TTL) × R + 16 × 4,095 × P is 2.8 + 0.1 ≈ 2.9 GB at P = 1,500 B and
+2.8 + 4.3 ≈ 7.1 GB at 64 KB [A]; a legitimate user is cut within F, under 0.4 GB over. N × 27.1 GB
+fits under the stop for N ≤ 33, as the TURN bundle's 1 TB does not pool [W28]. The user sees "Relay this month: 3.2 of 20 GB,
 resets 1 December" (`GET /v1/relay/usage`), then "Direct only: relay allowance used up". Cloudflare
 and Twilio meter per user without a cap; DERP caps rate [W30].
 

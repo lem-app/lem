@@ -52,7 +52,7 @@ other credential of the same user. The template bounds what they can do together
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. Each end allocates once per `turn:`/`turns:` URL it is given; with the two URLs above a relay-only connection holds 4 (5 with Chromium, which opens two `turns:` allocations) and an `auto` one the browser's only (at most 2; the machine gets STUN only). So 4 relay-only tabs, or about 8 `auto` ones, at once. A hostile app holds at most its own user's 16, so it can deny relay to that user only. |
+| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. Each end allocates once per `turn:`/`turns:` URL it is given; with the two URLs above a relay-only connection holds 4 with pion at both ends and 5 with Chromium, which opens two `turns:` allocations (both measured); an `auto` one holds the browser's only, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 4 relay-only tabs (3 in Chromium), or 5-8 `auto` ones, at once. A hostile app holds at most its own user's 16, so it can deny relay to that user only. |
 | `total-quota` | 160 | `user-quota` × the users active at once (10 here). Keep it at least 3 × `user-quota`, so no single user can deny the rest, and under the relay port range (840). |
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
 | no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
@@ -98,6 +98,10 @@ lifetime before `max-allocate-lifetime` caps it.
   it on a dedicated instance; browsers on restrictive networks often reach only TCP 443. Binding 443
   as coturn's non-root user needs `net.ipv4.ip_unprivileged_port_start` ≤ 443 (the harness sets it
   on coturn's container) or `CAP_NET_BIND_SERVICE`. Use 5349 if the host has something else on 443.
+- A certificate from a private CA works for machines too: the agent's `turns:` client (pion)
+  verifies against the system pool only, so the agent puts `LEM_CA_FILE` (or the `ca.pem` of
+  `lem install --ca-file`) into its system pool at start (`SSL_CERT_FILE`, unless already set; the
+  public roots stay, from the certificate directories). Browsers need the CA in their own store.
 - `cert` and `pkey` must name a certificate for the host name in the `turns:` URL. Renew it as you
   would any web certificate, then send coturn SIGUSR2, which reloads it.
 - TLS 1.0 and 1.1 and the DTLS listeners are off in coturn since 4.7.0 unless enabled; the template
