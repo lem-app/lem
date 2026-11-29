@@ -127,6 +127,7 @@ echo "==> bootstrap"
 mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget"
 printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
 printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
+chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl"
 # A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
 # the restricted cases.
 for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
@@ -162,7 +163,7 @@ hostile "a legacy Ed signature (R-02)" h-legacy "legacy algorithm"
 hostile "a trusted comment changed (global signature)" h-comment "trusted comment's signature does not verify"
 hostile "no tarball for this architecture (R-05)" h-no-arch "has no single lem_0.1.0_linux_"
 hostile "another version than asked for" h-other-version "is for version 0.2.0, not 0.1.0" LEM_VERSION=v0.1.0
-hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w, and minisign is not installed" PATH="$TOOLS/nossl"
+hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
 hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
