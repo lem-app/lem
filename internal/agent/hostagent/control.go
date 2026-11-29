@@ -467,7 +467,9 @@ func (c *ctrl) sendSnapshot() {
 		c.a.logf("control: inventory.snapshot: %v", err)
 		return
 	}
-	c.a.logf("control: inventory.snapshot seq %d sent (%d resources)", inv.Seq, len(items))
+	// Not "control:": that prefix marks a control-session event, which the
+	// probe reads as a session ending (TestControlChannelCannotBeTakenOver).
+	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
 }
 
 // onRevoke persists policy.revoke and then applies it to live leases,
