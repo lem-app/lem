@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Tests of the harness scripts' guards. CONTAINER ONLY: it plants dangerous
+# values (HOME, /, .., a symlink to HOME) for the output-directory guard,
+# and runs e2e-clean.sh for real against a fake `docker`. Run it through
+# scripts/harness-test.sh (docker/harness-test.Dockerfile), never directly.
+#
+#   1. output directories (lem_out_check, lem_out_dir, lem_fresh_out):
+#      refused values delete nothing; only marked directories are emptied;
+#   2. --stale's evidence (lem_checkout_gone): unreachable is not gone;
+#   3. every Docker listing fails closed: e2e-clean.sh (all modes), the
+#      image guard, the teardown, the runtime harness's foreign-run check;
+#   4. e2e-clean.sh --stale picks only checkouts shown to be gone;
+#   5. --mine refuses, even with --force, when another checkout runs in a
+#      chosen project;
+#   6. the image record comes from the build's metadata, and a tag moved
+#      right after the build is caught; a runner of another image is caught;
+#   and the runtime lock times out instead of waiting forever.
+# ---------------------------------------------------------------------------
+
+set -uo pipefail
+
+if [ "${LEM_HARNESS_TEST_CONTAINER:-}" != 1 ] || [ ! -f /.dockerenv ] || [ "$(id -u)" = 0 ]; then
+  echo "harness-test: runs only in its container, as a non-root user (scripts/harness-test.sh)" >&2
+  exit 2
+fi
+
+REPO=/work/repo
+cd "$REPO"
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1" >&2; fails=$((fails + 1)); }
+check() { # name, then a command that must succeed
+  local name="$1"
+  shift
+  if "$@"; then ok "$name"; else bad "$name"; fi
+}
+
+# ---- fakes ------------------------------------------------------------------
+BIN=/work/bin
+FAKE=/work/fake
+mkdir -p "$BIN" "$FAKE"
+cat >"$BIN/git" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = "rev-parse --show-toplevel" ] && { echo /work/repo; exit 0; }
+echo "fake git: $*" >&2; exit 1
+EOF
+# The fake docker answers from the files in $FAKE, logs every call, logs
+# every removal as REMOVAL, and fails the subcommands named in FAKE_FAIL
+# (ps, volume_ls, network_ls, image_ls, image_inspect, buildx_history, inspect).
+cat >"$BIN/docker" <<'EOF'
+#!/usr/bin/env bash
+F=/work/fake
+all="$*"
+key="$1"
+case "$1" in volume | network | image | buildx) key="$1_${2:-}" ;; esac
+echo "$all" >>"$F/calls"
+for f in ${FAKE_FAIL:-}; do
+  [ "$key" = "$f" ] && { echo "fake docker: $key fails" >&2; exit 1; }
+done
+# exec: like the real CLI, the listing dies of SIGPIPE when its reader quits.
+out() { [ -f "$F/$1" ] && exec cat "$F/$1"; exit 0; }
+case "$key" in
+  ps)
+    case "$all" in
+      *'{{.Names}}'*) out ps ;;
+      *working_dir*) out ps_wd ;;
+      *) out ps_ids ;;
+    esac ;;
+  volume_ls) case "$all" in *-q*) ;; *) out volumes ;; esac ;;
+  network_ls)
+    case "$all" in
+      *"label=org.lem.harness"*) out hnetworks ;;
+      *-q*) ;;
+      *) out networks ;;
+    esac ;;
+  image_ls)
+    case "$all" in
+      *dangling*) ;;
+      *"label=org.lem.checkout="*) ;;
+      *"label=org.lem.harness"*) out image_ids ;;
+      *) out tags ;;
+    esac ;;
+  image_inspect)
+    case "$all" in
+      *Config.Labels*) out images ;;
+      *'{{.Size}}'*) echo 0 ;;
+      *'{{.Id}}'*) awk -v t="${!#}" '$1 == t {print $2; f = 1} END {exit !f}' "$F/tagmap" ;;
+      *) grep -qxF -- "${!#}" "$F/digests" ;;
+    esac ;;
+  inspect) awk -v c="${!#}" '$1 == c {print $2, $3, $4; f = 1} END {exit !f}' "$F/containers" ;;
+  buildx_bake)
+    while [ $# -gt 0 ]; do [ "$1" = --metadata-file ] && cp "$F/metadata" "$2"; shift; done ;;
+  buildx_inspect) exit 1 ;;
+  buildx_*) ;;
+  compose)
+    case "$all" in
+      *"build --print"*) echo '{}' ;;
+      *down*) echo "REMOVAL: $all" >>"$F/calls" ;;
+    esac ;;
+  rm | volume_rm | network_rm | image_rm) echo "REMOVAL: $all" >>"$F/calls" ;;
+  *) ;;
+esac
+EOF
+chmod +x "$BIN/git" "$BIN/docker"
+export PATH="$BIN:$PATH"
+
+fake_reset() {
+  rm -f "$FAKE"/*
+  : >"$FAKE/calls"
+}
+removals() { grep -c '^REMOVAL' "$FAKE/calls" || true; }
+
+# shellcheck source=../lib/build.sh
+REPO_ROOT="$REPO" . "$REPO/scripts/lib/build.sh"
+
+# ---- 1. output directories --------------------------------------------------
+T=/tmp/ht
+mkdir -p "$T"
+# A sentinel in each place a refused value names: it must survive.
+plant() { mkdir -p "$1" && : >"$1/sentinel-$2"; }
+plant "$HOME" home
+plant "$REPO/e2e" checkout
+plant "$T/unmarked" unmarked
+ln -sfn "$HOME" "$T/to-home"
+ln -sfn "$HOME" "$REPO/e2e/to-home"
+ln -sfn / "$T/to-root"
+mkdir -p /work/srv && : >/work/srv/sentinel-outside
+refused() { # name, value
+  local out
+  if out="$(lem_fresh_out "$2" 2>&1)"; then bad "out: $1 ($2) refused  [accepted: $out]"; else ok "out: $1 ($2) refused"; fi
+}
+refused "HOME" "$HOME"
+refused "HOME, with a trailing slash" "$HOME/"
+refused "/" /
+refused "the checkout" "$REPO"
+refused ".. from the checkout" ..
+refused "the checkout's parent" /work
+refused "HOME's parent" /home
+refused "/tmp itself" /tmp
+refused "an empty value" ""
+refused "a symlink to HOME under /tmp" "$T/to-home"
+refused "a symlink to HOME inside the checkout" "$REPO/e2e/to-home"
+refused "a symlink to /" "$T/to-root"
+refused "a path through a symlink to HOME" "$T/to-home/sub"
+refused "outside the checkout and temp" /work/srv
+refused "an unmarked, non-empty directory" "$T/unmarked"
+check "out: nothing refused was deleted" \
+  test -f "$HOME/sentinel-home" -a -f "$REPO/e2e/sentinel-checkout" -a -f "$T/unmarked/sentinel-unmarked" -a -f /work/srv/sentinel-outside -a -L "$T/to-home"
+# HOME inside /tmp: /tmp/h and its parents are refused.
+(
+  HOME=/tmp/hh
+  plant "$HOME" h
+  lem_fresh_out /tmp/hh >/dev/null 2>&1 && exit 1
+  lem_fresh_out /tmp/hh/.. >/dev/null 2>&1 && exit 1
+  test -f /tmp/hh/sentinel-h
+) && ok "out: HOME under /tmp, and its parent, refused" || bad "out: HOME under /tmp, and its parent, refused"
+# Accepted: a new directory is made and marked, parents too; a marked one
+# is emptied; an empty unmarked one is adopted.
+d="$(lem_fresh_out "$T/new/a/b")"
+check "out: a new directory is made, marked, with its new parents" \
+  test "$d" = "$T/new/a/b" -a -f "$T/new/a/b/$LEM_OUT_MARKER" -a -f "$T/new/a/$LEM_OUT_MARKER" -a -f "$T/new/$LEM_OUT_MARKER"
+: >"$T/new/a/b/old-log"
+d="$(lem_fresh_out "$T/new/a/b")"
+check "out: a marked directory is emptied and marked again" test ! -e "$T/new/a/b/old-log" -a -f "$T/new/a/b/$LEM_OUT_MARKER"
+mkdir -p "$T/empty"
+check "out: an empty unmarked directory is adopted" bash -c '. scripts/lib/build.sh && lem_fresh_out /tmp/ht/empty >/dev/null && test -f /tmp/ht/empty/.lem-harness-out'
+(cd "$REPO" && d="$(lem_fresh_out e2e/out)" && test "$d" = "$REPO/e2e/out" -a -f "$REPO/e2e/out/$LEM_OUT_MARKER") &&
+  ok "out: a relative path inside the checkout" || bad "out: a relative path inside the checkout"
+check "out: lem_out_dir deletes nothing" bash -c ': >/tmp/ht/new/a/b/keep && . scripts/lib/build.sh && lem_out_dir /tmp/ht/new/a/b >/dev/null && test -f /tmp/ht/new/a/b/keep'
+
+# ---- 2. --stale's evidence --------------------------------------------------
+G=/tmp/gone
+mkdir -p "$G/parent" "$G/nogit" "$G/withgit/.git" "$G/locked/wt" "$G/pathlocked"
+chmod 000 "$G/locked" "$G/pathlocked"
+gone() { lem_checkout_gone "$1"; echo $?; }
+check "gone: parent searchable, path absent" test "$(gone "$G/parent/wt")" = 0
+check "gone: exists without .git" test "$(gone "$G/nogit")" = 0
+check "gone: exists with .git: not gone" test "$(gone "$G/withgit")" = 1
+check "gone: parent unsearchable: cannot tell" test "$(gone "$G/locked/wt")" = 2
+check "gone: path unsearchable: cannot tell" test "$(gone "$G/pathlocked")" = 2
+check "gone: parent missing: cannot tell" test "$(gone "$G/no-such-parent/wt")" = 2
+check "gone: relative: cannot tell" test "$(gone "relative/wt")" = 2
+check "gone: empty: cannot tell" test "$(gone "")" = 2
+
+# ---- 3. Docker listings fail closed -----------------------------------------
+# A live run of another checkout: project lem-e2e-aaaaaaaa-x-chromium.
+fixture_live() {
+  fake_reset
+  cat >"$FAKE/ps" <<'EOF'
+lem-e2e-aaaaaaaa-x-chromium-control-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e||e2e
+lem-e2e-aaaaaaaa-x-chromium-dns-1|running|lem-e2e-aaaaaaaa-x-chromium|/other/checkout/e2e||e2e
+EOF
+  printf 'lem-e2e-aaaaaaaa-x-chromium\n' >"$FAKE/volumes"
+  printf 'lem-e2e-aaaaaaaa-x-chromium\n' >"$FAKE/networks"
+  printf 'lem-e2e/control:dev-aaaaaaaa\n' >"$FAKE/tags"
+  printf 'sha256:1111\n' >"$FAKE/image_ids"
+  printf 'sha256:1111|/other/checkout|lem-e2e/control:dev-aaaaaaaa \n' >"$FAKE/images"
+}
+clean() { bash scripts/e2e-clean.sh "$@" </dev/null 2>&1; }
+
+fixture_live
+out="$(clean --yes)"
+code=$?
+check "clean: a live run of another checkout refuses the full clean" \
+  test "$code" -ne 0 -a "$(removals)" = 0
+grep -q "ANOTHER CHECKOUT" <<<"$out" || bad "clean: the refusal names another checkout"
+for f in ps volume_ls network_ls image_ls image_inspect; do
+  for mode in "" --mine --stale; do
+    for act in --yes --dry-run; do
+      fixture_live
+      # shellcheck disable=SC2086
+      out="$(FAKE_FAIL=$f clean $mode $act)"
+      code=$?
+      # Not every mode makes every listing (scoped modes skip the full tag
+      # list); a listing it makes must fail it, and nothing may go.
+      if grep -q "^${f/_/ }" "$FAKE/calls" || [ "$f" = ps ]; then
+        if [ "$code" -ne 0 ] && [ "$(removals)" = 0 ] && grep -q 'failed; refusing' <<<"$out" && ! grep -q 'will remove' <<<"$out"; then
+          ok "clean ${mode:-(full)} $act: a failing \`docker ${f/_/ }\` refuses, removes nothing"
+        else
+          bad "clean ${mode:-(full)} $act: a failing \`docker ${f/_/ }\` refuses, removes nothing  [rc=$code removals=$(removals)]"
+        fi
+      fi
+    done
+  done
+done
+# buildx history failing counts as a live build (only with a builder of ours:
+# here there is none, so the full clean must still not remove the live run).
+fixture_live
+: >"$FAKE/ps"
+out="$(FAKE_FAIL=buildx_history clean --yes)"
+check "clean: sanity: nothing live, the fake records removals" test "$(removals)" != 0
+
+# The image guard: a failing ps fails it.
+check "guard: lem_check_images fails when docker ps fails" \
+  bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=ps lem_check_images "" lem-e2e-x 2>/dev/null'
+# The teardown: a failing listing is a failed teardown, and removes nothing.
+fake_reset
+check "teardown: a failing listing fails it" bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=volume_ls lem_teardown_project lem-e2e-x 2>/dev/null'
+check "teardown: ... and removes nothing but compose's own down" test "$(grep '^REMOVAL' "$FAKE/calls" | grep -vc 'compose' || true)" = 0
+# The runtime harness's check for another checkout's lem-rt: fails closed,
+# and is not fooled by a long listing (no SIGPIPE path).
+fake_reset
+printf "d:%s\n" "$REPO/web/tests-runtime" >"$FAKE/ps_wd"
+check "rt: only this checkout's lem-rt running: not foreign" bash -c '. scripts/lib/build.sh; ! lem_foreign_running lem-rt /work/repo/web/tests-runtime'
+{ for i in $(seq 1 5000); do echo d:/other/checkout/web/tests-runtime; done; } >"$FAKE/ps_wd"
+# Under pipefail, as in runtime-e2e.sh.
+check "rt: another checkout's lem-rt running (long listing): foreign" bash -c 'set -o pipefail; . scripts/lib/build.sh; lem_foreign_running lem-rt /work/repo/web/tests-runtime'
+printf 'd:\n' >"$FAKE/ps_wd"
+check "rt: a lem-rt container without a compose directory: foreign" bash -c '. scripts/lib/build.sh; lem_foreign_running lem-rt /work/repo/web/tests-runtime'
+check "rt: docker ps failing: treated as in use" bash -c 'set -o pipefail; . scripts/lib/build.sh; FAKE_FAIL=ps lem_foreign_running lem-rt /work/repo/web/tests-runtime 2>/dev/null'
+# The runtime lock: held elsewhere, it is waited for at most WAIT seconds,
+# then refused (not waited for forever); free, it is taken.
+# -o: only flock itself holds it, so killing flock releases it.
+flock -o -x /tmp/rt.lock sleep 60 &
+holder=$!
+sleep 1
+start=$SECONDS
+timeout 30 bash -c '. scripts/lib/build.sh; lem_take_lock /tmp/rt.lock 2 "a test holder" >/dev/null 2>&1'
+code=$?
+check "rt lock: held elsewhere, refused after its timeout (not hung)" test "$code" = 1 -a $((SECONDS - start)) -lt 20
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+check "rt lock: free, taken" timeout 10 bash -c '. scripts/lib/build.sh; lem_take_lock /tmp/rt.lock 2 "nobody" >/dev/null'
+
+# ---- 4. --stale picks only checkouts shown to be gone -----------------------
+fake_reset
+cat >"$FAKE/images" <<EOF
+sha256:a1|$G/parent/wt|lem-e2e/control:dev-a1
+sha256:a2|$G/nogit|lem-e2e/control:dev-a2
+sha256:a3|$G/withgit|lem-e2e/control:dev-a3
+sha256:a4|$G/locked/wt|lem-e2e/control:dev-a4
+sha256:a5|$G/no-such-parent/wt|lem-e2e/control:dev-a5
+EOF
+printf 'sha256:a1\nsha256:a2\nsha256:a3\nsha256:a4\nsha256:a5\n' >"$FAKE/image_ids"
+out="$(clean --stale --dry-run)"
+tags="$(sed -n '/^image tags/,/^untagged/p' <<<"$out")"
+if grep -q 'dev-a1' <<<"$tags" && grep -q 'dev-a2' <<<"$tags" && ! grep -q 'dev-a[345]' <<<"$tags" &&
+  grep -A3 'cannot tell' <<<"$out" | grep -q "$G/locked/wt" && grep -A3 'cannot tell' <<<"$out" | grep -q "$G/no-such-parent/wt"; then
+  ok "stale: picks the gone checkouts only, and lists those it cannot tell about"
+else
+  bad "stale: picks the gone checkouts only, and lists those it cannot tell about"
+  echo "$out" >&2
+fi
+chmod 700 "$G/locked" "$G/pathlocked"
+
+# ---- 5. --mine --force and another checkout's container in lem-rt ----------
+fake_reset
+cat >"$FAKE/ps" <<'EOF'
+lem-rt-fakecp-1|exited|lem-rt|/work/repo/web/tests-runtime||runtime
+lem-rt-dns-1|running|lem-rt|/other/checkout/web/tests-runtime||runtime
+EOF
+out="$(clean --mine --force --yes)"
+code=$?
+check "mine: another checkout running in a chosen project refuses, even with --force" \
+  test "$code" -ne 0 -a "$(removals)" = 0
+
+# ---- 6. the image record comes from the build -------------------------------
+fake_reset
+cat >"$FAKE/metadata" <<'EOF'
+{
+  "a-tmux": {
+    "buildx.build.ref": "lem/lem0/x",
+    "containerimage.config.digest": "sha256:cfg1",
+    "containerimage.descriptor": {
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "digest": "sha256:man1"
+    },
+    "containerimage.digest": "sha256:man1",
+    "image.name": "lem-e2e/machine:t"
+  },
+  "dns": {
+    "containerimage.config.digest": "sha256:cfg2",
+    "containerimage.digest": "sha256:man2",
+    "image.name": "lem-e2e/dns:t,lem-e2e/dns:u"
+  }
+}
+EOF
+printf 'sha256:cfg1\nsha256:man2\n' >"$FAKE/digests"
+printf 'lem-e2e/machine:t sha256:cfg1\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2\n' >"$FAKE/tagmap"
+rec="$(lem_compose_build docker compose -f x 2>/dev/null)"
+check "build: IDs from the metadata (config digest, or manifest digest), every tag" \
+  test "$rec" = "$(printf 'lem-e2e/machine:t sha256:cfg1\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2')"
+printf 'lem-e2e/machine:t sha256:other\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2\n' >"$FAKE/tagmap"
+check "build: a tag moved right after the build fails it" bash -c '. scripts/lib/build.sh; ! lem_compose_build docker compose -f x >/dev/null 2>&1'
+# The runner check: a container made from a moved tag fails the guard.
+fake_reset
+printf 'c1\n' >"$FAKE/ps_ids"
+printf 'c1 /p-run lem-e2e/playwright:t sha256:old\n' >"$FAKE/containers"
+printf 'lem-e2e/playwright:t sha256:new\n' >"$FAKE/tagmap"
+check "guard: a runner of another image fails it" \
+  bash -c '. scripts/lib/build.sh; ! lem_check_images "lem-e2e/playwright:t sha256:new" p 2>/dev/null'
+
+echo "harness-test: $fails failed"
+[ "$fails" = 0 ]
