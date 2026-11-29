@@ -343,7 +343,8 @@ library when missing and lists exactly those it made, one per line, in the stagi
 directory directly in the library, records as made by the installer only marker lines that are one
 of those three paths (`adoptBootstrapDirs`); any other line is ignored. Without this, a first
 install through `install.sh` left `~/.local/lib/lem` and `~/.local/lib` behind after uninstall,
-since they existed before `lem install` ran (B3).
+since they existed before `lem install` ran (B3). As in B2, `~/.local` and `~/.local/lib` may be
+symlinks the user made; only a symlinked library is refused.
 
 **H5. Downloads.** curl with `--proto =https --proto-redir =https --tlsv1.2 --max-filesize`, or
 wget with `--https-only`; every file's size is checked after the download (wget cannot bound it

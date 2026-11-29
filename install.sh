@@ -98,7 +98,8 @@ main() {
 
 	# ---- what this run creates, so that a failure removes exactly that --
 	stage=''
-	made_dirs=''
+	lib=''
+	made_lib=no made_locallib=no made_local=no
 	staged_names='lem lem-release.txt lem-release.txt.minisig'
 	tarball=''
 	cleanup() {
@@ -113,10 +114,10 @@ main() {
 		fi
 		stage=''
 		# Directories this run made, innermost first, only if empty.
-		for d in $made_dirs; do
-			rmdir -- "$d" 2>/dev/null || true
-		done
-		made_dirs=''
+		[ "$made_lib" = no ] || rmdir -- "$lib" 2>/dev/null || true
+		[ "$made_locallib" = no ] || rmdir -- "$HOME/.local/lib" 2>/dev/null || true
+		[ "$made_local" = no ] || rmdir -- "$HOME/.local" 2>/dev/null || true
+		made_lib=no made_locallib=no made_local=no
 	}
 	trap 'cleanup; exit 130' INT TERM HUP
 
@@ -257,13 +258,18 @@ main() {
 
 	# ---- 3. staging, under HOME (never /tmp, which may be noexec) ---------
 	lib="$HOME/.local/lib/lem"
+	# ~/.local and ~/.local/lib may be symlinks the user made (a dotfiles
+	# checkout); the library itself never is (ADR-0005 implementation
+	# notes, B2). made_* say which of the three this run created.
+	[ ! -L "$lib" ] || die "$lib is a symlink; the installer never follows a symlink it did not make"
 	for d in "$HOME/.local" "$HOME/.local/lib" "$lib"; do
-		if [ -L "$d" ]; then
-			die "$d is a symlink; the installer never follows a symlink it did not make"
-		fi
-		if [ ! -e "$d" ]; then
+		if [ ! -e "$d" ] && [ ! -L "$d" ]; then
 			mkdir -- "$d" || die "cannot create $d"
-			made_dirs="$d $made_dirs"
+			case "$d" in
+			"$lib") made_lib=yes ;;
+			"$HOME/.local/lib") made_locallib=yes ;;
+			*) made_local=yes ;;
+			esac
 		fi
 		[ -d "$d" ] || die "$d is not a directory"
 	done
@@ -278,8 +284,11 @@ main() {
 	# The marker first: it lists the directories this run made, so that
 	# lem install can record them as the installer's (uninstall then
 	# removes them when empty, and nothing else).
-	for d in $made_dirs; do printf '%s\n' "$d"; done >"$stage/.lem-staging" ||
-		die "cannot write $stage/.lem-staging"
+	{
+		[ "$made_lib" = no ] || printf '%s\n' "$lib"
+		[ "$made_locallib" = no ] || printf '%s\n' "$HOME/.local/lib"
+		[ "$made_local" = no ] || printf '%s\n' "$HOME/.local"
+	} >"$stage/.lem-staging" || die "cannot write $stage/.lem-staging"
 
 	# ---- downloads -------------------------------------------------------
 	if [ -n "${LEM_DOWNLOAD_URL:-}" ]; then
