@@ -204,6 +204,85 @@ lem_checkout_gone() {
   return 2
 }
 
+# ---------------------------------------------------------------------------
+# Output directories. The scripts delete their output directory before a run
+# (E2E_OUT, RT_OUT may point anywhere), so:
+#   - the path, resolved (symlinks too), must be strictly inside this checkout
+#     or a temporary directory (/tmp, $TMPDIR, $RUNNER_TEMP), and must not
+#     be the checkout, $HOME, or a parent of either;
+#   - a directory is deleted only if it carries the marker LEM_OUT_MARKER,
+#     which these functions write into every directory they create; an
+#     unmarked directory is refused, never deleted (an empty one is adopted).
+# ---------------------------------------------------------------------------
+LEM_OUT_MARKER=.lem-harness-out
+
+# lem_out_check PATH prints PATH resolved, or fails saying why it is refused.
+lem_out_check() {
+  local p r root ok=0 home checkout
+  p="$1"
+  [ -n "$p" ] || { echo "lem: empty output directory" >&2; return 1; }
+  r="$(realpath -m -- "$p")" || { echo "lem: cannot resolve output directory $p" >&2; return 1; }
+  checkout="$(realpath -m -- "$LEM_CHECKOUT")"
+  home="$(realpath -m -- "${HOME:-/}")"
+  for root in "$checkout" /tmp "${TMPDIR:-}" "${RUNNER_TEMP:-}"; do
+    [ -n "$root" ] || continue
+    root="$(realpath -m -- "$root")"
+    [ "$root" = / ] && continue
+    case "$r" in "$root"/?*) ok=1 ;; esac
+  done
+  if [ "$ok" = 0 ]; then
+    echo "lem: refusing output directory $p ($r): not inside this checkout or a temporary directory" >&2
+    return 1
+  fi
+  for root in "$checkout" "$home"; do
+    case "$root/" in "$r"/*)
+      echo "lem: refusing output directory $p ($r): it is $root or a parent of it" >&2
+      return 1 ;;
+    esac
+  done
+  printf '%s\n' "$r"
+}
+
+# lem_out_dir PATH makes PATH (checked as above) exist, writing the marker
+# into every directory it creates, and prints it resolved. Deletes nothing.
+lem_out_dir() {
+  local r d missing=()
+  r="$(lem_out_check "$1")" || return 1
+  d="$r"
+  while [ ! -e "$d" ] && [ ! -L "$d" ]; do
+    missing=("$d" "${missing[@]}")
+    d="$(dirname -- "$d")"
+  done
+  for d in "${missing[@]}"; do
+    mkdir -- "$d" && : >"$d/$LEM_OUT_MARKER" || { echo "lem: cannot create $d" >&2; return 1; }
+  done
+  if [ ! -d "$r" ] || [ -L "$r" ]; then
+    echo "lem: refusing output directory $r: not a directory" >&2
+    return 1
+  fi
+  if [ ! -e "$r/$LEM_OUT_MARKER" ]; then
+    local entries
+    entries="$(ls -A -- "$r")" || { echo "lem: refusing output directory $r: cannot list it" >&2; return 1; }
+    if [ -z "$entries" ]; then
+      : >"$r/$LEM_OUT_MARKER" || return 1
+    else
+      echo "lem: refusing output directory $r: it exists, is not empty and has no $LEM_OUT_MARKER (not made by these scripts). Remove it yourself, or choose another." >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$r"
+}
+
+# lem_fresh_out PATH empties PATH for a run: checked as above, deleted only
+# if it carries the marker, then made again (marked). Prints it resolved.
+lem_fresh_out() {
+  local r
+  r="$(lem_out_dir "$1")" || return 1
+  [ -f "$r/$LEM_OUT_MARKER" ] || { echo "lem: $r lost its marker" >&2; return 1; }
+  rm -rf -- "$r" || return 1
+  lem_out_dir "$r"
+}
+
 # lem_builder creates Lem's builder if it does not exist yet.
 # The mark a builder created here carries (an environment variable of its
 # BuildKit container): LEM_BUILDER comes from the environment, so nothing

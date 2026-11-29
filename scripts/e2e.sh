@@ -50,10 +50,14 @@
 #
 # Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
 # overrides), this checkout's alone, so checkouts running at once never run
-# each other's code. Their IDs are recorded after the build (E2E_IMAGES,
-# handed to the lanes), and before `up` and every phase the run checks that
-# the tags still name those IDs and that every container runs them; if not,
-# it aborts rather than let compose recreate the topology from other images.
+# each other's code. Their IDs are taken from the build's own metadata
+# (E2E_IMAGES, handed to the lanes), and before `up`, before every phase and
+# on every phase's runner the run checks that the tags still name those IDs
+# and that every container runs them; if not, it aborts rather than let
+# compose recreate the topology from other images.
+#
+# The output directory (E2E_OUT, default e2e/out) is deleted before a run
+# only if these scripts made it (lem_fresh_out in scripts/lib/build.sh).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -194,8 +198,8 @@ serve_requests() {
   done
 }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+# The output directory: deleted only if these scripts made it (lib/build.sh).
+OUT="$(lem_fresh_out "$OUT")" || exit 1
 
 # The images, once per run, under this checkout's tags, with Lem's builder;
 # then what the rebuild left dangling goes, and the cache is kept bounded.

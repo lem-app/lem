@@ -29,11 +29,13 @@
 #
 # Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
 # it never touches the e2e harness. Those are fixed, so runs from several
-# checkouts take turns (a host-wide lock, RT_LOCK); the images are each
-# checkout's own (lem-rt-<name>:local-<checkout id>, or RT_TAG), checked
-# before `up` and the suite to be the IDs just built. Images are built with
-# network access; the run itself has none. Output: web/tests-runtime/out/
-# (or $RT_OUT).
+# checkouts take turns (a lock file, RT_LOCK, and a check on the daemon:
+# see below for what each covers); the images are each checkout's own
+# (lem-rt-<name>:local-<checkout id>, or RT_TAG), their IDs taken from the
+# build and checked before `up`, the suite and on its runner. Images are
+# built with network access; the run itself has none. Output:
+# web/tests-runtime/out/ (or $RT_OUT; deleted before a run only if these
+# scripts made it, see lem_fresh_out in lib/build.sh).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -82,8 +84,8 @@ check_containment() {
   done
 }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+# The output directory: deleted only if these scripts made it (lib/build.sh).
+OUT="$(lem_fresh_out "$OUT")" || exit 1
 
 say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder

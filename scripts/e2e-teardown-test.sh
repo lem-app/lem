@@ -32,8 +32,9 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test"
-mkdir -p "$OUT"
+# Made (and marked) as e2e.sh makes its output directories, so a later run
+# may delete it (lem_out_dir in lib/build.sh).
+OUT="$(lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test")" || exit 1
 rc=0
 
 # How many objects carry the project's label; "?" if a listing fails, which
