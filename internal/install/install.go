@@ -147,7 +147,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.enrollStep(opt.CP); err != nil {
 		return err
 	}
-	if err := s.startAgent(v, p[unitAgent]); err != nil {
+	if err := s.startAgent(v, agentUnitChanged); err != nil {
 		return err
 	}
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
