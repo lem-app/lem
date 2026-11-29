@@ -318,6 +318,26 @@ echo "==> reinstall"
 a0="$(agent_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "reinstall: lem install of the same version"; else bad "reinstall: lem install of the same version"; dump; fi
 check "reinstall: nothing restarted, nothing rewritten (I-03)" test "$(agent_pid)" = "$a0" -a "$(tmux_pid)" = "$t0" -a "$(tree_sum)" = "$s0"
+# S-2 (review installer-core-1): an agent that crash-looped into its start
+# limit before the user runs lem install again recovers. Not a test of
+# reset-failed: `systemctl --user enable --now` reloads the manager first,
+# and a reload rebuilds every unit with fresh start-limit counters
+# (systemd 249 and 252; notes §P). The agent is made to crash by a broken
+# enrollment.json, then the file is put back.
+ENR="$H/.local/state/lem/enrollment.json"
+cp -p "$ENR" /var/tmp/lemt-enrollment.json
+su -l "$U" -c "printf '{}\n' >$ENR" </dev/null
+su -l "$U" -c 'systemctl --user restart lem-agent.service' </dev/null 2>/dev/null
+for _ in $(seq 1 60); do [ "$(show lem-agent.service ActiveState)" = failed ] && break; sleep 1; done
+check "reinstall: the broken agent crash-looped into its start limit [$(show lem-agent.service ActiveState), restarts=$(show lem-agent.service NRestarts)]" \
+  test "$(show lem-agent.service ActiveState)" = failed
+cp -p /var/tmp/lemt-enrollment.json "$ENR"
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then
+  check "reinstall: an agent failed at its start limit is started again (S-2)" agent_on 0.1.0
+else
+  bad "reinstall: an agent failed at its start limit is started again (S-2)"
+  dump 20
+fi
 cp "$UNITS/lem-tmux.service" /var/tmp/lem-tmux.orig
 echo "# edited by the user" >>"$UNITS/lem-tmux.service"
 as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
@@ -393,6 +413,11 @@ if as_user "$H/.local/bin/lem" update --from "$REL/v0.5.0-format" --accept-forma
 else
   check "chain: the floor refuses the rollback across the format change (I-10)" said "cannot roll back across a format change"
 fi
+# §8.3: after the refusal the failed version, the only binary that reads
+# those files, is started again. It hit its start limit seconds ago, and
+# nothing reloads the manager in between, so only reset-failed lets that
+# start through.
+check "chain: the failed 0.5.0 was started again after the refusal (reset-failed, I-10)" bash -c "! grep -q 'starting it again failed' $OUT"
 check "chain: the failed 0.5.0 stays current; state.json keeps schema 2" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.5.0 && grep -q '\"schema\": 2' $H/.local/state/lem/state.json"
 check "chain: lem status (0.2.0's binary) says why" bash -c \

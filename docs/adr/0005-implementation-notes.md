@@ -716,6 +716,32 @@ accident, which hid whether `reset-failed` works. `health` now returns `ErrUnhea
 `TestHealthFailsAtOnceWhenTheAgentFailed` (planted: without the case the update takes the full
 60 s); the lifecycle case also checks that the crash rollback finishes in under 50 s.
 
+**`reset-failed` on real systemd: where it matters, and where it does not** (plant run
+46263101947: with the rollback's `reset-failed` removed the suite still passed, 65/0, on all three).
+A `daemon-reload` rebuilds every unit: `manager_reload` serializes, clears all units, enumerates
+them from disk and deserializes (`src/core/manager.c`), and the unit serialization does not carry
+the start rate limit (`src/core/unit-serialize.c`, v252.39; the same in v249). The reload keeps a
+unit `failed` but gives it fresh start-limit counters. And `systemctl --user enable` always
+reloads the manager unless `--no-reload` (`src/systemctl/systemctl-enable.c`, v249.11). So:
+
+| Call | Preceded by a reload | On systemd 249/252 |
+|---|---|---|
+| the update's restart (S-2) | yes, the update's `daemon-reload` | redundant |
+| the rollback's start (I-11) | yes, the rollback's `daemon-reload` | redundant |
+| `lem install`'s start of a stopped agent | yes, `enable --now` reloads | redundant |
+| **the start after a refused floor (§8.3, I-10)** | **no** (stop, floor, start) | **needed**: the failed version hit its limit seconds earlier |
+
+The three redundant calls stay, as defence in depth: they cost nothing, clear the `failed` state
+explicitly, and do not rely on a reload's side effect that a later systemd could change (by
+serializing the limit). They are covered by the unit tests over the fake, which models start limits
+without reloads (`TestUpdateResetsAFailedAgent`, `TestRollbackOnCrash`), and not by the lifecycle
+suite, which cannot show them on these systemd versions. The lifecycle plant `reset-failed` now
+removes the floor path's call; the case "the failed 0.5.0 was started again after the refusal
+(reset-failed, I-10)" requires the update's output not to say "starting it again failed". The
+lifecycle suite also gained S-2's scenario for `lem install` (an agent crash-looped into its limit
+before the user re-runs `lem install` recovers); it tests the recovery, not `reset-failed`, for
+the reason above.
+
 **The product bug, systemd 249.** systemd 249's `systemd-analyze --user verify` runs a test
 manager that sets up its private bus unconditionally (`bus_init_private`, `src/core/dbus.c` at
 v249.11): it unlinks and rebinds `$XDG_RUNTIME_DIR/systemd/private`, then exits. Run against the
