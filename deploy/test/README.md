@@ -57,7 +57,9 @@ seeded count); renewal reloads nginx and coturn when, and only when, the certifi
 previous certificate back; `lem-acme-account` on the TURN host with its addresses from the metadata;
 coturn's `turns:` on 443 under no-new-privileges with no capability in effect (NoNewPrivs 1, CapEff 0,
 CapBnd NET_BIND_SERVICE), refused on Ubuntu's floor 1024, and `lem-up` refusing that floor; a `--fresh`
-after a stranded one, or killed mid-lego, leaves the certificate in place; the
+after a stranded one, or killed mid-lego, leaves the certificate in place, and one whose own restore
+fails still says "NOT back ... by hand"; a port floor above 443 is a self-check warning on the TURN
+host; the
 restore gate at boot (a new instance id keeps nginx and lem-control down until `lem-restore`; the
 same id leaves it open; with cloud-init's id gone the gate closes and `lem-gate-boot --same-instance`
 reopens it when the metadata service names the recorded instance, and refuses on a new one); the

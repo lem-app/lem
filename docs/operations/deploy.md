@@ -156,7 +156,7 @@ if `LEM_TURN_ALLOWED_PEERS` must ever allow the instance's own private address, 
 on the host becomes a relay target, so this list must stay this short). Also on the TURN instance:
 
 ```sh
-sysctl net.ipv4.ip_unprivileged_port_start            # 443 (provision.sh; lem-up refuses above it)
+sysctl net.ipv4.ip_unprivileged_port_start            # 443 (provision.sh; lem-up refuses above it, the self-check warns)
 sudo grep -E '^(NoNewPrivs|CapEff|CapBnd)' /proc/$(pgrep -x turnserver)/status
 #   NoNewPrivs 1, CapEff 0000000000000000, CapBnd 0000000000000400 (NET_BIND_SERVICE, only so it can exec)
 sudo ss -xlp | grep -F ' @'                           # abstract UNIX sockets
