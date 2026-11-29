@@ -704,6 +704,17 @@ The lifecycle phase boots only on GitHub's hosted runners (this machine's root i
 | 46257857425 | **Ubuntu 22.04: after `lem install`'s `systemd-analyze --user verify`, every `systemctl --user` fails "Failed to connect to bus"** | **product** | below |
 | 46257857425 | Debian: S-05 expected `Result=start-limit-hit`; systemd 252 reports an automatic restart that hits the limit as `Result=exit-code` ("Start request repeated too quickly") | harness (the expectation) | check the outcome: failed, and no further restart for 6 s. **[amend]** S-05's "`Result=start-limit-hit`" |
 | 46257857425 | the first failure's diagnostics: `diag` was called before it was defined | harness | defined before the cases |
+| 46260845884 (plants) | `health-always` caught, but under the case's other name ("an update to a release that exits at once fails"), not the one the plant names | harness (case naming) | one case name for both ways the crash case fails |
+| 46260845884 (plants) | **`reset-failed` not caught: the suite passed with it removed.** The health check waited out its 60 s timeout on a unit already `failed` at its start limit, so the rollback's start came after `StartLimitIntervalSec=60` had expired and systemd let it through | **product** (the health check) | below; and `installer-plant.sh` no longer exits silently when a run has no FAIL line |
+
+**The health check now fails at once on a failed unit.** With `Restart=on-failure`, a crashing
+agent is `activating (auto-restart)` between attempts and `failed` only when no restart is coming
+(its start limit, or an exit status in `RestartPreventExitStatus`). Waiting out 60 s then gained
+nothing, delayed every rollback by a minute, and let the rollback's start escape the start limit by
+accident, which hid whether `reset-failed` works. `health` now returns `ErrUnhealthy` as soon as
+`ActiveState=failed`; a crash-looping release is rolled back after about 10 s, inside the window.
+`TestHealthFailsAtOnceWhenTheAgentFailed` (planted: without the case the update takes the full
+60 s); the lifecycle case also checks that the crash rollback finishes in under 50 s.
 
 **The product bug, systemd 249.** systemd 249's `systemd-analyze --user verify` runs a test
 manager that sets up its private bus unconditionally (`bus_init_private`, `src/core/dbus.c` at

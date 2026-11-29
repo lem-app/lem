@@ -357,11 +357,21 @@ check "chain: the rollback re-rendered 0.2.0's units over 0.3.0's" bash -c "! gr
 check "chain: 0.3.0 is kept, marked failed" bash -c "test -x $LIB/0.3.0/lem && grep -A1 '\"0.3.0\"' $LIB/install.json | grep -q '\"failed\": true'"
 check "chain: the shell survived (I-12)" alive
 
+# One case name for every way this can go wrong (the planted-defect run
+# names it): the update must fail, and say it rolled back. The health check
+# fails as soon as 0.4.0 hits its start limit (about 10 s), so the
+# rollback's start falls inside the 60 s start-limit window: without its
+# reset-failed, systemd refuses it ("start request repeated too quickly").
+crash_start=$SECONDS
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.4.0-crash"; then
-  bad "chain: an update to a release that exits at once fails"
+  bad "chain: a crash-looping 0.4.0 is rolled back (I-11)  [the update reported success]"
+  dump
 else
   check "chain: a crash-looping 0.4.0 is rolled back (I-11)" said "rolled back to 0.2.0"
+  said "rolled back to 0.2.0" || dump 30
 fi
+check "chain: ... within the start-limit window, not after the 60 s health timeout ($((SECONDS - crash_start)) s)" \
+  test "$((SECONDS - crash_start))" -lt 50
 check "chain: after the crash, current 0.2.0 and the old agent healthy" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
 check "chain: lem status reports the failed update" bash -c \
   "su -l $U -c '~/.local/bin/lem status' </dev/null | grep -q 'update to 0.4.0 failed'"

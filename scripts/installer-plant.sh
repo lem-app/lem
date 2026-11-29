@@ -111,7 +111,9 @@ LEM_INSTALLER_OUT="$OUT" scripts/installer-test.sh "$DISTRO" >"$LOG" 2>&1
 rc=$?
 set -e
 restore "$FILE"
-fails="$(grep -E '^(FAIL|  \[[a-z0-9]+\] FAIL) ' "$LOG" | sed 's/^  \[[a-z0-9]*\] //' | sort -u)"
+# No FAIL line at all (the plant changed nothing the suite sees) is a
+# result, not an error: grep's status must not end the script.
+fails="$({ grep -E '^(FAIL|  \[[a-z0-9]+\] FAIL) ' "$LOG" || true; } | sed 's/^  \[[a-z0-9]*\] //' | sort -u)"
 echo "==> the run exited $rc; its FAIL lines:"
 printf '%s\n' "${fails:-  (none)}"
 if ! grep -qF -- "FAIL $WANT" "$LOG"; then
