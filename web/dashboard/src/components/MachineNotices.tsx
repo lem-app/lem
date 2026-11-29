@@ -37,7 +37,7 @@ export function MachineNotices({ notices }: { notices: MachineNotice[] }) {
   if (notices.length === 0) return null;
   return (
     <Alert className="mb-4" data-testid="machine-notices">
-      <ul className="flex flex-col gap-1" aria-label="Machines added or re-keyed">
+      <ul className="flex flex-col gap-1" aria-label="Recent machine changes">
         {notices.map((n) => (
           <li key={`${n.machine_id}-${n.at}`}>{noticeText(n)}</li>
         ))}

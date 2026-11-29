@@ -105,7 +105,7 @@ describe('the machine banner (ADR-0007 §3.4, B-01)', () => {
         ]}
       />,
     );
-    const items = within(screen.getByRole('list', { name: 'Machines added or re-keyed' })).getAllByRole(
+    const items = within(screen.getByRole('list', { name: 'Recent machine changes' })).getAllByRole(
       'listitem',
     );
     expect(items.map((i) => i.textContent)).toEqual([

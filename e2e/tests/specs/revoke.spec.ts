@@ -118,7 +118,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(notice, `${SECURE} no notice for the machine added`).toMatchObject({ kind: 'added', alias: MACHINES.b });
   expect(notice?.network ?? '').toMatch(/^172\.30\.\d+\.0\/24$/);
   await page.goto(D);
-  const banner = page.getByRole('list', { name: 'Machines added or re-keyed' });
+  const banner = page.getByRole('list', { name: 'Recent machine changes' });
   await expect(banner.getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` }), `${SECURE} the banner does not show the machine added`).toHaveCount(2);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
   await staleCtx.close();
