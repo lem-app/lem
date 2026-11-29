@@ -120,8 +120,8 @@ ran (so every engine, and `revoke`, are covered).
 
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
-only `restart|stop|start` of `a-agent`, `b-agent`, `edge-agent` and
-`control`, and `reenrol b-agent` (machine b's state directory moved aside, as
+only `restart` of `a-agent`, `b-agent`, `edge-agent` and `control`,
+`stop|start` of `a-agent`, `b-agent` and `control`, and `reenrol b-agent` (machine b's state directory moved aside, as
 the agent's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
@@ -173,9 +173,10 @@ those listed under *Skips*.
 | `enroll` | both machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
 | `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted |
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
-| `signout` | the host closes the live terminal within seconds; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
+| `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
+| `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
-| `revoke` | the owner removes machine b with a terminal open: the terminal closes within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+| `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
 

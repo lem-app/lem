@@ -49,7 +49,8 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface Api {
   me(): Promise<MeResponse | null>;
-  machines(): Promise<MachineListResponse>;
+  /** signal: aborts the request (a caller's own timeout). */
+  machines(opts?: { signal?: AbortSignal }): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
@@ -72,6 +73,7 @@ export class HttpApi implements Api {
     expect: K | null,
     okStatus: number,
     body?: { name: string; value: object },
+    signal?: AbortSignal,
   ): Promise<HttpBodies[K] | null> {
     const init: RequestInit = {
       method,
@@ -82,6 +84,7 @@ export class HttpApi implements Api {
         : { Accept: 'application/json' },
     };
     if (body) init.body = encodeHttp(body.name, body.value);
+    if (signal) init.signal = signal;
     const res = await this.fetch(path, init);
     const text = await res.text();
     if (text.length > MAX_BODY) throw new Error('response too large');
@@ -111,8 +114,8 @@ export class HttpApi implements Api {
     }
   }
 
-  async machines(): Promise<MachineListResponse> {
-    return must(await this.call('GET', '/v1/machines', 'machine.list.response', 200));
+  async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
+    return must(await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, opts.signal));
   }
 
   async resources(machineId: string): Promise<ResourceListResponse> {

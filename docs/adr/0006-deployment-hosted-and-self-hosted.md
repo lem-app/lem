@@ -126,7 +126,7 @@ would also have to listen on a Unix socket, which needs code.
 
 HA would need a shared database **and** a shared hub, because an agent's control socket and a
 browser's signaling socket must meet in one process. Neither exists. A restart drops every live
-connection at once (§9.2). Losing the instance means a restore (§9.1), with an RPO of 24 h or less and
+connection's routing, and every open tab reconnects once it is back (§9.2). Losing the instance means a restore (§9.1), with an RPO of 24 h or less and
 an RTO of about 30 minutes [E] (Q7).
 
 ### 3.5 Cost
@@ -164,7 +164,7 @@ is a stable pseudonym in cleartext on UDP 3478 (`turns:` hides it); Synapse send
 |---|---|---|
 | `user-quota` / `total-quota` | 8 / 24 | 2 relayed connections per user (H1); 3 users at full concurrency, so one cannot deny the rest |
 | `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 10 MB/s out per user. A relayed 100 MB takes about 160 s |
-| `no-tcp-relay`, `max-allocate-lifetime` | on; 120-300 s, by H2 | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota |
+| `no-tcp-relay`, `max-allocate-lifetime` | on; 120-300 s, by H2 | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota. A CP restart makes each relayed tab reconnect once (§9.2): with 2 relayed tabs the user's new connections fit only if the old ones' allocations are freed when the dashboard closes them, which H2 measures |
 
 **What stage 1 gives:** per-user concurrency and rate; a hostile app can deny relay only to its own
 user. **Not a monthly volume per user:** at 20 MB/s in and out, one user's app can use up the
@@ -193,7 +193,7 @@ pool for new accounts, an allowance after an account age or a verified email, or
 | | Measures |
 |---|---|
 | H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs |
-| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime` |
+| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime`. Also: a CP restart with one user's 2 relayed tabs open: does each tab's automatic reconnect get relay (the dashboard closes the old connection first; pion sends a zero-lifetime Refresh on close), or is the second refused until the old allocations expire (§11.2) |
 | H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay |
 | H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs |
 | H5 | What rotating the secret without a restart ends |
@@ -504,17 +504,19 @@ would race production's renewals.
 
 ### 9.2 Restarts and upgrades
 
-**A CP restart today:** (1) `Hub.Close` sends 4000 to every socket [V `main.go:106-111`,
-`hub.go:281-299`]. (2) The dashboard's `onclose` synthesizes `connection.closed{failed}` for every
-`cid` at once [V `web/dashboard/src/api/signaling.ts:73-80`]. (3) Each connection posts `close` to
-its frame, which tears down the peer connection [V
-`web/dashboard/src/runtime/connection.ts:312-321`, `:381-388`;
-`internal/control/web/lem-frame.js:280-283`]. (4) Each connection spends its one capped automatic
-reconnect while the CP is still down, and that reconnect fails.
+**A CP restart** (as fixed for D-1, §11.2): (1) `Hub.Close` sends 4000 to every socket [V
+`main.go:106-111`, `hub.go:281-299`]. (2) The dashboard keeps every frame: the data channel is peer
+to peer, and each host keeps its connections until their leases lapse (≤ 300 s). Terminals and
+apps keep working while the CP is down. (3) The dashboard reopens signaling with backoff (0.5 s
+doubling to 8 s), and agents reconnect with theirs. (4) Once signaling is open and a connection's
+machine is listed online (checked within 0-2 s of the socket opening, so tabs spread out), that
+connection reconnects once, without a click, spending one of its capped automatic reconnects; a
+permit refused `rate_limited` or `unavailable` is not spent, and the connection waits again. A
+terminal re-attaches to the same tmux session; an app frame's open requests fail once. [V
+`web/dashboard/src/runtime/connection.ts`, ADR-0002 notes N.12.]
 
-**Every open terminal and app tab therefore drops at once and needs a click.** tmux keeps the shell,
-and agents reconnect with backoff. This is defect **D-1** (§11.2). Backgrounding an iOS tab has the
-same effect, and step 9 records it.
+A restart that lasts longer than a lease ends the connections on their hosts first, and each tab
+then needs a click. Backgrounding an iOS tab can still drop its connection, and step 9 records it.
 
 Also lost in a restart: in-flight operation results (a retry with the same key returns them,
 ADR-0004 §3.4); queued revocations, which are dropped at 300 s anyway [V `hub.go:318-328`];
@@ -609,19 +611,41 @@ second environment or a second operator.
 
 ### 11.2 Code defect recorded for scheduling
 
-**D-1.** On a signaling close, the dashboard ends every connection at once, and spends its automatic
-reconnect while signaling is still down [V `signaling.ts:73-80`, `connection.ts:312-321`].
+**D-1. Fixed** (ADR-0002 implementation notes N.12). On a signaling close, the dashboard ended
+every connection at once, and spent its automatic reconnect while signaling was still down [V, before
+the fix, `signaling.ts:73-80`, `connection.ts:312-321`].
 
 The CP keeps no connection across the close either: it forgets the connections of a closed socket
-[V `hub.go:356-360`], and a restarted CP holds no records at all. Keeping a connection would need a
-CP change, such as leases tied to the session or adoption of a `cid`. The cheap fix is in the
-dashboard: reconnect signaling with backoff, and spend the reconnect only once
-signaling is open again. ADR-0002 notes L32/R2-5 then need to say "within 300 s" for the CP side, as
-opposed to "at once".
+[V `browser.go` `browserGone`, `hub.go` `extendLeases`], and a restarted CP holds no records at all.
+Keeping a connection would need a CP and wire change, such as leases tied to the session or adoption
+of a `cid`. The fix is the cheap one, in the dashboard: frames stay up while signaling is lost,
+signaling reopens with backoff, and each connection spends its reconnect only once signaling is open
+again and its machine is online. ADR-0002 note L32 now says that the CP side ends a closed socket's
+connections within 300 s, and that the dashboard's reconnect is what keeps terminals.
+
+What remains: the reconnect is a short interruption, not a seamless one (a terminal redraws; an app
+frame's open requests fail); a restart longer than a lease still needs a click; and a session ended,
+or a machine removed, while a page has no signaling is not relayed to the host for that page's
+connections, so a frame that ignores the dashboard's `close` keeps its connection until the lease, as
+before the fix, while an honest one ends at the dashboard's next check (about 15 s; about 60 s in a
+hidden tab, ADR-0002 N.12). The CP change that closes that gap is in §11.3.
+
+**Relay under the per-user cap (§3.6).** Each relayed tab reconnects once. The old connection is
+closed before the new permit is asked for, so with 2 relayed tabs the new allocations fit only if a
+closed connection frees its allocations at once. If they linger to their expiry, the user needs about
+twice the quota for that long, and the second tab's relay is refused: coturn refuses it, not the CP,
+so the handshake fails on the host and that tab needs a click once the old allocations expire. The
+dashboard does not retry it, since it cannot tell a relay refusal from any other failed handshake
+(ADR-0002 N.12). H1/H2 measure it.
 
 ### 11.3 Later
 
 **For P7's gate:** R-7, the `selfhost` lane, including the non-443 port test (§8.2).
+
+**Follow-up from D-1 (§11.2; ADR-0002 notes N.12):** the CP keeps a closed signaling socket's
+connection records, not extended, until their leases lapse, so that a sign-out or a machine removal
+during a browser-side blip reaches the host by `policy.revoke` within seconds, whatever the frame
+does. A CP change without a wire change; no help across a CP restart.
 
 **Before sign-up opens beyond the allowlist:** PLAN's per-prefix share of the handshake cap;
 per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier); relay cost for
@@ -635,7 +659,7 @@ AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if 
 request, and never re-authenticates on demand [W11]. Microsoft's personal accounts are not
 documented to carry `auth_time` [W26]. ADR-0002 §4 should record which issuers can do step-up, and
 how (R-3). **ADR-0002 §3/§12 assume coturn shares nothing with the CP.** Co-location breaks that
-(§3.3). **ADR-0002 notes L32/R2-5 against the dashboard:** D-1. **ADR-0003 §8.1/§8.3 against the
+(§3.3). **ADR-0002 notes L32/R2-5 against the dashboard:** D-1, fixed (§11.2). **ADR-0003 §8.1/§8.3 against the
 harness terminator:** 64 KB header lines, no `Cookie` stripping, and `$host` drops the port (§4.3).
 **ADR-0003 §12's PSL listing against the startup check** that refuses a public suffix (L4, [V
 `config.go:489-492`]). The list is compiled in via `x/net`, so a listing breaks startup only at the
@@ -698,10 +722,10 @@ Each question gives the default this ADR assumes, and what changes otherwise.
    stop, fail-closed periods refuse relay to users behind symmetric NAT; (b) 10 or 50 GB in stage 2
    (the stop then carries 66 or 16 users); (c) stop at 450 GB outbound and only alarm on inbound: a
    flood cannot turn relay off, at a risk of about $40 a month.
-7. **Availability.** RPO 24 h and RTO about 30 minutes. Every CP restart drops open tabs until D-1
-   is fixed. Upgrades and reboots happen in a weekly window, for example Sunday 03:00 your time.
-   *Default:* accept, with the window you name. *Otherwise:* D-1 becomes blocking, or Litestream
-   comes forward.
+7. **Availability.** RPO 24 h and RTO about 30 minutes. A CP restart makes every open tab reconnect
+   once, without a click, if it is over within a lease (D-1, fixed). Upgrades and reboots happen in a
+   weekly window, for example Sunday 03:00 your time.
+   *Default:* accept, with the window you name. *Otherwise:* Litestream comes forward.
 8. **When does sign-up open beyond the allowlist?** *Default:* not before §11.3's "before sign-up
    opens" items are done and the domain question is decided. *Otherwise:* those items move into
    §11.1.
