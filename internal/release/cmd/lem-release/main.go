@@ -1,0 +1,419 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Command lem-release is the release pipeline's own tool (ADR-0005 §4,
+// §5.4). It is never shipped; it runs inside the pinned release-builder
+// container (docker/release.Dockerfile) and in the release workflows.
+//
+//	lem-release licenses -vendor DIR -goroot DIR -o DIR MODULE...
+//	lem-release manifest -version V -commit SHA -date D -formats FILE -units DIR -dir DIR -o FILE NAME...
+//	lem-release verify (-pinned | -pub FILE) [-list] DIR
+//	lem-release key-id (-pub FILE | -installsh FILE)
+//
+// licenses writes one licence file per Go module under the frozen names
+// (release.LicenseName). manifest hashes the named files of DIR into an
+// unsigned lem-release.txt, checks every agent tarball with the
+// installer's own archive check (allowlist, ELF architecture) and its
+// units/ against the source tree's templates byte for byte (R-13).
+// verify is the gate before publication: the manifest and install.sh
+// signed by the given key (or, with -pinned, by this build's production
+// key set, which is empty until the key ceremony), every listed file
+// present with its signed size and hash, and install.sh pinning that same
+// key; it refuses an unsigned or wrongly signed release. key-id prints a
+// key's ID ("none" for install.sh's empty development key).
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/lem-app/lem/internal/release"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "licenses":
+		err = licenses(os.Args[2:])
+	case "manifest":
+		err = manifest(os.Args[2:])
+	case "verify":
+		err = verify(os.Args[2:], os.Stdout)
+	case "key-id":
+		err = keyID(os.Args[2:])
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lem-release %s: %v\n", os.Args[1], err)
+		os.Exit(1)
+	}
+}
+
+const usage = `usage:
+  lem-release licenses -vendor DIR -goroot DIR -o DIR MODULE...
+  lem-release manifest -version V -commit SHA -date D -formats FILE -units DIR -dir DIR -o FILE NAME...
+  lem-release verify (-pinned | -pub FILE) [-list] DIR
+  lem-release key-id (-pub FILE | -installsh FILE)
+`
+
+// licenceFileRE: the files of a module root that carry its licence terms.
+var licenceFileRE = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|patents|unlicense)([._-].*)?$`)
+
+func licenses(args []string) error {
+	fs := flag.NewFlagSet("licenses", flag.ContinueOnError)
+	vendor := fs.String("vendor", "", "the vendor directory (go mod vendor)")
+	goroot := fs.String("goroot", "", "GOROOT, for the Go toolchain's own licence")
+	out := fs.String("o", "", "the licenses/ directory to write")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *vendor == "" || *goroot == "" || *out == "" {
+		return errors.New("-vendor, -goroot and -o are required")
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
+	written := map[string]string{}
+	write := func(module, dir string) error {
+		name, err := release.LicenseName(module)
+		if err != nil {
+			return err
+		}
+		if prev, dup := written[name]; dup {
+			return fmt.Errorf("modules %s and %s both give the licence name %s", prev, module, name)
+		}
+		written[name] = module
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("%s: %w", module, err)
+		}
+		var files []string
+		for _, e := range ents {
+			if e.Type().IsRegular() && licenceFileRE.MatchString(e.Name()) {
+				files = append(files, e.Name())
+			}
+		}
+		if len(files) == 0 {
+			return fmt.Errorf("%s: no licence file in %s; a module without one cannot ship", module, dir)
+		}
+		slices.Sort(files)
+		var b bytes.Buffer
+		for i, f := range files {
+			c, err := os.ReadFile(filepath.Join(dir, f))
+			if err != nil {
+				return err
+			}
+			if len(files) > 1 {
+				if i > 0 {
+					b.WriteString("\n")
+				}
+				fmt.Fprintf(&b, "==> %s/%s <==\n", module, f)
+			}
+			b.Write(c)
+		}
+		return os.WriteFile(filepath.Join(*out, name), b.Bytes(), 0o644)
+	}
+	if err := write("go", *goroot); err != nil {
+		return err
+	}
+	mods := slices.Clone(fs.Args())
+	slices.Sort(mods)
+	for _, m := range slices.Compact(mods) {
+		if err := write(m, filepath.Join(*vendor, filepath.FromSlash(m))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hashFile(path string) (release.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return release.File{}, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return release.File{}, fmt.Errorf("%s: not a regular file", path)
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return release.File{}, err
+	}
+	out := release.File{Name: filepath.Base(path), Size: n}
+	copy(out.SHA256[:], h.Sum(nil))
+	return out, nil
+}
+
+var tarballRE = regexp.MustCompile(`^lem_(.+)_linux_(amd64|arm64)\.tar\.gz$`)
+
+func manifest(args []string) error {
+	fs := flag.NewFlagSet("manifest", flag.ContinueOnError)
+	version := fs.String("version", "", "X.Y.Z")
+	commit := fs.String("commit", "", "the 40-hex commit")
+	date := fs.String("date", "", "YYYY-MM-DD (the commit's date, for reproducibility)")
+	formats := fs.String("formats", "", "a file of `format <kind> <n>` lines (lem version --formats)")
+	units := fs.String("units", "", "the source tree's unit templates (R-13)")
+	dir := fs.String("dir", "", "the directory holding the files")
+	out := fs.String("o", "", "the manifest to write")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *out == "" || *formats == "" || *units == "" || fs.NArg() == 0 {
+		return errors.New("-dir, -o, -formats, -units and at least one file name are required")
+	}
+	v, err := release.ParseVersion(*version)
+	if err != nil {
+		return err
+	}
+	m := &release.Manifest{Version: v, Commit: *commit, Date: *date}
+	fb, err := os.ReadFile(*formats)
+	if err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(fb))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 3 || f[0] != "format" {
+			return fmt.Errorf("%s: not a format line: %q", *formats, sc.Text())
+		}
+		n, err := strconv.Atoi(f[2])
+		if err != nil {
+			return fmt.Errorf("%s: %q: %w", *formats, sc.Text(), err)
+		}
+		m.Formats = append(m.Formats, release.Format{Kind: f[1], Schema: n})
+	}
+	if len(m.Formats) == 0 {
+		return fmt.Errorf("%s: no format lines", *formats)
+	}
+	names := slices.Clone(fs.Args())
+	slices.Sort(names)
+	arches := map[string]bool{}
+	for _, n := range names {
+		f, err := hashFile(filepath.Join(*dir, n))
+		if err != nil {
+			return err
+		}
+		m.Files = append(m.Files, f)
+		if t := tarballRE.FindStringSubmatch(n); t != nil {
+			if t[1] != v.String() {
+				return fmt.Errorf("%s is not version %s's tarball", n, v)
+			}
+			if err := checkTarball(filepath.Join(*dir, n), t[2], *units); err != nil {
+				return err
+			}
+			arches[t[2]] = true
+		}
+	}
+	if !arches["amd64"] || !arches["arm64"] {
+		return errors.New("a release has an agent tarball for amd64 and for arm64")
+	}
+	b, err := m.Encode()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*out, b, 0o644)
+}
+
+// checkTarball is the installer's archive check, before anything is
+// signed, plus R-13: the tarball's units/ are the source tree's templates.
+func checkTarball(path, arch, units string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	a, err := release.OpenArchive(f, arch)
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	seen := 0
+	for _, e := range a.Entries {
+		if !strings.HasPrefix(e.Name, "units/") {
+			continue
+		}
+		want, err := hashFile(filepath.Join(units, strings.TrimPrefix(e.Name, "units/")))
+		if err != nil {
+			return err
+		}
+		if want.SHA256 != e.SHA256 || want.Size != e.Size {
+			return fmt.Errorf("%s: %s differs from the template the binary embeds (R-13)", filepath.Base(path), e.Name)
+		}
+		seen++
+	}
+	if seen != 3 {
+		return fmt.Errorf("%s: %d unit files, want 3", filepath.Base(path), seen)
+	}
+	return nil
+}
+
+func readPub(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "untrusted comment: ") {
+		return "", fmt.Errorf("%s: not a minisign public key file", path)
+	}
+	return lines[1], nil
+}
+
+func verify(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	pinned := fs.Bool("pinned", false, "verify with this build's production key set (empty before the key ceremony)")
+	pub := fs.String("pub", "", "verify with this minisign public key file (tests, a throwaway key)")
+	list := fs.Bool("list", false, "print the files to publish, one per line")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || (*pinned == (*pub != "")) {
+		return errors.New("give exactly one of -pinned and -pub, and the release directory")
+	}
+	dir := fs.Arg(0)
+	var ks release.KeySet
+	if *pinned {
+		if release.TestKeysBuild() {
+			return errors.New("this is a test-key build; -pinned verifies only with a production build")
+		}
+		ks = release.Pinned()
+		if len(ks.IDs()) == 0 {
+			return fmt.Errorf("%w: no release can be published before the key ceremony (docs/release/README.md)", release.ErrNoKeys)
+		}
+	} else {
+		k, err := readPub(*pub)
+		if err != nil {
+			return err
+		}
+		if ks, err = release.NewKeySet(k); err != nil {
+			return err
+		}
+	}
+	rel, err := release.ReadDir(ks, dir)
+	if err != nil {
+		return fmt.Errorf("lem-release.txt: %w", err)
+	}
+	v := rel.Manifest.Version
+	for _, f := range rel.Manifest.Files {
+		got, err := hashFile(filepath.Join(dir, f.Name))
+		if err != nil {
+			return err
+		}
+		if got != f {
+			return fmt.Errorf("%w: %s", release.ErrHash, f.Name)
+		}
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if _, err := rel.Tarball(arch); err != nil {
+			return err
+		}
+	}
+	src := fmt.Sprintf("lem-%s-src.tar.gz", v)
+	if _, ok := rel.Manifest.File(src); !ok {
+		return fmt.Errorf("the manifest lists no source tarball %s", src)
+	}
+	if _, ok := rel.Manifest.File(release.InstallScriptName); !ok {
+		return errors.New("the manifest lists no install.sh")
+	}
+	script, err := os.ReadFile(filepath.Join(dir, release.InstallScriptName))
+	if err != nil {
+		return err
+	}
+	ssig, err := os.ReadFile(filepath.Join(dir, release.InstallScriptSignatureName))
+	if err != nil {
+		return err
+	}
+	tc, id, err := release.VerifyDetached(ks, script, ssig)
+	if err != nil {
+		return fmt.Errorf("install.sh: %w", err)
+	}
+	if tc != release.InstallScriptComment(v) {
+		return fmt.Errorf("install.sh: %w (it says %q)", release.ErrTrustedComment, tc)
+	}
+	key, err := release.InstallScriptKey(script)
+	if err != nil {
+		return err
+	}
+	sk, err := release.NewKeySet(key)
+	if err != nil || key == "" || sk.IDs()[0] != id || sk.IDs()[0] != rel.KeyID {
+		return fmt.Errorf("install.sh pins %q, not the key %s that signed the release", key, rel.KeyID)
+	}
+	fmt.Fprintf(os.Stderr, "verified release %s (%s, commit %s): %d files, signed by key %s\n",
+		v, rel.Manifest.Date, rel.Manifest.Commit, len(rel.Manifest.Files), rel.KeyID)
+	if *list {
+		for _, f := range rel.Manifest.Files {
+			fmt.Fprintln(stdout, f.Name)
+		}
+		fmt.Fprintln(stdout, release.ManifestName)
+		fmt.Fprintln(stdout, release.SignatureName)
+		fmt.Fprintln(stdout, release.InstallScriptSignatureName)
+	}
+	return nil
+}
+
+func keyID(args []string) error {
+	fs := flag.NewFlagSet("key-id", flag.ContinueOnError)
+	pub := fs.String("pub", "", "a minisign public key file")
+	script := fs.String("installsh", "", "an install.sh")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var key string
+	switch {
+	case *pub != "" && *script == "":
+		k, err := readPub(*pub)
+		if err != nil {
+			return err
+		}
+		key = k
+	case *script != "" && *pub == "":
+		b, err := os.ReadFile(*script)
+		if err != nil {
+			return err
+		}
+		if key, err = release.InstallScriptKey(b); err != nil {
+			return err
+		}
+		if key == "" {
+			fmt.Println("none")
+			return nil
+		}
+	default:
+		return errors.New("give exactly one of -pub and -installsh")
+	}
+	k, err := release.ParsePublicKey(key)
+	if err != nil {
+		return err
+	}
+	fmt.Println(k.IDString())
+	return nil
+}
