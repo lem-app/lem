@@ -1,7 +1,8 @@
 # Build context for docker/go.Dockerfile: the Go module, plus what its tests
 # read: the protocol vectors (protocol/) and the generated wire catalogue
-# (docs/protocol/), install.sh and lem-release.pub (the pinned release key's
-# public file, which internal/release compares with the binary's set).
+# (docs/protocol/), install.sh, lem-release.pub (the pinned release key's
+# public file, which internal/release compares with the binary's set) and
+# README.md (which must show the same key).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
@@ -13,3 +14,4 @@
 !docs/protocol/
 !install.sh
 !lem-release.pub
+!README.md

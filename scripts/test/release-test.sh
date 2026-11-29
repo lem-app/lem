@@ -267,6 +267,7 @@ git init -q "$R"
 mkdir -p "$R/scripts"
 cp -a "$SRC/scripts/." "$R/scripts/"
 cp "$SRC/install.sh" "$R/install.sh" && bash "$PINKEY" install-sh "$R/install.sh" "$KEY"
+cp "$PUB" "$R/lem-release.pub"
 (cd "$R" && git add -A && git commit -qm one && git remote add origin "$T/origin.git" && git push -q origin main 2>/dev/null)
 SHA1="$(git -C "$R" rev-parse HEAD)"
 (cd "$R" && echo two >two && git add two && git commit -qm two && git push -q origin main 2>/dev/null)
@@ -340,6 +341,8 @@ check "publish: a verified release: draft, upload exactly the verified copy, the
   test \"\$(cut -d' ' -f1-3 $T/gh.log | tr '\n' '|')\" = 'gh release view|gh release create|gh release upload|gh release edit|' &&
   up=\$(sed -n 3p $T/gh.log | tr ' ' '\n' | grep '^/') && test \"\$(wc -l <<<\"\$up\")\" = 8 && ! grep -q '^$S/' <<<\"\$up\" &&
   grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
+check "publish: the default notes carry the key ID and the key itself, from the commit's lem-release.pub" bash -c '
+  c="$(grep "^gh release create" "$1")" && grep -qF "release key $2: $3 " <<<"$c" && grep -qF -- "-P $3" <<<"$c"' _ "$T/gh.log" "$KEYID" "$KEY"
 # Nothing created, uploaded, published or deleted (looking is allowed).
 no_gh() { ! grep -qE '^gh release (create|upload|edit|delete)' "$T/gh.log"; }
 pub_refuses() { # name, message, setup [env...]

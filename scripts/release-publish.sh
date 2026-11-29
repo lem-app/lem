@@ -98,6 +98,14 @@ check_tag() {
 }
 check_tag
 
+# ---- the release key, for the default release notes: the commit's lem-release.pub
+pubfile="$(git show "$SHA:lem-release.pub" 2>/dev/null)" ||
+  die "$SHA has no lem-release.pub (docs/release/README.md §1): refusing to publish"
+KEYID="$(sed -n '1s/^untrusted comment: minisign public key \([0-9A-F]\{16\}\)$/\1/p' <<<"$pubfile")"
+KEYB64="$(sed -n 2p <<<"$pubfile")"
+[ "$(wc -l <<<"$pubfile")" = 2 ] && [ -n "$KEYID" ] && [[ "$KEYB64" =~ ^RW[A-Za-z0-9+/]{54}$ ]] ||
+  die "lem-release.pub at $SHA is not a minisign public key file (a comment line with the key ID, then the key)"
+
 # ---- R-08 was done (release-build.sh --ci-hashes recorded it) ----------------------
 # shellcheck source=release/compare.sh
 . "$REPO_ROOT/scripts/release/compare.sh"
@@ -154,9 +162,14 @@ else
   . "$REPO_ROOT/scripts/lib/build.sh"
   git archive --format=tar "$SHA" | tar -x -C "$WORK/src"
   lem_builder
-  docker buildx build --builder "$LEM_BUILDER" --progress quiet \
-    --output "type=local,dest=$WORK/out" --file "$REPO_ROOT/docker/release-verify.Dockerfile" "$WORK" >/dev/null ||
+  # The build's log is kept: on a refusal, lem-release's own reason (which
+  # key signed it, which comment or hash is wrong) is in it.
+  if ! docker buildx build --builder "$LEM_BUILDER" --progress plain \
+    --output "type=local,dest=$WORK/out" --file "$REPO_ROOT/docker/release-verify.Dockerfile" "$WORK" >"$WORK/gate.log" 2>&1; then
+    echo "release-publish: the gate's output (its last 25 lines):" >&2
+    tail -n 25 "$WORK/gate.log" | sed 's/^/  | /' >&2
     die "the release does not verify with the production key this commit pins: nothing was published"
+  fi
   list="$(cat "$WORK/out/publish.list")"
 fi
 files=()
@@ -168,7 +181,7 @@ done <<<"$list"
 [ "${#files[@]}" -ge 6 ] || die "the verified list is too short (${#files[@]} files)"
 
 # ---- publish ---------------------------------------------------------------------
-notes=(--notes "Lem $VERSION. Verify: minisign -Vm lem-release.txt -P <the key in the README and at https://lem.gg/lem-release.pub>")
+notes=(--notes "Lem $VERSION. Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
 [ -z "$NOTES" ] || notes=(--notes-file "$NOTES")
 echo "==> gh release create $TAG --draft (${#files[@]} files)"
 gh release create "$TAG" --draft --verify-tag --title "Lem $VERSION" --latest="$LATEST" "${notes[@]}"
