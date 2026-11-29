@@ -39,17 +39,21 @@ import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
 import {
+  CLEAR_KEY,
   MAX_LOGOUT_ATTEMPTS,
   SESSION_CHANNEL,
   clearOriginInFrame,
-  clearPending,
+  clearOnLoad,
   clearRecorded,
   hasPendingLogout,
+  keepClearing,
+  pendingClears,
   resumeSignOut,
   sendLogout,
   sendPendingLogout,
   signOut,
   waitForFrameLocks,
+  type ClearingLoop,
   type LogoutOutcome,
   type SessionProbe,
   type SignOutDeps,
@@ -74,19 +78,40 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // Signing in again first finishes a logout that never reached the control
 // plane, with the old cookie, so the old session ends revoked (review 1, B2);
 // the retry is bound to that session (review 2).
-// One button per configured provider (ADR-0007 §3.1); each account is that
-// provider's (iss, sub), never linked to another by email.
+// App data that is still pending clearing is retried while this page is open,
+// and the user is told it is there (ADR-0003 §9.4). One button per configured
+// provider (ADR-0007 §3.1); each account is that provider's (iss, sub), never
+// linked to another by email.
 function SignedOut({
   retryLogout,
+  retryClears,
   notice,
   providers,
 }: {
   retryLogout: () => Promise<LogoutOutcome>;
+  retryClears: (onPending: (n: number) => void) => ClearingLoop;
   notice?: string;
   providers: Provider[];
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
+  const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const loop = retryClears(setLeft);
+    // Another tab may finish or add clears: its writes arrive as storage
+    // events. Added ones restart the loop if it had stopped (review S4).
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== CLEAR_KEY && e.key !== null) return;
+      const n = pendingClears(localStorage).length;
+      setLeft(n);
+      if (n > 0) loop.kick();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      loop.stop();
+    };
+  }, [retryClears]);
   return (
     <Card className="mx-auto mt-16 max-w-md">
       <CardHeader>
@@ -98,6 +123,13 @@ function SignedOut({
         {pending && (
           <Alert variant="destructive">
             Signing out has not reached Lem yet. It will be retried before you sign in again.
+          </Alert>
+        )}
+        {left > 0 && (
+          <Alert variant="destructive">
+            App data from {left === 1 ? 'an app' : `${left} apps`} opened here is still in this browser. Lem
+            keeps removing it while this page is open. If this message stays, close every Lem tab and window,
+            then open Lem here once more to finish.
           </Alert>
         )}
         {providers.map((p) => {
@@ -206,6 +238,17 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     }),
     [cfg.originSuffix, cfg.originPort, probe],
   );
+  const retryClears = useCallback(
+    (onPending: (n: number) => void) =>
+      keepClearing(
+        {
+          storage: localStorage,
+          clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+        },
+        onPending,
+      ),
+    [cfg.originSuffix, cfg.originPort],
+  );
 
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
@@ -219,8 +262,10 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     };
     // Pending clears run once D is interactive, never ahead of it: an
     // origin that cannot clear costs seconds (review 2).
-    const clearInBackground = () => {
-      setTimeout(() => void clearPending(deps(channel)), 0);
+    // This user's (or, signed out, everyone's) only while no tab holds
+    // frames, a batch at a time under lem-frames (clearOnLoad).
+    const clearInBackground = (userId: string | null = null) => {
+      setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
     const start = async () => {
       // A sign-out that did not finish (tab closed, crashed, logout failed):
@@ -248,7 +293,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       sessionId.current = session.session_id ?? null;
       if (live) setBoot({ state: 'in', session });
-      clearInBackground();
+      clearInBackground(session.user.id);
     };
     start().catch(
       (e: unknown) =>
@@ -293,7 +338,14 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
   if (boot.state === 'signed-out')
-    return <SignedOut retryLogout={retryLogout} notice={boot.notice} providers={cfg.providers} />;
+    return (
+      <SignedOut
+        retryLogout={retryLogout}
+        retryClears={retryClears}
+        notice={boot.notice}
+        providers={cfg.providers}
+      />
+    );
   if (boot.state === 'error')
     return (
       <Alert variant="destructive" className="m-4">
@@ -301,7 +353,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       </Alert>
     );
   const ws = workspace.current;
-  if (ws === null) return <SignedOut retryLogout={retryLogout} providers={cfg.providers} />;
+  if (ws === null)
+    return <SignedOut retryLogout={retryLogout} retryClears={retryClears} providers={cfg.providers} />;
   return (
     <SignedIn
       lem={{

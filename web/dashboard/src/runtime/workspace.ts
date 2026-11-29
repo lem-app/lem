@@ -44,13 +44,17 @@ export interface WorkspaceView {
   panes: [string | null, string | null];
   split: boolean;
   focus: 0 | 1;
+  /** Opens waiting for lem-frames (a sign-out clean-up under way). */
+  waiting: number;
 }
 
 export class Workspace {
-  private view: WorkspaceView = { tabs: [], panes: [null, null], split: false, focus: 0 };
+  private view: WorkspaceView = { tabs: [], panes: [null, null], split: false, focus: 0, waiting: 0 };
+  private readonly opening = new Map<string, Promise<string>>();
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
   private releaseLock: (() => void) | null = null;
+  private locked: Promise<void> | null = null;
   private seq = 0;
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
@@ -81,8 +85,10 @@ export class Workspace {
     for (const fn of this.listeners) fn();
   }
 
-  /** Opens a resource in a new tab (or focuses its tab) and shows it in the focused pane. */
-  async open(
+  /** Opens a resource in a new tab (or focuses its tab) and shows it in the
+   * focused pane. Rejects with an AbortError if the workspace is closed (a
+   * sign-out) before the resource is framed. */
+  open(
     machineId: string,
     machineAlias: string,
     resource: InventoryItem,
@@ -91,13 +97,52 @@ export class Workspace {
     const existing = this.view.tabs.find((t) => t.resource.ref.id === resource.ref.id);
     if (existing) {
       this.show(existing.id);
-      return existing.id;
+      return Promise.resolve(existing.id);
     }
+    // A second click while this resource's open waits: the same open, one tab.
+    const inFlight = this.opening.get(resource.ref.id);
+    if (inFlight) return inFlight;
+    const p = this.openNew(machineId, machineAlias, resource, transport).finally(() =>
+      this.opening.delete(resource.ref.id),
+    );
+    this.opening.set(resource.ref.id, p);
+    return p;
+  }
+
+  private async openNew(
+    machineId: string,
+    machineAlias: string,
+    resource: InventoryItem,
+    transport: Transport,
+  ): Promise<string> {
+    const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
+    if (this.signal.aborted) throw closed();
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
     const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
-    if (resource.ref.kind === 'app') {
-      // Recorded before the frame exists, so sign-out clears it.
-      const entry = { user_id: this.userId, core: await originCore(ids) };
+    const core = resource.ref.kind === 'app' ? await originCore(ids) : null;
+    if (this.signal.aborted) throw closed();
+    // The lem-frames lock first: a clear under way (it holds the lock
+    // exclusively, one origin at a time) ends before this origin is taken off
+    // the pending list and framed, and none starts while it is held (review
+    // signout-clear-1, S1).
+    this.update({ waiting: this.view.waiting + 1 });
+    try {
+      await this.holdLock();
+    } finally {
+      this.update({ waiting: this.view.waiting - 1 });
+    }
+    // Signed out while it waited (here or in another tab): sign-out has
+    // already moved the recorded origins to pending, so recording, un-pending
+    // or framing this one now would leave its data behind, untold (review
+    // signout-clear-2, M1).
+    if (this.signal.aborted) {
+      if (this.view.tabs.length === 0) this.dropLock();
+      throw closed();
+    }
+    if (core !== null) {
+      // Recorded before the frame exists, so sign-out clears it. Nothing is
+      // awaited from the check above to the frame.
+      const entry = { user_id: this.userId, core };
       recordOrigin(localStorage, entry);
       // Opened again by its own user: its data is theirs, no longer pending.
       unpend(localStorage, entry);
@@ -117,7 +162,6 @@ export class Workspace {
       transport,
     });
     const id = `tab-${++this.seq}`;
-    this.holdLock();
     this.update({ tabs: [...this.view.tabs, { id, machineId, machineAlias, resource, conn, host }] });
     this.show(id);
     return id;
@@ -160,17 +204,28 @@ export class Workspace {
     this.dropLock();
   }
 
-  private holdLock(): void {
-    if (this.releaseLock !== null || !('locks' in navigator)) return;
+  /** Resolves once the shared lock is held (at once if it already is). */
+  private holdLock(): Promise<void> {
+    if (this.locked !== null) return this.locked;
+    if (!('locks' in navigator)) return Promise.resolve();
     let release: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));
     this.releaseLock = release;
-    void navigator.locks.request(FRAMES_LOCK, { mode: 'shared' }, () => held).catch(() => {});
+    this.locked = new Promise<void>((granted) => {
+      void navigator.locks
+        .request(FRAMES_LOCK, { mode: 'shared' }, () => {
+          granted();
+          return held;
+        })
+        .catch(() => granted());
+    });
+    return this.locked;
   }
 
   private dropLock(): void {
     const r = this.releaseLock;
     this.releaseLock = null;
+    this.locked = null;
     r?.();
   }
 }

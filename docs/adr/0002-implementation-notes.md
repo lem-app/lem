@@ -756,6 +756,11 @@ or the contract are silent; **flagged** ones change or add to them.
   after the next `hello_ack` (S5), and dropped after 300 s, when the lease has ended them anyway.
   The sign-out race is closed: a signaling socket, connection or operation stored while sign-out
   ran re-checks the session after storing (N5), so the bound is seconds.
+  *Integration (N.12): the CP side holds as written: a closed socket's connections are forgotten
+  and end within 300 s, and across a CP restart the new process has no record of them. "Does not
+  kill terminals at once" is the dashboard's half: it keeps the frame while signaling is lost and
+  reconnects it, within the cap, once signaling and the machine are back. A connection is never
+  re-adopted by a new socket.*
 - **L33. Revocation fan-out** (sign-out, the sweep's expiry and disablement, machine changes) never
   blocks: sends are queued per socket, and a socket whose queue is full is closed with 4000.
 - **L34. Operations.** The document is parsed with the operation schema before the permit is
@@ -994,7 +999,8 @@ types, generated vectors and catalogue together.
     - **No result store in the CP.** Keeping final results per session and replaying them when a
       socket attaches would cover only the browser side. An agent-side loss, or a CP restart,
       would still lose the result. The resend covers all three without new state or wire.
-    - **Reopening.** `SignalingSocket` reopens itself while an operation waits, only after 4000
+    - **Reopening.** `SignalingSocket` reopens itself while an operation waits (and, since N.12,
+      while a connection is registered), only after 4000
       (the CP restarts, or the socket fell behind) and 1001/1006 (the network, a refused
       upgrade). Never after 4001 (signed out) or 4002, which the wire catalogue says does not
       reconnect because it is a bug. The wait starts at 0.5 s, doubles to at most 8 s, carries
@@ -1066,3 +1072,140 @@ types, generated vectors and catalogue together.
       test what it must not do.
     - End to end: baseline `a final operation result lost to a signaling reconnect` withholds the
       final result and closes the page's socket.
+12. **Defect fixed: a signaling close ended every connection at once** (ADR-0006 D-1; review
+    adr-0006-1 M5, adr-0006-2). `SignalingSocket.onclose` made up `connection.closed{failed}` for
+    every `cid`, each connection told its frame to close, which tore the peer connection down,
+    and the one automatic reconnect then ran while the CP was still down, and failed. A CP restart
+    or a network blip thus needed a click on every terminal and app tab, against L32 ("does not
+    kill terminals at once", R2-5). No contract change; the catalogue's signaling close-code table
+    now says what the dashboard does. Choices:
+    - **The frame stays up.** A close is announced to the connections with its code
+      (`Signaling.onClose`); nothing is made up. After 1001, 1006 or 4000 a connection keeps its
+      frame: the data channel is peer to peer, and its host keeps it until its lease lapses.
+    - **Reconnect, not re-register.** No CP extends that connection again. §10 ties extension
+      to the signaling socket that opened it, `browserGone` forgets the socket's connections
+      when it closes, and a restarted CP has no record at all. Re-registering the `cid` on the
+      new socket would need a new message and a change to §10's socket condition, and the new
+      CP would have to take the browser's word for a connection it never saw, or re-verify a
+      presented permit, long expired by then (60 s), against a session, machine and lease it
+      cannot see. That is a wire and ADR change to save one reconnect, so the connection
+      reconnects instead: a new certificate, a new permit and every §9 check again.
+    - **When.** Only once a signaling socket is open again and the machine list
+      (`GET /v1/machines`) shows the machine online: its agent reconnects on its own backoff, and
+      a permit request before then is refused `unavailable`. The list is read 1 s after the
+      close, then after waits doubling to 8 s, ±20 %. It is also read within 0-2 s (random)
+      after a socket opens, so that the pages and tabs of a restarted CP spread out (review
+      signaling-blip 1, S1), and at once when a hidden tab is shown again (S2). A read that has
+      not answered in 5 s has failed (M1): a half-open TCP connection after a blip must not
+      stop the checks. A list read within the last second, or still being read, serves every
+      connection of the page, so a page costs one request per check, not one per connection.
+      The reconnect is the capped automatic one (N-30), spent only then.
+    - **A refused reconnect waits again** (S1). If the permit request is answered `rate_limited`
+      (a burst of reconnects after a restart past the user's 30 a minute, or the machine's 60)
+      or `unavailable` (the agent not yet routable), the reconnect is refunded to the cap and the
+      wait goes on, within the same lease. The old frame is already closed by then: `prepare`
+      replaces its certificate, so the refusal costs the old connection either way.
+    - **Over the cap** (M1). No reconnect is possible, but the checks go on until the lease:
+      the kept connection still ends at the first check that finds the session or the machine
+      gone, and the tab says it will end with its lease. A reconnect becomes possible again if
+      the cap frees within the lease.
+    - **Ends.** At once on 4001 (signed out) and on a close that is not reopened (4002, a bug
+      by the wire catalogue): the frame is told to close, and nothing reconnects. While waiting:
+      the machine list answering 401 (the session ended elsewhere, by expiry, revocation or
+      another browser's sign-out, which the CP can no longer tell this page) ends it as signed
+      out. The machine missing or not active ends it as revoked. The user's own Reconnect, or
+      closing the tab, ends the wait. After a lease (300 s) the wait ends anyway, on its own
+      timer (M1: not only when a check runs): the host has ended the connection by then. This tab's sign-out, and another tab's (the
+      BroadcastChannel), still close every frame at once (`closeAll`), as before.
+    - **Signaling reopens** while a connection is registered too, not only while an operation
+      waits (N.11): same codes, backoff and jitter.
+    - **One socket's handlers act only on what that socket set up** (review operation-result 1,
+      N4). An old socket that finishes closing after a new one opened no longer clears the new
+      one's heartbeat or pending open, no longer announces a close, and schedules no reopen.
+      The heartbeat belongs to its socket and is sent only on it.
+    - **What bounds a connection kept through a blip.** The host's lease, as before: at most
+      300 s from its last `lease.extend`, unchanged (§10). The session ending, or the machine
+      being removed, while this page has no signaling is not relayed to the host for that
+      connection, since the CP forgot it with its socket. That was true before this change as
+      well: a frame that ignored the dashboard's `close` (hostile script in the frame's origin)
+      kept the connection until its lease then too. What the dashboard adds for the honest
+      frame, in every state of the wait (over the cap included): it closes at the first check
+      that reaches the CP, at most one wait (8 s, +20 %) plus one read (≤ 5 s) after the CP
+      answers again, so about 15 s; in a visible tab. **A hidden tab** has its timers throttled
+      (Chrome's intensive throttling runs them once a minute after five minutes hidden; Firefox
+      and Safari throttle too), so there the bound is about 60 s, still under the lease, and
+      the tab checks at once when it is shown again. A removed machine's agent exits (4010,
+      status 3), which ends its connections in any case, and in practice first (see the
+      `revoke` spec below).
+    - **Tracked follow-up (S3), not built here:** the CP keeps a closed socket's connection
+      records, not extended, until their leases lapse, so that `SessionRevoked` and
+      `MachineChanged` still find them and a sign-out or removal during a browser-side blip
+      reaches the host by `policy.revoke` within seconds, whatever the frame does. That bounds
+      a hostile frame in a blip by seconds rather than by the lease. It is a CP change without
+      a wire change, and it cannot help across a CP restart, when the new process has no
+      records. Recorded in ADR-0006 §11.3.
+    - **Relay, with the per-user cap** (ADR-0006 §3.6: 2 relayed connections per user,
+      `user-quota` 8). A CP restart makes each relayed tab reconnect once. The dashboard closes
+      the old connection (the frame's `prepare`) before it asks for the new permit, so the new
+      allocations fit if closing a peer connection frees its allocations at once (pion does:
+      a zero-lifetime Refresh on close, pion/turn v4.1.4 `udp_conn.go:253`; the browsers are
+      assumed to, unmeasured) and the host has noticed the close by the time it allocates; if they linger to their expiry, a user with two relayed tabs needs about twice
+      the quota, and the second tab's relay is refused. A refusal by coturn is not a permit
+      refusal: the CP issues the permit, and the handshake fails on the host's side
+      (`connection.error`), which ends the tab as failed with its reconnect spent, needing a
+      click once the old allocations expire. No retry is added for it: the dashboard cannot
+      tell a relay refusal from any other failed handshake, and retrying a host's refusal would
+      loosen step 8. ADR-0006 H2 measures which case holds.
+    - **Not covered.** A connection whose permit request is in flight (no `cid` yet) when
+      signaling closes still fails and needs a click. The reconnect is not seamless: the
+      terminal's frame resets and attaches to the same tmux session again, and an app frame's
+      open requests fail.
+    - **The upstream analogue** (BitBang's `web/connection.js`, reference only). BitBang keeps
+      the peer connection when its signaling socket drops and redials a session-less "control"
+      socket, 1 s doubling to 30 s, whose backoff resets only on a message from a live server
+      (a build stamp), not on an open, so a server that accepts and refuses cannot turn it into
+      a tight loop; the server pushes `device_up` on it. It rebuilds the peer connection only
+      when the peer connection itself fails (a soft reconnect with its own backoff). It has no
+      lease tied to the socket, so it never needs to reconnect when signaling returns. Lem
+      takes the same keep-and-redial shape and the same backoff-reset rule (N.11), but must
+      reconnect, since the lease is tied to the socket, and it polls the machine list where
+      BitBang is told: a presence message on signaling would be a contract change. It does not
+      take BitBang's reconnect on a failed peer connection: a frame's state never causes a
+      reconnect here (ADR-0003 §5).
+
+    Tests that fail without the change they guard:
+    - Dashboard, `signaling.test.ts`: "a close is announced with its code; nothing is
+      synthesised" (fails on the made-up `connection.closed`), "reopens while a connection is
+      registered" (fails with reopening only for operations), "an old socket that finishes
+      closing after a new one opened leaves the new one alone" (N4: fails without the
+      superseded-socket guard, and with the shared heartbeat).
+    - Dashboard, `connection.test.ts`, "signaling lost (D-1)": "keeps the frame up, and
+      reconnects once signaling is open and the machine online" (fails without either
+      condition, and on the old code), "a signaling open with the machine online reconnects at
+      once", "[secure] 4001 ends the connection at once", "a close that is not reopened (4002)
+      ends the connection", "[secure] signed out while signaling was lost" (fails without the
+      401 case), "[secure] the machine removed while signaling was lost", "stops waiting after
+      a lease" (fails without the bound), "a click while waiting ends the wait" (fails if the
+      wait outlives the attempt). "Closing the tab ends the wait" passes without the change: it
+      tests what must not happen.
+    - Dashboard, `connection.test.ts`, "signaling lost, review 1": "[secure] over the reconnect
+      cap the kept connection is still watched" (signed out, machine removed: fail with the
+      wait stopped before a refused reconnect, as before review 1), "[secure] a machine-list
+      request that never answers does not stop the checks" (fails without the 5 s timeout),
+      "[secure] the lease bound is its own timer" (fails without the timer), "a reconnect
+      refused rate_limited / unavailable waits and tries again" (fail without the wait-again
+      case, and without the refund), "the check after a socket opens is jittered" (fails
+      without the jitter), "a page's connections share one machine-list request" (fails
+      without the sharing), "a tab shown again checks at once" (fails without the
+      `visibilitychange` listener); `reconnect.test.ts` "a refund gives back the last reconnect
+      taken" (fails without `refund`).
+    - End to end: `restart` (every engine) stops the control plane with a terminal open, types
+      into it while the CP is down, starts it, and checks that the dashboard reconnects on its
+      own (one permit request, the reconnect count down by one) and that input reaches the same
+      shell (its PID). `signout` "a signaling blip, then the session ends elsewhere" is
+      `[secure]`: the kept terminal ends within seconds and no permit is asked for; it fails
+      without the 401 case (review signaling-blip 1, E4). The `revoke` spec's second page, in a
+      blip when the machine is removed, asserts the same bound, but the agent's 4010 exit ends
+      that connection before any check runs (about 300 ms, with or without the dashboard's
+      machine check), so it guards the host, not the dashboard; the vitest `[secure]` test is
+      the guard of the dashboard's check. The harness gains `stop control` and `start control`.

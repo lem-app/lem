@@ -46,6 +46,7 @@ id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerf
 scripts/runtime-e2e.sh              # browser runtime against fakes
 scripts/runtime-mutations.sh        # each control removed: its spec must fail (slow)
 scripts/e2e.sh                      # merge gate: four lanes in parallel, about 20 min
+scripts/harness-test.sh             # the harness scripts' own guards, in a container
 scripts/check-license-headers.sh
 scripts/fork-upstream.sh status     # imported files that differ from upstream
 ```
@@ -69,6 +70,9 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
   the image by the ID it just built.
 - `scripts/e2e-clean.sh --mine` removes this checkout's containers, networks and images only (safe
   while other checkouts run); `--stale` those of removed worktrees.
+- **Before a worktree is removed, run `scripts/e2e-clean.sh --mine --yes` in it; `--stale` clears
+  what removed worktrees left behind.** `scripts/e2e-clean.sh --stale --dry-run` is read-only and
+  cheap: run it routinely. Each harness run ends by printing the checkout's image footprint.
 - **Never run a global prune** (`docker system prune`, `docker builder prune`, `docker image prune`
   without Lem's label). The scripts prune only what carries the `org.lem.harness` label and the
   `lem` builder.

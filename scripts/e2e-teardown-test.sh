@@ -32,13 +32,21 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test"
-mkdir -p "$OUT"
+# Made (and marked) as e2e.sh makes its output directories, so a later run
+# may delete it (lem_out_dir in lib/build.sh).
+# The base first, as an output directory of its own (marked), so a later
+# e2e.sh run on it may empty it.
+lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}" >/dev/null || exit 1
+OUT="$(lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test")" || exit 1
 rc=0
 
+# How many objects carry the project's label; "?" if a listing fails, which
+# never reads as "none left".
 left() {
-  local label="label=com.docker.compose.project=$1"
-  { docker ps -aq --filter "$label"; docker volume ls -q --filter "$label"; docker network ls -q --filter "$label"; } | wc -l
+  local label="label=com.docker.compose.project=$1" c v n
+  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
+    n="$(docker network ls -q --filter "$label")" || { echo "?"; return; }
+  printf '%s\n%s\n%s\n' "$c" "$v" "$n" | grep -c . || true
 }
 
 for sig in TERM KILL; do

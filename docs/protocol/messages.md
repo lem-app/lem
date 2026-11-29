@@ -198,9 +198,9 @@ instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8
 
 | Code | Meaning | The dashboard |
 |---|---|---|
-| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10) |
-| 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; signs in again |
-| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug |
+| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back (ADR-0002 notes N.12) |
+| 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; ends its connections at once; signs in again |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug. Ends its connections at once |
 
 ## Versions and upgrades (control channel)
 

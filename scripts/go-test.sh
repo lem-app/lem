@@ -78,6 +78,7 @@ echo "==> image $IMAGE $IMAGE_ID"
 cleanup() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  lem_checkout_footprint
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP

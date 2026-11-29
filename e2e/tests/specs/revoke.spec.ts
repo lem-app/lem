@@ -17,11 +17,14 @@
 // removes machine b from its page while a terminal on it is open. The
 // terminal closes within seconds, the agent stops with the re-enrol
 // message and exit status 3, which lem-agent.service does not restart, and
-// the same host enrols again only as a new machine.
+// the same host enrols again only as a new machine. A second page's terminal
+// on the machine is in a signaling blip when the machine is removed (D-1:
+// the blip keeps it); it closes within seconds too, ended by its host.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, ENROLL_SESSION, MACHINES, ask, createTerminal, log, machineId, machines, me, open, resourceFrame, sessionCookie, signIn, tab, typeIn,
+  D, ENROLL_SESSION, MACHINES, ask, createTerminal, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
+  signIn, tab, typeIn,
 } from '../lib/lem.ts';
 
 test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page, browser, playwright }) => {
@@ -33,6 +36,17 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const t = await createTerminal(page, old);
   await open(page, t);
   await typeIn(page, await resourceFrame(page, t), 'echo before-removal\r', 'before-removal');
+  // The second page, in the same sign-in: its own terminal, then a blip.
+  const blip = await page.context().newPage();
+  const sig = await holdSignaling(blip);
+  await blip.goto(D);
+  const t2 = await createTerminal(blip, old);
+  await open(blip, t2);
+  const f2 = await resourceFrame(blip, t2);
+  await typeIn(blip, f2, 'echo before-blip\r', 'before-blip');
+  const permits = permitRequests(blip);
+  sig.drop();
+  await typeIn(blip, f2, 'echo in-blip\r', 'in-blip');
   const agentLog = log('b-agent.log').length;
   // The page opens in a new tab here so the terminal's tab stays open.
   const mpage = await page.context().newPage();
@@ -50,6 +64,17 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
+  // The page in a blip hears nothing from the CP. The agent's exit (4010)
+  // ends its connection first, about 300 ms after the removal, so this
+  // guards the host, not the dashboard's own check of the machine list
+  // (which the vitest [secure] test guards; ADR-0002 notes N.12).
+  await expect(tab(blip, t2), `${SECURE} the terminal in a signaling blip outlived the removal`).not.toHaveAttribute('data-status', 'open', {
+    timeout: 20_000,
+  });
+  console.log(`the terminal in a blip closed ${Date.now() - start} ms after the removal`);
+  sig.release();
+  expect(permits, `${SECURE} a permit was asked for the removed machine`).toEqual([]);
+  await blip.close();
   // The agent stopped for good: 4010, the re-enrol message, exit status 3,
   // and the unit (lem-e2e-userd running lem-agent.service) did not restart it.
   await expect.poll(() => log('b-agent.log').slice(agentLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');

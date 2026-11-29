@@ -20,7 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { expect, type BrowserContext, type Frame, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Frame, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 export const SUFFIX = 'u.lem.test';
@@ -49,8 +49,9 @@ export function log(name: string): string {
   }
 }
 
-/** Asks scripts/e2e.sh to act on the topology (a fixed list: restart,
- * stop or start a-agent, b-agent, edge-agent, control; reenrol b). */
+/** Asks scripts/e2e.sh to act on the topology (a fixed list: restart
+ * a-agent, b-agent, edge-agent or control; stop or start a-agent, b-agent
+ * or control; reenrol b). */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });
@@ -64,6 +65,61 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
+}
+
+/** Polls until both machines are listed active and online (after a restart
+ * of the control plane or an agent, for the specs that follow). */
+export async function bothOnline(page: Page, timeout = 120_000): Promise<void> {
+  await expect
+    .poll(async () => (await machines(page).catch(() => [])).filter((m) => m.status === 'active' && m.online).length, {
+      timeout,
+      message: 'both machines online again',
+    })
+    .toBeGreaterThanOrEqual(2);
+}
+
+// ---- signaling ----------------------------------------------------------------
+
+/** A network blip as one page sees it, with the control plane up. Installed
+ * before the page loads, it passes the page's signaling sockets through.
+ * drop() closes the open ones (4000 to the page; the CP sees its socket
+ * close, ADR-0002 §10) and holds every new one CONNECTING until release(),
+ * which hands them to the CP as usual. */
+export async function holdSignaling(page: Page): Promise<{ drop(): void; release(): void }> {
+  const live = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
+  let gate: Promise<void> | null = null;
+  let open = () => {};
+  await page.routeWebSocket(/\/v1\/signaling$/, async (ws) => {
+    // A route handler that has not returned leaves the page's socket
+    // CONNECTING: it neither opens nor fails.
+    if (gate !== null) await gate;
+    const server = ws.connectToServer();
+    live.add({ page: ws, server });
+  });
+  return {
+    drop() {
+      gate ??= new Promise<void>((r) => (open = r));
+      for (const p of live) {
+        p.page.close({ code: 4000, reason: 'e2e: signaling blip' });
+        p.server.close();
+      }
+      live.clear();
+    },
+    release() {
+      gate = null;
+      open();
+    },
+  };
+}
+
+/** Records the page's permit requests (POST /v1/connections): each is a
+ * connection or a reconnect. */
+export function permitRequests(page: Page): number[] {
+  const at: number[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url() === `${D}/v1/connections`) at.push(Date.now());
+  });
+  return at;
 }
 
 // ---- sign-in ----------------------------------------------------------------

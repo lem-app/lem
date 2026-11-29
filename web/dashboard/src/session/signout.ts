@@ -29,7 +29,9 @@
  *   clear pending   the app origins still to clear. Cleared in the
  *                   background once the dashboard is interactive, at most
  *                   CLEAR_PARALLEL at a time, an origin that failed backing
- *                   off across loads; never by logging anyone out.
+ *                   off across loads; retried on a signed-out page for as
+ *                   long as it stays open, the user told what is left
+ *                   (keepClearing); never by logging anyone out.
  *
  * In order: the logout marker; the recorded origins become pending clears;
  * POST /auth/logout with keepalive (the session is revoked even if the tab
@@ -52,6 +54,8 @@ export const MAX_LOGOUT_ATTEMPTS = 5;
 export const CLEAR_PARALLEL = 2;
 const BACKOFF_FIRST_MS = 30_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
+const RETRY_FIRST_MS = 1000;
+const RETRY_MAX_MS = 30_000;
 const LOCK_WAIT_MS = 3000;
 const CLEAR_WAIT_MS = 5000;
 
@@ -67,7 +71,11 @@ export interface SignOutDeps {
   session: () => Promise<SessionProbe>;
   broadcast: () => void;
   teardownLocal: () => void;
+  /** Waits (bounded) for every tab to drop its frames (lem-frames). */
   waitForTabs: () => Promise<void>;
+  /** Runs a batch of clears only if no tab holds frames, holding lem-frames
+   * exclusively meanwhile (default whenNoFrames). */
+  whenNoFrames?: (run: () => Promise<void>) => Promise<boolean>;
   clearOrigin: (entry: OriginEntry) => Promise<boolean>;
   now?: () => number;
 }
@@ -201,7 +209,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   deps.broadcast();
   deps.teardownLocal();
   await deps.waitForTabs();
-  await clearPending(deps, { force: true });
+  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
   return sent;
 }
 
@@ -233,39 +241,159 @@ function setBackoff(storage: Storage, e: OriginEntry, v: { n: number; next: numb
   else storage.setItem(BACKOFF_KEY, JSON.stringify(b));
 }
 
-/** Clears what is pending, CLEAR_PARALLEL at a time; skips origins still
- * backing off unless forced. Entries that did not clear stay pending, with
- * a longer wait before the next try (30 s doubling, at most an hour). */
+/** Clears what is pending (that `only` selects), CLEAR_PARALLEL at a time;
+ * skips origins still backing off unless forced. Entries that did not clear
+ * stay pending, with a longer wait before the next try on a later load (30 s
+ * doubling, at most an hour), unless `backoff` is false. With `gate`, each
+ * batch of CLEAR_PARALLEL runs only if the gate lets it (whenNoFrames: no tab
+ * holds frames, and lem-frames is held exclusively for that batch alone, so
+ * an app open waits for one batch at most); a skipped batch stays pending,
+ * untouched. */
 export async function clearPending(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
-  { force = false }: { force?: boolean } = {},
+  {
+    force = false,
+    backoff: record = true,
+    only,
+    gate,
+  }: {
+    force?: boolean;
+    backoff?: boolean;
+    only?: (e: OriginEntry) => boolean;
+    gate?: (run: () => Promise<void>) => Promise<boolean>;
+  } = {},
 ): Promise<void> {
   const t = now(deps);
   const backoff = readBackoff(deps.storage);
-  const due = pendingClears(deps.storage).filter((e) => force || (backoff[backoffKey(e)]?.next ?? 0) <= t);
-  let i = 0;
-  const worker = async () => {
-    while (i < due.length) {
-      const e = due[i++];
-      if (e === undefined) return;
-      let ok = false;
-      try {
-        ok = await deps.clearOrigin(e);
-      } catch {
-        ok = false;
-      }
-      if (ok) {
-        unpend(deps.storage, e);
-      } else {
-        const n = (readBackoff(deps.storage)[backoffKey(e)]?.n ?? 0) + 1;
-        setBackoff(deps.storage, e, {
-          n,
-          next: now(deps) + Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS),
-        });
-      }
+  const due = pendingClears(deps.storage).filter(
+    (e) => (only === undefined || only(e)) && (force || (backoff[backoffKey(e)]?.next ?? 0) <= t),
+  );
+  const one = async (e: OriginEntry) => {
+    // Still pending right now? Its user may have opened it again since
+    // this pass began (review signout-clear-1, S1): it is theirs then.
+    if (!pendingClears(deps.storage).some((p) => same(p, e))) return;
+    let ok = false;
+    try {
+      ok = await deps.clearOrigin(e);
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      unpend(deps.storage, e);
+    } else if (record) {
+      const n = (readBackoff(deps.storage)[backoffKey(e)]?.n ?? 0) + 1;
+      setBackoff(deps.storage, e, {
+        n,
+        next: now(deps) + Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS),
+      });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CLEAR_PARALLEL, due.length) }, worker));
+  for (let i = 0; i < due.length; i += CLEAR_PARALLEL) {
+    const batch = due.slice(i, i + CLEAR_PARALLEL);
+    const run = async () => {
+      await Promise.all(batch.map(one));
+    };
+    if (gate === undefined) await run();
+    else await gate(run).catch(() => false);
+  }
+}
+
+/** The background clear a load runs. Another user's entries are cleared
+ * whatever the frames: every signed-in tab of this profile is this user's
+ * (one cookie), so no tab can be framing them. This user's, and every entry
+ * on a signed-out load, only while no tab holds frames (review
+ * signout-clear-2, S2). */
+export async function clearOnLoad(
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
+  userId: string | null,
+  gate: (run: () => Promise<void>) => Promise<boolean> = whenNoFrames,
+): Promise<void> {
+  if (userId !== null) await clearPending(deps, { only: (e) => e.user_id !== userId });
+  await clearPending(deps, { only: userId === null ? undefined : (e) => e.user_id === userId, gate });
+}
+
+/** Runs `pass` only if no tab holds frames: the lem-frames lock, taken
+ * exclusively without waiting. Resolves to whether it ran. */
+export async function whenNoFrames(pass: () => Promise<void>): Promise<boolean> {
+  if (!('locks' in navigator)) {
+    await pass();
+    return true;
+  }
+  return navigator.locks.request(FRAMES_LOCK, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+    if (lock === null) return false;
+    await pass();
+    return true;
+  });
+}
+
+export interface ClearingLoop {
+  stop: () => void;
+  /** Something became pending (another tab's sign-out): start again if idle. */
+  kick: () => void;
+}
+
+/**
+ * While a signed-out page is open and origins are still pending, it keeps
+ * clearing them: after 1 s, then doubling up to 30 s, forced, and without
+ * lengthening the across-loads backoff. Each batch is skipped while any tab
+ * holds frames (a sign-in elsewhere may be using an origin again). A clear can
+ * fail for as long as something outside the clear page holds the origin's data
+ * open, which its deleteDatabase cannot release: in Playwright's Firefox
+ * build, an app frame removed while its
+ * `indexedDB.open` was in flight left a connection that blocked deletion
+ * until that tab was closed (a reload did not free it) or, at some point,
+ * collected (ADR-0003 §9.4). `onPending` gets the number still pending after
+ * each pass.
+ */
+export function keepClearing(
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'> & { whenNoFrames?: typeof whenNoFrames },
+  onPending: (n: number) => void,
+): ClearingLoop {
+  const gate = deps.whenNoFrames ?? whenNoFrames;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
+  let wait = RETRY_FIRST_MS;
+  const left = () => {
+    try {
+      return pendingClears(deps.storage).length;
+    } catch {
+      return 1; // storage unreadable: keep trying, never claim it is done
+    }
+  };
+  const tick = async () => {
+    timer = undefined;
+    busy = true;
+    let n: number;
+    try {
+      await clearPending(deps, { force: true, backoff: false, gate });
+    } catch {
+      // One failing pass (storage, locks) must not end the loop.
+    } finally {
+      busy = false;
+      n = left();
+    }
+    if (stopped) return;
+    onPending(n);
+    if (n === 0) return;
+    wait = Math.min(wait * 2, RETRY_MAX_MS);
+    timer = setTimeout(() => void tick(), wait);
+  };
+  const start = () => {
+    wait = RETRY_FIRST_MS;
+    timer = setTimeout(() => void tick(), wait);
+  };
+  if (left() > 0) start();
+  return {
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+    kick: () => {
+      if (stopped || busy || timer !== undefined || left() === 0) return;
+      start();
+    },
+  };
 }
 
 /** Clears recorded origins that `which` selects (another user's, O-16), CLEAR_PARALLEL at a time. */
@@ -374,13 +502,7 @@ export function clearOriginInFrame(entry: OriginEntry, suffix: string, port: str
 /** Waits up to 3 s for every tab to release its shared lem-frames lock. */
 export async function waitForFrameLocks(): Promise<void> {
   if (!('locks' in navigator)) return;
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, LOCK_WAIT_MS);
-    navigator.locks
-      .request(FRAMES_LOCK, { mode: 'exclusive', signal: AbortSignal.timeout(LOCK_WAIT_MS) }, async () => {
-        clearTimeout(timer);
-        resolve();
-      })
-      .catch(() => resolve());
-  });
+  await navigator.locks
+    .request(FRAMES_LOCK, { mode: 'exclusive', signal: AbortSignal.timeout(LOCK_WAIT_MS) }, async () => {})
+    .catch(() => {});
 }
