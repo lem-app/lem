@@ -250,6 +250,14 @@ func TestPreflightRefusals(t *testing.T) {
 		"library on NFS": {func(m *installtest.Machine, in *install.Installer) {
 			m.Host.Mounts += "53 22 0:63 / " + filepath.Join(m.Home, ".local") + " rw - nfs srv:/l rw\n"
 		}, install.ErrNetworkHome},
+		// The library and ~/.local/bin alone (the state directory is not
+		// under either), so only their own entries in the check refuse.
+		"only ~/.local/lib on NFS": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "54 22 0:64 / " + filepath.Join(m.Home, ".local", "lib") + " rw - nfs4 srv:/lib rw\n"
+		}, install.ErrNetworkHome},
+		"only ~/.local/bin on NFS": {func(m *installtest.Machine, in *install.Installer) {
+			m.Host.Mounts += "55 22 0:65 / " + filepath.Join(m.Home, ".local", "bin") + " rw - nfs4 srv:/bin rw\n"
+		}, install.ErrNetworkHome},
 		"no tmux":       {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux},
 		"tmux 3.1":      {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "tmux 3.1c" }, install.ErrTmux},
 		"tmux nonsense": {func(m *installtest.Machine, in *install.Installer) { m.Runner.TmuxVersion = "what" }, install.ErrTmux},
@@ -1065,5 +1073,28 @@ func TestTemporaryNameIsNeverOpened(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(canary); string(b) != "precious\n" {
 		t.Fatalf("the hard link's target was overwritten: %q", b)
+	}
+}
+
+// F-1 (review installer-core-2): an enrolled machine with no state.json
+// yet still needs consent for a state schema change, because the new
+// agent writes state.json in the new schema on its first start; without
+// the consent a crash-looping new agent would end in "cannot roll back
+// across a format change". Non-interactive and unflagged: refused, nothing
+// changed.
+func TestConsentWhenEnrolledWithoutStateFile(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if err := os.Remove(filepath.Join(m.L.StateDir(), "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+	before := m.Snapshot()
+	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(migrating)})
+	if !errors.Is(err, install.ErrFormatChange) {
+		t.Fatalf("no consent asked: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) || link(t, lib(m, "current")) != "0.1.0" {
+		t.Fatal("a refused update changed the installation")
 	}
 }

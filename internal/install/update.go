@@ -126,16 +126,21 @@ func orNone(s string) string {
 }
 
 // formatChanges lists the persisted agent files whose schema differs
-// between the installed release and the new one and that exist on disk
-// (§8.3): only those can make the update impossible to roll back. A
-// machine never enrolled or started has none, so a first install (or one
-// resumed with a newer release) needs no consent. install.json is not among
-// them: the old binary, which runs the whole update and its rollback,
-// writes it itself.
+// between the installed release and the new one (§8.3), counting a file
+// as present when it exists, cannot be read, or the machine is enrolled:
+// an enrolled agent writes every file it owns on its first start, inside
+// the health window, so a state.json absent now is written in the new
+// schema before the rollback's floor reads it (review installer-core-2,
+// F-1). A machine never enrolled has none of them, so a first install (or
+// one resumed with a newer release) needs no consent. install.json is not
+// among them: the old binary, which runs the whole update and its
+// rollback, writes it itself.
 func (in *Installer) formatChanges(old, new *release.Manifest) []string {
+	_, enrolled, err := in.diskSchema("enrollment.json")
+	enrolled = enrolled || err != nil
 	var out []string
 	for _, k := range stateKinds {
-		if _, present, err := in.diskSchema(k.file); err == nil && !present {
+		if _, present, err := in.diskSchema(k.file); err == nil && !present && !enrolled {
 			continue
 		}
 		a, aok := old.Schema(k.kind)

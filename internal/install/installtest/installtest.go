@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/release"
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
@@ -218,6 +219,7 @@ func (s *Systemd) start(name string) error {
 	if s.Behave != nil {
 		b = s.Behave(cur)
 	}
+	s.m.writeState(cur)
 	if b.OnStart != nil {
 		b.OnStart(s.m.L.StateDir(), u.pid)
 	}
@@ -512,6 +514,38 @@ func (m *Machine) stateFile(name string, v any) {
 	if err := os.WriteFile(filepath.Join(sd, name), b, 0o600); err != nil {
 		m.T.Fatal(err)
 	}
+}
+
+// writeState is what a real agent does on start once enrolled: state.json
+// at its version's schema (from that version's manifest) when absent or
+// older; a newer or unreadable one is left as it is (the agent runs
+// degraded, or renames a corrupt file aside, which the fake does not model).
+func (m *Machine) writeState(version string) {
+	sd := m.L.StateDir()
+	if _, err := os.Stat(filepath.Join(sd, "enrollment.json")); err != nil {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(m.L.Lib(), version, release.ManifestName))
+	if err != nil {
+		return
+	}
+	man, err := release.ParseManifest(b)
+	if err != nil {
+		return
+	}
+	want, ok := man.Schema("state")
+	if !ok {
+		return
+	}
+	if old, err := os.ReadFile(filepath.Join(sd, "state.json")); err == nil {
+		var p struct {
+			Schema *int `json:"schema"`
+		}
+		if json.Unmarshal(old, &p) != nil || p.Schema == nil || *p.Schema >= want {
+			return
+		}
+	}
+	m.StateSchema(want)
 }
 
 // Enrolled writes an enrollment.json naming cp with this schema.

@@ -137,7 +137,7 @@ func TestUninstallRemovesItsOwn(t *testing.T) {
 	})
 	slices.Sort(left)
 	// The state directory (the agent's) and ~/.config with the user's file stay.
-	want := []string{".", ".config", ".config/keep.txt", ".local", ".local/state", ".local/state/lem", ".local/state/lem/enrollment.json", ".local/state/lem/status.json"}
+	want := []string{".", ".config", ".config/keep.txt", ".local", ".local/state", ".local/state/lem", ".local/state/lem/enrollment.json", ".local/state/lem/state.json", ".local/state/lem/status.json"}
 	if !slices.Equal(left, want) {
 		t.Fatalf("left %v\nwant %v", left, want)
 	}

@@ -147,10 +147,12 @@ but cannot be read, does not parse, has no integer `schema` or is over 64 MiB re
 binary holds, so `--rollback` from a newer binary to one that cannot read its `install.json` is
 refused (§8.6's accepted case).
 
-**D4. Format-change consent** is asked when a schema changes for a persisted agent file that
-exists on disk (`enrollment.json`, `state.json`; a file that cannot be read counts as existing).
-A machine never enrolled or started has none, so a first install, or one resumed with a newer
-release, is never asked. `install` is not among them: the old binary runs the whole update and its
+**D4. Format-change consent** is asked when a schema changes for a persisted agent file
+(`enrollment.json`, `state.json`) that exists on disk, cannot be read, or will be written: once
+`enrollment.json` exists every kind counts as present, since an enrolled agent writes `state.json` on
+its first start, inside the health window, in the new schema (review installer-core-2, F-1;
+`TestConsentWhenEnrolledWithoutStateFile`). A machine never enrolled has none, so a first install,
+or one resumed with a newer release, is never asked. `install` is not among them: the old binary runs the whole update and its
 rollback and writes `install.json` itself, so its schema cannot block the automatic rollback (review
 installer-core-1). Unknown kinds never need consent (they name files this binary never touches).
 
@@ -249,7 +251,6 @@ alone (tlstrust is outside the `-race` step, which stops the script at its first
 | `reset-failed` before the rollback's start (I-11) | removed | `TestRollbackOnCrash` |
 | Stop before the floor (I-10) | floor read before the stop | `TestRollbackFloor` |
 | Health: pid = MainPID (I-11) | pid unchecked | `TestHealthNeedsConnectedByPID` (stale `connected`) |
-| Health: since after the start (I-11) | since unchecked | `TestHealthNeedsConnectedByPID` |
 | Format-change consent (I-10) | none | `TestFormatChangeConsent` |
 | Downgrade refusal (I-08) | none | `TestDowngradeRefused` |
 | One run at a time | no flock | `TestConcurrentRunsRefused` |
@@ -276,3 +277,10 @@ After review installer-core-1, one more planted-defect run for its fixes, each c
 | S-9 environment ban | a `unix.Getenv` | `TestNoEnvironmentOrExecBelowMain` |
 | S-9 no test helper in the binary | `releasetest` imported by `cmd/lem` | `TestTestHelpersAreNotInTheBinary` |
 | No consent without persisted state | consent for every changed kind | `TestNoConsentWithoutPersistedState` |
+
+After review installer-core-2 (F-1): the consent's presence rule, planted back to "the file exists"
+alone, fails `TestConsentWhenEnrolledWithoutStateFile` (an enrolled machine without `state.json`,
+updated unattended to a release that bumps `state`). The fake agent now writes `state.json` at its
+version's schema on start, as the real one does. `TestPreflightRefusals` gained cases with only
+`~/.local/lib` and only `~/.local/bin` on a network file system, which the state directory does not
+share.
