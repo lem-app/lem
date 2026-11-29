@@ -444,10 +444,16 @@ The bundle test checks that these lines name each registered account with the ri
 right names (pebble checks no CAA, so issuance under CAA is first proven by the staging run below).
 
 Then certificates, staging first: set `LEM_ACME_SERVER` back to staging on both instances and run
-`sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run, on each instance:
+`sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run, on each instance,
+**inside `tmux`** (so that an SSH drop or a stray Ctrl-C never reaches the run), and **outside the
+renewal timer's windows**, 04:00-06:00 and 16:00-18:00 in the host's time zone (UTC on Lightsail;
+`lem-renew.timer` fires at 04:00 and 16:00 plus up to 2 hours; a timer run during yours refuses at
+the lock and shows as a failed `lem-renew.service` until the next run):
 
 ```sh
+tmux new -s lem-fresh                                         # then, inside it:
 sudo /opt/lem/deploy/bin/lem-renew --fresh; echo "exit $?"     # must end "a new certificate (...)" and exit 0
+# without tmux: sudo systemd-run --wait --collect /opt/lem/deploy/bin/lem-renew --fresh
 ```
 
 Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`, which production

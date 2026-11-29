@@ -1251,6 +1251,16 @@ Notes from the first deployment (2026-11-29, trunk bfd3984):
     - Planted three ways (review first-deploy-1): the trap's restore removed (lego failing), the
       leftover's restore removed (a stranded `certificates.replaced/`), and the trap removed (a run
       killed by SIGTERM while lego waits on a CA that never answers).
+    - **Review first-deploy-2 (F1):** nothing ends the trap early. Its first line ignores HUP, INT
+      and TERM (a second Ctrl-C), and it runs with `set +e`, so its check and its message always
+      run even when the restore itself fails. The restore moves the `.crt` last, so that an
+      interrupted restore stays a leftover the next `--fresh` recognises. `cert_ok` also requires
+      the `.key`. A first-ever `--fresh` that fails no longer claims a previous certificate (F5).
+      Planted: the trap's `set +e` removed, with every `docker compose` call failing once lego is
+      in flight, loses the "NOT back … by hand" message.
+    - **F6:** the self-check also warns on the TURN host when the port floor is above 443, because
+      coturn at boot is started by Docker's restart policy, not by `lem-up`. The warning listener
+      closes. Planted.
   - **The image's identity** across machines is the tar's SHA-256: the classic and containerd
     image stores give the same image different ids. `lem.env` pins the id `docker load` prints on
     the instance (R1.2). An id that is stable across stores is not verified.
