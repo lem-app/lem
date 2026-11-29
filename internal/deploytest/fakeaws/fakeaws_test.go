@@ -37,9 +37,12 @@ const testPolicy = `{
      "Condition": {"ForAllValues:StringEquals": {
        "route53:ChangeResourceRecordSetsNormalizedRecordNames": ["_acme-challenge.app.lem.test", "_acme-challenge.u.lem.test"],
        "route53:ChangeResourceRecordSetsRecordTypes": ["TXT"],
-       "route53:ChangeResourceRecordSetsActions": ["UPSERT", "DELETE"]}}},
-    {"Sid": "ReadZone", "Effect": "Allow", "Action": "route53:ListResourceRecordSets", "Resource": "arn:aws:route53:::hostedzone/ZTEST"},
-    {"Sid": "Lookups", "Effect": "Allow", "Action": ["route53:GetChange", "route53:ListHostedZonesByName"], "Resource": "*"}
+       "route53:ChangeResourceRecordSetsActions": ["UPSERT", "DELETE"]},
+       "IpAddress": {"aws:SourceIp": "127.0.0.1/32"}}},
+    {"Sid": "ReadZone", "Effect": "Allow", "Action": "route53:ListResourceRecordSets", "Resource": "arn:aws:route53:::hostedzone/ZTEST",
+     "Condition": {"IpAddress": {"aws:SourceIp": "127.0.0.1/32"}}},
+    {"Sid": "ChangeStatus", "Effect": "Allow", "Action": "route53:GetChange", "Resource": "arn:aws:route53:::change/*",
+     "Condition": {"IpAddress": {"aws:SourceIp": "127.0.0.1/32"}}}
   ]
 }`
 
@@ -101,6 +104,44 @@ func TestPolicyAllowsOnlyChallengeTXT(t *testing.T) {
 	}
 	if v := a.Zone.TXT("_acme-challenge.u.lem.test"); len(v) != 0 {
 		t.Fatalf("deleted TXT still there: %v", v)
+	}
+}
+
+// aws:SourceIp: the key works from the CP's address only, and the zone
+// lookup and other zones' changes are not allowed at all.
+func TestPolicySourceIPAndScope(t *testing.T) {
+	p, err := LoadPolicy([]byte(testPolicy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := map[string][]string{
+		"route53:ChangeResourceRecordSetsNormalizedRecordNames": {"_acme-challenge.app.lem.test"},
+		"route53:ChangeResourceRecordSetsRecordTypes":           {"TXT"},
+		"route53:ChangeResourceRecordSetsActions":               {"UPSERT"},
+	}
+	with := func(ip string) map[string][]string {
+		c := map[string][]string{"aws:SourceIp": {ip}}
+		for k, v := range ok {
+			c[k] = v
+		}
+		return c
+	}
+	zone := "arn:aws:route53:::hostedzone/ZTEST"
+	for _, c := range []struct {
+		req  Request
+		want bool
+	}{
+		{Request{"route53:ChangeResourceRecordSets", zone, with("127.0.0.1")}, true},
+		{Request{"route53:ChangeResourceRecordSets", zone, with("192.0.2.7")}, false},
+		{Request{"route53:ChangeResourceRecordSets", zone, ok}, false}, // no source address
+		{Request{"route53:GetChange", "arn:aws:route53:::change/C1", map[string][]string{"aws:SourceIp": {"127.0.0.1"}}}, true},
+		{Request{"route53:GetChange", "arn:aws:route53:::change/C1", map[string][]string{"aws:SourceIp": {"192.0.2.7"}}}, false},
+		{Request{"route53:ListHostedZonesByName", "*", map[string][]string{"aws:SourceIp": {"127.0.0.1"}}}, false},
+		{Request{"route53:ChangeResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", with("127.0.0.1")}, false},
+	} {
+		if d := p.Evaluate(c.req); d.Allowed != c.want {
+			t.Errorf("SECURE: %s %s %v: allowed %v, want %v", c.req.Action, c.req.Resource, c.req.Context["aws:SourceIp"], d.Allowed, c.want)
+		}
 	}
 }
 

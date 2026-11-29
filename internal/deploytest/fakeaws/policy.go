@@ -18,6 +18,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"path"
 	"strings"
 )
@@ -48,6 +49,7 @@ var operators = map[string]bool{
 	"StringEquals":              true,
 	"ForAllValues:StringEquals": true,
 	"ForAnyValue:StringEquals":  true,
+	"IpAddress":                 true,
 }
 
 // LoadPolicy parses a policy document.
@@ -184,6 +186,12 @@ func (s Statement) matches(action, resource string, ctx map[string][]string) boo
 						return false
 					}
 				}
+			case "IpAddress":
+				// A single-valued key, an address in any listed CIDR (a bare
+				// address is its /32); absent fails.
+				if !present || len(got) != 1 || !inAnyCIDR(got[0], want) {
+					return false
+				}
 			case "ForAnyValue:StringEquals":
 				ok := false
 				for _, g := range got {
@@ -229,6 +237,22 @@ func globMatch(p, s string) bool {
 func escapeBrackets(p string) string {
 	r := strings.NewReplacer(`[`, `\[`, `]`, `\]`, `\`, `\\`)
 	return r.Replace(p)
+}
+
+func inAnyCIDR(addr string, cidrs []string) bool {
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	for _, c := range cidrs {
+		if !strings.Contains(c, "/") {
+			c += "/32"
+		}
+		if p, err := netip.ParsePrefix(c); err == nil && p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func contains(list []string, s string) bool {

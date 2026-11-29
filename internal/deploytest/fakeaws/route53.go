@@ -19,6 +19,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -154,12 +155,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.change(w, r, zoneARN)
 	case r.Method == http.MethodGet && rrsetPath.MatchString(p):
-		if !a.allowed(w, Request{Action: "route53:ListResourceRecordSets", Resource: zoneARN}) {
+		if !a.allowed(w, r, Request{Action: "route53:ListResourceRecordSets", Resource: zoneARN}) {
 			return
 		}
 		a.list(w, r)
 	case r.Method == http.MethodGet && zonePath.MatchString(p):
-		if !a.allowed(w, Request{Action: "route53:GetHostedZone", Resource: zoneARN}) {
+		if !a.allowed(w, r, Request{Action: "route53:GetHostedZone", Resource: zoneARN}) {
 			return
 		}
 		a.write(w, struct {
@@ -169,7 +170,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}{Xmlns: xmlns, HostedZone: a.hostedZone()})
 	case r.Method == http.MethodGet && changePath.MatchString(p):
 		id := changePath.FindStringSubmatch(p)[1]
-		if !a.allowed(w, Request{Action: "route53:GetChange", Resource: "arn:aws:route53:::change/" + id}) {
+		if !a.allowed(w, r, Request{Action: "route53:GetChange", Resource: "arn:aws:route53:::change/" + id}) {
 			return
 		}
 		a.write(w, struct {
@@ -178,7 +179,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ChangeInfo changeInfo `xml:"ChangeInfo"`
 		}{Xmlns: xmlns, ChangeInfo: changeInfo{ID: "/change/" + id, Status: "INSYNC", SubmittedAt: time.Now().UTC().Format(time.RFC3339)}})
 	case r.Method == http.MethodGet && p == "/2013-04-01/hostedzonesbyname":
-		if !a.allowed(w, Request{Action: "route53:ListHostedZonesByName", Resource: "*"}) {
+		if !a.allowed(w, r, Request{Action: "route53:ListHostedZonesByName", Resource: "*"}) {
 			return
 		}
 		a.write(w, struct {
@@ -207,9 +208,16 @@ func (a *API) hostedZone() hostedZone {
 	return hostedZone{ID: "/hostedzone/" + a.Zone.ID, Name: a.Zone.Apex + ".", CallerReference: "lem-bundle-test", ResourceRecordSetCount: 2}
 }
 
-// allowed evaluates the policy; on a deny it answers AccessDenied, as
-// Route 53 does, and says so in the log.
-func (a *API) allowed(w http.ResponseWriter, req Request) bool {
+// allowed evaluates the policy, with the caller's address as aws:SourceIp;
+// on a deny it answers AccessDenied, as Route 53 does, and says so in the
+// log.
+func (a *API) allowed(w http.ResponseWriter, r *http.Request, req Request) bool {
+	if req.Context == nil {
+		req.Context = map[string][]string{}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		req.Context["aws:SourceIp"] = []string{host}
+	}
 	d := a.Policy.Evaluate(req)
 	a.log("iam.decision", map[string]any{"action": req.Action, "resource": req.Resource, "context": req.Context,
 		"allowed": d.Allowed, "by": d.By})
@@ -244,7 +252,7 @@ func (a *API) change(w http.ResponseWriter, r *http.Request, zoneARN string) {
 		types[c.ResourceRecordSet.Type] = true
 		actions[c.Action] = true
 	}
-	if !a.allowed(w, Request{Action: "route53:ChangeResourceRecordSets", Resource: zoneARN, Context: map[string][]string{
+	if !a.allowed(w, r, Request{Action: "route53:ChangeResourceRecordSets", Resource: zoneARN, Context: map[string][]string{
 		"route53:ChangeResourceRecordSetsNormalizedRecordNames": set(names),
 		"route53:ChangeResourceRecordSetsRecordTypes":           set(types),
 		"route53:ChangeResourceRecordSetsActions":               set(actions),
