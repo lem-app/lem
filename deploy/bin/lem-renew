@@ -69,25 +69,38 @@ fi
 certs_sh() { # a shell command on lego's data directory, as lego's user
   lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1" sh "$(lem_cert_name)"
 }
-cert_ok() { # this instance's certificate is in place and parses
+cert_ok() { # this instance's certificate and its key are in place, and the certificate parses
   local c
   c="$(lem_cert_cat || true)"
   grep -q 'BEGIN CERTIFICATE' <<<"$c" || return 1
+  [ "$(certs_sh 'if [ -s "/data/certificates/$1.key" ]; then echo yes; fi' 2>/dev/null || true)" = yes ] || return 1
   if command -v openssl >/dev/null 2>&1; then openssl x509 -noout <<<"$c" 2>/dev/null; fi
 }
-fresh_restore() { # certificates.replaced/ back into certificates/, where it lacks the certificate
+# certificates.replaced/ back into certificates/, where it lacks the
+# certificate. The .crt moves last: "a .crt is in place" then means the
+# whole set is, and an interrupted restore stays a leftover (keyed on the
+# .crt) that the next --fresh puts back.
+fresh_restore() {
   certs_sh 'cd /data && if [ ! -e "certificates/$1.crt" ] && [ -e "certificates.replaced/$1.crt" ]; then
-      for f in certificates.replaced/"$1".*; do mv -f "$f" certificates/; done; rmdir certificates.replaced 2>/dev/null; fi; true'
+      for f in certificates.replaced/"$1".*; do case "$f" in */"$1".crt) ;; *) mv -f "$f" certificates/ ;; esac; done
+      mv -f "certificates.replaced/$1.crt" certificates/; rmdir certificates.replaced 2>/dev/null; fi; true'
 }
 fresh_done=""
+had_cert="" # a certificate was in place when --fresh began
 fresh_on_exit() {
   local code=$?
+  # Nothing ends the restore early: no signal (a second Ctrl-C), and no
+  # failing command under set -e (the check and the message always run).
+  trap '' HUP INT TERM
+  set +e
   { [ -n "$fresh" ] && [ -z "$fresh_done" ]; } || return 0
   trap - EXIT
   [ "$code" != 0 ] || code=1
   fresh_restore # the trap's restore
   if cert_ok; then
     lem_say "renew: --fresh did not complete; the previous certificate is back in place, nothing reloaded"
+  elif [ -z "$had_cert" ]; then
+    lem_say "renew: --fresh did not complete; there was no certificate before it, and there is none now"
   else
     lem_say "renew: ERROR: the previous certificate is NOT back: move $(lem_cert_name).* from lego's certificates.replaced/ (/var/lib/lem/lego) into certificates/ by hand"
   fi
@@ -105,6 +118,7 @@ if [ -n "$fresh" ]; then
 fi
 before="$(digest)"
 if [ -n "$fresh" ]; then
+  if cert_ok; then had_cert=1; fi
   trap fresh_on_exit EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT

@@ -118,6 +118,16 @@ warnings() {
   if [ "${pct:-100}" -gt "$LEM_DISK_WARN_PCT" ]; then w+=("disk ${pct}% full (over $LEM_DISK_WARN_PCT%)"); fi
   synced="${LEM_CLOCK_SYNCED:-$(timedatectl show --property NTPSynchronized --value 2>/dev/null || echo unknown)}"
   if [ "$synced" != yes ]; then w+=("clock not synchronised (NTPSynchronized=$synced)"); fi
+  # TURN: Docker's restart policy starts coturn at boot without lem-up's
+  # check; above 443 it loops on the 443 bind (ADR-0006 R1.3, review
+  # first-deploy-2 F6). LEM_PORT_FLOOR_FILE: the bundle test's stand-in.
+  if [ "$LEM_ROLE" = turn ]; then
+    local floor
+    floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
+    if ! [[ "$floor" =~ ^[0-9]+$ ]] || [ "$floor" -gt 443 ]; then
+      w+=("net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn cannot bind 443 (deploy/host/provision.sh sets 443)")
+    fi
+  fi
   local IFS=';'
   echo "${w[*]}"
 }
