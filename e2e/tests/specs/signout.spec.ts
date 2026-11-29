@@ -21,7 +21,7 @@
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
-  expectProbeSees, probeOrigin, storageOf, typeIn,
+  expectProbeSees, holdSignaling, permitRequests, probeOrigin, storageOf, tab, typeIn,
 } from '../lib/lem.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
@@ -43,6 +43,36 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   );
   expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), SECURE).toEqual([]);
   console.log(`host closed the connection within ${Date.now() - start} ms of sign-out`);
+  expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
+});
+
+// D-1: a signaling blip keeps the terminal (the host keeps it until its
+// lease lapses). The session then ends elsewhere, not by this page's own
+// Sign out (which closes every frame at once, above): the CP has forgotten
+// the connection with its socket, so neither it nor the host is told, and
+// the dashboard's own check of the CP must end it, within one check
+// interval (at most 8 s, +20 %). Nothing reconnects.
+test('a signaling blip, then the session ends elsewhere: the kept terminal ends within seconds, and nothing reconnects', async ({ page }) => {
+  const sig = await holdSignaling(page);
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  await open(page, t);
+  const f = await resourceFrame(page, t);
+  await typeIn(page, f, 'echo before-blip\r', 'before-blip');
+  const permits = permitRequests(page);
+  sig.drop();
+  await typeIn(page, f, 'echo in-blip\r', 'in-blip');
+  expect(permits, 'precondition: the blip alone reconnects nothing while signaling is held').toEqual([]);
+  const before = log('a-agent.log').length;
+  const start = Date.now();
+  expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
+  await expect(tab(page, t), `${SECURE} the terminal outlived the session`).not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
+  await expect.poll(() => log('a-agent.log').slice(before), { timeout: 20_000, message: `${SECURE} the host kept the attachment` }).toMatch(
+    /Shell exited/,
+  );
+  console.log(`the kept terminal ended ${Date.now() - start} ms after the session did`);
+  sig.release();
+  expect(permits, `${SECURE} a permit was asked for after the session ended`).toEqual([]);
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
 

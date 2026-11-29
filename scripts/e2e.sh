@@ -156,7 +156,8 @@ serve_requests() {
       action="$("${COMPOSE[@]}" exec -T dns cat "/logs/ctl/$req" | tr -d '\r\n')"
       case "$action" in
         "restart a-agent" | "restart b-agent" | "restart edge-agent" | "restart control" | \
-        "stop a-agent" | "start a-agent" | "stop b-agent" | "start b-agent")
+        "stop a-agent" | "start a-agent" | "stop b-agent" | "start b-agent" | \
+        "stop control" | "start control")
           say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "reenrol b-agent")

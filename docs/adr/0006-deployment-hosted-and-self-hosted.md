@@ -129,7 +129,7 @@ would also have to listen on a Unix socket, which needs code.
 
 HA would need a shared database **and** a shared hub, because an agent's control socket and a
 browser's signaling socket must meet in one process. Neither exists. A restart drops every live
-connection at once (§9.2). Losing the instance means a restore (§9.1), with an RPO of 24 h or less and
+connection's routing, and every open tab reconnects once it is back (§9.2). Losing the instance means a restore (§9.1), with an RPO of 24 h or less and
 an RTO of about 30 minutes [E] (Q7).
 
 ### 3.5 Cost
@@ -167,7 +167,7 @@ The deployment values, **provisional until H1-H7**:
 | `max-bps` | 625,000 B/s (5 Mbit/s) | Ample for terminals and app UIs; a relayed 100 MB takes about 160 s |
 | `total-quota` | 12 = 4 × N, where **N = 3** concurrent relayed connections | A fourth connection is refused |
 | `user-quota` | 4 (template) | One credential holds one connection's allocations |
-| `max-allocate-lifetime` | 120-300 s, chosen by H1/H2 | Shortens how long an abandoned allocation lingers. A CP restart with three relayed tabs (D-1) otherwise holds the quota for up to 600 s |
+| `max-allocate-lifetime` | 120-300 s, chosen by H1/H2 | Shortens how long an abandoned allocation lingers. A CP restart with three relayed tabs, each reconnecting once (§9.2), otherwise holds the quota for up to 600 s |
 
 **The byte stop is the cost bound.** The TURN instance's self-check (§9.3) runs every 5 minutes. It
 keeps the month's received plus transmitted bytes in a file, so the total survives reboots, and its
@@ -513,17 +513,17 @@ would race production's renewals.
 
 ### 9.2 Restarts and upgrades
 
-**A CP restart today:** (1) `Hub.Close` sends 4000 to every socket [V `main.go:106-111`,
-`hub.go:281-299`]. (2) The dashboard's `onclose` synthesizes `connection.closed{failed}` for every
-`cid` at once [V `web/dashboard/src/api/signaling.ts:73-80`]. (3) Each connection posts `close` to
-its frame, which tears down the peer connection [V
-`web/dashboard/src/runtime/connection.ts:312-321`, `:381-388`;
-`internal/control/web/lem-frame.js:280-283`]. (4) Each connection spends its one capped automatic
-reconnect while the CP is still down, and that reconnect fails.
+**A CP restart** (as fixed for D-1, §11.2): (1) `Hub.Close` sends 4000 to every socket [V
+`main.go:106-111`, `hub.go:281-299`]. (2) The dashboard keeps every frame: the data channel is peer
+to peer, and each host keeps its connections until their leases lapse (≤ 300 s). Terminals and
+apps keep working while the CP is down. (3) The dashboard reopens signaling with backoff (0.5 s
+doubling to 8 s), and agents reconnect with theirs. (4) Once signaling is open and a connection's
+machine is listed online, that connection reconnects once, without a click, spending one of its
+capped automatic reconnects. A terminal re-attaches to the same tmux session; an app frame's open
+requests fail once. [V `web/dashboard/src/runtime/connection.ts`, ADR-0002 notes N.12.]
 
-**Every open terminal and app tab therefore drops at once and needs a click.** tmux keeps the shell,
-and agents reconnect with backoff. This is defect **D-1** (§11.2). Backgrounding an iOS tab has the
-same effect, and step 9 records it.
+A restart that lasts longer than a lease ends the connections on their hosts first, and each tab
+then needs a click. Backgrounding an iOS tab can still drop its connection, and step 9 records it.
 
 Also lost in a restart: in-flight operation results (a retry with the same key returns them,
 ADR-0004 §3.4); queued revocations, which are dropped at 300 s anyway [V `hub.go:318-328`];
@@ -622,15 +622,23 @@ second environment or a second operator.
 
 ### 11.2 Code defect recorded for scheduling
 
-**D-1.** On a signaling close, the dashboard ends every connection at once, and spends its automatic
-reconnect while signaling is still down [V `signaling.ts:73-80`, `connection.ts:312-321`].
+**D-1. Fixed** (ADR-0002 implementation notes N.12). On a signaling close, the dashboard ended
+every connection at once, and spent its automatic reconnect while signaling was still down [V, before
+the fix, `signaling.ts:73-80`, `connection.ts:312-321`].
 
 The CP keeps no connection across the close either: it forgets the connections of a closed socket
-[V `hub.go:356-360`], and a restarted CP holds no records at all. Keeping a connection would need a
-CP change, such as leases tied to the session or adoption of a `cid`. The cheap fix is in the
-dashboard: reconnect signaling with backoff, and spend the reconnect only once
-signaling is open again. ADR-0002 notes L32/R2-5 then need to say "within 300 s" for the CP side, as
-opposed to "at once".
+[V `browser.go` `browserGone`, `hub.go` `extendLeases`], and a restarted CP holds no records at all.
+Keeping a connection would need a CP and wire change, such as leases tied to the session or adoption
+of a `cid`. The fix is the cheap one, in the dashboard: frames stay up while signaling is lost,
+signaling reopens with backoff, and each connection spends its reconnect only once signaling is open
+again and its machine is online. ADR-0002 note L32 now says that the CP side ends a closed socket's
+connections within 300 s, and that the dashboard's reconnect is what keeps terminals.
+
+What remains: the reconnect is a short interruption, not a seamless one (a terminal redraws; an app
+frame's open requests fail); a restart longer than a lease still needs a click; every relayed tab
+takes a new TURN allocation (H1/H2); and a session ended, or a machine removed, while a page has no
+signaling is not relayed to the host for that page's connections, so a frame that ignores the
+dashboard's `close` keeps its connection until the lease, as before the fix (ADR-0002 N.12).
 
 ### 11.3 Later
 
@@ -647,7 +655,7 @@ clone-alert banner; Google, if it was not chosen; a readiness endpoint; the AGPL
 request, and never re-authenticates on demand [W11]. Microsoft's personal accounts are not
 documented to carry `auth_time` [W26]. ADR-0002 §4 should record which issuers can do step-up, and
 how (R-3). **ADR-0002 §3/§12 assume coturn shares nothing with the CP.** Co-location breaks that
-(§3.3). **ADR-0002 notes L32/R2-5 against the dashboard:** D-1. **ADR-0003 §8.1/§8.3 against the
+(§3.3). **ADR-0002 notes L32/R2-5 against the dashboard:** D-1, fixed (§11.2). **ADR-0003 §8.1/§8.3 against the
 harness terminator:** 64 KB header lines, no `Cookie` stripping, and `$host` drops the port (§4.3).
 **ADR-0003 §12's PSL listing against the startup check** that refuses a public suffix (L4, [V
 `config.go:489-492`]). The list is compiled in via `x/net`, so a listing breaks startup only at the
@@ -701,10 +709,10 @@ Each question gives the default this ADR assumes, and what changes otherwise.
    legitimate saturation and about $3,400 from abuse. *Default:* accept, with these values.
    *Otherwise:* lower `max-bps` or N, which lowers the exposure in proportion, or keep relay off
    until H7 has proven the stop.
-7. **Availability.** RPO 24 h and RTO about 30 minutes. Every CP restart drops open tabs until D-1
-   is fixed. Upgrades and reboots happen in a weekly window, for example Sunday 03:00 your time.
-   *Default:* accept, with the window you name. *Otherwise:* D-1 becomes blocking, or Litestream
-   comes forward.
+7. **Availability.** RPO 24 h and RTO about 30 minutes. A CP restart makes every open tab reconnect
+   once, without a click, if it is over within a lease (D-1, fixed). Upgrades and reboots happen in a
+   weekly window, for example Sunday 03:00 your time.
+   *Default:* accept, with the window you name. *Otherwise:* Litestream comes forward.
 8. **When does sign-up open beyond the allowlist?** *Default:* not before §11.3's "before sign-up
    opens" items are done and the domain question is decided. *Otherwise:* those items move into
    §11.1.

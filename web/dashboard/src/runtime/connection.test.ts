@@ -17,16 +17,17 @@
 // and signaling: the offer check (every identity-v1 offer vector) happens
 // before the frame sees the offer; the answer must carry fp_b; fp is taken
 // only while awaited; a frame state never reconnects; host closes reconnect
-// within the cap (O-17).
+// within the cap (O-17); a signaling loss keeps the frame and reconnects
+// once signaling and the machine are back (D-1).
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it } from 'vitest';
-import type { Api } from '@/api/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { FrameIn, FrameOut, SignalingOut, TerminalItem } from '@/api/types';
-import { ResourceConnection } from './connection';
+import { LOST_MAX_MS, RECHECK_MS, ResourceConnection } from './connection';
 import type { FrameHostLike } from './frame-host';
 import { ReconnectLimiter } from './reconnect';
 
@@ -51,7 +52,11 @@ type Bare<T> = T extends unknown ? Omit<T, 'v' | 'id'> : never;
 
 const BUILD = '0123456789ab';
 const flush = async () => {
-  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 30; i++) {
+    // A zero-delay timer set inside a fake tick is due 1 ms later.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1);
+    else await new Promise((r) => setTimeout(r, 0));
+  }
 };
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
 const FP = new Uint8Array(32).fill(0x42);
@@ -82,6 +87,8 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
   };
   const sent: SignalingOut[] = [];
   const handlers = new Map<string, (m: CidMessage) => void>();
+  const opens = new Set<() => void>();
+  const closes = new Set<(code: number, reopens: boolean) => void>();
   const signaling: Signaling = {
     send: async (m) => {
       sent.push(m);
@@ -91,9 +98,19 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
       return () => handlers.delete(cid);
     },
     onOperation: () => () => {},
-    onOpen: () => () => {},
+    onOpen: (fn) => {
+      opens.add(fn);
+      return () => opens.delete(fn);
+    },
+    onClose: (fn) => {
+      closes.add(fn);
+      return () => closes.delete(fn);
+    },
     ready: async () => {},
   };
+  // The machine list the connection reads while signaling is lost.
+  const machine = { status: 'active' as 'active' | 'revoked', online: true, refuse: null as Error | null };
+  let listed = 0;
   const creates: { fp_b: string; transport: string }[] = [];
   let n = 0;
   const api = {
@@ -105,6 +122,21 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
         permit: v.permit,
         host_key: { pub: v.host_key, key_version: v.key_version },
         ice_servers: [],
+      };
+    },
+    machines: async () => {
+      listed++;
+      if (machine.refuse !== null) throw machine.refuse;
+      return {
+        machines: [
+          {
+            machine_id: v.machine_id,
+            alias: 'box',
+            status: machine.status,
+            online: machine.online,
+            key_version: 1,
+          },
+        ],
       };
     },
   } as unknown as Api;
@@ -122,7 +154,25 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
   const frame = (m: FrameIn) => host.onMessage?.(m);
   const signal = (cid: string, m: Bare<CidMessage>) =>
     handlers.get(cid)?.({ v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB', ...m } as CidMessage);
-  return { conn, posted, sent, creates, frame, signal, handlers };
+  const signalingClosed = (code: number, reopens: boolean) => {
+    for (const fn of [...closes]) fn(code, reopens);
+  };
+  const signalingOpened = () => {
+    for (const fn of [...opens]) fn();
+  };
+  return {
+    conn,
+    posted,
+    sent,
+    creates,
+    frame,
+    signal,
+    handlers,
+    machine,
+    listed: () => listed,
+    signalingClosed,
+    signalingOpened,
+  };
 }
 
 async function connected(v: OfferVector) {
@@ -287,5 +337,164 @@ describe('ResourceConnection', () => {
     expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'relay' });
     s.frame({ v: 1, t: 'state', cid: 'AAAAAAAAAAAAAAAAAAAAAA', s: 'failed' });
     expect(s.conn.snapshot.status).toBe('open');
+  });
+});
+
+describe('ResourceConnection: signaling lost (D-1)', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const live = async () => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('open');
+    // The offer check runs on WebCrypto, outside the timers: faked only now.
+    vi.useFakeTimers();
+    return s;
+  };
+  const closesPosted = (s: { posted: FrameOut[] }) => s.posted.filter((m) => m.t === 'close');
+
+  it('keeps the frame up, and reconnects once signaling is open and the machine online, spending one reconnect', async () => {
+    const s = await live();
+    s.machine.online = false;
+    s.signalingClosed(4000, true);
+    await flush();
+    expect(closesPosted(s), 'the frame keeps its connection').toEqual([]);
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'direct', reconnectsLeft: 3 });
+    expect(s.conn.snapshot.detail).toMatch(/Signaling lost/);
+    // The machine is back first: signaling is still down, so no permit.
+    s.machine.online = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(s.creates.length, 'no reconnect while signaling is down').toBe(1);
+    // Signaling is back but the machine is not yet (its agent reconnects).
+    s.machine.online = false;
+    s.signalingOpened();
+    await flush();
+    expect(s.creates.length, 'no reconnect while the machine is offline').toBe(1);
+    s.machine.online = true;
+    await vi.advanceTimersByTimeAsync(8_000);
+    await flush();
+    expect(s.creates.length, 'reconnected without a click').toBe(2);
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'user' }]);
+    expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(2);
+    expect(s.conn.snapshot.reconnectsLeft).toBe(2);
+    // Once only: later opens and checks spend nothing.
+    const checks = s.listed();
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    expect(s.creates.length).toBe(2);
+    expect(s.listed(), 'the wait ended with the reconnect').toBe(checks);
+  });
+
+  it('a signaling open with the machine online reconnects at once', async () => {
+    const s = await live();
+    s.signalingClosed(1006, true);
+    s.signalingOpened();
+    await flush();
+    expect(s.creates.length).toBe(2);
+  });
+
+  it('[secure] 4001 (signed out) ends the connection at once and never reconnects', async () => {
+    const s = await live();
+    s.signalingClosed(4001, false);
+    await flush();
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'signout' }]);
+    expect(s.conn.snapshot.status).toBe('closed');
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    expect(s.creates.length).toBe(1);
+  });
+
+  it('a close that is not reopened (4002) ends the connection at once', async () => {
+    const s = await live();
+    s.signalingClosed(4002, false);
+    await flush();
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'error' }]);
+    expect(s.conn.snapshot.status).toBe('failed');
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    expect(s.creates.length).toBe(1);
+  });
+
+  it('[secure] signed out while signaling was lost: ends at the first check that reaches the CP', async () => {
+    const s = await live();
+    s.machine.refuse = new Error('network');
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 3);
+    expect(closesPosted(s), 'the CP unreachable: the frame stays').toEqual([]);
+    s.machine.refuse = new ProblemError({
+      type: 'about:blank',
+      title: 'x',
+      status: 401,
+      code: 'unauthenticated',
+    });
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'signout' }]);
+    s.machine.refuse = null;
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    expect(s.creates.length).toBe(1);
+  });
+
+  it('[secure] the machine removed while signaling was lost: ends, no reconnect', async () => {
+    const s = await live();
+    s.machine.status = 'revoked';
+    s.signalingClosed(4000, true);
+    s.signalingOpened();
+    await flush();
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    expect(s.creates.length).toBe(1);
+  });
+
+  it('stops waiting after a lease, when the host has ended the connection', async () => {
+    const s = await live();
+    s.machine.refuse = new Error('network');
+    s.signalingClosed(4000, true);
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS - 10_000);
+    expect(closesPosted(s)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'error' }]);
+    expect(s.conn.snapshot.status).toBe('closed');
+    const checks = s.listed();
+    s.machine.refuse = null;
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.creates.length).toBe(1);
+    expect(s.listed()).toBe(checks);
+  });
+
+  it('a click while waiting ends the wait: the recovery spends nothing more', async () => {
+    const s = await live();
+    s.machine.online = false;
+    s.signalingClosed(4000, true);
+    const clicked = s.conn.reconnect();
+    await flush();
+    await clicked;
+    expect(s.creates.length).toBe(2);
+    s.machine.online = true;
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.creates.length).toBe(2);
+  });
+
+  it('closing the tab ends the wait', async () => {
+    const s = await live();
+    s.signalingClosed(4000, true);
+    s.conn.close();
+    const checks = s.listed();
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.creates.length).toBe(1);
+    expect(s.listed()).toBe(checks);
   });
 });

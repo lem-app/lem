@@ -28,9 +28,19 @@
  *   7. ICE both ways, at most 100 per cid each way
  *   8. connection.closed from the host: reconnect, within the cap, unless
  *      revoked. A frame's own state message never causes a reconnect.
+ *   9. signaling lost (a CP restart, a network blip): the frame stays up,
+ *      since the data channel is peer to peer and the host keeps it until
+ *      its lease lapses (ADR-0002 §10, notes L32). No CP, restarted or not,
+ *      extends it again: its lease is tied to the socket that opened it, and
+ *      a new socket cannot adopt it. So once signaling is open again and the
+ *      machine is online, the connection reconnects, within the cap. It ends
+ *      at once on 4001 (signed out) or any close that is not reopened, and
+ *      when the session or the machine turns out gone; it stops waiting
+ *      after a lease (300 s), by when its host has ended it.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
- * which only the user (open, reconnect) and a host close call.
+ * which only the user (open, reconnect), a host close and a signaling
+ * recovery (9) call.
  */
 
 import {
@@ -40,15 +50,31 @@ import {
   verifyOffer,
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
-import type { ConnectionCreateResponse, FrameIn, FrameInit, InventoryItem, Transport } from '@/api/types';
+import type {
+  ConnectionCreateResponse,
+  FrameIn,
+  FrameInit,
+  InventoryItem,
+  MachineSummary,
+  Transport,
+} from '@/api/types';
 import type { FrameHostLike } from './frame-host';
 import type { ReconnectLimiter } from './reconnect';
 
 export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
+/** Signaling lost: how long a connection waits for it and its machine (the
+ * lease, ADR-0002 §10: its host has ended it by then), and the checks of
+ * the machine list meanwhile: 1 s doubling to 8 s, ±20 %, and at once when
+ * a socket opens. */
+export const LOST_MAX_MS = 300_000;
+export const RECHECK_MS = 1_000;
+const RECHECK_MAX_MS = 8_000;
+/** The signaling close that ends the session (wire catalogue). */
+const SESSION_ENDED = 4001;
 
 export type ConnStatus =
   | 'loading'
@@ -104,6 +130,15 @@ export class ResourceConnection {
   private attempt: Attempt | null = null;
   private generation = 0;
   private closed = false;
+  /** Set while signaling is lost under a live attempt (step 9). */
+  private lost: {
+    until: number;
+    wait: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    checking: boolean;
+  } | null = null;
+  private signalingOpen = true;
+  private readonly offSignaling: () => void;
 
   constructor(d: ConnectionDeps) {
     this.d = d;
@@ -115,6 +150,12 @@ export class ResourceConnection {
       detail: '',
     };
     d.host.onMessage = (m) => this.onFrame(m);
+    const offOpen = d.signaling.onOpen(() => this.onSignalingOpen());
+    const offClose = d.signaling.onClose((code, reopens) => this.onSignalingClose(code, reopens));
+    this.offSignaling = () => {
+      offOpen();
+      offClose();
+    };
   }
 
   get snapshot(): ConnSnapshot {
@@ -324,6 +365,92 @@ export class ResourceConnection {
     }
   }
 
+  // 9. Signaling lost.
+  private onSignalingClose(code: number, reopens: boolean): void {
+    this.signalingOpen = false;
+    if (this.closed || this.attempt === null) return;
+    if (code === SESSION_ENDED) {
+      this.endSignedOut();
+      return;
+    }
+    if (!reopens) {
+      this.endAttempt('error');
+      this.set({ status: 'failed', path: null, detail: 'Signaling closed.' });
+      return;
+    }
+    if (this.lost !== null) return;
+    this.lost = { until: Date.now() + LOST_MAX_MS, wait: RECHECK_MS, timer: null, checking: false };
+    this.set({ detail: 'Signaling lost; reconnecting once it is back.' });
+    this.recheckLater();
+  }
+
+  private onSignalingOpen(): void {
+    this.signalingOpen = true;
+    const l = this.lost;
+    if (l === null || l.checking) return; // a check in flight reads signalingOpen after its request
+    if (l.timer !== null) clearTimeout(l.timer);
+    void this.recheck();
+  }
+
+  private recheckLater(): void {
+    const l = this.lost;
+    if (l === null) return;
+    l.timer = setTimeout(() => void this.recheck(), l.wait * (0.8 + 0.4 * Math.random()));
+    l.wait = Math.min(l.wait * 2, RECHECK_MAX_MS);
+  }
+
+  /** Reconnects once signaling is open and the machine is online; the
+   * reconnect is spent only then. */
+  private async recheck(): Promise<void> {
+    const l = this.lost;
+    if (l === null || this.closed) return;
+    l.timer = null;
+    if (Date.now() >= l.until) {
+      this.endAttempt('error');
+      this.set({
+        status: 'closed',
+        path: null,
+        detail: 'Signaling or the machine did not come back in time.',
+      });
+      return;
+    }
+    l.checking = true;
+    let machine: MachineSummary | undefined;
+    try {
+      machine = (await this.d.api.machines()).machines.find((m) => m.machine_id === this.d.machineId);
+    } catch (e) {
+      l.checking = false;
+      if (this.lost !== l || this.closed) return;
+      if (e instanceof ProblemError && e.problem.code === 'unauthenticated') this.endSignedOut();
+      else this.recheckLater(); // the CP is still down
+      return;
+    }
+    l.checking = false;
+    if (this.lost !== l || this.closed) return;
+    if (machine?.status !== 'active') {
+      this.endAttempt('revoked');
+      this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
+      return;
+    }
+    if (!machine.online || !this.signalingOpen) {
+      this.recheckLater();
+      return;
+    }
+    // Over the cap, the old connection runs on until its lease lapses.
+    this.stopWaiting();
+    await this.connect(true);
+  }
+
+  private stopWaiting(): void {
+    if (this.lost !== null && this.lost.timer !== null) clearTimeout(this.lost.timer);
+    this.lost = null;
+  }
+
+  private endSignedOut(): void {
+    this.endAttempt('signout');
+    this.set({ status: 'closed', path: null, detail: 'Signed out.' });
+  }
+
   private onFrame(m: FrameIn): void {
     switch (m.t) {
       case 'ready':
@@ -382,6 +509,7 @@ export class ResourceConnection {
   private endAttempt(reason: 'user' | 'host' | 'revoked' | 'signout' | 'error'): void {
     const a = this.attempt;
     this.fpWaiter = null;
+    this.stopWaiting(); // the wait (9) belongs to the attempt
     if (a === null) return;
     this.attempt = null;
     a.off();
@@ -392,6 +520,7 @@ export class ResourceConnection {
   close(reason: 'user' | 'signout' = 'user'): void {
     this.closed = true;
     this.generation++;
+    this.offSignaling();
     this.endAttempt(reason);
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });
