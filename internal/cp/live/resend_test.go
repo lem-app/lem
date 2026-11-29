@@ -74,6 +74,9 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
 	closeSignal(t, w, sig)
 	agentResult(w, first, "op-r", "succeeded") // lost: no socket open
+	// The hub has taken the lost result (a final result ends its route)
+	// before the new socket opens; otherwise it could still land there.
+	eventually(t, "the lost result taken", func() bool { return w.h.Core.Hub.OpRoutes() == 0 })
 
 	again := w.b.Signal()
 	again.Quiet(200 * time.Millisecond) // the CP replays nothing

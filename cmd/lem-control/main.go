@@ -24,6 +24,9 @@
 // it does not start. It serves plain HTTP on the listen address, behind a
 // TLS terminator that passes Host and, if trust_proxy_headers is set,
 // overwrites X-Real-IP.
+//
+// `lem-control admin <command>` runs one of the operator's commands on
+// this host instead (sign-up allowlist, restore steps; internal/cp/admin).
 package main
 
 import (
@@ -39,6 +42,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/admin"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/server"
 )
@@ -46,6 +50,13 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// `lem-control admin …`: the operator's commands on this host, against
+	// the same configuration and database (internal/cp/admin, ADR-0006 R-2).
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		code := admin.Main(ctx, os.Args[2:], os.LookupEnv, os.ReadFile, os.Stdout, os.Stderr, nil)
+		stop()
+		os.Exit(code)
+	}
 	if err := run(ctx, os.LookupEnv, os.Environ(), nil); err != nil {
 		slog.Error("lem-control", "err", err)
 		os.Exit(1)

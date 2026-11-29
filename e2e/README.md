@@ -79,7 +79,7 @@ run's /24.
 | `edge-agent` | the same nginx, the agents' only way to the control plane, so their control channel can be cut alone | .9 |
 | `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, coturn REST credentials for `turn:` on UDP 3478 and `turns:` on TCP 443, as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
 | `coturn` | coturn as [`deploy/pins.env`](../deploy/pins.env) pins it (4.19.2), from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)), the run's /24 allowed as a peer, and its log also in the `logs` volume (`coturn.log`) | .12 |
-| `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice` and `bob` | .14 |
+| `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice`, `bob` and `carol` (not allowed: below) | .14 |
 | `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
 | `a-tmux`, `a-agent`, `a-app` | machine a (below), enrolled **interactively** | .21 |
 | `b-tmux`, `b-agent`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
@@ -127,6 +127,15 @@ machine's hostname and the same fingerprint, approves, reads the approver
 shown on the machine, and types `yes`. Machine b matches
 `--expect-issuer`/`--expect-account` and confirms alone. (Run without that
 phase, the probe enrols the same way through the API.)
+
+**Sign-up.** The control plane runs `signup: "allowlist"` (ADR-0006 §7.2), as
+the hosted service does. Once the topology is up and before the first phase,
+`scripts/e2e.sh` allows the harness's users the way an operator does, with
+`lem-control admin allow` run in the control container beside the server:
+`idp alice@lem.test`, `idp bob@lem.test`, `github alice@lem.test` and
+`github bob@lem.test`. carol has no entry, and bob-gh's address is unverified
+at the fake GitHub, so the last entry admits nobody; the `signup` spec checks
+both refusals.
 
 **Containment.** One `internal` network: no route out. No published ports, no
 bind mounts, no Docker socket, no `--privileged`, no host networking; the
@@ -198,6 +207,7 @@ those listed under *Skips*.
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
 | `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
 | `relay` | ADR-0006 §3.6 (H1/H2), each spec starting with the user holding no relay allocation: a page closed with a relay-only tab gives every allocation back within 5 s (the frame closes its connection on `pagehide`); a control-plane restart with two relay-only tabs: both reconnect over the relay (a refused relay-only reconnect is tried once more); coturn's view printed for the record |
+| `signup` | ADR-0006 R-2: an identity without an allowlist entry (carol at the OIDC fake) and one whose email entry names an address the provider has not verified (bob-gh) each end on the "Not invited yet" page with no session; the allowed users sign in at both providers; a refusal leaves the session the browser already holds as it was |
 | `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
 | `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |

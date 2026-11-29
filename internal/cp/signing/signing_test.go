@@ -170,7 +170,7 @@ func TestReplacedKeyIsWithdrawn(t *testing.T) {
 func machineWithEpoch(t *testing.T, db *store.DB) {
 	t.Helper()
 	ctx := context.Background()
-	u, tn, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, "u_1", "t_1", "Personal", now)
+	u, tn, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, store.Admission{Open: true}, "u_1", "t_1", "Personal", now)
 	if err != nil {
 		t.Fatal(err)
 	}

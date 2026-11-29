@@ -114,7 +114,12 @@ Still open before any outside user:
 
 - Sign-in (ADR-0007, accepted 2026-11-28 with the owner's defaults): Google and GitHub buttons,
   re-authentication by Lem's own callback time, sign out everywhere, recent sign-ins and a
-  machine-added banner, on branch `feat/sign-in`. Next: the sign-up allowlist (ADR-0006 R-2).
+  machine-added banner, on branch `feat/sign-in`, merged.
+- Sign-up allowlist (ADR-0006 R-2, with ADR-0007's A-01), on branch `feat/signup-allowlist`:
+  `signup: "allowlist" | "open"` is required; the hosted service is closed by default, and a
+  sign-in no entry admits creates nothing and ends on a "Not invited yet" page. Entries and the
+  restore steps are `lem-control admin` commands on the host (`allow`, `disallow`, `list`,
+  `revoke-sessions --all`, `raise-epochs --by N`, `revoke-machine`); no network admin API.
 
 Measured: coturn 4.6.2 checks a TURN credential's lifetime only at the first allocation, so
 a relayed session outlives its credential and no renewal is needed. Re-measured 2026-11-28 on

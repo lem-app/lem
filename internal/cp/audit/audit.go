@@ -58,7 +58,21 @@ const (
 	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // §11: epoch raised on every machine
 	PermitRejectedByHost Type = "permit.rejected_by_host" // §8.3 reason codes
 	ConnectionClientErr  Type = "connection.client_error" // §9
+
+	// The sign-up allowlist and the operator's commands (ADR-0006 §7.2, R-2).
+	// Entries are named by Entry; an email never reaches the audit table.
+	AllowlistAdded   Type = "allowlist.added"      // `admin allow`; Reason "email" or "subject"
+	AllowlistRemoved Type = "allowlist.removed"    // `admin disallow`
+	AllowlistBound   Type = "allowlist.bound"      // an email entry's first match, bound to that (iss, sub)
+	SignUpRefused    Type = "signup.refused"       // a sign-in no entry matches; kept to the newest MaxSignUpRefusals
+	UserDisabled     Type = "user.disabled"        // `admin disallow`
+	UserEnabled      Type = "user.enabled"         // a disabled user matched by an entry again
+	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
 )
+
+// MaxSignUpRefusals is how many signup.refused events the store keeps: any
+// account at a provider can cause one, so the oldest go (ADR-0006 §7.2).
+const MaxSignUpRefusals = 1000
 
 var known = map[Type]bool{
 	UserCreated: true, SignInSucceeded: true, SignInFailed: true, StepUpSucceeded: true,
@@ -68,6 +82,8 @@ var known = map[Type]bool{
 	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineCloneAlert: true,
 	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
+	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
+	UserDisabled: true, UserEnabled: true, EpochRaised: true,
 }
 
 // Event is one audit record. Every field but Type is optional. IDs are the
@@ -81,6 +97,7 @@ type Event struct {
 	Enrollment string
 	SessionSID string // the session's sid, never its cookie
 	KID        string // a permit-signing key id
+	Entry      string // a sign-up allowlist entry's id
 	ClientIP   string
 	Reason     string
 }
@@ -98,7 +115,7 @@ func (e Event) Validate() error {
 	}
 	for name, v := range map[string]string{
 		"actor": e.ActorID, "tenant": e.TenantID, "machine": e.MachineID,
-		"enrollment": e.Enrollment, "sid": e.SessionSID, "kid": e.KID,
+		"enrollment": e.Enrollment, "sid": e.SessionSID, "kid": e.KID, "entry": e.Entry,
 	} {
 		if v != "" && !idRE.MatchString(v) {
 			return fmt.Errorf("audit: %s is not an identifier", name)
