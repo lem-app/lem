@@ -30,6 +30,10 @@ services:
     network_mode: !reset null
     networks:
       public: { ipv4_address: "${BUNDLE_NET:?}.30" }
+    # On the host's network the host's port floor applies (Ubuntu: 1024);
+    # Docker sets 0 in a container's own namespace, which would hide a
+    # coturn that cannot bind 443 (first deployment, 2026-11-29).
+    sysctls: { net.ipv4.ip_unprivileged_port_start: "1024" }
     volumes:
       - { type: volume, source: turn-bundle, target: /etc/lem-turn, read_only: true }
       - { type: volume, source: coturn-template, target: /etc/lem-coturn, read_only: true }

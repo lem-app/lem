@@ -268,9 +268,17 @@ release_image() {
 release_image "$REL/good" "$STAGE/control-release.tar.gz" --progress quiet --tag "lem-e2e/bcontrol-release:$BUNDLE_TAG" \
   >"$OUT/release-image.log" 2>&1 || { cat "$OUT/release-image.log" >&2; echo "bundle: lem-build-image --release refused the good release" >&2; exit 1; }
 cat "$OUT/release-image.log"
-CONTROL_IMAGE="$(sed -n 's/^  LEM_CONTROL_IMAGE=\(sha256:[0-9a-f]\{64\}\)$/\1/p' "$OUT/release-image.log")"
-[[ "$CONTROL_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: lem-build-image --release printed no image" >&2; exit 1; }
-rm -f "$STAGE/control-release.tar.gz"
+# What upgrade.md has the operator do on the instance: check the tar's
+# SHA-256 that lem-build-image printed, docker load it, and pin the id
+# docker load prints (the image store's own id, which may differ from the
+# workstation's).
+TAR="$STAGE/control-release.tar.gz"
+want="$(sed -n "s|^  $TAR sha256 \([0-9a-f]\{64\}\)\$|\1|p" "$OUT/release-image.log")"
+[ -n "$want" ] && [ "$(sha256sum <"$TAR" | cut -d' ' -f1)" = "$want" ] ||
+  { echo "bundle: the image tar does not match the SHA-256 lem-build-image printed" >&2; exit 1; }
+CONTROL_IMAGE="$(gunzip -c "$TAR" | docker load | sed -n 's/^Loaded image ID: \(sha256:[0-9a-f]\{64\}\)$/\1/p')"
+[[ "$CONTROL_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: docker load of lem-build-image's tar printed no image id" >&2; exit 1; }
+rm -f "$TAR"
 image_of() { awk -v t="lem-e2e/b$1:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES"; }
 say "pulling the pinned images"
 for i in "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE" "$DEBIAN_IMAGE"; do docker pull -q "$i" >/dev/null; done
@@ -479,7 +487,15 @@ hardening() {
       *:null | *:'[]') ;;
       *) echo "cap_add: $name adds $capadd" ;;
     esac
-    [[ "$secopt" == *no-new-privileges* ]] || echo "no-new-privileges: $name may gain privileges ($secopt)"
+    # coturn alone runs no-new-privileges:false, so that its file capability
+    # takes effect on the host's network (its bounding set: NET_BIND_SERVICE,
+    # above; checked at run time with the turns: listener).
+    case "$name:$secopt" in
+      *-coturn-1:'["no-new-privileges:false"]') ;;
+      *-coturn-1:*) echo "no-new-privileges: coturn's must be exactly no-new-privileges:false ($secopt)" ;;
+      *:*'"no-new-privileges"'* | *:*'"no-new-privileges:true"'*) ;;
+      *) echo "no-new-privileges: $name may gain privileges ($secopt)" ;;
+    esac
     case "$user" in "" | 0 | 0:* | root | root:*) echo "user: $name runs as root ($user)" ;; esac
     [ "${mem:-0}" -gt 0 ] || echo "mem_limit: $name has no memory limit"
     [ "${pids:-0}" -gt 0 ] || echo "pids_limit: $name has no process limit"
@@ -1011,6 +1027,31 @@ r_relay() {
 }
 say "plants: coturn"
 plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the template's denied-peer-ip lines removed" p_relay r_relay c_relay
+# turns: on 443 with the host's port floor (turn.yaml: ip_unprivileged_port_start
+# 1024, as on the host's network): coturn's file capability must take effect,
+# which no-new-privileges prevents (first deployment, 2026-11-29). Its
+# bounding set stays exactly NET_BIND_SERVICE.
+c_turns443() {
+  local i subj st
+  for i in $(seq 1 20); do
+    subj="$(tb sh -c "openssl s_client -connect $N.30:443 -servername turn.lem.test </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName" 2>/dev/null)"
+    grep -q "DNS:turn.lem.test" <<<"$subj" && break
+    sleep 1
+  done
+  grep -q "DNS:turn.lem.test" <<<"$subj" || { echo "turns: on $N.30:443 presented no certificate for turn.lem.test"; docker logs --tail 5 "$TURN-coturn-1" 2>&1; return 1; }
+  st="$(docker exec "$TURN-coturn-1" cat /proc/1/status)"
+  grep -qE '^CapBnd:[[:space:]]+0000000000000400$' <<<"$st" || { echo "coturn's bounding set: $(grep CapBnd <<<"$st")"; return 1; }
+  grep -qE '^CapEff:[[:space:]]+0000000000000400$' <<<"$st" || { echo "coturn's effective set: $(grep CapEff <<<"$st")"; return 1; }
+}
+p_turns443() {
+  # The override removed: the hardening default, no-new-privileges:true
+  # (also provision.sh's daemon.json default).
+  printf 'services:\n  coturn:\n    security_opt: !override ["no-new-privileges:true"]\n' >"$STAGE/plant/coturn-nnp.yaml"
+  "${TURNC[@]}" --file "$STAGE/plant/coturn-nnp.yaml" up --detach --no-deps coturn >/dev/null 2>&1
+  sleep 3
+}
+r_turns443() { "${TURNC[@]}" up --detach --no-deps coturn >/dev/null 2>&1; sleep 3; }
+plant "turns: on 443, the port floor 1024" "TLS on :443 answers; CapBnd = CapEff = NET_BIND_SERVICE" "coturn's no-new-privileges:false removed" p_turns443 r_turns443 c_turns443
 
 # ---- the self-check, the warning signals and the byte stop ------------------------------------------------
 # A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
@@ -1127,6 +1168,39 @@ else fail "a renewal that was not due changed something"; row "renewal: nothing 
 plant "renewal reloads nginx" "a forced renewal changes the served serial" "lem-renew sends no SIGHUP" p_renew_cp r_renew_cp c_reload_cp
 plant "renewal reloads coturn (SIGUSR2)" "a forced renewal changes coturn's serial" "lem-renew sends no SIGUSR2" p_renew_turn r_renew_turn c_reload_turn
 
+# lem-renew --fresh: staging, then production (first deployment, 2026-11-29).
+# A certificate not due is replaced and served; when lego fails, lem-renew
+# exits non-zero and the previous certificate is back, still served after a
+# restart.
+RENEW=deploy/bin/lem-renew
+a="$(serial "$N.20" app.lem.test)"
+if cp_x "$RENEW" --fresh >>"$OUT/renew-fresh.log" 2>&1 && b="$(serial "$N.20" app.lem.test)" && [ -n "$b" ] && [ "$b" != "$a" ]; then
+  row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "pass"
+else fail "lem-renew --fresh (renew-fresh.log)"; row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "FAIL"; fi
+c_fresh_fail() {
+  local a rc=0
+  a="$(serial "$N.20" app.lem.test)"
+  [ -n "$a" ] || return 1
+  # lego cannot reach the CA: it fails.
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14009/dir
+  if cp_x "$RENEW" --fresh; then echo "lem-renew --fresh exited 0 though lego failed"; rc=1; fi
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14000/dir
+  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' >/dev/null 2>&1 || { echo "the certificate is gone after a failed --fresh"; rc=1; }
+  "${CPC[@]}" restart nginx >/dev/null 2>&1
+  sleep 2
+  [ "$(serial "$N.20" app.lem.test)" = "$a" ] || { echo "nginx no longer serves the previous certificate"; rc=1; }
+  return "$rc"
+}
+p_fresh_fail() { bin_plant lem-renew '    fresh_restore' && RENEW="$STAGE/plant/bin/lem-renew"; }
+r_fresh_fail() {
+  RENEW=deploy/bin/lem-renew
+  # Put a certificate back if the planted run lost it.
+  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' >/dev/null 2>&1 || cp_x "$RENEW" >/dev/null 2>&1
+  "${CPC[@]}" restart nginx >/dev/null 2>&1
+  wait_healthz
+}
+plant "renewal: a failed --fresh loses nothing" "lego fails: exit != 0, the certificate back, served" "lem-renew --fresh without the restore" p_fresh_fail r_fresh_fail c_fresh_fail
+
 # ---- CAA: the values the runbook publishes come from the registered accounts ---------------------
 # pebble checks no CAA, so this is a static check, without a plant: the CAA
 # lines lem-acme-account prints name each account lego registered, with the
@@ -1162,6 +1236,37 @@ caa_check() {
 }
 if caa_check >>"$OUT/caa.log" 2>&1; then row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "pass"
 else fail "CAA values (caa.log)"; row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "FAIL"; fi
+
+# lem-acme-account on the TURN host with the relay's addresses left to the
+# instance metadata, as lightsail.md's lem.env does (first deployment,
+# 2026-11-29): the compose file needs them for every service. The metadata
+# service is $STAGE/imds-curl-turn, curl's stand-in.
+cat >"$STAGE/imds-curl-turn" <<EOF
+#!/bin/sh
+case "\$*" in
+  *"-X PUT"*/api/token*) echo tok-turn ;;
+  *"X-aws-ec2-metadata-token: tok-turn"*/meta-data/public-ipv4*) echo $N.30 ;;
+  *"X-aws-ec2-metadata-token: tok-turn"*/meta-data/local-ipv4*) echo $N.30 ;;
+  *) exit 22 ;;
+esac
+EOF
+chmod 0755 "$STAGE/imds-curl-turn"
+ACMEACCT=deploy/bin/lem-acme-account
+c_acme_turn() {
+  local rc=0 out
+  setenv "$STAGE/turn.env" LEM_TURN_PUBLIC_IP ""
+  setenv "$STAGE/turn.env" LEM_TURN_PRIVATE_IP ""
+  rm -f "$STAGE/turn-state/turn-addresses"
+  out="$(turn_x env LEM_IMDS_CURL="$STAGE/imds-curl-turn" "$ACMEACCT" --print 2>&1)" || rc=1
+  echo "$out"
+  grep -q '^CAA turn.lem.test. 0 issue "letsencrypt.org;validationmethods=http-01;accounturi=' <<<"$out" || rc=1
+  setenv "$STAGE/turn.env" LEM_TURN_PUBLIC_IP "$N.30"
+  setenv "$STAGE/turn.env" LEM_TURN_PRIVATE_IP "$N.30"
+  return "$rc"
+}
+p_acme_turn() { bin_plant lem-acme-account 'lem_turn_addresses' && ACMEACCT="$STAGE/plant/bin/lem-acme-account"; }
+r_acme_turn() { ACMEACCT=deploy/bin/lem-acme-account; }
+plant "lem-acme-account on the TURN host" "addresses from the metadata: --print works" "lem-acme-account without lem_turn_addresses" p_acme_turn r_acme_turn c_acme_turn
 
 # ---- the restore gate at boot (lem-gate-boot; review deploy-bundle-1 M3) ----------------------------
 # A snapshot booted on another instance: a new instance id, then the boot's
