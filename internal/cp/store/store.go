@@ -86,11 +86,41 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	if err := migrate(ctx, db, migrations); err != nil {
-		db.Close()
-		return nil, err
+	// Another process may be opening the same file (lem-control admin beside
+	// the server): switching a new file to WAL is not covered by the busy
+	// timeout, so a busy first contact is retried, for a few seconds.
+	for attempt := 0; ; attempt++ {
+		err = migrate(ctx, db, migrations)
+		if err == nil {
+			break
+		}
+		if !isBusy(err) || attempt >= openRetries {
+			db.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			db.Close()
+			return nil, ctx.Err()
+		case <-time.After(openRetryEvery):
+		}
 	}
 	return &DB{db: db, now: time.Now}, nil
+}
+
+const (
+	openRetries    = 50
+	openRetryEvery = 100 * time.Millisecond
+)
+
+// isBusy reports SQLITE_BUSY or SQLITE_LOCKED, extended codes included.
+func isBusy(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	c := se.Code() & 0xff
+	return c == sqlite3.SQLITE_BUSY || c == sqlite3.SQLITE_LOCKED
 }
 
 // Close closes the database.

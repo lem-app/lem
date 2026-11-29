@@ -50,7 +50,7 @@ func open(t *testing.T, path string) *store.DB {
 // be first on a new file or after an upgrade: concurrent Opens migrate once
 // and all succeed (each step is re-checked under the write lock).
 func TestConcurrentOpensMigrateOnce(t *testing.T) {
-	for round := range 5 {
+	for round := range 20 {
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("cp%d.db", round))
 		var wg sync.WaitGroup
 		errs := make(chan error, 6)
