@@ -71,8 +71,8 @@ Everything builds and runs in Docker. Nothing builds or runs on the host.
 
 ```bash
 scripts/go-test.sh          # Go: build, vet, node --test, go test (with -race on the race-clean packages)
-docker build -f web/dashboard/Dockerfile -t lem-dashboard:local . \
-  && docker run --rm --network none lem-dashboard:local   # dashboard: tsc -b, eslint, prettier, vitest, build
+id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
+  && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
 scripts/runtime-e2e.sh      # browser runtime against fakes
 scripts/e2e.sh              # end-to-end gate, four lanes in parallel (about 20 minutes)
 scripts/check-license-headers.sh

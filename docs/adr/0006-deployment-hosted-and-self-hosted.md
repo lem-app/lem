@@ -1,7 +1,7 @@
 # ADR-0006: Deployment: the hosted service and self-hosting
 
-- **Status:** Proposed, revision 3, for owner decision. It answers `adr-0006-review-1.md` and
-  `adr-0006-review-2.md`; Appendix B gives the dispositions. Design only: nothing is built or deployed.
+- **Status:** Proposed, revision 5, for owner decision. Revisions 4-5 stage a per-user relay cap in
+  §3.6, Appendix C and Q6 (owner, 2026-11-28; review 3). Appendix B: reviews 1-3. Design only.
 - **Date:** 2026-11-28 · **Deciders:** project owner, architect thread
 - **Depends on:** PLAN P7 (gate: "clean self-host with upstream domains blocked") and YAGNI;
   ADR-0001; ADR-0002 §3, §4, §7, §10-§12, Q1, Q6; ADR-0003 §7, §8, §11.2, §12; ADR-0004 §9; ADR-0005
@@ -12,12 +12,8 @@
 Scope: a **closed alpha** for a handful of allowlisted users. Anything that serves only public
 sign-up is collected in §11.3.
 
-Evidence marks:
-
-- **[V path:line]** read at trunk `06a6ad8`.
-- **[W n]** a public source read on 2026-11-28 (Appendix A).
-- **[E]** an estimate.
-- **[A]** assumed; each one is measured in §10 or listed as work in §11.
+Evidence marks: **[V path:line]** read at trunk `06a6ad8`; **[W n]** a public source read on 2026-11-28
+(Appendix A); **[E]** an estimate; **[A]** assumed, each one measured in §10 or listed as work in §11.
 
 ## 1. Context
 
@@ -45,10 +41,10 @@ partitioning (ADR-0003 B-4, B-6, B-8).
 2. **coturn has its own instance.** Co-located, a TURN compromise can become a CP compromise, against
    ADR-0002 §3 and §12. Two instances cost the same as one 2 GB instance (§3.3, Q3).
 3. **One CP process**: SQLite and the in-memory hub allow only one (§3.4).
-4. **About $16-19 a month** (§3.5). An automatic monthly byte stop on coturn bounds relayed bytes;
-   coturn's rate settings bound only rates and admission (§3.6). Nothing bounds the CP's own egress
-   beyond an alarm and rate limits (§9.3).
-5. **coturn ≥ 4.18.0**, and a monthly patch policy for every pinned image (§3.7).
+4. **About $16-19 a month** (§3.5). Relay is capped per user in concurrency and rate now, in monthly
+   volume before sign-up opens; a server-wide byte stop bounds cost (§3.6). Nothing bounds the CP's
+   own egress beyond an alarm and rate limits (§9.3).
+5. **coturn 4.19.2** (current; ≥ 4.18.0), and a monthly patch policy for every pinned image (§3.7).
 6. **Names and certificates.** `app.lem.gg` is permanent from the first enrollment, `*.u.lem.gg` is
    replaceable, `turn.lem.gg` is the relay. Let's Encrypt: DNS-01 on the CP instance with a Route 53
    key limited to its `_acme-challenge` TXT records; HTTP-01 on the TURN instance, which holds no AWS
@@ -122,7 +118,8 @@ runs on its own instance** (Q3).
 
 On either instance (R-1), coturn runs as non-root, with `cap_drop: [ALL]` (it binds only ports
 above 1024), `read_only`, `no-new-privileges` and the default seccomp profile. It mounts only its own
-certificate, key and secret, read-only. No container ever gets the Docker socket. Co-located, the CP
+certificate, key and secret, read-only (stage 2's meter shares its network namespace and reads
+its log volume, Appendix C). No container ever gets the Docker socket. Co-located, the CP
 would also have to listen on a Unix socket, which needs code.
 
 ### 3.4 One CP process
@@ -148,73 +145,66 @@ an RTO of about 30 minutes [E] (Q7).
 Co-located on one 2 GB instance (Q3), the cost is the same $12 for the same 3 TB. EC2 comes to about
 $19 before egress [W2-W4; E].
 
-### 3.6 Relay: what coturn's limits do, and the byte stop
+### 3.6 Relay: per-user limits now, a monthly allowance before sign-up opens
 
-What coturn's code does [W17: `netengine.c:109-140`, `ns_turn_server.c:198-202`, `:1223-1233`,
-`ns_ioalib_engine_impl.c:612-668`]: **`max-bps` is per socket and per direction.** One allocation
-can therefore send up to `max-bps` to its client **and** `max-bps` to its peer. **`bps-capacity`**
-only decides admission, and with `total-quota` set it is redundant: it is left unset, and `max-bps`
-is still enforced (`netengine.c:116-118`). **Allocations.** A relayed connection holds up to 4
-allocations (2 ends × 2 relay URLs, L41). One that a closed tab never deallocated lingers until its
-lifetime expires (600 s by default). **Credential lifetime.** PLAN measured that 4.6.2 checks a
-credential's lifetime only at the first allocation, so a credential that keeps refreshing keeps its
-allocations.
+Owner decision (2026-11-28): each user needs a relay cap. It is **staged**: stage 1 before the first
+enrollment (R-1, R-6); stage 2, a monthly allowance per user, specified in Appendix C and built
+before sign-up opens beyond the allowlist or any paid tier (R-8). Stage 1 fixes the credential
+format for both. coturn 4.19.2 has no byte quota; it keys `user-quota` on the username minus its
+numeric timestamp, and checks a REST credential's expiry once per session [W27 `userdb.c:368-397`,
+`:687-727`; `ns_turn_server.c:3933`]. The CP mints `<expiry>:<cid>` [V `turn.go:122`]: per connection.
 
-The deployment values, **provisional until H1-H7**:
+**Stage 1.** The username becomes `<expiry>:<h>`: h is the first 16 characters of lower-case base32
+of HMAC-SHA256(K, `user_id`), with K = HMAC-SHA256(TURN secret, "lem relay handle v1"). h is stable
+per user while the secret is (a rotation restarts coturn, which resets quotas, §6), so the quota
+keys on the user across every credential the user's apps could harvest. h hides the user ID, but it
+is a stable pseudonym in cleartext on UDP 3478 (`turns:` hides it); Synapse sends the user ID [W29].
 
 | Setting | Value | Meaning |
 |---|---|---|
-| `max-bps` | 625,000 B/s (5 Mbit/s) | Ample for terminals and app UIs; a relayed 100 MB takes about 160 s |
-| `total-quota` | 12 = 4 × N, where **N = 3** concurrent relayed connections | A fourth connection is refused |
-| `user-quota` | 4 (template) | One credential holds one connection's allocations |
-| `max-allocate-lifetime` | 120-300 s, chosen by H1/H2 | Shortens how long an abandoned allocation lingers. A CP restart with three relayed tabs, each reconnecting once (§9.2), otherwise holds the quota for up to 600 s |
+| `user-quota` / `total-quota` | 8 / 24 | 2 relayed connections per user (H1); 3 users at full concurrency, so one cannot deny the rest |
+| `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 10 MB/s out per user. A relayed 100 MB takes about 160 s |
+| `no-tcp-relay`, `max-allocate-lifetime` | on; 120-300 s, by H2 | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota. A CP restart makes each relayed tab reconnect once (§9.2): with 2 relayed tabs the user's new connections fit only if the old ones' allocations are freed when the dashboard closes them, which H2 measures |
 
-**The byte stop is the cost bound.** The TURN instance's self-check (§9.3) runs every 5 minutes. It
-keeps the month's received plus transmitted bytes in a file, so the total survives reboots, and its
-month follows Lightsail's billing month (UTC calendar month [A]). Lightsail counts both directions
-against the allowance [W1]. At **900 GB, 90 % of the 1 TB allowance**, it stops coturn and fails the
-TURN health check. Relayed connections fail, direct ones keep working, and the owner restarts coturn
-by hand. A relayed 2 GB download uses 4-8 GB of the allowance, the upper figure if both ends relay
-through coturn and the hairpin is counted [A, step 8]. So it costs $0; beyond the allowance it would
-cost $0.18-0.36 [W1]. **Users pay nothing; the owner pays everything.**
+**What stage 1 gives:** per-user concurrency and rate; a hostile app can deny relay only to its own
+user. **Not a monthly volume per user:** at 20 MB/s in and out, one user's app can use up the
+server's month in about 12.5 h, and relay is off for everyone until the owner acts (`disallow`, then
+a coturn restart), as the stop alarm and coturn's log show.
 
-**If the stop fails, there are two cases** [E]:
+**The byte stop and the alarms** bound cost in both stages. Every 5 minutes the self-check adds the
+instance's bytes in and out to a file that survives reboots, per Lightsail month (UTC [A]); at **900
+GB** it stops coturn and fails the TURN health check; direct connections keep working. Lightsail
+counts both directions but bills only outbound overage [W1], so an inbound flood can trip the stop
+cheaply (Q6 (c)). Recreating an instance does not reset Lightsail's count [W28], so a rebuilt TURN
+instance seeds its file from the console figure. `NetworkOut` alarms and Budgets at $30 back it up.
 
-| Case | Rate out | How fast it costs | Month |
-|---|---|---|---|
-| Legitimate saturation: 3 connections × 2 sending allocations × 0.625 MB/s | ~3.75 MB/s, 324 GB/day | Allowance gone in ~1.5 days, then ~$29/day | ~$830 |
-| **Abuse**: 12 harvested allocations driven both ways against a public peer of the attacker's (`denied-peer-ip` does not stop that) | ~15 MB/s, ~1.3 TB/day | Allowance gone in ~9 h, then ~$117/day | **~$3,400** |
+| [E] | Stage 1 | Stage 2 (Appendix C) |
+|---|---|---|
+| One user's hostile app | Holds its user's 8 allocations; can use the server's month | Burns its own user's 20 GB in about 17 minutes |
+| Relay denied to everyone | 3 users' apps together, or 1 app through the stop | 3 users' apps together |
+| The stop fails | ~$2,300 a month per hostile user (10 MB/s out), ~$7,000 for three, until the alarms are acted on | $0 while the meter works; else as stage 1 |
 
-Only the byte stop stands between those figures and the bill. Acting within 5 minutes, it overshoots
-by at most about 4.5 GB. Lightsail `NetworkOut` alarms (5-minute points, "M of N" [W18]) and AWS
-Budgets at $30 are the second line.
+**Sign-up abuse.** A per-user cap is worth what an account costs: now the owner's `allow` (§7.2),
+so N is the allowlist. Before sign-up opens (§11.3), relay must cost more than an OIDC account: a
+pool for new accounts, an allowance after an account age or a verified email, or payment.
 
-**Accepted residual: denial of relay** (owner-visible, Q6). An allowlisted user's hostile app can
-harvest credentials (ADR-0003 §7), up to 60 per 10 minutes [V `internal/cp/turn/turn.go:50`]. Three
-of them, kept refreshing, hold all 12 allocations and deny relay to every user, or they drive the
-abuse case above until the stop fires. It shows in coturn's log as long-lived allocations. The
-response is to rotate the secret and restart coturn (§6).
-
-**Measurements** (R-6), on the upgraded coturn with these values. H1-H6 run in the harness; H7 runs
-at step 8. Together they **gate step 8 and Q6's numbers**:
+**Measurements** on the pinned coturn (H7 at step 8): H1-H6 **gate step 8**, H3 every bump, H8-H10 R-8.
 
 | | Measures |
 |---|---|
-| H1 | Allocations per relayed connection. Whether 3 concurrent forced-relay connections succeed and a 4th fails cleanly, and what the dashboard shows. A CP restart with 3 relayed tabs open |
-| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime` |
-| H3 | Whether expiry is checked at Refresh (PLAN's 4.6.2 measurement, redone) |
+| H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs |
+| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime`. Also: a CP restart with one user's 2 relayed tabs open: does each tab's automatic reconnect get relay (the dashboard closes the old connection first; pion sends a zero-lifetime Refresh on close), or is the second refused until the old allocations expire (§11.2) |
+| H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay |
 | H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs |
 | H5 | What rotating the secret without a restart ends |
-| H6 | The maximum egress of one credential: 4 allocations driven both ways by `turnutils_uclient` against an external peer. This confirms 2 × `max-bps` per allocation |
+| H6 | One user's harvested credentials: ≤ 8 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways |
 | H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days |
-
-If H3 finds expiry checked at Refresh, every relayed session fails at `turn.ttl`. The renewal item
-still open in `0002-implementation-notes.md` then blocks relay.
+| H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (8 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM |
 
 ### 3.7 Versions and patching
 
-**coturn ≥ 4.18.0.** Debian lists 19 open CVEs against 4.6.1, all fixed in its 4.18.0-1 package
-[W19]; that is a package version, so R-6 confirms the upstream tag and image digest. One of them,
+**coturn 4.19.2.** Debian lists 19 open CVEs against 4.6.1, all fixed in its 4.18.0-1 package
+[W19]. Upstream tags 4.18.0 and 4.19.2 exist (4.19.2 is current [W27]); R-6 pins its digest. One,
 CVE-2026-27624 ("IPv4-mapped IPv6 bypasses denied-peer-ip ACL", fixed in 4.9.0 [W20]), undermines
 the control that keeps a harvested credential from reaching inward. Whether the template's `::ffff:`
 deny line mitigates it is unknown. The harness pins 4.6.2 [V `e2e/images/Dockerfile:106`].
@@ -358,7 +348,8 @@ PSL listing takes months to undo** [W9], and it also resets app storage (ADR-000
 | **Permit-signing key** | CP `/var/lib/lem-control`, 0600 (in snapshots) | No schedule. Withdrawal: a new file plus a restart (L21). Every epoch rises and every connection ends. Every restore does this (§9.1) | Minting permits, not delivering them. Together with a control-channel position, full owner authority (ADR-0002 §12) |
 | Session cookies | Not held: the database keeps hashes | `lem-control admin revoke-sessions` (R-2) | A read gives hashes only; database write access is CP compromise |
 | **OIDC client secret** | `client_secret_file`, 0600 | Add a second at the provider, switch, restart, delete the old [A]. Microsoft secrets expire within 2 years [A] | Phishing under Lem's client name. No sign-in: codes are bound to Lem's PKCE verifier |
-| **TURN shared secret** | coturn config (TURN) and `turn.secret_file` (CP), 0600, copied by SSH | Change both and restart coturn, which ends every relayed session, as a leak needs. H5 covers rotation without a restart | Unlimited relay credentials within §3.6's bounds. No inward reach (§3.7), no plaintext (DTLS) |
+| **TURN shared secret** | coturn config (TURN) and `turn.secret_file` (CP), 0600, copied by SSH | Change both and restart coturn, which ends every relayed session, as a leak needs. H5 covers rotation without a restart | Relay credentials for any user; in stage 2, signed usage reports (Appendix C). No inward reach (§3.7), no plaintext (DTLS) |
+| coturn CLI password (stage 2 only) | Hashed in `turnserver.conf`; 0600 for the meter | With the TURN secret | `stop`, quota changes, every session listed: §3.6's limits undone (Appendix C.4) |
 | TLS keys | lego's directory on each instance, 0600; a new key per renewal | Each renewal; revoke via ACME on suspicion | On-path with `app.lem.gg` or the wildcard: CP-equivalent (ADR-0002 §3). `turn.lem.gg`: a fake relay, which sees only DTLS |
 | ACME account keys | lego's directory | Rarely; update CAA to match | Issuance (on the CP, only together with the Route 53 key) |
 | Route 53 key (CP only) | 0600, read by lego only | Every 90 days | TXT at the two challenge names |
@@ -518,9 +509,11 @@ would race production's renewals.
 to peer, and each host keeps its connections until their leases lapse (≤ 300 s). Terminals and
 apps keep working while the CP is down. (3) The dashboard reopens signaling with backoff (0.5 s
 doubling to 8 s), and agents reconnect with theirs. (4) Once signaling is open and a connection's
-machine is listed online, that connection reconnects once, without a click, spending one of its
-capped automatic reconnects. A terminal re-attaches to the same tmux session; an app frame's open
-requests fail once. [V `web/dashboard/src/runtime/connection.ts`, ADR-0002 notes N.12.]
+machine is listed online (checked within 0-2 s of the socket opening, so tabs spread out), that
+connection reconnects once, without a click, spending one of its capped automatic reconnects; a
+permit refused `rate_limited` or `unavailable` is not spent, and the connection waits again. A
+terminal re-attaches to the same tmux session; an app frame's open requests fail once. [V
+`web/dashboard/src/runtime/connection.ts`, ADR-0002 notes N.12.]
 
 A restart that lasts longer than a lease ends the connections on their hosts first, and each tab
 then needs a click. Backgrounding an iOS tab can still drop its connection, and step 9 records it.
@@ -539,9 +532,9 @@ means restoring the pre-upgrade snapshot (L22).
 ### 9.3 Logs, audit, monitoring and alerting
 
 **Logs and audit.** `lem-control`'s JSON log, nginx's access log (no query strings) and coturn's log
-stay local, in `json-file` rotation for 14 days. The audit trail stays in `audit_events` (L24).
-Every event is also logged, with alert-class events at Warn (R-4). There is no read path, and
-ADR-0002 §7.2's banner is deferred.
+stay local, in `json-file` rotation for 14 days; stage 2 adds coturn's `log-file` (Appendix C). The
+audit trail stays in `audit_events` (L24). Every event is also logged, with alert-class events at
+Warn (R-4). There is no read path, and ADR-0002 §7.2's banner is deferred.
 
 **Monitoring.** Alerts go by SNS email. Three Route 53 health checks, each with an alarm, watch:
 HTTPS on `https://app.lem.gg/healthz`, with SNI; TCP on `turn.lem.gg:443`; TCP on a dummy warning
@@ -561,7 +554,7 @@ bound; §2 item 4 bounds relayed bytes only.
 **Abuse controls.** Already in code, all in memory (L11): sign-in attempts, 20 per address (L6);
 enrollment limits (L11); handshakes, 30 a minute per /64 and 120 per /24 or /48, ahead of a global
 256 [V `agent.go:104-114`, `hub.go:97-99`]; connection, operation, message and socket caps [V
-`hub.go:92-101`]; TURN mints [V `turn.go:50`] and coturn's quotas (§3.6).
+`hub.go:92-101`]; TURN mints [V `turn.go:50`], coturn's per-user quotas (§3.6).
 
 For the closed alpha, the allowlist is the control that matters. One /64 holds about 30-60 of the
 256 handshake slots, so three /48s fill them; PLAN's per-prefix share stays open (§11.3).
@@ -598,18 +591,12 @@ second environment or a second operator.
 
 ### 11.1 Before the first enrollment (step 8)
 
-- **R-1. The deployment bundle** in `deploy/`. It contains:
-  - one `compose.yaml` per instance;
-  - the nginx template for §4.3, with `limit_req`;
-  - coturn's values, hardening and boot-time addressing;
-  - the pin file;
-  - lego timers and reload-on-change, without the Docker socket;
-  - the self-check, with the byte stop and the warning listener;
-  - the CP's nftables;
-  - `live-restore`, and unattended upgrades without automatic reboots;
-  - cloud-init with a restore flag;
-  - the runbook;
-  - if Q3 is "co-locate", a Unix-socket listener for the CP.
+- **R-1. The deployment bundle** in `deploy/`: one `compose.yaml` per instance; the nginx template
+  for §4.3, with `limit_req`; coturn's stage-1 values, hardening and boot-time addressing; the pin
+  file; lego timers and reload-on-change, without the Docker socket; the self-check, with the byte
+  stop (seeded on rebuild) and the warning listener; the CP's nftables; `live-restore`, and
+  unattended upgrades without automatic reboots; cloud-init with a restore flag; the runbook; if Q3
+  is "co-locate", a Unix-socket listener for the CP.
 - **R-2. `lem-control admin` and the sign-up gate.** It needs the `signup` mode (with the harness
   configs updated), the allowlist in the database, the commands `allow`, `disallow`,
   `revoke-sessions --all`, `raise-epochs --by N` and `revoke-machine`, and the tests of §7.2. The
@@ -617,8 +604,10 @@ second environment or a second operator.
 - **R-3. Step-up for the provider Q2 chooses:** `prompt=login` for Microsoft, `claims` for Google.
 - **R-4. Every audit event logged**, with identifiers only; alert-class events at Warn.
 - **R-5. Terminator conformance tests:** the table in §4.3, plus O-20 over HTTP/1.1 and HTTP/2.
-- **R-6. coturn ≥ 4.18.0 in the harness**, with the deployment values: H1-H6, `turns:` on port 443,
-  and the forced-relay lanes.
+- **R-6. coturn 4.19.2 in the harness and stage 1 of §3.6** (about 20 lines): the handle username,
+  the values, H1-H6, `turns:` on 443, the forced-relay lanes. `SECURE:` tests: one user's
+  connections share h and two users' differ (unit); one user's 9th allocation is refused while
+  another user allocates (probe). `TestTURNCredentials` changes from per connection to per user.
 
 ### 11.2 Code defect recorded for scheduling
 
@@ -635,19 +624,34 @@ again and its machine is online. ADR-0002 note L32 now says that the CP side end
 connections within 300 s, and that the dashboard's reconnect is what keeps terminals.
 
 What remains: the reconnect is a short interruption, not a seamless one (a terminal redraws; an app
-frame's open requests fail); a restart longer than a lease still needs a click; every relayed tab
-takes a new TURN allocation (H1/H2); and a session ended, or a machine removed, while a page has no
-signaling is not relayed to the host for that page's connections, so a frame that ignores the
-dashboard's `close` keeps its connection until the lease, as before the fix (ADR-0002 N.12).
+frame's open requests fail); a restart longer than a lease still needs a click; and a session ended,
+or a machine removed, while a page has no signaling is not relayed to the host for that page's
+connections, so a frame that ignores the dashboard's `close` keeps its connection until the lease, as
+before the fix, while an honest one ends at the dashboard's next check (about 15 s; about 60 s in a
+hidden tab, ADR-0002 N.12). The CP change that closes that gap is in §11.3.
+
+**Relay under the per-user cap (§3.6).** Each relayed tab reconnects once. The old connection is
+closed before the new permit is asked for, so with 2 relayed tabs the new allocations fit only if a
+closed connection frees its allocations at once. If they linger to their expiry, the user needs about
+twice the quota for that long, and the second tab's relay is refused: coturn refuses it, not the CP,
+so the handshake fails on the host and that tab needs a click once the old allocations expire. The
+dashboard does not retry it, since it cannot tell a relay refusal from any other failed handshake
+(ADR-0002 N.12). H1/H2 measure it.
 
 ### 11.3 Later
 
 **For P7's gate:** R-7, the `selfhost` lane, including the non-443 port test (§8.2).
 
+**Follow-up from D-1 (§11.2; ADR-0002 notes N.12):** the CP keeps a closed signaling socket's
+connection records, not extended, until their leases lapse, so that a sign-out or a machine removal
+during a browser-side blip reaches the host by `policy.revoke` within seconds, whatever the frame
+does. A CP change without a wire change; no help across a CP restart.
+
 **Before sign-up opens beyond the allowlist:** PLAN's per-prefix share of the handshake cap;
-per-tenant caps and per-user relay accounting; audit and session retention; off-account backups; the
-clone-alert banner; Google, if it was not chosen; a readiness endpoint; the AGPL source link and
-`lem-control version` (ADR-0005 §11); the suffix move, if §5.3 calls for it.
+per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier); relay cost for
+unverified accounts (§3.6); audit and session retention;
+off-account backups; the clone-alert banner; Google, if it was not chosen; a readiness endpoint; the
+AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if §5.3 calls for it.
 
 ## 12. Tensions with ADR-0001 to ADR-0004
 
@@ -661,7 +665,8 @@ harness terminator:** 64 KB header lines, no `Cookie` stripping, and `$host` dro
 `config.go:489-492`]). The list is compiled in via `x/net`, so a listing breaks startup only at the
 first release after an `x/net` bump. **Stale text, not changed here:** `docs/operations/coturn.md`'s
 open item and the head of `0002-implementation-notes.md` predate PLAN's 4.6.2 measurement (H3
-redoes it), and the template's `bps-capacity` comment omits its admission role.
+redoes it), and the template's `bps-capacity` comment omits its admission role. **ADR-0001 defect 3 and
+`TestTURNCredentials`** say one credential per connection; §3.6 keys it on a per-user handle.
 
 ## 13. Alternatives rejected (beyond §3.2, §3.6 and §5)
 
@@ -669,6 +674,7 @@ redoes it), and the template's `bps-capacity` comment omits its admission role.
 |---|---|
 | CloudWatch Logs as the default audit record (revision 2) | A key on the host that can forge and flood events; log delivery that blocks request handling by default; per-GB billing with no byte stop. Now an owner choice (Q11) |
 | TLS in the CP, or Caddy | The CP has no TLS of its own, and autocert does no DNS-01. Caddy needs a third-party DNS module. nginx is the terminator the harness tests |
+| Per-user bytes from Prometheus, Redis statsdb or CLI `ps` (§3.6) | Prometheus counts only at allocation end, and `--prometheus-username-labels` makes one series per timestamped credential, the leak coturn warns of [W27 `prom_server.c:409-417`, `README.turnserver:350-353`]. Statsdb needs a Redis. `ps` shows the larger of a session's reported and pending counts, not their sum [W27 `ns_turn_server.c:622-644`], and misses sessions that end between polls. Counting at the endpoints misses harvested credentials |
 | The allowlist in the config file; Google's Testing status as the allowlist | A config change needs a restart, which drops every connection (§9.2). Testing does not limit basic scopes [W25] |
 
 ## 14. Owner questions
@@ -702,13 +708,20 @@ Each question gives the default this ADR assumes, and what changes otherwise.
 5. **Region?** *Default:* the Lightsail region nearest you and your test machines, outside the
    half-allowance regions (Mumbai, Sydney, Jakarta, Malaysia, Hong Kong, São Paulo [W1]).
    *Otherwise:* only latency changes.
-6. **Relay limits and risk.** **The limits:** 3 concurrent relayed connections, 5 Mbit/s per socket
-   and direction, and an automatic stop of coturn at 900 GB a month. All are provisional until
-   H1-H7. **The risks you accept:** one allowlisted user's hostile app can deny relay to everyone
-   until you rotate the secret. If the stop fails, the exposure is about $830 a month from
-   legitimate saturation and about $3,400 from abuse. *Default:* accept, with these values.
-   *Otherwise:* lower `max-bps` or N, which lowers the exposure in proportion, or keep relay off
-   until H7 has proven the stop.
+6. **Relay caps per user, staged.** *Default:* **stage 1 now**: a per-user handle in the TURN
+   username, so coturn allows a user 2 relayed connections (8 allocations; 24 server-wide) at 5
+   Mbit/s per socket and direction; the 900 GB byte stop and the alarms bound cost. **Stage 2 before
+   sign-up opens** beyond the allowlist or any paid tier: 20 GB per user per month, bytes in and out
+   at both ends (a relayed 1 GB download counts 2-4 GB). **You accept, in stage 1:** no per-user
+   volume, so one user's app can use the server's month in about 12.5 h, relay off for everyone
+   until you act; three users' apps can hold every allocation; an inbound flood can trip the stop;
+   if the stop fails, about $2,300 a month per hostile user until the alarms are acted on; the handle
+   is a stable pseudonym in cleartext on UDP. *Otherwise:* (a) stage 2 now: about 1,500 lines and a
+   log-parsing security control before any user exists, and its residuals (Appendix C): an app burns
+   its user's 20 GB in about 17 minutes, a stalled meter leaves running sessions uncapped until the
+   stop, fail-closed periods refuse relay to users behind symmetric NAT; (b) 10 or 50 GB in stage 2
+   (the stop then carries 66 or 16 users); (c) stop at 450 GB outbound and only alarm on inbound: a
+   flood cannot turn relay off, at a risk of about $40 a month.
 7. **Availability.** RPO 24 h and RTO about 30 minutes. A CP restart makes every open tab reconnect
    once, without a click, if it is over within a lease (D-1, fixed). Upgrades and reboots happen in a
    weekly window, for example Sunday 03:00 your time.
@@ -745,13 +758,76 @@ Each question gives the default this ADR assumes, and what changes otherwise.
 | W19, W20 | Debian security tracker (coturn); Red Hat Bugzilla 2442659 |
 | W21-W23 | Let's Encrypt: "From 90 to 45", end of expiry emails, DNS-PERSIST-01 (review 1) |
 | W24-W26 | nginx `$host`; Google OAuth production readiness; Microsoft optional claims reference |
+| W27 | coturn 4.19.2 source (tag `4.19.2`, `32d62f3`, the current release), with 4.18.0 and 4.6.2 compared: `userdb.c`, `ns_turn_server.c`, `ns_ioalib_engine_impl.c`, `prom_server.c`, `turn_admin_server.c`, `ns_turn_utils.c`, `README.turnserver` |
+| W28 | Lightsail FAQ: allowance "aggregated for instances of the same bundle … in a region"; recreating an instance does not reset it |
+| W29, W30 | Synapse `rest/client/voip.py` (`"%d:%s" % (expiry, user_id)`), `docs/setup/turn/coturn.md` (`user-quota=12`). Cloudflare Realtime TURN docs (`customIdentifier`, revoke, $0.05/GB past 1,000 GB); Twilio NTS API (TTL ≤ 24 h, no revoke); Tailscale `derpserver.go` (`PerClientRateLimitBytesPerSec`) |
 
 ## Appendix B. Responses to reviews 1 and 2
 
-**Review 1.** Revision 2 accepted all six must-change findings after re-checking the code and the
-sources, and all should-change findings; S14 was reworded and S12's stopgap dropped. **Review 2.**
-Everything is accepted: M1 → §7.1, step 3a, Q2; M2 → §3.6 (per-socket limits, both cost figures, H6,
-H7), Q6; M3 → §9.1; M4 → step 8 and §3.6. The listed cuts were all made: `bps-capacity`; the AWS key
-on the TURN instance (it now uses HTTP-01); port 5349; the question about preload; the non-443 test
-(moved to R-7); the duplicated text in §5.4 and §13; the CloudWatch default (now Q11). The notes are
-all folded in.
+**Review 1:** every must- and should-change finding accepted (S14 reworded, S12's stopgap dropped).
+**Review 2:** everything accepted (M1 → §7.1, step 3a, Q2; M2 → §3.6, H6, H7; M3 → §9.1; M4 → step
+8), and every listed cut made. **Review 3:** M1-M3 and the notes → Appendix C, §6, §9.3; its
+option (d), stage 1 now, is the default (§3.6, Q6); `turn.go:122`.
+
+## Appendix C. Stage 2: the per-user monthly allowance (R-8)
+
+Ready to build; it answers `adr-0006-3.md` M1-M3 and its notes. coturn 4.19.2 [W27]: usage deltas
+every 4,096 packets and at close, none skipped under `no-tcp-relay`
+(`ns_ioalib_engine_impl.c:4916-4997`); `allocation new` plain or TLS (`:4785-4797`); `closed (2nd
+stage)` after the final usage (`ns_turn_server.c:4690`, `:4769-4772`); session IDs restart with
+coturn (`:860-861`, `:5676`); USERNAME stored before the integrity check, and unauthenticated
+packets counted (`:3815-3827`, `:5149-5152`); usernames without spaces
+(`ns_turn_utils.c:1106-1127`); `cs <session>` (`turn_admin_server.c:590-594`). Golden lines are the
+contract (the format changed after 4.6.2).
+
+1. **Config and mint.** `turn.allowance` (absent: unlimited, no meter; hosted: 20 GB) is what
+   `relay.Allowance(user)` returns until a plan field does. With it, `turn.ttl` ≤ 2m (hosted: 1m),
+   as Lem never restarts ICE [V] (H10). Tables `relay_handles(handle, user_id)` (written at mint),
+   `relay_usage(user_id, month, bytes)` and `relay_meter(coturn_boot, seq, seen_at)`.
+2. **Meter**: `lem-control relay-meter`, the CP image, in coturn's network namespace (host). It
+   reads coturn's `log-file` from a volume coturn writes and it mounts read-only; weekly rotation by
+   rename plus SIGHUP (`ns_turn_utils.c:578-591`); it follows the inode and drains the old file.
+3. **Grammar.** A line counts only if it is the pinned prefix and level `INFO` [A: the golden lines
+   fix it], then exactly one of `Coturn Version …`; `allocation new, realm=<R>,
+   username=<\d+:([a-z2-7]{16})>, lifetime=\d+(, cipher=\S+, method=\S+)?`; `(peer )?usage:
+   realm=<R>, username=<[^ ]*>, rp=\d+, rb=(\d+), sp=\d+, sb=(\d+)`; `closed \(2nd stage\), …`, each
+   ending `\(session (\d{18})\)$`. Usernames hold no space, so no field after one can be forged.
+4. **Map** session → handle, for the current coturn process only: reset at the `Coturn Version`
+   banner, which starts a new `coturn_boot`; added by `allocation new`, deleted at `closed`. Usage of
+   a mapped session adds `rb + sb` to its handle; of an unmapped one, to `unmapped`, charging no one.
+5. **Report.** The meter persists `{offset, map, coturn_boot, seq}`, then every F = 10 s, even empty,
+   POSTs `/v1/relay/report` `{coturn_boot, seq, allocs, unmapped, usage: [{handle, bytes}]}` until
+   acknowledged, signed HMAC-SHA256(K_m, boot ‖ seq ‖ body), K_m = HMAC(TURN secret, "lem relay
+   meter v1"). nginx allows the path only from the TURN address; the CP refuses an `Origin`, adds
+   each `(coturn_boot, seq)` once in the UTC month of receipt, clamps a user's delta to R × the time
+   since the last report (excess at Warn), and answers with the users over their allowance.
+6. **Kill**: `cs` over the CLI for every session of an over user, new ones on sight; after 60 s
+   without an acknowledged report, every mapped session.
+7. **Refuse.** Over the allowance: STUN only, `relay: "exhausted"` in `connection.create.response`,
+   and `relay_exhausted` for relay-only. **Fail closed** (`relay: "unavailable"`, Warn, the TURN
+   warning listener closed) on: no report for 60 s (`seen_at` persisted; one interval of grace after
+   a CP start); ≥ 5 mints in 5 minutes with `allocs` = 0; `unmapped` over 50 MB in 5 minutes.
+
+**Numbers.** 20 GB per user per month, in and out at both ends. With R = 8 × 4 × `max-bps` = 20
+MB/s, the overshoot O ≤ (F + TTL) × R + 8 × 4,095 × P is 1.45 GB at P = 1,500 B and 3.6 GB at 64 KB
+[A]; a legitimate user is cut within F, under 0.1 GB over. N × 23.6 GB fits under the stop for N ≤
+38, as the TURN bundle's 1 TB does not pool [W28]. The user sees "Relay this month: 3.2 of 20 GB,
+resets 1 December" (`GET /v1/relay/usage`), then "Direct only: relay allowance used up". Cloudflare
+and Twilio meter per user without a cap; DERP caps rate [W30].
+
+**Residuals and deployment.** A dead meter leaves running sessions unmetered and unkilled, bounded
+only by the stop. Fail-closed periods (reboots, restarts, blips) refuse relay to users behind
+symmetric NAT or CGNAT, often iOS on cellular. The **CLI password** (32 random bytes, hashed in
+`turnserver.conf`, 0600 for the meter, §6) grants `stop`, `cc`/`tc` quota changes and `ps`, not just
+`cs`; only coturn and the meter share the namespace, and lego runs on a bridge network with :80
+published. Self-hosters without an allowance keep `no-cli`. A compromised TURN host can mark every
+user over, or none; the stop and the alarms bound it. `unmapped` is also a flood lever.
+
+**Tests.** `SECURE:`, each failing without its control: over the allowance, no TURN entry and
+relay-only refused, direct still created; a bad signature or an `Origin` counts nothing; a replayed
+`(boot, seq)` counts once; each fail-closed trigger; a session without `allocation new`, or (**after
+a coturn restart**) an unauthenticated one reusing an old ID, charges no one; a TLS `allocation new`
+is mapped; usernames with `>`, `,`, `=`, and an `ERROR wrong username:` line carrying a forged
+`allocation new`, charge no one; `cs` for an over user, and for all after 60 s unacknowledged. Golden
+lines re-captured at every coturn bump (§3.7). Harness: the forced-relay lanes run with allowance and
+meter on; a 50 MB lane cuts a relayed transfer within 15 s while direct opens. About 1,500 lines [E].

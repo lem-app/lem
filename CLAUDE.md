@@ -40,8 +40,8 @@ scripts/go-test.sh                  # Go: build, vet, node --test, go test (-rac
 scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
 
 # Dashboard: tsc -b, eslint, prettier --check, vitest, build, with no network
-docker build -f web/dashboard/Dockerfile -t lem-dashboard:local . \
-  && docker run --rm --network none lem-dashboard:local
+id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
+  && docker run --rm --network none "$id"
 
 scripts/runtime-e2e.sh              # browser runtime against fakes
 scripts/runtime-mutations.sh        # each control removed: its spec must fail (slow)
@@ -62,13 +62,19 @@ scripts/fork-upstream.sh status     # imported files that differ from upstream
 
 Disk on the dev machine is tight. Check `df -h /` before a harness run.
 
-- Use the shared image tags (`lem-e2e/<name>:dev`, `lem-rt-<name>:local`, `lem-go-test:local`)
-  and Lem's own buildx builder `lem`. Create no per-run images or builders.
+- The scripts tag images **per checkout** (`lem-e2e/<name>:dev-<id>`, `lem-rt-<name>:local-<id>`,
+  `lem-go-test:local-<id>`; `<id>` is a hash of the checkout's path), so worktrees running at once
+  never run each other's images, and a rebuild replaces that checkout's set. Use those and Lem's
+  own buildx builder `lem`. Create no per-run tags, images or builders. The dashboard check runs
+  the image by the ID it just built.
+- `scripts/e2e-clean.sh --mine` removes this checkout's containers, networks and images only (safe
+  while other checkouts run); `--stale` those of removed worktrees.
 - **Never run a global prune** (`docker system prune`, `docker builder prune`, `docker image prune`
   without Lem's label). The scripts prune only what carries the `org.lem.harness` label and the
   `lem` builder.
 - Leave nothing running. `scripts/e2e-clean.sh --dry-run`, then `scripts/e2e-clean.sh`,
-  removes everything the harnesses created, and nothing else.
+  removes everything the harnesses created from every checkout, the builder included, and nothing
+  else; it refuses while any checkout's harness is running.
 
 ---
 
@@ -121,7 +127,7 @@ automatically. Moving a pin is its own reviewed change.
 - [ ] Tests for new code; a failing-without-it test for every security control
 - [ ] `scripts/go-test.sh` and the dashboard checks pass. Also run `scripts/runtime-e2e.sh` and
       `scripts/e2e.sh` when the runtime, agent or control plane changed
-- [ ] Nothing left running; no images outside the shared tags
+- [ ] Nothing left running; no images outside the per-checkout tags
 
 ---
 

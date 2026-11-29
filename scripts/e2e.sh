@@ -47,6 +47,13 @@
 #   E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'
 # E2E_CONTROL_CONFIG=control-ttl1m.json runs the control plane with 1-minute
 # TURN credentials (the TURN expiry measurement).
+#
+# Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
+# overrides), this checkout's alone, so checkouts running at once never run
+# each other's code. Their IDs are recorded after the build (E2E_IMAGES,
+# handed to the lanes), and before `up` and every phase the run checks that
+# the tags still name those IDs and that every container runs them; if not,
+# it aborts rather than let compose recreate the topology from other images.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -56,7 +63,10 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-export E2E_PROJECT="${E2E_PROJECT:-lem-e2e-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
+# The project name says which checkout (scripts/e2e-clean.sh --mine finds a
+# killed run's leftovers by it) and which run.
+export E2E_PROJECT="${E2E_PROJECT:-lem-e2e-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
+export E2E_TAG="${E2E_TAG:-dev-$LEM_CHECKOUT_ID}"
 OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}"
 RUNNER="$E2E_PROJECT-run"
 PHASES="${E2E_PHASES:-enroll browsers probe revoke egress}"
@@ -178,13 +188,30 @@ serve_requests() {
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# The images, once per run, under their stable tags, with Lem's builder;
+# The images, once per run, under this checkout's tags, with Lem's builder;
 # then what the rebuild left dangling goes, and the cache is kept bounded.
+# The IDs built are recorded for check_images.
 build_images() {
-  say "building images (lem-e2e/*:${E2E_TAG:-dev}, builder $LEM_BUILDER)"
+  say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)"
   lem_builder
   "${COMPOSE[@]}" --profile run build --builder "$LEM_BUILDER"
   lem_after_build
+  record_images
+}
+
+record_images() {
+  E2E_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
+  export E2E_IMAGES
+  printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
+}
+
+# The guard: the tags still name the IDs this run built, and every container
+# of the topology runs them. Never a silent "Recreate" from other images.
+check_images() {
+  if ! lem_check_images "$E2E_IMAGES" "$E2E_PROJECT"; then
+    echo "e2e: ABORTING before $1: the images changed under this run (another build moved lem-e2e/*:$E2E_TAG?), and compose would recreate the topology from them" >&2
+    exit 1
+  fi
 }
 
 # The full run: images once, then the lanes, each this script again on its
@@ -225,6 +252,8 @@ fi
 say "project $E2E_PROJECT on $E2E_NET.0/24"
 if [ -z "${E2E_SKIP_BUILD:-}" ]; then
   build_images
+elif [ -z "${E2E_IMAGES:-}" ]; then
+  record_images
 fi
 
 trap cleanup EXIT
@@ -234,6 +263,7 @@ trap 'exit 143' INT TERM HUP
 start_reaper
 
 say "starting the topology"
+check_images up
 "${COMPOSE[@]}" up --detach --quiet-pull
 
 say "checking containment"
@@ -244,8 +274,17 @@ phase() {
   local name="$1" code
   shift
   say "phase $name"
+  check_images "phase $name"
   docker rm -f "$RUNNER" >/dev/null 2>&1 || true
-  "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null
+  "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null 2>"$OUT/run-$name.err" ||
+    { cat "$OUT/run-$name.err" >&2; exit 1; }
+  cat "$OUT/run-$name.err" >&2
+  # The guard above should make this unreachable: compose recreating any
+  # container would leave the phase testing a topology it did not enrol.
+  if grep -q Recreate "$OUT/run-$name.err"; then
+    echo "e2e: ABORTING: compose recreated containers of the topology for phase $name" >&2
+    exit 1
+  fi
   serve_requests
   code="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
   docker logs "$RUNNER" >"$OUT/$name.log" 2>&1
