@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Command lem-installer-fixture is the installer harness's helper
+// (docker/installer-test.Dockerfile). It exists only in that image:
+//
+//	lem-installer-fixture enroll
+//	    as the throwaway user: write a valid enrollment (a fresh device key,
+//	    enrollment.json naming an unreachable control plane) into
+//	    $XDG_STATE_HOME/lem, as `lem enroll` would leave it, so that
+//	    `lem install` starts the agent (ADR-0005 §6.4 step 7). The agent
+//	    then retries the control plane forever and stays active, which is
+//	    what the health check of a machine that was not connected needs.
+//	lem-installer-fixture serve -root DIR -addr ADDR -cert F -key F -log F
+//	    an HTTPS static file server for install.sh's downloads (the
+//	    container has no route out), logging every request.
+//	lem-installer-fixture gen-cert -dir DIR
+//	    a test CA and a certificate for 127.0.0.1 signed by it.
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"flag"
+	"fmt"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: lem-installer-fixture enroll | serve ... | gen-cert ...")
+		os.Exit(2)
+	}
+	if _, err := os.Stat("/etc/lem-installer-test"); err != nil {
+		fmt.Fprintln(os.Stderr, "lem-installer-fixture: only inside the installer test image (/etc/lem-installer-test)")
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "enroll":
+		err = enroll()
+	case "serve":
+		err = serve(os.Args[2:])
+	case "gen-cert":
+		err = genCert(os.Args[2:])
+	default:
+		err = fmt.Errorf("unknown command %q", os.Args[1])
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lem-installer-fixture %s: %v\n", os.Args[1], err)
+		os.Exit(1)
+	}
+}
+
+const cpOrigin = "https://cp.lem-installer-test.invalid"
+
+func enroll() error {
+	path, err := devstate.DefaultPath()
+	if err != nil {
+		return err
+	}
+	dir, err := devstate.Open(path)
+	if err != nil {
+		return err
+	}
+	key, err := devstate.GenerateKey()
+	if err != nil {
+		return err
+	}
+	if err := dir.SaveKey(key); err != nil {
+		return err
+	}
+	anchor, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	token := make([]byte, 32)
+	if _, err := rand.Read(token); err != nil {
+		return err
+	}
+	return dir.SaveEnrollment(&devstate.Enrollment{
+		CPOrigin:        cpOrigin,
+		MachineID:       "m-installer-test",
+		KeyVersion:      1,
+		Owner:           devstate.Owner{Iss: cpOrigin, Sub: "u-installer-test", Ten: "t-installer-test"},
+		PermitAnchors:   []devstate.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
+		ContinuityToken: protocol.EncodeBase64URL(token),
+	})
+}
+
+func serve(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	root := fs.String("root", "", "the directory to serve")
+	addr := fs.String("addr", "127.0.0.1:8443", "the address")
+	cert := fs.String("cert", "", "certificate")
+	key := fs.String("key", "", "key")
+	logPath := fs.String("log", "", "the request log")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	lf, err := os.OpenFile(*logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	l := log.New(lf, "", log.LstdFlags)
+	files := http.FileServer(http.Dir(*root))
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.Printf("%s %s", r.Method, r.URL.Path)
+		files.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Addr: *addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	return srv.ListenAndServeTLS(*cert, *key)
+}
+
+func genCert(args []string) error {
+	fs := flag.NewFlagSet("gen-cert", flag.ContinueOnError)
+	dir := fs.String("dir", "", "output directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Add(-time.Hour)
+	ca := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Lem installer test CA (TEST ONLY)"},
+		NotBefore: now, NotAfter: now.Add(10 * 365 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
+	if err != nil {
+		return err
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore: now, NotAfter: now.Add(10 * 365 * 24 * time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, DNSNames: []string{"localhost"},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		return err
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return err
+	}
+	leafKeyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		return err
+	}
+	for name, blk := range map[string]*pem.Block{
+		"ca.crt":     {Type: "CERTIFICATE", Bytes: caDER},
+		"server.crt": {Type: "CERTIFICATE", Bytes: leafDER},
+		"server.key": {Type: "EC PRIVATE KEY", Bytes: leafKeyDER},
+	} {
+		if err := os.WriteFile(filepath.Join(*dir, name), pem.EncodeToMemory(blk), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}

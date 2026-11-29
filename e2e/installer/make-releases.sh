@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Builds the installer harness's TEST releases, in the builder stage of
+# docker/installer-test.Dockerfile only. Every release is made by the real
+# pipeline (scripts/release/package.sh) as a lem_testkeys build, whose lem
+# and install.sh pin TEST key A only, and signed with real minisign using
+# test key A (internal/release/testdata/minisign). Nothing here is a
+# production key or a real release.
+#
+#   make-releases.sh SRC OUT
+#
+# OUT/<name>/ for:
+#   v0.1.0, v0.2.0          ordinary releases
+#   v0.3.0                  its lem-agent.service template differs (I-09)
+#   v0.4.0-crash            lem exits 1 at once (I-11)
+#   v0.5.0-format           declares `format state 2`; lem writes state.json
+#                           in schema 2 and exits 1 (I-10)
+#   h-tampered              v0.1.0 with one byte of the tarball changed
+#   h-wrong-key             v0.1.0's manifest signed by test key B
+#   h-truncated             v0.1.0's manifest cut short (signature intact)
+#   h-legacy                v0.1.0 signed with minisign's legacy Ed
+#   h-comment               v0.1.0 with its trusted comment changed
+#   h-no-arch               a signed release with no tarball for this arch
+#   h-other-version         v0.2.0 served where v0.1.0 is asked for
+# ---------------------------------------------------------------------------
+
+set -euo pipefail
+SRC="$1"
+OUT="$2"
+KEYS="$SRC/internal/release/testdata/minisign"
+KEY_A="$(sed -n 2p "$KEYS/test-a.pub")"
+EPOCH=1764374400
+DATE=2025-11-29
+export LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$KEY_A"
+mkdir -p "$OUT"
+W="$(mktemp -d)"
+host="$(go env GOHOSTARCH)"
+
+sign() { # DIR VERSION [KEY]
+  local key="${3:-$KEYS/test-a.key}"
+  minisign -S -s "$key" -m "$1/lem-release.txt" -t "lem-release v1 $2" >/dev/null
+  minisign -S -s "$key" -m "$1/install.sh" -t "lem install.sh v1 $2" >/dev/null
+}
+release() { # VERSION NAME [source patch command]
+  local v="$1" name="$2" s="$W/src-$2"
+  cp -a "$SRC" "$s"
+  if [ -n "${3:-}" ]; then (cd "$s" && eval "$3"); fi
+  mkdir "$OUT/$name"
+  bash "$s/scripts/release/package.sh" "$s" "$OUT/$name" "$v" \
+    "$(printf '%040x' "$(printf '%s' "$v" | cksum | cut -d' ' -f1)")" "$DATE" "$EPOCH" >"$W/$name.log" 2>&1 ||
+    { cat "$W/$name.log" >&2; exit 1; }
+  rm -f "$OUT/$name/SHA256SUMS" "$OUT/$name/lem-$v-src.tar.gz"
+  sign "$OUT/$name" "$v"
+}
+echo "==> test releases (lem_testkeys, signed by test key A)"
+release 0.1.0 v0.1.0
+release 0.2.0 v0.2.0
+release 0.3.0 v0.3.0 \
+  'printf "%s\n" "# Installer harness: this release changed its agent unit (I-09)." >>internal/agent/resources/internal/tmux/units/lem-agent.service'
+
+# variant NAME VERSION MODE FORMAT-STATE: a release whose lem is fakelem
+# (mode MODE), packed like package.sh packs (same tar flags), with the
+# manifest written by the pipeline's tool.
+variant() {
+  local name="$1" v="$2" mode="$3" fstate="$4" d="$OUT/$1" base="$OUT/v0.2.0"
+  mkdir -p "$d"
+  for arch in amd64 arm64; do
+    local x="$W/x-$name-$arch"
+    mkdir -p "$x"
+    tar -xzf "$base/lem_0.2.0_linux_${arch}.tar.gz" -C "$x"
+    (cd "$SRC" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=vendor -trimpath \
+      -ldflags "-s -w -X main.mode=$mode" -o "$x/lem" ./e2e/installer/fakelem)
+    chmod 0755 "$x/lem"
+    (cd "$x" && find . -type f -printf '%P\n' | LC_ALL=C sort >"$W/list-$name-$arch")
+    tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner --no-recursion \
+      -C "$x" -T "$W/list-$name-$arch" -cf - | gzip -n -9 >"$d/lem_${v}_linux_${arch}.tar.gz"
+  done
+  cp "$base/install.sh" "$d/install.sh"
+  printf 'format enrollment 1\nformat install 1\nformat state %s\n' "$fstate" >"$W/formats-$name"
+  "$W/lem-release" manifest -version "$v" -commit "$(printf '%040d' 4)" -date "$DATE" \
+    -formats "$W/formats-$name" -units "$SRC/internal/agent/resources/internal/tmux/units" \
+    -dir "$d" -o "$d/lem-release.txt" install.sh "lem_${v}_linux_amd64.tar.gz" "lem_${v}_linux_arm64.tar.gz"
+  sign "$d" "$v"
+}
+(cd "$SRC" && go build -mod=vendor -trimpath -o "$W/lem-release" ./internal/release/cmd/lem-release)
+variant v0.4.0-crash 0.4.0 crash 1
+variant v0.5.0-format 0.5.0 format 2
+
+# ---- hostile downloads for install.sh ------------------------------------------------
+hostile() { # NAME: a copy of v0.1.0 to spoil
+  mkdir "$OUT/$1"
+  cp -a "$OUT/v0.1.0/." "$OUT/$1/"
+}
+t="lem_0.1.0_linux_${host}.tar.gz"
+hostile h-tampered
+# One byte in the middle of the tarball: its size stays, its hash does not.
+size="$(stat -c %s "$OUT/h-tampered/$t")"
+printf '\001' | dd of="$OUT/h-tampered/$t" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
+cmp -s "$OUT/v0.1.0/$t" "$OUT/h-tampered/$t" && { echo "tampering failed" >&2; exit 1; }
+hostile h-wrong-key
+minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+hostile h-truncated
+head -c "$(($(stat -c %s "$OUT/h-truncated/lem-release.txt") - 30))" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-truncated/lem-release.txt"
+hostile h-legacy
+minisign -S -l -s "$KEYS/test-a.key" -m "$OUT/h-legacy/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+hostile h-comment
+sed -i '3s/.*/trusted comment: lem-release v1 9.9.9/' "$OUT/h-comment/lem-release.txt.minisig"
+mkdir "$OUT/h-no-arch"
+other=amd64
+[ "$host" = amd64 ] && other=arm64
+cp "$OUT/v0.1.0/install.sh" "$OUT/v0.1.0/lem_0.1.0_linux_${other}.tar.gz" "$OUT/h-no-arch/"
+grep -v "lem_0.1.0_linux_${host}" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-no-arch/lem-release.txt"
+minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+mkdir "$OUT/h-other-version"
+cp -a "$OUT/v0.2.0/." "$OUT/h-other-version/"
+
+# The test copy of install.sh, pinning test key A (as every release above).
+cp "$OUT/v0.1.0/install.sh" "$OUT/install.sh"
+chmod -R a+rX "$OUT"
+ls -l "$OUT"
