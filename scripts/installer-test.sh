@@ -316,6 +316,10 @@ for phase in "${phases[@]}"; do
       rc=1
       echo "==> $d, $phase FAILED ($OUT/$d-$phase.log):" >&2
       grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$phase.log" >&2 || tail -n 20 "$OUT/$d-$phase.log" >&2
+      # The whole log in the job's output too (a CI log is all a reader may
+      # have): the cases, each failure's output, and the diagnostics.
+      echo "==> $d, $phase: the full log" >&2
+      sed "s/^/  [$d] /" "$OUT/$d-$phase.log" | tail -n 1500 >&2
     fi
   done
 done

@@ -50,7 +50,7 @@ RUN set -e; \
       rm -rf /var/lib/apt/lists/*; \
     else \
       dnf -y -q install systemd dbus polkit tmux openssl wget ca-certificates procps-ng \
-        shadow-utils findutils util-linux tar gzip >/dev/null; \
+        shadow-utils findutils util-linux tar gzip systemd-pam >/dev/null; \
       dnf -q clean all; \
     fi; \
     # Units that have no place in a container: they would only fail.

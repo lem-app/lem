@@ -52,7 +52,18 @@ TOOLS=/usr/local/lib/lem-installer-test
 fails=0
 passes=0
 ok() { echo "ok   $1"; passes=$((passes + 1)); }
-bad() { echo "FAIL $1" >&2; fails=$((fails + 1)); }
+diag_on_fail=0
+diagged=0
+# The first lifecycle failure prints the diagnostics (diag, below) at once,
+# while the state that failed is still there.
+bad() {
+  echo "FAIL $1" >&2
+  fails=$((fails + 1))
+  if [ "$diag_on_fail" = 1 ] && [ "$diagged" = 0 ]; then
+    diagged=1
+    diag >&2
+  fi
+}
 check() { # name, command...
   local name="$1"
   shift
@@ -70,7 +81,9 @@ as_user() {
 as_user_stdin() { su -l "$U" -c "$(printf '%q ' "$@")" >"$OUT" 2>&1; }
 said() { grep -qF -- "$1" "$OUT"; }
 show() { su -l "$U" -c "systemctl --user show $1 --property=$2 --value" </dev/null 2>/dev/null; }
-exe_of() { readlink "/proc/$1/exe" 2>/dev/null; }
+# As the user: root in the container has no CAP_SYS_PTRACE, so it cannot read
+# another user's /proc/PID/exe (the first GitHub run's "agent active" failures).
+exe_of() { runuser -u "$U" -- readlink "/proc/$1/exe" 2>/dev/null; }
 agent_pid() { show lem-agent.service MainPID; }
 tmux_pid() { show lem-tmux.service MainPID; }
 home_list() { find "$H" -printf '%P %y\n' | LC_ALL=C sort; }
@@ -106,6 +119,7 @@ check "/tmp is mounted noexec (staging must not need it, R-07)" bash -c 'findmnt
 if [ "${LEM_T_BOOTSTRAP_ONLY:-}" = 1 ]; then
   note "BOOTSTRAP-ONLY: systemd is not booted; install.sh's cases, with a stub systemctl that answers only --user is-system-running"
 else
+diag_on_fail=1 # systemd is PID 1: a failure from here on prints the diagnostics
 # A login session that stays open, as a logged-in user's would, so the user
 # manager runs between the commands below (and linger is not needed).
 systemd-run --quiet --unit="lemt-session" su -l "$U" -c 'exec sleep infinity'
@@ -397,5 +411,38 @@ for s in "${sections[@]}"; do
     *) bad "unknown section $s" ;;
   esac
 done
+# On a failure: what a log reader needs to tell the harness from the product.
+diag() {
+  echo "==> diagnostics (a case failed)"
+  local u="su -l $U -c"
+  {
+    echo "--- loginctl list-sessions / show-user"
+    loginctl list-sessions --no-pager 2>&1
+    loginctl show-user "$UIDN" --no-pager 2>&1 | grep -E '^(State|Linger|Sessions|RuntimePath)='
+    echo "--- $RUN"
+    ls -la "$RUN" "$RUN/systemd" 2>&1 | head -20
+    echo "--- systemctl status user@$UIDN.service"
+    systemctl status "user@$UIDN.service" --no-pager -n 20 2>&1
+    echo "--- systemctl --user (as the user): is-system-running, status of Lem's units, show"
+    $u 'systemctl --user is-system-running; systemctl --user status lem-agent.service lem-tmux.service --no-pager -n 30;
+      systemctl --user show lem-agent.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
+    echo "--- the rendered units"
+    cat "$UNITS/lem-agent.service" "$UNITS/lem-tmux.service" 2>&1
+    echo "--- systemd-analyze --user verify (as the user)"
+    $u "systemd-analyze --user verify $UNITS/lem-agent.service $UNITS/lem-tmux.service" </dev/null 2>&1
+    echo "--- the library"
+    ls -la "$LIB" 2>&1
+    cat "$LIB/install.json" 2>&1 | head -60
+    echo "--- the agent's state directory"
+    ls -la "$H/.local/state/lem" 2>&1
+    echo "--- journal of the user's processes (last 150 lines)"
+    journalctl --no-pager _UID="$UIDN" -n 150 2>&1
+    echo "--- journal of the user manager (last 60 lines)"
+    journalctl --no-pager -u "user@$UIDN.service" -n 60 2>&1
+    echo "--- system journal, errors (last 60 lines)"
+    journalctl --no-pager -p warning -n 60 2>&1
+  } | sed 's/^/  | /'
+}
+[ "$fails" = 0 ] || diag
 echo "installer-test: $passes passed, $fails failed"
 [ "$fails" = 0 ]
