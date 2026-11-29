@@ -415,7 +415,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 			t.Fatalf("other user: %d", resp.Status)
 		}
 		h.Clock.Advance(enroll.CodeFailureWindow + time.Second)
-		b.StepUp(cptest.Alice.Subject) // same session, fresh auth_time
+		b.StepUp(cptest.Alice.Subject) // same session, a fresh callback
 		s2 := h.NewAgent("192.0.2.41").Start()
 		if resp := b.Approve(s2.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("after the window: %d %s", resp.Status, resp.Body)
@@ -434,7 +434,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 				t.Fatalf("Bob replacing Alice's machine into %s: %d", tenant, resp.Status)
 			}
 		}
-		// Without step-up, Alice cannot.
+		// Past the re-authentication window, Alice cannot.
 		h.Clock.Advance(11 * time.Minute)
 		if resp := alice.Approve(s.UserCode, aliceTenant, map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": "enr_00000000000000000000000000"}); resp.Error() != "reauth_required" {
 			t.Fatalf("replacement without step-up: %d", resp.Status)

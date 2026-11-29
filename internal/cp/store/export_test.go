@@ -29,6 +29,9 @@ func UnconditionalConsume() (restore func()) {
 	return func() { consumeEnrollmentSQL = saved }
 }
 
+// MachineNoticesSQL is the notices query, for its plan test.
+func MachineNoticesSQL() string { return machineNoticesSQL }
+
 // Migrate runs migrate with a custom history.
 func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	m := make([]migration, len(steps))

@@ -484,7 +484,39 @@ type MeResponse struct {
 	StepUpFresh bool   `json:"step_up_fresh"`
 	CPOrigin    string `json:"cp_origin"`
 	SessionID   string `json:"session_id,omitempty"`
+	// Notices are the machines added or re-keyed in the last 14 days
+	// (ADR-0007 §3.4), newest first.
+	Notices []MachineNotice `json:"notices,omitempty"`
 }
+
+// MachineNotice is one banner line: machine X approved (added) or
+// re-keyed at, from the approving browser's network.
+type MachineNotice struct {
+	Kind      string `json:"kind"`
+	MachineID string `json:"machine_id"`
+	Alias     string `json:"alias"`
+	At        int64  `json:"at"`
+	Network   string `json:"network,omitempty"`
+}
+
+// SessionListResponse is GET /v1/sessions: the user's live sign-ins
+// (ADR-0007 §3.4).
+type SessionListResponse struct {
+	Provider string        `json:"provider"`
+	Sessions []SessionInfo `json:"sessions"`
+}
+
+// SessionInfo is one live session, by its sd_ discriminator, never its sid.
+type SessionInfo struct {
+	SessionID  string `json:"session_id"`
+	SignedInAt int64  `json:"signed_in_at"`
+	Network    string `json:"network,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	Current    bool   `json:"current"`
+}
+
+// LogoutAllRequest is the empty body of POST /auth/logout-all.
+type LogoutAllRequest struct{}
 
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`

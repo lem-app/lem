@@ -20,12 +20,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -179,6 +181,85 @@ func TestMigrationsForwardOnly(t *testing.T) {
 	}
 	if h := history(t, db); len(h) != len(next) {
 		t.Fatalf("broken step recorded: %v", h)
+	}
+}
+
+// Migration 4 (ADR-0007 §3.3) gives every existing session an explicit
+// last_auth_at: its sign-in time, never a later one, so no session becomes
+// fresher than it was; created_network and created_agent are explicitly
+// unknown.
+func TestMigration4ExistingSessions(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cp.db")
+	db := open(t, path)
+	steps := store.Migrations()
+	// Rebuild the database at version 3, as a binary before this step left it.
+	db.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", "file:"+path) // the driver the store registers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := store.Migrate(ctx, old, steps[:3]); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, issuer, subject, status, created_at) VALUES ('u_1', 'https://i.test', 's', 'active', 1)`,
+		`INSERT INTO sessions (token_hash, sid, user_id, auth_time, created_at, last_seen_at, idle_expires_at, absolute_expires_at)
+			VALUES (x'01', 'sid-a', 'u_1', 5000, 4000, 4100, 9000, 9000)`,
+		`INSERT INTO sessions (token_hash, sid, user_id, auth_time, created_at, last_seen_at, idle_expires_at, absolute_expires_at)
+			VALUES (x'02', 'sid-b', 'u_1', NULL, 4200, 4200, 9000, 9000)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	db = open(t, path)
+	for sid, want := range map[string]int64{"sid-a": 4000, "sid-b": 4200} {
+		s, err := db.LiveSessionBySID(ctx, sid, time.Unix(4300, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.LastAuthAt.Unix() != want || s.CreatedNetwork != "" || s.CreatedAgent != "" {
+			t.Fatalf("SECURE: %s after migration: last_auth_at %d (want the sign-in time %d), %q %q",
+				sid, s.LastAuthAt.Unix(), want, s.CreatedNetwork, s.CreatedAgent)
+		}
+	}
+}
+
+// The notices query (on every /v1/me) reads a tenant's events through the
+// (tenant_id, type, at) index, never by scanning its whole audit history.
+func TestMachineNoticesUseTheIndex(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.MachineNoticesSQL(), "t_1", 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	uses := 0
+	for _, d := range plan {
+		if strings.HasPrefix(d, "SCAN") && !strings.Contains(d, "USING") {
+			t.Fatalf("the notices query scans a table: %v", plan)
+		}
+		if strings.Contains(d, "audit_events_tenant_type_at") {
+			uses++
+		}
+	}
+	if uses < 3 {
+		t.Fatalf("the notices query does not read through the index everywhere: %v", plan)
 	}
 }
 

@@ -11,6 +11,16 @@ run in process (`internal/cp/oidctest`); the binary is
 **Never point a real deployment at it**: anyone who can reach it signs in as
 any configured user.
 
+With `FAKE_KIND=github` the same binary is a fake GitHub for a GitHub App
+(ADR-0007): `/login/oauth/authorize` (by `login`, or a chooser with
+`button[data-sub=<login>]`; PKCE S256 required), `/login/oauth/access_token`
+(client secret, redirect URI, single-use codes, the PKCE verifier), and under
+`/api` the calls the control plane makes: `GET /user`, `GET /user/emails` and
+`DELETE /applications/{client_id}/token`. `FAKE_OIDC_USERS` then holds GitHub
+accounts: `[{"id":1001,"login":"alice-gh","name":"Alice","emails":[{"email":"alice@lem.test","primary":true,"verified":true}]}]`.
+A control plane reaches it through a `github` issuer whose issuer URL is the
+fake's own, with its three endpoints configured.
+
 It is **not wired into `compose.yaml` yet**. To add it:
 
 - build target: `docker build -f e2e/fakeoidc/Dockerfile .` (context: repo root);

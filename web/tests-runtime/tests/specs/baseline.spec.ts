@@ -29,7 +29,7 @@ test.beforeEach(({ page }) => {
 
 test('signed out, then signed in: the machine list', async ({ page }) => {
   await page.goto(D);
-  await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth/login?return_to=%2F');
+  await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth/login?issuer=fake&return_to=%2F');
   await signIn(page);
   const list = page.getByRole('list', { name: 'Machines' });
   await expect(list.getByRole('listitem').filter({ hasText: 'alpha' })).toContainText('online');

@@ -95,6 +95,30 @@ export interface MeResponse {
   cp_origin: string;
   /** This sign-in session's ID (not the cookie); binds a pending logout. */
   session_id?: string;
+  /** Machines added or re-keyed in the last 14 days, newest first (ADR-0007 §3.4). */
+  notices?: MachineNotice[];
+}
+
+export interface MachineNotice {
+  kind: 'added' | 'rekeyed';
+  machine_id: string;
+  alias: string;
+  at: number;
+  network?: string;
+}
+
+/** GET /v1/sessions: the user's live sign-ins, by their public sd_ ID. */
+export interface SessionListResponse {
+  provider: string;
+  sessions: SessionInfo[];
+}
+
+export interface SessionInfo {
+  session_id: string;
+  signed_in_at: number;
+  network?: string;
+  agent?: string;
+  current: boolean;
 }
 
 export interface MachineSummary {
@@ -192,6 +216,7 @@ export interface HttpBodies {
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
   'enrollment.lookup.response': EnrollmentLookupResponse;
+  'session.list.response': SessionListResponse;
   problem: Problem;
 }
 

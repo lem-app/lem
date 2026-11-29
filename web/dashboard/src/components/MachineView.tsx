@@ -26,7 +26,6 @@ import {
   type ListenerApproval,
 } from '@/api/operations';
 import type { AppItem, InventoryItem, OperationDoc, TerminalItem } from '@/api/types';
-import { ProblemError, stepUpUrl } from '@/api/client';
 import { WireError } from '@/api/wire';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, CardContent, CardHeader, CardTitle, Input, Label } from '@/components/ui/card';
@@ -52,7 +51,7 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [termLabel, setTermLabel] = useState('shell');
   const [appLabel, setAppLabel] = useState('');
   const [appPort, setAppPort] = useState('');
-  const [removing, setRemoving] = useState<'ask' | 'step-up' | 'busy' | null>(null);
+  const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
 
   const machine =
@@ -68,8 +67,8 @@ export function MachineView({ machineId }: { machineId: string }) {
     );
   const revoked = machine?.status === 'revoked';
 
-  // Removing a machine is final (ADR-0002 §11): the confirmation names it,
-  // and the CP wants a recent sign-in, else the step-up comes first.
+  // Removing a machine is final (ADR-0002 §11): the confirmation names it.
+  // A live session suffices (ADR-0007 §3.3): containment stays one click away.
   async function remove(): Promise<void> {
     setRemoving('busy');
     setError(null);
@@ -78,10 +77,6 @@ export function MachineView({ machineId }: { machineId: string }) {
       setRemoving(null);
       navigate('/');
     } catch (e) {
-      if (e instanceof ProblemError && e.problem.code === 'reauth_required') {
-        setRemoving('step-up');
-        return;
-      }
       setRemoving(null);
       setError(e instanceof Error ? e.message : 'Failed.');
     }
@@ -188,14 +183,6 @@ export function MachineView({ machineId }: { machineId: string }) {
               Cancel
             </Button>
           </div>
-        </Alert>
-      )}
-      {removing === 'step-up' && (
-        <Alert>
-          <p>Removing a machine needs a recent sign-in.</p>
-          <Button asChild size="sm" className="mt-2">
-            <a href={stepUpUrl(`/machines/${encodeURIComponent(machineId)}`)}>Confirm it is you</a>
-          </Button>
         </Alert>
       )}
       {error !== null && <Alert variant="destructive">{error}</Alert>}

@@ -22,6 +22,15 @@
       "client_secret_file": "/run/secrets/lem-google-client-secret",
       "email_verified_trusted": true,
       "display_name": "Google"
+    },
+    {
+      "slug": "github",
+      "kind": "github",
+      "issuer": "https://github.com",
+      "client_id": "REPLACE-WITH-YOUR-GITHUB-APP-CLIENT-ID",
+      "client_secret_file": "/run/secrets/lem-github-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "GitHub"
     }
   ]
 }
