@@ -125,7 +125,7 @@ turn_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/turn.env" LEM_PROJECT="$TURN" \
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml" LEM_GATE="$STAGE/turn-gate" LEM_ETC="$STAGE/turn-etc" \
     LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" \
-    LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" "$@"
+    LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" LEM_PORT_FLOOR_FILE="$STAGE/turn-port-floor" "$@"
 }
 
 # ---- teardown, whatever happens ------------------------------------------------
@@ -148,7 +148,7 @@ cleanup() {
     cat "$RESULTS"
     exit 1
   fi
-  docker rm -f "$CP-echo" "$WORLD-run" >/dev/null 2>&1
+  docker rm -f "$CP-echo" "$CP-hang" "$WORLD-run" >/dev/null 2>&1
   say "tearing down $P-{world,cp,turn}"
   for p in "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
   for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
@@ -166,7 +166,7 @@ start_reaper() {
       trap "" INT TERM HUP
       while kill -0 "$1" 2>/dev/null; do sleep 2; done
       '"$(declare -f lem_teardown_project)"'
-      docker rm -f "$3-echo" >/dev/null 2>&1
+      docker rm -f "$3-echo" "$3-hang" >/dev/null 2>&1
       for p in "$3" "$4" "$2"; do lem_teardown_project "$p"; done
     ' reaper "$pid" "$WORLD" "$CP" "$TURN" </dev/null >/dev/null 2>&1 &
   )
@@ -214,6 +214,8 @@ printf '%s' "$OIDC_SECRET" >"$STAGE/cp-secrets-control/oidc-client-secret"
 printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$AWS_KEY_ID" "$AWS_SECRET" >"$STAGE/cp-secrets-lego/aws-credentials"
 printf '%s' "$TURN_SECRET" >"$STAGE/turn-secrets/turn-secret"
 printf '0\n' >"$STAGE/netstats/rx_bytes"
+# The TURN host's port floor, as provision.sh sets it (lem-up reads it).
+printf '443\n' >"$STAGE/turn-port-floor"
 printf '0\n' >"$STAGE/netstats/tx_bytes"
 umask 022
 
@@ -487,13 +489,11 @@ hardening() {
       *:null | *:'[]') ;;
       *) echo "cap_add: $name adds $capadd" ;;
     esac
-    # coturn alone runs no-new-privileges:false, so that its file capability
-    # takes effect on the host's network (its bounding set: NET_BIND_SERVICE,
-    # above; checked at run time with the turns: listener).
-    case "$name:$secopt" in
-      *-coturn-1:'["no-new-privileges:false"]') ;;
-      *-coturn-1:*) echo "no-new-privileges: coturn's must be exactly no-new-privileges:false ($secopt)" ;;
-      *:*'"no-new-privileges"'* | *:*'"no-new-privileges:true"'*) ;;
+    # Every service, coturn included (ADR-0006 R1.3); a list that also holds
+    # no-new-privileges:false is refused too.
+    case "$secopt" in
+      *'no-new-privileges:false'*) echo "no-new-privileges: $name may gain privileges ($secopt)" ;;
+      *'"no-new-privileges"'* | *'"no-new-privileges:true"'*) ;;
       *) echo "no-new-privileges: $name may gain privileges ($secopt)" ;;
     esac
     case "$user" in "" | 0 | 0:* | root | root:*) echo "user: $name runs as root ($user)" ;; esac
@@ -1027,10 +1027,11 @@ r_relay() {
 }
 say "plants: coturn"
 plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the template's denied-peer-ip lines removed" p_relay r_relay c_relay
-# turns: on 443 with the host's port floor (turn.yaml: ip_unprivileged_port_start
-# 1024, as on the host's network): coturn's file capability must take effect,
-# which no-new-privileges prevents (first deployment, 2026-11-29). Its
-# bounding set stays exactly NET_BIND_SERVICE.
+# turns: on 443 with the provisioned TURN host's port floor (turn.yaml:
+# ip_unprivileged_port_start 443, as provision.sh sets on the host):
+# coturn binds it under no-new-privileges with no capability in effect
+# (first deployment, 2026-11-29; ADR-0006 R1.3): NoNewPrivs 1, CapEff 0,
+# CapBnd exactly NET_BIND_SERVICE (so that turnserver can be executed).
 c_turns443() {
   local i subj st
   for i in $(seq 1 20); do
@@ -1041,19 +1042,17 @@ c_turns443() {
   grep -q "DNS:turn.lem.test" <<<"$subj" || { echo "turns: on $N.30:443 presented no certificate for turn.lem.test"; docker logs --tail 5 "$TURN-coturn-1" 2>&1; return 1; }
   st="$(docker exec "$TURN-coturn-1" cat /proc/1/status)"
   grep -qE '^CapBnd:[[:space:]]+0000000000000400$' <<<"$st" || { echo "coturn's bounding set: $(grep CapBnd <<<"$st")"; return 1; }
-  grep -qE '^CapEff:[[:space:]]+0000000000000400$' <<<"$st" || { echo "coturn's effective set: $(grep CapEff <<<"$st")"; return 1; }
+  grep -qE '^CapEff:[[:space:]]+0000000000000000$' <<<"$st" || { echo "coturn's effective set: $(grep CapEff <<<"$st")"; return 1; }
+  grep -qE '^NoNewPrivs:[[:space:]]+1$' <<<"$st" || { echo "coturn's no-new-privileges: $(grep NoNewPrivs <<<"$st")"; return 1; }
 }
 p_turns443() {
-  # The override removed: the hardening default, no-new-privileges:true
-  # (also provision.sh's daemon.json default).
-  printf 'services:\n  coturn:\n    security_opt: !override ["no-new-privileges:true"]\n' >"$STAGE/plant/coturn-nnp.yaml"
-  "${TURNC[@]}" --file "$STAGE/plant/coturn-nnp.yaml" up --detach --no-deps coturn >/dev/null 2>&1
+  # The TURN host without provision.sh's sysctl: Ubuntu's 1024.
+  printf 'services:\n  coturn:\n    sysctls: { net.ipv4.ip_unprivileged_port_start: "1024" }\n' >"$STAGE/plant/coturn-floor.yaml"
+  "${TURNC[@]}" --file "$STAGE/plant/coturn-floor.yaml" up --detach --no-deps coturn >/dev/null 2>&1
   sleep 3
 }
 r_turns443() { "${TURNC[@]}" up --detach --no-deps coturn >/dev/null 2>&1; sleep 3; }
-plant "turns: on 443, the port floor 1024" "TLS on :443 answers; CapBnd = CapEff = NET_BIND_SERVICE" "coturn's no-new-privileges:false removed" p_turns443 r_turns443 c_turns443
-
-# ---- the self-check, the warning signals and the byte stop ------------------------------------------------
+plant "turns: on 443, no capability" "TLS on :443; NoNewPrivs 1, CapEff 0, CapBnd NET_BIND_SERVICE" "the host's port floor 1024 (no provision sysctl)" p_turns443 r_turns443 c_turns443
 # A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
 bin_plant() { # script pattern
   rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
@@ -1061,6 +1060,22 @@ bin_plant() { # script pattern
   sed -i "s/^\\( *\\).*$2.*\$/\\1:/" "$STAGE/plant/bin/$1"
   if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
 }
+# lem-up refuses to start coturn on a host whose floor is above 443.
+FLOORUP=deploy/bin/lem-up
+c_floor() {
+  local out rc=0
+  printf '1024\n' >"$STAGE/turn-port-floor"
+  if out="$(turn_x "$FLOORUP" 2>&1)"; then echo "lem-up started the TURN stack on a port floor of 1024"; rc=1; fi
+  grep -q "ip_unprivileged_port_start is 1024, above 443" <<<"$out" || { echo "lem-up did not say why: $(tail -n 2 <<<"$out")"; rc=1; }
+  printf '443\n' >"$STAGE/turn-port-floor"
+  return "$rc"
+}
+p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' && FLOORUP="$STAGE/plant/bin/lem-up"; }
+r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
+plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
+
+# ---- the self-check, the warning signals and the byte stop ------------------------------------------------
+# (bin_plant, a planted copy of deploy/bin, is defined before the coturn plants.)
 SELFCHECK=deploy/bin/lem-selfcheck
 warn_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 0; cp_x "$SELFCHECK"; }
 clear_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 100; cp_x deploy/bin/lem-selfcheck; }
@@ -1177,6 +1192,27 @@ a="$(serial "$N.20" app.lem.test)"
 if cp_x "$RENEW" --fresh >>"$OUT/renew-fresh.log" 2>&1 && b="$(serial "$N.20" app.lem.test)" && [ -n "$b" ] && [ "$b" != "$a" ]; then
   row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "pass"
 else fail "lem-renew --fresh (renew-fresh.log)"; row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "FAIL"; fi
+# Helpers: lego's data directory, as lego's user; this CP's certificate in place.
+lego_sh() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1"' _ "$1"; }
+cert_present() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' 2>/dev/null | grep -q 'BEGIN CERTIFICATE'; }
+CA_GOOD=https://pebble.lem.test:14000/dir
+# still_served SERIAL: the certificate in place, and nginx serves SERIAL after a restart.
+still_served() {
+  cert_present || { echo "no certificate in certificates/"; return 1; }
+  "${CPC[@]}" restart nginx >/dev/null 2>&1
+  sleep 2
+  [ "$(serial "$N.20" app.lem.test)" = "$1" ] || { echo "nginx no longer serves the previous certificate"; return 1; }
+}
+# r_fresh: the CA back, a certificate in place, no certificates.replaced/ left.
+r_fresh() {
+  RENEW=deploy/bin/lem-renew
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
+  docker rm -f "$CP-hang" >/dev/null 2>&1
+  lego_sh 'cd /data && if [ ! -e certificates/cp.crt ] && [ -e certificates.replaced/cp.crt ]; then mv -f certificates.replaced/cp.* certificates/; fi; rm -rf certificates.replaced' >/dev/null 2>&1
+  cert_present || cp_x deploy/bin/lem-renew >/dev/null 2>&1
+  "${CPC[@]}" restart nginx >/dev/null 2>&1
+  wait_healthz
+}
 c_fresh_fail() {
   local a rc=0
   a="$(serial "$N.20" app.lem.test)"
@@ -1184,22 +1220,68 @@ c_fresh_fail() {
   # lego cannot reach the CA: it fails.
   setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14009/dir
   if cp_x "$RENEW" --fresh; then echo "lem-renew --fresh exited 0 though lego failed"; rc=1; fi
-  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14000/dir
-  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' >/dev/null 2>&1 || { echo "the certificate is gone after a failed --fresh"; rc=1; }
-  "${CPC[@]}" restart nginx >/dev/null 2>&1
-  sleep 2
-  [ "$(serial "$N.20" app.lem.test)" = "$a" ] || { echo "nginx no longer serves the previous certificate"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
+  still_served "$a" || rc=1
   return "$rc"
 }
-p_fresh_fail() { bin_plant lem-renew '    fresh_restore' && RENEW="$STAGE/plant/bin/lem-renew"; }
-r_fresh_fail() {
-  RENEW=deploy/bin/lem-renew
-  # Put a certificate back if the planted run lost it.
-  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' >/dev/null 2>&1 || cp_x "$RENEW" >/dev/null 2>&1
-  "${CPC[@]}" restart nginx >/dev/null 2>&1
-  wait_healthz
+p_fresh_fail() { bin_plant lem-renew "the trap's restore" && RENEW="$STAGE/plant/bin/lem-renew"; }
+plant "renewal: a failed --fresh loses nothing" "lego fails: exit != 0, the certificate back, served" "lem-renew --fresh without the restore" p_fresh_fail r_fresh c_fresh_fail
+# A certificates.replaced/ left by an earlier --fresh that never restored
+# (killed outright), certificates/ without the certificate: a second --fresh
+# whose lego fails must leave the certificate in place, never delete it.
+c_fresh_leftover() {
+  local a rc=0
+  a="$(serial "$N.20" app.lem.test)"
+  [ -n "$a" ] || return 1
+  lego_sh 'cd /data && mkdir -p -m 0700 certificates.replaced && mv -f certificates/cp.* certificates.replaced/' || return 1
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14009/dir
+  if cp_x "$RENEW" --fresh; then echo "lem-renew --fresh exited 0 though lego failed"; rc=1; fi
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
+  still_served "$a" || rc=1
+  return "$rc"
 }
-plant "renewal: a failed --fresh loses nothing" "lego fails: exit != 0, the certificate back, served" "lem-renew --fresh without the restore" p_fresh_fail r_fresh_fail c_fresh_fail
+p_fresh_leftover() { bin_plant lem-renew 'a leftover first' && RENEW="$STAGE/plant/bin/lem-renew"; }
+plant "renewal: --fresh after a stranded one" "certificates.replaced/ left, lego fails: cert in place" "lem-renew --fresh without putting the leftover back" p_fresh_leftover r_fresh c_fresh_leftover
+# A --fresh killed mid-lego (an SSH hang-up, Ctrl-C, systemd's stop): the
+# CA is a listener that never answers ($CP-hang), and the run's process
+# group gets SIGTERM while lego waits on it; the trap must put the
+# certificate back.
+c_fresh_killed() {
+  local a rc=0 pid st i
+  a="$(serial "$N.20" app.lem.test)"
+  [ -n "$a" ] || return 1
+  docker rm -f "$CP-hang" >/dev/null 2>&1
+  docker run --detach --name "$CP-hang" --network "${WORLD}_world" --ip "$N.97" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --label "com.docker.compose.project=$CP" --label "$LEM_LABEL=bundle" \
+    "$(image_of tools)" sh -c 'while :; do nc -l -p 14000 >/dev/null 2>&1; done' >/dev/null || return 1
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "https://$N.97:14000/dir"
+  set -m
+  : >"$STAGE/renew-killed.log"
+  cp_x "$RENEW" --fresh >"$STAGE/renew-killed.log" 2>&1 &
+  pid=$!
+  set +m
+  for i in $(seq 1 120); do
+    docker ps --filter "label=com.docker.compose.project=$CP" --filter "label=com.docker.compose.service=lego" \
+      --format '{{.Command}}' | grep -q 'lego run' && break
+    sleep 0.5
+  done
+  echo "lego in flight after $i polls"
+  sleep 2
+  kill -TERM -- "-$pid" 2>/dev/null
+  st=0
+  wait "$pid" || st=$?
+  # Until every process of the run's group has ended (the trap's restore included).
+  for i in $(seq 1 120); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
+  [ "$st" = 143 ] || { echo "the run was not ended by the SIGTERM (exit $st)"; rc=1; }
+  cat "$STAGE/renew-killed.log"
+  grep -q "moved aside" "$STAGE/renew-killed.log" || { echo "the run was killed before it moved the certificate aside"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
+  docker rm -f "$CP-hang" >/dev/null 2>&1
+  still_served "$a" || rc=1
+  return "$rc"
+}
+p_fresh_killed() { bin_plant lem-renew 'trap fresh_on_exit EXIT' && RENEW="$STAGE/plant/bin/lem-renew"; }
+plant "renewal: a --fresh killed mid-lego" "SIGTERM while lego waits: cert in place" "lem-renew --fresh without its EXIT trap" p_fresh_killed r_fresh c_fresh_killed
 
 # ---- CAA: the values the runbook publishes come from the registered accounts ---------------------
 # pebble checks no CAA, so this is a static check, without a plant: the CAA

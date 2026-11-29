@@ -22,8 +22,8 @@ Three compose projects, `lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}`:
 
 What the overrides change, and nothing else: the outward networks become the world's one internal
 network with fixed addresses (`edge` stays its own internal network), nothing is published, coturn
-leaves host networking (and gets the host's port floor, `ip_unprivileged_port_start=1024`, in its own
-namespace, so that binding 443 still needs its capability), every host path becomes a volume filled by a tar stream from the bundle's
+leaves host networking (and gets the provisioned TURN host's port floor, `ip_unprivileged_port_start=443`, in its own
+namespace, where Docker would set 0), every host path becomes a volume filled by a tar stream from the bundle's
 own files and the test's random secrets, lego trusts the world's CA and calls the fake Route 53
 (`AWS_ENDPOINT_URL_ROUTE_53`) and skips its random renewal sleep (`LEGO_NO_RANDOM_SLEEP`), and pebble is told by DNS that the TURN host's port 80 is lego's
 container. Every hardening setting, image and environment value of the production files stays.
@@ -55,7 +55,9 @@ listener closed on the TURN host), and the same signal when the self-check canno
 seeded count); renewal reloads nginx and coturn when, and only when, the certificate changed;
 `lem-renew --fresh` replaces a certificate that is not due, and a failed one exits non-zero with the
 previous certificate back; `lem-acme-account` on the TURN host with its addresses from the metadata;
-coturn's `turns:` on 443 with the host's port floor (CapBnd = CapEff = NET_BIND_SERVICE); the
+coturn's `turns:` on 443 under no-new-privileges with no capability in effect (NoNewPrivs 1, CapEff 0,
+CapBnd NET_BIND_SERVICE), refused on Ubuntu's floor 1024, and `lem-up` refusing that floor; a `--fresh`
+after a stranded one, or killed mid-lego, leaves the certificate in place; the
 restore gate at boot (a new instance id keeps nginx and lem-control down until `lem-restore`; the
 same id leaves it open; with cloud-init's id gone the gate closes and `lem-gate-boot --same-instance`
 reopens it when the metadata service names the recorded instance, and refuses on a new one); the
