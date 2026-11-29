@@ -22,7 +22,8 @@
 //
 //	allow <provider> <email>              admit a verified email at that provider (bound to the
 //	                                      account of its first sign-in)
-//	allow <provider> <issuer> <subject>   admit one account, as a refused sign-in logged it
+//	allow <provider> <issuer> <subject>   admit one account, as a refused sign-in logged it;
+//	                                      the only way to re-enable a disallowed account
 //	disallow <provider> <email>           remove the entry, and disable the account it admitted
 //	disallow <provider> <issuer> <subject>
 //	list                                  the entries, and the users no entry admits
@@ -55,7 +56,8 @@ const Usage = `usage: lem-control admin <command>
 
   allow <provider> <email>              admit the account that signs in at <provider> with this
                                         verified email (the provider must be email_verified_trusted)
-  allow <provider> <issuer> <subject>   admit one account, as a refused sign-in logged it
+  allow <provider> <issuer> <subject>   admit one account, as a refused sign-in or list shows it;
+                                        the only way to re-enable a disallowed account
   disallow <provider> <email>           remove that entry, and disable the account it admitted
   disallow <provider> <issuer> <subject>
                                         remove the account's entries and disable it
@@ -212,21 +214,26 @@ func (c *run) allow(ctx context.Context, args []string) error {
 		return usagef("provider %s is not marked email_verified_trusted, so an email cannot admit anyone there; "+
 			"use: allow %s %s <subject>, with the subject a refused sign-in logged", id.iss.Slug, id.iss.Slug, id.iss.URL)
 	}
-	e, added, err := c.db.AddAllowEntry(ctx, store.AllowEntry{
+	e, added, enabled, err := c.db.AddAllowEntry(ctx, store.AllowEntry{
 		ID: token.NewID("al", c.now), Issuer: id.iss.URL, Email: id.email, Subject: id.subject,
 	}, c.now)
 	if err != nil {
 		return err
 	}
-	if !added {
+	if added {
+		fmt.Fprintf(c.out, "allowed: %s (entry %s)\n", id, e.ID)
+	} else {
 		fmt.Fprintf(c.out, "already allowed: %s (entry %s)\n", id, e.ID)
-		return nil
 	}
-	fmt.Fprintf(c.out, "allowed: %s (entry %s)\n", id, e.ID)
-	if e.UserStatus == "disabled" {
-		fmt.Fprintf(c.out, "user %s was disallowed; their next sign-in enables them again\n", e.UserID)
+	if enabled {
+		fmt.Fprintf(c.out, "enabled user %s again (it was disallowed)\n", e.UserID)
 	}
 	return nil
+}
+
+// disallowLine is the command that disallows one account by its (iss, sub).
+func disallowLine(slug string, u store.User) string {
+	return "lem-control admin disallow " + slug + " " + u.Issuer + " " + u.Subject
 }
 
 func (c *run) disallow(ctx context.Context, args []string) error {
@@ -235,10 +242,7 @@ func (c *run) disallow(ctx context.Context, args []string) error {
 		return err
 	}
 	d, err := c.db.RemoveAllow(ctx, id.iss.URL, id.email, id.subject, c.now)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("no entry and no user for %s", id)
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	for _, e := range d.Entries {
@@ -250,8 +254,19 @@ func (c *run) disallow(ctx context.Context, args []string) error {
 			"connections within a minute\n", d.UserID)
 	case d.UserID != "":
 		fmt.Fprintf(c.out, "user %s was already disabled\n", d.UserID)
-	default:
+	case len(d.SameEmail) > 0:
+		// The address belongs to accounts admitted another way (by their
+		// (iss, sub)): this disabled none of them.
+		fmt.Fprintf(c.out, "no account was bound to %s, but these accounts at %s show the address and were "+
+			"not disallowed; to disallow one, run its line:\n", id.email, id.iss.Slug)
+		for _, u := range d.SameEmail {
+			fmt.Fprintf(c.out, "  %s    # user %s, %s\n", disallowLine(id.iss.Slug, u), u.ID, u.Status)
+		}
+	case err == nil:
 		fmt.Fprintln(c.out, "no account had signed in with this entry")
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("no entry for %s, and no account was disallowed", id)
 	}
 	return nil
 }
@@ -328,7 +343,12 @@ func (c *run) raiseEpochs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "raised the policy epoch of %d machines by %d\n", n, by)
+	// Another process cannot reach the running server's live side: a
+	// connected agent keeps the epoch it was given at authentication until
+	// it next connects (review signup-allowlist-1, S1).
+	fmt.Fprintf(c.out, "raised the policy epoch of %d machines by %d. A running control plane does not tell "+
+		"connected agents: each takes the new epoch at its next connect, and connections open now keep "+
+		"running. This is a restore step, meant to run with the server stopped (ADR-0006 §9.1)\n", n, by)
 	return nil
 }
 

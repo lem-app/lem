@@ -32,8 +32,9 @@ import (
 // Admission is how SignInUser decides whether an identity may sign in.
 type Admission struct {
 	// Open admits an identity that no entry matches (signup: "open"). The
-	// entries are consulted either way: a match binds an email entry and
-	// re-enables a user the operator disallowed and then allowed again.
+	// entries are consulted either way, so a first match binds an email
+	// entry. Admission never changes a user's status: a disabled user's
+	// sign-in is refused whatever matches.
 	Open bool
 	// EmailTrusted is the issuer's email_verified_trusted. Only then can an
 	// email entry match, and only an email the issuer says it verified.
@@ -75,6 +76,19 @@ func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time
 	// the issuer verified (a sanitised address that changed is not verified;
 	// auth/sanitiseClaims). Never at another issuer: the entry names one.
 	if !adm.EmailTrusted || !id.EmailVerified || id.Email == "" {
+		return "", false, nil
+	}
+	// Never to a disabled user: a disallowed account comes back only by its
+	// (iss, sub), in `admin allow` (review signup-allowlist-1, M1). Otherwise
+	// an entry left over, or one meant for someone else whose address the
+	// account takes, would undo the disallow and hand it the entry.
+	var disabled bool
+	switch err := tx.QueryRowContext(ctx, `SELECT status != 'active' FROM users WHERE issuer = ? AND subject = ?`,
+		id.Issuer, id.Subject).Scan(&disabled); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return "", false, err
+	case disabled:
 		return "", false, nil
 	}
 	err = tx.QueryRowContext(ctx, bindEmailSQL, id.Subject, unix(now), id.Issuer, NormalEmail(id.Email)).Scan(&entry)
@@ -122,13 +136,30 @@ func scanAllow(row rowScanner) (AllowEntry, error) {
 // AddAllowEntry adds an entry: e.Email (normalised here) or e.Subject, at
 // e.Issuer. If an entry already admits the same (issuer, email), or the
 // same (issuer, subject) (an email entry bound to it included), nothing
-// changes and that entry is returned with added false.
-func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (got AllowEntry, added bool, err error) {
+// changes and that entry is returned with added false. An (issuer,
+// subject) entry also re-enables that identity's user if `disallow`
+// disabled it (enabled): the only way a disallowed account comes back
+// (review signup-allowlist-1, M1). An email entry never re-enables.
+func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (got AllowEntry, added, enabled bool, err error) {
 	if (e.Email == "") == (e.Subject == "") || e.Issuer == "" || e.ID == "" {
-		return AllowEntry{}, false, errors.New("store: an entry has an issuer and either an email or a subject")
+		return AllowEntry{}, false, false, errors.New("store: an entry has an issuer and either an email or a subject")
 	}
 	e.Email = NormalEmail(e.Email)
 	err = d.tx(ctx, func(tx *sql.Tx) error {
+		if e.Subject != "" {
+			var uid string
+			switch err := tx.QueryRowContext(ctx, `UPDATE users SET status = 'active'
+				WHERE issuer = ? AND subject = ? AND status != 'active' RETURNING id`, e.Issuer, e.Subject).Scan(&uid); {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return err
+			default:
+				enabled = true
+				if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserEnabled, ActorID: uid, Reason: "admin"}); err != nil {
+					return err
+				}
+			}
+		}
 		col, val, reason := "a.subject", e.Subject, "subject"
 		if e.Email != "" {
 			col, val, reason = "a.email", e.Email, "email"
@@ -149,7 +180,7 @@ func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (go
 		got, err = scanAllow(tx.QueryRowContext(ctx, `SELECT `+allowCols+` `+allowFrom+` WHERE a.id = ?`, e.ID))
 		return err
 	})
-	return got, added, err
+	return got, added, enabled, err
 }
 
 // Disallowed is what RemoveAllow changed.
@@ -159,6 +190,10 @@ type Disallowed struct {
 	// that this call disabled it (it was active).
 	UserID   string
 	Disabled bool
+	// SameEmail, for a disallow by email that disabled no one, are the users
+	// at the issuer whose stored email is the address (also with
+	// ErrNotFound): what the operator may have meant to disallow.
+	SameEmail []User
 }
 
 // RemoveAllow removes the entries for an identity and disables its user,
@@ -217,6 +252,30 @@ func (d *DB) RemoveAllow(ctx context.Context, issuer, email, subject string, now
 				if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserDisabled, ActorID: out.UserID, Reason: "admin"}); err != nil {
 					return err
 				}
+			}
+		}
+		// By email with no account bound to the entry: the accounts at this
+		// issuer that show the address were admitted another way (their
+		// (iss, sub)), or before the entry. Listed for the operator to
+		// disallow by (iss, sub); display only, never a match.
+		if email != "" && out.UserID == "" {
+			rows, err := tx.QueryContext(ctx, `SELECT `+userCols+` FROM users WHERE issuer = ? AND lower(email) = ?
+				ORDER BY created_at, id`, issuer, NormalEmail(email))
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var u User
+				var created int64
+				if err := rows.Scan(&u.ID, &u.Issuer, &u.Subject, &u.Email, &u.EmailVerified, &u.DisplayName, &u.Status, &created); err != nil {
+					rows.Close()
+					return err
+				}
+				u.CreatedAt = fromUnix(created)
+				out.SameEmail = append(out.SameEmail, u)
+			}
+			if err := rows.Close(); err != nil {
+				return err
 			}
 		}
 		if len(out.Entries) == 0 && out.UserID == "" {

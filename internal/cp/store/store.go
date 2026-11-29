@@ -49,6 +49,8 @@ var (
 	ErrCodeTaken      = errors.New("store: user code collision")
 	ErrKeyWithdrawn   = errors.New("store: signing key was withdrawn")
 	ErrNotInvited     = errors.New("store: no allowlist entry admits this identity")
+	// ErrApproverInactive: the enrollment's approver was disabled since.
+	ErrApproverInactive = errors.New("store: the approver is no longer active")
 )
 
 // DB is the control plane's database.
@@ -293,9 +295,9 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUser
 		if entry == "" && !adm.Open {
 			return ErrNotInvited
 		}
-		var uid, status string
-		switch err := tx.QueryRowContext(ctx, `SELECT id, status FROM users WHERE issuer = ? AND subject = ?`,
-			id.Issuer, id.Subject).Scan(&uid, &status); {
+		var uid string
+		switch err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE issuer = ? AND subject = ?`,
+			id.Issuer, id.Subject).Scan(&uid); {
 		case errors.Is(err, sql.ErrNoRows):
 			created = true
 			uid = newUserID
@@ -323,16 +325,9 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUser
 				WHERE id = ?`, id.Email, id.EmailVerified, id.DisplayName, uid); err != nil {
 				return err
 			}
-			// Only `admin disallow` disables a user, and it removes the user's
-			// entries; an entry matching again is the operator's allow.
-			if status != "active" && entry != "" {
-				if _, err := tx.ExecContext(ctx, `UPDATE users SET status = 'active' WHERE id = ?`, uid); err != nil {
-					return err
-				}
-				if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserEnabled, ActorID: uid, Entry: entry}); err != nil {
-					return err
-				}
-			}
+			// The status is never changed here: only `admin disallow` disables
+			// and only `admin allow <provider> <issuer> <subject>` re-enables
+			// (review signup-allowlist-1, M1).
 		}
 		if bound {
 			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.AllowlistBound, ActorID: uid, Entry: entry}); err != nil {
@@ -1080,6 +1075,17 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			c.EnrollmentID))
 		if err != nil {
 			return err
+		}
+		// An approval stands only while its approver may act: one made before
+		// `admin disallow` is not confirmed after it (review
+		// signup-allowlist-1, S3). Checked here, in the consuming transaction.
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = ?`,
+			e.ApproverUserID).Scan(&active); err != nil || !active {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			return ErrApproverInactive
 		}
 		id := c.NewMachineID
 		if e.ReplacesMachineID == "" {

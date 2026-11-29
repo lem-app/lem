@@ -33,6 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -197,7 +198,7 @@ func TestA01AllowlistBinding(t *testing.T) {
 			t.Fatalf("SECURE: an email entry at an untrusted issuer was accepted: %d %s", code, errb)
 		}
 		// One made while the issuer was trusted (the flag since removed).
-		if _, _, err := h.Core.DB.AddAllowEntry(t.Context(), store.AllowEntry{
+		if _, _, _, err := h.Core.DB.AddAllowEntry(t.Context(), store.AllowEntry{
 			ID: "al_X", Issuer: h.Other.Issuer(), Email: cptest.Alice.Email,
 		}, h.Clock.Now()); err != nil {
 			t.Fatal(err)
@@ -325,8 +326,14 @@ func TestR2Disallow(t *testing.T) {
 		t.Fatalf("user.disabled events: %d", n)
 	}
 
-	// Allowed again: the same account, enabled.
+	// An email entry never brings a disallowed account back (review
+	// signup-allowlist-1, M1): it does not bind to a disabled user.
 	h.MustAdmin("allow", "idp", cptest.Alice.Email)
+	refused(t, h, "idp", cptest.Alice.Subject)
+	// Only its (iss, sub) does, in the operator's command.
+	if out := h.MustAdmin("allow", "idp", h.IdP.Issuer(), cptest.Alice.Subject); !strings.Contains(out, "enabled user "+alice) {
+		t.Fatalf("allow by (iss, sub): %s", out)
+	}
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
 	if got := userOf(t, b); got != alice {
@@ -339,6 +346,113 @@ func TestR2Disallow(t *testing.T) {
 	if code, _, errb := h.Admin("disallow", "idp", "nobody@example.test"); code != admin.ExitError || !strings.Contains(errb, "no entry") {
 		t.Fatalf("disallow of nobody: %d %s", code, errb)
 	}
+}
+
+// Review signup-allowlist-1, M1: `disallow` sticks. Sign-in never changes
+// a user's status, and an email entry never binds to a disabled user, so
+// no entry left over (or added later) undoes a disallow; only `allow
+// <provider> <issuer> <subject>` brings the account back.
+func TestM1DisallowSticks(t *testing.T) {
+	for _, order := range []string{"email entry first", "(iss, sub) entry first"} {
+		t.Run("allowed both ways, disallowed by (iss, sub): "+order, func(t *testing.T) {
+			h := cptest.New(t, cptest.WithAllowlist)
+			byEmail := []string{"allow", "idp", cptest.Alice.Email}
+			bySub := []string{"allow", "idp", h.IdP.Issuer(), cptest.Alice.Subject}
+			if order == "email entry first" {
+				h.MustAdmin(byEmail...)
+				h.MustAdmin(bySub...)
+			} else {
+				h.MustAdmin(bySub...)
+				h.MustAdmin(byEmail...)
+			}
+			b := h.NewBrowser()
+			b.Login("idp", cptest.Alice.Subject) // matched by its (iss, sub): the email entry stays unbound
+			h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
+			refused(t, h, "idp", cptest.Alice.Subject)
+			if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+				t.Fatalf("SECURE: the disallowed session: /v1/me %d", st)
+			}
+			if n := count(t, h, `SELECT count(*) FROM users WHERE status = 'active'`); n != 0 {
+				t.Fatalf("SECURE: a disallowed user is active again (%d)", n)
+			}
+		})
+	}
+
+	t.Run("a disallowed user whose address becomes another unbound entry's is refused", func(t *testing.T) {
+		h := cptest.New(t, cptest.WithAllowlist)
+		h.MustAdmin("allow", "idp", cptest.Alice.Email)
+		h.MustAdmin("allow", "idp", "carol@example.test") // meant for Carol, not yet used
+		h.NewBrowser().Login("idp", cptest.Alice.Subject)
+		h.MustAdmin("disallow", "idp", cptest.Alice.Email)
+		moved := cptest.Alice
+		moved.Email = "carol@example.test"
+		h.IdP.AddUser(moved)
+		refused(t, h, "idp", cptest.Alice.Subject)
+		// Carol's entry is still hers.
+		h.IdP.AddUser(oidctest.User{Subject: "carol-sub", Email: "carol@example.test", EmailVerified: true})
+		c := h.NewBrowser()
+		c.Login("idp", "carol-sub")
+		if n := count(t, h, `SELECT count(*) FROM users WHERE status = 'active'`); n != 1 {
+			t.Fatalf("SECURE: %d active users", n)
+		}
+	})
+
+	t.Run("disallow by email of an account admitted by its (iss, sub) names that account", func(t *testing.T) {
+		h := cptest.New(t, cptest.WithAllowlist)
+		h.MustAdmin("allow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
+		h.MustAdmin("allow", "idp", cptest.Alice.Email)
+		h.NewBrowser().Login("idp", cptest.Alice.Subject)
+		out := h.MustAdmin("disallow", "idp", cptest.Alice.Email)
+		want := "lem-control admin disallow idp " + h.IdP.Issuer() + " " + cptest.Alice.Subject
+		if !strings.Contains(out, want) || strings.Contains(out, "no account had signed in") {
+			t.Fatalf("SECURE: disallow by email did not name the live account (%q):\n%s", want, out)
+		}
+		// With no email entry at all, the same: exit 1, and the line to run.
+		code, out, errb := h.Admin("disallow", "idp", cptest.Alice.Email)
+		if code != admin.ExitError || !strings.Contains(out+errb, want) {
+			t.Fatalf("SECURE: second disallow by email: %d\n%s%s", code, out, errb)
+		}
+	})
+}
+
+// Review signup-allowlist-1, S3: an enrollment approved before `disallow`
+// cannot be confirmed after it: the approver is no longer active, so the
+// confirm is refused and no machine joins the tenant.
+func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	_, tenant, _ := b.Me()
+	a := h.NewAgent("192.0.2.10")
+	s := a.Start()
+	if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
+	}
+	ex := a.Approved(s.DeviceCode)
+	h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
+	sig := cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
+	if resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); resp.Status == http.StatusOK || resp.Error() != "access_denied" {
+		t.Fatalf("SECURE: a disallowed approver's enrollment was confirmed: %d %s", resp.Status, resp.Body)
+	}
+	if n := h.MachineCount(); n != 0 {
+		t.Fatalf("SECURE: %d machines", n)
+	}
+}
+
+// Review signup-allowlist-1, S2: an email entry is compared with ASCII
+// letters lower-cased and nothing else folded: the Kelvin sign (U+212A),
+// which Unicode lower-cases to "k", does not match an entry for "k".
+func TestEmailNormalisationIsASCIIOnly(t *testing.T) {
+	h := cptest.New(t, cptest.WithAllowlist)
+	h.MustAdmin("allow", "idp", "kate@example.test")
+	kelvin := "Kate@example.test"
+	if wire.SanitizeText(kelvin, 254) != kelvin {
+		t.Fatal("fixture: sanitising changes the Kelvin address")
+	}
+	h.IdP.AddUser(oidctest.User{Subject: "kelvin-sub", Email: kelvin, EmailVerified: true})
+	refused(t, h, "idp", "kelvin-sub")
+	h.IdP.AddUser(oidctest.User{Subject: "kate-sub", Email: "KATE@Example.TEST", EmailVerified: true})
+	h.NewBrowser().Login("idp", "kate-sub")
 }
 
 // With signup "open" anyone signs in, and `disallow` still bans an account
@@ -410,7 +524,7 @@ func TestRestoreCommands(t *testing.T) {
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
 		t.Fatalf("SECURE: a session outlived revoke-sessions --all: %d", st)
 	}
-	if out := h.MustAdmin("raise-epochs", "--by", "1000"); !strings.Contains(out, "of 1 machines by 1000") {
+	if out := h.MustAdmin("raise-epochs", "--by", "1000"); !strings.Contains(out, "of 1 machines by 1000") || !strings.Contains(out, "next connect") {
 		t.Fatalf("raise-epochs: %s", out)
 	}
 	after, _ := h.Core.DB.MachineByID(t.Context(), m.ID)

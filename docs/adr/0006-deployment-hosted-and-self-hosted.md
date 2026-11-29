@@ -772,7 +772,8 @@ ADRs are silent.
   so a line copied from a refusal cannot name the wrong provider. Exit 0, 1 on failure, 2 on a usage
   error. `list` also shows the users no entry admits (signed up while `open`, or disallowed), with
   their `(iss, sub)`, since `disallow` needs that form for them. In the bundle:
-  `docker compose exec control lem-control admin allow google alice@example.org`.
+  `docker compose exec control lem-control admin allow google alice@example.org`, as the image's
+  user (`exec`'s default; never `--user root`, which could leave root-owned `-wal`/`-shm` files).
 - **R2.2. Entries.** Keyed by the provider's issuer URL, not its slug (a slug is configuration and
   can be renamed; the issuer is the identity's `iss`). An `(iss, sub)` entry has its subject from
   the start. An email entry holds the address with ASCII letters lower-cased and nothing else
@@ -801,22 +802,38 @@ ADRs are silent.
   status); the server's sweep (every minute) revokes the sessions with reason `user_disabled` and
   tells the live side, which closes the signaling sockets and sends `policy.revoke`; and the lease
   check ends any connection at its next tick, as §7.2 says. A server that is not running sweeps when
-  it starts. In `open` mode, `disallow` of a user who has no entry is a ban.
-- **R2.6. Entries are consulted in both modes;** `open` changes only what happens when none
-  matches. A match re-enables a disabled user. Only `disallow` disables a user, and it removes the
-  user's entries, so a matching entry means the operator allowed the account again: `disallow` then
-  `allow` restores the same account, with its machines. This is also ADR-0007's "`disallow` plus
-  `allow`" for an account recreated with a new `sub`: the new account binds the fresh entry. A
-  deployment switched from `open` to `allowlist` keeps its users' live sessions (and they can always
-  sign out), but each one's next sign-in is refused until it is allowed; `list` shows them.
+  it starts. In `open` mode, `disallow` of a user who has no entry is a ban. An enrollment the user
+  approved before the `disallow` is not confirmed after it: the confirm's transaction checks that
+  the approver is still active, and the agent gets `access_denied` (review signup-allowlist-1, S3).
+  `disallow <provider> <email>` that disables nobody (the entry was unbound, or there is none) lists
+  the accounts at that issuer whose stored address it is, each with the
+  `lem-control admin disallow <provider> <issuer> <subject>` line to run; display only, never a
+  match (exit 1 when nothing was removed).
+- **R2.6. A user's status changes only in the operator's commands** (*revised after review
+  signup-allowlist-1, M1*). `disallow` disables; `allow <provider> <issuer> <subject>` re-enables,
+  in its own transaction; sign-in never changes a status, and an email entry never binds to a
+  disabled user (nor re-enables one). So no entry left over, added later, or meant for someone else
+  whose address the account takes can undo a `disallow`: the account comes back only by its
+  `(iss, sub)`, which `list` shows, with its machines. (The first revision re-enabled at sign-in on
+  any matching entry, which a stale unbound email entry turned into an undo.) Entries are consulted
+  in both modes; `open` changes only what happens when none matches. ADR-0007's "`disallow` plus
+  `allow`" for an account recreated with a new `sub` works unchanged: the new account has no user
+  yet and binds the fresh entry. A deployment switched from `open` to `allowlist` keeps its users'
+  live sessions (and they can always sign out), but each one's next sign-in is refused until it is
+  allowed; `list` shows them.
 - **R2.7. The restore commands write the database directly** and the running server is not told:
   after `revoke-sessions --all` its connections end at the lease check (within about 120 s) and the
   sessions are refused at once; after `revoke-machine`, the machine's connections end at the lease
-  check and its agent is refused at its next connect. §9.1 runs them with the services masked, which
-  is what they are for; on a live server the dashboard's Remove and `disallow` act at once.
+  check and its agent is refused at its next connect; after `raise-epochs`, a connected agent keeps
+  the epoch it got at authentication until it next connects (up to the 24 h session close), and
+  open connections keep running. Each command says so in its output (`raise-epochs` since review
+  signup-allowlist-1, S1). §9.1 runs them with the services masked, which is what they are for; on
+  a live server the dashboard's Remove and `disallow` act at once.
 - **R2.8. Audit.** New events: `allowlist.added` (reason `email` or `subject`), `allowlist.removed`,
   `allowlist.bound`, `signup.refused` (reason `not_invited`, the client address), `user.disabled`,
-  `user.enabled`, and `machine.epoch_raised` (one per machine); `revoke-sessions --all` records
+  `user.enabled` (by `allow <provider> <issuer> <subject>` only), and `machine.epoch_raised` (one
+  per machine); a confirm refused for a disabled approver records `enrollment.confirm_refused`
+  with reason `approver_disabled`; `revoke-sessions --all` records
   `session.revoked` with reason `admin_all`, `revoke-machine` `machine.revoked` with reason `admin`.
   Events name an entry by its id (`al_…`, a new `allowlist_id` column); no email reaches the audit
   table. **Bounded:** `signup.refused` events are kept to the newest 1,000, deleted in the
@@ -846,7 +863,14 @@ ADRs are silent.
   (`internal/cp/admin`); `TestR2DisallowEndsConnections` (`internal/cp/live`: `policy.revoke` and the
   connection closed after a `disallow` from outside the process); `TestSignUpIsRequired` and
   `TestRefusesToStartWithoutSignUp` (a missing `signup` refuses startup);
-  `TestConcurrentOpensMigrateOnce`; and, without a security control, `TestAllowBeforeTheServerRuns`
+  `TestConcurrentOpensMigrateOnce`. After review signup-allowlist-1, each seen to fail against the
+  first revision or with its control removed: `TestM1DisallowSticks` (allowed by email and by
+  `(iss, sub)` in both orders, disallowed by `(iss, sub)`, then refused; a disallowed user whose
+  address becomes another unbound entry's is refused and the entry stays its owner's; a disallow by
+  email names the account admitted by its `(iss, sub)`), `TestR2Disallow` (an email entry no longer
+  brings the account back; `allow` by `(iss, sub)` does), `TestApprovalOfADisallowedUserCannotBeConfirmed`
+  (S3) and `TestEmailNormalisationIsASCIIOnly` (S2: the Kelvin sign does not match `k`; fails with
+  `strings.ToLower`); and, without a security control, `TestAllowBeforeTheServerRuns`
   and `TestAdminBesideARunningServer`. In the harness, `scripts/e2e.sh` allows the fake users with the
   real command in the control container, and `e2e/tests/specs/signup.spec.ts` checks, in all three
   engines, that an identity without an entry (carol at the OIDC fake) and one whose entry is for an
