@@ -27,7 +27,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { FrameIn, FrameOut, SignalingOut, TerminalItem } from '@/api/types';
-import { CHECK_TIMEOUT_MS, LOST_MAX_MS, OPEN_JITTER_MS, RECHECK_MS, ResourceConnection } from './connection';
+import {
+  CHECK_TIMEOUT_MS,
+  LOST_MAX_MS,
+  OPEN_JITTER_MS,
+  RECHECK_MS,
+  RELAY_RETRY_MS,
+  ResourceConnection,
+} from './connection';
 import type { FrameHostLike } from './frame-host';
 import { ReconnectLimiter } from './reconnect';
 
@@ -353,6 +360,85 @@ describe('ResourceConnection', () => {
     expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'relay' });
     s.frame({ v: 1, t: 'state', cid: 'AAAAAAAAAAAAAAAAAAAAAA', s: 'failed' });
     expect(s.conn.snapshot.status).toBe('open');
+  });
+});
+
+describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const lastOpen = (s: { sent: SignalingOut[] }) => {
+    const m = s.sent.filter((x) => x.type === 'connection.open').at(-1);
+    if (m?.type !== 'connection.open') throw new Error('no connection.open');
+    return m.cid;
+  };
+  const refuse = (s: Awaited<ReturnType<typeof connected>>) =>
+    s.signal(lastOpen(s), { type: 'connection.error', cid: lastOpen(s), code: 'rejected' });
+
+  it('is tried once more after RELAY_RETRY_MS, spending no reconnect, then fails', async () => {
+    const s = await connected(base);
+    vi.useFakeTimers();
+    void s.conn.reconnect('relay');
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+    expect(s.conn.snapshot.reconnectsLeft).toBe(2);
+    refuse(s);
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting' });
+    await vi.advanceTimersByTimeAsync(RELAY_RETRY_MS - 100);
+    expect(s.creates.length, 'not before the wait').toBe(2);
+    await vi.advanceTimersByTimeAsync(200);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay']);
+    expect(s.conn.snapshot.reconnectsLeft, 'the retry spends nothing').toBe(2);
+    // Refused again: failed, and no third try.
+    refuse(s);
+    await flush();
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(s.creates.length).toBe(3);
+    expect(s.conn.snapshot.status).toBe('failed');
+  });
+
+  it('an auto reconnect, or the first connection, refused: failed, not retried', async () => {
+    const first = await connected(base);
+    vi.useFakeTimers();
+    refuse(first);
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(first.creates.length).toBe(1);
+    expect(first.conn.snapshot.status).toBe('failed');
+    vi.useRealTimers();
+    const auto = await connected(base);
+    vi.useFakeTimers();
+    void auto.conn.reconnect();
+    await flush();
+    refuse(auto);
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(auto.creates.map((c) => c.transport)).toEqual(['auto', 'auto']);
+    expect(auto.conn.snapshot.status).toBe('failed');
+  });
+
+  it('[secure] a frame state of failed never causes the retry (O-17)', async () => {
+    const s = await connected(base);
+    vi.useFakeTimers();
+    void s.conn.reconnect('relay');
+    await flush();
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'closed' });
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(s.creates.length).toBe(2);
+  });
+
+  it('a click during the wait wins: no retry on top of it', async () => {
+    const s = await connected(base);
+    vi.useFakeTimers();
+    void s.conn.reconnect('relay');
+    await flush();
+    refuse(s);
+    await flush();
+    void s.conn.reconnect('relay');
+    await flush();
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(s.creates.length).toBe(3);
   });
 });
 

@@ -130,14 +130,15 @@ func TestEndToEnd(t *testing.T) {
 	}
 	// TURN credentials: minted with this connection for its user's relay
 	// handle (ADR-0006 §3.6), coturn REST form, expiring at the configured
-	// lifetime, given to both ends.
+	// lifetime. This connection is auto: the host gets the STUN entries
+	// only (TestHostGetsRelayOnlyForRelayConnections).
 	var cred *wire.ICEServer
 	for i, s := range cr.ICEServers {
 		if s.Username != "" {
 			cred = &cr.ICEServers[i]
 		}
 	}
-	if cred == nil || len(req.ICEServers) != len(cr.ICEServers) {
+	if cred == nil || len(req.ICEServers) != 1 || req.ICEServers[0].Username != "" {
 		t.Fatalf("ice servers %+v / %+v", cr.ICEServers, req.ICEServers)
 	}
 	_, _, aliceID := w.b.Me()
@@ -427,6 +428,44 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	}
 	if _, err := m.ICEServers("u9", "m2"); err != nil {
 		t.Fatalf("another machine: %v", err)
+	}
+}
+
+// ADR-0006 §3.6: coturn's user-quota counts every allocation, so the host
+// gets TURN entries only for a relay-only connection. An auto connection
+// gives it the STUN entries alone (the browser's relay still reaches it);
+// a relay one, the browser's credential too.
+func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
+	w := setup(t, withTURN)
+	sig := w.b.Signal()
+	for _, tc := range []struct {
+		transport string
+		turn      bool
+	}{{"auto", false}, {"relay", true}} {
+		resp := w.b.Connections(w.m.ID, trm, tc.transport)
+		if resp.Status != http.StatusCreated {
+			t.Fatalf("%s: %d %s", tc.transport, resp.Status, resp.Body)
+		}
+		cr := cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response")
+		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+		req := cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
+		var stun, relay int
+		for _, s := range req.ICEServers {
+			for _, u := range s.URLs {
+				if strings.HasPrefix(u, "stun:") {
+					stun++
+				} else {
+					relay++
+				}
+			}
+			if s.Username != "" && (s.Username != cr.ICEServers[len(cr.ICEServers)-1].Username ||
+				s.Credential != cr.ICEServers[len(cr.ICEServers)-1].Credential) {
+				t.Fatalf("%s: the host's credential is not the browser's: %+v", tc.transport, s)
+			}
+		}
+		if stun != 1 || (relay > 0) != tc.turn {
+			t.Fatalf("%s: the host got %+v (browser %+v)", tc.transport, req.ICEServers, cr.ICEServers)
+		}
 	}
 }
 
