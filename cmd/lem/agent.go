@@ -31,6 +31,7 @@ import (
 	"github.com/lem-app/lem/internal/agent/hostagent"
 	"github.com/lem-app/lem/internal/agent/resources"
 	"github.com/lem-app/lem/internal/agent/resources/state"
+	"github.com/lem-app/lem/internal/install"
 )
 
 // runAgent is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
@@ -75,6 +76,12 @@ func runAgent(stderr io.Writer) int {
 	if errors.Is(err, devstate.ErrNotExist) {
 		say(logger, "this machine is not enrolled: run lem enroll first")
 		return 1
+	}
+	if errors.Is(err, devstate.ErrNewerSchema) {
+		// ADR-0005 §8.3: nothing was written; status 4 is in the unit's
+		// RestartPreventExitStatus, so this does not crash-loop.
+		say(logger, "%v", err)
+		return exitNewerState
 	}
 	if err != nil {
 		say(logger, "%v", err)
@@ -144,15 +151,32 @@ func runAgent(stderr io.Writer) int {
 // its owner, so a supervisor can be told not to restart it.
 const exitRevoked = 3
 
+// exitNewerState is lem agent run's status when a newer agent wrote
+// enrollment.json (ADR-0005 §8.3); the unit does not restart it.
+const exitNewerState = 4
+
 func runStatus(stdout, stderr io.Writer) int {
 	dir, err := openState()
 	if err != nil {
 		sayTo(stderr, "%v\n", err)
 		return 1
 	}
+	// The installation, read only (ADR-0005 §6.7: status only reports an
+	// interrupted update, it never runs the pending health check).
+	pid := 0
+	if st, err := dir.LoadStatus(); err == nil {
+		pid = st.PID
+	}
+	for _, l := range install.Report(install.LayoutFrom(environment()), install.ProcHost{}, pid) {
+		sayTo(stdout, "%s\n", l)
+	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
 		fmt.Fprintln(stdout, "enrollment: not enrolled (run lem enroll)")
+		return 1
+	}
+	if errors.Is(err, devstate.ErrNewerSchema) {
+		sayTo(stdout, "enrollment: %v\n", err)
 		return 1
 	}
 	if err != nil {

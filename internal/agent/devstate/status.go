@@ -16,7 +16,6 @@
 package devstate
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -53,16 +52,16 @@ func (d *Dir) SaveStatus(s Status) error {
 	return d.WriteFile(StatusFile, b)
 }
 
-// LoadStatus reads status.json; ErrNotExist when the agent never ran.
+// LoadStatus reads status.json; ErrNotExist when the agent never ran. It
+// is lenient (ADR-0005 §8.3): status.json has no schema and is a report,
+// so members another agent version writes are ignored, not refused.
 func (d *Dir) LoadStatus() (*Status, error) {
 	b, err := d.ReadFile(StatusFile, 16<<10)
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var s Status
-	if err := dec.Decode(&s); err != nil {
+	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, fmt.Errorf("devstate: %s: %w", StatusFile, err)
 	}
 	return &s, nil

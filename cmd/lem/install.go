@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/enroll"
+	"github.com/lem-app/lem/internal/agent/resources/state"
+	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/release"
+)
+
+// installDeps is everything `lem install|update|uninstall` takes from the
+// process and the system (ADR-0005 §6.1). productionDeps builds it from
+// the real environment; tests build it from a temporary HOME and fakes.
+type installDeps struct {
+	env      map[string]string
+	euid     int
+	self     string
+	keys     release.KeySet
+	systemd  install.Systemd
+	runner   install.Runner
+	host     install.Host
+	clock    install.Clock
+	prompt   install.Prompter
+	enroller func(issuer, account, tenant string) install.Enroller
+}
+
+// errTestBinary: the real system is never driven from a test binary.
+var errTestBinary = errors.New("refusing to drive the real system from a test binary (ADR-0005 §11.1): tests inject a temporary HOME and fakes")
+
+// envKeys are the variables the installer is given; nothing below main
+// reads the environment.
+var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"}
+
+func environment() map[string]string {
+	env := map[string]string{}
+	for _, k := range envKeys {
+		if v, ok := os.LookupEnv(k); ok {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+// productionDeps is the real system. In a test binary it refuses, so no
+// test can reach the host's HOME or user manager through it.
+func productionDeps(stdin io.Reader, stdout io.Writer) (*installDeps, error) {
+	if testing.Testing() {
+		return nil, errTestBinary
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	r := execRunner{}
+	interactive := isTerminal(stdin) && isTerminal(stdout)
+	return &installDeps{
+		env:     environment(),
+		euid:    os.Geteuid(),
+		self:    self,
+		keys:    release.Pinned(),
+		systemd: install.NewSystemd(r, os.Getuid()),
+		runner:  r,
+		host:    install.ProcHost{},
+		clock:   install.RealClock{},
+		prompt:  &termPrompter{in: bufio.NewReader(stdin), out: stdout, interactive: interactive},
+		enroller: func(issuer, account, tenant string) install.Enroller {
+			return &cliEnroller{in: stdin, out: stdout, issuer: issuer, account: account, tenant: tenant}
+		},
+	}, nil
+}
+
+// execRunner runs real commands. It refuses inside a test binary: Go tests
+// never execute systemctl, loginctl or systemd-run (§11.1).
+type execRunner struct{}
+
+func (execRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, error) {
+	if testing.Testing() {
+		return nil, nil, -1, errTestBinary
+	}
+	var out, errOut bytes.Buffer
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return out.Bytes(), errOut.Bytes(), ee.ExitCode(), nil
+	}
+	if err != nil {
+		return nil, nil, -1, err
+	}
+	return out.Bytes(), errOut.Bytes(), 0, nil
+}
+
+// termPrompter asks on the terminal; without one every answer is no.
+type termPrompter struct {
+	in          *bufio.Reader
+	out         io.Writer
+	interactive bool
+}
+
+func (p *termPrompter) Interactive() bool { return p.interactive }
+
+func (p *termPrompter) Confirm(q string) (bool, error) {
+	if !p.interactive {
+		return false, nil
+	}
+	a, err := p.Ask(q + " [y/N] ")
+	a = strings.ToLower(strings.TrimSpace(a))
+	return a == "y" || a == "yes", err
+}
+
+func (p *termPrompter) Ask(q string) (string, error) {
+	if !p.interactive {
+		return "", nil
+	}
+	fmt.Fprint(p.out, q)
+	line, err := p.in.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return strings.TrimSpace(line), err
+}
+
+// cliEnroller is the `lem enroll` flow, unchanged (ADR-0005 §7).
+type cliEnroller struct {
+	in                      io.Reader
+	out                     io.Writer
+	issuer, account, tenant string
+}
+
+func (e *cliEnroller) Enroll(ctx context.Context, cp string) error {
+	dir, err := openState()
+	if err != nil {
+		return err
+	}
+	_, err = enroll.Run(ctx, enroll.Config{
+		CPOrigin: cp, Dir: dir, Hints: hints(), In: e.in, Out: e.out,
+		Interactive: isTerminal(e.in) && isTerminal(e.out),
+		Flush: func() {
+			if f, ok := e.in.(*os.File); ok && isTerminal(f) {
+				flushInput(f)
+			}
+		},
+		ExpectIssuer: e.issuer, ExpectAccount: e.account, ExpectTenant: e.tenant,
+	})
+	if errors.Is(err, enroll.ErrNeedExpect) {
+		return install.ErrEnrollmentNeedsConsent
+	}
+	return err
+}
+
+func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string) *install.Installer {
+	return &install.Installer{
+		Layout: install.LayoutFrom(d.env), Env: d.env, EUID: d.euid,
+		Arch: runtime.GOARCH, Version: version, Self: d.self, Keys: d.keys,
+		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
+		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
+	}
+}
+
+type depsFunc func(stdin io.Reader, stdout io.Writer) (*installDeps, error)
+
+// runInstall dispatches lem install, update and uninstall.
+func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("from", "", "a directory holding lem-release.txt, lem-release.txt.minisig and the tarball")
+	var (
+		iopt                    install.InstallOptions
+		uopt                    install.UpdateOptions
+		xopt                    install.UninstallOptions
+		issuer, account, tenant string
+	)
+	switch cmd {
+	case "install":
+		fs.StringVar(&iopt.From, "release-dir", "", "the same as --from (install.sh passes its staging directory)")
+		fs.StringVar(&iopt.CP, "cp", "", "the control plane to enrol to, e.g. https://lem.example")
+		fs.StringVar(&issuer, "expect-issuer", "", "unattended enrollment: the approver's identity provider")
+		fs.StringVar(&account, "expect-account", "", "unattended enrollment: the approver's verified email")
+		fs.StringVar(&tenant, "expect-tenant", "", "unattended enrollment, optional: the tenant ID")
+		fs.StringVar(&iopt.CAFile, "ca-file", "", "a private CA (PEM) for a self-hosted control plane")
+		fs.BoolVar(&iopt.EnableLinger, "enable-linger", false, "keep Lem running after logout (loginctl enable-linger)")
+		fs.BoolVar(&iopt.AcceptFormatChange, "accept-format-change", false, "over an older version: accept a persisted-format change")
+		fs.BoolVar(&iopt.AllowDowngrade, "allow-downgrade", false, "over a newer version: allow it (needs an interactive yes)")
+		fs.BoolVar(&iopt.Force, "force", false, "replace unit files you changed (after a yes)")
+	case "update":
+		fs.StringVar(&uopt.Version, "version", "", "the release in --from must be this version (vX.Y.Z)")
+		fs.BoolVar(&uopt.Check, "check", false, "report the release in --from against the installed one")
+		fs.BoolVar(&uopt.Rollback, "rollback", false, "roll back to the previous version")
+		fs.BoolVar(&uopt.AllowDowngrade, "allow-downgrade", false, "allow an older release (needs an interactive yes)")
+		fs.BoolVar(&uopt.AcceptFormatChange, "accept-format-change", false, "accept an update that changes a persisted format (no automatic rollback)")
+		fs.BoolVar(&uopt.RestartTerminals, "restart-terminals", false, "restart the terminal server if its unit or tmux.conf changed (ends every terminal)")
+	case "uninstall":
+		fs.BoolVar(&xopt.Yes, "yes", false, "confirm without a prompt")
+		fs.BoolVar(&xopt.PurgeState, "purge-state", false, "also rename the agent's state directory aside (nothing is deleted)")
+		fs.BoolVar(&xopt.DisableLinger, "disable-linger", false, "disable linger, if this installer enabled it")
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	d, err := newDeps(stdin, stdout)
+	if err != nil {
+		sayTo(stderr, "lem %s: %v\n", cmd, err)
+		return 1
+	}
+	in := d.installer(stdout, issuer, account, tenant)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	switch cmd {
+	case "install":
+		if iopt.From == "" {
+			iopt.From = *from
+		}
+		if iopt.From, err = absDir(iopt.From); err == nil {
+			err = in.Install(ctx, iopt)
+		}
+	case "update":
+		if uopt.From, err = absDir(*from); err == nil {
+			err = in.Update(ctx, uopt)
+		}
+	case "uninstall":
+		err = in.Uninstall(ctx, xopt)
+	}
+	if err != nil {
+		sayTo(stderr, "lem %s: %v\n", cmd, err)
+		return 1
+	}
+	return 0
+}
+
+// absDir makes a --from or --release-dir path absolute, so the installer
+// recognises install.sh's staging directory as this run's (ADR-0005 §6.2
+// runs `.staging-…/lem install --release-dir .staging-…`).
+func absDir(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	return filepath.Abs(p)
+}
+
+// runVersion is `lem version [--keys | --formats]`: --keys prints the
+// pinned release key IDs, one per line (R-10, R-11); --formats prints the
+// manifest format lines this binary's persisted files have (§5.2), for the
+// release build.
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	ks := release.Pinned()
+	switch {
+	case len(args) == 0:
+		fmt.Fprintf(stdout, "lem %s (commit %s)\n", version, commit)
+		ids := ks.IDs()
+		if len(ids) == 0 {
+			ids = []string{"none (a development build: it verifies no release)"}
+		}
+		fmt.Fprintf(stdout, "release keys: %s\n", strings.Join(ids, " "))
+		if release.TestKeysBuild() {
+			fmt.Fprintln(stdout, "TEST BUILD: pins test keys only; never distribute it")
+		}
+	case len(args) == 1 && args[0] == "--keys":
+		for _, id := range ks.IDs() {
+			fmt.Fprintln(stdout, id)
+		}
+	case len(args) == 1 && args[0] == "--formats":
+		for _, f := range formats() {
+			fmt.Fprintf(stdout, "format %s %d\n", f.Kind, f.Schema)
+		}
+	default:
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	return 0
+}
+
+// formats are the persisted files under the format rule and the schema
+// this binary reads and writes for each (ADR-0005 §8.3), as the release's
+// manifest states them.
+func formats() []release.Format {
+	return []release.Format{
+		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
+		{Kind: "install", Schema: install.RecordSchema},
+		{Kind: "state", Schema: state.SchemaVersion},
+	}
+}

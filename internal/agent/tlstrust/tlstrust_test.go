@@ -16,13 +16,20 @@
 package tlstrust
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func get(t *testing.T, srv *httptest.Server) error {
@@ -64,6 +71,7 @@ func TestClientConfig(t *testing.T) {
 		{"a missing file", filepath.Join(t.TempDir(), "absent.pem"), "no such file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no ca.pem
 			t.Setenv(CAFileEnv, tc.env)
 			err := get(t, srv)
 			switch {
@@ -73,6 +81,56 @@ func TestClientConfig(t *testing.T) {
 				t.Fatalf("GET = %v, want an error mentioning %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// ADR-0005 §12, I-14 in Go: $XDG_CONFIG_HOME/lem/ca.pem is trusted when it
+// exists; LEM_CA_FILE, when set, wins over it; an unusable ca.pem is loud.
+func TestConfigCAFile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	// httptest servers share one certificate, so the other CA is made here.
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other CA"}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	otherDER, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &otherKey.PublicKey, otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: otherDER})
+
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv(CAFileEnv, "")
+	if ConfigCAFile() != filepath.Join(cfg, "lem", "ca.pem") {
+		t.Fatalf("ConfigCAFile %s", ConfigCAFile())
+	}
+	if err := get(t, srv); err == nil {
+		t.Fatal("trusted without any CA file")
+	}
+	if err := os.MkdirAll(filepath.Join(cfg, "lem"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ConfigCAFile(), caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := get(t, srv); err != nil {
+		t.Fatalf("with ca.pem: %v", err)
+	}
+	t.Setenv(CAFileEnv, writeFile(t, otherPEM))
+	if err := get(t, srv); err == nil {
+		t.Fatal("LEM_CA_FILE did not win over ca.pem")
+	}
+	t.Setenv(CAFileEnv, "")
+	if err := os.WriteFile(ConfigCAFile(), []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := get(t, srv); err == nil || !strings.Contains(err.Error(), "ca.pem") {
+		t.Fatalf("an unusable ca.pem: %v", err)
 	}
 }
 
