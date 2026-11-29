@@ -1,7 +1,7 @@
 # ADR-0005: Agent installation, releases and updates
 
-- **Status:** Proposed, revision 3. It answers `adr-0005-1.md` and `adr-0005-2.md`; Appendix B lists
-  what changed for each finding.
+- **Status:** Proposed, revision 4, after reviews `adr-0005-1.md` to `adr-0005-3.md` (kept with the
+  review notes; the commit log records what each changed).
 - **Date:** 2026-11-28
 - **Deciders:** project owner
 - **Depends on:** ADR-0001 (defect 8: the installer does not verify signatures), ADR-0002 (enrollment,
@@ -19,32 +19,17 @@ Evidence marks, as in ADR-0002 and ADR-0004:
 
 ## 1. Context
 
-Nothing is released or signed today, and no code places the units:
-
-- The unit templates are embedded in the agent for "the installer" to render
-  [V `internal/agent/resources/internal/tmux/units.go:19-29`]. `e2e/userd` models only
-  `ExecStart`, `RuntimeDirectory`, `Restart`, `RestartSec` and `RestartPreventExitStatus`
-  [V `e2e/userd/main.go:16-34`]; the rest has never run under a real user manager (PLAN, P2 row).
-- Upstream's `install.sh` and release endpoints were never imported or were deleted
-  [V `docs/fork/UPSTREAM.md:273-274`]: ADR-0001 defect 8 is a design to write. `lem-control` has no
-  version; `lem` takes one from `-X main.version` [V `cmd/lem/main.go:35-36`].
-- **Every persisted agent file is decoded strictly.** `enrollment.json` rejects unknown members and
-  any schema but its own [V `internal/agent/devstate/enrollment.go:73-74,120-121`] and is rewritten
-  on every continuity-token rotation [V `internal/agent/hostagent/control.go:205-210`]. `state.json`
-  tolerates a newer schema (degraded, never rewritten) but treats an unknown member as corruption:
-  renamed aside and replaced by an empty state [V `internal/agent/resources/state/store.go:126-145`].
-  `status.json` is strict too [V `internal/agent/devstate/status.go:63`]. Rollback therefore needs a
-  format rule (§8.3).
-- The agent reads `LEM_CA_FILE` [V `internal/agent/tlstrust/tlstrust.go:31-34`] and `LEM_TMUX_BIN`
-  [V `cmd/lem/agent.go:109`], which no unit sets, while `lem-tmux.service` runs an absolute
-  `@TMUX_BIN@` [V `units/lem-tmux.service:20`].
-- The control-plane store refuses a database written by a newer binary
-  [V `internal/cp/store/migrations.go:206-247`], so a control-plane downgrade after a migration needs
-  a backup (§9).
-
-An earlier installer test in this project destroyed data in a developer's real `HOME`, and that
-installer's uninstall then turned out to delete a directory it had not verified as its own. Hence
-the containment rules (§11.1) and the bookkeeping rules (§6.5, §6.8).
+- Nothing is released or signed. The unit templates are embedded for "the installer" to render
+  [V `internal/agent/resources/internal/tmux/units.go:19-29`]; `e2e/userd` models only `ExecStart`,
+  `RuntimeDirectory`, `Restart`, `RestartSec` and `RestartPreventExitStatus`
+  [V `e2e/userd/main.go:16-34`]. Upstream's installer was never imported
+  [V `docs/fork/UPSTREAM.md:273-274`]; `lem-control` has no version.
+- Persisted agent files are decoded strictly (§8.3). The agent reads `LEM_CA_FILE`
+  [V `internal/agent/tlstrust/tlstrust.go:31-34`] and `LEM_TMUX_BIN` [V `cmd/lem/agent.go:109`],
+  which no unit sets. The control-plane store refuses a newer database
+  [V `internal/cp/store/migrations.go:206-247`] (§9).
+- An earlier installer test in this project destroyed data in a developer's real `HOME`, and its
+  uninstall deleted a directory it had not verified as its own: hence §11.1, §6.5 and §6.8.
 
 ## 2. Decision (summary)
 
@@ -90,32 +75,25 @@ the containment rules (§11.1) and the bookkeeping rules (§6.5, §6.8).
 | `lem-release.txt`, `.minisig` | The manifest (§5.2) and its signature |
 | `install.sh`, `install.sh.minisig` | The bootstrap of this release, so a cautious user can check the script with `minisign` |
 
-With Q7's default, `lem-control_V_linux_amd64.tar.gz` (`bin/lem-control`, `share/dashboard/`,
-`share/runtime/`, licences including npm's) is added; the dashboard stays files, as `dashboard_dir`
-expects [V `internal/cp/config/config.go:112-117`], since embedding adds nothing the signature lacks.
+Q7's default adds `lem-control_V_linux_amd64.tar.gz` (binary, `share/dashboard/`, `share/runtime/`,
+licences); the dashboard stays files, as `dashboard_dir` expects [V `internal/cp/config/config.go:112-117`].
 
 ### 4.2 Versions and compatibility
 
 - SemVer 2.0 tags `vX.Y.Z`; `-rc.N` prereleases are signed alike and chosen only when named.
   `lem version` and a new `lem-control version` print version, commit and (for `lem`) key IDs.
-- `releases/latest` follows publication order [W 19]: a patch to an older line is published with
-  `make_latest=false`.
-- **Compatibility window (Q8):** until 1.0, a control plane accepts every control-protocol version
-  any agent since v0.1.0 spoke, and an agent offers every version any control plane since v0.1.0
-  accepts (ADR-0004 §9). Every wire addition is a new version (unknown members are rejected per
-  version); that is accepted until 1.0. A 4003 shows as "update required" in `lem status` and the
-  dashboard.
-- **The first release freezes wire v1's `auth.*`, `hello` and `hello_ack`** [V ADR-0004 §9,
-  `0004-agent-resources-execution-and-local-api.md:893-897`].
+- `releases/latest` follows publication order [W 19]: older-line patches use `make_latest=false`.
+- **Compatibility window (Q8):** until 1.0, each side keeps every control-protocol version the other
+  side has shipped since v0.1.0 (ADR-0004 §9); every wire addition is a new version. A 4003 shows as
+  "update required" in `lem status` and the dashboard. The first release freezes wire v1's
+  `auth.*`, `hello` and `hello_ack` [V `0004-agent-resources-execution-and-local-api.md:893-897`].
 
 ### 4.3 Reproducible builds
 
 - `CGO_ENABLED=0 GOTOOLCHAIN=local go build -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w
-  -X main.version=V -X main.commit=SHA"`, from the vendored tree that is published as the source
-  asset, with the toolchain pinned by image digest. Go ≥ 1.21 builds reproducibly from the same
-  source with `CGO_ENABLED=0 -trimpath` [W 8]; `-buildvcs=false` and `-mod=vendor` make a build from
-  the source tarball, which has no `.git`, equal the official one (VCS stamping needs a repository,
-  and `vendor/` changes the default `-mod` [W 20]). The agent needs no cgo: account lookups use
+  -X main.version=V -X main.commit=SHA"`, from the vendored tree published as the source asset, the
+  toolchain pinned by image digest [W 8]. `-buildvcs=false` and `-mod=vendor` make a build from the
+  source tarball (no `.git`) equal the official one [W 20]. No cgo is needed: account lookups use
   `getent` [V `internal/agent/resources/internal/tmux/cwd.go:92-111`].
 - Tarballs, the source tarball included: built inside the pinned image (`git archive` and
   `go mod vendor` too, since `git archive`'s output has changed between git versions), GNU tar
@@ -133,21 +111,17 @@ admin (§3). Integrity comes from the signature, so `lem update --from DIR` acce
 
 ### 5.1 The key
 
-- **One pinned key `K`**, minisign format [W 6], with an encrypted backup copy kept offline in a
-  separate place (Q1). A backup covers "lost"; a second pinned key would only add a second thing
-  to steal. The code holds a key *set*, so rotation (§5.5) works.
-- `K` is pinned in `internal/release/keys.go` and in `install.sh` (SPKI PEM). Test keys exist only
-  behind a build tag that release builds never set (R-11).
-- Signing decrypts `K` on the maintainer's machine, which also runs the build containers. Signing
-  in a separate session only keeps `K` out of processes the build starts; it does not protect `K`
-  from a compromised machine, whose user drives Docker and so is root-equivalent (§3). A
-  hardware-held key would (Q1).
+- **One pinned key `K`**, minisign format [W 6], with an encrypted backup offline in a separate place
+  (Q1): a backup covers "lost", while a second pinned key would only be a second thing to steal. The
+  code holds a key *set*, so rotation (§5.5) works. `K` is pinned in `internal/release/keys.go` and
+  `install.sh`; test keys exist only behind a build tag release builds never set (R-11).
+- Signing in a session separate from the build only keeps `K` out of build processes; it does not
+  protect `K` from a compromised maintainer machine (§3). A hardware-held key would (Q1).
 - Lem's own strict format parser, then `crypto/ed25519` (canonical encodings, ADR-0002 §5) over
   `x/crypto/blake2b`; `aead.dev/minisign` [W 7] is a second implementation in the vector tests.
-- **GitHub's release attestation** is created automatically when an immutable release is published
-  and covers every asset; `gh release verify-asset` checks it [W 3]. It is forensic: GitHub says
-  attestations are "not a guarantee that an artifact is secure" [W 4], and nothing outside the
-  account monitors it. No `cosign` bundle is produced (§13).
+- **GitHub's release attestation**, created on publishing an immutable release, covers every asset
+  (`gh release verify-asset` [W 3]). It is forensic: "not a guarantee that an artifact is secure"
+  [W 4], and nothing outside the account monitors it.
 
 ### 5.2 The manifest
 
@@ -158,14 +132,17 @@ lem-release v1
 version X.Y.Z
 commit <40 lower-case hex>
 date YYYY-MM-DD
-format enrollment <n>                                      (one per file under the format rule,
-format state <n>                                            §8.3: the schema the release reads
-format install <n>                                          and writes)
+format <kind> <n>                                          (one per file under the format rule,
+                                                            §8.3: enrollment, state, install)
 file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
 ```
 
 - The first four lines appear once each, in order; `file` names match
   `^[a-z0-9][a-z0-9._-]{0,127}$` and are unique; anything else rejects the manifest.
+- `<kind>` is any `[a-z]+`, unique. A binary applies the floor (§8.3) only to kinds it knows; an
+  unknown kind names a file it never touches.
+- **No other line type is ever added to v1.** A new one means `lem-release v2`, which v1 updaters
+  refuse; their users reinstall by hand, as the release notes say.
 - The trusted comment must be `lem-release v1 X.Y.Z` (checked in Go; the shell does not).
 - The signature is verified over the exact bytes before the manifest is parsed.
 - **Copy, hash, use only the copy:** each file is copied into the 0700 staging directory while it
@@ -193,29 +170,25 @@ file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
    `gh release create --draft`, uploads and publishes from the maintainer's machine; publishing makes
    the release immutable and attested to that tag's commit. R-10 then runs.
 
-No CI job holds write permissions or an OIDC token: CI can fail the comparison but cannot produce,
-sign or publish anything.
+No CI job holds write permissions or an OIDC token: CI can fail the comparison, nothing more.
 
 ### 5.5 Rotation and compromise
 
 - **Planned, or `K` stolen while still held:** a release signed by `K` ships a binary pinning `{K'}`,
-  plus a security advisory (§10). Agents that update trust only `K'`; agents that have not updated
-  still accept `K` (the residual in §3). R-12 tests this.
-- **`K` lost:** restore the backup and rotate as above.
-- **`K` and its backup lost:** users must reinstall with a new `install.sh` verified out of band.
+  plus an advisory (§10). Agents that have not updated still accept `K` (§3). R-12 tests this.
+- **`K` lost:** restore the backup and rotate. **`K` and backup lost:** users reinstall with a new
+  `install.sh` verified out of band.
 
-**Self-builders** can reproduce the official binaries from the source asset (§4.3); a self-hosted
-control plane works with the official agent (§7). There is no unsigned install path in the shipped
-binary; tests use test-key releases (§11.1).
+Self-builders reproduce the official binaries from the source asset (§4.3); the shipped binary has no
+unsigned install path, and tests use test-key releases (§11.1).
 
 ## 6. The installer
 
 ### 6.1 Form
 
-The installer is Go in the verified binary: it can verify signatures, write atomically with
-`O_NOFOLLOW`, lock, and drive `systemctl --user`, under Go tests. The installer library takes every
-path and the `systemctl`/`loginctl` runner as parameters; nothing below `main` reads the
-environment, so unit tests use fakes and cannot reach a real `~/.config` or user manager (§11.1).
+The installer is Go in the verified binary (signatures, atomic `O_NOFOLLOW` writes, locking,
+`systemctl --user`, all under Go tests). Its library takes every path and the `systemctl`/`loginctl`
+runner as parameters, and nothing below `main` reads the environment, so unit tests use fakes (§11.1).
 
 ### 6.2 `install.sh` (bootstrap)
 
@@ -231,17 +204,13 @@ The whole script is the body of `main`, called as `main "$@"` on its last line, 
    `LEM_VERSION` names), verify (§5.3), print version and date, fetch and check the tarball.
 4. Extract only `lem` and run `.staging-…/lem install --release-dir .staging-…`.
 
-On failure the script never `rm -rf`s: it removes the files it created, by name, or leaves them for
-`lem install`, which removes marker-bearing `.staging-*` directories file by file.
+On failure the script never `rm -rf`s: it removes its files by name, or leaves them for
+`lem install`, which removes marker-bearing `.staging-*` directories file by file. OpenSSL details
+(`pkeyutl -rawin` [W 9] and friends) belong in the script's comments.
 
-OpenSSL details for the implementer: `K` is pinned as SPKI PEM; base64 lines over 64 characters
-need `openssl base64 -d -A` (the signature line is 100 characters); `pkeyutl -verify -rawin` reads
-from a file, never stdin [W 9]; its exit status for `-verify` is undocumented, so the script
-requires both status 0 and the exact success line.
-
-`curl … | sh` has no terminal: enrollment and linger are non-interactive and the install stops at
-step 6 with the command to resume. The safer documented paths: fetch `install.sh` from a pinned
-commit, or check it with `minisign -Vm install.sh -P <K>`, then run it.
+`curl … | sh` has no terminal, so enrollment and linger are non-interactive and the install stops at
+step 6 with the command to resume. Safer paths: fetch `install.sh` from a pinned commit, or check it
+with `minisign -Vm install.sh -P <K>`, then run it.
 
 ### 6.3 Preflight (changes nothing)
 
@@ -250,17 +219,15 @@ commit, or check it with `minisign -Vm install.sh -P <K>`, then run it.
   check [V `internal/agent/resources/internal/tmux/provider.go:103-113`].
 - **Resolve tmux once** to an absolute path, check ≥ 3.2 by running that path, and render it into
   both units; missing or too old: print the distro's install command and stop (ADR-0004 §11).
-- Compare `HOME`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` between the shell and
-  `systemctl --user show-environment`; stop on any difference, since `lem enroll` in the shell and
-  `lem agent run` in the unit must open the same state directory
-  [V `internal/agent/devstate/dir.go:42-53`].
+- Compare `HOME` and the `XDG_*` directories between the shell and `systemctl --user
+  show-environment`; stop on any difference, since enroll and the unit must open the same state
+  directory [V `internal/agent/devstate/dir.go:42-53`].
 - **Refuse network file systems** for `HOME` and the state directory, by the file-system type in
   `/proc/self/mountinfo` (`nfs*`, `cifs`, `smb3`, `afs`, `ceph`, `fuse.sshfs`, `fuse.rclone`, …;
   `statfs` cannot tell FUSE file systems apart). Hosts sharing a home would share one identity (and
   supersede each other under ADR-0002 §7.2), one `current` symlink and one set of units (Q11).
 - **Name check:** if another `lem` is on the shell's or the manager's `PATH` (the Lem editor ships
-  one), warn which one wins. Units use absolute paths and are unaffected (Q12).
-- Refuse when already enrolled to a `cp_origin` other than `--cp`.
+  one), warn which wins; units use absolute paths (Q12). Refuse if enrolled to another `cp_origin`.
 
 ### 6.4 `lem install`, step by step
 
@@ -270,14 +237,13 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
 2. Verify and stage the release (§5.2, §5.3); build `~/.local/lib/lem/V/` from the archive's
    allowlisted entries plus the manifest and signature (never by renaming the staging directory,
    which also holds the tarball).
-3. Switch `current` to `V` (a new symlink renamed over the old; the old target becomes
-   `previous`), and point `~/.local/bin/lem` at `current/lem`. If `~/.local/bin` is not on `PATH`,
-   say so; never edit shell profiles.
-4. **Render `V/units/`** and place, each through a temporary file and a rename:
-   `$XDG_CONFIG_HOME/systemd/user/lem-tmux.service` and `lem-agent.service` (tmux's and `current/lem`'s
-   absolute paths, with spaces and `%` escaped for `ExecStart`), and `$XDG_CONFIG_HOME/lem/tmux.conf`.
-   The templates are data from the signed tarball, not the running binary's embedded copy, so any
-   binary can render any release's units (§8.1). With `--ca-file F`, copy it to
+3. **Render `V/units/`** (data from the signed tarball, so any binary renders any release's units,
+   §8.1) with tmux's and `current/lem`'s absolute paths into a scratch directory, and verify (§8.6);
+   a refusal changes nothing.
+4. Switch `current` to `V` (a new symlink renamed over the old; the old target becomes `previous`),
+   point `~/.local/bin/lem` at `current/lem` (if `~/.local/bin` is not on `PATH`, say so; never edit
+   shell profiles), and rename the rendered `lem-tmux.service`, `lem-agent.service` and `tmux.conf`
+   into `$XDG_CONFIG_HOME/systemd/user/` and `$XDG_CONFIG_HOME/lem/`. With `--ca-file F`, copy it to
    `$XDG_CONFIG_HOME/lem/ca.pem` (§12). `systemctl --user daemon-reload`.
 5. `systemctl --user enable --now lem-tmux.service`.
 6. Enroll (§7). Already enrolled to the same control plane: show `lem status` and continue.
@@ -297,8 +263,11 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
 | `$XDG_CONFIG_HOME/lem/{tmux.conf,ca.pem}` | config |
 | `$XDG_STATE_HOME/lem/` | **the agent's** (ADR-0004 §8); the installer never writes there |
 
-- **Archive:** entries are read only from the staged, hashed copy, and only regular files on a name
-  allowlist, with no `..`, absolute path, link or device, mode at most 0755, 128 MiB in total.
+- **Archive:** entries are read only from the staged, hashed copy, and only regular files matching
+  the allowlist **patterns** `lem`, `units/{lem-agent.service,lem-tmux.service,tmux.conf}`,
+  `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SOURCE` and `licenses/[a-z0-9][a-z0-9._-]{0,127}` (depth 1,
+  so a new Go module's licence passes), with no `..`, absolute path, link or device, mode at most
+  0755, 128 MiB in total.
 - **Write-ahead record:** before each write, `install.json` records the path and the hash it is
   about to write (and, for a directory, that this installer is creating it). A file is "ours" if its
   content equals a template rendered for this machine or a recorded hash. `install.json` carries a
@@ -356,40 +325,36 @@ both. Then:
 - `lem install --cp <origin>` (or a prompt) runs the `lem enroll` flow unchanged (ADR-0002 §6): only
   `yes`, or both `--expect-issuer` and `--expect-account`, confirm [V `cmd/lem/enroll.go:37-48`].
   Without them a non-interactive install stops at step 6 and says to resume with `lem install`.
-  `lem enroll` stops telling installed systems to run `lem agent run` in the foreground
-  [V `cmd/lem/enroll.go:82`]: it prints `lem install` (to resume) or `systemctl --user enable --now
-  lem-agent.service`.
-- No compiled-in default control plane (Q6): the origin is typed or passed, and shown back first.
-  It is stored as `cp_origin` and bound into every signed layout (ADR-0002 §5). Updates never change
-  it. Changing control plane is documented manual steps, the ones `ErrRevokedState` already points
-  to [V `internal/agent/enroll/enroll.go:44-49`]: stop `lem-agent.service`, rename the state
-  directory aside, `lem enroll --cp <new>`, start the agent. Terminals keep running throughout.
-- A private CA comes in by `--ca-file` (§6.4 step 4); TLS is always fully verified (ADR-0002 §7.1).
-- The control plane never triggers or delivers updates; the dashboard shows each machine's
-  `agent_version` from `hello` (ADR-0004 §9).
+  `lem enroll`'s closing hint [V `cmd/lem/enroll.go:82`] becomes `lem install` or `systemctl --user
+  enable --now lem-agent.service`, not a foreground `lem agent run`.
+- No compiled-in default control plane (Q6). The origin is stored as `cp_origin`, bound into every
+  signed layout (ADR-0002 §5), and never changed by updates. Changing control plane is the manual
+  steps `ErrRevokedState` points to [V `internal/agent/enroll/enroll.go:44-49`]: stop the agent,
+  rename the state directory aside, `lem enroll --cp <new>`, start; terminals keep running.
+- A private CA comes in by `--ca-file` (§6.4); TLS is always fully verified (ADR-0002 §7.1). The
+  control plane never triggers or delivers updates.
 
 ## 8. Updates
 
 ### 8.1 One binary does the whole update
 
 `lem update [--version vX.Y.Z] [--from DIR]` runs entirely in the installed (old) binary, under its
-own lock: fetch and verify with its pinned keys (§5.3), apply §8.2, stage `V/`, then the sequence of
-§8.4. It never executes the new binary except as the restarted unit.
+lock: verify with its pinned keys (§5.3), apply §8.2, stage `V/`, then §8.4. The new binary runs only
+as the restarted unit. Its unit templates arrive as signed **data** (`units/`), rendered by the old
+binary; the embedded copy [V `internal/agent/resources/internal/tmux/units.go:29`] serves only the
+harness, and R-13 checks the two are identical.
 
-The new release's unit templates reach the machine as **data**: the tarball's `units/` is verified
-with everything else and rendered by the old binary (§6.4 step 4). The binary's embedded copy
-[V `internal/agent/resources/internal/tmux/units.go:29`] serves only the harness; R-13 checks the two
-are identical. No exec contract or lock hand-off between versions exists.
+What stays a cross-version contract is frozen at v0.1.0, with its extension points:
 
-What stays a cross-version contract is small and frozen at v0.1.0:
-
-- the tarball layout (`lem`, `units/` with exactly those three files) and the manifest grammar;
-- the placeholders, exactly `@LEM_BIN@` and `@TMUX_BIN@`. A rendered file that still holds an
-  `@…@` token, or fails `systemd-analyze --user verify`, is refused before anything is placed;
+- the archive allowlist **patterns** (§6.5), so `licenses/` can grow;
+- the manifest grammar v1 (§5.2): `format <kind>` is an open set, any other new line type is v2;
+- the placeholders, exactly `@LEM_BIN@` and `@TMUX_BIN@`, in exactly two contexts: a whole
+  `ExecStart=` word and a whole `Environment=` value, never in `tmux.conf`. A rendered file that
+  still holds an `@…@` token, or a placeholder elsewhere, is refused (R-13);
 - `install.json`, under the format rule (§8.3).
 
-Anything an update would need beyond that is an ADR change and a manual `lem install` step in the
-release notes. I-15 runs the v0.1.0 updater against a later release.
+Anything beyond that is an ADR change and a manual `lem install` step in the release notes. I-15
+runs the v0.1.0 updater against a later release.
 
 `--check` reports the latest version and date. `--rollback` runs §8.4's rollback sequence on
 `previous` after re-checking its stored hashes against its stored manifest (not the signature: its
@@ -419,20 +384,31 @@ key may no longer be trusted).
   stops the crash loop. `install.json`: as §6.5.
 - **A migrating release writes its new schema at once.** There is no deferral: `enrollment.json` is
   rewritten at `auth.ok`, before `hello` [V `internal/agent/hostagent/control.go:202-214`], so a
-  deferral would make every migrating release carry the previous writer. Instead, a release that has
-  migrated cannot be rolled back automatically; the readers above keep the data safe, and the floor
-  reports it.
+  deferral would make every migrating release carry the previous writer. A release that has
+  migrated therefore cannot be rolled back automatically (Q14).
+- **Consent before a format change.** Before switching anything, `lem update` compares V's `format`
+  lines with the installed release's. If a known kind's schema changes, it says: "this update changes
+  a persisted format and cannot be rolled back automatically; if this machine is reachable only
+  through Lem, make sure you have another way in", and needs an interactive `yes` or
+  `--accept-format-change`; non-interactive without the flag is refused.
+- **Release rule:** a migrating release says so in its notes, and is first tried against the test
+  control plane on a machine with another access path. Migrating releases are rare.
 - **Rollback floor, read from disk** after the agent is stopped (§8.4): a target whose manifest does
   not read the schema on disk is refused. Read rather than recorded, it cannot go stale.
-- **When the floor refuses:** the failed version stays `current` and is started again, since it is
-  the only binary that reads those files (its start limit stops it if it crash-loops).
-  `install.json` records "rollback refused: format change", and `lem status` and `lem update` say
-  "update to V failed; cannot roll back across a format change; the fix is a newer release".
+- **When the floor refuses:** the failed version stays `current`, and after
+  `systemctl --user reset-failed lem-agent.service` it is started again, since it is the only binary
+  that reads those files. `install.json` records "rollback refused: format change", and `lem status`
+  and `lem update` say "update to V failed; cannot roll back across a format change; the fix is a
+  newer release". **Honestly:** the data is safe, but if V cannot connect, a machine reachable only
+  through Lem stays unreachable until someone with local or SSH access installs a fixed release.
+  The consent above exists so that this is never a surprise.
 
 ### 8.4 Health check and automatic rollback
 
-**Update sequence:** record whether the old agent is connected (below), switch `current` to `V`,
-render `V/units/` and `daemon-reload` (§6.4 steps 3–4), restart `lem-agent.service`, check health.
+**Update sequence:** check format consent (§8.3); record whether the old agent is connected
+(below); render `V/units/` into a scratch directory and verify it (§8.6), so a refusal leaves the
+installation untouched; switch `current` to `V`; rename the rendered units into place and
+`daemon-reload`; restart `lem-agent.service`; check health.
 
 **Healthy**, within 60 s, means:
 
@@ -442,10 +418,11 @@ render `V/units/` and `daemon-reload` (§6.4 steps 3–4), restart `lem-agent.se
   cannot reach the control plane (a TLS regression, a 4003) would pass and strand a machine
   reachable only through Lem; blocking the control plane meanwhile only causes a reported rollback.
 
-`connected` counts only if `status.json`'s `pid` equals the unit's `MainPID` at that moment and its
-`since` is later than the unit's `ExecMainStartTimestamp`, for the old agent and the new one alike.
-A killed agent leaves its last word on disk [V `internal/agent/hostagent/agent.go:181-187`, `:248-249`];
-the pid and time checks keep that stale `connected` from counting.
+`connected` counts only if `status.json`'s `pid` equals the unit's `MainPID` at that moment, for
+the old agent and the new one alike; its `since` must also be no earlier than the unit's
+`ExecMainStartTimestamp`, with slack for clock steps (the pid is the real check). A killed agent
+leaves its last word on disk [V `internal/agent/hostagent/agent.go:181-187`, `:248-249`]; these
+checks keep that stale `connected` from counting.
 
 The agent retries network errors forever and exits only on revocation (status 3, reported, not
 rolled back) [V `internal/agent/hostagent/agent.go:188-230`], so an outage alone fails nothing.
@@ -471,15 +448,33 @@ rolled back) [V `internal/agent/hostagent/agent.go:188-230`], so an outage alone
 - No timer, background download or CP-triggered update (Q4); `lem update --check` shows the latest,
   advisories go out as in §10.
 
+### 8.6 Notes for the implementer
+
+- **Placeholder escaping**, per its two frozen contexts (§8.1): an `ExecStart=` word is quoted, an
+  `Environment=` assignment is quoted whole, and `%` is doubled in both.
+- **Render, then verify, then switch:** render into a scratch directory under the units' real names
+  (temporary names are not valid unit names) and run `systemd-analyze --user verify` on both
+  together; only errors refuse. Unknown directives are only warnings, so templates stay within the
+  oldest systemd in the §10 floor (249, Ubuntu 22.04 [A]).
+- **Health check:** pid over `since` (§8.4); `since` is wall-clock milliseconds.
+- **`install.json` after rollback:** if a newer binary rewrote it in a newer schema (a manual
+  `lem install`, then a rollback), uninstall and `--rollback` from the old binary change nothing
+  until a newer `lem` is current. Accepted.
+- **Changing control plane** (§7): the new enrollment adopts the running sessions as recovered
+  terminals (ADR-0004 §8), correct for the same local user.
+- **I-15** needs a test-key build of the v0.1.0 commit: the production v0.1.0 binary pins only `{K}`
+  and refuses test-key releases (R-11).
+- **I-01** compares only entries owned by the throwaway UID: `/tmp` and `/dev/shm` change for other
+  reasons.
+
 ## 9. Control plane for self-hosters (only if Q7 ships it)
 
 Upgrade: stop, copy the database and the permit key, replace the files, start. No downgrade after a
 migration (the store refuses a newer database [V `internal/cp/store/migrations.go:206-247`]):
-rollback is restoring the copy, and **every** machine then raises `machine.clone_or_rollback`
-because its continuity token moved on (ADR-0002 §7.2). Clone detection only ever alerts, so this
-trains owners to dismiss its one signal: the procedure says so and tells the owner to note which
-alerts followed the restore. Labelling them in the dashboard is LATER. The window (§4.2) lets
-either side be upgraded first.
+rollback is restoring the copy, after which **every** machine raises `machine.clone_or_rollback`
+(ADR-0002 §7.2). That trains owners to dismiss the one clone signal, so the procedure warns and says
+to note which alerts followed the restore (dashboard labelling is LATER). Either side may be
+upgraded first (§4.2).
 
 ## 10. Platforms, distribution floor, advisories
 
@@ -540,13 +535,13 @@ may legitimately differ.
 | R-10 | After publication, on a fresh runner: `install.sh` installs it; `minisign -V` and `gh release verify-asset` pass; `lem version --keys` is exactly `{K}`; re-uploading an asset is refused | The release as shipped; immutability |
 | R-11 | A release build with the test-key build tag set → `release-build.sh` refuses; `lem version --keys` of a test build never equals `{K}` | Test keys never ship |
 | R-12 | A binary pinning `{K1}` accepts a K1-signed release pinning `{K3}`; the updated binary refuses a later K1-signed release | Rotation |
-| R-13 | The tarball's `units/` equal the binary's embedded templates byte for byte; a template with an unknown `@…@` token is refused before anything is placed | One template source; frozen placeholders |
+| R-13 | The tarball's `units/` equal the binary's embedded templates byte for byte; a template with an unknown `@…@` token, or a placeholder outside an `ExecStart=` word or `Environment=` value (in `tmux.conf`, `WorkingDirectory=`), is refused before anything is switched | One template source; frozen placeholders and contexts |
 
 ### 11.3 Installer and update (real `systemd --user`, §11.5)
 
 | ID | Attack or case, expected result | Control |
 |---|---|---|
-| I-01 | Before the run, list every path outside `HOME` the throwaway user can write (`find / -xdev -writable`, run as that user: `/tmp`, `/var/tmp`, `/dev/shm`, `/run/user/<uid>`); after it, nothing there has changed except the linger file and the user manager's runtime files. No sandbox mechanism: in a user manager `ProtectSystem=` is unavailable [W 13]. As root the installer refuses | Nothing outside `HOME`; no root |
+| I-01 | Before the run, list every path outside `HOME` the throwaway user can write (`find / -xdev -writable`, run as that user); after it, no entry owned by that UID has changed except the linger file and the user manager's runtime files. No sandbox: `ProtectSystem=` is unavailable in a user manager [W 13]. As root the installer refuses | Nothing outside `HOME`; no root |
 | I-02 | A test-build hook kills the installer after each step of §6.4 and of §8.4's sequences → the next run converges; `current` always names a complete version; no unrecorded file is left | Write-ahead record; renames |
 | I-03 | Re-install of the same version: no file rewritten, both units' `MainPID` unchanged; a user-edited unit is reported and kept | Idempotency |
 | I-04 | Uninstall with canaries in `~/.local/lib/lem/`, `~/.config/systemd/user/`, `~/.lem/`, `~/.tmux.conf`, `~/.ssh/authorized_keys`, a modified unit, a foreign `~/.local/bin/lem`, and `~/.local/lib/lem` replaced by a symlink → all survive, the symlinked case refuses. With `install.json` edited to list `~/.ssh/authorized_keys` (hash matching) → it survives. `--purge-state` → the state directory is renamed, nothing deleted | Computed deletion set; no recursive delete; purge by rename |
@@ -555,12 +550,12 @@ may legitimately differ.
 | I-07 | Shell and manager differ in `HOME` or an `XDG_*` → stops before writing. `HOME` on NFS → refused. Another `lem` earlier on `PATH` → warned | Preflight |
 | I-08 | Older signed version, or same version with other hashes → refused; `--allow-downgrade` non-interactively → refused | Downgrade |
 | I-09 | A release whose `lem-agent.service` template differs from the installed binary's → after `lem update` the new text is placed | Templates as signed data |
-| I-10 | Update, let the new version rewrite every persisted file with a bumped schema, force the rollback → refused by the floor, the failed version stays current, `lem status` reports it; with unchanged schemas → the old version starts with every resource row and the revocation list intact. A new agent that migrates while crash-looping is caught: the agent is stopped before the floor is read. An old binary given a newer `enrollment.json` exits 4 and is not restarted | Format rule; floor after stop; tolerant readers |
+| I-10 | Update, let the new version rewrite every persisted file with a bumped schema, force the rollback → refused by the floor, the failed version stays current, `lem status` reports it; with unchanged schemas → the old version starts with every resource row and the revocation list intact. A new agent that migrates while crash-looping is caught: the agent is stopped before the floor is read. After a refused floor, a V that had hit its start limit is started again (`reset-failed`). An old binary given a newer `enrollment.json` exits 4 and is not restarted. A release whose `format` lines change: non-interactive without `--accept-format-change` → refused before anything changes; interactive → the warning and prompt appear, and `no` changes nothing | Format rule; consent; floor after stop; tolerant readers |
 | I-11 | A test release that exits 1 at once → rolled back (after `reset-failed`), old version healthy, shell alive. A release whose unit file the old binary cannot run under (an extra `ExecStart` argument) → rolled back with the old units re-rendered, old version healthy. A release that never connects while the old one was connected → rolled back; the old agent killed with `SIGKILL` beforehand, leaving a stale `connected`, does not make it pass. CP stopped before the update → no rollback. A rollback target that also fails → reported as a failed rollback | Health check (pid and time); old units restored; rollback health |
 | I-12 | Update with a live terminal: shell PID survives; `lem-tmux.service`'s `MainPID` unchanged even when `tmux.conf` changed | Agent-only restart |
 | I-13 | `lem uninstall` and `lem update --restart-terminals` typed inside a Lem terminal complete (via the transient unit), with nothing half-removed | Transient-unit re-run |
 | I-14 | Self-hosted CP with a private CA via `--ca-file`: enroll and connect succeed; without it the agent refuses the certificate (N-14); with `LEM_CA_FILE` set as well, that file wins | CA file read by the agent; precedence |
-| I-15 | A v0.1.0 install updated by its own v0.1.0 binary to a test-key "next" release built from a later commit (changed units, an `install.json` schema bump) → placed, healthy, and rolled back cleanly on a forced failure | Frozen cross-version contract (§8.1) |
+| I-15 | A test-key build of the v0.1.0 commit updates to a test-key "next" release built from a later commit, with changed units, one more `licenses/` file, one more `format` kind and an `install.json` schema bump → placed, healthy, and rolled back cleanly on a forced failure. A "next" manifest declaring `lem-release v2` → refused | Frozen contract and its extension points (§8.1) |
 
 ### 11.4 Unit templates under a real `systemd --user`
 
@@ -593,53 +588,44 @@ may legitimately differ.
 - **New code:** `internal/release`, `lem install|update|uninstall`, `lem version --keys`,
   `lem-control version`, `install.sh`, `scripts/release-build.sh`, `release-check.yml`,
   `scripts/installer-test.sh` and its image, the vectors. ADR-0001 defect 8 closes with R-01 to R-07.
-- **Required code and template changes:** `lem-agent.service` gains
-  `Environment=LEM_TMUX_BIN=@TMUX_BIN@` (S-08), `StartLimitIntervalSec=60`, `StartLimitBurst=5`
-  (with the manager's defaults, 10 s / 5 [A], and `RestartSec=2`, the sixth start falls outside the
-  window and the limit rarely trips) and `RestartPreventExitStatus=3 4`; the agent reads
-  `$XDG_CONFIG_HOME/lem/ca.pem` when present, so the unit and a later `lem enroll` trust the same CA
-  without a variable (`LEM_CA_FILE` stays and wins when set, for tests and overrides
-  [V `internal/agent/tlstrust/tlstrust.go:31-51`]); a newer `enrollment.json` exits 4, `status.json`
-  is lenient (§8.3); the templates also ship in the tarball (§4.1); `lem enroll`'s hint (§7).
-  `lem-tmux.service` must **not** gain `NoNewPrivileges` (S-04).
-- **Future conflict:** NNP on the agent blocks rootless Podman's setuid `newuidmap`/`newgidmap`;
-  revisit if the agent launches Podman itself in P6.
-- **The first release freezes wire v1**, and the window commits both sides to every version until 1.0.
-- **Text to align:** ADR-0002 §6 says "`lem-agent enroll`"
-  [V `0002-identity-enrollment-and-connection-permits.md:314`]; the command is `lem enroll`.
-- **Operations:** about 20 minutes per release for the key holder, and a dependency on that
-  machine's Docker and its disk space, which is tight on the current one.
+- **Required code and template changes:**
+  - `lem-agent.service`: `Environment=LEM_TMUX_BIN=@TMUX_BIN@` (S-08); `StartLimitIntervalSec=60`,
+    `StartLimitBurst=5` (S-05); `RestartPreventExitStatus=3 4` (§8.3).
+  - `lem-tmux.service` must **not** gain `NoNewPrivileges` (S-04).
+  - The agent reads `$XDG_CONFIG_HOME/lem/ca.pem` when present; `LEM_CA_FILE` stays and wins when
+    set [V `internal/agent/tlstrust/tlstrust.go:31-51`] (§6.4, I-14).
+  - Exit 4 on a newer `enrollment.json`; lenient `status.json` (§8.3).
+  - The templates also ship in the tarball (§4.1); `lem enroll`'s hint (§7).
+- **Future conflict:** NNP on the agent blocks rootless Podman's setuid helpers; revisit in P6.
+- **Text to align:** ADR-0002 §6 (line 314) says "`lem-agent enroll`"; the command is `lem enroll`.
+- **Operations:** about 20 minutes per release, on a maintainer machine whose Docker disk is tight.
 
 ## 13. Deferred from v0.1.0
 
 - **SBOMs:** nothing consumes them yet; licence files ship in every tarball.
 - **A `cosign` bundle:** the release attestation already covers every asset; keyless signing pays
   only when enforced 2-of-2 with minisign (LATER).
-- **The GHCR image:** verifying it needs its whole filesystem and configuration (entrypoint,
-  environment, user) checked against a specification, and a pull by tag verifies nothing.
-- **Grammar checks in the shell:** after the signature passes the content is the maintainer's.
-- **`--from URL`:** `--from DIR` covers mirrors and tests.
+- **The GHCR image:** verifying it needs its whole filesystem and configuration checked against a
+  specification, and a pull by tag verifies nothing.
+- **Grammar checks in the shell** (the signed content is the maintainer's); **`--from URL`**
+  (`--from DIR` covers mirrors and tests).
 - **Dashboard reproducibility as a gate:** the maintainer signs a local build; CI's dashboard
   comparison is informational until it is proven reproducible.
 
 ## 14. Alternatives rejected
 
-- **An unverified `curl | sh`** (ADR-0001 defect 8); **a shell-only installer** (no atomic writes,
-  locking or bounded uninstall under test: the earlier incident's class).
-- **`.deb`/`.rpm`, an own repository, Homebrew** (root installs for a user-level agent, ADR-0004 §11,
-  and a second signing infrastructure); **Snap, Flatpak** (confinement breaks shells, tmux sockets,
-  loopback dials); **the agent in a container** (it must own the user's shells); **`go install`**.
+- **An unverified `curl | sh`** (ADR-0001 defect 8); **a shell-only installer** (the earlier
+  incident's class); **`.deb`/`.rpm`, an own repository, Homebrew** (root installs, a second signing
+  infrastructure); **Snap, Flatpak** (confinement breaks shells, tmux sockets, loopback dials);
+  **the agent in a container** (it must own the user's shells); **`go install`**.
 - **Keyless Sigstore as the only root:** a compromised workflow or account signs too, and enforcing
   it brings trusted-root rotation and online TUF into every agent. **A key in CI secrets:** the root
-  collapses to CI. **CI builds, maintainer signs (revision 1):** the tag could move while CI held
-  write tokens.
+  collapses to CI. **CI builds, maintainer signs:** the tag could move while CI held write tokens.
 - **TUF:** freeze and remote revocation at the cost of several roles and keys; revisit with more
   maintainers or mirrors. **GPG, X.509 code signing:** heavier for nothing minisign lacks.
-- **Revision 2's mechanisms, removed:** the place phase (an exec and lock-hand-off contract, §8.1);
-  deferred migration (§8.3); a sandbox for I-01 (`ProtectSystem=` fails in a user manager);
-  `lem install --local-build` (an unsigned path in the shipped binary).
-- **`systemd-detect-virt` as the test guard** (§11.1); **auto-update, CP-pushed updates, an embedded
-  dashboard** (§8.5, §7, §4.1).
+- **The new binary placing its own templates** (an exec and lock contract between versions);
+  **deferred migration** (§8.3); **an unsigned `--local-build` path**; **`systemd-detect-virt` as
+  the test guard** (§11.1); **auto-update, CP-pushed updates, an embedded dashboard**.
 - **LATER:** a Rekor-logged keyless signature enforced alongside minisign; an update timer; macOS;
   the image.
 
@@ -650,11 +636,10 @@ Each has a recommended default; the ADR is written for the default.
 1. **Signing key: how many, where kept, where used.** *Default:* one pinned key, an encrypted backup
    offline in a separate place, signing on the maintainer's machine in a session separate from the
    build. That keeps the key out of build processes only; a compromised machine gets the key, the
-   builds and the publish token alike (§3). *If two pinned keys:* the code already holds a set; both are valid from day one, so either one stolen is
-   enough, and §5.5 gains a "sign with the standby" path. *If a hardware-held key:* signing moves to
-   that device, the key is out of a compromised machine's reach (the builds still are not), and the
-   format changes from minisign to what the device supports (for example `ssh-keygen -Y sign` with
-   `ed25519-sk`), and `install.sh`'s verifier changes with it.
+   builds and the publish token alike (§3). *If two pinned keys:* see §5.1; either one stolen is
+   enough. *If a hardware-held key:* the key is out of a compromised machine's reach (the builds are
+   not), and the format and `install.sh`'s verifier change to what the device supports (for example
+   `ssh-keygen -Y sign` with `ed25519-sk`).
 2. **Succession: who can sign if the maintainer is unavailable?** *Default:* nobody; releases stop,
    and installed agents keep working. *If a second person:* they hold the backup and know the
    ceremony; the key's exposure doubles.
@@ -664,7 +649,7 @@ Each has a recommended default; the ADR is written for the default.
    key:* first installs gain an independent check for users who compare it; a redirect host alone
    adds a party that can substitute the script and no protection.
 4. **Auto-update.** *Default:* none in v1. *If an opt-in timer:* §8 runs unattended, so the health
-   check and rollback must first have been exercised by hand across two releases.
+   check and rollback must first have been exercised by hand across two releases, and Q14 applies.
 5. **macOS.** *Default:* not in v0.1.0. *If in:* the Apple Developer Program (USD 99/year [A]) for
    notarization and an ADR-0004 amendment for launchd.
 6. **Default control plane in the installer.** *Default:* none until Lem Cloud is deployed (P7).
@@ -692,6 +677,13 @@ Each has a recommended default; the ADR is written for the default.
 13. **Corresponding Source for the dashboard's npm dependencies.** *Default:* the source asset holds
     the lockfile with integrity hashes, pointing at the npm registry. *If owner or counsel want
     them bundled:* the source asset grows by the pnpm store.
+14. **Migrating releases cannot be rolled back automatically** (§8.3). *Default:* accepted, with the
+    format-change warning and an explicit `yes` or `--accept-format-change`; a failed migrated
+    release on a machine reachable only through Lem needs local or SSH access to fix. This also
+    binds Q4: an unattended update can never pass that consent, so it would have to skip migrating
+    releases. *If rollback across formats is wanted:* every migrating release carries the previous
+    schema's writer and defers its migration until it is healthy, the dual-writer contract this ADR
+    removed.
 
 ---
 
@@ -703,24 +695,6 @@ page, `aead.dev/minisign`. W 8 go.dev/blog/rebuild. W 9 OpenSSL 3.0 pkeyutl(1). 
 `login1.policy`. W 11–12 Microsoft WSL systemd and wsl-config. W 13, 15, 18 systemd.exec(5),
 systemd.kill(5), systemd.unit(5). W 14 GitHub-hosted runners. W 17 Podman `--systemd`. W 19 GitHub
 REST releases (`make_latest`). W 21 GitHub rulesets. W 20 `go help build` and W 22
-systemd-detect-virt(1), as checked by review 1. Revision 1's W 1, W 2, W 16 no longer carry a
-decision. Still assumed: systemd's numeric default start limits, Docker's mounts for a systemd
-container, PAM sessions via `machinectl shell`/`su -l` in CI, tmux behaviour across client and
+systemd-detect-virt(1), as checked by review 1. Still assumed: systemd's default start limits and
+the 249 floor, Docker's mounts for a systemd container, PAM sessions in CI, tmux across client and
 server binaries, the distribution versions in §10, the Apple fee.
-
-## Appendix B. Response to reviews 1 and 2
-
-**Review 1.** All findings applied: M1 §8.3–8.4 (the floor is read from the files' schemas rather
-than recorded, so an interrupted run cannot leave it stale); M2 §8.1 (revised again by review 2); M3 §3, §6.2, Q3; M4 §5.4; M5 §13; M6 §6.1,
-§11.1; M7 §6.5, §6.8; S1 §5.1, Q1, R-12; S2 §5.1, §13; S3 §8.4, §12; S4 §6.7; S5 §4.2; S6 §6.3;
-S7 §6.2, §5.3; S8 §4.3, §5.4; S9 §5.2; S10 §6.5, §8.1; S11 §6.3–6.4; S12 §7, §12; S13 §3; S14 §11;
-S15 §12; N1–N8 §5.3, §11.2, §5.1, §14, §4.2, Q13, §8.2, §8.5; scope §13, §4.2, §9, §10. Rejected:
-none. The [R] findings re-checked against code (the strict decoders and the `state.json` corruption
-path, per-binary embedding, the never-exiting `Run`, the CP store's newer-schema refusal) hold.
-
-**Review 2.** N1 §8.4 step 4, I-11. N2 by removal (no deferred migration; data safety checked in
-`cmd/lem/agent.go:74-85`, `store.go:126-133`), stop before the floor, refused end state (§8.3, §8.4),
-I-10. N3 §8.4, I-11. N4 by removal (templates as signed data, no place phase) plus an `install.json`
-schema (§8.1, §6.5, §8.3), R-13, I-15. S-A I-01; S-B §3–§5.4; S-C §3, §5.1, Q1; S-D §6.7–6.8; S-E
-§6.2, §6.4, §6.7; S-F §6.8; S-G §6.8, §7; S-H §8.3; S-I §4.3; S-J §11.1; S-K §6.3; S-L §12, I-14;
-S-M §9 (dashboard labelling LATER); `--local-build` cut; operations note §12.
