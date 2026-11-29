@@ -18,7 +18,7 @@ RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends minisign >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --home-dir /home/t t \
- && : >/etc/lem-release-builder \
+ && : >/etc/lem-release-builder && : >/etc/lem-release-test \
  && install -d -o 10001 -g 10001 /work
 ENV GOTOOLCHAIN=local LEM_RELEASE_CONTAINER=1 LEM_RELEASE_TEST_CONTAINER=1
 USER 10001:10001

@@ -20,7 +20,7 @@
 # container (docker/release.Dockerfile) and writes the UNSIGNED manifest.
 # It signs nothing and publishes nothing.
 #
-#   scripts/release-build.sh vX.Y.Z SHA [--out DIR] [--ci-hashes FILE]
+#   scripts/release-build.sh vX.Y.Z SHA --ci-hashes DIR [--out DIR]
 #   scripts/release-build.sh vX.Y.Z SHA --ci          # release-check.yml
 #
 # It refuses (R-09) unless the checkout is clean, HEAD is SHA, and the tag
@@ -29,10 +29,18 @@
 # test keys. Without --ci it also refuses a tree that pins no production
 # key (before the key ceremony nothing can be released).
 #
-# --ci-hashes FILE compares the build with CI's (the SHA256SUMS artifact of
-# the tag's release-check.yml run, R-08): every agent asset must match;
-# the control-plane tarball (it carries the dashboard, whose reproducibility
-# is informational, ADR-0005 §13) is only reported.
+# --ci-hashes DIR is required without --ci: the release-hashes artifact of
+# the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
+# build is compared with it (R-08, scripts/release/compare.sh): every agent
+# asset must match; the control-plane tarball (it carries the dashboard,
+# whose reproducibility is not yet proven, ADR-0005 §13) and the manifest's
+# lem-control line only are reported. The result is recorded in
+# OUT/R-08-COMPARED, without which release-publish.sh refuses. What this
+# proves: the maintainer's machine and a fresh CI runner, from the same
+# commit and the same pinned images, produced the same agent bytes, so a
+# build input that differs between them (a tampered local toolchain cache,
+# a dirty file) shows. It does not prove the pinned images themselves are
+# honest, nor anything about the dashboard.
 #
 # Output: --out DIR (default dist/vX.Y.Z in this checkout, gitignored), made
 # with the harness's output-directory guard (scripts/lib/build.sh). Only
@@ -42,7 +50,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 vX.Y.Z SHA [--out DIR] [--ci-hashes FILE] [--ci]" >&2
+  echo "usage: $0 vX.Y.Z SHA (--ci-hashes DIR | --ci) [--out DIR]" >&2
   exit 2
 }
 [ $# -ge 2 ] || usage
@@ -62,6 +70,15 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "release-build: $*" >&2; exit 1; }
+
+# R-08 is not optional: a release build compares with CI's.
+if [ "$CI" = 0 ]; then
+  [ -n "$CI_HASHES" ] || die "--ci-hashes DIR is required: the release-hashes-$TAG artifact of the tag's release-check.yml run (docs/release/README.md, step 1)"
+  [ -f "$CI_HASHES/SHA256SUMS" ] && [ -f "$CI_HASHES/lem-release.txt" ] ||
+    die "--ci-hashes $CI_HASHES: no SHA256SUMS and lem-release.txt there"
+elif [ -n "$CI_HASHES" ]; then
+  die "--ci and --ci-hashes do not go together"
+fi
 
 [[ "$TAG" =~ ^v((0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?)$ ]] ||
   die "not a release tag: $TAG (want vX.Y.Z or vX.Y.Z-rc.N)"
@@ -125,14 +142,12 @@ rm -f "$OUT/$LEM_OUT_MARKER"
 echo "==> built into $OUT:"
 cat "$OUT/SHA256SUMS"
 
-
-# ---- R-08: compare with CI's build ---------------------------------------------------
-if [ -n "$CI_HASHES" ]; then
-  [ -f "$CI_HASHES" ] || die "--ci-hashes $CI_HASHES: no such file"
+# ---- R-08: compare with CI's build, and record it --------------------------------------
+if [ "$CI" = 0 ]; then
   # shellcheck source=release/compare.sh
   . "$REPO_ROOT/scripts/release/compare.sh"
-  release_compare "$OUT/SHA256SUMS" "$CI_HASHES" || die "this build differs from CI's (R-08): do not sign it; find out why"
-  echo "==> every agent asset matches CI's build (R-08)"
+  release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's (R-08): do not sign it; find out why"
+  echo "==> every agent asset matches CI's build (R-08), recorded in $OUT/R-08-COMPARED"
 fi
 
 if [ "$CI" = 0 ]; then

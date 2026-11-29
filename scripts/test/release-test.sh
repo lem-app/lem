@@ -80,17 +80,34 @@ pkg() { # SRC-COPY OUT COMMIT
 echo "==> R-08: building 0.1.0 twice"
 check "R-08: build A" pkg "$T/a/src" "$T/outA" "$COMMIT"
 check "R-08: build B, another directory" pkg "$T/b/deeper/src" "$T/outB" "$COMMIT"
-check "R-08: A and B are identical, asset for asset" release_compare "$T/outA/SHA256SUMS" "$T/outB/SHA256SUMS"
+check "R-08: A and B are identical, asset for asset" release_compare "$T/outA" "$T/outB"
 check "R-08: they hold the agent tarballs, the source, the control plane, install.sh, the manifest" \
   test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz "
 check "R-08: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
-if release_compare "$T/outA/SHA256SUMS" "$T/outC/SHA256SUMS" >"$T/cmp.log" 2>&1; then
+if release_compare "$T/outA" "$T/outC" >"$T/cmp.log" 2>&1; then
   bad "R-08: the comparison catches a changed input"
 else
   grep -q 'MISMATCH: lem_0.1.0_linux_amd64.tar.gz' "$T/cmp.log" && ok "R-08: the comparison catches a changed input" ||
     bad "R-08: the comparison catches a changed input  [$(cat "$T/cmp.log")]"
 fi
-check "R-08: a missing asset is a mismatch" bash -c ". $SRC/scripts/release/compare.sh; grep -v install.sh $T/outA/SHA256SUMS >$T/short; ! release_compare $T/short $T/outA/SHA256SUMS 2>/dev/null"
+mkdir -p "$T/short" && grep -v install.sh "$T/outA/SHA256SUMS" >"$T/short/SHA256SUMS" && cp "$T/outA/lem-release.txt" "$T/short/"
+check "R-08: a missing asset is a mismatch" bash -c ". $SRC/scripts/release/compare.sh; ! release_compare $T/short $T/outA 2>/dev/null"
+# S-7: the control-plane tarball differing (an unreproducible dashboard)
+# changes the manifest's lem-control line too; that alone passes, with a
+# note. Any other manifest difference does not.
+cp -a "$T/outB" "$T/dashdiff"
+printf 'other dashboard' >>"$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz"
+newsum="$(sha256sum <"$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz" | cut -c1-64)"
+newsize="$(stat -c %s "$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz")"
+sed -i "s/^file [0-9a-f]* [0-9]* lem-control_0.1.0_linux_amd64.tar.gz\$/file $newsum $newsize lem-control_0.1.0_linux_amd64.tar.gz/" "$T/dashdiff/lem-release.txt"
+(cd "$T/dashdiff" && sha256sum -- install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz >SHA256SUMS)
+check "R-08: only the control-plane tarball (and its manifest line) differs: reported, not refused (S-7)" bash -c \
+  ". $SRC/scripts/release/compare.sh; release_compare $T/outA $T/dashdiff | grep -q 'only in its lem-control line'"
+cp -a "$T/dashdiff" "$T/mandiff"
+sed -i 's/^date .*/date 2025-11-30/' "$T/mandiff/lem-release.txt"
+(cd "$T/mandiff" && sha256sum -- install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz >SHA256SUMS)
+check "R-08: a manifest differing beyond the lem-control line is a mismatch" bash -c \
+  ". $SRC/scripts/release/compare.sh; ! release_compare $T/outA $T/mandiff 2>/dev/null"
 
 # ---- the tarballs as built -----------------------------------------------------------
 A="$T/outA"
@@ -145,18 +162,26 @@ minisign -G -W -p "$K/lem-THROWAWAY-TEST-KEY.pub" -s "$K/lem-THROWAWAY-TEST-KEY.
 minisign -G -W -p "$K/lem-OTHER-THROWAWAY-KEY.pub" -s "$K/lem-OTHER-THROWAWAY-KEY.key" >/dev/null 2>&1
 PUB="$K/lem-THROWAWAY-TEST-KEY.pub"
 KEY="$(sed -n 2p "$PUB")"
-# A test copy of the release whose install.sh pins the throwaway key (as
-# the ceremony's tree pins K), with its manifest made again by the tool.
-signed() { # DIR: a signed copy of release A in DIR
-  rm -rf "$1" && cp -a "$A" "$1" &&
-    sed -i "s|^\trelease_key=''\$|\trelease_key='$KEY'|" "$1/install.sh" &&
-    "$T/x/lem" version --formats >"$T/formats" &&
-    rm "$1/lem-release.txt" &&
-    lem-release manifest -version 0.1.0 -commit "$COMMIT" -date "$DATE" -formats "$T/formats" \
-      -units "$SRC/internal/agent/resources/internal/tmux/units" -dir "$1" -o "$1/lem-release.txt" \
-      install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz &&
+KEYID="$(lem-release key-id -pub "$PUB")"
+# The tree as the key ceremony leaves it (docs/release/README.md §1), with
+# the throwaway key in place of K: keys_production.go and install.sh pin it.
+ceremony_src() { # DIR
+  rm -rf "$1" && mkdir -p "$(dirname "$1")" && cp -a "$SRC" "$1" &&
+    sed -i "s|^var pinnedKeys = \[\.\.\.\]string{}\$|var pinnedKeys = [...]string{\"$KEY\"}|" "$1/internal/release/keys_production.go" &&
+    grep -qF "\"$KEY\"" "$1/internal/release/keys_production.go" &&
+    sed -i "s|^\trelease_key=''\$|\trelease_key='$KEY'|" "$1/install.sh"
+}
+CER="$T/outCer"
+ceremony_src "$T/cer/src" && mkdir -p "$CER" &&
+  bash "$T/cer/src/scripts/release/package.sh" "$T/cer/src" "$CER" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$CER.log" 2>&1
+check "ceremony tree: a production build whose lem and install.sh pin the (throwaway) release key" bash -c '
+  d=$(mktemp -d) && tar -xzf "$1/lem_0.1.0_linux_$2.tar.gz" -C "$d" lem && test "$("$d/lem" version --keys)" = "$3" &&
+  ! "$d/lem" version | grep -q "TEST BUILD"' _ "$CER" "$host" "$KEYID"
+signed() { # DIR: a signed copy of the ceremony build, with its R-08 record
+  rm -rf "$1" && cp -a "$CER" "$1" &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
-    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 &&
+    release_record "$1" "$1" >/dev/null
 }
 S="$T/signed"
 check "sign: the documented minisign commands sign the manifest and install.sh" signed "$S"
@@ -183,10 +208,27 @@ gate_refuses "install.sh signed for another version" "trusted comment" \
 check "gate: verified with the wrong public key" bash -c '! lem-release verify -pub "$2" "$1" >/dev/null 2>&1' _ "$S" "$K/lem-OTHER-THROWAWAY-KEY.pub"
 refuses "gate: -pinned (the production key set) before the key ceremony" "no release can be published before the key ceremony" \
   lem-release verify -pinned "$S"
-refuses "gate: a release built before the ceremony (install.sh pins nothing) is refused even signed" "install.sh pins" \
-  bash -c 'cp -a "$1" "$2/nokey" && minisign -S -s "$3" -m "$2/nokey/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
-    minisign -S -s "$3" -m "$2/nokey/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nokey"' \
-  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB"
+# S-6: what the shipped binaries pin. A release built before the ceremony
+# (its lem pins nothing), signed by the key and with an install.sh pinning
+# it, is refused; so is a lem_testkeys build signed with test key A, whose
+# secret is in the repository.
+refuses "gate: binaries that pin no key, though install.sh and the signature are right (S-6)" "does not pin" \
+  bash -c 'rm -rf "$2/nopin" && cp -a "$1" "$2/nopin" && sed -i "s|^\trelease_key=.*|\trelease_key='"'"'$5'"'"'|" "$2/nopin/install.sh" &&
+    "$6" version --formats >"$2/formats" && rm "$2/nopin/lem-release.txt" &&
+    lem-release manifest -version 0.1.0 -commit "$7" -date "$8" -formats "$2/formats" -units "$9" -dir "$2/nopin" -o "$2/nopin/lem-release.txt" \
+      install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz &&
+    minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+    minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
+  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units"
+TK="$SRC/internal/release/testdata/minisign"
+TKEY="$(sed -n 2p "$TK/test-a.pub")"
+rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/src" &&
+  LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$TKEY" \
+    bash "$T/tk/src/scripts/release/package.sh" "$T/tk/src" "$T/outTK" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$T/outTK.log" 2>&1 &&
+  minisign -S -s "$TK/test-a.key" -m "$T/outTK/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+  minisign -S -s "$TK/test-a.key" -m "$T/outTK/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1
+refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A (S-6)" "pins test key A" \
+  lem-release verify -pub "$TK/test-a.pub" "$T/outTK"
 
 # ---- R-09, R-11: release-build.sh's guards, against real git ------------------------
 echo "==> the ceremony scripts against a local origin"
@@ -206,25 +248,30 @@ SHA1="$(git -C "$R" rev-parse HEAD)"
 (cd "$R" && echo two >two && git add two && git commit -qm two && git push -q origin main 2>/dev/null)
 SHA2="$(git -C "$R" rev-parse HEAD)"
 git -C "$R" tag v0.1.0 "$SHA2" && git -C "$R" push -q origin v0.1.0 2>/dev/null
+# CI's release-hashes artifact (its content does not matter to the guards).
+CIH="$T/cihashes"
+mkdir -p "$CIH" && cp "$T/outA/SHA256SUMS" "$T/outA/lem-release.txt" "$CIH/"
 build_guard() { (cd "$R" && LEM_RELEASE_GUARDS_ONLY=1 bash scripts/release-build.sh "$@"); }
-check "R-09: clean, HEAD = SHA = the remote tag: the guards pass" bash -c "$(declare -f build_guard); R=$R; build_guard v0.1.0 $SHA2 >/dev/null 2>&1"
-refuses "R-09: a dirty checkout" "not clean" bash -c "echo x >$R/untracked; $(declare -f build_guard); R=$R; build_guard v0.1.0 $SHA2; r=\$?; rm $R/untracked; exit \$r"
-refuses "R-09: HEAD is not SHA" "check out the commit" bash -c "$(declare -f build_guard); R=$R; build_guard v0.1.0 $SHA1"
-refuses "R-09: a short SHA" "full 40-hex" bash -c "$(declare -f build_guard); R=$R; build_guard v0.1.0 ${SHA2:0:12}"
-refuses "R-09: the tag missing on origin" "does not exist on origin" bash -c "$(declare -f build_guard); R=$R; build_guard v0.2.0 $SHA2"
+G="$(declare -f build_guard); R=$R"
+check "R-09: clean, HEAD = SHA = the remote tag: the guards pass" bash -c "$G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH >/dev/null 2>&1"
+refuses "R-08: a release build without CI's hashes (S-7)" "--ci-hashes DIR is required" bash -c "$G; build_guard v0.1.0 $SHA2"
+refuses "R-09: a dirty checkout" "not clean" bash -c "echo x >$R/untracked; $G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH; r=\$?; rm $R/untracked; exit \$r"
+refuses "R-09: HEAD is not SHA" "check out the commit" bash -c "$G; build_guard v0.1.0 $SHA1 --ci-hashes $CIH"
+refuses "R-09: a short SHA" "full 40-hex" bash -c "$G; build_guard v0.1.0 ${SHA2:0:12} --ci-hashes $CIH"
+refuses "R-09: the tag missing on origin" "does not exist on origin" bash -c "$G; build_guard v0.2.0 $SHA2 --ci-hashes $CIH"
 git -C "$R" tag -f v0.1.1 "$SHA1" >/dev/null && git -C "$R" push -q origin v0.1.1 2>/dev/null
-refuses "R-09: the remote tag names another commit" "names $SHA1, not $SHA2" bash -c "$(declare -f build_guard); R=$R; build_guard v0.1.1 $SHA2"
-refuses "R-11: LEM_BUILD_TAGS=lem_testkeys" "without build tags" bash -c "$(declare -f build_guard); R=$R; LEM_BUILD_TAGS=lem_testkeys build_guard v0.1.0 $SHA2"
-refuses "R-11: GOFLAGS=-tags=lem_testkeys" "without build tags" bash -c "$(declare -f build_guard); R=$R; GOFLAGS=-tags=lem_testkeys build_guard v0.1.0 $SHA2"
+refuses "R-09: the remote tag names another commit" "names $SHA1, not $SHA2" bash -c "$G; build_guard v0.1.1 $SHA2 --ci-hashes $CIH"
+refuses "R-11: LEM_BUILD_TAGS=lem_testkeys" "without build tags" bash -c "$G; LEM_BUILD_TAGS=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
+refuses "R-11: GOFLAGS=-tags=lem_testkeys" "without build tags" bash -c "$G; GOFLAGS=-tags=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
 git -C "$R" checkout -q "$SHA2"
 sed -i "s|^\trelease_key=.*|\trelease_key=''|" "$R/install.sh"
 git -C "$R" commit -qam nokey
 SHA3="$(git -C "$R" rev-parse HEAD)"
 git -C "$R" tag v0.3.0 && git -C "$R" push -q origin v0.3.0 2>/dev/null
 refuses "the ceremony first: a tree pinning no key" "run the key ceremony first" \
-  bash -c "$(declare -f build_guard); R=$R; build_guard v0.3.0 $SHA3"
+  bash -c "$G; build_guard v0.3.0 $SHA3 --ci-hashes $CIH"
 check "... while CI's comparison build (--ci) of that tree passes the guards" \
-  bash -c "$(declare -f build_guard); R=$R; build_guard v0.3.0 $SHA3 --ci >/dev/null 2>&1"
+  bash -c "$G; build_guard v0.3.0 $SHA3 --ci >/dev/null 2>&1"
 git -C "$R" checkout -q main
 
 # ---- release-publish.sh against a fake gh ---------------------------------------------
@@ -232,55 +279,88 @@ FB="$T/fakebin"
 mkdir -p "$FB"
 cat >"$FB/gh" <<'EOF'
 #!/usr/bin/env bash
+# A fake gh with one release's state (none, draft, published) in GH_STATE.
 echo "gh $*" >>"$GH_LOG"
-# The race R-09 names: the tag moves on origin between upload and publish.
-if [ "$1 $2" = "release upload" ] && [ -n "${GH_MOVE_TAG_ON_UPLOAD:-}" ]; then
-  git -C "$GH_REPO" tag -f "$GH_MOVE_TAG_ON_UPLOAD" HEAD~1 >/dev/null && git -C "$GH_REPO" push -qf origin "$GH_MOVE_TAG_ON_UPLOAD" 2>/dev/null
-fi
+st="$(cat "$GH_STATE" 2>/dev/null || echo none)"
+case "$1 $2" in
+  "release view")
+    [ "$st" = none ] && exit 1
+    case "$*" in *isDraft*) if [ "$st" = draft ]; then echo true; else echo false; fi ;; esac
+    ;;
+  "release create") echo draft >"$GH_STATE" ;;
+  "release upload")
+    [ -n "${GH_FAIL_UPLOAD:-}" ] && { echo "upload failed" >&2; exit 1; }
+    # The race R-09 names: the tag moves on origin between upload and publish.
+    if [ -n "${GH_MOVE_TAG_ON_UPLOAD:-}" ]; then
+      git -C "$GH_REPO" tag -f "$GH_MOVE_TAG_ON_UPLOAD" HEAD~1 >/dev/null && git -C "$GH_REPO" push -qf origin "$GH_MOVE_TAG_ON_UPLOAD" 2>/dev/null
+    fi
+    ;;
+  "release edit") case "$*" in *--draft=false*) echo published >"$GH_STATE" ;; esac ;;
+  "release delete") echo none >"$GH_STATE" ;;
+esac
 exit 0
 EOF
 chmod +x "$FB/gh"
-publish() { # extra env..., then args
+publish() { # extra env..., then args; GH_INIT=STATE among them: the release's state before
+  local init=none a
+  for a in "$@"; do case "$a" in GH_INIT=*) init="${a#GH_INIT=}" ;; esac; done
   : >"$T/gh.log"
-  (cd "$R" && env PATH="$FB:$PATH" GH_LOG="$T/gh.log" GH_REPO="$R" \
+  echo "$init" >"$T/gh.state"
+  (cd "$R" && env PATH="$FB:$PATH" GH_LOG="$T/gh.log" GH_STATE="$T/gh.state" GH_REPO="$R" \
     LEM_RELEASE_VERIFY="lem-release verify -pub $PUB -list" "$@")
 }
 signed "$S" >/dev/null 2>&1
-check "publish: a verified release: draft, upload exactly the verified files, then publish" bash -c "
+check "publish: a verified release: draft, upload exactly the verified copy, then publish" bash -c "
   $(declare -f publish); T=$T R=$R FB=$FB PUB=$PUB
   publish bash scripts/release-publish.sh v0.1.0 $SHA2 --dir $S >/dev/null 2>&1 &&
-  test \"\$(cut -d' ' -f1-3 $T/gh.log | tr '\n' '|')\" = 'gh release create|gh release upload|gh release edit|' &&
-  test \"\$(sed -n 2p $T/gh.log | tr ' ' '\n' | grep -c '^$S/')\" = 8 &&
-  grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log"
-no_gh() { [ ! -s "$T/gh.log" ]; }
-pub_refuses() { # name, message, setup
+  test \"\$(cut -d' ' -f1-3 $T/gh.log | tr '\n' '|')\" = 'gh release view|gh release create|gh release upload|gh release edit|' &&
+  up=\$(sed -n 3p $T/gh.log | tr ' ' '\n' | grep '^/') && test \"\$(wc -l <<<\"\$up\")\" = 8 && ! grep -q '^$S/' <<<\"\$up\" &&
+  grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
+# Nothing created, uploaded, published or deleted (looking is allowed).
+no_gh() { ! grep -qE '^gh release (create|upload|edit|delete)' "$T/gh.log"; }
+pub_refuses() { # name, message, setup [env...]
   local name="$1" want="$2" setup="$3" out
+  shift 3
   signed "$T/p" >/dev/null 2>&1 && (cd "$T/p" && eval "$setup")
-  if out="$(publish bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
+  if out="$(publish env "$@" bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
     bad "publish: $name  [published]"
   elif ! grep -qF -- "$want" <<<"$out"; then
     bad "publish: $name  [refused, not for \"$want\": $(tail -n 2 <<<"$out")]"
   elif ! no_gh; then
-    bad "publish: $name  [gh was called: $(cat "$T/gh.log")]"
+    bad "publish: $name  [gh was asked to change something: $(cat "$T/gh.log")]"
   else
-    ok "publish: $name (nothing uploaded)"
+    ok "publish: $name (nothing created or uploaded)"
   fi
 }
 pub_refuses "unsigned" "sign the manifest first" 'rm lem-release.txt.minisig'
 pub_refuses "signed by another key" "does not verify" \
   'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v1 0.1.0" >/dev/null 2>&1'
-pub_refuses "a file altered after signing" "does not verify" 'printf x >>lem-0.1.0-src.tar.gz'
+pub_refuses "a file altered after the R-08 comparison" "is not the file the R-08 comparison saw" 'printf x >>lem-0.1.0-src.tar.gz'
+pub_refuses "no R-08 record (S-7)" "has no R-08 record" 'rm R-08-COMPARED'
+pub_refuses "an R-08 record of other hashes (S-7)" "has no R-08 record" 'echo "x y" >>SHA256SUMS'
+pub_refuses "a draft of this tag exists already (S-5)" "a draft release v0.1.0 exists" ':' GH_INIT=draft
+pub_refuses "this tag is published already" "already published" ':' GH_INIT=published
+pub_refuses "LEM_RELEASE_VERIFY outside the release-test image (S-4)" "honoured only inside the release-test image" ':' LEM_RELEASE_TEST_CONTAINER=
 git -C "$R" tag -f v0.1.0 "$SHA1" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
 pub_refuses "R-09: the tag moved on origin since the build" "it moved since the build" ':'
 git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
-signed "$T/p" >/dev/null 2>&1
-if out="$(publish env GH_MOVE_TAG_ON_UPLOAD=v0.1.0 bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
-  bad "publish: R-09: the tag moved between upload and publish  [published]"
-elif grep -q -- '--draft=false' "$T/gh.log" || ! grep -q "it moved since the build" <<<"$out"; then
-  bad "publish: R-09: the tag moved between upload and publish  [$(cat "$T/gh.log")]"
-else
-  ok "publish: R-09: the tag moved between upload and publish: the draft is never published"
-fi
+# After the draft exists: a failure removes it again (S-5), and nothing is published.
+pub_cleans() { # name, message, env...
+  local name="$1" want="$2" out
+  shift 2
+  signed "$T/p" >/dev/null 2>&1
+  if out="$(publish env "$@" bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
+    bad "publish: $name  [published]"
+  elif ! grep -qF -- "$want" <<<"$out" || grep -q -- '--draft=false' "$T/gh.log" ||
+    ! grep -q '^gh release delete v0.1.0 --yes' "$T/gh.log" || [ "$(cat "$T/gh.state")" != none ]; then
+    bad "publish: $name  [$(tail -n 2 <<<"$out") | $(tr '\n' '|' <"$T/gh.log")]"
+  else
+    ok "publish: $name: never published, and the draft is removed again"
+  fi
+}
+pub_cleans "R-09: the tag moved between upload and publish" "it moved since the build" GH_MOVE_TAG_ON_UPLOAD=v0.1.0
+git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
+pub_cleans "the upload failed (S-5)" "the upload failed" GH_FAIL_UPLOAD=1
 
 echo "release-test: $fails failed"
 [ "$fails" = 0 ]
