@@ -312,6 +312,24 @@ package `internal/cp/admin`.
 |---|---|
 | `cmd/lem-control/main.go` | `main` runs `admin.Main` and exits with its code when the first argument is `admin`; the package comment says so. The server path is unchanged. |
 
+### `feat(installer): lem install, update and uninstall (ADR-0005 core)`
+
+Reason: ADR-0005 §6 to §8 and §12. `cmd/lem/main.go` is on the
+`scripts/fork-upstream.sh map` list (upstream `cmd/bitbang/main.go`),
+although no upstream line remains in it since `agent: lem enroll, lem
+agent run, lem status`.
+
+| Files | Change |
+|---|---|
+| `cmd/lem/main.go` | Dispatches `lem install`, `lem update` and `lem uninstall` (through `runWith`, so tests inject the installer's dependencies) and `lem version [--keys \| --formats]`; a `commit` variable beside `version` for `-ldflags -X main.commit=SHA`; the usage text. |
+
+New Lem files: `cmd/lem/install.go`, `cmd/lem/install_test.go`, and the
+packages `internal/release` and `internal/install`. The upstream name
+`cmd/lem/update.go` is deliberately not reused (it would read as a
+modified import). Outside the ledger: `go.mod` lists `golang.org/x/crypto`
+(BLAKE2b) as a direct requirement; it was already an indirect one at the
+same version.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -348,9 +366,11 @@ connector, HTTPS/WSS proxy targets) verifies the peer's chain and host
 name. There is no option that turns this off. Trust is the system store
 plus, when set, `LEM_CA_FILE`: a PEM file of extra CA certificates, for a
 self-hosted control plane with a private CA or a home device with a
-self-signed certificate (`internal/agent/tlstrust`). If `LEM_CA_FILE` is
-set but unreadable or holds no certificate, connections fail with that
-error instead of falling back to the system store. The signaling dialers
+self-signed certificate (`internal/agent/tlstrust`). When `LEM_CA_FILE` is
+unset, `$XDG_CONFIG_HOME/lem/ca.pem` (which `lem install --ca-file`
+places) is used if it exists (ADR-0005 §12). If the file in use is
+unreadable or holds no certificate, connections fail with that error
+instead of falling back to the system store. The signaling dialers
 read it on every dial; the proxy's shared transport reads it once per
 process. Go's own `SSL_CERT_FILE`/`SSL_CERT_DIR` still work, but replace
 the system store rather than add to it. The e2e harness gives its agents

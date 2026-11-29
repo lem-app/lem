@@ -13,14 +13,18 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command lem is the Lem host agent. The alpha has three commands:
+// Command lem is the Lem host agent and its installer:
 //
 //	lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
 //	lem agent run
 //	lem status
+//	lem install --from DIR [--cp ORIGIN ...]   (ADR-0005 §6)
+//	lem update --from DIR | --rollback          (ADR-0005 §8)
+//	lem uninstall [--purge-state]               (ADR-0005 §6.8)
+//	lem version [--keys | --formats]
 //
 // State lives in $XDG_STATE_HOME/lem (default ~/.local/state/lem). The
-// agent refuses to run as root.
+// agent and the installer refuse to run as root.
 package main
 
 import (
@@ -32,14 +36,21 @@ import (
 	"github.com/lem-app/lem/internal/agent/display"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "dev"
+// version and commit are set at build time with
+// -ldflags "-X main.version=V -X main.commit=SHA" (ADR-0005 §4.3).
+var (
+	version = "dev"
+	commit  = "unknown"
+)
 
 const usage = `usage:
   lem enroll --cp https://lem.example [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
   lem agent run
   lem status
-  lem version
+  lem install --from DIR [--cp ORIGIN [--expect-issuer URL --expect-account EMAIL]] [--ca-file F] [--enable-linger]
+  lem update --from DIR [--check] [--accept-format-change] [--restart-terminals] | lem update --rollback
+  lem uninstall [--yes] [--purge-state] [--disable-linger]
+  lem version [--keys | --formats]
 `
 
 func main() {
@@ -48,6 +59,11 @@ func main() {
 
 // run is main without the process: it returns the exit status.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runWith(productionDeps, args, stdin, stdout, stderr)
+}
+
+// runWith is run with the installer's dependencies injected (tests).
+func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -63,9 +79,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)
 		}
+	case "install", "update", "uninstall":
+		return runInstall(newDeps, args[0], args[1:], stdin, stdout, stderr)
 	case "version":
-		fmt.Fprintf(stdout, "lem %s\n", version)
-		return 0
+		return runVersion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

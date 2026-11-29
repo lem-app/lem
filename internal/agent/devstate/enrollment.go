@@ -31,6 +31,16 @@ const EnrollmentFile = "enrollment.json"
 
 const enrollmentSchema = 1
 
+// EnrollmentSchema is the enrollment.json schema this agent reads and
+// writes (ADR-0005 §8.3: the release manifest's `format enrollment N`).
+const EnrollmentSchema = enrollmentSchema
+
+// ErrNewerSchema is returned for a persisted file a newer agent wrote:
+// this binary does not read it and never rewrites it (ADR-0005 §8.3).
+// `lem agent run` exits with status 4 on it, which the unit does not
+// restart.
+var ErrNewerSchema = errors.New("devstate: written by a newer agent: run lem update")
+
 // Anchor is one permit-signing key: kid and base64url public key.
 type Anchor struct {
 	Kid string `json:"kid"`
@@ -116,6 +126,14 @@ func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 	b, err := d.ReadFile(EnrollmentFile, 64<<10)
 	if err != nil {
 		return nil, err
+	}
+	// The schema first, leniently: a newer file has members this binary
+	// does not know, and must be told apart from a corrupt one.
+	var peek struct {
+		Schema int `json:"schema"`
+	}
+	if json.Unmarshal(b, &peek) == nil && peek.Schema > enrollmentSchema {
+		return nil, fmt.Errorf("%w (%s has schema %d; this agent reads %d)", ErrNewerSchema, EnrollmentFile, peek.Schema, enrollmentSchema)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()

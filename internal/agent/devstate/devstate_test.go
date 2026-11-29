@@ -297,4 +297,44 @@ func TestStatusRoundTrip(t *testing.T) {
 	if err != nil || *got != s {
 		t.Fatalf("%+v %v", got, err)
 	}
+	// ADR-0005 §8.3: status.json is read leniently, so a member another
+	// agent version writes does not make lem status (or the installer's
+	// health check) fail; malformed JSON still does.
+	if err := d.WriteFile(StatusFile, []byte(`{"pid":7,"control":"connected","since":1,"connections":2,"newer":{"x":1}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.LoadStatus(); err != nil || *got != s {
+		t.Fatalf("a newer status.json: %+v %v", got, err)
+	}
+	if err := d.WriteFile(StatusFile, []byte(`{"pid":`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.LoadStatus(); err == nil {
+		t.Fatal("malformed status.json accepted")
+	}
+}
+
+// ADR-0005 §8.3: an enrollment.json with a newer schema is ErrNewerSchema
+// (lem agent run's exit status 4), told apart from a corrupt file, even
+// when it carries members this binary does not know.
+func TestNewerEnrollmentSchema(t *testing.T) {
+	d := openTemp(t)
+	if err := d.WriteFile(EnrollmentFile, []byte(`{"schema":2,"cp_origin":"https://lem.example","a_member_from_v2":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.LoadEnrollment(); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("schema 2: %v", err)
+	}
+	b, _ := d.ReadFile(EnrollmentFile, 1<<10)
+	if !strings.Contains(string(b), "a_member_from_v2") {
+		t.Fatal("the newer file was rewritten")
+	}
+	for _, s := range []string{`{"schema":0}`, `{"schema":1,"extra":1}`, `not json`} {
+		if err := d.WriteFile(EnrollmentFile, []byte(s)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LoadEnrollment(); err == nil || errors.Is(err, ErrNewerSchema) {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
 }
