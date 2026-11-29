@@ -502,6 +502,13 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 	t.Helper()
 	const mb = 100
 	n := int64(mb << 20)
+	path, _ := c.Path()
+	// ADR-0006 H4, recorded: one connection's throughput each way.
+	rate := func(what string, start time.Time) {
+		d := time.Since(start)
+		t.Logf("MEASURE H4: %d MB %s over the %s path in %s (%.2f MB/s)", mb, what, path, d.Round(100*time.Millisecond), float64(n)/1e6/d.Seconds())
+	}
+	start := time.Now()
 	ur, err := c.HTTP(app, "POST", "/upload?seed=7", map[string]string{"origin": origin, "content-type": "application/octet-stream"},
 		NewGenReader(7, n), n)
 	if err != nil || ur.Status != 200 {
@@ -516,6 +523,8 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 	if json.Unmarshal(body, &up) != nil || up.Bytes != n || up.FirstBad != -1 {
 		t.Fatalf("upload arrived as %s", body)
 	}
+	rate("up", start)
+	start = time.Now()
 	dr, err := c.HTTP(app, "GET", "/download?mb=100&seed=9", nil, nil, 0)
 	if err != nil || dr.Status != 200 {
 		t.Fatalf("download: %v %+v", err, dr)
@@ -525,6 +534,7 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 	if err != nil || got != n {
 		t.Fatalf("download: %d bytes, %v", got, err)
 	}
+	rate("down", start)
 	_, _ = io.Copy(want, NewGenReader(9, n))
 	if hex.EncodeToString(h.Sum(nil)) != hex.EncodeToString(want.Sum(nil)) {
 		t.Fatal("the 100 MB download is not byte-exact")
@@ -812,8 +822,11 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 }
 
 // ADR-0001 #3, re-expressed: TURN credentials come only with an
-// authorised connection, live at most the configured TTL (600 s here),
-// and are minted per connection; connection requests are rate limited.
+// authorised connection and live at most the configured TTL (600 s here);
+// connection requests are rate limited. ADR-0006 §3.6, stage 1: the
+// username is <expiry>:<h>, with h the user's relay handle, the same for
+// every connection of the user (coturn's user-quota counts the user) and
+// not the user ID.
 func TestTURNCredentials(t *testing.T) {
 	setup(t)
 	anon := NewBrowser(t, top)
@@ -846,8 +859,22 @@ func TestTURNCredentials(t *testing.T) {
 			users = append(users, is.Username)
 		}
 	}
-	if len(users) < 2 || users[0] == users[1] {
-		t.Fatalf("SECURE: credentials are not per connection: %q", users)
+	if len(users) < 2 {
+		t.Fatalf("no TURN credentials: %q", users)
+	}
+	handles := map[string]bool{}
+	for _, u := range users {
+		g := regexp.MustCompile(`^\d+:([a-z2-7]{16})$`).FindStringSubmatch(u)
+		if g == nil {
+			t.Fatalf("SECURE: username %q is not <expiry>:<relay handle>", u)
+		}
+		if strings.Contains(strings.ToLower(world.aliceID), g[1]) || strings.Contains(g[1], strings.ToLower(world.aliceID[2:8])) {
+			t.Fatalf("SECURE: the handle %q shows the user ID %s", g[1], world.aliceID)
+		}
+		handles[g[1]] = true
+	}
+	if len(handles) != 1 {
+		t.Fatalf("SECURE: one user's connections carry %d relay handles (%q): coturn's user-quota would count each apart", len(handles), users)
 	}
 	// The per-user connect limit (30 a minute): within a minute of the
 	// calls above the 31st is refused.

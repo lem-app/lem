@@ -34,6 +34,13 @@ x-image: &image
   # Every Lem harness image carries them: the scripts remove only what does,
   # and a checkout's images by its path (scripts/e2e-clean.sh --mine, --stale).
   labels: { org.lem.harness: e2e, org.lem.checkout: "${LEM_CHECKOUT:-}" }
+  # The pinned coturn image (deploy/pins.env, which scripts/e2e.sh reads).
+  args: { COTURN_IMAGE: "${COTURN_IMAGE:?from deploy/pins.env, read by scripts/e2e.sh}" }
+
+# coturn's static-auth-secret, the control plane's turn.secret
+# (config/control*.json) and the probe's, which mints another user's
+# credential to show that one user's full quota leaves the next alone.
+x-turn-secret: &turn-secret e2e-turn-secret-not-a-real-one-0123456789
 
 x-common: &common
   dns: [ "${E2E_NET}.2" ]
@@ -125,8 +132,9 @@ services:
     <<: *common
     build: { <<: *image, target: coturn }
     image: lem-e2e/coturn:${E2E_TAG:?}
-    environment: { <<: *net, TURN_SECRET: e2e-turn-secret-not-a-real-one-0123456789 }
-    volumes: [ "certs:/certs:ro" ]
+    environment: { <<: *net, TURN_SECRET: *turn-secret }
+    # logs: coturn's log file, which the probe reads (TestCoturn).
+    volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
 
@@ -220,6 +228,12 @@ services:
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
       # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
       LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}
+      # Minutes of the abandoned-allocation measurement (TestTURNAbandoned,
+      # ADR-0006 H2); empty skips it.
+      LEM_E2E_TURN_ABANDON: ${LEM_E2E_TURN_ABANDON:-}
+      LEM_E2E_TURN_SECRET: *turn-secret
+      # The coturn the topology runs, whose version its log must show.
+      LEM_E2E_COTURN_IMAGE: ${COTURN_IMAGE:?}
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
       a-agent: { condition: service_started }

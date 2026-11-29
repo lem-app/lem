@@ -18,7 +18,9 @@
 # only the lines it marks CHANGE filled in for the run: this host's
 # address, the realm, the control plane's secret, the TLS pair, and the
 # run's subnet allowed as a peer (the template denies every private range,
-# the harness's 172.30.x/24 included). Every other line is the template's.
+# the harness's 172.30.x/24 included), and the log also written to the
+# shared logs volume, where the probe reads it (TestCoturn). Every other
+# line is the template's.
 set -eu
 : "${NET:?}" "${TURN_SECRET:?}"
 IP="${NET}.12"
@@ -30,9 +32,11 @@ sed -e "s|^#listening-ip=.*|listening-ip=${IP}|" \
     -e "s|^cert=.*|cert=/certs/server.fullchain.crt|" \
     -e "s|^pkey=.*|pkey=/certs/server.key|" \
     -e "s|^#allowed-peer-ip=.*|allowed-peer-ip=${NET}.0-${NET}.255|" \
+    -e "s|^log-file=stdout$|log-file=/logs/coturn.log|" \
     /etc/coturn/turnserver.conf.template >/tmp/turnserver.conf
-# Prove the template's option names against this coturn (control-live
-# review 2, section 3): an option it does not know stops it here.
+# The substitutions took. coturn only warns about an option it does not
+# know ("Bad configuration format"); the probe fails on that line.
 grep -q "^listening-ip=${IP}$" /tmp/turnserver.conf
 grep -q "^allowed-peer-ip=" /tmp/turnserver.conf
+grep -q "^log-file=/logs/coturn.log$" /tmp/turnserver.conf
 exec turnserver -c /tmp/turnserver.conf --verbose
