@@ -6,8 +6,12 @@
 # dashboard imports internal/control/web's protocol modules and
 # internal/protocol/wire/schema.json, and its tests read protocol/ vectors.
 #
-#   docker build -f web/dashboard/Dockerfile -t lem-dashboard:local .
-#   docker run --rm --network none lem-dashboard:local      # every check
+#   id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)"
+#   docker run --rm --network none "$id"      # every check
+#
+# Run by the ID just built, not the tag: another checkout's build may move
+# the tag meanwhile. The label lets the harness scripts remove what a
+# rebuild leaves dangling (scripts/lib/build.sh, scripts/e2e-clean.sh).
 #
 # The network is used only while the image is built (pnpm install).
 

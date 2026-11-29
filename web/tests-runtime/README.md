@@ -15,7 +15,10 @@ RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08 
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
 collides with `e2e/` and `scripts/e2e.sh`. No published ports, no bind mounts, certificates made
-per run; images are built with network access, the run has none. Output in `out/`.
+per run; images are built with network access, the run has none. Output in `out/`. The images are
+the checkout's own (`lem-rt-<name>:local-<checkout id>`, checked before the run to be the IDs just
+built); the project and subnet are fixed, so runs from several checkouts take turns through a
+host-wide lock (`e2e/README.md`, Disk).
 
 | Service | What |
 |---|---|

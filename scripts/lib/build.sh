@@ -23,15 +23,71 @@
 #   and after every build the scripts prune it to that bound, on that
 #   builder only. Nothing here prunes the default builder, other builders,
 #   or anything not Lem's (no `docker builder prune`, no `system prune`);
-# - stable image tags (lem-e2e/*:dev, lem-rt-*:local, lem-go-test:local),
-#   shared by every lane and run, each labelled org.lem.harness=<suite>; a
-#   rebuild leaves the previous image dangling, and the scripts remove the
-#   dangling images carrying that label, and only those.
+# - per-checkout image tags (lem-e2e/*:dev-<id>, lem-rt-*:local-<id>,
+#   lem-go-test:local-<id>, <id> = LEM_CHECKOUT_ID below), shared by every
+#   lane and run of one checkout and by no other checkout, so a build in
+#   another worktree can never change what this one runs. Each image is
+#   labelled org.lem.harness=<suite> and org.lem.checkout=<checkout path>; a
+#   rebuild replaces the checkout's images (the previous ones are left
+#   dangling, and the scripts remove the dangling images carrying the harness
+#   label, and only those). Layers are shared between checkouts (one image
+#   store, one builder cache), so another checkout's images cost only the
+#   layers that differ. No per-run tags.
 # ---------------------------------------------------------------------------
 
 LEM_BUILDER="${LEM_BUILDER:-lem}"
 LEM_BUILD_CACHE_MAX="${LEM_BUILD_CACHE_MAX:-12884901888}" # 12 GiB
 LEM_LABEL=org.lem.harness
+LEM_CHECKOUT_LABEL=org.lem.checkout
+
+# The checkout the script runs from, and its id: the first 8 hex digits of
+# the SHA-256 of its absolute path. Stable for a checkout, so a rebuild
+# replaces its images instead of adding to them; different for every
+# worktree and clone. Images of a checkout that no longer exists are found
+# by their org.lem.checkout label (scripts/e2e-clean.sh --stale).
+LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
+LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
+export LEM_CHECKOUT LEM_CHECKOUT_ID
+
+# lem_image_ids prints "<ref> <image ID>" for each image reference given
+# ("-" for one that does not exist): the record lem_check_images checks.
+lem_image_ids() {
+  local r
+  for r in "$@"; do
+    printf '%s %s\n' "$r" "$(docker image inspect --format '{{.Id}}' "$r" 2>/dev/null || echo -)"
+  done
+}
+
+# lem_check_images RECORD PROJECT fails, saying what moved, unless every
+# reference in RECORD (lem_image_ids's lines) still names the image ID
+# recorded after this run's build, and every container of compose project
+# PROJECT runs, by ID, the image recorded for the reference it was made
+# from. Run before every `docker compose up` and `run`: compose recreates
+# containers whose image ID changed behind their tag, so a moved tag would
+# otherwise silently replace the topology with other code.
+lem_check_images() {
+  local record="$1" project="$2" ref id now c name cref cid want bad=0
+  while read -r ref id; do
+    [ -n "$ref" ] || continue
+    now="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || echo -)"
+    if [ "$id" = - ]; then
+      echo "lem: image $ref was not built by this run" >&2
+      bad=1
+    elif [ "$now" != "$id" ]; then
+      echo "lem: IMAGE MOVED: $ref is now $now, not $id as this run built it" >&2
+      bad=1
+    fi
+  done <<<"$record"
+  for c in $(docker ps -aq --filter "label=com.docker.compose.project=$project"); do
+    read -r name cref cid < <(docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null) || continue
+    want="$(awk -v r="$cref" '$1 == r {print $2}' <<<"$record")"
+    if [ "$cid" != "$want" ]; then
+      echo "lem: IMAGE MOVED: container ${name#/} runs $cref as $cid, not ${want:-an image this run built}" >&2
+      bad=1
+    fi
+  done
+  return "$bad"
+}
 
 # lem_builder creates Lem's builder if it does not exist yet.
 # The mark a builder created here carries (an environment variable of its
