@@ -35,7 +35,7 @@ services:
       - { type: volume, source: coturn-template, target: /etc/lem-coturn, read_only: true }
       - { type: volume, source: turn-secrets, target: /run/secrets, read_only: true }
       - { type: volume, source: lego-data, target: /etc/coturn/tls, read_only: true, volume: { subpath: certificates } }
-      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
 
   warn:
     <<: *dns
@@ -44,7 +44,7 @@ services:
       public: { ipv4_address: "${BUNDLE_NET:?}.31" }
     volumes:
       - { type: volume, source: nginx-conf, target: /etc/lem-nginx, read_only: true }
-      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true }
+      - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
 
   lego:
     <<: *dns

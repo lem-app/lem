@@ -42,10 +42,15 @@ HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; caro
 is refused with no row written; no relay to a private, loopback or link-local peer; no query string
 in the access log; the terminator's request side with an echo backend in lem-control's place (Host
 whole, X-Real-IP overwritten, Cookie stripped on label hosts, a 700 KB Cookie over HTTP/1.1 and
-HTTP/2, no Origin added, a WebSocket idle for 95 s); the static paths' rate limit; the self-check's
-warnings (`/healthz` 503 on the CP, the warning listener closed on the TURN host); the byte stop
-(899 GB up, 902 GB down, held across `lem-up`, tripped by a seeded count); renewal reloads nginx and
-coturn when, and only when, the certificate changed; backup and restore (below).
+HTTP/2, no Origin added, a WebSocket idle for 95 s, at most 64 requests at once per address); slow
+headers cut after 10 s; the static paths' rate limit; the Route 53 key's policy (each condition,
+the source address, no zone listing); the CAA values `lem-acme-account` prints name the registered
+accounts with the right method; the self-check's warnings (`/healthz` 503 on the CP, the warning
+listener closed on the TURN host), and the same signal when the self-check cannot run at all
+(`lem-signal-failure`); the byte stop (899 GB up, 902 GB down, held across `lem-up`, tripped by a
+seeded count); renewal reloads nginx and coturn when, and only when, the certificate changed; the
+restore gate at boot (a new instance id keeps nginx and lem-control down until `lem-restore`; the
+same id leaves it open); backup and restore (below).
 
 **Plants.** For every security-relevant setting the test plants the defect in a container (a
 changed copy of the file, a compose override, a changed copy of a host script), sees that one check
@@ -61,14 +66,26 @@ machine a (its agent has seen epochs above the snapshot's), carol is still refus
 is new, `lem-admin check` says `ok`. With each of `lem-restore`'s steps left out in turn, the
 matching check fails.
 
-## What it cannot prove
+## What only a real instance can show
 
-The host itself: `deploy/host/provision.sh` (packages, Docker's repository, `daemon.json`,
-unattended upgrades), the nftables table, the systemd units and timers, the restore gate's bind
-mount (`/etc/lem/enabled`: the test has no bind mounts and no systemd), IMDSv2 address discovery,
-`enable_ip_masquerade=false` on the published networks, and everything of AWS. Those run on a real
-instance only: ADR-0006 §10's steps 4-7 and the drill
-([`docs/operations/backup-restore.md`](../../docs/operations/backup-restore.md)) check them.
+The test has no systemd, no bind mount, no AWS and no real CA. So these are checked on an instance
+(ADR-0006 §10's steps 4-7, the drill in
+[`docs/operations/backup-restore.md`](../../docs/operations/backup-restore.md)), not here:
+
+- `deploy/host/provision.sh` itself: packages, Docker's repository and key, `daemon.json`, the
+  uid, `docker.io` and `daemon.json` refusals, unattended upgrades;
+- the nftables table: its rendering, the private-range drop, the forward and output drops to the
+  metadata service (the test runs no host firewall);
+- the systemd units: the timers, `lem-gate.service`'s order before Docker and after cloud-init,
+  `OnFailure=` starting `lem-selfcheck-failed.service` (the scripts these units run are tested;
+  their wiring is not);
+- the gate's bind mount without `create_host_path` (the test uses a volume subpath, which Docker
+  treats the same way: a missing path keeps the container from starting);
+- CAA: pebble checks none, so the first issuance under CAA is the staging run of
+  `lightsail.md` step 8;
+- IMDSv2, the hop limit, the instance id cloud-init writes, `enable_ip_masquerade=false`;
+- real IAM (the fake evaluates the rendered policy as IAM documents it, but it is a
+  re-implementation), Route 53, Lightsail's NAT, snapshots, alarms, budgets.
 
 ## Running it
 

@@ -118,12 +118,14 @@ TURNC=(docker compose --project-name "$TURN" --project-directory deploy/turn --f
 cp_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/cp.env" LEM_PROJECT="$CP" \
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml" LEM_GATE="$STAGE/cp-gate" LEM_ETC="$STAGE/cp-etc" \
-    LEM_STATE_DIR="$STAGE/cp-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes "$@"
+    LEM_STATE_DIR="$STAGE/cp-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes \
+    LEM_INSTANCE_ID_FILE="$STAGE/cp-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-cp" "$@"
 }
 turn_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/turn.env" LEM_PROJECT="$TURN" \
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml" LEM_GATE="$STAGE/turn-gate" LEM_ETC="$STAGE/turn-etc" \
-    LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" "$@"
+    LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" \
+    LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" "$@"
 }
 
 # ---- teardown, whatever happens ------------------------------------------------
@@ -184,7 +186,29 @@ export BUNDLE_TURN_SECRET="$TURN_SECRET" BUNDLE_OIDC_SECRET="$OIDC_SECRET" BUNDL
 SECRETS=("$TURN_SECRET" "$OIDC_SECRET" "$AWS_SECRET")
 mkdir -p "$STAGE/cp-secrets-control" "$STAGE/cp-secrets-lego" "$STAGE/turn-secrets" "$STAGE/cp-etc/control" \
   "$STAGE/empty" "$STAGE/lego-empty/certificates" "$STAGE/world-fakeaws" "$STAGE/cp-gate" "$STAGE/turn-gate" \
-  "$STAGE/netstats" "$STAGE/plant"
+  "$STAGE/netstats" "$STAGE/plant" "$STAGE/gate-open/enabled" "$STAGE/turn-etc"
+# The instance ids: cloud-init's (LEM_INSTANCE_ID_FILE) and the one the gate
+# was opened on (LEM_ETC/instance-id), the same at first, as provision.sh
+# leaves them.
+for r in cp turn; do
+  echo "i-bundle-$RUN-1" >"$STAGE/$r-instance-id"
+  echo "i-bundle-$RUN-1" >"$STAGE/$r-etc/instance-id"
+  # The gate hook: what the host's bind mount does by itself, the test's
+  # gate volume follows the host-side gate (its `enabled` subdirectory,
+  # which the containers mount by subpath).
+  p="$CP"
+  [ "$r" = turn ] && p="$TURN"
+  cat >"$STAGE/gate-hook-$r" <<EOF
+#!/bin/sh
+case "\$1" in
+  close) c='rm -rf /d/enabled' ;;
+  open) c='mkdir -p /d/enabled' ;;
+  *) exit 2 ;;
+esac
+exec docker run --rm --network none --label $LEM_LABEL=bundle -v ${p}_gate:/d $DEBIAN_IMAGE sh -c "\$c"
+EOF
+  chmod 0755 "$STAGE/gate-hook-$r"
+done
 printf '%s' "$TURN_SECRET" >"$STAGE/cp-secrets-control/turn-secret"
 printf '%s' "$OIDC_SECRET" >"$STAGE/cp-secrets-control/oidc-client-secret"
 printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$AWS_KEY_ID" "$AWS_SECRET" >"$STAGE/cp-secrets-lego/aws-credentials"
@@ -236,6 +260,8 @@ LEM_OIDC_CLIENT_ID=lem-bundle
 LEM_OIDC_DISPLAY_NAME="Test IdP"
 LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
+LEM_CP_PUBLIC_IP=$N.22
+LEM_PRIVATE_DROP=
 EOF
 } >"$STAGE/cp.env"
 {
@@ -290,15 +316,15 @@ seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
 seed "$CP" control-secrets "$STAGE/cp-secrets-control" 10001:10001 0700 0600
 seed "$CP" control-data "$STAGE/empty" 10001:10001 0700 0600
-seed "$CP" lego-secrets "$STAGE/cp-secrets-lego" 101:101 0700 0600
-seed "$CP" lego-data "$STAGE/lego-empty" 101:101 0700 0600
-seed "$CP" gate "$STAGE/empty" 0:0 0755 0644
+seed "$CP" lego-secrets "$STAGE/cp-secrets-lego" 64101:64101 0700 0600
+seed "$CP" lego-data "$STAGE/lego-empty" 64101:64101 0700 0600
+seed "$CP" gate "$STAGE/gate-open" 0:0 0755 0644
 seed "$TURN" turn-bundle deploy/turn 0:0 0755 0644
 seed "$TURN" coturn-template deploy/coturn 0:0 0755 0644
 seed "$TURN" nginx-conf deploy/nginx 0:0 0755 0644
-seed "$TURN" turn-secrets "$STAGE/turn-secrets" 65534:65534 0700 0600
-seed "$TURN" lego-data "$STAGE/lego-empty" 65534:65534 0700 0600
-seed "$TURN" gate "$STAGE/empty" 0:0 0755 0644
+seed "$TURN" turn-secrets "$STAGE/turn-secrets" 64534:64534 0700 0600
+seed "$TURN" lego-data "$STAGE/lego-empty" 64534:64534 0700 0600
+seed "$TURN" gate "$STAGE/gate-open" 0:0 0755 0644
 
 # ---- the world -----------------------------------------------------------------------
 say "starting the world (DNS and Route 53, pebble, the IdP)"
@@ -444,6 +470,27 @@ static_checks() {
       (svc | select(.value.image | test("@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$") | not) | "not pinned: \(.key) \(.value.image)"),
       (svc | select(.value.privileged == true) | "privileged: \(.key)")'
 }
+# Every host script the units and the runbook call is executable, in the
+# repository's index too (a checkout or `git archive` keeps the index's
+# mode); lem-common.sh is sourced, not run.
+EXEC_DIR=deploy/bin
+c_exec() {
+  local f bad=0
+  for f in "$EXEC_DIR"/lem-*; do
+    [ "${f##*/}" = lem-common.sh ] && continue
+    [ -x "$f" ] || { echo "not executable: $f"; bad=1; }
+  done
+  if [ "$EXEC_DIR" = deploy/bin ]; then
+    while read -r mode path; do
+      [ "$mode" = 100755 ] || { echo "not executable in git: $path"; bad=1; }
+    done < <(git ls-files -s deploy/bin | awk '$4 !~ /lem-common.sh$/ {print $1, $4}')
+  fi
+  return "$bad"
+}
+p_exec() { rm -rf "$STAGE/plant/bin" && cp -a deploy/bin "$STAGE/plant/bin" && chmod -x "$STAGE/plant/bin/lem-acme-account" && EXEC_DIR="$STAGE/plant/bin"; }
+r_exec() { EXEC_DIR=deploy/bin; }
+plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
+
 out="$(static_checks)"
 if [ -z "$out" ]; then row "the production compose files" "coturn alone on host networking; ports; pins" "-" "pass"; else
   fail "$out"; row "the production compose files" "coturn alone on host networking; ports; pins" "-" "FAIL"; fi
@@ -485,11 +532,11 @@ if [ -z "$out" ]; then row "no secret in images or compose" "grep every layer, f
 # secret_modes prints every secret file that is not 0600 and its reader's.
 secret_modes() {
   "${CPC[@]}" exec -T control sh -c 'stat -c "%a %u %n" /run/secrets/* /var/lib/lem-control/permit-signing.key' | awk '$1 != "600" || $2 != "10001"'
-  "${CPC[@]}" exec -T nginx sh -c 'stat -c "%a %u %n" /etc/nginx/tls/cp.key' | awk '$1 != "600" || $2 != "101"'
+  "${CPC[@]}" exec -T nginx sh -c 'stat -c "%a %u %n" /etc/nginx/tls/cp.key' | awk '$1 != "600" || $2 != "64101"'
   "${CPC[@]}" --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c 'stat -c "%a %u %n" /run/secrets/aws-credentials /data/certificates/cp.key' |
-    awk '$1 != "600" || $2 != "101"'
+    awk '$1 != "600" || $2 != "64101"'
   "${TURNC[@]}" exec -T coturn sh -c 'stat -c "%a %u %n" /run/secrets/turn-secret /etc/coturn/tls/turn.key /tmp/turnserver.conf' |
-    awk '$1 != "600" || $2 != "65534"'
+    awk '$1 != "600" || $2 != "64534"'
 }
 out="$(secret_modes 2>&1 || true)"
 if [ -z "$out" ]; then row "secret files 0600, their reader's" "stat in each container" "-" "pass"; else
@@ -559,16 +606,36 @@ else fail "carol has a users row"; row "signup allowlist: no row" "lem-admin lis
 probe healthz BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz 200"
 
 # The forbidden Route 53 changes, with lego's key, refused by the policy.
-r53() { # action name type → HTTP status
-  tb curl -s -o /dev/null -w '%{http_code}' -X POST \
-    -H "Authorization: AWS4-HMAC-SHA256 Credential=$AWS_KEY_ID/20261129/us-east-1/route53/aws4_request, SignedHeaders=host, Signature=00" \
-    --data "<?xml version=\"1.0\"?><ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><ChangeBatch><Changes><Change><Action>$1</Action><ResourceRecordSet><Name>$2</Name><Type>$3</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>$4</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>" \
-    http://fakeaws.lem.test:8080/2013-04-01/hostedzone/ZLEMBUNDLETEST/rrset/
+# r53 FROM METHOD PATH [BODY] → HTTP status of one Route 53 call made with
+# lego's key: FROM "lego" is lego's own address (the policy's aws:SourceIp:
+# the CP's static IP), "elsewhere" the toolbox's. Run only while lego is
+# not (its address is free).
+r53() {
+  local from="$1" method="$2" path="$3" body="${4:-}" curl
+  curl=(curl -s -o /dev/null -w '%{http_code}' -X "$method"
+    -H "Authorization: AWS4-HMAC-SHA256 Credential=$AWS_KEY_ID/20261129/us-east-1/route53/aws4_request, SignedHeaders=host, Signature=00")
+  [ -z "$body" ] || curl+=(--data "$body")
+  curl+=("http://fakeaws.lem.test:8080$path")
+  if [ "$from" = lego ]; then
+    docker run --rm --network "${WORLD}_world" --ip "$N.22" --dns "$N.2" --dns-search . --label "$LEM_LABEL=bundle" \
+      "$(image_of tools)" "${curl[@]}"
+  else
+    tb "${curl[@]}"
+  fi
 }
-# Each forbidden change is refused by one condition alone: the others hold.
-r53_types() { [ "$(r53 UPSERT _acme-challenge.app.lem.test. A 192.0.2.66)" = 403 ]; }
-r53_names() { [ "$(r53 UPSERT _acme-challenge.turn.lem.test. TXT '"x"')" = 403 ]; }
-r53_actions() { [ "$(r53 CREATE _acme-challenge.app.lem.test. TXT '"x"')" = 403 ]; }
+r53_change() { # FROM ACTION NAME TYPE VALUE
+  r53 "$1" POST /2013-04-01/hostedzone/ZLEMBUNDLETEST/rrset/ "<?xml version=\"1.0\"?><ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><ChangeBatch><Changes><Change><Action>$2</Action><ResourceRecordSet><Name>$3</Name><Type>$4</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>$5</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>"
+}
+# Each forbidden call is refused by one condition alone: the others hold
+# (from lego's address, so the source condition holds too).
+r53_types() { [ "$(r53_change lego UPSERT _acme-challenge.app.lem.test. A 192.0.2.66)" = 403 ]; }
+r53_names() { [ "$(r53_change lego UPSERT _acme-challenge.turn.lem.test. TXT '"x"')" = 403 ]; }
+r53_actions() { [ "$(r53_change lego CREATE _acme-challenge.app.lem.test. TXT '"x"')" = 403 ]; }
+# A change lego may make, from anywhere but the CP's address: refused.
+r53_source() { [ "$(r53_change lego UPSERT _acme-challenge.app.lem.test. TXT '"x"')" = 200 ] &&
+  [ "$(r53_change elsewhere UPSERT _acme-challenge.app.lem.test. TXT '"x"')" = 403 ]; }
+# The zone lookup (every zone in the account): not allowed at all.
+r53_lookup() { [ "$(r53 lego GET '/2013-04-01/hostedzonesbyname?dnsname=lem.test')" = 403 ]; }
 
 # ---- plants: each control's check must fail with its defect, and pass again -----------------------
 # plant CONTROL CHECK-NAME DEFECT PLANT-FN RESTORE-FN CHECK-FN
@@ -655,6 +722,9 @@ plant "CP response headers unchanged" "TestBundleHeaders/cp-headers-unchanged" "
 plant "port 80: the app host only" "TestBundleHeaders/redirect-app-only" "default port-80 server redirects too" p_redirect nginx_restore c_redirect
 plant "access log without query" "nginx log after ?code=LEMQUERYMARK" "log_format path \$request_uri" p_log nginx_restore c_log
 plant "limit_req on static paths" "TestBundleRateLimit" "limit_req lines removed" p_limit nginx_restore c_limit
+p_hdrto() { nginx_plant '/client_header_timeout 10s;/d' templates/lem.conf.template; }
+c_hdrto() { check_probe hdrto '^TestBundleHeaderTimeout$' TestBundleHeaderTimeout; }
+plant "slow headers cut at 10 s" "TestBundleHeaderTimeout" "client_header_timeout removed (60 s)" p_hdrto nginx_restore c_hdrto
 
 # The terminator's request side, with the echo backend in lem-control's place.
 echo_on() {
@@ -686,6 +756,9 @@ plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_se
 plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie-h1,h2" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
 plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
 plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
+p_connlimit() { nginx_plant '/limit_conn lem_addr 64;/d' templates/lem.conf.template; }
+c_connlimit() { check_probe connlimit '^TestBundleConnLimit$' TestBundleConnLimit BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
+plant "64 requests at once per address" "TestBundleConnLimit (80 WebSockets)" "limit_conn removed" p_connlimit nginx_restore c_connlimit
 echo_off
 
 # ---- container hardening plants: an override file, the one service recreated -------------------------
@@ -750,10 +823,11 @@ say "plants: the sign-up gate"
 plant "signup allowlist" "TestBundleSignUp" "control.json signup \"open\"" p_signup r_signup c_signup
 
 # ---- the Route 53 policy ------------------------------------------------------------------------------
-policy_plant() { # jq-like sed on the rendered policy
-  cp "$STAGE/world-fakeaws/route53-acme-policy.json" "$STAGE/plant/policy.json"
-  sed -i "$1" "$STAGE/plant/policy.json"
-  mkdir -p "$STAGE/plant/fakeaws" && cp "$STAGE/plant/policy.json" "$STAGE/plant/fakeaws/route53-acme-policy.json"
+policy_plant() { # a jq filter applied to the rendered policy
+  mkdir -p "$STAGE/plant/fakeaws"
+  docker run --rm -i --network none "$(image_of tools)" jq "$1" <"$STAGE/world-fakeaws/route53-acme-policy.json" \
+    >"$STAGE/plant/fakeaws/route53-acme-policy.json"
+  cmp -s "$STAGE/world-fakeaws/route53-acme-policy.json" "$STAGE/plant/fakeaws/route53-acme-policy.json" && return 1
   seed "$WORLD" fakeaws-etc "$STAGE/plant/fakeaws" 0:0 0755 0644
   "${WORLDC[@]}" restart fakeaws >/dev/null
   sleep 2
@@ -763,13 +837,18 @@ policy_restore() {
   "${WORLDC[@]}" restart fakeaws >/dev/null
   sleep 2
 }
-p_types() { policy_plant '/ChangeResourceRecordSetsRecordTypes/d'; }
-p_names() { policy_plant '/ChangeResourceRecordSetsNormalizedRecordNames/,/\]/d'; }
-p_actions() { policy_plant '/ChangeResourceRecordSetsActions/d; s/\("route53:ChangeResourceRecordSetsRecordTypes": \["TXT"\]\),/\1/'; }
+FAE='.Statement[0].Condition["ForAllValues:StringEquals"]'
+p_types() { policy_plant "del($FAE[\"route53:ChangeResourceRecordSetsRecordTypes\"])"; }
+p_names() { policy_plant "del($FAE[\"route53:ChangeResourceRecordSetsNormalizedRecordNames\"])"; }
+p_actions() { policy_plant "del($FAE[\"route53:ChangeResourceRecordSetsActions\"])"; }
+p_source() { policy_plant 'del(.Statement[].Condition.IpAddress)'; }
+p_lookup() { policy_plant '.Statement += [{"Effect": "Allow", "Action": "route53:ListHostedZonesByName", "Resource": "*"}]'; }
 say "plants: the Route 53 key's policy"
 plant "Route 53: TXT records only" "UPSERT A _acme-challenge.app: 403" "RecordTypes condition removed" p_types policy_restore r53_types
 plant "Route 53: the two challenge names" "UPSERT TXT _acme-challenge.turn: 403" "NormalizedRecordNames condition removed" p_names policy_restore r53_names
 plant "Route 53: UPSERT and DELETE only" "CREATE TXT _acme-challenge.app: 403" "Actions condition removed" p_actions policy_restore r53_actions
+plant "Route 53: from the CP's address only" "the same change from another address: 403" "aws:SourceIp conditions removed" p_source policy_restore r53_source
+plant "Route 53: no zone listing" "ListHostedZonesByName: 403" "ListHostedZonesByName allowed" p_lookup policy_restore r53_lookup
 
 # ---- coturn: no relay inward ------------------------------------------------------------------------------
 c_relay() { check_probe relay '^TestBundleRelayDeniesInward$' 'TestBundleRelayDeniesInward'; }
@@ -860,7 +939,7 @@ r_bytestop() {
   for i in $(seq 1 20); do coturn_up && port_open "$N.30:443" && return 0; sleep 1; done
   return 1
 }
-p_bytestop() { bin_plant lem-selfcheck 'lem_compose stop coturn' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+p_bytestop() { bin_plant lem-selfcheck 'lem_stop_service coturn' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 say "the byte stop"
 plant "the byte stop (900 GB)" "899 GB: up; 902 GB: coturn stopped, :443 refused" "lem-selfcheck never stops coturn" p_bytestop r_bytestop c_bytestop
 r_bytestop >/dev/null 2>&1 || true
@@ -903,6 +982,111 @@ else fail "a renewal that was not due changed something"; row "renewal: nothing 
 plant "renewal reloads nginx" "a forced renewal changes the served serial" "lem-renew sends no SIGHUP" p_renew_cp r_renew_cp c_reload_cp
 plant "renewal reloads coturn (SIGUSR2)" "a forced renewal changes coturn's serial" "lem-renew sends no SIGUSR2" p_renew_turn r_renew_turn c_reload_turn
 
+# ---- CAA: the values the runbook publishes come from the registered accounts ---------------------
+# pebble checks no CAA, so this is a static check, without a plant: the CAA
+# lines lem-acme-account prints name each account lego registered, with the
+# instance's method, at the instance's names, and the two instances'
+# accounts differ.
+caa_check() {
+  local cp turn
+  cp="$(cp_x deploy/bin/lem-acme-account --print 2>/dev/null)" && turn="$(turn_x deploy/bin/lem-acme-account --print 2>/dev/null)" || return 1
+  echo "$cp" "$turn"
+  local cpu tu
+  cpu="$(sed -n 's/^account //p' <<<"$cp")"
+  tu="$(sed -n 's/^account //p' <<<"$turn")"
+  [ -n "$cpu" ] && [ -n "$tu" ] && [ "$cpu" != "$tu" ] || return 1
+  for u in $cpu; do
+    for l in "CAA app.lem.test. 0 issue \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\"" \
+      "CAA u.lem.test. 0 issue \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\"" \
+      "CAA u.lem.test. 0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\""; do
+      grep -qxF "$l" <<<"$cp" || return 1
+    done
+  done
+  for u in $tu; do
+    grep -qxF "CAA turn.lem.test. 0 issue \"letsencrypt.org;validationmethods=http-01;accounturi=$u\"" <<<"$turn" || return 1
+  done
+  # The change batches the runbook sends: valid JSON, CREATE only, the
+  # names and values above.
+  local jq_img
+  jq_img="$(image_of tools)"
+  cp_x deploy/bin/lem-acme-account --route53-batch 2>/dev/null | docker run --rm -i --network none "$jq_img" jq -e \
+    --arg u "$(head -1 <<<"$cpu")" '[.Changes[] | select(.Action == "CREATE" and .ResourceRecordSet.Type == "CAA") | .ResourceRecordSet.Name] == ["app.lem.test.", "u.lem.test."]
+      and ([.Changes[1].ResourceRecordSet.ResourceRecords[].Value] | index("0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=" + $u + "\"") != null)' || return 1
+  turn_x deploy/bin/lem-acme-account --route53-batch 2>/dev/null | docker run --rm -i --network none "$jq_img" jq -e \
+    '[.Changes[] | .ResourceRecordSet.Name] == ["turn.lem.test."]' || return 1
+}
+if caa_check >>"$OUT/caa.log" 2>&1; then row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "pass"
+else fail "CAA values (caa.log)"; row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "FAIL"; fi
+
+# ---- the restore gate at boot (lem-gate-boot; review deploy-bundle-1 M3) ----------------------------
+# A snapshot booted on another instance: a new instance id, then the boot's
+# gate check, then Docker starting the containers by their restart
+# policy: they must not start (their gate mount is gone) until lem-restore.
+GATEBOOT=deploy/bin/lem-gate-boot
+IDN=1
+new_instance() { IDN=$((IDN + 1)); echo "i-bundle-$RUN-$IDN" >"$STAGE/cp-instance-id"; }
+boot_gate() { # the boot: lem-gate.service, then Docker's restarts
+  cp_x "$GATEBOOT" >/dev/null 2>&1
+  "${CPC[@]}" restart nginx control >/dev/null 2>&1 || true
+  sleep 2
+}
+cp_down() {
+  local s
+  for s in nginx control; do [ "$(docker inspect --format '{{.State.Running}}' "$CP-$s-1" 2>/dev/null)" = true ] && return 1; done
+  return 0
+}
+# gate_open: the gate opened on the current instance (what lem-restore's
+# last step does), and the stack up.
+gate_open() {
+  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_gate_reopen' || return 1
+  "${CPC[@]}" up --detach nginx control >/dev/null 2>&1
+  wait_healthz
+}
+c_gate() {
+  # From a known state: the gate open on this instance, the stack up.
+  gate_open >/dev/null 2>&1 || return 1
+  new_instance
+  boot_gate
+  cp_down && [ ! -d "$STAGE/cp-gate" ] && [ -f "$STAGE/cp-etc/RESTORE-IN-PROGRESS" ]
+}
+r_gate() { GATEBOOT=deploy/bin/lem-gate-boot; }
+p_gate() { bin_plant lem-gate-boot 'rm -rf "\$LEM_GATE"' && GATEBOOT="$STAGE/plant/bin/lem-gate-boot"; }
+say "the restore gate at boot"
+plant "restore gate closes on a new instance" "new id, boot: nginx and lem-control stay down" "lem-gate-boot never removes the gate" p_gate r_gate c_gate
+# The same instance, booted again: the gate stays open and the stack runs.
+gate_open >/dev/null 2>&1
+boot_gate
+if [ -d "$STAGE/cp-gate" ] && ! cp_down; then row "restore gate: the same instance" "a boot on the same id: nginx and lem-control up" "-" "pass"
+else fail "lem-gate-boot closed the gate on its own instance"; row "restore gate: the same instance" "a boot on the same id: nginx and lem-control up" "-" "FAIL"; fi
+gate_open >/dev/null 2>&1 || fail "the stack did not come back after the gate checks"
+
+# ---- a self-check that cannot run pages (OnFailure=, lem-signal-failure) ---------------------------
+SIGNAL=deploy/bin/lem-signal-failure
+clear_both() {
+  setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 100
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
+  cp_x deploy/bin/lem-selfcheck >/dev/null 2>&1
+  turn_x deploy/bin/lem-selfcheck >/dev/null 2>&1
+  for i in $(seq 1 20); do port_open "$N.31:9201" && return 0; sleep 1; done
+  return 1
+}
+c_failsignal() {
+  clear_both || return 1
+  setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT broken
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT broken
+  if cp_x deploy/bin/lem-selfcheck >/dev/null 2>&1; then return 1; fi
+  LEM_PROJECTS="$CP $TURN" LEM_NO_SYSLOG=1 "$SIGNAL" >/dev/null 2>&1
+  local r=0
+  check_probe failsignal '^TestBundleHealthz$' TestBundleHealthz LEM_E2E_HEALTHZ=503 || r=1
+  port_open "$N.31:9201" && r=1
+  return "$r"
+}
+r_failsignal() { SIGNAL=deploy/bin/lem-signal-failure; clear_both; }
+p_failsignal() { bin_plant lem-signal-failure 'docker ' && SIGNAL="$STAGE/plant/bin/lem-signal-failure"; }
+say "a failing self-check raises the warning signal"
+plant "a failing self-check pages" "/healthz 503 and :9201 closed" "lem-signal-failure does nothing" p_failsignal r_failsignal c_failsignal
+r_failsignal >/dev/null 2>&1 || fail "the warning signal did not clear"
+
 # ---- backup and restore (ADR-0006 §9.1) ------------------------------------------------------------------
 KID_SNAP=""
 kid_now() { "${CPC[@]}" logs --no-log-prefix control 2>/dev/null | grep -o '"kid":"[^"]*"' | tail -1; }
@@ -937,7 +1121,15 @@ restore() {
   local how="$1" script="$2" since
   shift 2
   "${CPC[@]}" stop control >/dev/null
-  rm -rf "$STAGE/cp-gate"
+  if [ "$how" = hosted ]; then
+    # A new instance from the snapshot: its id differs, and the boot's
+    # gate check keeps nginx and lem-control down until lem-restore.
+    new_instance
+    boot_gate
+    cp_down || { echo "restore: nginx or lem-control started before lem-restore"; return 1; }
+  else
+    rm -rf "$STAGE/cp-gate"
+  fi
   if [ "$how" = hosted ]; then
     in_vol "$CP" control-data 'find /d -mindepth 1 -delete && tar -xpf - -C /d' <"$STAGE/snapshot.tar"
   else

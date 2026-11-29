@@ -401,6 +401,59 @@ func TestBundleTerminatorIdle(t *testing.T) {
 	}
 }
 
+// TestBundleConnLimit: one address holds at most 64 requests at once
+// (limit_conn): 80 WebSockets from here, through the terminator to the echo
+// backend, some refused, most accepted.
+func TestBundleConnLimit(t *testing.T) {
+	echoOnly(t)
+	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
+	var open []*websocket.Conn
+	refused := 0
+	for i := 0; i < 80; i++ {
+		ws, resp, err := d.Dial("wss://"+bundleHost()+"/v1/signaling", http.Header{"Origin": {top.CP}})
+		if err != nil {
+			if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+				refused++
+				continue
+			}
+			t.Fatalf("WebSocket %d: %v", i, err)
+		}
+		open = append(open, ws)
+	}
+	for _, ws := range open {
+		ws.Close()
+	}
+	if refused == 0 {
+		t.Fatalf("SECURE: 80 requests at once from one address were all accepted (limit_conn)")
+	}
+	if len(open) < 60 {
+		t.Errorf("only %d of 80 accepted: the limit is below 64", len(open))
+	}
+	time.Sleep(2 * time.Second)
+}
+
+// TestBundleHeaderTimeout: a client that sends its request headers slowly
+// is cut off after client_header_timeout (10 s), not nginx's default 60 s.
+func TestBundleHeaderTimeout(t *testing.T) {
+	bundleOnly(t)
+	tc := top.TLSConfig(t)
+	tc.ServerName = bundleHost()
+	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", net.JoinHostPort(bundleHost(), "443"), tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	start := time.Now()
+	if _, err := io.WriteString(c, "GET /v1/me HTTP/1.1\r\nHost: "+bundleHost()+"\r\nX-Slow: "); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	_, err = io.Copy(io.Discard, c)
+	if took := time.Since(start); err != nil || took > 15*time.Second {
+		t.Fatalf("SECURE: a request whose headers never ended was held %s (err %v): client_header_timeout", took.Round(time.Second), err)
+	}
+}
+
 // TestBundleRateLimit: the static paths are rate limited per address.
 func TestBundleRateLimit(t *testing.T) {
 	bundleOnly(t)
