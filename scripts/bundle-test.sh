@@ -1115,6 +1115,24 @@ r_warn_listener() {
 p_sc_warn() { bin_plant lem-selfcheck 'lem_compose stop warn' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 say "the self-check: the TURN warning listener"
 plant "TURN warning listener closes" "TCP :9201 refused while a warning holds" "lem-selfcheck never stops the listener" p_sc_warn r_warn_listener c_warn_listener
+# The port floor rising above 443 after a reboot (coturn started by Docker's
+# restart policy, not lem-up) is a warning: the listener closes (review
+# first-deploy-2 F6).
+c_floor_warn() {
+  local rc=0
+  setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
+  "${TURNC[@]}" up --detach warn >/dev/null 2>&1
+  for i in $(seq 1 20); do port_open "$N.31:9201" && break; sleep 1; done
+  printf '1024\n' >"$STAGE/turn-port-floor"
+  turn_x "$SELFCHECK" status 2>&1 | grep -q "ip_unprivileged_port_start is 1024, above 443" || { echo "no floor warning"; rc=1; }
+  turn_x "$SELFCHECK" >/dev/null 2>&1
+  if port_open "$N.31:9201"; then echo "the listener stayed open on a floor of 1024"; rc=1; fi
+  printf '443\n' >"$STAGE/turn-port-floor"
+  return "$rc"
+}
+r_floor_warn() { printf '443\n' >"$STAGE/turn-port-floor"; r_warn_listener; }
+p_floor_warn() { bin_plant lem-selfcheck 'above 443: coturn cannot bind 443' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+plant "the TURN host's port floor (self-check)" "a floor of 1024: a warning, :9201 refused" "lem-selfcheck without the floor test" p_floor_warn r_floor_warn c_floor_warn
 r_warn_listener >/dev/null 2>&1 || true
 
 bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
@@ -1282,6 +1300,50 @@ c_fresh_killed() {
 }
 p_fresh_killed() { bin_plant lem-renew 'trap fresh_on_exit EXIT' && RENEW="$STAGE/plant/bin/lem-renew"; }
 plant "renewal: a --fresh killed mid-lego" "SIGTERM while lego waits: cert in place" "lem-renew --fresh without its EXIT trap" p_fresh_killed r_fresh c_fresh_killed
+# The trap's own restore failing (docker compose itself failing, here an
+# extra compose file broken while lego waits): the trap must still check,
+# say "NOT back ... by hand", and exit non-zero; the certificate stays in
+# certificates.replaced/ for the next --fresh (review first-deploy-2 F1).
+c_fresh_restore_fails() {
+  local rc=0 pid st i log="$STAGE/renew-restore-fails.log"
+  printf 'services: {}\n' >"$STAGE/compose-extra.yaml"
+  docker rm -f "$CP-hang" >/dev/null 2>&1
+  docker run --detach --name "$CP-hang" --network "${WORLD}_world" --ip "$N.97" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --label "com.docker.compose.project=$CP" --label "$LEM_LABEL=bundle" \
+    "$(image_of tools)" sh -c 'while :; do nc -l -p 14000 >/dev/null 2>&1; done' >/dev/null || return 1
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "https://$N.97:14000/dir"
+  : >"$log"
+  set -m
+  cp_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml $STAGE/compose-extra.yaml" "$RENEW" --fresh >"$log" 2>&1 &
+  pid=$!
+  set +m
+  for i in $(seq 1 120); do
+    docker ps --filter "label=com.docker.compose.project=$CP" --filter "label=com.docker.compose.service=lego" \
+      --format '{{.Command}}' | grep -q 'lego run' && break
+    sleep 0.5
+  done
+  sleep 2
+  printf 'services: [\n' >"$STAGE/compose-extra.yaml" # every docker compose call fails from now on
+  kill -TERM -- "-$pid" 2>/dev/null
+  st=0
+  wait "$pid" || st=$?
+  for i in $(seq 1 120); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
+  cat "$log"
+  [ "$st" != 0 ] || { echo "lem-renew --fresh exited 0 with its restore failing"; rc=1; }
+  grep -q "the previous certificate is NOT back: move cp\.\* from lego's certificates.replaced/" "$log" ||
+    { echo "the trap ended before its check and message"; rc=1; }
+  printf 'services: {}\n' >"$STAGE/compose-extra.yaml"
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
+  docker rm -f "$CP-hang" >/dev/null 2>&1
+  # The certificate waits in certificates.replaced/ (the next --fresh would
+  # put it back); put it back here, so that what follows has one.
+  lego_sh 'test -e /data/certificates.replaced/cp.crt' || { echo "certificates.replaced/ lost the certificate"; rc=1; }
+  lego_sh 'cd /data && if [ ! -e certificates/cp.crt ] && [ -e certificates.replaced/cp.crt ]; then mv -f certificates.replaced/cp.* certificates/; fi; rm -rf certificates.replaced' >/dev/null 2>&1
+  cert_present || { echo "no certificate after putting it back"; rc=1; }
+  return "$rc"
+}
+p_fresh_restore_fails() { bin_plant lem-renew '  set +e' && RENEW="$STAGE/plant/bin/lem-renew"; }
+plant "renewal: --fresh's restore failing" "compose fails in the trap: NOT back message, exit != 0" "lem-renew's trap without set +e" p_fresh_restore_fails r_fresh c_fresh_restore_fails
 
 # ---- CAA: the values the runbook publishes come from the registered accounts ---------------------
 # pebble checks no CAA, so this is a static check, without a plant: the CAA
