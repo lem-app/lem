@@ -82,7 +82,7 @@ export function MachineView({ machineId }: { machineId: string }) {
     setBusy(what);
     setError(null);
     try {
-      const out = await runOperation(api, signaling, machineId, doc);
+      const out = await runOperation(api, signaling, machineId, doc, undefined, { signal: workspace.signal });
       if (out.ok) {
         setListState('refreshing');
         const fresh = await awaitInventory(api, machineId, doc, out.target);

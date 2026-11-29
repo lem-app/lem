@@ -74,6 +74,4 @@ scripts/check-license-headers.sh
 
 ## Contribution requirements
 
-- [ ] All commits are signed off for the [DCO](https://developercertificate.org/)
-      (`git commit -s`) — see [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md)
 - [ ] I agree my contribution is licensed under **AGPL-3.0-or-later**

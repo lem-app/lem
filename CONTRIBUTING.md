@@ -8,187 +8,63 @@ Lem is licensed under the GNU Affero General Public License v3.0 or later (AGPL-
 
 By contributing to this project, you agree that your contributions will be licensed under the same AGPL-3.0-or-later license.
 
-## 🔏 Developer Certificate of Origin (DCO)
-
-To ensure that all contributions are properly licensed, we use the Developer Certificate of Origin (DCO). This is a lightweight way for contributors to certify that they have the right to submit their code.
-
-### What is DCO?
-
-By signing off on your commits, you certify that you wrote the code or have the right to submit it under the project's license. The full DCO text is available at https://developercertificate.org/
-
-### How to Sign Off
-
-Add a `Signed-off-by` line to your commit messages:
-
-```
-git commit -s -m "Add new feature"
-```
-
-This adds a sign-off line that looks like:
-
-```
-Signed-off-by: Your Name <your.email@example.com>
-```
-
-**Important:** The name and email must match the commit's own author identity.
-
-This is enforced by the `dco` CI check, which compares every non-merge commit's
-`Signed-off-by:` line against that commit's author name and email (ignoring
-case and surrounding whitespace). A syntactically valid sign-off belonging to
-*someone else* is rejected. Using `git commit -s` derives the line from your
-git config, so it matches automatically.
-
-If a commit is rejected because the author identity itself is wrong, fix your
-config and amend:
-
-```bash
-git config user.name "Your Name"
-git config user.email "your.email@example.com"
-git commit --amend --reset-author -s
-```
-
-### Configure Git
-
-Make sure your git config is set correctly:
-
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "your.email@example.com"
-```
-
-### Amending Past Commits
-
-If you forgot to sign off on previous commits:
-
-```bash
-# For the last commit
-git commit --amend --signoff
-
-# For multiple commits (rebase and sign off each)
-git rebase -i HEAD~3  # Replace 3 with number of commits
-# Mark commits as 'edit', then for each:
-git commit --amend --signoff
-git rebase --continue
-```
+Lem is pre-release and has not yet accepted outside code. Before the first outside contribution is merged, the project will decide how contributions are licensed (a sign-off or a contributor agreement); if you plan a substantial contribution, please open an issue first.
 
 ## 🚀 Getting Started
 
+> **Status: pre-release alpha.** There is no installer and nothing is deployed. The code runs
+> only inside this repository's container harnesses.
+
 ### Prerequisites
 
-- **Python 3.11+** with [uv](https://github.com/astral-sh/uv) package manager
-- **Node.js 18+** with [pnpm](https://pnpm.io/) package manager
-- **Docker** and Docker Compose
-- **Git** with DCO sign-off configured
+- **Docker** with Compose and buildx. Everything builds and runs in containers.
+- **Git**.
+- Free disk for the harness images and build cache; see [`e2e/README.md`](./e2e/README.md) for how much.
+
+You do not need Go, Node or pnpm on your machine, and the project rule is that the code is not
+built or run on the host.
 
 ### Development Setup
-
-1. **Fork and clone the repository**
 
 ```bash
 git clone https://github.com/YOUR-USERNAME/lem.git
 cd lem
+scripts/go-test.sh        # proves the toolchain works: Go build, vet and tests in Docker
 ```
 
-2. **Set up Python environment (local server)**
-
-```bash
-cd server
-uv sync
-uv run pytest  # Run tests
-```
-
-3. **Set up TypeScript environment (web apps)**
-
-```bash
-cd web/local
-pnpm install
-pnpm run dev
-
-cd ../remote
-pnpm install
-pnpm run dev
-```
-
-4. **Set up cloud services (optional)**
-
-```bash
-cd cloud/signaling
-uv sync
-
-cd ../relay
-uv sync
-```
+Start with [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md) and the decisions in
+[`docs/adr/`](./docs/adr/).
 
 ## 📝 Code Standards
 
-Please read and follow our coding standards in [CLAUDE.md](./CLAUDE.md):
+Please read and follow [CLAUDE.md](./CLAUDE.md). In short:
 
-- **Python**: Use `uv` (not pip), strict type hints with mypy, format with ruff
-- **TypeScript**: Use `pnpm` (not npm), strict mode enabled, format with prettier
-- **UI**: Tailwind CSS + shadcn/ui components (no vanilla CSS)
+- **Go** (agent, control plane): `gofmt`, `go vet` clean.
+- **TypeScript** (dashboard): `pnpm` (not npm), strict mode, prettier, Tailwind + shadcn/ui.
+- **Security controls**: every control has a test that fails without it.
+- **Imported BitBang files** keep their MIT licence and get no AGPL header; every change to one
+  is recorded in [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md) in the same commit.
 
 ### Before Submitting
 
-Run these checks locally:
-
-These are the same commands, in the same order, that CI runs. Run them from
-inside each service directory.
+These are the gates CI runs.
 
 ```bash
-# Python — repeat in server/, cloud/signaling/ and cloud/relay/
-cd server
-uv run ruff format --check app/
-uv run ruff check app/ tests/
-uv run mypy app/
-uv run pytest --cov=app --cov-report=term-missing
+scripts/check-license-headers.sh
+scripts/go-test.sh                  # Go: build, vet, tests (with -race where race-clean)
 
-# TypeScript (web/)
-cd web/local
-pnpm run format
-pnpm run lint
-pnpm exec tsc -b --noEmit   # -b is required: see note below
-pnpm run test  # if tests exist
+# Dashboard: tsc -b, eslint, prettier --check, vitest, build
+docker build -f web/dashboard/Dockerfile -t lem-dashboard:local . \
+  && docker run --rm --network none lem-dashboard:local
 
-cd ../remote
-pnpm run format
-pnpm run lint
-pnpm exec tsc -b --noEmit
-pnpm run test
+scripts/runtime-e2e.sh              # browser runtime against fakes
+scripts/e2e.sh                      # end-to-end gate: four lanes, about 20 minutes
+scripts/e2e-clean.sh                # afterwards: remove what the harnesses created
 ```
 
-> **Why `tsc -b --noEmit` and not `tsc --noEmit`?**
-> Both web apps use solution-style `tsconfig.json` files (`"files": []` plus
-> `"references"`). A bare `tsc --noEmit` builds a program with **zero** root
-> files, checks nothing, and exits 0 — it looks like a passing type-check but
-> is not one. `-b` (`--build`) follows the project references and checks all
-> ~137 (local) / ~115 (remote) files. CI uses the `-b` form.
-
-### Coverage ratchet
-
-CI enforces a **minimum coverage floor per Python service** via
-`--cov-fail-under`. The floors live in one obvious place —
-the `matrix.include` block at the top of
-[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) — and are set to each
-service's measured coverage, rounded down slightly for noise:
-
-| Service | Floor | Measured | Gap to the 80% target |
-| --- | --- | --- | --- |
-| `server` | 17% | 19.32% | ~61 points |
-| `cloud/signaling` | 65% | 67.05% | ~13 points |
-| `cloud/relay` | 0% | 0.00% (no tests yet) | 80 points |
-
-**These numbers may only ever go up.**
-
-- If your change raises a service's coverage, raise that service's floor to
-  match. That is how the project climbs toward the >80% target in
-  [CLAUDE.md](./CLAUDE.md).
-- **Never lower a floor to make a red build green.** A dropping floor is
-  exactly the silent regression this gate exists to catch. If coverage fell,
-  add tests instead.
-
-The floors are deliberately set at today's reality rather than at the 80%
-target: a permanently-red gate teaches everyone to ignore CI, which is worse
-than no gate at all. They are a starting position, not a destination.
+Run `scripts/runtime-e2e.sh` and `scripts/e2e.sh` when you changed the browser runtime, the agent
+or the control plane. The end-to-end harness is the merge gate: green unit suites are not
+evidence that the system works. See [`e2e/README.md`](./e2e/README.md).
 
 ## 🔄 Contribution Workflow
 
@@ -205,10 +81,10 @@ git checkout -b feature/your-feature-name
 - Update documentation as needed
 - Add SPDX license headers to new files (see existing files for format)
 
-3. **Sign off your commits**
+3. **Commit**
 
 ```bash
-git commit -s -m "feat: add new feature"
+git commit -m "feat: add new feature"
 ```
 
 4. **Push and create a pull request**
@@ -225,7 +101,6 @@ Then open a PR on GitHub with:
 5. **PR Review Process**
 
 - CI checks must pass (linting, type checking, tests)
-- All commits must be signed off (DCO)
 - At least one maintainer approval required
 - Address review feedback
 
@@ -267,7 +142,7 @@ Documentation improvements are always welcome! This includes:
 - Code comments and docstrings
 - README updates
 - Architecture documentation (docs/)
-- API documentation
+- Protocol documentation (docs/protocol/)
 - Tutorials and guides
 
 ## 🎯 Good First Issues

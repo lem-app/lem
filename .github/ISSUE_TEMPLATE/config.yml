@@ -21,4 +21,4 @@ contact_links:
 
   - name: Contributing guide
     url: https://github.com/lem-app/lem/blob/main/CONTRIBUTING.md
-    about: Dev setup, coding standards, and the DCO sign-off requirement.
+    about: Dev setup and coding standards.

@@ -1,4 +1,4 @@
-Lem - Local AI Infrastructure Manager
+Lem
 Copyright (c) 2025 Lem
 
 This product includes software developed by the Lem project
@@ -11,21 +11,15 @@ See LICENSE file for full license text.
 
 THIRD-PARTY SOFTWARE NOTICES
 
-This software depends on various open source projects. Their licenses
-are included in their respective packages and can be found in:
-- server/pyproject.toml (Python dependencies)
-- web/local/package.json (Local dashboard dependencies)
-- web/remote/package.json (Remote web app dependencies)
-- cloud/signaling/pyproject.toml (Signaling server dependencies)
-- cloud/relay/pyproject.toml (Relay server dependencies)
+Parts of this software are derived from BitBang
+(https://github.com/richlegrand/bitbang-cli and
+https://github.com/richlegrand/bitbang-server),
+Copyright (c) 2026 Rich LeGrand, used under the MIT License. Those files
+keep their MIT licence.
 
-Notable third-party components:
-- Harbor CLI (av/harbor) - Used for Docker container orchestration
-- Ollama - LLM runtime (integrated but not bundled)
-- Open WebUI - Web interface (integrated but not bundled)
-- FastAPI - Python web framework
-- React - JavaScript UI library
-- Tailwind CSS - CSS framework
+THIRD_PARTY_NOTICES.md records every imported and vendored file, the
+upstream commit it came from, and its licence. The licence texts are in
+third_party/.
 
-For a complete list of dependencies and their licenses, please refer
-to the dependency files listed above.
+Dependencies are listed in go.mod and web/dashboard/package.json; their
+licences are included in their respective packages.

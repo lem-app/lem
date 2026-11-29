@@ -6,8 +6,7 @@
 # the gates and harnesses, and the GitHub Actions used by CI.
 #
 # Updates are grouped so a week's worth of bumps arrives as a handful of PRs
-# rather than dozens. Note that Dependabot does not sign off its commits, so
-# the `dco` job in ci.yml skips dependabot[bot] by design.
+# rather than dozens.
 #
 # Playwright is pinned twice and the two must move together: `@playwright/test`
 # in e2e/tests and web/tests-runtime/tests, and the

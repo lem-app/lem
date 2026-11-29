@@ -105,8 +105,8 @@ Still open before any outside user:
 - Deployment (P7): nothing is deployed; `deploy/coturn` holds only a template.
 - Done 2026-11-28 with the owner's go-ahead: the legacy trees (`server/`, `cloud/`,
   `web/local`, `web/remote`) are removed and the pre-reorientation backlog is closed.
-  `README.md`, `CLAUDE.md`, `NOTICE` and `CONTRIBUTING.md` still describe the old stack
-  and await the owner's rewrite.
+  `README.md`, `CLAUDE.md`, `NOTICE` and `CONTRIBUTING.md` were rewritten for the new
+  stack the same day.
 - Tunnel v3's golden vectors (`protocol/tunnel-v3.json`) were removed with the legacy
   code and were NOT turned into hardening tests against the fork, contrary to decision 3
   and ADR-0001. They remain available at the tag `pre-reorientation` if that work is

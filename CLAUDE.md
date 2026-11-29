@@ -1,447 +1,140 @@
 # Claude Coding Standards for Lem
 
-**Purpose**: Essential coding standards for AI assistants and developers. Keep this concise for context efficiency.
+**Purpose**: the rules for AI assistants and developers working in this repository. Kept short on purpose.
 
-**Last updated**: 2025-11-15 (PT)
+**Last updated**: 2026-11-28
 
 ---
 
-## 🛠️ Tooling (Non-negotiable)
+## 🧱 What is here
 
-### Python: Use `uv` (NOT pip)
+| Path | What | Language |
+|---|---|---|
+| `cmd/lem`, `internal/agent/` | the agent | Go |
+| `cmd/lem-control`, `internal/cp/` | the control plane | Go |
+| `internal/control/web/` | browser runtime for resource frames | JavaScript (ES modules) |
+| `internal/protocol/`, `protocol/` | protocol code and shared test vectors | Go, JSON |
+| `web/dashboard/` | the dashboard | TypeScript, React |
+| `web/tests-runtime/` | browser-runtime suite against fakes | Playwright |
+| `e2e/` | end-to-end harness, **the merge gate** | Go probe, Playwright |
+
+One Go module at the repository root. Decisions: `docs/reorientation/PLAN.md` and `docs/adr/`.
+
+---
+
+## 📦 Containers only (non-negotiable)
+
+- **Never build or run the repo's code, upstream code or any installer on the host.** No
+  `go build`, `go test`, `pnpm install` or `node` on the host. Use the scripts below. They
+  build images and run in containers.
+- **No bind mount of `$HOME` or `~/.lem`.** The scripts do not use bind mounts. Get files into
+  a container through the build context or a `tar` stream.
+- The harness containers have no route out. Network access is allowed only while images build.
+
+---
+
+## 🛠️ Toolchain and commands
 
 ```bash
-# ✅ Correct
-uv sync
-uv add fastapi
-uv run pytest
-uv run lem-serve                 # local server (NOT uvicorn app.main:app)
+scripts/go-test.sh                  # Go: build, vet, node --test, go test (-race where race-clean)
+scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
 
-# ❌ Never use
-pip install fastapi
-python -m pytest
+# Dashboard: tsc -b, eslint, prettier --check, vitest, build, with no network
+docker build -f web/dashboard/Dockerfile -t lem-dashboard:local . \
+  && docker run --rm --network none lem-dashboard:local
+
+scripts/runtime-e2e.sh              # browser runtime against fakes
+scripts/runtime-mutations.sh        # each control removed: its spec must fail (slow)
+scripts/e2e.sh                      # merge gate: four lanes in parallel, about 20 min
+scripts/check-license-headers.sh
+scripts/fork-upstream.sh status     # imported files that differ from upstream
 ```
 
-**Install**: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **Node: `pnpm`, never npm or yarn** (`web/dashboard` pins `pnpm@10.34.9`). Lockfiles are
+  installed with `--frozen-lockfile`.
+- **Type check with `tsc -b`**, never a bare `tsc --noEmit`. The dashboard's `tsconfig.json` is
+  solution-style, and a bare `tsc --noEmit` checks zero files and exits 0.
+- Go: format with `gofmt`, and keep `go vet` clean.
 
 ---
 
-### Node.js: Use `pnpm` (NOT npm)
+## 💾 Disk hygiene
 
-```bash
-# ✅ Correct
-pnpm install
-pnpm add react
-pnpm run dev
+Disk on the dev machine is tight. Check `df -h /` before a harness run.
 
-# ❌ Never use
-npm install
-yarn add react
-```
-
-**Install**: `npm install -g pnpm` or `brew install pnpm`
+- Use the shared image tags (`lem-e2e/<name>:dev`, `lem-rt-<name>:local`, `lem-go-test:local`)
+  and Lem's own buildx builder `lem`. Create no per-run images or builders.
+- **Never run a global prune** (`docker system prune`, `docker builder prune`, `docker image prune`
+  without Lem's label). The scripts prune only what carries the `org.lem.harness` label and the
+  `lem` builder.
+- Leave nothing running. `scripts/e2e-clean.sh --dry-run`, then `scripts/e2e-clean.sh`,
+  removes everything the harnesses created, and nothing else.
 
 ---
 
-## 📜 License Headers (Required for All New Files)
+## 📜 License headers (every new source file)
 
-**IMPORTANT**: Every new source file MUST include an SPDX license header at the top.
+Every new `.go`, `.ts`, `.tsx`, `.js`, `.jsx` and script file starts with the AGPL SPDX header.
+For scripts, the shebang stays on line 1. Copy the header from any Lem file, e.g. `cmd/lem/main.go`:
 
-### Python Files (.py)
-
-```python
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2025 Lem
-#
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
-
-"""
-Module docstring goes here.
-"""
-import os
-```
-
-**Note**: If file has a shebang (`#!/usr/bin/env python3`), place it first, then the license header.
-
----
-
-### TypeScript/JavaScript Files (.ts, .tsx, .js, .jsx)
-
-```typescript
+```go
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 //
 // This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-import React from "react";
+// ... (the full 14-line block)
 ```
+
+**Exceptions, never "fixed":** files imported from BitBang keep their MIT licence, and vendored
+files listed in `third_party/vendored.sha256` keep theirs. Never add an AGPL header to them.
+Provenance for both is recorded in `THIRD_PARTY_NOTICES.md`.
 
 ---
 
-### Configuration Files (YAML, JSON, TOML, etc.)
+## 🧾 Patch-ledger rule (the BitBang fork)
 
-Configuration files generally do NOT need license headers (they're not code), but if you're creating a significant/complex config:
-
-```yaml
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2025 Lem
-```
+**Every change to an imported file is listed in `docs/fork/UPSTREAM.md`, with its reason, in the
+same commit.** An imported file is any path `scripts/fork-upstream.sh map` prints. A change
+without a ledger entry is incomplete. Upstream changes are pulled deliberately, never
+automatically. Moving a pin is its own reviewed change.
 
 ---
 
-## 🔒 Type Safety (Strict Mode Always)
+## 🔒 Code rules
 
-### Python: mypy strict + full type hints
-
-```python
-# ✅ Correct
-async def start_runner(runner_id: str, timeout: int = 300) -> dict[str, str]:
-    result: subprocess.CompletedProcess[str] = await run_command(...)
-    return {"status": "ok"}
-
-# ❌ Wrong - no types
-async def start_runner(runner_id, timeout=300):
-    result = await run_command(...)
-    return {"status": "ok"}
-```
-
-**Config**: Add to `pyproject.toml`:
-```toml
-[tool.mypy]
-strict = true
-```
-
-**Check**: `uv run mypy server/`
+- **TypeScript:** `strict`, no `any` (if one is unavoidable, add a comment saying why), no `!`
+  non-null assertion without a reason.
+- **Security controls:** every control has a test that fails without it. Plant the attack, watch
+  the test fail, then land the control. Security assertions start with `SECURE:` (Go probe) or
+  `[secure]` (Playwright).
+- **The end-to-end harness is the merge gate.** Green unit suites are not evidence the system
+  works.
+- **Dashboard UI:** Tailwind and the shadcn/ui components in `web/dashboard/src/components/ui`,
+  no hand-written CSS files. The build may reference no external origin.
 
 ---
 
-### TypeScript: strict mode + no implicit any
+## ✅ Before committing
 
-```typescript
-// ✅ Correct
-interface RunnerStatus {
-  id: string;
-  state: 'stopped' | 'running';
-}
-
-async function getRunner(id: string): Promise<RunnerStatus> {
-  const res = await fetch(`/v1/runners/${id}`);
-  return await res.json() as RunnerStatus;
-}
-
-// ❌ Wrong - no types
-async function getRunner(id) {
-  const res = await fetch(`/v1/runners/${id}`);
-  return await res.json();
-}
-```
-
-**Config**: `tsconfig.json` → `"strict": true`
-
-**Check**: `pnpm exec tsc -b --noEmit`
-
-> ⚠️ Both web apps use a **solution-style** `tsconfig.json` (`"files": []` plus
-> `references`). Plain `tsc --noEmit` type-checks **zero files** there and always
-> exits 0. Always use `tsc -b` (or `pnpm run type-check`).
+- [ ] License headers on new files, and none on imported or vendored ones
+- [ ] Patch-ledger entry for every changed imported file
+- [ ] Tests for new code; a failing-without-it test for every security control
+- [ ] `scripts/go-test.sh` and the dashboard checks pass. Also run `scripts/runtime-e2e.sh` and
+      `scripts/e2e.sh` when the runtime, agent or control plane changed
+- [ ] Nothing left running; no images outside the shared tags
 
 ---
 
-## 📝 Formatting & Linting
+## 🔗 Related docs
 
-### Python: ruff (replaces Black, isort, flake8)
-
-```bash
-uv run ruff format server/        # Format
-uv run ruff check server/         # Lint
-uv run ruff check --fix server/   # Auto-fix
-```
-
-**Config**: `pyproject.toml` → `[tool.ruff]` (see docs)
+- **Plan and status**: [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md)
+- **ADRs**: [`docs/adr/`](./docs/adr/)
+- **Wire messages**: [`docs/protocol/messages.md`](./docs/protocol/messages.md)
+- **Fork and patch ledger**: [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md)
+- **Harnesses**: [`e2e/README.md`](./e2e/README.md), [`web/tests-runtime/README.md`](./web/tests-runtime/README.md)
 
 ---
 
-### TypeScript: Prettier + ESLint
-
-```bash
-pnpm prettier --write .
-pnpm eslint .
-```
-
----
-
-## 🧪 Testing
-
-### Python: pytest (with coverage)
-
-```bash
-uv run pytest
-uv run pytest --cov=app --cov-report=term-missing
-```
-
-**Target**: >80% coverage for v0.1
-
----
-
-### TypeScript: Vitest
-
-```bash
-pnpm vitest
-pnpm vitest --coverage
-```
-
----
-
-## 🚫 Critical Anti-Patterns
-
-### Python
-
-```python
-# ❌ Never use Any without comment
-from typing import Any
-def process(data: Any) -> Any: ...
-
-# ❌ Never ignore type errors
-result = some_function()  # type: ignore
-
-# ❌ Never use bare except
-try:
-    do_something()
-except:  # Catches KeyboardInterrupt, SystemExit!
-    pass
-
-# ✅ Correct
-from typing import TypeVar
-T = TypeVar('T')
-def process(data: T) -> T: ...
-
-# ✅ Correct - handle specific errors
-try:
-    do_something()
-except SpecificError as e:
-    logger.error(f"Failed: {e}")
-    raise
-```
-
----
-
-### TypeScript
-
-```typescript
-// ❌ Never use any
-function process(data: any): any { ... }
-
-// ❌ Never use non-null assertion without good reason
-const value = maybeNull!.property;
-
-// ✅ Correct - use generics
-function process<T>(data: T): T { ... }
-
-// ✅ Correct - check null
-if (maybeNull === null) throw new Error('Null value');
-const value = maybeNull.property;
-```
-
----
-
-## 📂 File Organization
-
-### Python
-
-```
-server/app/
-├── main.py              # FastAPI app
-├── config.py            # pydantic-settings
-├── api/v1/              # Endpoints
-│   ├── health.py
-│   ├── runners.py
-│   └── clients.py
-├── drivers/             # Harbor wrappers
-│   └── harbor_wrapper.py
-└── models/              # Pydantic models
-    └── runner.py
-```
-
-**Import order** (enforced by ruff):
-1. Standard library
-2. Third-party
-3. Local
-
----
-
-### TypeScript/React
-
-```
-web/local/src/
-├── components/
-│   ├── RunnerCard.tsx
-│   └── RunnerCard.test.tsx
-├── hooks/
-│   └── useRunners.ts
-├── api/
-│   ├── client.ts
-│   └── types.ts
-└── lib/
-    └── utils.ts
-```
-
----
-
-## 🎨 UI & Styling
-
-### React: Tailwind CSS + shadcn/ui (NOT vanilla CSS)
-
-```typescript
-// ✅ Correct - use Tailwind utilities
-<div className="flex items-center gap-4 rounded-lg border p-4">
-  <Button variant="outline">Click me</Button>
-</div>
-
-// ✅ Correct - use shadcn components
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-
-// ❌ Wrong - vanilla CSS
-<div style={{ display: 'flex', gap: '16px' }}>
-  <button className="my-custom-button">Click me</button>
-</div>
-
-// ❌ Wrong - custom CSS files
-import './MyComponent.css'
-```
-
-**Setup**:
-```bash
-pnpm add -D tailwindcss postcss autoprefixer
-pnpm dlx shadcn-ui@latest init
-pnpm dlx shadcn-ui@latest add button card
-```
-
----
-
-## ✅ Pre-commit Checklist
-
-Before submitting code:
-
-- [ ] **License headers**: All new files have SPDX headers (see License Headers section)
-- [ ] Types: All functions have type annotations
-- [ ] Tests: New code has tests (>80% coverage)
-- [ ] Linting: `ruff check` / `eslint` passes
-- [ ] Formatting: `ruff format` / `prettier` applied
-- [ ] Type check: `mypy` / `tsc --noEmit` passes
-- [ ] No `Any`/`any` (unless commented why)
-
----
-
-## 📚 Quick Commands Reference
-
-```bash
-# Python (server/)
-uv sync                          # Install deps
-uv add fastapi                   # Add dependency
-uv run lem-serve                 # Run local server (binds + verifies posture)
-uv run pytest                    # Run tests
-uv run mypy server/              # Type check
-uv run ruff format server/       # Format
-uv run ruff check server/        # Lint
-
-# TypeScript (web/local/ or web/remote/)
-pnpm install                     # Install deps
-pnpm add react                   # Add dependency
-pnpm run dev                     # Dev server, loopback (local: 5174, remote: 5173)
-pnpm run dev:lan                 # Dev server bound to the LAN (opt-in)
-pnpm test                        # Run tests once (vitest run)
-pnpm run test:watch              # Run tests in watch mode
-pnpm exec tsc -b --noEmit        # Type check (NOT `tsc --noEmit` - see above)
-pnpm prettier --write .          # Format
-pnpm eslint .                    # Lint
-```
-
----
-
-## 🌍 Cross-Platform Standards
-
-Lem runs on **macOS, Linux, and Windows** (via WSL2). Always write platform-agnostic code.
-
-### Path Handling
-
-```python
-# ✅ Correct - cross-platform
-from pathlib import Path
-
-LEM_HOME = Path.home() / ".lem"
-HARBOR_SCRIPT = LEM_HOME / "harbor" / "harbor.sh"
-
-# ❌ Wrong - hardcoded Unix paths
-LEM_HOME = "/home/user/.lem"
-HARBOR_SCRIPT = f"{LEM_HOME}/harbor/harbor.sh"
-```
-
-### Platform Detection
-
-```python
-# ✅ Correct - use centralized module
-from app.config.platform import PLATFORM, DOCKER_SOCKET
-
-if PLATFORM == "macos":
-    # macOS-specific code
-    pass
-elif PLATFORM == "linux":
-    # Linux-specific code
-    pass
-
-# ❌ Wrong - scattered platform checks
-import platform
-if platform.system() == "Darwin":
-    pass
-```
-
-### Docker Socket
-
-```python
-# ✅ Correct - auto-detected
-from app.config.platform import DOCKER_HOST
-
-env = {"DOCKER_HOST": DOCKER_HOST}  # Works on all platforms
-
-# ❌ Wrong - hardcoded
-env = {"DOCKER_HOST": "unix:///var/run/docker.sock"}  # Linux only
-```
-
-**See:** [`docs/platform.md`](./docs/platform.md) for detailed cross-platform implementation guide.
-
----
-
-## 🔗 Related Docs
-
-- **Architecture**: [`docs/architecture.md`](./docs/architecture.md)
-- **API contracts**: [`docs/api.md`](./docs/api.md)
-- **Platform guide**: [`docs/platform.md`](./docs/platform.md)
-- **Testing**: [`docs/testing_checklist.md`](./docs/testing_checklist.md)
-- **Implementation guide**: [`docs/implementation_plan.md`](./docs/implementation_plan.md)
-- **Tunnel proxy spec**: [`docs/tunnel-proxy-spec.md`](./docs/tunnel-proxy-spec.md)
-
----
-
-and dont forget, YAGNI
+and dont forget, YAGNI: no scheduler, plugin system, public edge, native QUIC or own IdP.
 
 **End of Coding Standards** — Keep it short, keep it scanned.

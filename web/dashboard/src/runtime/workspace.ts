@@ -57,6 +57,9 @@ export class Workspace {
   private readonly api: Api;
   private readonly signaling: Signaling;
   private readonly userId: string;
+  private readonly ended = new AbortController();
+  /** Aborted by closeAll (sign-out): operations of this sign-in stop. */
+  readonly signal: AbortSignal = this.ended.signal;
 
   constructor(cfg: DashboardConfig, api: Api, signaling: Signaling, userId: string) {
     this.cfg = cfg;
@@ -157,6 +160,7 @@ export class Workspace {
 
   /** Sign-out: every frame goes, then the lock. */
   closeAll(): void {
+    this.ended.abort();
     for (const t of [...this.view.tabs]) this.close(t.id, 'signout');
     this.dropLock();
   }
