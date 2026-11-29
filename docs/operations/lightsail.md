@@ -453,7 +453,7 @@ the lock and shows as a failed `lem-renew.service` until the next run):
 ```sh
 tmux new -s lem-fresh                                         # then, inside it:
 sudo /opt/lem/deploy/bin/lem-renew --fresh; echo "exit $?"     # must end "a new certificate (...)" and exit 0
-# without tmux: sudo systemd-run --wait --collect /opt/lem/deploy/bin/lem-renew --fresh
+# without tmux: sudo systemd-run --wait --collect --pipe /opt/lem/deploy/bin/lem-renew --fresh
 ```
 
 Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`, which production
