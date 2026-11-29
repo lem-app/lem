@@ -31,7 +31,7 @@ import { MachineView } from '@/components/MachineView';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import type { DashboardConfig } from '@/lib/config';
+import type { DashboardConfig, Provider } from '@/lib/config';
 import { navigate, useRoute } from '@/lib/router';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
@@ -72,10 +72,19 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // Signing in again first finishes a logout that never reached the control
 // plane, with the old cookie, so the old session ends revoked (review 1, B2);
 // the retry is bound to that session (review 2).
-function SignedOut({ retryLogout, notice }: { retryLogout: () => Promise<LogoutOutcome>; notice?: string }) {
+// One button per configured provider (ADR-0007 §3.1); each account is that
+// provider's (iss, sub), never linked to another by email.
+function SignedOut({
+  retryLogout,
+  notice,
+  providers,
+}: {
+  retryLogout: () => Promise<LogoutOutcome>;
+  notice?: string;
+  providers: Provider[];
+}) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [busy, setBusy] = useState(false);
-  const href = signInUrl(location.pathname);
   return (
     <Card className="mx-auto mt-16 max-w-md">
       <CardHeader>
@@ -89,24 +98,32 @@ function SignedOut({ retryLogout, notice }: { retryLogout: () => Promise<LogoutO
             Signing out has not reached Lem yet. It will be retried before you sign in again.
           </Alert>
         )}
-        <Button asChild>
-          <a
-            href={href}
-            aria-disabled={busy}
-            onClick={(e) => {
-              if (!hasPendingLogout(localStorage)) return;
-              e.preventDefault();
-              setBusy(true);
-              void retryLogout().then((o) => {
-                setBusy(false);
-                setPending(o.kind === 'pending');
-                if (o.kind !== 'pending') location.assign(href);
-              });
-            }}
-          >
-            Sign in
-          </a>
-        </Button>
+        {providers.map((p) => {
+          const href = signInUrl(location.pathname, p.slug);
+          return (
+            <Button asChild key={p.slug}>
+              <a
+                href={href}
+                aria-disabled={busy}
+                onClick={(e) => {
+                  if (!hasPendingLogout(localStorage)) return;
+                  e.preventDefault();
+                  setBusy(true);
+                  void retryLogout().then((o) => {
+                    setBusy(false);
+                    setPending(o.kind === 'pending');
+                    if (o.kind !== 'pending') location.assign(href);
+                  });
+                }}
+              >
+                Sign in with {p.name}
+              </a>
+            </Button>
+          );
+        })}
+        <p className="text-xs text-neutral-600">
+          Your account&apos;s security is your provider&apos;s: turn on two-step verification there.
+        </p>
       </CardContent>
     </Card>
   );
@@ -270,7 +287,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
 
   if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
-  if (boot.state === 'signed-out') return <SignedOut retryLogout={retryLogout} notice={boot.notice} />;
+  if (boot.state === 'signed-out')
+    return <SignedOut retryLogout={retryLogout} notice={boot.notice} providers={cfg.providers} />;
   if (boot.state === 'error')
     return (
       <Alert variant="destructive" className="m-4">
@@ -278,7 +296,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       </Alert>
     );
   const ws = workspace.current;
-  if (ws === null) return <SignedOut retryLogout={retryLogout} />;
+  if (ws === null) return <SignedOut retryLogout={retryLogout} providers={cfg.providers} />;
   return (
     <SignedIn
       lem={{ cfg, api, signaling, session: boot.session, workspace: ws, signOut: () => signOutRef.current() }}

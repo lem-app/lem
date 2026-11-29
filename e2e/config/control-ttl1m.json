@@ -22,6 +22,20 @@
       "client_secret": "e2e-client-secret",
       "email_verified_trusted": true,
       "display_name": "Test IdP"
+    },
+    {
+      "slug": "github",
+      "kind": "github",
+      "issuer": "https://github.lem.test",
+      "endpoints": {
+        "authorize": "https://github.lem.test/login/oauth/authorize",
+        "token": "https://github.lem.test/login/oauth/access_token",
+        "api": "https://github.lem.test/api"
+      },
+      "client_id": "Iv23lie2eGITHUBAPP",
+      "client_secret": "e2e-github-client-secret",
+      "email_verified_trusted": true,
+      "display_name": "GitHub (fake)"
     }
   ]
 }

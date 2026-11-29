@@ -54,7 +54,7 @@ run's /24.
 
 | Service | What | Address |
 |---|---|---|
-| `certs` | one-shot: a throwaway CA and one leaf for `app.lem.test`, `*.u.lem.test`, `idp.lem.test`, `evil.test`, `turn.test`. The CA key is deleted once the leaf is signed | no network |
+| `certs` | one-shot: a throwaway CA and one leaf for `app.lem.test`, `*.u.lem.test`, `idp.lem.test`, `github.lem.test`, `evil.test`, `turn.test`. The CA key is deleted once the leaf is signed | no network |
 | `dns` | dnsmasq, no upstream; `*.lem.test` → `edge`, `evil.test`, `turn.test`; logs every query | .2 |
 | `dns-agent` | the same for the machines, but `*.lem.test` → `edge-agent` | .3 |
 | `edge` | nginx: TLS for the dashboard origin, the resource origins and the fake issuer; serves the hostile `evil.test` | .10 |
@@ -62,6 +62,7 @@ run's /24.
 | `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, coturn REST credentials (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
 | `coturn` | coturn from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)) and the run's /24 allowed as a peer | .12 |
 | `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice` and `bob` | .14 |
+| `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
 | `a-tmux`, `a-agent`, `a-app` | machine a (below), enrolled **interactively** | .21 |
 | `b-tmux`, `b-agent`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
 | `playwright` | the browser suite ([`tests/`](tests)): Chromium, Firefox, WebKit | .30 |

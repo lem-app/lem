@@ -62,7 +62,8 @@ func serving(t *testing.T) *cptest.Harness {
 		"test/lem-frame.test.mjs":         "// not served",
 	})
 	write(t, dash, map[string]string{"index.html": `<!doctype html><meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__">` +
-		`<meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__"><meta name="lem-build" content="__BB_BUILD__">dashboard`,
+		`<meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__"><meta name="lem-build" content="__BB_BUILD__">` +
+		`<meta name="lem-providers" content="__LEM_PROVIDERS__">dashboard`,
 		"assets/app-1a2b3c.js": "// app __BB_BUILD__"})
 	return cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
 }
@@ -106,6 +107,26 @@ func labelHosts(t *testing.T) (app, term string) {
 		t.Fatal(err)
 	}
 	return app, term
+}
+
+// The sign-in choices are spliced into index.html (ADR-0007 §3.1), one per
+// configured issuer, in order, with each display name escaped: a name is any
+// printable ASCII, and must not end the attribute.
+func TestProvidersSpliced(t *testing.T) {
+	rt, dash := t.TempDir(), t.TempDir()
+	write(t, rt, map[string]string{"lem-config.js": "//"})
+	write(t, dash, map[string]string{"index.html": `<meta name="lem-providers" content="__LEM_PROVIDERS__">`})
+	h := cptest.New(t, func(s *cptest.Setup) {
+		s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash
+		s.Config.Issuers[1].DisplayName = `Evil" onload="x()<b>&`
+	})
+	g := get(t, h, cptest.Host, "/", document)
+	want := `<meta name="lem-providers" content="[{&#34;slug&#34;:&#34;idp&#34;,&#34;name&#34;:&#34;IdP&#34;},` +
+		`{&#34;slug&#34;:&#34;other&#34;,&#34;name&#34;:&#34;Evil\&#34; onload=\&#34;x()\u003cb\u003e\u0026&#34;},` +
+		`{&#34;slug&#34;:&#34;gh&#34;,&#34;name&#34;:&#34;GitHub&#34;}]">`
+	if g.status != http.StatusOK || g.body != want {
+		t.Fatalf("SECURE: index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+	}
 }
 
 // ADR-0003 §9.2: each role's headers.

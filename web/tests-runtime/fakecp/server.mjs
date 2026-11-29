@@ -101,7 +101,8 @@ const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(j
 
 function splice(text) {
     return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
-        .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '');
+        .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '')
+        .replaceAll('__LEM_PROVIDERS__', '[{&quot;slug&quot;:&quot;fake&quot;,&quot;name&quot;:&quot;Fake CP&quot;}]');
 }
 
 function runtimeFile(name) {

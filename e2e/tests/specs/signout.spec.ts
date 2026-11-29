@@ -35,7 +35,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   const before = log('b-agent.log').length;
   const start = Date.now();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // The terminal's attachment on the host ended (the probe suite shows the
   // host closing on policy.revoke with no browser teardown at all).
   await expect.poll(() => log('b-agent.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
@@ -70,9 +70,9 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
     }, 50);
   });
   await t1.getByRole('button', { name: 'Sign out' }).click();
-  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
+  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
-  await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+  await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   const p = await probeSignedOut(context, app);
   await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
   expect(await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)).toEqual([null, null, null]);
@@ -113,7 +113,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status(), { message: SECURE }).toBe(401);
   const t2 = await context.newPage();
   await t2.goto(D);
-  await expect(t2.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible();
   await expect.poll(() => t2.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS), { timeout: 15_000 }).toEqual([null, null, null]);
   expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
 });

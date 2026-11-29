@@ -175,9 +175,10 @@ function must<T>(v: T | null): T {
 
 const localPath = (p: string): string => (/^\/(?![/\\])/.test(p) ? p : '/');
 
-/** Where sign-in starts; return_to is a path on this origin. */
-export function signInUrl(returnTo: string): string {
-  return `/auth/login?return_to=${encodeURIComponent(localPath(returnTo))}`;
+/** Where sign-in starts, at an issuer when one is named; return_to is a path on this origin. */
+export function signInUrl(returnTo: string, issuer?: string): string {
+  const at = issuer === undefined ? '' : `issuer=${encodeURIComponent(issuer)}&`;
+  return `/auth/login?${at}return_to=${encodeURIComponent(localPath(returnTo))}`;
 }
 
 /** Re-authentication for approvals (ADR-0002 §4 step-up). */

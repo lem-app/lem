@@ -66,14 +66,25 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
 
 // ---- sign-in ----------------------------------------------------------------
 
-/** Signs in through the dashboard's Sign in link and the fake issuer's chooser. */
-export async function signIn(page: Page, who: 'alice' | 'bob' = 'alice', returnTo = '/'): Promise<void> {
+/** The sign-in buttons the dashboard shows: one per configured issuer
+ * (e2e/config/control.json), the fake OIDC issuer and the fake GitHub. */
+export const PROVIDERS = { idp: 'Sign in with Test IdP', github: 'Sign in with GitHub (fake)' } as const;
+export type ProviderName = keyof typeof PROVIDERS;
+
+/** Signs in through the dashboard's sign-in button for a provider and that
+ * fake's chooser (alice and bob at the OIDC issuer, alice-gh at GitHub). */
+export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
   await page.goto(D + returnTo);
-  const link = page.getByRole('link', { name: 'Sign in' });
+  const link = page.getByRole('link', { name: PROVIDERS[provider] });
   await expect(link).toBeVisible();
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+}
+
+/** The session cookie's value in a context (it is HttpOnly: never in a page). */
+export async function sessionCookie(context: BrowserContext): Promise<string> {
+  return (await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value ?? '';
 }
 
 /** /v1/me, as the dashboard reads it. */

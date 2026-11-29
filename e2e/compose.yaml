@@ -143,6 +143,23 @@ services:
          {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
+  # The fake GitHub (ADR-0007): the same binary in its github mode, at
+  # https://github.lem.test behind the edge. Its accounts are GitHub
+  # accounts: a numeric id, a login, and addresses (alice-gh's primary one
+  # is Alice's, verified, so the same person is two Lem accounts).
+  github:
+    <<: *common
+    image: lem-e2e/fakeoidc:${E2E_TAG:-dev}
+    environment:
+      FAKE_KIND: github
+      FAKE_OIDC_CLIENT_ID: Iv23lie2eGITHUBAPP
+      FAKE_OIDC_CLIENT_SECRET: e2e-github-client-secret
+      FAKE_OIDC_USERS: >-
+        [{"id":1001,"login":"alice-gh","name":"Alice (GitHub)","emails":[{"email":"alice@lem.test","primary":true,"verified":true}]},
+         {"id":1002,"login":"bob-gh","name":"Bob (GitHub)","emails":[{"email":"bob@lem.test","primary":true,"verified":false}]}]
+    depends_on: { idp: { condition: service_started } }
+    networks: { e2e: { ipv4_address: "${E2E_NET}.15" } }
+
   # ---- machine a: enrolled interactively ------------------------------------
   a-tmux:
     <<: *machine-tmux
@@ -209,6 +226,7 @@ services:
       b-agent: { condition: service_started }
       coturn: { condition: service_started }
       idp: { condition: service_started }
+      github: { condition: service_started }
     networks: { e2e: { ipv4_address: "${E2E_NET}.30" } }
 
   probe:
@@ -228,4 +246,5 @@ services:
       b-app: { condition: service_started }
       coturn: { condition: service_started }
       idp: { condition: service_started }
+      github: { condition: service_started }
     networks: { e2e: { ipv4_address: "${E2E_NET}.31" } }

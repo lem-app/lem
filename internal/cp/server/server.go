@@ -111,8 +111,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	for _, kid := range withdrawn {
 		slog.Warn("cp: permit-signing key withdrawn; every machine's epoch was raised", "kid", kid)
 	}
+	providers := make([]serve.Provider, 0, len(cfg.Issuers))
+	for _, iss := range cfg.Issuers {
+		providers = append(providers, serve.Provider{Slug: iss.Slug, Name: iss.DisplayName})
+	}
 	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
-		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir})
+		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers})
 	if err != nil {
 		db.Close()
 		return nil, err
