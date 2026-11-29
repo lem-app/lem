@@ -160,16 +160,53 @@ of HMAC-SHA256(K, `user_id`), with K = HMAC-SHA256(TURN secret, "lem relay handl
 per user while the secret is (a rotation restarts coturn, which resets quotas, §6), so the quota
 keys on the user across every credential the user's apps could harvest. h hides the user ID, but it
 is a stable pseudonym in cleartext on UDP 3478 (`turns:` hides it); Synapse sends the user ID [W29].
+h is the **connecting** user's, not the machine owner's: with sharing later, a guest spends the
+guest's own quota.
+
+**The cap counts open connections, not relayed ones.** coturn counts every allocation a user holds,
+and each end of a connection allocates once per relay URL it is given, whatever path ICE then picks
+(H1). So the stage-1 changes are about what a connection costs as much as about the number:
+
+- the host gets STUN only unless the connection is relay-only [V `live/browser.go` `hostICE`]: an
+  `auto` connection costs the browser's allocations only, and the browser's relay still reaches a
+  host behind any NAT, as TURN permissions are per IP; only a host whose UDP is blocked needs relay
+  only, where it keeps its TURN entries;
+- the frame closes its connection on `pagehide` [V `lem-frame.js`]: Chromium deallocates on
+  `close()` but not when a page goes away with a connection open, which left 2-10 min of residue at
+  every reload or tab close (H2); the host then deallocates at once too, on the DTLS close;
+- a relay-only reconnect its host refuses is tried once more after 2 s [V `connection.ts`, 10]: after
+  a CP restart the old connections' allocations are counted off a second after the new ones are
+  asked for (H2).
+
+What a tab costs, with production's two relay URLs (`turn:` and `turns:` on 443, which the harness
+now lists too; H1): relay only 4 (pion at both ends), 5 with Chromium, which opens a second `turns:`
+allocation; `auto` at most the browser's 2 (pion), and in the harness Chromium logged none for
+`auto` tabs that went direct.
 
 | Setting | Value | Meaning |
 |---|---|---|
-| `user-quota` / `total-quota` | 8 / 24 | 2 connections per user with relay at once, **relayed or direct**: each end allocates once per relay URL whatever path ICE picks (H1), so with `turn:` and `turns:` a connection holds 4. 3 users at full concurrency, so one cannot deny the rest |
-| `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 10 MB/s out per user (H6: 9.96 MB/s). A relayed 100 MiB took 205 s each way (H4) |
-| `no-tcp-relay`, `max-allocate-lifetime` | on; 120 s (H2) | No RFC 6062 relaying; how long an abandoned allocation holds its user's quota, **up to 600 s**: coturn gives a Refresh that asks for less than 600 s (or none) 600 s [W27 `ns_turn_msg.c:1494-1510`, `ns_turn_server.c:2147-2150`]. A CP restart makes each relayed tab reconnect once (§9.2): with 2 relayed tabs the user's new connections fit only if the old ones' allocations are freed when the dashboard closes them, which H2 measures |
+| `user-quota` / `total-quota` | 16 / 160 | 8 `auto` tabs or 4 relay-only ones per user at once (3 relay-only in Chromium), with no reload residue. `total-quota` = `user-quota` × the users active at once (10 for the hosted alpha); at least 3 × `user-quota`, so one user cannot deny the rest, and under the relay port range (840) |
+| `max-bps` | 625,000 B/s (5 Mbit/s) | Per socket and direction [W27 `ns_ioalib_engine_impl.c:990-1050`]: ≤ 4 × `max-bps` per allocation in and out, so ≤ 20 MB/s out per user (H6: 19.8 MB/s). A relayed 100 MiB took 205 s each way (H4) |
+| `bps-capacity` | unset | It reserves `max-bps` per allocation and refuses past it: at 125 MB/s a hidden second admission limit of 200 allocations. `total-quota` and `max-bps` already bound the server's rate |
+| `no-tcp-relay`, `max-allocate-lifetime` | on; 120 s (H2) | No RFC 6062 relaying. How long an abandoned allocation holds its user's quota: coturn caps every Allocate at 120 s, but a Refresh that asks for less than 600 s, or for nothing, gets 600 s; only a request of 600 s or more is capped [W27 `ns_turn_msg.c:1494-1510`, `ns_turn_server.c:2147-2150`]. So **up to 600 s** after such a Refresh. A CP restart makes each relayed tab reconnect once (§9.2): with 2 relayed tabs the user's new connections fit only if the old ones' allocations are freed when the dashboard closes them, which H2 measures |
+
+**Per-user worst case** (review relay-stage1-1, from H6: 1.245 MB/s out per allocation, both
+directions driven; hours to the 900 GB stop count outbound plus the accepted inbound, about 2 × out):
+
+| `user-quota` | Out per user | Hours for one hostile user to reach the stop | Per day if the stop and the alarms both fail ($0.09/GB out) |
+|---|---|---|---|
+| 8 | ~10 MB/s | ~12.5 h | ~$78 |
+| 12 | ~15 MB/s | ~8.4 h | ~$116 |
+| **16** | **~20 MB/s** | **~6.3 h** | **~$155** |
+| 24 | ~30 MB/s | ~4.2 h | ~$232 |
+| 32 | ~40 MB/s | ~3.1 h | ~$310 |
+
+While the stop works the owner's cost is $0 in every row: the quota changes only how fast one user's
+hostile app can turn relay off for everyone for the month. For an allowlisted alpha, 16.
 
 **What stage 1 gives:** per-user concurrency and rate; a hostile app can deny relay only to its own
-user. **Not a monthly volume per user:** at 20 MB/s in and out, one user's app can use up the
-server's month in about 12.5 h, and relay is off for everyone until the owner acts (`disallow`, then
+user. **Not a monthly volume per user:** at 40 MB/s in and out, one user's app can use up the
+server's month in about 6.3 h, and relay is off for everyone until the owner acts (`disallow`, then
 a coturn restart), as the stop alarm and coturn's log show.
 
 **The byte stop and the alarms** bound cost in both stages. Every 5 minutes the self-check adds the
@@ -181,9 +218,9 @@ instance seeds its file from the console figure. `NetworkOut` alarms and Budgets
 
 | [E] | Stage 1 | Stage 2 (Appendix C) |
 |---|---|---|
-| One user's hostile app | Holds its user's 8 allocations; can use the server's month | Burns its own user's 20 GB in about 17 minutes |
+| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 17 minutes |
 | Relay denied to everyone | 3 users' apps together, or 1 app through the stop | 3 users' apps together |
-| The stop fails | ~$2,300 a month per hostile user (10 MB/s out), ~$7,000 for three, until the alarms are acted on | $0 while the meter works; else as stage 1 |
+| The stop fails | ~$155 a day per hostile user (20 MB/s out), ~$465 for three, until the alarms are acted on | $0 while the meter works; else as stage 1 |
 
 **Sign-up abuse.** A per-user cap is worth what an account costs: now the owner's `allow` (§7.2),
 so N is the allowlist. Before sign-up opens (§11.3), relay must cost more than an OIDC account: a
@@ -191,30 +228,28 @@ pool for new accounts, an allowance after an account age or a verified email, or
 
 **Measurements** on the pinned coturn (H7 at step 8): H1-H6 **gate step 8**, H3 every bump, H8-H10 R-8.
 
-| | Measures | Result, coturn 4.19.2 in the harness (R-6, 2026-11-28; one `turn:` URL, both ends pion) |
+| | Measures | Result, coturn 4.19.2 in the harness (R-6 and review relay-stage1-1, 2026-11-29; `turn:` and `turns:` on 443, as production; `user-quota` 16) |
 |---|---|---|
-| H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs | 2 per relay-only connection, and **2 per `auto` connection that went direct**, held while it is open: relay candidates are gathered whatever the path. So one user's 4 relay-only connections worked and the 5th failed cleanly (`connection.error` after 32 s; the 4 kept working); with `turns:` too, 4 per connection, so 2 and a 3rd fails. A credential freshly minted for the user at quota: 486; another user meanwhile got all 8. Across a CP restart, 2 relayed connections kept working, their allocations held, the handle unchanged. `SECURE:` `TestRelayQuotaPerUser` |
-| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime`. Also: a CP restart with one user's 2 relayed tabs open: does each tab's automatic reconnect get relay (the dashboard closes the old connection first; pion sends a zero-lifetime Refresh on close), or is the second refused until the old allocations expire (§11.2) | Closed by either end: given back within 4 s (both ends deallocate). Abandoned (`max-allocate-lifetime` 120): closed 1 min 58 s later before any Refresh, 2 min after a Refresh granted 120 s, **10 min** after one granted 600 s; pion's Refreshes (every 60 s) alternate 600 and 120. Tabs (the browser lanes' coturn logs): Firefox and WebKit deallocate (0 of 104 and 0 of 55 allocations expired); **Chromium does not**: 3 of its allocations expired, 2 at 120 s and 1 600 s after its last Refresh. The agent gives a closed page's allocations back about 20-30 s later, when ICE gives up. **CP restart with 2 relay-only tabs** (`relay-restart.spec.ts`): the dashboard closes each old connection and both ends deallocate at once (Chromium too: it frees on `close()`, not on a page close), but coturn counts a deallocated allocation off only 1 s later, and the reconnect allocates within that second, so old and new overlap. Firefox and WebKit: both tabs reconnected relayed. Chromium, at 8: the second tab's reconnect was refused (486 at both ends; held: the first tab's new 2, the 4 old ones still counted, 2 of the previous spec's pages at the agents) and stayed failed. With two relay URLs the overlap alone is 16 |
+| H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs | A relay-only connection holds **4** with pion at both ends (2 ends × 2 URLs); a Chromium relay-only tab 5 (it opens two `turns:` allocations). An `auto` connection holds the browser end's only: pion 2, Firefox 1 (UDP; it cannot trust the harness CA for `turns:`), Chromium none logged for tabs that went direct; the host none (STUN only). A browser on relay only reaches a STUN-only host. One user's relay-only connections at once: **4** (pion), the 5th failed cleanly (`connection.error` after 32 s), the 4 kept working; a credential freshly minted for the user at quota: 486; another user meanwhile got all 16. Across a CP restart, 2 relayed connections kept working, the handle unchanged. Peaks in the final gate's browser lanes: Chromium **14** (its CP-restart spec: 2 relay-only tabs at 5 each, old and new overlapping), Firefox 11, WebKit 8; no 486 and no expiry in any lane. Before (one URL, 8, the host on TURN for every connection): an `auto` connection held 2, the Chromium lane hit 8 and failed. `TestRelayQuotaPerUser` (`SECURE:`), `relay.spec.ts` |
+| H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime`. Also: a CP restart with one user's 2 relayed tabs open: does each tab's automatic reconnect get relay (the dashboard closes the old connection first; pion sends a zero-lifetime Refresh on close), or is the second refused until the old allocations expire (§11.2) | Closed by either end: given back within 4 s. **A page closed** with a relay-only tab: every allocation given back within about 1.5 s (spec: 5 s), now that the frame closes its connection on `pagehide`; without it Chromium kept 3 for 2-10 min and the host its own until ICE gave up (20-30 s). Abandoned allocations (one URL, `TestRelayAbandoned`): closed after 1 min 58 s with no Refresh, 2 min after a Refresh granted 120 s, **10 min** after one granted 600 s; pion's Refreshes alternate. **CP restart with 2 relay-only tabs:** the old connections are deallocated at once by both ends (Chromium on `close()` too), but counted off a second later while the reconnects allocate; at 16 both tabs reconnected relayed in all three browsers, with no 486 (Chromium peaked at 14 of 16). At 8 Chromium's second tab was refused and stayed failed; a refused relay-only reconnect is now tried once more after 2 s (`connection.ts`) |
 | H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay | Checked only at the first allocation, as on 4.6.2: on 1-minute credentials a relayed terminal still worked after 13 min, across Refreshes and a stale nonce (438) at 10 min (`TestTURNExpiry`) |
-| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs | 100 MiB relay-only, probe to agent: 205 s up, 207 s down, **0.51 MB/s** each way (82 % of `max-bps`; direct 41 MB/s). Firefox, 100 MB up and down: 6.6 min of the spec's 10 |
-| H5 | What rotating the secret without a restart ends | Not measured |
-| H6 | One user's harvested credentials: ≤ 8 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways | 8 allocations offered 20 MB/s in (2 × `max-bps` per socket, pion clients rather than `turnutils_uclient`): 4.98 MB/s out to the peer, 4.98 MB/s out to the clients, **9.96 MB/s out**, 1.25 MB/s per allocation. `SECURE:` `TestRelayEgressPerUser` (≤ 1.2 × 10 MB/s; 19.97 MB/s without `max-bps`) |
+| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs | 100 MiB relay-only, probe to agent: 203 s up, 199 s down, **0.52 MB/s** each way (83 % of `max-bps`; direct 46-51 MB/s). About 4 Mbit/s: fine for terminals, slow for bulk |
+| H5 | What rotating the secret without a restart ends | Not measured. A rotation changes every handle; allocations made before it keep running under the old ones (key and expiry are checked once), so a user can briefly hold up to twice the quota |
+| H6 | One user's harvested credentials: ≤ 16 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways | 16 allocations offered 40 MB/s in (2 × `max-bps` per socket, pion clients rather than `turnutils_uclient`): 9.80 MB/s out to the peer, 9.96 MB/s out to the clients, **19.77 MB/s out**, 1.24 MB/s per allocation. `SECURE:` `TestRelayEgressPerUser` (≤ 1.2 × 20 MB/s; 39.77 MB/s without `max-bps`) |
 | H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days | Step 8 |
 | H8-H10 | Stage 2: the meter against the byte-stop counter (forced-relay 100 MB); overshoot and time to kill (8 hostile allocations, 1 GB allowance, 1,500 B and 64 KB packets); mint to each end's first allocation (sizes `turn.ttl`), `cs` from the meter, final usage at SIGTERM | R-8 |
 
-**What H1 and H2 change (owner decision).** `user-quota` counts every open connection, not only
-relayed ones, so with both relay URLs a user's third open tab (a terminal, an app) gets no relay
-candidates: fine where direct works, a failed connection where it does not. And an abandoned
-allocation holds quota for up to 10 min, not 120-300 s; Chromium abandons one at every page close,
-and the agent holds a closed page's for 20-30 s. **8 is too tight for one harness user:** at 8, the
-Chromium lane's relay-only terminal spec failed (two 486s; 8 held: the agents' allocations of the
-previous spec's closed pages, and the spec's own close-and-reattach), while Firefox peaked at 6 and
-WebKit at 4; after the trunk merge its CP-restart spec failed the same way (H2). With `user-quota` 16 (an uncommitted run, before the merge) the Chromium lane passed, peaking at 12. Options: keep 8 and accept it for the
-closed alpha (the default here, nothing changed quietly); raise `user-quota` to 16 and
-`total-quota` with it, doubling what one hostile app holds and moves (20 MB/s out); or give an
-`auto` connection TURN entries only after a direct attempt fails, as the upstream does with its
-STUN-only first phase, which needs a second connection or an ICE restart (Lem never restarts ICE,
-Appendix C.1).
+**What H1 and H2 changed (review relay-stage1-1, accepted).** At 8, with the host on TURN for every
+connection and Chromium leaving allocations behind at every page close, the cap counted open
+connections at twice the harness's rate in production and failed the gate. Stage 1 therefore takes
+the three cost fixes above and `user-quota` 16 (`total-quota` 160). **Follow-ups**, not stage 1: one
+relay URL for `auto` (`turns:` only for relay only or a TLS retry); a "relay limit reached" message
+for a 486 instead of `connection.error` after about 30 s; relay only after a direct attempt fails
+(STUN-only first, as the upstream does; needs a second connection, as Lem never restarts ICE,
+Appendix C.1); a coturn pin Dependabot can see (§3.7). The extra agent allocation the review saw on
+every agent connection (new, released a second later, new again) was the specs' auto-then-relay-only
+switch: the auto connection's host allocation, released when the dashboard closed that connection;
+with the host on STUN for `auto` it is gone.
 
 ### 3.7 Versions and patching
 
@@ -236,8 +271,11 @@ deprecated (the attribute and the CLI are off by default; `no-cli` logs an error
 template too; no other option it sets changed.
 
 **Patching.** The maintainer bumps every digest monthly, and within 7 days of a CVE in an exposed
-component (coturn, nginx, the Go toolchain). Each bump passes `scripts/e2e.sh` before deploy;
-Dependabot can open the PRs [A]. OS updates never patch images. Unattended security updates install
+component (coturn, nginx, the Go toolchain). Each bump passes `scripts/e2e.sh` before deploy.
+Dependabot reads `FROM`/`image:` literals only, so it cannot see coturn's pin (`FROM
+${COTURN_IMAGE}` from `deploy/pins.env`): the coturn bump is manual, by editing that line, until a
+follow-up makes the pin visible to it; the images still named literally it can bump [A]. OS updates
+never patch images. Unattended security updates install
 without reboots; Docker runs with `live-restore: true`, so a `docker-ce` upgrade keeps containers
 running. The instance reboots in a weekly window when `/var/run/reboot-required` exists (Q7).
 
@@ -633,7 +671,9 @@ second environment or a second operator.
   another user allocates (probe). `TestTURNCredentials` changes from per connection to per user.
   *Done on `feat/relay-stage1`:* the handle, the values, `deploy/pins.env`, the tests
   (`internal/cp/turn`, `TestTURNHandlePerUser`, `TestRelayQuotaPerUser`, `TestRelayEgressPerUser`,
-  `TestCoturn`), H1-H4 and H6 (§3.6). *Left:* `turns:` on 443 in the harness, and H5.
+  `TestCoturn`, `relay.spec.ts`), `turns:` on 443 in the harness, the host on STUN for `auto`, the
+  frame's `pagehide` close, the refused-reconnect retry, `user-quota` 16, H1-H4 and H6 (§3.6).
+  *Left:* H5; Q6's text for the 16 row; Appendix C's figures, which still assume 8.
 
 ### 11.2 Code defect recorded for scheduling
 
