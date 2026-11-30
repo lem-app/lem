@@ -297,6 +297,54 @@ func TestDefaultControlPlane(t *testing.T) {
 	}
 }
 
+// failingEnroller returns err and enrols nothing.
+type failingEnroller struct{ err error }
+
+func (f failingEnroller) Enroll(context.Context, string) error { return f.err }
+
+// Only the states one step from done are ErrEnrollPending (lem install
+// exits 3): --no-enroll, no control plane, no terminal to confirm on. A
+// declined approver and every other enrollment error are ErrEnrollFailed
+// (exit 1), each with its reason; the decline says plainly what it means.
+func TestEnrollmentOutcomes(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		err     error
+		pending bool
+		want    string
+	}{
+		{"no terminal", install.ErrEnrollmentNeedsConsent, true, "One step is left"},
+		{"declined", install.ErrEnrollmentDeclined, false, "someone else saw it: do not try again until you know who"},
+		{"network", errors.New("enroll: dial tcp: connection refused"), false, "enrolling this machine failed: enroll: dial tcp: connection refused"},
+	} {
+		m := installtest.NewMachine(t)
+		in := m.Installer()
+		in.DefaultCP = "https://app.lem.gg"
+		in.Enroll = failingEnroller{c.err}
+		from := m.Release(spec("0.1.0"))
+		err := in.Install(ctx, install.InstallOptions{From: from})
+		if errors.Is(err, install.ErrEnrollPending) != c.pending || errors.Is(err, install.ErrEnrollFailed) == c.pending ||
+			!strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), m.L.CurrentBin()+" install --from "+from) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if m.Sys.Contains("enable --now lem-agent.service") {
+			t.Errorf("%s: the agent was started", c.name)
+		}
+	}
+}
+
+// N1: the printed command names install.sh's staging directory; when a
+// later run removed it, the way on is the install line again.
+func TestResumeWithTheStagingDirectoryGone(t *testing.T) {
+	m := installtest.NewMachine(t)
+	gone := filepath.Join(m.L.Lib(), ".staging-0123456789abcdef01234567")
+	err := m.Installer().Install(ctx, install.InstallOptions{From: gone, CP: cp})
+	if !errors.Is(err, install.ErrLayout) || !strings.Contains(err.Error(), "is gone") ||
+		!strings.Contains(err.Error(), "curl -fsSL https://lem.gg/install.sh | sh -s -- --cp "+cp) {
+		t.Fatalf("%v", err)
+	}
+}
+
 // I-07 and §6.3: each preflight refusal is typed and changes nothing.
 func TestPreflightRefusals(t *testing.T) {
 	for name, c := range map[string]struct {

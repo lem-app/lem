@@ -16,9 +16,12 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 	"testing"
 )
 
@@ -31,29 +34,37 @@ type console struct {
 	tty         *os.File  // the terminal the answers come from (for tcflush), nil when none
 	interactive bool      // false: no person at a terminal; every question is no
 	close       func()
+
+	reading atomic.Bool    // a question is waiting for its answer
+	exit    func(code int) // os.Exit; tests record it
 }
 
 // openConsole picks the terminal the person answers on:
 //
-//  1. stdin and stdout are both terminals: those.
-//  2. otherwise the process's controlling terminal, /dev/tty, opened
-//     read-write, if it is a terminal: the questions are written to it and
-//     the answers read from it, never from stdin. Under `curl … | sh`
-//     stdin is the script itself (install.sh hands lem install /dev/null),
-//     and under `printf yes | lem enroll` it is whatever was piped in:
-//     neither can answer a question, and nothing on stdin is ever read.
+//  1. stdin and stdout are the same terminal: that one.
+//  2. otherwise, when openTTY is given, the process's controlling
+//     terminal, /dev/tty, opened read-write, if it is a terminal: the
+//     questions are written to it and the answers read from it, never
+//     from stdin. Under `curl … | sh` stdin is the script itself
+//     (install.sh hands lem install /dev/null), and under
+//     `printf yes | lem enroll` it is whatever was piped in: neither can
+//     answer a question, and nothing on stdin is ever read. Two different
+//     terminals on stdin and stdout count as neither: the answer must come
+//     from where the question is shown.
 //  3. neither (CI, a service, `ssh host cmd` without -t, setsid): no
 //     terminal; not interactive, so every question is no and enrollment
 //     needs --expect-issuer and --expect-account.
 //
-// openTTY opens the controlling terminal (openControllingTTY in the
-// binary; tests pass a pseudo-terminal or a failure).
+// openTTY opens the controlling terminal (openControllingTTY for lem
+// install and lem enroll; nil for lem update and lem uninstall, which keep
+// the old rule; tests pass a pseudo-terminal or a failure).
 func openConsole(stdin io.Reader, stdout io.Writer, openTTY func() (*os.File, error)) *console {
-	if isTerminal(stdin) && isTerminal(stdout) {
-		f, _ := stdin.(*os.File)
-		return &console{in: stdin, out: stdout, tty: f, interactive: true, close: func() {}}
+	in, inOK := stdin.(*os.File)
+	out, outOK := stdout.(*os.File)
+	if inOK && outOK && isTerminal(in) && isTerminal(out) && sameTerminal(in, out) {
+		return newConsole(in, out, in, func() {})
 	}
-	none := &console{in: eofReader{}, out: stdout, interactive: false, close: func() {}}
+	none := &console{in: eofReader{}, out: stdout, interactive: false, close: func() {}, exit: os.Exit}
 	if openTTY == nil {
 		return none
 	}
@@ -67,7 +78,55 @@ func openConsole(stdin io.Reader, stdout io.Writer, openTTY func() (*os.File, er
 		_ = t.Close()
 		return none
 	}
-	return &console{in: t, out: t, tty: t, interactive: true, close: func() { _ = t.Close() }}
+	return newConsole(t, t, t, func() { _ = t.Close() })
+}
+
+func newConsole(in io.Reader, out io.Writer, tty *os.File, closeFn func()) *console {
+	c := &console{out: out, tty: tty, interactive: true, close: closeFn, exit: os.Exit}
+	c.in = &answerReader{r: in, c: c}
+	return c
+}
+
+// answerReader marks the time a question waits for its answer, so that an
+// interrupt then ends the process at once (interruptOn).
+type answerReader struct {
+	r io.Reader
+	c *console
+}
+
+func (a *answerReader) Read(p []byte) (int, error) {
+	a.c.reading.Store(true)
+	defer a.c.reading.Store(false)
+	return a.r.Read(p)
+}
+
+// flush discards what was typed on the terminal and not yet read, so that
+// nothing typed before a question (during a download, or a second "yes"
+// at the consent) answers it unread. Every question calls it first.
+func (c *console) flush() {
+	if c.tty != nil {
+		flushInput(c.tty)
+	}
+}
+
+// interruptOn ends the process when ctx is cancelled (Ctrl-C, SIGTERM)
+// while a question waits for its answer: a read from a terminal does not
+// see the cancellation, and the person would have to press Enter (which
+// answers no) to get out. The terminal's modes were never changed, so
+// there is nothing to restore; the line is ended so that the shell's
+// prompt starts on its own. Anything the run left half done is what an
+// interrupted install resumes (ADR-0005 §6.7).
+func (c *console) interruptOn(ctx context.Context) {
+	if !c.interactive {
+		return
+	}
+	go func() {
+		<-ctx.Done()
+		if c.reading.Load() {
+			fmt.Fprintln(c.out)
+			c.exit(130)
+		}
+	}()
 }
 
 // eofReader is the answer source without a terminal: nothing, ever. It

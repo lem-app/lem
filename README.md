@@ -40,8 +40,8 @@ plane, coturn, a fake OIDC provider and two agent machines on an isolated Docker
   [releases page](https://github.com/lem-app/lem/releases); how a release is built, signed and
   verified is in [`docs/release/README.md`](./docs/release/README.md). Installed with
   `curl -fsSL https://lem.gg/install.sh | sh`, run at a terminal, a machine is installed, enrolled
-  to the hosted service, `https://app.lem.gg` (you approve the code and type `yes`), and started in
-  one run; for your own control plane add `-s -- --cp https://your.host`
+  to the hosted service, `https://app.lem.gg` (you approve the code and type `yes`; it may then ask
+  whether to enable linger, so Lem keeps running after you log out), and started in one run; for your own control plane add `-s -- --cp https://your.host`
   ([`docs/operations/self-host.md`](./docs/operations/self-host.md)). Without a terminal it stops
   after installing and prints the one command that finishes it.
 - No sharing: every resource is visible to its owner only. Also not built: workspaces,

@@ -22,3 +22,7 @@ import "os"
 // flushInput does nothing off Linux: the alpha agent runs on Linux (and
 // WSL2); another platform needs its own tcflush before it ships.
 func flushInput(*os.File) {}
+
+// sameTerminal is unknown off Linux: stdin and stdout are not used as the
+// console, and the controlling terminal is (openConsole).
+func sameTerminal(_, _ *os.File) bool { return false }

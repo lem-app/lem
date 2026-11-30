@@ -179,11 +179,14 @@ names the control plane on one line before it enrols, and a machine already enro
 it is. A self-hosted control plane needs `--cp` (and `--ca-file`, which needs `--cp`, for a
 private CA; `docs/operations/self-host.md`). Run by a person at a terminal, `curl … | sh` does it
 all in one run: install, the enrollment code, the wait for approval, the `yes` (asked on the
-terminal, `/dev/tty`, since stdin is the script), and the agent started. Without a terminal (CI,
-`ssh host cmd` without `-t`) the enrollment needs `--expect-issuer` and `--expect-account`;
+terminal, `/dev/tty`, since stdin is the script; the question names the control plane), the agent
+started, and then, unless linger is already on or `--enable-linger` was passed, one more question:
+whether to enable linger. Every question discards what was typed before it. Without a terminal
+(CI, `ssh host cmd` without `-t`) the enrollment needs `--expect-issuer` and `--expect-account`;
 without them Lem is installed, the run says one step is left and prints the one command that
 finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and exits with status 3
-(ADR-0005 §6.2). `--no-enroll` installs without enrolling. If `~/.local/bin` is not on the shell's
+(ADR-0005 §6.2). A declined approver ("nothing was enrolled … if you did not approve the code
+yourself, someone else saw it") and any other enrollment error exit 1 with the reason. `--no-enroll` installs without enrolling. If `~/.local/bin` is not on the shell's
 `PATH` yet, the last line says so and gives the `export PATH=…` line.
 
 The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch

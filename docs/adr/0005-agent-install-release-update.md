@@ -219,17 +219,24 @@ S-2).
 
 Under `curl … | sh` stdin is the script, never a terminal. **[amended 2026-11-29, v0.1.1]** The
 terminal a person answers on may be the controlling terminal, `/dev/tty`, rather than stdin: when
-stdin and stdout are not both a terminal, `lem install` and `lem enroll` open `/dev/tty`
+stdin and stdout are not the same terminal, `lem install` and `lem enroll` open `/dev/tty`
 read-write and, if it is a terminal, show the code, the approver's identity and every question
 there and read the answers there, never from stdin (which `install.sh` replaces with `/dev/null`).
-So `curl … | sh` run by a person at a terminal installs, enrols and starts Lem in one run. The
-intent is unchanged: a person at this machine's terminal sees who approved and types `yes`. With
-no controlling terminal (CI, a service, `ssh host cmd` without `-t`, `setsid`) or one that cannot
-be opened read-write or is not a terminal, enrollment and linger are non-interactive, as before:
-without `--expect-issuer` and `--expect-account` the install stops at step 6, says Lem is
+So `curl … | sh` run by a person at a terminal installs, enrols and starts Lem in one run; after
+`yes` it may ask one more question there, whether to enable linger (none with `--enable-linger`).
+The consent question names the control plane's origin, the one thing in it known locally. Every
+question discards what was typed before it (tcflush, as the consent always did), and Ctrl-C at a
+question ends the run at once. `lem update` and `lem uninstall` keep the old rule (stdin and
+stdout a terminal, else every question is no), so that a script's `</dev/null` still means no.
+The intent is unchanged: a person at this machine's terminal sees who approved and types `yes`.
+With no controlling terminal (CI, a service, `ssh host cmd` without `-t`, `setsid`) or one that
+cannot be opened read-write or is not a terminal, enrollment and linger are non-interactive, as
+before: without `--expect-issuer` and `--expect-account` the install stops at step 6, says Lem is
 installed and one step is left, prints the one command that finishes it (absolute paths, the same
 release directory), and exits with status 3, which `install.sh` reports as that state, not as a
-failure. Safer paths: fetch `install.sh` from a pinned commit, or check it
+failure. Status 3 means only that (and `--no-enroll`, or no control plane at all); an approver
+not accepted at the terminal, or any other enrollment error, exits 1 with its reason. Safer
+paths: fetch `install.sh` from a pinned commit, or check it
 with `minisign -Vm install.sh -P <K>`, then run it. Wherever `install.sh` itself came from (lem.gg
 or GitHub, Q3), it fetches the release from GitHub (or a mirror named by `LEM_DOWNLOAD_URL`, which
 must be `https://`; integrity is the signature's).

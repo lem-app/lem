@@ -472,14 +472,19 @@ case_onecommand
 systemctl stop lemt-session >/dev/null 2>&1 || true
 }
 
-# on_tty ANSWER CMD: the shell command line CMD, as the user in a login
-# session, on a pseudo-terminal (script) that is its controlling
-# terminal, as a person's terminal is (the session's one: `su -c` itself
-# leaves none, which is also why as_user has no terminal). ANSWER is typed on that terminal
-# once the enrollment's consent question is on it. The terminal's output
-# goes to OUT; the status is CMD's.
+# on_tty CMD [PROMPT ANSWER]...: the shell command line CMD, as the user
+# in a login session, on a pseudo-terminal (script) that is its
+# controlling terminal, as a person's terminal is (the session's one: `su
+# -c` itself leaves none, which is also why as_user has no terminal). Each
+# ANSWER is typed on that terminal once its PROMPT (a fixed string) is on
+# it, in order, as a person answers what is asked. The terminal's output
+# goes to OUT; the status is CMD's (killed after 240 s: an unanswered
+# question shows as that).
+CONSENT='Type yes to give this account control of this machine through'
+LINGER='Enable linger, so Lem keeps running after you log out'
 on_tty() {
-  local answer="$1" cmd="$2" fifo=/var/tmp/lemt-tty.in pid rc killer
+  local cmd="$1" fifo=/var/tmp/lemt-tty.in pid rc killer
+  shift
   rm -f "$fifo"
   mkfifo -m 0600 "$fifo"
   exec 3<>"$fifo"
@@ -491,14 +496,17 @@ on_tty() {
   pid=$!
   (sleep 240; kill "$pid" 2>/dev/null) &
   killer=$!
-  for _ in $(seq 1 240); do
-    if grep -q 'Type yes to give this account control' "$OUT"; then
-      sleep 1
-      printf '%s\n' "$answer" >&3
-      break
-    fi
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.5
+  while [ $# -ge 2 ]; do
+    for _ in $(seq 1 480); do
+      if grep -qF -- "$1" "$OUT"; then
+        sleep 1
+        printf '%s\n' "$2" >&3
+        break
+      fi
+      kill -0 "$pid" 2>/dev/null || break 2
+      sleep 0.5
+    done
+    shift 2
   done
   wait "$pid"
   rc=$?
@@ -546,14 +554,15 @@ case_onecommand() {
 
   # SECURE: a terminal and piped stdin: the answer comes from the terminal
   # only. "yes" piped in, "no" typed: rejected, not enrolled.
-  on_tty no "printf 'yes\\nyes\\n' | $LIB/current/lem enroll --cp $cpo"
+  on_tty "printf 'yes\\nyes\\n' | $LIB/current/lem enroll --cp $cpo" "$CONSENT" no
   rc=$?
   check "SECURE: one command: yes piped, no typed at the terminal: rejected, not enrolled (rc $rc)" bash -c \
     "test $rc != 0 && test \"\$(grep -c 'enroll decision reject' $LOG)\" = $((rej0 + 1)) && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $acc0 && test ! -e $H/.local/state/lem/enrollment.json"
 
   # (c) The printed command, pasted verbatim at a terminal: enrols (yes
-  # typed), starts the agent, finishes the install.
-  if [ -n "$resume" ] && on_tty yes "$resume"; then
+  # typed), starts the agent, asks about linger (answered no here),
+  # finishes the install.
+  if [ -n "$resume" ] && on_tty "$resume" "$CONSENT" yes "$LINGER" n; then
     ok "one command: the printed command, pasted at a terminal, finishes the install"
   else
     bad "one command: the printed command, pasted at a terminal, finishes the install"
@@ -562,13 +571,16 @@ case_onecommand() {
   check "one command: ... enrolled to the harness control plane, accepted on the terminal, agent running 0.1.0" bash -c \
     "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
   check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
+  check "one command: ... the linger question came after yes on the same terminal; answered no, linger stays off" bash -c \
+    "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
   check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
 
   # (a) curl | sh at a terminal: stdin is the script, the controlling
-  # terminal is the person's: everything in one run.
+  # terminal is the person's: everything in one run. With --enable-linger,
+  # so the consent is the only question.
   as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
   mv "$H/.local/state/lem" "$H/.local/state/lem.resumed"
-  if on_tty yes "$piped"; then
+  if on_tty "$piped --enable-linger" "$CONSENT" yes; then
     ok "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
   else
     bad "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
@@ -579,7 +591,10 @@ case_onecommand() {
   check "one command: ... accepted once more, agent running" bash -c \
     "test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2))"
   check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
-  as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: the last uninstall"; dump 20; }
+  check "one command: ... --enable-linger: no linger question, linger on" bash -c \
+    "! grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U"
+  check "one command: ... the consent question names the control plane" bash -c "grep -qF '$CONSENT $cpo:' $OUT"
+  as_user "$LIB/0.1.0/lem" uninstall --yes --disable-linger || { bad "one command: the last uninstall"; dump 20; }
 }
 
 # R-10: a published release, downloaded by release-verify.yml and copied

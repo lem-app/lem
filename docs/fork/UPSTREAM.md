@@ -349,6 +349,20 @@ publish.go`, `internal/release/cmd/lem-release`, `scripts/release*`,
 `docker/release*.Dockerfile`, `docker/installer-test.Dockerfile`,
 `e2e/installer/`. No other imported file changes.
 
+### `feat(install): the hosted service is the default control plane`
+
+Reason: owner decision before v0.1.0 (ADR-0005 Q6, revised): without `--cp`,
+`lem enroll` and `lem install` enrol to `https://app.lem.gg`. This entry was
+missing from that change (merged in acc84c9) and is added with the
+one-command install that follows it.
+
+| Files | Change |
+|---|---|
+| `cmd/lem/main.go` | The usage text and doc comment: `lem enroll [--cp …]`, `lem install … [--cp ORIGIN [--ca-file F]] … \| --no-enroll`, and the line that without `--cp` the hosted service is used. |
+
+No other imported file changes; the one-command install (`cmd/lem/consent_terminal.go`, new)
+changes none.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

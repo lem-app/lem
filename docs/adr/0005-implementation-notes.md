@@ -824,8 +824,8 @@ again", and `lem install` alone answered "needs --from DIR".
   `setsid`) → `open` fails (ENXIO) → not interactive; `/dev/tty` not readable and writable → not
   interactive; something that is not a terminal in its place → refused and closed; `curl | sudo -u
   x sh` → the terminal is still the person's (sudo's own pty or the original one), which is the
-  intent; a process in the background reading the terminal is stopped by the kernel (SIGTTIN), not
-  answered.
+  intent; a process in the background is stopped by the kernel before it reads (SIGTTOU, from the
+  tcflush that precedes every question), not answered.
 - **Without a terminal**, `lem install` exits **3** (`exitEnrollPending`) with "Lem is installed.
   One step is left: …" and the one command that finishes it, on a line of its own:
   `<lib>/current/lem install --from <the same release directory> [--cp …] [--enable-linger]`.
@@ -858,4 +858,35 @@ again", and `lem install` alone answered "needs --from DIR".
   stdin → `TestConsentNeedsATerminalOrTheExpectFlags` fails ("SECURE: enrollment started without a
   terminal: exit 0, 1 starts"), with `TestConsoleSource` and
   `TestEnrollRefusesUnattendedWithoutBothFlags`. The lifecycle rows need systemd and run on GitHub
-  only (`installer.yml`); they have not run yet.
+  only (`installer.yml`).
+
+**Review one-command-install-1 (fix first): what changed.**
+
+- **B1.** The first GitHub run (46346828996) was red on all three distributions: rows (c) and (a)
+  hung on a second question after `yes`, linger, which the harness never answered. `on_tty` now
+  takes PROMPT ANSWER pairs and answers each when it appears: (c) answers linger `n` and checks
+  "Linger left off"; (a) passes `--enable-linger`, checks that no linger question came and linger
+  is on. The docs say a one-command install may ask about linger after `yes`.
+- **S1.** Every installer question (`termPrompter.Ask`: linger, downgrade, format change) discards
+  typed-ahead input on the terminal first (tcflush, and what `bufio` holds).
+  `TestQuestionsDiscardTypeAhead` (SECURE, a real pty): `y` typed ahead, then `n` at the question →
+  no.
+- **S2.** Exit 3 only for `--no-enroll`, no control plane, and no terminal to confirm on. The
+  approver not accepted here (`enroll.ErrDeclined`, an `ErrDenied`; the installer's
+  `ErrEnrollmentDeclined`) is `ErrEnrollFailed`, exit 1: "Nothing was enrolled: the account that
+  approved this machine's code was not accepted here. If you did not approve the code yourself,
+  someone else saw it: do not try again until you know who." Every other error is
+  `ErrEnrollFailed` with its reason. `TestEnrollmentOutcomes`, `TestInstallDeclinedEnrollment`.
+- **N3.** Stdin and stdout are used directly only when they are the same terminal device
+  (`fstat`, character device, same `st_rdev`); otherwise `/dev/tty`. `TestConsoleSource` case 6.
+- **N4.** The consent question names the origin: "Type yes to give this account control of this
+  machine through https://…: ".
+- **N5.** Ctrl-C (or SIGTERM) while a question waits ends the process with status 130 at once
+  (`console.interruptOn`; the terminal's modes were never changed). `TestInterruptAtAQuestion`.
+- **N6.** SIGTTOU, above.
+- **N7.** Decided: `lem update` and `lem uninstall` keep the old rule and never open `/dev/tty`
+  (`ttyOpenerFor`), so a script's `</dev/null` still means no; neither is run through `curl | sh`,
+  and both have flags for the unattended case (`--yes`, `--allow-downgrade` only with an
+  interactive yes). `TestConsoleSource` case 7.
+- **N1.** When the printed command's staging directory is gone, `lem install` says so and gives
+  the install line again (`stagingGone`). `TestResumeWithTheStagingDirectoryGone`.

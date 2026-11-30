@@ -44,7 +44,8 @@ var (
 	ErrRollbackFailed    = errors.New("the rollback did not become healthy either")
 	ErrRevoked           = errors.New("the owner removed this machine")
 	ErrNotConfirmed      = errors.New("not confirmed")
-	ErrEnrollPending     = errors.New("enrollment not completed")
+	ErrEnrollPending     = errors.New("enrollment not completed") // installed; one step left (lem install exits 3)
+	ErrEnrollFailed      = errors.New("enrollment failed")        // installed; the enrollment failed or was declined
 	ErrFetch             = errors.New("a release could not be fetched")
 )
 

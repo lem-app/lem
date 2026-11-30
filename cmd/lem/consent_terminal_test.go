@@ -16,7 +16,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -74,7 +76,7 @@ func TestConsoleSource(t *testing.T) {
 	// 1. stdin and stdout are a terminal: they are used, /dev/tty is not opened.
 	opened := false
 	c := openConsole(slave, slave, func() (*os.File, error) { opened = true; return nil, errors.New("x") })
-	if !c.interactive || c.in != io.Reader(slave) || opened {
+	if !c.interactive || source(c) != io.Reader(slave) || opened {
 		t.Fatalf("a terminal on stdin and stdout: interactive %v, opened /dev/tty %v", c.interactive, opened)
 	}
 
@@ -82,7 +84,7 @@ func TestConsoleSource(t *testing.T) {
 	// answers on it.
 	_, tty := newPTY(t)
 	c = openConsole(r, w, func() (*os.File, error) { return tty, nil })
-	if !c.interactive || c.in != io.Reader(tty) || c.out != io.Writer(tty) || c.tty != tty {
+	if !c.interactive || source(c) != io.Reader(tty) || c.out != io.Writer(tty) || c.tty != tty {
 		t.Fatal("piped stdin with a controlling terminal: not asked on /dev/tty")
 	}
 
@@ -117,10 +119,101 @@ func TestConsoleSource(t *testing.T) {
 		t.Fatal("a terminal on stdin only counted as a console")
 	}
 
+	// 6. stdin one terminal, stdout another (N3): not that pair; the
+	// controlling terminal, or nothing.
+	_, other := newPTY(t)
+	opened = false
+	if c := openConsole(slave, other, func() (*os.File, error) { opened = true; return nil, errors.New("ENXIO") }); c.interactive || !opened {
+		t.Fatal("two different terminals on stdin and stdout counted as one console")
+	}
+
+	// 7. lem update and lem uninstall never reach the controlling terminal
+	// (a script's </dev/null still means no); lem install does.
+	if ttyOpenerFor("update") != nil || ttyOpenerFor("uninstall") != nil || ttyOpenerFor("install") == nil {
+		t.Fatal("which commands may ask on /dev/tty")
+	}
+	if c := openConsole(r, w, ttyOpenerFor("update")); c.interactive {
+		t.Fatal("lem update asked on the controlling terminal")
+	}
+
 	// The binary's opener never opens a terminal from a test binary.
 	if f, err := openControllingTTY(); err == nil {
 		_ = f.Close()
 		t.Fatal("a test binary opened /dev/tty")
+	}
+}
+
+// source is the reader a console's answers come from.
+func source(c *console) io.Reader {
+	if a, ok := c.in.(*answerReader); ok {
+		return a.r
+	}
+	return c.in
+}
+
+// SECURE: an installer question (linger, downgrade, a format change) asked
+// on the terminal discards what was typed before it (S1): a "y" typed
+// ahead (a second yes at the consent, a key pressed during the download)
+// does not answer it unread.
+func TestQuestionsDiscardTypeAhead(t *testing.T) {
+	for _, typed := range []string{"n", "y"} {
+		master, tty := newPTY(t)
+		c := newConsole(tty, tty, tty, func() {})
+		p := &termPrompter{in: bufio.NewReader(c.in), out: c.out, interactive: true, flush: c.flush}
+		if _, err := master.Write([]byte("y\n")); err != nil { // typed ahead
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		go func() {
+			buf := make([]byte, 4096)
+			var seen strings.Builder
+			for !strings.Contains(seen.String(), "Enable linger? [y/N]") {
+				n, err := master.Read(buf)
+				if err != nil {
+					return
+				}
+				seen.Write(buf[:n])
+			}
+			time.Sleep(100 * time.Millisecond)
+			_, _ = master.Write([]byte(typed + "\n"))
+		}()
+		yes, err := p.Confirm("Enable linger?")
+		if err != nil || yes != (typed == "y") {
+			t.Fatalf("SECURE: typed ahead y, then %q at the question: answered %v (%v)", typed, yes, err)
+		}
+	}
+}
+
+// N5: Ctrl-C while a question waits on the terminal ends the process at
+// once (status 130); a cancellation while nothing is asked does not.
+func TestInterruptAtAQuestion(t *testing.T) {
+	_, tty := newPTY(t)
+	c := newConsole(tty, tty, tty, func() {})
+	exited := make(chan int, 1)
+	c.exit = func(code int) { exited <- code }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	c.interruptOn(ctx)
+	cancel()
+	select {
+	case code := <-exited:
+		t.Fatalf("exit %d with no question waiting", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	c.interruptOn(ctx)
+	go func() { _, _ = c.in.Read(make([]byte, 16)) }() // waits for an answer nobody types
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case code := <-exited:
+		if code != 130 {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl-C at a question did not end it")
 	}
 }
 

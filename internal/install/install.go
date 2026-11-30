@@ -55,6 +55,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if !filepath.IsAbs(opt.From) {
 		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
 	}
+	if err := in.stagingGone(opt); err != nil {
+		return err
+	}
 	rel, err := release.ReadDir(in.Keys, opt.From)
 	if err != nil {
 		return err
@@ -258,15 +261,40 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	finish := "To enrol it and start Lem, run this in a terminal:\n\n    " + s.resumeCommand(opt, explicit) +
 		"\n\n  (or add --expect-issuer URL --expect-account EMAIL to approve unattended)"
 	err = in.Enroll.Enroll(s.ctx, cp)
-	if errors.Is(err, ErrEnrollmentNeedsConsent) {
+	switch {
+	case errors.Is(err, ErrEnrollmentNeedsConsent):
 		return refuse(ErrEnrollPending, "Lem is installed. One step is left: enrolling this machine to "+cp+
 			" needs you at a terminal to confirm who approved it, and there is none here.", finish)
-	}
-	if err != nil {
-		return refuse(ErrEnrollPending, "Lem is installed, not enrolled: the enrollment did not complete ("+err.Error()+").",
-			strings.Replace(finish, "To enrol it", "To try again", 1))
+	case errors.Is(err, ErrEnrollmentDeclined):
+		// Not "one step left": someone approved this machine's code, and
+		// the account was refused here.
+		return refuse(ErrEnrollFailed, "Nothing was enrolled: the account that approved this machine's code was not accepted here.",
+			"If you did not approve the code yourself, someone else saw it: do not try again until you know who.\n"+
+				"Lem stays installed. To enrol later (with a new code), run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
+	case err != nil:
+		return refuse(ErrEnrollFailed, "Lem is installed, but enrolling this machine failed: "+err.Error(),
+			"To try again, run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
 	}
 	return s.in.step("enrolled")
+}
+
+// stagingGone: the printed resume command names install.sh's staging
+// directory, which a later lem install or install.sh run removes as a
+// leftover. Then the way on is the install line again (it fetches and
+// verifies the release afresh), not a bare "no such directory".
+func (in *Installer) stagingGone(opt InstallOptions) error {
+	if filepath.Dir(opt.From) != in.Layout.Lib() || !stagingRE.MatchString(filepath.Base(opt.From)) {
+		return nil
+	}
+	if _, err := os.Lstat(opt.From); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	line := "curl -fsSL https://lem.gg/install.sh | sh"
+	if opt.CP != "" {
+		line += " -s -- --cp " + shellQuote(opt.CP)
+	}
+	return refuse(ErrLayout, "the release directory "+opt.From+" is gone: a later lem install or install.sh run removed it",
+		"run the install line again, which fetches and verifies the release afresh:\n\n    "+line+"\n")
 }
 
 // resumeCommand is the one command that finishes this install, verbatim:

@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/enroll"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -66,7 +67,7 @@ func TestProductionWiringRefusesInTests(t *testing.T) {
 }
 
 func fakeDeps(m *installtest.Machine) depsFunc {
-	return func(io.Reader, io.Writer) (*installDeps, error) {
+	return func(io.Reader, io.Writer, string) (*installDeps, error) {
 		return &installDeps{
 			env: m.Env, euid: os.Geteuid(), self: m.L.CurrentBin(), keys: releasetest.KeySet(m.Key),
 			systemd: m.Sys, runner: m.Runner, host: m.Host, clock: m.Clock, prompt: m.Prompt,
@@ -170,6 +171,32 @@ func TestInstallPendingEnrollment(t *testing.T) {
 	args := strings.Fields(cmdline)[1:]
 	if code, out, stderr := lemWith(fakeDeps(m), args...); code != 0 || m.Sys.Running() != "0.1.0" {
 		t.Fatalf("the printed command: exit %d\n%s\n%s", code, out, stderr)
+	}
+}
+
+type declinedEnroller struct{}
+
+func (declinedEnroller) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
+
+// S2: a declined approver is a failure (exit 1) that says what it means,
+// not "one step is left" (exit 3); lem enroll's decline maps to it.
+func TestInstallDeclinedEnrollment(t *testing.T) {
+	m := installtest.NewMachine(t)
+	d := func(in io.Reader, out io.Writer, cmd string) (*installDeps, error) {
+		deps, err := fakeDeps(m)(in, out, cmd)
+		if err == nil {
+			deps.enroller = func(string, string, string) install.Enroller { return declinedEnroller{} }
+		}
+		return deps, err
+	}
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	code, out, stderr := lemWith(d, "install", "--release-dir", rel)
+	if code != 1 || !strings.Contains(stderr, "lem install: Nothing was enrolled") ||
+		!strings.Contains(stderr, "someone else saw it") || strings.Contains(out+stderr, "One step is left") {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, stderr)
+	}
+	if err := (&cliEnroller{}).mapErr(enroll.ErrDeclined); !errors.Is(err, install.ErrEnrollmentDeclined) {
+		t.Fatalf("lem enroll's decline: %v", err)
 	}
 }
 

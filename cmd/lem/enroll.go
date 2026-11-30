@@ -66,12 +66,17 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	con := openConsole(stdin, stdout, ttyOpener)
+	con.interruptOn(ctx)
 	defer con.close()
 	_, err = enroll.Run(ctx, con.enrollConfig(origin, dir, *issuer, *account, *tenant))
 	switch {
 	case errors.Is(err, enroll.ErrNeedExpect):
 		fmt.Fprintln(stderr, "lem enroll: no terminal to confirm the approver on: run it in a terminal, or pass both --expect-issuer and --expect-account")
 		return 2
+	case errors.Is(err, enroll.ErrDeclined):
+		fmt.Fprintln(stderr, "lem enroll: nothing was enrolled: the account that approved this machine's code was not accepted here.")
+		fmt.Fprintln(stderr, "  If you did not approve the code yourself, someone else saw it: do not try again until you know who.")
+		return 1
 	case err != nil:
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
@@ -99,17 +104,13 @@ var ttyOpener = openControllingTTY
 // typed-ahead input on it discarded before the question.
 func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account, tenant string) enroll.Config {
 	return enroll.Config{
-		CPOrigin:    origin,
-		Dir:         dir,
-		Hints:       hints(),
-		In:          c.in,
-		Out:         c.out,
-		Interactive: c.interactive,
-		Flush: func() {
-			if c.tty != nil {
-				flushInput(c.tty)
-			}
-		},
+		CPOrigin:      origin,
+		Dir:           dir,
+		Hints:         hints(),
+		In:            c.in,
+		Out:           c.out,
+		Interactive:   c.interactive,
+		Flush:         c.flush,
 		ExpectIssuer:  issuer,
 		ExpectAccount: account,
 		ExpectTenant:  tenant,
