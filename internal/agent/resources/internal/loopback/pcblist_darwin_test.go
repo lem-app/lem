@@ -21,9 +21,13 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,34 +82,71 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 	}
 }
 
-// pythonListener is a listener owned by user, from /usr/bin/python3 run
-// with sudo -n -u. It prints "ready <port>", then "accept" for each
+// TestDarwinForeignListenerHelper is the foreign listener: this test
+// binary, run as another user with sudo -n -u (startForeign). It listens
+// on LEM_HELPER_LISTEN, prints "ready <port>", then "accept" for each
 // connection, and exits when its stdin closes.
-const pythonListener = `
-import socket, sys, threading, os
-host = sys.argv[1]
-fam = socket.AF_INET6 if ":" in host else socket.AF_INET
-s = socket.socket(fam, socket.SOCK_STREAM)
-if fam == socket.AF_INET6:
-    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0 if host == "::" else 1)
-s.bind((host, 0))
-s.listen(8)
-print("ready", s.getsockname()[1], flush=True)
-threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-while True:
-    c, _ = s.accept()
-    print("accept", flush=True)
-    c.close()
-`
+func TestDarwinForeignListenerHelper(t *testing.T) {
+	host := os.Getenv("LEM_HELPER_LISTEN")
+	if host == "" {
+		t.Skip("helper process")
+	}
+	network, addr := "tcp4", host+":0"
+	switch host {
+	case "::":
+		network, addr = "tcp", "[::]:0" // dual-stack
+	case "::1":
+		network, addr = "tcp6", "[::1]:0"
+	}
+	l, err := net.Listen(network, addr)
+	if err != nil {
+		fmt.Println("listen:", err)
+		os.Exit(1)
+	}
+	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
+	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Println("accept")
+		_ = c.Close()
+	}
+}
+
+// helperBinary is a copy of this test binary that another user can run:
+// the go test build directory is private to this user.
+func helperBinary(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "lem-foreign-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	b, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "loopback.test")
+	if err := os.WriteFile(bin, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
 
 type foreignListener struct {
 	port    uint16
 	accepts chan struct{}
 }
 
-func startForeign(t *testing.T, user, host string) *foreignListener {
+func startForeign(t *testing.T, bin, user, host string) *foreignListener {
 	t.Helper()
-	cmd := exec.Command("sudo", "-n", "-u", user, "/usr/bin/python3", "-I", "-c", pythonListener, host)
+	cmd := exec.Command("sudo", "-n", "-u", user, "/usr/bin/env", "LEM_HELPER_LISTEN="+host,
+		bin, "-test.run=^TestDarwinForeignListenerHelper$", "-test.count=1")
 	cmd.Dir = "/"
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -117,7 +158,7 @@ func startForeign(t *testing.T, user, host string) *foreignListener {
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("sudo -u %s python3: %v", user, err)
+		t.Fatalf("sudo -u %s: %v", user, err)
 	}
 	t.Cleanup(func() {
 		_ = stdin.Close()
@@ -182,6 +223,7 @@ func TestSECUREDarwinForeignListener(t *testing.T) {
 		requireLive(t, "sudo -n -u %s: %v", user, err)
 	}
 	uid := lookupUID(t, user)
+	bin := helperBinary(t)
 	if uid == me {
 		t.Fatalf("LEM_TEST_FOREIGN_USER %s is this test's own uid %d", user, me)
 	}
@@ -192,7 +234,7 @@ func TestSECUREDarwinForeignListener(t *testing.T) {
 		{"::", "::1"},              // v6 wildcard
 		{"::1", "::1"},             // exact v6
 	} {
-		f := startForeign(t, user, x.host)
+		f := startForeign(t, bin, user, x.host)
 		ap := netip.AddrPortFrom(netip.MustParseAddr(x.dial), f.port)
 		tb, err := ReadTables("/proc")
 		if err != nil {
