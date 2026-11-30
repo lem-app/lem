@@ -56,7 +56,7 @@ import { WorkspaceView } from '@/components/WorkspaceView';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
-import { navigate, useRoute, type Route } from '@/lib/router';
+import { navigate, useRoute } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
@@ -216,15 +216,6 @@ function SignedOutNotices({ notice, pending, left }: { notice?: string; pending:
   );
 }
 
-const TITLES: Record<Route['name'], string> = {
-  machines: 'Machines',
-  machine: 'Machine',
-  enroll: 'Add a machine',
-  workspace: 'Workspace',
-  sessions: 'Sign-ins',
-  'not-found': 'Not found',
-};
-
 function NavLink({
   path,
   current,
@@ -269,9 +260,6 @@ function SignedIn({ lem }: { lem: Lem }) {
   const open = useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.tabs.length);
   const { user } = lem.session;
   const onWorkspace = route.name === 'workspace';
-  useEffect(() => {
-    document.title = `${TITLES[route.name]} · Lem`;
-  }, [route.name]);
   const nav = (
     <>
       <NavLink path="/" current={route.name === 'machines' || route.name === 'machine'} icon={Server}>
