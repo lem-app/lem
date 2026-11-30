@@ -293,6 +293,11 @@ check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x01000
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
   test "$(od -An -v -tx1 -N8 "$d/lem" | tr -d " \n")" = cffaedfe0c000001 &&
   tar -tvzf "$1/lem_0.1.0_darwin_arm64.tar.gz" --numeric-owner lem | grep -q "^-rwxr-xr-x 0/0 "' _ "$D1"
+check "darwin gate: a release build's install.sh refuses a Mac at once (macos_builds=no)" \
+  grep -qx $'\tmacos_builds=no' "$T/outA/install.sh"
+check "darwin: the test-key build's install.sh accepts a Mac, and differs only in that line" bash -c '
+  grep -qx "$(printf "\tmacos_builds=yes")" "$1/install.sh" &&
+  diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$D1" "$T/outTK"
 check "darwin: the Linux tarballs of that build are the same with or without LEM_TEST_DARWIN" bash -c '
   cmp -s "$1/lem_0.1.0_linux_amd64.tar.gz" "$2/lem_0.1.0_linux_amd64.tar.gz" && cmp -s "$1/lem_0.1.0_linux_arm64.tar.gz" "$2/lem_0.1.0_linux_arm64.tar.gz"' _ "$D1" "$T/outTK"
 

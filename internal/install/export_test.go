@@ -15,6 +15,8 @@
 
 package install
 
+import "context"
+
 // SetHook sets the step hook: called after each named step, an error
 // stops the run there as a crash would (I-02).
 func SetHook(in *Installer, f func(step string) error) { in.hook = f }
@@ -22,4 +24,10 @@ func SetHook(in *Installer, f func(step string) error) { in.hook = f }
 // Render exposes the unit renderer.
 func Render(name string, tmpl []byte, lemBin, tmuxBin string) ([]byte, error) {
 	return render(name, tmpl, renderValues{LemBin: lemBin, TmuxBin: tmuxBin})
+}
+
+// Fetch exposes lem update's download step (fetch.go), which every darwin
+// command reaching it refuses before it in phase 1.
+func Fetch(ctx context.Context, in *Installer, version string) (string, func(), error) {
+	return in.fetch(ctx, version, false)
 }

@@ -62,21 +62,13 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	la := filepath.Join(m.Home, "Library", "LaunchAgents")
-	agent, err := os.ReadFile(filepath.Join(la, "gg.lem.agent.plist"))
-	if err != nil {
-		t.Fatal(err)
+	// S2: no agent plist before enrollment. On macOS a placed plist is an
+	// enabled one: launchd would start (and respawn) the agent at the next
+	// login. Linux places the unit but enables it only once enrolled.
+	if _, err := os.Lstat(filepath.Join(la, "gg.lem.agent.plist")); err == nil {
+		t.Fatal("--no-enroll placed gg.lem.agent.plist")
 	}
-	vlem := filepath.Join(m.L.Lib(), "0.2.0", "lem")
 	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
-	for _, want := range []string{"<string>" + vlem + "</string><string>agent</string>", "<key>LEM_TMUX_SOCK</key><string>" + sock + "</string>",
-		"<key>LEM_TMUX_BIN</key><string>" + m.Tmux + "</string>", "<key>LEM_LOG_FILE</key><string>" + filepath.Join(m.Home, ".local/state/lem/agent.log") + "</string>"} {
-		if !strings.Contains(string(agent), want) {
-			t.Errorf("gg.lem.agent.plist lacks %s:\n%s", want, agent)
-		}
-	}
-	if strings.Contains(string(agent), "current/lem") {
-		t.Error("the agent plist names current/lem, not V/lem (ADR-0008 §6.2)")
-	}
 	tm := m.Read("Library/LaunchAgents/gg.lem.tmux.plist")
 	if !strings.Contains(tm, "<string>"+m.Tmux+"</string><string>-D</string><string>-S</string><string>"+sock+"</string>") &&
 		!strings.Contains(tm, "<string>"+sock+"</string>") {
@@ -93,7 +85,7 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("run/: %v %v", fi, err)
 	}
 	r := record(t, m)
-	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) || !contains(r.Dirs, la) || !r.has(filepath.Join(la, "gg.lem.agent.plist")) {
+	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) || !contains(r.Dirs, la) || !r.has(filepath.Join(la, "gg.lem.tmux.plist")) {
 		t.Fatalf("record: %+v", r)
 	}
 	// tmux is started, the agent not (no enrollment), nothing about linger.
@@ -221,7 +213,14 @@ func TestSECUREMacRun(t *testing.T) {
 			if m.Sys.Contains("enable --now") {
 				t.Fatalf("SECURE: bootstrapped over a planted run/: %v", m.Sys.Calls)
 			}
-			t.Logf("SECURE: planted run/ (%s) refused: %v", name, err)
+			// S1: nothing placed either. A plist in ~/Library/LaunchAgents is
+			// loaded at the next login, bootstrapped now or not.
+			for _, p := range []string{"Library/LaunchAgents/gg.lem.tmux.plist", "Library/LaunchAgents/gg.lem.agent.plist", ".local/lib/lem/current", ".local/bin/lem"} {
+				if _, err := os.Lstat(filepath.Join(m.Home, p)); err == nil {
+					t.Fatalf("SECURE: a refused run/ (%s) left %s", name, p)
+				}
+			}
+			t.Logf("SECURE: planted run/ (%s) refused, nothing placed: %v", name, err)
 		})
 	}
 }
@@ -241,6 +240,99 @@ func TestMacInstallEnrolled(t *testing.T) {
 	}
 	if !strings.Contains(m.Lines(), "macOS has no linger") || m.Sys.Contains("linger") {
 		t.Errorf("lifetime text, or a linger call:\n%s\n%v", m.Lines(), m.Sys.Calls)
+	}
+	// The agent's plist, placed now: V/lem and the three variables.
+	agent := m.Read("Library/LaunchAgents/gg.lem.agent.plist")
+	vlem := filepath.Join(m.L.Lib(), "0.2.0", "lem")
+	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
+	for _, want := range []string{"<string>" + vlem + "</string><string>agent</string>", "<key>LEM_TMUX_SOCK</key><string>" + sock + "</string>",
+		"<key>LEM_TMUX_BIN</key><string>" + m.Tmux + "</string>", "<key>LEM_LOG_FILE</key><string>" + filepath.Join(m.Home, ".local/state/lem/agent.log") + "</string>"} {
+		if !strings.Contains(agent, want) {
+			t.Errorf("gg.lem.agent.plist lacks %s:\n%s", want, agent)
+		}
+	}
+	if strings.Contains(agent, "current/lem") {
+		t.Error("the agent plist names current/lem, not V/lem (ADR-0008 §6.2)")
+	}
+	if !record(t, m).has(filepath.Join(m.Home, "Library/LaunchAgents/gg.lem.agent.plist")) {
+		t.Error("the agent plist is not recorded")
+	}
+}
+
+// S2: an enrolled run (after a --no-enroll one, as a user who stops at the
+// consent does) whose agent never becomes healthy takes the agent plist
+// back and boots the job out, so that nothing respawns from the next login.
+func TestMacUnhealthyAgentLeavesNoPlist(t *testing.T) {
+	m, in := macMachine(t)
+	from := macRelease(m, "0.2.0")
+	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatal(err)
+	}
+	m.Sys.Behave = func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} }
+	err := in.Install(ctx, install.InstallOptions{From: from, CP: cp})
+	if !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents/gg.lem.agent.plist")); err == nil {
+		t.Fatal("an unhealthy agent's plist was left to the next login")
+	}
+	if !m.Sys.Contains("stop gg.lem.agent.plist") {
+		t.Fatalf("the agent job was not booted out: %v", m.Sys.Calls)
+	}
+	if m.Read("Library/LaunchAgents/gg.lem.tmux.plist") == "" {
+		t.Fatal("the terminal server's plist went too")
+	}
+	// The next run places it again and starts it.
+	m.Sys.Behave = nil
+	if err := in.Install(ctx, install.InstallOptions{From: from}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if m.Read("Library/LaunchAgents/gg.lem.agent.plist") == "" || m.Sys.PID("gg.lem.agent.plist") == 0 {
+		t.Fatal("not started again")
+	}
+}
+
+// N6: the download step picks the tarball of this platform, so phase 2
+// does not inherit a linux/arm64 fetch on a Mac.
+func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
+	m, in := macMachine(t)
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatal(err)
+	}
+	rs := newReleaseServer(t, macRelease(m, "0.3.0"))
+	in.HTTP = rs.tls.Client()
+	in.Download = rs.tls.URL + "/rel"
+	dir, cleanup, err := install.Fetch(ctx, in, "")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	defer cleanup()
+	if _, err := os.Stat(filepath.Join(dir, "lem_0.3.0_darwin_arm64.tar.gz")); err != nil || !rs.requested("lem_0.3.0_darwin_arm64.tar.gz") || rs.requested("linux_arm64.tar.gz") {
+		t.Fatalf("fetched %v; requested %v", err, rs.paths)
+	}
+}
+
+// N4: on macOS the "restart pending" note names no lem update command,
+// which macOS refuses in phase 1.
+func TestMacTerminalsPendingNote(t *testing.T) {
+	m, in := macMachine(t)
+	from := macRelease(m, "0.2.0")
+	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatal(err)
+	}
+	// A user-edited tmux.conf, replaced on --force: the terminal server's
+	// files changed.
+	if err := os.WriteFile(filepath.Join(m.Home, ".config/lem/tmux.conf"), []byte("set -g mine on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
+	m.Out.Reset()
+	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true, Force: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatal(err)
+	}
+	out := m.Lines()
+	if !strings.Contains(out, "terminal server restart pending") || strings.Contains(out, "lem update") || !strings.Contains(out, "launchctl bootout gui/") {
+		t.Fatalf("note:\n%s", out)
 	}
 }
 

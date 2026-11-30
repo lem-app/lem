@@ -266,7 +266,15 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	}
 	defer confDir.close()
 	out := placed{}
-	for _, n := range s.in.Layout.templateNames() {
+	names := s.in.Layout.templateNames()
+	if s.in.Layout.darwin() {
+		// The agent's plist is placed by startAgent, once the machine is
+		// enrolled: on macOS a placed plist is an enabled one, which launchd
+		// starts at the next login (review macos-installer-1, S2), where on
+		// Linux the agent unit is placed but enabled only then.
+		names = []string{plistTmux, tmuxConf}
+	}
+	for _, n := range names {
 		d := unitDir
 		if n == tmuxConf {
 			d = confDir
@@ -278,6 +286,39 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 		out[n] = changed
 	}
 	return out, nil
+}
+
+// placeAgentPlist renders version v's gg.lem.agent.plist and puts it in
+// ~/Library/LaunchAgents (macOS only): the step that enables the agent,
+// taken once the machine is enrolled. It reports whether it wrote.
+func (s *session) placeAgentPlist(v, tmux string) (bool, error) {
+	tmpls, err := s.templates(v)
+	if err != nil {
+		return false, err
+	}
+	r, err := s.renderUnits(tmpls, v, "", tmux)
+	if err != nil {
+		return false, err
+	}
+	d, err := s.dirAt(s.in.Layout.UnitDir())
+	if err != nil {
+		return false, err
+	}
+	defer d.close()
+	return s.put(d, plistAgent, r[plistAgent], 0o644, keep, nil)
+}
+
+// unplace removes a LaunchAgent plist this installer wrote (its recorded
+// hash only), after a failure that must not leave it to the next login.
+func (s *session) unplace(name string) {
+	d, err := openDir(s.in.Layout.UnitDir())
+	if err != nil {
+		return
+	}
+	defer d.close()
+	if _, err := s.removeOurs(d, name); err != nil {
+		s.in.say("note: could not remove %s: %v", d.join(name), err)
+	}
 }
 
 // diff is a small line diff for reporting a user-edited file.

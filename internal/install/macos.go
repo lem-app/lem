@@ -18,6 +18,7 @@ package install
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -67,6 +68,16 @@ func errUpdateNotOnMacOS(cur, v string) error {
 
 // darwinReinstall is the way to a new version on macOS until then.
 const darwinReinstall = "to move to another version: lem uninstall --yes (the state directory, and so the enrollment, is kept), then run install.sh again"
+
+// darwinTerminalsPending is the "terminal server restart pending" note on
+// macOS, where lem update --restart-terminals is phase 2 (review
+// macos-installer-1, N4): the changed plist or tmux.conf takes effect at
+// the next login, or at once by booting the job out and in.
+func (in *Installer) darwinTerminalsPending() string {
+	return fmt.Sprintf("terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal), from a terminal outside Lem run:\n"+
+		"    launchctl bootout gui/%d/gg.lem.tmux; launchctl bootstrap gui/%d %s",
+		in.EUID, in.EUID, filepath.Join(in.Layout.UnitDir(), plistTmux))
+}
 
 // errNotOnMacOSYet refuses a command of phase 2.
 func errNotOnMacOSYet(what string) error {

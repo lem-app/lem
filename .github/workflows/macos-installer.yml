@@ -13,8 +13,8 @@
 #   §9.2), writes the guard's boot-bound marker, runs the installer's
 #   darwin tests natively, serves the releases over HTTPS on 127.0.0.1 and
 #   runs e2e/macos/install-test.sh: install.sh's macOS refusals, install.sh
-#   -> lem install --no-enroll with gg.lem.tmux running, gg.lem.agent
-#   bootstrapped next to it, a repair run, the phase-2 refusals, lem
+#   -> lem install --no-enroll with gg.lem.tmux running and no agent plist,
+#   then, with the fixture's enrollment, lem install starting gg.lem.agent next to it, a repair run, the phase-2 refusals, lem
 #   uninstall --yes, and install/uninstall again at once.
 #
 # The VM is disposable: the job uses sudo (the marker) and drives launchd as
@@ -152,6 +152,8 @@ jobs:
         run: |
           set -eu
           go build -trimpath -o "$RUNNER_TEMP/fixture" ./e2e/installer/fixture
+          mkdir -p "$RUNNER_TEMP/tls"
+          mkdir -p "$RUNNER_TEMP/tls"
           "$RUNNER_TEMP/fixture" gen-cert -dir "$RUNNER_TEMP/tls"
           nohup "$RUNNER_TEMP/fixture" serve -root "$RUNNER_TEMP/releases" -addr 127.0.0.1:8443 \
             -cert "$RUNNER_TEMP/tls/server.crt" -key "$RUNNER_TEMP/tls/server.key" -http 127.0.0.1:8080 \
@@ -162,10 +164,11 @@ jobs:
           done
           curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" https://127.0.0.1:8443/v0.1.0/lem-release.txt
 
-      - name: install.sh -> lem install --no-enroll, both LaunchAgents, lem uninstall (e2e/macos/install-test.sh)
+      - name: install.sh -> lem install (--no-enroll, then enrolled), both LaunchAgents, lem uninstall (e2e/macos/install-test.sh)
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
           LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
+          LEM_FIXTURE: ${{ runner.temp }}/fixture
         run: bash e2e/macos/install-test.sh "$RUNNER_TEMP/releases"
 
       - name: launchd state and logs

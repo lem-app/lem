@@ -215,6 +215,11 @@ darwin_tgz="lem_${V}_darwin_arm64.tar.gz"
 if [ "$darwin_listed" = 1 ]; then
   tarball "$OUT/$darwin_tgz" "$dd"
   names+=("$darwin_tgz")
+  # The release's install.sh then accepts a Mac (it refuses one at once
+  # otherwise): exactly its one macos_builds line changes.
+  [ "$(grep -cx $'\tmacos_builds=no' "$OUT/install.sh")" = 1 ] || die "install.sh has no single macos_builds=no line"
+  sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$OUT/install.sh"
+  [ "$(grep -cx $'\tmacos_builds=yes' "$OUT/install.sh")" = 1 ] || die "install.sh: macos_builds was not set"
 else
   tarball "$W/$darwin_tgz" "$dd"
   echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0, ADR-0008 §11): $(sha256sum <"$W/$darwin_tgz" | cut -c1-64)"

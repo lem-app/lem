@@ -48,6 +48,39 @@ agent does not embed.
 - **The `--enable-linger` and `--disable-linger` flags are refused inside `internal/install`**
   (`ErrNotOnMacOS`), so the refusal is tested in the Linux lane; the help text is unchanged.
 
+## After review macos-installer-1
+
+- **S1:** `run/` is created and checked right after the units verify, before `current` and before
+  any plist is placed. A refusal leaves no plist, no `current` and no `~/.local/bin/lem`, which
+  `TestSECUREMacRun` asserts. A fresh install whose `EnableNow(gg.lem.tmux)` fails takes the tmux
+  plist back. On macOS a plist in `~/Library/LaunchAgents` is loaded at the next login whether this
+  run bootstraps it or not.
+- **S2:** `gg.lem.agent.plist` is placed only in `startAgent`, once the machine is enrolled, as Linux
+  enables its agent unit only then. `--no-enroll` leaves no agent plist. A run that placed the plist
+  where there was none, and whose agent does not start or become healthy, boots the job out and
+  removes the plist. Revoked is the exception: the agent exits on its own there.
+  `TestMacUnhealthyAgentLeavesNoPlist` covers this.
+- **N1:** the gate has a compiled half, `release.DarwinReleased = false`.
+  - `lem-release manifest` lists a darwin tarball only from a test-key build, whose lem pins test
+    key A.
+  - `lem-release verify` refuses any manifest that lists one. That is the publish path.
+  - `TestDarwinGate` covers both. Phase 3 flips both `DARWIN_IN_RELEASE` and `DarwinReleased`.
+- **N2:** `install.sh` carries `macos_builds=no`, and on a Mac it stops at once with "macOS support
+  is coming; no macOS build in this release". `package.sh` sets `yes` in a release that lists the
+  darwin tarball, so the macOS job's test releases run the darwin path. `release-test.sh` checks
+  both forms.
+- **N3:** the macOS job installs with `LEM_VERIFIER=minisign`, and a manifest altered after signing
+  is refused there.
+- **N4:** the "terminal server restart pending" note on macOS names launchctl bootout and bootstrap,
+  not `lem update`. The health check's reasons name the plist.
+- **N6:** `fetch.go` selects the tarball by GOOS (`TestMacFetchPicksTheDarwinTarball`).
+- **N5, a phase-1 limit:** "inside Lem" on macOS rests on `TMUX` alone. A shell in a Lem pane with
+  `TMUX` unset or rewritten (`env -u TMUX`, `sudo -u`, another spelling of the socket path) is not
+  detected. `lem uninstall --yes` then boots out `gg.lem.tmux`, gets SIGHUP with its pane, and dies
+  before the plists and `V/` are removed; the plists reload at the next login, and a second
+  `lem uninstall` from outside Lem finishes the job. Phase 2 (P2.3) replaces this with process
+  ancestry: refuse when an ancestor PID (`kern.proc`) is the `gg.lem.tmux` row's PID.
+
 ## Phase 1 limits (refused with "not on macOS yet", `ErrNotOnMacOS`)
 
 `lem update` in every form (also `--check` and `--rollback`), `lem install` over another installed
@@ -59,15 +92,27 @@ check at 60 s instead of being reported as revoked.
 
 ## What the macOS job proves, and what it does not
 
-It proves, on a GitHub-hosted `macos-15` VM: the real pipeline's darwin tarball verifies and installs
-through `install.sh` with minisign; `gg.lem.tmux` is bootstrapped into `gui/<uid>`, runs Homebrew's
-tmux on `run/tmux.sock` and serves a session; the plists lint and name `V/lem` and the three
-variables; `gg.lem.agent` loads next to it; a repair run leaves the tmux PID alone; the phase-2
-refusals; `lem uninstall` leaves both jobs gone the moment it returns (the bootout poll) and HOME as
-before; and a bootstrap straight after the bootout succeeds. With the runtime half in the tree it
-also checks that the agent wrote `LEM_LOG_FILE`.
+It proves, on a GitHub-hosted `macos-15` VM:
+
+- **install.sh on a Mac:** the tree's `install.sh` stops at once. The test release's darwin tarball
+  verifies through `install.sh` with minisign, forced; a manifest altered after signing is refused.
+- **The terminal server:** `gg.lem.tmux` is bootstrapped into `gui/<uid>`, runs Homebrew's tmux on
+  `run/tmux.sock`, and serves a session.
+- **Before enrollment:** there is no agent plist.
+- **Once the fixture's enrollment is in place:** `lem install` places `gg.lem.agent.plist` (lints,
+  `V/lem`, the three variables) and bootstraps it, so both jobs are loaded.
+  - With the runtime half (#123) in the tree, the health check passes and the agent writes
+    `LEM_LOG_FILE`.
+  - Without it, the agent exits at start, and the job checks that the failed health check takes the
+    agent's plist back.
+- **The rest of the lifecycle:**
+  - a repair run leaves the tmux PID alone;
+  - the phase-2 refusals hold;
+  - `lem uninstall` leaves both jobs gone the moment it returns (the bootout poll), and HOME as
+    before;
+  - a bootstrap straight after the bootout succeeds.
 
 It cannot show: TCC prompts or EPERM for a pane (the image has SIP off and pre-grants Full Disk
 Access), the Local Network alert, Background Items as a user sees them, a logout, a reboot, or an
-enrolled agent (no control plane on the runner yet: phase 3). Those stay on P1.10's manual
-checklist.
+agent connected to a real control plane (none on the runner yet: phase 3). Those stay on P1.10's
+manual checklist.

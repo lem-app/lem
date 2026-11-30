@@ -37,7 +37,7 @@
 # session for this user (launchctl print gui/<uid>), and tmux and minisign
 # from Homebrew (brew install tmux minisign): the system openssl is LibreSSL,
 # which cannot verify the signature. No release carries a macOS build before
-# ADR-0008 phase 3.
+# ADR-0008 phase 3: until then this script says so on a Mac and stops.
 #
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
@@ -107,6 +107,12 @@ main() {
 
 	releases='https://github.com/lem-app/lem/releases'
 
+	# Whether this install.sh's release has a macOS build (ADR-0008): no
+	# until phase 3. scripts/release/package.sh sets yes in a release that
+	# lists the darwin tarball (DARWIN_IN_RELEASE, or a test-key build for
+	# the macOS CI job), so a Mac is told at once rather than after brew.
+	macos_builds=no
+
 	say() { printf 'lem install.sh: %s\n' "$*" >&2; }
 	die() {
 		say "$*"
@@ -159,6 +165,7 @@ main() {
 		# ADR-0008 §2, §12 Q1, Q2: Apple silicon only (not under Rosetta,
 		# where uname -m says x86_64), macOS 15 or later.
 		goos=darwin goarch=arm64
+		[ "$macos_builds" = yes ] || die "macOS support is coming; no macOS build in this release"
 		[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ] ||
 			die "this shell runs under Rosetta (x86_64 emulation): Lem on macOS is for Apple silicon, run natively (arch -arm64 /bin/sh)"
 		[ "$mach" = arm64 ] || die "Lem on macOS is for Apple silicon (arm64) only; this Mac is $mach"

@@ -247,6 +247,9 @@ func manifest(args []string) error {
 			if err := checkTarball(filepath.Join(*dir, n), "darwin", "arm64", *units); err != nil {
 				return err
 			}
+			if err := darwinGate(filepath.Join(*dir, n)); err != nil {
+				return err
+			}
 		}
 	}
 	if !arches["amd64"] || !arches["arm64"] {
@@ -296,6 +299,44 @@ func checkTarball(path, goos, arch, units string) error {
 // a binary pinning it accepts releases anyone can sign). A test checks the
 // literal against the key file.
 const testKeyA = "RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn"
+
+// ErrDarwinGate: a darwin tarball where none may be before ADR-0008 phase 3.
+var ErrDarwinGate = errors.New("the darwin gate")
+
+// darwinGate: before ADR-0008 phase 3 (release.DarwinReleased false) a
+// manifest may list a darwin tarball only for a test-key build, whose lem
+// pins test key A (a static byte check, as checkPins does): the macOS CI
+// job's test releases. A release build's is refused.
+func darwinGate(path string) error {
+	if release.DarwinReleased {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	a, err := release.OpenArchiveFor(f, "darwin", "arm64")
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	var bin []byte
+	if err := a.Extract(func(e release.Entry, r io.Reader) error {
+		if e.Name != "lem" {
+			return nil
+		}
+		var err error
+		bin, err = io.ReadAll(io.LimitReader(r, release.MaxArchive+1))
+		return err
+	}); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if !bytes.Contains(bin, []byte(testKeyA)) {
+		return fmt.Errorf("%w: %s is a release build's, and no release lists a darwin tarball before ADR-0008 phase 3 (release.DarwinReleased; only a lem_testkeys build may, for the macOS CI job)",
+			ErrDarwinGate, filepath.Base(path))
+	}
+	return nil
+}
 
 // ErrPins: a tarball's lem does not pin the release key, or pins a test key.
 var ErrPins = errors.New("a shipped lem does not pin exactly the release key")
@@ -401,8 +442,12 @@ func verify(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	// A darwin tarball, when the manifest lists one, pins the key too.
+	// A darwin tarball, when the manifest lists one: none may be published
+	// before ADR-0008 phase 3; after it, it pins the key too.
 	if f, err := rel.TarballFor("darwin", "arm64"); err == nil {
+		if !release.DarwinReleased {
+			return fmt.Errorf("%w: the manifest lists %s, and no release carries a darwin tarball before ADR-0008 phase 3 (release.DarwinReleased)", ErrDarwinGate, f.Name)
+		}
 		if err := checkPins(filepath.Join(dir, f.Name), "darwin", "arm64", ks); err != nil {
 			return err
 		}
