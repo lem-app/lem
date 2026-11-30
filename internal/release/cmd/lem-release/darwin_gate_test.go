@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -122,6 +123,10 @@ func TestDarwinGateInstallScript(t *testing.T) {
 		"macos_builds=yes": installScript(pin, "yes"),
 		"no such line":     "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n}\nmain \"$@\"\n",
 		"not indented":     strings.Replace(installScript(pin, "no"), "\tmacos_builds=no", "macos_builds=no", 1),
+		// S1 (review macos-phase2-1): the no line, then a yes.
+		"no, then yes":    strings.Replace(installScript(pin, "no"), "\tmacos_builds=no\n", "\tmacos_builds=no\n\tmacos_builds=yes\n", 1),
+		"no, then a ${=}": strings.Replace(installScript(pin, "no"), "\tmacos_builds=no\n", "\tmacos_builds=no\n\t: ${macos_builds=yes}\n", 1),
+		"no twice":        strings.Replace(installScript(pin, "no"), "\tmacos_builds=no\n", "\tmacos_builds=no\n\tmacos_builds=no\n", 1),
 	} {
 		err := verify([]string{"-pub", pubFile(t, k), signedDirScript(t, k, pin, pin, script)}, &out)
 		if !errors.Is(err, ErrDarwinGate) {
@@ -138,9 +143,12 @@ func TestDarwinGateOwnersAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every assignment, indented, exported or readonly too (review
+	// macos-phase2-1, N5), not only the one in column 0.
+	assign := regexp.MustCompile(`^\s*((export|readonly|local|declare)\s+)?DARWIN_IN_RELEASE=`)
 	var got []string
 	for _, l := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(l, "DARWIN_IN_RELEASE=") {
+		if assign.MatchString(l) {
 			got = append(got, l)
 		}
 	}

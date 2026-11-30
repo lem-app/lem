@@ -77,12 +77,15 @@ func TestDarwinHostExe(t *testing.T) {
 }
 
 // Ancestry (ADR-0008 §6.1, P2.3), live: this process's parent first, and
-// Detached true only for a process that called setsid (a child of this test
-// binary, run once with Setsid and once without).
+// Detached true only for a process that called setsid and has no pipe on
+// fds 0-2 (children of this test binary, in three shapes).
 func TestDarwinHostAncestry(t *testing.T) {
-	if os.Getenv("LEM_TEST_ANCESTRY_CHILD") == "1" {
+	if res := os.Getenv("LEM_TEST_ANCESTRY_CHILD"); res != "" {
 		pids, err := DarwinHost{}.Ancestors()
-		fmt.Printf("detached=%v parent=%v err=%v\n", DarwinHost{}.Detached(), len(pids) > 0 && pids[0] == os.Getppid(), err)
+		line := fmt.Sprintf("detached=%v parent=%v err=%v\n", DarwinHost{}.Detached(), len(pids) > 0 && pids[0] == os.Getppid(), err)
+		if werr := os.WriteFile(res, []byte(line), 0o600); werr != nil {
+			t.Fatal(werr)
+		}
 		return
 	}
 	pids, err := DarwinHost{}.Ancestors()
@@ -98,18 +101,34 @@ func TestDarwinHostAncestry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, setsid := range []bool{true, false} {
+	for _, c := range []struct {
+		setsid, pipe, want bool
+	}{
+		{true, false, true},   // the re-run: setsid, /dev/null in, a file out
+		{true, true, false},   // setsid, but its stdout a pipe (N1): not outside
+		{false, false, false}, // a plain child
+	} {
+		res := filepath.Join(t.TempDir(), "result")
 		cmd := exec.Command(self, "-test.run=^TestDarwinHostAncestry$", "-test.count=1")
-		cmd.Env = append(os.Environ(), "LEM_TEST_ANCESTRY_CHILD=1")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: setsid}
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("child (setsid %v): %v\n%s", setsid, err, out)
+		cmd.Env = append(os.Environ(), "LEM_TEST_ANCESTRY_CHILD="+res)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: c.setsid}
+		var err error
+		if c.pipe {
+			_, err = cmd.Output()
+		} else {
+			f, ferr := os.Create(filepath.Join(t.TempDir(), "out"))
+			if ferr != nil {
+				t.Fatal(ferr)
+			}
+			cmd.Stdout, cmd.Stderr = f, f
+			err = cmd.Run()
+			f.Close()
 		}
-		want := fmt.Sprintf("detached=%v parent=true err=<nil>", setsid)
-		if !strings.Contains(string(out), want) {
-			t.Fatalf("child (setsid %v): want %q in:\n%s", setsid, want, out)
+		out, _ := os.ReadFile(res)
+		want := fmt.Sprintf("detached=%v parent=true err=<nil>", c.want)
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Fatalf("child (setsid %v, stdout a pipe %v): %v; want %q in %q", c.setsid, c.pipe, err, want, out)
 		}
 	}
-	t.Logf("kern.proc: %d ancestors; a setsid child is detached, a plain child is not", len(pids))
+	t.Logf("kern.proc: %d ancestors; a setsid child without pipes is detached; with a pipe, or without setsid, it is not", len(pids))
 }

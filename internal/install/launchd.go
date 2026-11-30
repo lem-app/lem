@@ -187,12 +187,37 @@ func (l *launchd) bootstrap(ctx context.Context, label, unit string) error {
 		return err
 	}
 	if code != 0 {
+		err := lcErr(args, code, errOut)
 		if code == lcIOError {
-			return fmt.Errorf("%w (exit 5: %s is loaded, or not gone yet)", lcErr(args, code, errOut), label)
+			err = fmt.Errorf("%w (exit 5: %s is loaded, or not gone yet)", err, label)
 		}
-		return lcErr(args, code, errOut)
+		if l.disabled(ctx, label) {
+			err = fmt.Errorf("%w; %s is turned off for this user (System Settings > General > Login Items, or launchctl disable): turn it on there, or run launchctl enable %s, then run lem install again", err, label, l.target(label))
+		}
+		return err
 	}
 	return nil
+}
+
+// disabled reports whether `launchctl print-disabled gui/<uid>` lists the
+// label as disabled (review macos-phase2-1, N4): an agent turned off in
+// Login Items is not bootstrapped, and the failure should say why. Read
+// only, and only to word an error: an unreadable or unknown answer is "not
+// disabled". The output is not API; the lines read are
+// `"<label>" => disabled` (macOS 13 and later) or `=> true` (before).
+func (l *launchd) disabled(ctx context.Context, label string) bool {
+	out, _, code, err := l.launchctl(ctx, "print-disabled", l.domain())
+	if err != nil || code != 0 {
+		return false
+	}
+	for _, ln := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(ln), "=>")
+		if ok && strings.TrimSpace(k) == `"`+label+`"` {
+			v = strings.TrimSpace(v)
+			return v == "disabled" || v == "true"
+		}
+	}
+	return false
 }
 
 // EnableNow bootstraps the job unless it is loaded; a loaded job is left

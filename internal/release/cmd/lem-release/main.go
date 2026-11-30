@@ -309,6 +309,25 @@ var ErrDarwinGate = errors.New("the darwin gate")
 // tarball.
 const darwinOffLine = "\tmacos_builds=no"
 
+// darwinOff requires that install.sh's only mention of macos_builds= is
+// darwinOffLine: a line that sets it to no is not enough when another one
+// sets it again (review macos-phase2-1, S1). Any other line naming
+// macos_builds= (an assignment, export, ${macos_builds=...}, a comment)
+// fails closed.
+func darwinOff(script []byte) error {
+	var found []string
+	for _, l := range strings.Split(string(script), "\n") {
+		if strings.Contains(l, "macos_builds=") {
+			found = append(found, l)
+		}
+	}
+	if len(found) != 1 || found[0] != darwinOffLine {
+		return fmt.Errorf("%w: install.sh must hold exactly one line naming macos_builds=, %q, and holds %q; no release accepts a Mac before ADR-0008 phase 3 (release.DarwinReleased)",
+			ErrDarwinGate, darwinOffLine, found)
+	}
+	return nil
+}
+
 // darwinGate: before ADR-0008 phase 3 (release.DarwinReleased false) a
 // manifest may list a darwin tarball only for a test-key build, whose lem
 // pins test key A (a static byte check, as checkPins does): the macOS CI
@@ -472,8 +491,10 @@ func verify(args []string, stdout io.Writer) error {
 	// The install.sh half of the darwin gate has a compiled owner too
 	// (review macos-installer-1, V2): before ADR-0008 phase 3 the published
 	// install.sh refuses a Mac at once, by its one macos_builds=no line.
-	if !release.DarwinReleased && !slices.Contains(strings.Split(string(script), "\n"), darwinOffLine) {
-		return fmt.Errorf("%w: install.sh has no line %q, and no release accepts a Mac before ADR-0008 phase 3 (release.DarwinReleased)", ErrDarwinGate, darwinOffLine)
+	if !release.DarwinReleased {
+		if err := darwinOff(script); err != nil {
+			return err
+		}
 	}
 	ssig, err := os.ReadFile(filepath.Join(dir, release.InstallScriptSignatureName))
 	if err != nil {

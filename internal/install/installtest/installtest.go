@@ -56,6 +56,10 @@ type Agent struct {
 	// OnStart runs when it starts, with the state directory and its pid
 	// (to migrate files, or plant a status).
 	OnStart func(state string, pid int)
+	// RespawnEvery (Launchd only): the agent exits and KeepAlive respawns
+	// it under a new PID this often, so a look every second sees a PID
+	// almost always, but never the same one for long.
+	RespawnEvery time.Duration
 }
 
 type unit struct {
@@ -64,6 +68,7 @@ type unit struct {
 	pid        int
 	start      time.Time
 	restarts   int
+	respawn    time.Duration // Agent.RespawnEvery of the running version
 	code, exit int
 	version    string
 	crashes    int  // failed starts since the last good start or reset-failed
@@ -109,6 +114,8 @@ type Systemd struct {
 	Launchd bool
 	// BootstrapErr fails launchctl bootstrap of a job (Launchd only).
 	BootstrapErr map[string]error
+	// ShowErr fails Show of a unit (launchctl list unreadable).
+	ShowErr map[string]error
 }
 
 func (s *Systemd) call(format string, args ...any) {
@@ -290,6 +297,10 @@ func (s *Systemd) start(name string) error {
 	if b.OnStart != nil {
 		b.OnStart(s.m.L.StateDir(), u.pid)
 	}
+	u.respawn = 0
+	if s.Launchd {
+		u.respawn = b.RespawnEvery
+	}
 	switch {
 	case s.Launchd && (b.ExitStatus != 0 || b.CrashLoop):
 		// The row reads "- <status>" between KeepAlive's respawns.
@@ -343,7 +354,19 @@ func (s *Systemd) Show(_ context.Context, name string) (install.UnitStatus, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.u(name)
+	if err := s.ShowErr[name]; err != nil {
+		return install.UnitStatus{}, err
+	}
 	if s.Launchd {
+		if u.pid > 0 && u.respawn > 0 && s.m.Clock.Now().Sub(u.start) >= u.respawn {
+			// Exited and respawned by KeepAlive: the same program, a new PID.
+			exe := s.m.Host.Exes[u.pid]
+			delete(s.m.Host.Exes, u.pid)
+			s.nextPID++
+			u.pid, u.start = 1000+s.nextPID, s.m.Clock.Now()
+			s.m.Host.Exes[u.pid] = exe
+			s.m.WriteStatus(u.pid, "connected", s.m.Clock.Now())
+		}
 		// The launchctl list row, as launchd.Show maps it.
 		if !u.enabled {
 			return install.UnitStatus{LoadState: "not-found", ActiveState: "inactive", UnitFileState: "disabled"}, nil

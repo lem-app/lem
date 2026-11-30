@@ -26,6 +26,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/install"
 )
@@ -76,6 +77,7 @@ func spawnDetached(argv []string, log string, env []string) error {
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		return err
 	}
+	pruneReRunLogs(filepath.Dir(log), time.Now())
 	out, err := os.OpenFile(log, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err

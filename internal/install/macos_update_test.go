@@ -210,6 +210,42 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 	}
 }
 
+// P2.1 (review macos-phase2-1, S2): launchd has no restart counter, so a
+// respawn shows only as a new PID. An agent that holds a PID but is
+// respawned every 10 s (each run connected) never holds one for 20 s, and
+// the update is rolled back.
+func TestMacHealthNeedsAStablePID(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{Connects: true, RespawnEvery: 10 * time.Second}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "kept restarting") || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("an agent respawning every 10 s passed the health check: %v", err)
+	}
+}
+
+// P2.1 (review macos-phase2-1, S2): the job's process must be the new
+// version's V/lem (kern.procargs2). launchd runs what the plist names,
+// so an agent that comes up healthy but is another version's binary
+// (a stale plist, a link moved) fails the check and is rolled back.
+func TestMacHealthNeedsTheNewVersion(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{Connects: true, OnStart: func(_ string, pid int) { m.Host.Exes[pid] = lib(m, "0.2.0/lem") }}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "not version 0.3.0") || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("an agent running 0.2.0/lem passed as 0.3.0: %v", err)
+	}
+}
+
 // lem update --rollback on macOS: previous's plist, bootstrapped and
 // healthy; the terminal server untouched.
 func TestMacRollbackCmd(t *testing.T) {
@@ -331,6 +367,11 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 		},
 		"agent":  func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(agentPlist), 50} },
 		"unread": func(m *installtest.Machine, _ *install.Installer) { m.Host.ParentsErr = errors.New("kern.proc: EPERM") },
+		// launchctl list unreadable (its format changed): inside, fail safe
+		// (review macos-phase2-1, S2).
+		"list": func(m *installtest.Machine, _ *install.Installer) {
+			m.Sys.ShowErr = map[string]error{tmuxPlist: errors.New("launchctl list printed something other than its table")}
+		},
 		"other": func(m *installtest.Machine, in *install.Installer) {
 			in.Env["TMUX"] = "/private/tmp/tmux-501/default,99,0"
 			m.Host.Parents = []int{m.Sys.PID(tmuxPlist)}

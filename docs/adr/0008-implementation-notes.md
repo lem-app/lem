@@ -182,3 +182,35 @@ SIGKILLed as it appears fails its health check and rolls back (current 0.1.0, th
 running process 0.1.0/lem, the tmux PID unchanged); the update again is healthy (0.2.0/lem in the
 plist and in `ps`); `lem status` shows both rows with their PIDs; `lem update --rollback` returns to
 0.1.0; only `--restart-terminals` gives `gg.lem.tmux` a new PID.
+
+## After review macos-phase2-1
+
+- **S1:** `lem-release verify` requires that `install.sh` has exactly one line naming
+  `macos_builds=`, and that it is `\tmacos_builds=no`, while `DarwinReleased` is false. A `no` line
+  followed by a `yes` one, `${macos_builds=…}`, or a second `no` line is refused
+  (`TestDarwinGateInstallScript`).
+- **S2:** three controls get tests that fail without them:
+  - the 20 s PID stability (`TestMacHealthNeedsAStablePID`, with a fake agent that KeepAlive
+    respawns every 10 s, `installtest.Agent.RespawnEvery`);
+  - the job's process being the new `V/lem` (`TestMacHealthNeedsTheNewVersion`, where the new job
+    reads as 0.2.0's binary);
+  - "inside Lem" when `launchctl list` cannot be read (`TestMacInsideLemReRunsDetached/list`,
+    `installtest.Systemd.ShowErr`).
+- **N1:** `DarwinHost.Detached` also requires that none of fds 0-2 is a pipe or a socket. The re-run
+  has `/dev/null` and a log file there. A terminal-less session leader whose output is a pipe into
+  something the bootout ends is no longer taken as outside, and falls through to `TMUX` and
+  ancestry. `TestDarwinHostAncestry` runs a setsid child with stdout a pipe, which must not read as
+  detached.
+- **N3:** the next re-run removes re-run logs older than 30 days (`cmd/lem/rerunlog.go`): only regular
+  files named `lem-<word>-<digits>.log` in that directory (`TestPruneReRunLogs`, in the Linux lane).
+- **N4:** a failed bootstrap reads `launchctl print-disabled gui/<uid>` (read only, and only then). If
+  the label is listed `=> disabled` (`=> true` before macOS 13), the error says the job is turned off
+  in Login Items and how to turn it on, and so does the update's rollback reason
+  (`TestLaunchdBootstrapSaysDisabled`). Not verified on a Mac: that turning "lem" off in Login Items
+  shows in `print-disabled`, and the exit status of such a bootstrap. Both go on P1.10's manual
+  checklist. Any other answer adds nothing to the error.
+- **N5:** `TestDarwinGateOwnersAgree` binds every assignment of `DARWIN_IN_RELEASE`, indented,
+  `export`ed or `readonly`. It stays a consistency check: the gate is `verify`'s refusal of a darwin
+  tarball.
+- **N2, N6:** left as notes. `O_NOFOLLOW` beside `O_EXCL` is belt and braces. `lem status`'s
+  interrupted-update line uses `status.json`'s PID, as on Linux.

@@ -82,15 +82,29 @@ func (DarwinHost) Ancestors() ([]int, error) {
 // terminal.
 const noDev = -1
 
-// Detached: this process leads its own session (getsid(0) is its PID) and
-// has no controlling terminal (e_tdev is NODEV), as the setsid re-run
-// does. A command typed in a pane is neither: the pane's shell leads its
-// session, which has the pane's terminal.
+// Detached: this process leads its own session (getsid(0) is its PID), has
+// no controlling terminal (e_tdev is NODEV), and none of its stdin, stdout
+// and stderr is a pipe or a socket, as the setsid re-run has them
+// (/dev/null and a log file). A command typed in a pane is not: the pane's
+// shell leads its session, which has the pane's terminal. The descriptor
+// check keeps out a terminal-less session leader whose output is a pipe
+// into something the bootout ends (a tmux job's run-shell, say): it would
+// survive the signals and die of SIGPIPE at its next write (review
+// macos-phase2-1, N1).
 func (DarwinHost) Detached() bool {
 	pid := os.Getpid()
 	sid, err := unix.Getsid(0)
 	if err != nil || sid != pid {
 		return false
+	}
+	for fd := 0; fd <= 2; fd++ {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return false
+		}
+		if t := st.Mode & unix.S_IFMT; t == unix.S_IFIFO || t == unix.S_IFSOCK {
+			return false
+		}
 	}
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err == nil && kp.Eproc.Tdev == noDev

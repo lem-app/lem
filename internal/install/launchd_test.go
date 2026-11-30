@@ -350,3 +350,42 @@ func TestLaunchdRest(t *testing.T) {
 		t.Fatalf("ran %v", r.calls)
 	}
 }
+
+// N4 (review macos-phase2-1): a bootstrap refused because the job is
+// turned off for this user (Login Items) says so; print-disabled is read
+// only then, and an unknown answer adds nothing.
+func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
+	ctx := context.Background()
+	boot := lc + " bootstrap gui/501 " + unitDir + "/gg.lem.agent.plist"
+	for name, c := range map[string]struct {
+		disabled lcResult
+		want     bool
+	}{
+		"disabled (macOS 13+)": {lcResult{out: "disabled services = {\n\t\"com.apple.x\" => enabled\n\t\"gg.lem.agent\" => disabled\n}\n"}, true},
+		"true (before 13)":     {lcResult{out: "disabled services = {\n\t\"gg.lem.agent\" => true\n}\n"}, true},
+		"enabled":              {lcResult{out: "disabled services = {\n\t\"gg.lem.agent\" => enabled\n\t\"gg.lem.tmux\" => disabled\n}\n"}, false},
+		"not listed":           {lcResult{out: "disabled services = {\n}\n"}, false},
+		"print-disabled fails": {lcResult{code: 1}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, r, _ := newLC()
+			r.on(lc+" print "+agentTgt, lcResult{code: lcNoService})
+			r.on(boot, lcResult{code: 119, errOut: "Bootstrap failed: 119: Service is disabled"})
+			r.on(lc+" print-disabled gui/501", c.disabled)
+			err := l.EnableNow(ctx, "gg.lem.agent.plist")
+			if err == nil {
+				t.Fatal("a refused bootstrap passed")
+			}
+			if got := strings.Contains(err.Error(), "Login Items"); got != c.want {
+				t.Fatalf("Login Items hint %v, want %v: %v", got, c.want, err)
+			}
+		})
+	}
+	// A bootstrap that succeeds never reads print-disabled.
+	l, r, _ := newLC()
+	r.on(lc+" print "+agentTgt, lcResult{code: lcNoService})
+	r.on(boot, lcResult{})
+	if err := l.EnableNow(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" print-disabled gui/501") != 0 {
+		t.Fatalf("%v %v", err, r.calls)
+	}
+}
