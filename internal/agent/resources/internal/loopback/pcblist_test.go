@@ -182,6 +182,25 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 		if r := reason(g.checkListener(l, "127.0.0.1:49201")); r != ReasonForeign || l.UID != fixtureForeignUID {
 			t.Errorf("SECURE: %s: a TIME_WAIT of uid %d hid the wildcard listener of uid %d: %+v, %s", f.name, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
+
+		// N1: uid 502's 0.0.0.0:47013 (a tcp row, level 2) and another uid's
+		// dual-stack [::] on the same port (level 3): the item of [::]:47012
+		// is moved to 47013 and given uid 501. XNU may hand 127.0.0.1:47013
+		// to either, so the dial is refused for pin 502 as well as for 501.
+		m = bytes.Clone(b)
+		ds := itemAt(t, m, 47012)
+		binary.BigEndian.PutUint16(m[ds+offLport:], 47013)
+		le.PutUint32(m[ds+104+offSoUID:], fixtureRunnerUID)
+		if mt, err = ParsePcblist(m); err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		l = FindListener(mt, netip.MustParseAddrPort("127.0.0.1:47013"))
+		for _, pin := range []uint32{fixtureForeignUID, fixtureRunnerUID} {
+			pg := Guard{Pin: resource.ListenerPin{UID: pin}}
+			if r := reason(pg.checkListener(l, "127.0.0.1:47013")); r != ReasonForeign {
+				t.Errorf("SECURE: %s: 0.0.0.0:47013 (uid %d) beside [::]:47013 (uid %d), pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, pin, l, r)
+			}
+		}
 	}
 }
 

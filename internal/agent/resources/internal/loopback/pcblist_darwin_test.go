@@ -30,8 +30,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/agent/resources/resource"
 )
@@ -84,23 +88,22 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 
 // TestDarwinForeignListenerHelper is the foreign listener: this test
 // binary, run as another user with sudo -n -u (startForeign). It listens
-// on LEM_HELPER_LISTEN, prints "ready <port>", then "accept" for each
-// connection, and exits when its stdin closes.
+// on LEM_HELPER_LISTEN, port LEM_HELPER_PORT (0: any), with SO_REUSEPORT
+// when LEM_HELPER_REUSEPORT is 1, prints "ready <port>" (or "bindfail
+// <error>"), then "accept" for each connection, and exits when its stdin
+// closes.
 func TestDarwinForeignListenerHelper(t *testing.T) {
 	host := os.Getenv("LEM_HELPER_LISTEN")
 	if host == "" {
 		t.Skip("helper process")
 	}
-	network, addr := "tcp4", host+":0"
-	switch host {
-	case "::":
-		network, addr = "tcp", "[::]:0" // dual-stack
-	case "::1":
-		network, addr = "tcp6", "[::1]:0"
+	port := os.Getenv("LEM_HELPER_PORT")
+	if port == "" {
+		port = "0"
 	}
-	l, err := net.Listen(network, addr)
+	l, err := listenShape(host, port, os.Getenv("LEM_HELPER_REUSEPORT") == "1")
 	if err != nil {
-		fmt.Println("listen:", err)
+		fmt.Println("bindfail", err)
 		os.Exit(1)
 	}
 	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
@@ -113,6 +116,29 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 		fmt.Println("accept")
 		_ = c.Close()
 	}
+}
+
+// listenShape listens on host ("127.0.0.1", "0.0.0.0", "::" dual-stack,
+// "::1") and port, optionally with SO_REUSEPORT.
+func listenShape(host, port string, reuse bool) (net.Listener, error) {
+	network, addr := "tcp4", net.JoinHostPort(host, port)
+	switch host {
+	case "::":
+		network = "tcp" // dual-stack
+	case "::1":
+		network = "tcp6"
+	}
+	lc := net.ListenConfig{}
+	if reuse {
+		lc.Control = func(_, _ string, c syscall.RawConn) error {
+			var serr error
+			if err := c.Control(func(fd uintptr) { serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1) }); err != nil {
+				return err
+			}
+			return serr
+		}
+	}
+	return lc.Listen(context.Background(), network, addr)
 }
 
 // helperBinary is a copy of this test binary that another user can run:
@@ -143,9 +169,16 @@ type foreignListener struct {
 	accepts chan struct{}
 }
 
-func startForeign(t *testing.T, bin, user, host string) *foreignListener {
+// startForeign starts the helper as user. A bind the kernel refused is
+// returned as bindErr, with a nil listener.
+func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool) (f *foreignListener, bindErr string) {
 	t.Helper()
+	r := "0"
+	if reuse {
+		r = "1"
+	}
 	cmd := exec.Command("sudo", "-n", "-u", user, "/usr/bin/env", "LEM_HELPER_LISTEN="+host,
+		"LEM_HELPER_PORT="+strconv.Itoa(int(port)), "LEM_HELPER_REUSEPORT="+r,
 		bin, "-test.run=^TestDarwinForeignListenerHelper$", "-test.count=1")
 	cmd.Dir = "/"
 	stdin, err := cmd.StdinPipe()
@@ -172,11 +205,11 @@ func startForeign(t *testing.T, bin, user, host string) *foreignListener {
 	})
 	sc := bufio.NewScanner(stdout)
 	ready := make(chan string, 1)
-	f := &foreignListener{accepts: make(chan struct{}, 16)}
+	f = &foreignListener{accepts: make(chan struct{}, 16)}
 	go func() {
 		for sc.Scan() {
-			if line := sc.Text(); strings.HasPrefix(line, "ready ") {
-				ready <- strings.TrimPrefix(line, "ready ")
+			if line := sc.Text(); strings.HasPrefix(line, "ready ") || strings.HasPrefix(line, "bindfail ") {
+				ready <- line
 			} else if line == "accept" {
 				f.accepts <- struct{}{}
 			}
@@ -184,16 +217,19 @@ func startForeign(t *testing.T, bin, user, host string) *foreignListener {
 		close(ready)
 	}()
 	select {
-	case p, ok := <-ready:
-		n, err := strconv.ParseUint(p, 10, 16)
+	case line, ok := <-ready:
+		if e, bad := strings.CutPrefix(line, "bindfail "); bad {
+			return nil, e
+		}
+		n, err := strconv.ParseUint(strings.TrimPrefix(line, "ready "), 10, 16)
 		if !ok || err != nil {
-			t.Fatalf("foreign listener on %s did not start (%q)", host, p)
+			t.Fatalf("foreign listener on %s did not start (%q)", host, line)
 		}
 		f.port = uint16(n)
 	case <-time.After(20 * time.Second):
 		t.Fatalf("foreign listener on %s: no ready line", host)
 	}
-	return f
+	return f, ""
 }
 
 func lookupUID(t *testing.T, user string) uint32 {
@@ -234,7 +270,10 @@ func TestSECUREDarwinForeignListener(t *testing.T) {
 		{"::", "::1"},              // v6 wildcard
 		{"::1", "::1"},             // exact v6
 	} {
-		f := startForeign(t, bin, user, x.host)
+		f, bindErr := startForeign(t, bin, user, x.host, 0, false)
+		if f == nil {
+			t.Fatalf("foreign listener on %s: %s", x.host, bindErr)
+		}
 		ap := netip.AddrPortFrom(netip.MustParseAddr(x.dial), f.port)
 		tb, err := ReadTables("/proc")
 		if err != nil {
@@ -292,4 +331,101 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	if len(owners) < 2 {
 		requireLive(t, "only one owner in the table (%v): cannot show other users' rows are visible", owners)
 	}
+}
+
+// SECURE (review macos-runtime-1 N2): on darwin, unlike Linux, another
+// user may join a wildcard listener that set SO_REUSEPORT (XNU's
+// in_pcbbind allows it for two wildcard binds), and the kernel then hands
+// connections to either. The table must list both PCBs, so the lookup is
+// ambiguous and the dial is refused before connect.
+func TestSECUREDarwinReusePortJoin(t *testing.T) {
+	user := os.Getenv("LEM_TEST_FOREIGN_USER")
+	if user == "" {
+		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
+	}
+	uid := lookupUID(t, user)
+	bin := helperBinary(t)
+	for _, x := range []struct{ host, dial string }{
+		{"0.0.0.0", "127.0.0.1"},
+		{"::", "127.0.0.1"},
+		{"::", "::1"},
+	} {
+		own, err := listenShape(x.host, "0", true)
+		if err != nil {
+			t.Fatalf("own SO_REUSEPORT listener on %s: %v", x.host, err)
+		}
+		var ownAccepts atomic.Int32
+		go func() {
+			for {
+				c, err := own.Accept()
+				if err != nil {
+					return
+				}
+				ownAccepts.Add(1)
+				_ = c.Close()
+			}
+		}()
+		port := uint16(own.Addr().(*net.TCPAddr).Port)
+		f, bindErr := startForeign(t, bin, user, x.host, port, true)
+		if f == nil {
+			_ = own.Close()
+			if strings.Contains(bindErr, "address already in use") {
+				t.Logf("SECURE: the kernel refused uid %d joining uid %d's SO_REUSEPORT %s:%d: %s", uid, me, x.host, port, bindErr)
+				continue
+			}
+			t.Fatalf("foreign SO_REUSEPORT join of %s:%d: %s", x.host, port, bindErr)
+		}
+		ap := netip.AddrPortFrom(netip.MustParseAddr(x.dial), port)
+		tb, err := ReadTables("/proc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var owners []uint32
+		for _, s := range append(append([]Socket(nil), tb.TCP...), tb.TCP6...) {
+			if s.Port == port && s.State == stListen {
+				owners = append(owners, s.UID)
+			}
+		}
+		l := FindListener(tb, ap)
+		if !l.Found || !l.Ambiguous {
+			t.Fatalf("SECURE: %s:%d shared by uid %d and %d (rows %v), dialled as %v: %+v, want ambiguous", x.host, port, me, uid, owners, ap, l)
+		}
+		g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
+		if r := reason(dial(g, ap.String())); r != ReasonForeign {
+			t.Fatalf("SECURE: dial to %v shared with uid %d: %s, want %s", ap, uid, r, ReasonForeign)
+		}
+		select {
+		case <-f.accepts:
+			t.Fatalf("SECURE: the foreign listener on %v accepted a guarded connection", ap)
+		case <-time.After(200 * time.Millisecond):
+		}
+		_ = own.Close()
+		if n := ownAccepts.Load(); n != 0 {
+			t.Fatalf("SECURE: a refused dial reached the own listener (%d accepts)", n)
+		}
+		t.Logf("SECURE: uid %d joined uid %d's SO_REUSEPORT %s:%d; pcblist_n LISTEN rows on the port: uids %v; lookup %+v; guarded dial to %v refused %s with 0 accepts",
+			uid, me, x.host, port, owners, l, ap, ReasonForeign)
+	}
+}
+
+// N3: the reader grows its buffer on ENOMEM: started far too small, it
+// still returns the whole table.
+func TestDarwinPcblistBufferGrows(t *testing.T) {
+	small, err := readPcblist(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := ParsePcblist(small)
+	if err != nil {
+		t.Fatalf("grown buffer: %v", err)
+	}
+	full, err := readPcblist(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParsePcblist(full); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("pcblist_n from a 64-byte start: grew to read %d bytes, %d tcp and %d tcp6 rows (from the kernel's estimate: %d bytes)",
+		len(small), len(st.TCP), len(st.TCP6), len(full))
 }

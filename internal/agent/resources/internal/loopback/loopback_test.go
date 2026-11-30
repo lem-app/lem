@@ -154,8 +154,15 @@ func TestT18FindListener(t *testing.T) {
 		want   Listener
 	}{
 		{"none", nil, nil, a4, Listener{}},
-		{"exact", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me}},
-		{"wildcard v4", []sock{{"0.0.0.0:3000", 0x0A, other}}, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: other}},
+		{"exact", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, nil, a4, Listener{Found: true, UID: me}},
+		// N1: another UID at a wildcard level makes any v4 winner ambiguous.
+		{"exact, other UID on 0.0.0.0", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me, Ambiguous: true}},
+		{"wildcard v4", []sock{{"0.0.0.0:3000", 0x0A, other}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
+		{"wildcard v4, other UID on [::]", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: me, Ambiguous: true}},
+		{"::ffff:0.0.0.0 serves 127.0.0.1", nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
+		{"::ffff:0.0.0.0 beside [::] of another UID", nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, me}, {"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other, Ambiguous: true}},
+		{"wildcard of another UID on another port", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3001", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me}},
+		{"wildcard of another UID not LISTEN", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x06, other}}, nil, a4, Listener{Found: true, UID: me}},
 		{"dual-stack [::] serves 127.0.0.1", nil, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: me}},
 		{"dual-stack, other UID", nil, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
 		{"v4-mapped", nil, []sock{{"[::ffff:127.0.0.1]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
@@ -170,6 +177,38 @@ func TestT18FindListener(t *testing.T) {
 		if got := FindListener(tables(t, c.v4, c.v6), c.dial); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// SECURE (review macos-runtime-1 N1): for an IPv4 dial, a listener of
+// another UID at either wildcard level refuses the dial for the pinned
+// UID, whichever level the pinned listener won. Shape of the attack on
+// darwin: the victim's AF_INET6 socket on [::ffff:0.0.0.0]:P (a tcp row,
+// level 2) with SO_REUSEPORT, joined by another user's dual-stack [::]:P
+// (level 3), which XNU may prefer.
+func TestSECUREWildcardLevelsShareOneUID(t *testing.T) {
+	a4 := "127.0.0.1:3000"
+	g := Guard{Pin: resource.ListenerPin{UID: me}}
+	for _, c := range []struct {
+		name   string
+		v4, v6 []sock
+	}{
+		{"0.0.0.0 pinned, [::] foreign", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}},
+		{"0.0.0.0 pinned, ::ffff:0.0.0.0 foreign", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}},
+		{"0.0.0.0 pinned, ::ffff:127.0.0.1 foreign", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::ffff:127.0.0.1]:3000", 0x0A, other}}},
+		{"127.0.0.1 pinned, 0.0.0.0 foreign", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil},
+		{"127.0.0.1 pinned, [::] foreign", []sock{{"127.0.0.1:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}},
+		{"::ffff:0.0.0.0 foreign alone", nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}},
+	} {
+		l := FindListener(tables(t, c.v4, c.v6), netip.MustParseAddrPort(a4))
+		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
+			t.Errorf("SECURE: %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
+		}
+	}
+	// The pinned UID alone on every level still passes.
+	l := FindListener(tables(t, []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, me}}), netip.MustParseAddrPort(a4))
+	if err := g.checkListener(l, a4); err != nil {
+		t.Fatalf("one UID on every level: %v", err)
 	}
 }
 

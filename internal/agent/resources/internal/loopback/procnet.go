@@ -152,7 +152,13 @@ var (
 	any4      = netip.IPv4Unspecified()
 	any6      = netip.IPv6Unspecified()
 	mapped127 = netip.MustParseAddr("::ffff:127.0.0.1")
+	mapped0   = netip.MustParseAddr("::ffff:0.0.0.0")
 )
+
+// dualStack matches the tcp6 rows that can serve an IPv4 dial: a
+// dual-stack [::], or an AF_INET6 socket bound to ::ffff:127.0.0.1 or
+// ::ffff:0.0.0.0 (Linux lists both in tcp6).
+func dualStack(s Socket) bool { return s.Addr == any6 || s.Addr == mapped127 || s.Addr == mapped0 }
 
 // FindListener applies the §4.2 row-matching rule for a dial to a. Only
 // LISTEN rows on a's port count, and the first precedence level with a
@@ -160,11 +166,18 @@ var (
 //
 //  1. a row with exactly a, in the table for a's family;
 //  2. that family's wildcard (0.0.0.0 in tcp, :: in tcp6);
-//  3. only for IPv4: tcp6 rows for :: or ::ffff:127.0.0.1, because a
-//     dual-stack [::]:P socket serves 127.0.0.1:P but appears only in tcp6.
+//  3. only for IPv4: tcp6 rows for ::, ::ffff:127.0.0.1 or ::ffff:0.0.0.0,
+//     because a dual-stack [::]:P socket serves 127.0.0.1:P but appears
+//     only in tcp6.
 //
 // Several rows at the winning level with different UIDs (SO_REUSEPORT)
-// are ambiguous.
+// are ambiguous. For an IPv4 dial, so is a winner when any row at the two
+// wildcard levels (2 and 3) has another UID, whichever level won: the
+// order the kernel prefers among wildcard sockets is not the table's
+// (on darwin an AF_INET6 socket on ::ffff:0.0.0.0 is a tcp row at level 2
+// but competes with [::] in XNU, and a v6-only [::] is listed at level 3),
+// and a port shared across UIDs is never a legitimate app (review
+// macos-runtime-1 N1).
 func FindListener(t Tables, a netip.AddrPort) Listener {
 	addr := a.Addr()
 	fam, wildcard := t.TCP, any4
@@ -177,7 +190,7 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 	}
 	tables := [][]Socket{fam, fam}
 	if addr.Is4() {
-		levels = append(levels, func(s Socket) bool { return s.Addr == any6 || s.Addr == mapped127 })
+		levels = append(levels, dualStack)
 		tables = append(tables, t.TCP6)
 	}
 	for i, match := range levels {
@@ -192,8 +205,27 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 			l.Found, l.UID = true, s.UID
 		}
 		if l.Found {
+			if addr.Is4() && wildcardOther(t, a.Port(), l.UID) {
+				l.Ambiguous = true
+			}
 			return l
 		}
 	}
 	return Listener{}
+}
+
+// wildcardOther reports a LISTEN row on port at an IPv4 dial's wildcard
+// levels (0.0.0.0 in tcp, dualStack in tcp6) whose UID is not uid.
+func wildcardOther(t Tables, port uint16, uid uint32) bool {
+	for _, x := range []struct {
+		rows  []Socket
+		match func(Socket) bool
+	}{{t.TCP, func(s Socket) bool { return s.Addr == any4 }}, {t.TCP6, dualStack}} {
+		for _, s := range x.rows {
+			if s.State == stListen && s.Port == port && x.match(s) && s.UID != uid {
+				return true
+			}
+		}
+	}
+	return false
 }
