@@ -27,6 +27,7 @@
 #
 # OUT/v0.1.0/, OUT/v0.2.0/: the manifest, its signature, install.sh and
 # its signature, the tarballs (Linux ones too: the manifest requires them).
+# OUT/fixture-darwin-arm64: the HTTPS server for them (e2e/installer/fixture).
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -50,5 +51,9 @@ for v in 0.1.0 0.2.0; do
   minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v1 $v" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
 done
+# The release server (the installer harness's fixture), for darwin/arm64:
+# what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs, and
+# in the owner's checks on a real Mac (docs/macos/manual-checks.md).
+(cd "$SRC" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=vendor -trimpath -o "$OUT/fixture-darwin-arm64" ./e2e/installer/fixture)
 chmod -R a+rX "$OUT"
 ls -lR "$OUT"

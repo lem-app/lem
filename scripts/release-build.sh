@@ -32,7 +32,8 @@
 # --ci-hashes DIR is required without --ci: the release-hashes artifact of
 # the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
 # build is compared with it (R-08, scripts/release/compare.sh): every agent
-# asset must match; the control-plane tarball (it carries the dashboard,
+# asset must match, the darwin tarball too, also while the darwin gate keeps
+# it out of the release (unreleased/ in SHA256SUMS); the control-plane tarball (it carries the dashboard,
 # whose reproducibility is not yet proven, ADR-0005 §13) and the manifest's
 # lem-control line only are reported. The result is recorded in
 # OUT/R-08-COMPARED, without which release-publish.sh refuses. What this

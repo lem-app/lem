@@ -64,7 +64,9 @@ release() { # VERSION NAME [source patch command]
   bash "$s/scripts/release/package.sh" "$s" "$OUT/$name" "$v" \
     "$(printf '%040x' "$(printf '%s' "$v" | cksum | cut -d' ' -f1)")" "$DATE" "$EPOCH" >"$W/$name.log" 2>&1 ||
     { cat "$W/$name.log" >&2; exit 1; }
-  rm -f "$OUT/$name/SHA256SUMS" "$OUT/$name/lem-$v-src.tar.gz"
+  # unreleased/: the darwin tarball a closed darwin gate keeps out of the
+  # release (it is for R-08's comparison only).
+  rm -rf "$OUT/$name/SHA256SUMS" "$OUT/$name/lem-$v-src.tar.gz" "$OUT/$name/unreleased"
   sign "$OUT/$name" "$v"
 }
 echo "==> test releases (lem_testkeys, signed by test key A)"

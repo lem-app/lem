@@ -276,9 +276,12 @@ func genCert(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The leaf lives under a year: macOS's trust evaluation (which Go's
+	// crypto/x509 uses on darwin, for lem update in the macOS jobs) refuses
+	// a TLS server certificate valid for more than 825 days.
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "127.0.0.1"},
-		NotBefore: now, NotAfter: now.Add(10 * 365 * 24 * time.Hour),
+		NotBefore: now, NotAfter: now.Add(365 * 24 * time.Hour),
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, DNSNames: []string{"localhost"},
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

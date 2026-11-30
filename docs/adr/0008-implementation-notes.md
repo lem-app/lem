@@ -214,3 +214,116 @@ plist and in `ps`); `lem status` shows both rows with their PIDs; `lem update --
   tarball.
 - **N2, N6:** left as notes. `O_NOFOLLOW` beside `O_EXCL` is belt and braces. `lem status`'s
   interrupted-update line uses `status.json`'s PID, as on Linux.
+
+# Phase 3: release-ready, the gate still closed
+
+Branch `feat/macos-phase3`. Shipping Macs is now one small reviewed change, prepared separately on
+`feat/macos-release-gate` and not merged until the owner's checks on a real Mac
+(`docs/macos/manual-checks.md`) are done and recorded here.
+
+Linux: this branch changes no Linux packaging. A release build's published assets are made as
+before, and its manifest lists the same files. The one difference is `SHA256SUMS`, which is not
+published: it gains the line `unreleased/lem_V_darwin_arm64.tar.gz`. The flip itself changes no
+Linux byte: `release-test.sh` rehearses it (the ceremony tree with exactly the three owners
+flipped) and compares the Linux agent tarballs and the control-plane tarball with the unflipped
+build byte for byte; `install.sh` differs in its `macos_builds` line only, as intended. The
+rehearsal found that the constant, where it was (`internal/release`, which `lem` links), changed
+the agent's Go build ID and so both Linux binaries; it now lives in `lem-release`.
+
+## What is where
+
+| Item | Code |
+|---|---|
+| R-08 covers darwin | `package.sh` writes the darwin tarball, while the gate is closed, to `OUT/unreleased/` and lists it in `SHA256SUMS` (now every file under `OUT`, by `find`), never in the manifest. `release-build.sh` (the maintainer) and `release-check.yml` (CI) build the same `docker/release.Dockerfile`, so `release_compare` compares the darwin bytes strictly, as any agent asset; `release-publish.sh` uploads only what the manifest lists, so `unreleased/` is never published. `release-test.sh`: a build whose only change is a darwin-only Go file is an R-08 mismatch on the darwin tarball and on nothing else |
+| The three owners | `DARWIN_IN_RELEASE` (package.sh), `DarwinReleased` (now in `internal/release/cmd/lem-release`, moved from `internal/release`), and the tree's `install.sh` line `\tmacos_builds=no`/`yes`. `TestDarwinGateOwnersAgree` ties all three. `package.sh` refuses a tree whose `install.sh` disagrees with `DARWIN_IN_RELEASE` (or mentions `macos_builds` on a third line); only a test-key build with `LEM_TEST_DARWIN=1` while the gate is closed turns `no` into `yes` in its own copy |
+| `verify`, both states | `verifyGate(released, …)` and `manifestGate` take the state as a parameter; the command line (`run`) passes the constant, and only it (`TestDarwinGateCLI`). The tests call both states directly: closed, a listed darwin tarball is refused (as before); open, **every** release must list one, its `lem` must pin the key and not test key A, and `install.sh` must say `yes`. `TestDarwinGateOpen` tests the open state now, before the flip |
+| N7 | `darwinScript`: every line mentioning `macos_builds` (not only `macos_builds=`) must be, verbatim, the one assignment the state wants or the one guard line `[ "$macos_builds" = yes ] \|\| die …`, each exactly once |
+| N8 | `TestPruneReRunLogs` ages the symlink itself with `unix.Lutimes`, and checks it is old, so only the regular-file check keeps it |
+| P3.4, R-10 on macOS | `release-verify.yml` job `macos` (macos-15 arm64): if the published manifest lists the darwin tarball, `e2e/macos/shipped-test.sh` installs it with `curl -fsSL …/install.sh \| sh -s -- --version vX --no-enroll` from GitHub, checks the installed `lem` (version, `--keys` is `lem-release.pub`'s ID, no test build, no `com.apple.quarantine`, the linker's ad-hoc signature, `codesign --verify --strict`), `gg.lem.tmux` running and no agent plist, `lem status`, `lem update --check` and `lem update --version vX` against GitHub (production key, Go's TLS), and `lem uninstall --yes`. Not listed: a notice, and the job ends there; listed nowhere while the tag's tree says `DarwinReleased = true`: the job fails |
+| The same steps now | `macos-installer.yml` job `shipped` runs `shipped-test.sh` on a fresh VM over the test releases (served by `fixture-darwin-arm64`, now built beside them): `curl \| sh` of v0.1.0, `lem update` fetching v0.2.0 over HTTPS (the test CA in the VM's System keychain, since Go on darwin asks the system trust store), `--rollback`, uninstall |
+| P1.10, phase 2's open items | `docs/macos/manual-checks.md` |
+
+## Decisions and deviations
+
+- **The unreleased darwin tarball is kept in `OUT/unreleased/`**, not only its hash: `SHA256SUMS`
+  then names files that exist, and `sha256sum -c SHA256SUMS` works in `dist/vX.Y.Z/`. A
+  subdirectory, so that nothing that takes the top-level files (the publish copies only what the
+  manifest lists) can pick it up by accident. The installer harness's test releases drop it.
+- **`DarwinReleased` moved from `internal/release` to `lem-release`.** Only the tool reads it, and
+  in `internal/release` its flip changed the agent binaries' Go build ID (a linked package's
+  source changed). Where it is now, the flip provably touches no Linux byte, which the rehearsal
+  checks.
+- **The flip includes `install.sh`'s line**, so the tree's `install.sh` says `yes` once the gate is
+  open, and `package.sh` no longer rewrites it in a release build. Before, `package.sh` rewrote
+  `no` to `yes` in any build that listed the tarball; a release build after the flip would have
+  depended on that rewrite. Now the tree is the truth and the build checks it.
+- **`verify` with the gate open requires the darwin tarball.** ADR-0008 did not say what a release
+  without one means once Macs are supported: every Mac's `lem update` would then fail to find its
+  tarball. The publication gate refuses it.
+- **The macOS release-verify job is skipped by the manifest**, not by the workflow's own state: a
+  release published before the flip has no darwin tarball, and a `workflow_dispatch` of an old
+  tag must not fail. The tag's tree decides whether that is allowed.
+- **P3.2 and P3.3 are not done here**: no control plane, fake IdP or probe runs on the macOS
+  runner, so no CI job connects a Mac agent to a control plane, opens a terminal or an app through
+  it, or checks T4 across an update. The owner's checks do that against `https://app.lem.gg`
+  (steps 3, 6, 7, 8). The gate's flip does not wait for P3.2/P3.3; they remain the follow-up that
+  would make it a CI property.
+- **A finding for §6.10 (TLS with a private CA):** macOS's trust evaluation, which Go's
+  `crypto/x509` uses on darwin, refuses a TLS server certificate valid for more than 825 days.
+  The installer fixture's leaf was valid for ten years, and would have failed `lem update` on a
+  Mac although `curl` (with `CURL_CA_BUNDLE`) accepted it. It now lives a year. The same applies
+  to a self-hosted control plane with a private CA: its server certificate must be valid for 825
+  days or fewer, have `serverAuth` and a SAN, or a Mac's agent will not connect. The self-host
+  docs should say so when Macs ship.
+
+## After review macos-phase2-1 (N7, N8): planted failures
+
+Each plant in a fresh copy of the tree in the go-test image, `--network none`:
+
+| Plant | Result |
+|---|---|
+| `pruneReRunLogs` without `IsRegular()` | caught by `TestPruneReRunLogs` ("lem-update-1600000000.log: removed true, want false"); missed by the test before this change |
+| `darwinScript` keyed on `macos_builds=` again (guard line allowed) | caught: `+=`, `for … in`, `read`, `unset`, `export` and a comment, in both gate states |
+| `darwinScript` without the one-guard-line rule | caught: no guard, the guard twice (both states) |
+| `verify`, open: a release without the darwin tarball | caught, `TestDarwinGateOpen` |
+| `verify`, open: `install.sh` still checked for `no` | caught, `TestDarwinGateOpen` |
+| `verify`, open: the darwin `lem`'s pins unchecked | caught, `TestDarwinGateOpen` (another key; test key A) |
+| `verify`, closed: a listed darwin tarball accepted | caught, `TestDarwinGate` |
+| `install.sh` flipped alone; `DarwinReleased` flipped alone | caught, `TestDarwinGateOwnersAgree` |
+| `package.sh`: the unreleased darwin tarball kept out of `OUT` and `SHA256SUMS` (the old behaviour) | caught by `release-test.sh`'s darwin-only R-08 check: the comparison then names the source tarball and the manifest, never the darwin tarball |
+| `package.sh` without the `install.sh` agreement check | caught: a tree whose `install.sh` says `yes` with `DARWIN_IN_RELEASE=0` builds |
+
+## After review macos-phase3-1
+
+- **S1:** no variable any more. `verifyGate(released, …)` and `manifestGate(released, …)` take the
+  gate's state; `run` (what `main` calls) passes `DarwinReleased` and is the only caller outside
+  tests. `TestDarwinGateCLI` runs `lem-release verify` and `manifest` through `run` and requires
+  each outcome to follow the constant. Planting `run` passing `true` fails it.
+- **S2, S3:** `docs/macos/manual-checks.md` runs in a throwaway standard account (`lemcheck`),
+  created in step 0 and deleted with its home in step 15, with a bail-out section; it warns that
+  the test build trusts test key A, whose secret is public. Step 1 pins the commit, finds the run
+  by `headSha` and downloads by run ID and name pattern; no `mkdir -p` over an existing directory;
+  Full Disk Access (system-wide) is revoked explicitly; the end is a residue listing that must be
+  empty.
+- **N1:** `verify` refuses a manifest listing any file outside the closed set (install.sh, the
+  source tarball, the two Linux tarballs, the optional control-plane tarball, the darwin tarball
+  exactly when released): `TestVerifyClosedSet`, both states.
+- **N2:** `package.sh` compares the guard line verbatim too (`release-test.sh`: a guard ending in
+  `|| true` is refused).
+- **N3:** `darwinScript`'s comment says it is a tripwire, not a proof.
+- **N4:** release-verify's macOS job holds `GH_TOKEN` in the gate step only.
+- **N5:** `macos-installer.yml`'s `shipped` job also runs `shipped-test.sh` without
+  `--update-mirror` (release-verify's path, against the mirror); its path filter includes
+  `release-verify.yml`. `shipped-test.sh` now treats "never enrolled" as fresh (a state directory
+  without `enrollment.json` may remain from the first run).
+- **N7:** both release-verify steps pad the key ID to 16 digits, as `release-publish.sh` does.
+- **N9:** stale comments naming `release.DarwinReleased` fixed.
+
+Planted (each in a fresh copy, go-test or release-test image, `--network none`):
+
+| Plant | Result |
+|---|---|
+| `run` passes `true` to `verifyGate`, the constant still false | caught, `TestDarwinGateCLI` (both releases judged by the open rules) |
+| `run` passes `true` to `manifestGate` | caught, `TestDarwinGateCLI` (a release build's darwin tarball listed) |
+| `closedSet` not called | caught, `TestVerifyClosedSet` (every extra name accepted) |
+| `package.sh` without the verbatim guard comparison | a tree whose guard ends in `\|\| true` builds; with the comparison it is refused (`release-test.sh`) |

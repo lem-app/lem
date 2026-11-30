@@ -33,6 +33,11 @@
 #         wrongly signed, wrongly commented or altered release, and
 #         -pinned (the production key of the ceremony of 2026-11-29)
 #         refuses one signed by any other key
+#   darwin the darwin/arm64 tarball (ADR-0008): kept out of a release while
+#         the gate is closed but compared by R-08 all the same, a test-key
+#         build listing it, and the gate's flip rehearsed (the three owners
+#         changed together build a release the flipped verify accepts, with
+#         the same Linux bytes)
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -85,8 +90,18 @@ echo "==> R-08: building 0.1.0 twice"
 check "R-08: build A" pkg "$T/a/src" "$T/outA" "$COMMIT"
 check "R-08: build B, another directory" pkg "$T/b/deeper/src" "$T/outB" "$COMMIT"
 check "R-08: A and B are identical, asset for asset" release_compare "$T/outA" "$T/outB"
-check "R-08: they hold the agent tarballs, the source, the control plane, install.sh, the manifest" \
-  test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz "
+# The darwin gate's state in this tree (scripts/release/package.sh; the Go
+# test TestDarwinGateOwnersAgree ties it to lem-release's DarwinReleased and
+# install.sh): closed, the darwin tarball is built into unreleased/ and
+# hashed for R-08 only; open, it is a release asset.
+GATE="$(sed -n 's/^DARWIN_IN_RELEASE=\([01]\)$/\1/p' "$SRC/scripts/release/package.sh")"
+if [ "$GATE" = 1 ]; then
+  ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_darwin_arm64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz "
+else
+  ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz unreleased/lem_0.1.0_darwin_arm64.tar.gz "
+fi
+check "R-08: they hold the agent tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
+  test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "$ASSETS"
 check "R-08: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
 if release_compare "$T/outA" "$T/outC" >"$T/cmp.log" 2>&1; then
   bad "R-08: the comparison catches a changed input"
@@ -104,12 +119,13 @@ printf 'other dashboard' >>"$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz"
 newsum="$(sha256sum <"$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz" | cut -c1-64)"
 newsize="$(stat -c %s "$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz")"
 sed -i "s/^file [0-9a-f]* [0-9]* lem-control_0.1.0_linux_amd64.tar.gz\$/file $newsum $newsize lem-control_0.1.0_linux_amd64.tar.gz/" "$T/dashdiff/lem-release.txt"
-(cd "$T/dashdiff" && sha256sum -- install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz >SHA256SUMS)
+resum() { (cd "$1" && awk '{print $2}' SHA256SUMS | xargs -d '\n' sha256sum -- >"$T/resum" && mv "$T/resum" SHA256SUMS); }
+resum "$T/dashdiff"
 check "R-08: only the control-plane tarball (and its manifest line) differs: reported, not refused (S-7)" bash -c \
   ". $SRC/scripts/release/compare.sh; release_compare $T/outA $T/dashdiff | grep -q 'only in its lem-control line'"
 cp -a "$T/dashdiff" "$T/mandiff"
 sed -i 's/^date .*/date 2025-11-30/' "$T/mandiff/lem-release.txt"
-(cd "$T/mandiff" && sha256sum -- install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz >SHA256SUMS)
+resum "$T/mandiff"
 check "R-08: a manifest differing beyond the lem-control line is a mismatch" bash -c \
   ". $SRC/scripts/release/compare.sh; ! release_compare $T/outA $T/mandiff 2>/dev/null"
 
@@ -147,7 +163,7 @@ check "the control-plane tarball: binary, dashboard, runtime without its tests, 
 check "manifest: unsigned, lists every asset but itself, with the binary's format lines" bash -c '
   m="$1/lem-release.txt"; test ! -e "$1/lem-release.txt.minisig" &&
   test "$(sed -n 1,4p "$m")" = "$(printf "lem-release v1\nversion 0.1.0\ncommit %s\ndate %s" "$2" "$3")" &&
-  test "$(grep -c "^file " "$m")" = 5 && "$4/lem" version --formats | while read -r l; do grep -qx "$l" "$m" || exit 1; done' _ "$A" "$COMMIT" "$DATE" "$T/x"
+  test "$(grep -c "^file " "$m")" = $((5 + $5)) && "$4/lem" version --formats | while read -r l; do grep -qx "$l" "$m" || exit 1; done' _ "$A" "$COMMIT" "$DATE" "$T/x" "$GATE"
 
 # R-11 in package.sh: install.sh and the binary must pin the same key.
 check "package.sh refuses install.sh pinning another key than the binary" bash -c '
@@ -209,7 +225,7 @@ S="$T/signed"
 check "sign: the documented minisign commands sign the manifest and install.sh" signed "$S"
 check "sign: minisign itself verifies both" bash -c 'minisign -Vqm "$1/lem-release.txt" -p "$2" && minisign -Vqm "$1/install.sh" -p "$2"' _ "$S" "$PUB"
 check "gate: a correctly signed release verifies, and lists what to publish" bash -c '
-  l=$(lem-release verify -pub "$2" -list "$1" 2>/dev/null) && test "$(wc -l <<<"$l")" = 8 && grep -qx install.sh.minisig <<<"$l"' _ "$S" "$PUB"
+  l=$(lem-release verify -pub "$2" -list "$1" 2>/dev/null) && test "$(wc -l <<<"$l")" = $((8 + $3)) && grep -qx install.sh.minisig <<<"$l"' _ "$S" "$PUB" "$GATE"
 gate_refuses() { # name, message, mutation
   local name="$1" want="$2" mut="$3"
   signed "$T/g" >/dev/null 2>&1 && (cd "$T/g" && eval "$mut") &&
@@ -240,10 +256,11 @@ refuses "gate: binaries that pin another key than the signing one, though instal
   bash -c 'rm -rf "$2/nopin" && cp -a "$1" "$2/nopin" && bash "${10}" install-sh "$2/nopin/install.sh" "$5" &&
     "$6" version --formats >"$2/formats" && rm "$2/nopin/lem-release.txt" &&
     lem-release manifest -version 0.1.0 -commit "$7" -date "$8" -formats "$2/formats" -units "$9" -dir "$2/nopin" -o "$2/nopin/lem-release.txt" \
-      install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz &&
+      install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz ${11} &&
     minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
-  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units" "$PINKEY"
+  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units" "$PINKEY" \
+  "$([ "$GATE" = 1 ] && echo lem_0.1.0_darwin_arm64.tar.gz)"
 TK="$SRC/internal/release/testdata/minisign"
 TKEY="$(sed -n 2p "$TK/test-a.pub")"
 rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/src" &&
@@ -254,18 +271,49 @@ rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/
 refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A (S-6)" "pins test key A" \
   lem-release verify -pub "$TK/test-a.pub" "$T/outTK"
 
-# ---- ADR-0008: the darwin/arm64 tarball, and the gate that keeps it out -------------
-# No release lists it before ADR-0008 phase 3: package.sh builds it and leaves
-# it out (DARWIN_IN_RELEASE=0). A test-key build lists it with LEM_TEST_DARWIN=1
-# (the macOS CI job installs that); then it is checked like the Linux ones.
-check "darwin gate: package.sh's switch is DARWIN_IN_RELEASE=0 (ADR-0008 §11)" \
-  grep -qx 'DARWIN_IN_RELEASE=0' "$SRC/scripts/release/package.sh"
-check "darwin gate: a release build holds and lists no darwin tarball, and says it built one" bash -c '
-  ! ls "$1" | grep -q darwin && ! grep -q darwin "$1/lem-release.txt" && ! grep -q darwin "$1/SHA256SUMS" &&
-  grep -q "lem_0.1.0_darwin_arm64.tar.gz built, not released" "$1.log"' _ "$T/outA"
-check "darwin gate: built reproducibly even when not released (the same hash in builds A and B)" bash -c '
-  a=$(sed -n "s/.*darwin_arm64.tar.gz built, not released.*: \([0-9a-f]\{64\}\)$/\1/p" "$1.log") &&
-  test -n "$a" && test "$a" = "$(sed -n "s/.*darwin_arm64.tar.gz built, not released.*: \([0-9a-f]\{64\}\)$/\1/p" "$2.log")"' _ "$T/outA" "$T/outB"
+# ---- ADR-0008: the darwin/arm64 tarball, and the gate --------------------------------
+# While the gate is closed (DARWIN_IN_RELEASE=0) no release lists the darwin
+# tarball: package.sh builds it into unreleased/ and hashes it in SHA256SUMS,
+# so that R-08 compares it with CI's build, but the manifest does not list it.
+# A test-key build lists it with LEM_TEST_DARWIN=1 (the macOS CI jobs install
+# that); then it is checked like the Linux ones.
+if [ "$GATE" = 1 ]; then
+  check "darwin gate (open): a release build lists the darwin tarball, and nothing is unreleased" bash -c '
+    test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt" && test ! -e "$1/unreleased"' _ "$T/outA"
+  check "darwin gate (open): a release build's install.sh accepts a Mac (macos_builds=yes)" grep -qx $'\tmacos_builds=yes' "$T/outA/install.sh"
+else
+  check "darwin gate (closed): a release build lists no darwin tarball; it is in unreleased/ and in SHA256SUMS only" bash -c '
+    ! ls "$1" | grep -q "^lem_.*darwin" && ! grep -q darwin "$1/lem-release.txt" &&
+    test -f "$1/unreleased/lem_0.1.0_darwin_arm64.tar.gz" &&
+    test "$(grep darwin "$1/SHA256SUMS" | cut -d" " -f3-)" = unreleased/lem_0.1.0_darwin_arm64.tar.gz &&
+    grep -q "lem_0.1.0_darwin_arm64.tar.gz built, not released" "$1.log"' _ "$T/outA"
+  check "darwin gate (closed): a release build's install.sh refuses a Mac at once (macos_builds=no)" grep -qx $'\tmacos_builds=no' "$T/outA/install.sh"
+fi
+# R-08 covers the darwin tarball whether or not it is released: a change that
+# only the darwin build sees (a darwin-only Go file) is a mismatch, and
+# nothing else is.
+echo "==> R-08: a build with a darwin-only change"
+check "R-08: a build whose source differs in a darwin-only file builds" bash -c '
+  rm -rf "$1" "$2" && mkdir -p "$(dirname "$1")" "$2" && cp -a "$3" "$1" &&
+  printf "package main\n\nvar r08Probe string\n\nfunc init() { r08Probe = \"R-08 probe\" }\n" >"$1/cmd/lem/r08probe_darwin.go" &&
+  bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$4" "$5" "$6" "$7" >"$2.log" 2>&1' _ "$T/e/src" "$T/outE" "$SRC" "$COMMIT" "$DATE" "$EPOCH" "$T/dash"
+if release_compare "$T/outA" "$T/outE" >"$T/cmpE.log" 2>&1; then
+  bad "R-08: a change to the darwin build alone is a mismatch  [the comparison passed]"
+elif grep -q 'MISMATCH: \(unreleased/\)\{0,1\}lem_0.1.0_darwin_arm64.tar.gz' "$T/cmpE.log" && ! grep -q 'MISMATCH: lem_0.1.0_linux' "$T/cmpE.log"; then
+  ok "R-08: a change to the darwin build alone is a mismatch (the darwin tarball, not the Linux ones)"
+else
+  bad "R-08: a change to the darwin build alone is a mismatch  [$(cat "$T/cmpE.log")]"
+fi
+refuses "darwin gate: package.sh refuses a tree whose install.sh disagrees with DARWIN_IN_RELEASE" "install.sh must hold the one line" bash -c '
+  rm -rf "$1" && cp -a "$2" "$1" && sed -i -e "s/^\tmacos_builds=no\$/\tmacos_builds=X/" -e "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" -e "s/^\tmacos_builds=X\$/\tmacos_builds=yes/" "$1/install.sh" &&
+  mkdir -p "$1.out" && bash "$1/scripts/release/package.sh" "$1" "$1.out" 0.1.0 "$3" 2025-11-29 1' _ "$T/disagree" "$SRC" "$COMMIT"
+refuses "darwin gate: package.sh refuses an install.sh with another line mentioning macos_builds" "install.sh must hold the one line" bash -c '
+  rm -rf "$1" && cp -a "$2" "$1" && sed -i "s/^\(\tmacos_builds=.*\)\$/\1\n\tmacos_builds+=yes/" "$1/install.sh" &&
+  mkdir -p "$1.out" && bash "$1/scripts/release/package.sh" "$1" "$1.out" 0.1.0 "$3" 2025-11-29 1' _ "$T/thirdline" "$SRC" "$COMMIT"
+refuses "darwin gate: package.sh refuses an install.sh whose guard line is not verbatim" "install.sh must hold the one line" bash -c '
+  rm -rf "$1" && cp -a "$2" "$1" && sed -i "s/\[ \"\$macos_builds\" = yes \] || die/[ \"\$macos_builds\" = yes ] || true/" "$1/install.sh" &&
+  grep -q "macos_builds\" = yes ] || true" "$1/install.sh" &&
+  mkdir -p "$1.out" && bash "$1/scripts/release/package.sh" "$1" "$1.out" 0.1.0 "$3" 2025-11-29 1' _ "$T/guard" "$SRC" "$COMMIT"
 refuses "darwin gate: LEM_TEST_DARWIN=1 is refused for a release build" "for test-key builds only" bash -c '
   mkdir -p "$1/outD" && LEM_TEST_DARWIN=1 bash "$2/scripts/release/package.sh" "$2" "$1/outD" 0.1.0 "$3" 2025-11-29 1' _ "$T" "$SRC" "$COMMIT"
 tkd() { # DIR: a test-key build listing the darwin tarball
@@ -275,9 +323,9 @@ tkd() { # DIR: a test-key build listing the darwin tarball
 }
 D1="$T/outTKD1"
 D2="$T/deeper/outTKD2"
-check "darwin: a test-key build with LEM_TEST_DARWIN=1 lists lem_0.1.0_darwin_arm64.tar.gz" bash -c '
+check "darwin: a test-key build with LEM_TEST_DARWIN=1 lists lem_0.1.0_darwin_arm64.tar.gz, and nothing is unreleased" bash -c '
   '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$1" &&
-  test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt"' _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH"
+  test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt" && test ! -e "$1/unreleased"' _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH"
 check "darwin: two test-key builds in different directories give the same darwin tarball (R-08)" bash -c '
   '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$7" && cmp -s "$1/lem_0.1.0_darwin_arm64.tar.gz" "$7/lem_0.1.0_darwin_arm64.tar.gz"' \
   _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH" "$D2"
@@ -293,13 +341,53 @@ check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x01000
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
   test "$(od -An -v -tx1 -N8 "$d/lem" | tr -d " \n")" = cffaedfe0c000001 &&
   tar -tvzf "$1/lem_0.1.0_darwin_arm64.tar.gz" --numeric-owner lem | grep -q "^-rwxr-xr-x 0/0 "' _ "$D1"
-check "darwin gate: a release build's install.sh refuses a Mac at once (macos_builds=no)" \
-  grep -qx $'\tmacos_builds=no' "$T/outA/install.sh"
-check "darwin: the test-key build's install.sh accepts a Mac, and differs only in that line" bash -c '
-  grep -qx "$(printf "\tmacos_builds=yes")" "$1/install.sh" &&
-  diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$D1" "$T/outTK"
+if [ "$GATE" = 1 ]; then
+  check "darwin: the test-key build's install.sh is the same with or without LEM_TEST_DARWIN (both accept a Mac)" \
+    cmp -s "$D1/install.sh" "$T/outTK/install.sh"
+else
+  check "darwin: the test-key build's install.sh accepts a Mac, and differs only in that line" bash -c '
+    grep -qx "$(printf "\tmacos_builds=yes")" "$1/install.sh" &&
+    diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$D1" "$T/outTK"
+fi
 check "darwin: the Linux tarballs of that build are the same with or without LEM_TEST_DARWIN" bash -c '
   cmp -s "$1/lem_0.1.0_linux_amd64.tar.gz" "$2/lem_0.1.0_linux_amd64.tar.gz" && cmp -s "$1/lem_0.1.0_linux_arm64.tar.gz" "$2/lem_0.1.0_linux_arm64.tar.gz"' _ "$D1" "$T/outTK"
+
+# ---- the flip, rehearsed (while the gate is closed) ------------------------------------
+# Shipping Macs is one reviewed change: DARWIN_IN_RELEASE=1, lem-release's
+# DarwinReleased = true and install.sh's macos_builds=yes, together. Here
+# the ceremony tree (the throwaway key) with exactly those three lines
+# changed is built, signed and verified by the flipped tree's own lem-
+# release, whose Go tests for the gate pass too; today's lem-release refuses
+# that release; and its Linux assets are the ceremony build's, byte for
+# byte (the flip changes no Linux bytes).
+if [ "$GATE" = 0 ]; then
+  echo "==> the gate flip, rehearsed"
+  F="$T/flip/src"
+  FO="$T/outFlip"
+  flip_ok=no
+  ceremony_src "$F" &&
+    sed -i 's/^DARWIN_IN_RELEASE=0$/DARWIN_IN_RELEASE=1/' "$F/scripts/release/package.sh" &&
+    sed -i 's/^const DarwinReleased = false$/const DarwinReleased = true/' "$F/internal/release/cmd/lem-release/main.go" &&
+    sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$F/install.sh" &&
+    test "$(diff -r "$T/cer/src" "$F" | grep -c '^[<>]')" = 6 &&
+    mkdir -p "$FO" && bash "$F/scripts/release/package.sh" "$F" "$FO" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$FO.log" 2>&1 &&
+    (cd "$F" && go build -mod=vendor -trimpath -o "$T/lem-release-open" ./internal/release/cmd/lem-release) &&
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$FO/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$FO/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && flip_ok=yes
+  check "flip: the ceremony tree with the three owners flipped (and nothing else) builds and signs [$(tail -n 2 "$FO.log" 2>/dev/null | tr '\n' ' ')]" test "$flip_ok" = yes
+  check "flip: its release lists lem_0.1.0_darwin_arm64.tar.gz, nothing is unreleased, install.sh accepts a Mac" bash -c '
+    test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt" &&
+    test ! -e "$1/unreleased" && grep -qx "$(printf "\tmacos_builds=yes")" "$1/install.sh" &&
+    test "$(awk "{print \$2}" "$1/SHA256SUMS" | tr "\n" " ")" = "install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_darwin_arm64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz "' _ "$FO"
+  check "flip: the flipped lem-release verifies it, the darwin tarball among the files to publish" bash -c '
+    l=$("$1" verify -pub "$2" -list "$3" 2>/dev/null) && test "$(wc -l <<<"$l")" = 9 && grep -qx lem_0.1.0_darwin_arm64.tar.gz <<<"$l"' _ "$T/lem-release-open" "$PUB" "$FO"
+  refuses "flip: today's lem-release (the gate closed) refuses that release" "the darwin gate" lem-release verify -pub "$PUB" "$FO"
+  check "flip: the flipped tree's own darwin gate tests pass (TestDarwinGate*, TestVerify*)" bash -c '
+    cd "$1" && go test -count=1 -run "DarwinGate|Verify" ./internal/release/cmd/lem-release/ >"$2" 2>&1' _ "$F" "$T/flip-go-test.log"
+  check "flip: the Linux agent and control-plane tarballs are the ceremony build's byte for byte; install.sh differs in its macos_builds line only" bash -c '
+    for n in lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz lem-control_0.1.0_linux_amd64.tar.gz; do cmp -s "$1/$n" "$2/$n" || exit 1; done &&
+    diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$FO" "$CER"
+fi
 
 # ---- R-09, R-11: release-build.sh's guards, against real git ------------------------
 echo "==> the ceremony scripts against a local origin"
@@ -386,7 +474,7 @@ check "publish: a verified release: draft, upload exactly the verified copy, the
   $(declare -f publish); T=$T R=$R FB=$FB PUB=$PUB
   publish bash scripts/release-publish.sh v0.1.0 $SHA2 --dir $S >/dev/null 2>&1 &&
   test \"\$(cut -d' ' -f1-3 $T/gh.log | tr '\n' '|')\" = 'gh release view|gh release create|gh release upload|gh release edit|' &&
-  up=\$(sed -n 3p $T/gh.log | tr ' ' '\n' | grep '^/') && test \"\$(wc -l <<<\"\$up\")\" = 8 && ! grep -q '^$S/' <<<\"\$up\" &&
+  up=\$(sed -n 3p $T/gh.log | tr ' ' '\n' | grep '^/') && test \"\$(wc -l <<<\"\$up\")\" = $((8 + GATE)) && ! grep -q '^$S/' <<<\"\$up\" &&
   grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
 check "publish: the default notes carry the key ID and the key itself, from the commit's lem-release.pub" bash -c '
   c="$(grep "^gh release create" "$1")" && grep -qF "release key $2: $3 " <<<"$c" && grep -qF -- "-P $3" <<<"$c"' _ "$T/gh.log" "$KEYID" "$KEY"

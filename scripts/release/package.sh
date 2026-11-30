@@ -40,14 +40,16 @@
 #                               then built from (extracted afresh)
 #   lem_V_linux_{amd64,arm64}.tar.gz
 #   lem_V_darwin_arm64.tar.gz   only when DARWIN_IN_RELEASE=1 (below; 0
-#                               until ADR-0008 phase 3), or in a test-key
-#                               build with LEM_TEST_DARWIN=1; otherwise it
-#                               is built and left out
+#                               until the owner's checks on a real Mac), or
+#                               in a test-key build with LEM_TEST_DARWIN=1;
+#                               otherwise it is built into unreleased/,
+#                               listed in SHA256SUMS (R-08), not released
 #   lem-control_V_linux_amd64.tar.gz   (with DASHBOARD_DIST)
 #   install.sh                  the tree's, pinning the key the binary pins
 #   lem-release.txt             the manifest, UNSIGNED (signing is the
 #                               maintainer's ceremony, docs/release/README.md)
-#   SHA256SUMS                  of all of the above, for the CI comparison
+#   SHA256SUMS                  of all of the above (unreleased/ too), for
+#                               the CI comparison
 #
 # Reproducibility (ADR-0005 §4.3): CGO_ENABLED=0 GOTOOLCHAIN=local go build
 # -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -X main.version=V
@@ -184,19 +186,32 @@ names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_li
 # ---- 5b. the darwin/arm64 tarball (ADR-0008 §4.4) ------------------------------------
 # Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
 # signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
-# stays reproducible. THE GATE: no release lists it before ADR-0008 phase 3
-# (the macOS lifecycle lane) lands, because its allowlist and placeholders
-# freeze at the first release that does. DARWIN_IN_RELEASE is the one
-# switch: 0 builds it and leaves it out of OUT and the manifest; 1 ships it
-# (then update scripts/test/release-test.sh's expected asset list). A test-
-# key build (lem_testkeys) may list it with LEM_TEST_DARWIN=1, for the macOS
-# CI job; a release build never may.
+# stays reproducible. THE GATE: no release lists it until the owner's checks
+# on a real Mac are done (docs/macos/manual-checks.md), because its
+# allowlist and placeholders freeze at the first release that does. Three
+# owners flip together in one reviewed change (TestDarwinGateOwnersAgree):
+# DARWIN_IN_RELEASE here, lem-release's DarwinReleased, and install.sh's one
+# macos_builds line. 0 builds the tarball and keeps it out of the release:
+# it is written to OUT/unreleased/ and listed in SHA256SUMS, so that R-08
+# compares it with CI's build too, but not in the manifest, so that nothing
+# publishes it. 1 ships it. A test-key build (lem_testkeys) may list it with
+# LEM_TEST_DARWIN=1, for the macOS CI jobs; a release build never may.
 DARWIN_IN_RELEASE=0
 darwin_listed="$DARWIN_IN_RELEASE"
 if [ -n "${LEM_TEST_DARWIN:-}" ]; then
   [ "$LEM_TEST_DARWIN" = 1 ] && [ -n "$TAGS" ] || die "LEM_TEST_DARWIN=1 is for test-key builds only"
   darwin_listed=1
 fi
+# install.sh's macos_builds line agrees with the switch: no while it is 0,
+# yes once it is 1 (the tree's own line; lem-release verify checks the
+# published one).
+macos_line=$'\tmacos_builds=no'
+[ "$DARWIN_IN_RELEASE" = 1 ] && macos_line=$'\tmacos_builds=yes'
+# The guard, verbatim as lem-release verify wants it (darwinGuardLine).
+macos_guard=$'\t\t[ "$macos_builds" = yes ] || die "macOS support is coming; no macOS build in this release"'
+[ "$(grep -c macos_builds "$OUT/install.sh")" = 2 ] && [ "$(grep -cxF "$macos_line" "$OUT/install.sh")" = 1 ] &&
+  [ "$(grep -cxF "$macos_guard" "$OUT/install.sh")" = 1 ] ||
+  die "install.sh must hold the one line '${macos_line#$'\t'}' (DARWIN_IN_RELEASE=$DARWIN_IN_RELEASE) and the guard that reads it"
 echo "==> lem darwin/arm64${TAGS:+ (tags $TAGS)}"
 dd="$W/agent-darwin-arm64"
 mkdir -p "$dd/units" "$dd/licenses"
@@ -215,14 +230,17 @@ darwin_tgz="lem_${V}_darwin_arm64.tar.gz"
 if [ "$darwin_listed" = 1 ]; then
   tarball "$OUT/$darwin_tgz" "$dd"
   names+=("$darwin_tgz")
-  # The release's install.sh then accepts a Mac (it refuses one at once
-  # otherwise): exactly its one macos_builds line changes.
-  [ "$(grep -cx $'\tmacos_builds=no' "$OUT/install.sh")" = 1 ] || die "install.sh has no single macos_builds=no line"
-  sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$OUT/install.sh"
-  [ "$(grep -cx $'\tmacos_builds=yes' "$OUT/install.sh")" = 1 ] || die "install.sh: macos_builds was not set"
+  if [ "$DARWIN_IN_RELEASE" = 0 ]; then
+    # A test-key release while the gate is closed: its install.sh accepts a
+    # Mac (the tree's refuses one at once): exactly its one macos_builds
+    # line changes.
+    sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$OUT/install.sh"
+    [ "$(grep -cx $'\tmacos_builds=yes' "$OUT/install.sh")" = 1 ] || die "install.sh: macos_builds was not set"
+  fi
 else
-  tarball "$W/$darwin_tgz" "$dd"
-  echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0, ADR-0008 §11): $(sha256sum <"$W/$darwin_tgz" | cut -c1-64)"
+  mkdir "$OUT/unreleased"
+  tarball "$OUT/unreleased/$darwin_tgz" "$dd"
+  echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0): in SHA256SUMS for R-08 as unreleased/$darwin_tgz, not in the manifest: $(sha256sum <"$OUT/unreleased/$darwin_tgz" | cut -c1-64)"
 fi
 
 # ---- 6. the control plane (ADR-0005 Q7: shipped, amd64) ---------------------------
@@ -247,6 +265,8 @@ fi
 # ---- 7. the manifest (unsigned) and the hashes ------------------------------------
 "$TOOL" manifest -version "$V" -commit "$COMMIT" -date "$DATE" -formats "$W/formats" \
   -units internal/agent/resources/internal/tmux/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
-(cd "$OUT" && sha256sum -- * | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
+# SHA256SUMS: every file in OUT (find, not a glob, so that unreleased/ is
+# listed by its files), for the R-08 comparison.
+(cd "$OUT" && find . -type f -printf '%P\n' | sort | xargs -d '\n' sha256sum -- | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
 echo "==> $OUT:"
 cat "$OUT/SHA256SUMS"

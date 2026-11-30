@@ -104,7 +104,10 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
    and if any build tag is set; `--ci-hashes` is required. It writes `dist/vX.Y.Z/` (gitignored):
    both agent tarballs, the source tarball, the control-plane tarball, `install.sh`, the
-   **unsigned** `lem-release.txt` and `SHA256SUMS`. Every agent asset must match CI's build. The
+   **unsigned** `lem-release.txt` and `SHA256SUMS`. While the darwin gate is closed (ADR-0008;
+   `DARWIN_IN_RELEASE=0`) the macOS tarball is built too, into `unreleased/`: it is in
+   `SHA256SUMS`, so it is compared with CI's like the others, and in no manifest, so it is never
+   published. Every agent asset must match CI's build. The
    control-plane tarball (it carries the dashboard, not yet proven reproducible, ADR-0005 §13) is
    only reported if it differs, and then the manifests are compared without their `lem-control`
    line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
@@ -156,7 +159,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    runner: `minisign -V` with the committed `lem-release.pub`, the gate with the pinned key,
    `gh release verify-asset` on every asset, that the shipped binary's `lem version --keys` is
    exactly the key's ID, and the shipped `install.sh` over the downloaded assets in the installer
-   image (`scripts/installer-test.sh --shipped`). Then update lem.gg (§4).
+   image (`scripts/installer-test.sh --shipped`). Its `macos` job, once a release lists the macOS
+   tarball, installs it on a fresh macOS 15 runner with `curl -fsSL …/install.sh | sh`, checks the
+   installed binary (key, no quarantine, ad-hoc signature), `lem status`, `lem update` against
+   GitHub and `lem uninstall` (`e2e/macos/shipped-test.sh`); before that it says there is no macOS
+   build and stops. Then update lem.gg (§4).
 
 Installed machines update with `lem update`, which fetches the latest release (or `--version
 vX.Y.Z`) from GitHub, or from the `https://` mirror in `LEM_DOWNLOAD_URL`, and verifies it with the

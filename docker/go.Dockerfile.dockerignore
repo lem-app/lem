@@ -3,7 +3,7 @@
 # (docs/protocol/), install.sh, lem-release.pub (the pinned release key's
 # public file, which internal/release compares with the binary's set) and
 # README.md (which must show the same key), and scripts/release/package.sh
-# (whose DARWIN_IN_RELEASE a test ties to release.DarwinReleased).
+# (whose DARWIN_IN_RELEASE a test ties to lem-release's DarwinReleased).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
