@@ -69,14 +69,15 @@ func AsResourceError(err error) *resource.Error {
 //     the row, so a tampered row still cannot reach another host;
 //  2. addr:port equals Target exactly, so an in-process re-pointing is
 //     refused;
-//  3. the listener UID from /proc/net/tcp* (FindListener) equals the pin;
-//     with the "none" pin, no listener row may match.
+//  3. the listener UID from /proc/net/tcp*, or pcblist_n on darwin
+//     (ReadTables, FindListener), equals the pin; with the "none" pin, no
+//     listener row may match.
 //
 // The window between this check and connect is accepted (§4.2).
 type Guard struct {
 	Target   netip.AddrPort
 	Pin      resource.ListenerPin
-	ProcRoot string // "/proc" when empty
+	ProcRoot string // "/proc" (on darwin: pcblist_n) when empty
 }
 
 func (g Guard) procRoot() string {

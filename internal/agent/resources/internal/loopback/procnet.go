@@ -111,7 +111,16 @@ type Tables struct {
 
 // ReadTables reads <procRoot>/net/tcp and tcp6. A missing tcp6 (IPv6
 // disabled) is an empty table; any other error fails.
+//
+// On darwin the system's tables, procRoot "/proc", come from the
+// net.inet.tcp.pcblist_n sysctl instead (ParsePcblist); another procRoot
+// is still read as a /proc directory, which only tests supply.
 func ReadTables(procRoot string) (Tables, error) {
+	if procRoot == "/proc" {
+		if t, ok, err := systemTables(); ok {
+			return t, err
+		}
+	}
 	var t Tables
 	b, err := os.ReadFile(filepath.Join(procRoot, "net", "tcp"))
 	if err != nil {
