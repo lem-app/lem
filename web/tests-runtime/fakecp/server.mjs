@@ -83,7 +83,8 @@ function mutate(where, text) {
 // ---- files ----------------------------------------------------------------------
 
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
-    '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
+    '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8',
+    '.woff2': 'font/woff2' };
 
 function walk(dir, base = dir) {
     let out = [];
@@ -102,6 +103,7 @@ const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(j
 function splice(text) {
     return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
         .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '')
+        .replaceAll('__LEM_INSTALL__', 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test')
         .replaceAll('__LEM_PROVIDERS__', '[{&quot;slug&quot;:&quot;fake&quot;,&quot;name&quot;:&quot;Fake CP&quot;}]');
 }
 
@@ -272,14 +274,17 @@ function serveDashboard(req, res, url) {
         if (extname(rel) !== '') return send(res, 404, 'not found', headers);
         rel = 'index.html';
     }
+    // Text is spliced or mutated; anything else (fonts, images) is sent as
+    // its bytes, as serve.go does: a UTF-8 round trip would corrupt it.
+    const text = ['.html', '.js', '.css', '.json', '.svg', '.txt'].includes(extname(rel));
     let body;
     try {
-        body = readFileSync(join(DASH, rel), 'utf8');
+        body = text ? readFileSync(join(DASH, rel), 'utf8') : readFileSync(join(DASH, rel));
     } catch {
         return send(res, 404, 'not found', headers);
     }
     if (rel === 'index.html') body = splice(body);
-    else body = mutate(`dashboard:${rel}`, body);
+    else if (text) body = mutate(`dashboard:${rel}`, body);
     return send(res, 200, body, { ...headers, 'Content-Type': TYPES[extname(rel)] ?? 'application/octet-stream',
         'Cache-Control': rel === 'index.html' ? 'no-cache' : 'public, max-age=31536000, immutable' });
 }

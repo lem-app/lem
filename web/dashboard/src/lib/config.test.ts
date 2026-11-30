@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signInUrl } from '@/api/client';
-import { parseProviders, readConfig } from './config';
+import { parseInstallCommand, parseProviders, readConfig } from './config';
 
 function page(providers: string): Document {
   const doc = document.implementation.createHTMLDocument('t');
@@ -60,5 +60,30 @@ describe('the spliced sign-in choices (ADR-0007 §3.1)', () => {
     ]) {
       expect(() => parseProviders(bad), bad).toThrow();
     }
+  });
+});
+
+describe('the spliced install command', () => {
+  it('is the bootstrap piped to sh, with --cp for a self-hosted control plane', () => {
+    for (const ok of [
+      'curl -fsSL https://lem.gg/install.sh | sh',
+      'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example',
+    ]) {
+      expect(parseInstallCommand(ok), ok).toBe(ok);
+    }
+  });
+
+  it('is absent when not spliced or not that shape', () => {
+    for (const bad of [
+      '',
+      '__LEM_INSTALL__',
+      'curl -fsSL http://lem.gg/install.sh | sh',
+      'curl -fsSL https://lem.gg/install.sh | sh; rm -rf ~',
+      'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://a.example extra',
+      'curl -fsSL https://lem.gg/install.sh | sudo sh',
+    ]) {
+      expect(parseInstallCommand(bad), bad).toBeNull();
+    }
+    expect(readConfig(page('[{"slug":"g","name":"G"}]'), 'https://app.lem.test').installCommand).toBeNull();
   });
 });

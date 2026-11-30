@@ -26,6 +26,9 @@ export interface DashboardConfig {
   originPort: string;
   build: string;
   providers: Provider[];
+  /** The command that adds a machine to this control plane, as the CP
+   * gives it; null if it gave none. */
+  installCommand: string | null;
 }
 
 /** A sign-in choice: the issuer's slug (its /auth/login?issuer=) and name. */
@@ -56,6 +59,14 @@ export function parseProviders(raw: string): Provider[] {
   });
 }
 
+// The bootstrap piped to sh, optionally with --cp and an https origin.
+const INSTALL_RE = /^curl -fsSL https:\/\/[!-~]+ \| sh(?: -s -- --cp https:\/\/[!-~]+)?$/;
+
+/** The spliced install command, or null if it is absent or malformed. */
+export function parseInstallCommand(raw: string): string | null {
+  return raw.length <= 512 && INSTALL_RE.test(raw) ? raw : null;
+}
+
 const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 function meta(doc: Document, name: string): string {
@@ -72,5 +83,6 @@ export function readConfig(doc: Document = document, origin: string = location.o
     throw new Error('lem-origin-port is invalid');
   if (!/^[0-9a-f]{12}$/.test(build)) throw new Error('lem-build is not configured');
   const providers = parseProviders(meta(doc, 'lem-providers'));
-  return { cpOrigin: origin, originSuffix, originPort, build, providers };
+  const installCommand = parseInstallCommand(meta(doc, 'lem-install'));
+  return { cpOrigin: origin, originSuffix, originPort, build, providers, installCommand };
 }

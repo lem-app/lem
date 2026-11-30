@@ -294,3 +294,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## 4. Dashboard typeface: Instrument Sans (redistributed)
+
+The dashboard (`web/dashboard/`) bundles its UI typeface, so the page loads
+nothing from another origin. The files are the upstream project's own web
+fonts, copied byte for byte from
+[Instrument/instrument-sans](https://github.com/Instrument/instrument-sans)
+at commit `7fa22308a3d0c94ee2b3cd537a1196b65db34a3e` (`fonts/webfonts/`), and
+its `OFL.txt`; each file's git blob ID matched the upstream tree's. Fetched
+on 2026-11-29. Licence: SIL Open Font License 1.1, Copyright 2022 The
+Instrument Sans Project Authors. The licence text is kept beside the fonts
+(`web/dashboard/src/assets/fonts/instrument-sans/OFL.txt`); the served font
+files carry their copyright and licence notice in their own name table, as
+upstream built them. Lem does not modify, rename or sell the fonts.
+`third_party/vendored.sha256` lists the same file hashes.
+
+| Vendored file (under `web/dashboard/src/assets/fonts/instrument-sans/`) | Upstream path | SHA-256 |
+|---|---|---|
+| `InstrumentSans-Regular.woff2` | `fonts/webfonts/InstrumentSans-Regular.woff2` | `f28af62faa9eec1e5482cf6e2a3e06bc865fa2fa6937bd56c14d2be23c9b4c46` |
+| `InstrumentSans-Medium.woff2` | `fonts/webfonts/InstrumentSans-Medium.woff2` | `65d25fc111c40fd6b481d9db860af365730752228dfd8a246e79648d8a01f02a` |
+| `InstrumentSans-SemiBold.woff2` | `fonts/webfonts/InstrumentSans-SemiBold.woff2` | `04235f235483213906d69cafb7a87ee197adaffacb081c8a7f809d00f9b353cd` |
+| `OFL.txt` | `OFL.txt` | `9e27a72ed30eb49a08678f6a5d6ed98ec7ba5368f541637ee0683ec9134ef966` |
+
+The Lem logo (drawn inline in `web/dashboard/src/components/brand.tsx`) and
+the icons in `web/dashboard/src/assets/brand/` are Lem's own brand assets,
+from the lem.gg website; they are not third-party material.

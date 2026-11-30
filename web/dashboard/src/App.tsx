@@ -20,11 +20,33 @@
  * every terminal and app is a frame on its own origin.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  KeyRound,
+  LoaderCircle,
+  LogIn,
+  LogOut,
+  PanelsTopLeft,
+  Plus,
+  RotateCw,
+  Server,
+  ShieldCheck,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
+import { Eyebrow, LemLogo } from '@/components/brand';
 import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineView } from '@/components/MachineView';
@@ -32,9 +54,10 @@ import { MachineNotices } from '@/components/MachineNotices';
 import { SessionsPage } from '@/components/SessionsPage';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { navigate, useRoute } from '@/lib/router';
+import { cn } from '@/lib/utils';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
@@ -112,99 +135,252 @@ function SignedOut({
       loop.stop();
     };
   }, [retryClears]);
+  // Arriving from the installer's link: say what signing in is for.
+  const enrolling = location.pathname === '/enroll';
   return (
-    <Card className="mx-auto mt-16 max-w-md">
-      <CardHeader>
-        <CardTitle>Lem</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <p className="text-sm text-neutral-700">You are signed out.</p>
-        {notice !== undefined && <Alert variant="destructive">{notice}</Alert>}
-        {pending && (
-          <Alert variant="destructive">
-            Signing out has not reached Lem yet. It will be retried before you sign in again.
-          </Alert>
-        )}
-        {left > 0 && (
-          <Alert variant="destructive">
-            App data from {left === 1 ? 'an app' : `${left} apps`} opened here is still in this browser. Lem
-            keeps removing it while this page is open. If this message stays, close every Lem tab and window,
-            then open Lem here once more to finish.
-          </Alert>
-        )}
-        {providers.map((p) => {
-          const href = signInUrl(location.pathname, p.slug);
-          return (
-            <Button asChild key={p.slug}>
-              <a
-                href={href}
-                aria-disabled={busy}
-                onClick={(e) => {
-                  if (!hasPendingLogout(localStorage)) return;
-                  e.preventDefault();
-                  setBusy(true);
-                  void retryLogout().then((o) => {
-                    setBusy(false);
-                    setPending(o.kind === 'pending');
-                    if (o.kind !== 'pending') location.assign(href);
-                  });
-                }}
-              >
-                Sign in with {p.name}
-              </a>
-            </Button>
-          );
-        })}
-        <p className="text-xs text-neutral-600">
-          Your account&apos;s security is your provider&apos;s: turn on two-step verification there.
+    <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
+      <div className="flex w-full max-w-[400px] flex-col gap-6">
+        <LemLogo className="h-7 self-center" />
+        <Card>
+          <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
+            <CardTitle className="text-xl">
+              {enrolling ? 'Sign in to add your machine' : 'Sign in to Lem'}
+            </CardTitle>
+            <CardDescription>
+              {enrolling
+                ? 'Then type the code your machine is showing, to approve it.'
+                : 'The terminals and apps on your own machines, in your browser.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 p-7 pt-4">
+            <SignedOutNotices notice={notice} pending={pending} left={left} />
+            {providers.map((p) => {
+              const href = signInUrl(location.pathname, p.slug);
+              return (
+                <Button asChild key={p.slug} size="lg" className="w-full">
+                  <a
+                    href={href}
+                    aria-disabled={busy}
+                    onClick={(e) => {
+                      if (!hasPendingLogout(localStorage)) return;
+                      e.preventDefault();
+                      setBusy(true);
+                      void retryLogout().then((o) => {
+                        setBusy(false);
+                        setPending(o.kind === 'pending');
+                        if (o.kind !== 'pending') location.assign(href);
+                      });
+                    }}
+                  >
+                    {busy ? (
+                      <LoaderCircle className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <LogIn aria-hidden="true" />
+                    )}
+                    Sign in with {p.name}
+                  </a>
+                </Button>
+              );
+            })}
+          </CardContent>
+        </Card>
+        <p className="flex items-start justify-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
+          <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Your account&apos;s security is your provider&apos;s: turn on two-step verification there.
+          </span>
         </p>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
-function SignedIn({ lem }: { lem: Lem }) {
-  const route = useRoute();
-  const link = (path: string, text: string) => (
+/** What is still pending from an earlier sign-out, as callouts. */
+function SignedOutNotices({ notice, pending, left }: { notice?: string; pending: boolean; left: number }) {
+  return (
+    <>
+      {notice !== undefined && <Alert variant="destructive">{notice}</Alert>}
+      {pending && (
+        <Alert variant="destructive">
+          Signing out has not reached Lem yet. It will be retried before you sign in again.
+        </Alert>
+      )}
+      {left > 0 && (
+        <Alert variant="destructive">
+          App data from {left === 1 ? 'an app' : `${left} apps`} opened here is still in this browser. Lem
+          keeps removing it while this page is open. If this message stays, close every Lem tab and window,
+          then open Lem here once more to finish.
+        </Alert>
+      )}
+    </>
+  );
+}
+
+function NavLink({
+  path,
+  current,
+  icon: Icon,
+  children,
+}: {
+  path: string;
+  current: boolean;
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
     <a
       href={path}
-      className="text-sm hover:underline"
+      aria-current={current ? 'page' : undefined}
+      className={cn(
+        'relative inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted hover:text-foreground',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        current &&
+          'bg-muted text-foreground after:absolute after:inset-x-3 after:-bottom-[7px] after:h-0.5 after:rounded-full after:bg-brand md:after:-bottom-[11px]',
+      )}
       onClick={(e) => {
         e.preventDefault();
         navigate(path);
       }}
     >
-      {text}
+      <Icon className="size-4 shrink-0 max-sm:hidden" aria-hidden="true" />
+      {children}
     </a>
+  );
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0]?.[0] ?? '?';
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
+  return (first + last).toUpperCase();
+}
+
+function SignedIn({ lem }: { lem: Lem }) {
+  const route = useRoute();
+  const open = useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.tabs.length);
+  const { user } = lem.session;
+  const onWorkspace = route.name === 'workspace';
+  const nav = (
+    <>
+      <NavLink path="/" current={route.name === 'machines' || route.name === 'machine'} icon={Server}>
+        Machines
+      </NavLink>
+      <NavLink path="/workspace" current={onWorkspace} icon={PanelsTopLeft}>
+        Workspace
+        {open > 0 && (
+          <span className="rounded-full bg-foreground px-1.5 text-[11px] leading-4 font-semibold text-background tabular-nums">
+            <span className="sr-only">(</span>
+            {open}
+            <span className="sr-only"> open)</span>
+          </span>
+        )}
+      </NavLink>
+      <NavLink path="/enroll" current={route.name === 'enroll'} icon={Plus}>
+        Add machine
+      </NavLink>
+      <NavLink path="/sessions" current={route.name === 'sessions'} icon={KeyRound}>
+        Sign-ins
+      </NavLink>
+    </>
   );
   return (
     <LemContext.Provider value={lem}>
-      <header className="flex items-center gap-4 border-b border-neutral-200 px-4 py-2">
-        <span className="font-semibold">Lem</span>
-        <nav className="flex gap-4" aria-label="Main">
-          {link('/', 'Machines')}
-          {link('/workspace', 'Workspace')}
-          {link('/enroll', 'Enroll')}
-          {link('/sessions', 'Sign-ins')}
-        </nav>
-        <span className="ml-auto text-sm text-neutral-600">
-          {lem.session.user.name}
-          {lem.session.user.email !== undefined ? ` (${lem.session.user.email})` : ''}
-        </span>
-        <Button size="sm" variant="outline" onClick={lem.signOut}>
-          Sign out
-        </Button>
-      </header>
-      <main className="p-4">
-        <MachineNotices notices={lem.session.notices ?? []} />
-        {route.name === 'machines' && <MachineList />}
-        {route.name === 'machine' && <MachineView machineId={route.machineId} />}
-        {route.name === 'enroll' && <EnrollPage />}
-        {route.name === 'sessions' && <SessionsPage />}
-        {route.name === 'not-found' && <Alert>Nothing here.</Alert>}
-        <WorkspaceView visible={route.name === 'workspace'} />
-      </main>
+      <div className="flex min-h-dvh flex-col">
+        <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
+          <div className="flex h-14 items-center gap-3 px-3 md:gap-6 md:px-5">
+            <a
+              href="/"
+              className="flex shrink-0 items-center rounded-md p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/');
+              }}
+            >
+              <LemLogo className="h-[18px]" />
+            </a>
+            <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+              {nav}
+            </nav>
+            <div className="ml-auto flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2.5" title={user.email ?? user.name}>
+                <span
+                  aria-hidden="true"
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground"
+                >
+                  {initials(user.name)}
+                </span>
+                {/* One text, "Name (email)", shown on two lines; read out on every width. */}
+                <span className="flex min-w-0 flex-col leading-tight max-lg:sr-only">
+                  <span className="truncate text-sm font-medium">
+                    {user.name}
+                    {user.email !== undefined && <span className="sr-only"> (</span>}
+                  </span>
+                  {user.email !== undefined && (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {user.email}
+                      <span className="sr-only">)</span>
+                    </span>
+                  )}
+                </span>
+              </div>
+              <Button size="sm" variant="ghost" onClick={lem.signOut}>
+                <LogOut aria-hidden="true" />
+                <span className="max-sm:sr-only">Sign out</span>
+              </Button>
+            </div>
+          </div>
+          <nav
+            className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden"
+            aria-label="Main"
+          >
+            {nav}
+          </nav>
+        </header>
+        <main
+          className={cn('flex flex-1 flex-col', onWorkspace ? 'p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-10')}
+        >
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl')}>
+            <MachineNotices notices={lem.session.notices ?? []} />
+          </div>
+          <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
+            {route.name === 'machines' && <MachineList />}
+            {route.name === 'machine' && <MachineView machineId={route.machineId} />}
+            {route.name === 'enroll' && <EnrollPage />}
+            {route.name === 'sessions' && <SessionsPage />}
+            {route.name === 'not-found' && <NotFound />}
+          </div>
+          <WorkspaceView visible={onWorkspace} />
+        </main>
+      </div>
     </LemContext.Provider>
+  );
+}
+
+function NotFound() {
+  return (
+    <Card className="mx-auto max-w-md">
+      <CardHeader className="items-center p-8 pb-2 text-center">
+        <Eyebrow>404</Eyebrow>
+        <CardTitle className="text-xl">Nothing here</CardTitle>
+        <CardDescription>This address is not a page of Lem.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex justify-center p-8 pt-4">
+        <Button variant="outline" onClick={() => navigate('/')}>
+          <ArrowLeft aria-hidden="true" />
+          Back to machines
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The whole page while Lem starts, or when it could not. */
+function Splash({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4">
+      <LemLogo className="h-7" />
+      {children}
+    </div>
   );
 }
 
@@ -335,7 +511,15 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     };
   }, [api, cfg, deps, signaling]);
 
-  if (boot.state === 'loading') return <p className="p-4 text-sm text-neutral-600">Loading…</p>;
+  if (boot.state === 'loading')
+    return (
+      <Splash>
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          Loading…
+        </p>
+      </Splash>
+    );
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
   if (boot.state === 'signed-out')
     return (
@@ -348,9 +532,18 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     );
   if (boot.state === 'error')
     return (
-      <Alert variant="destructive" className="m-4">
-        {boot.message}
-      </Alert>
+      <Splash>
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <Alert variant="destructive">
+            <p className="font-medium">Lem could not start.</p>
+            <p>{boot.message}</p>
+          </Alert>
+          <Button variant="outline" className="self-center" onClick={() => location.reload()}>
+            <RotateCw aria-hidden="true" />
+            Reload
+          </Button>
+        </div>
+      </Splash>
     );
   const ws = workspace.current;
   if (ws === null)

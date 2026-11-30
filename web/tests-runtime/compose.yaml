@@ -92,6 +92,7 @@ services:
       CI: ${CI:-}
       RT_MUTATE: ${RT_MUTATE:-}
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
+      RT_SCREENS: ${RT_SCREENS:-}
       HOST_API: http://172.30.232.20:8091
     volumes: ["certs:/certs:ro"]
     depends_on:

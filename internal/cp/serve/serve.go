@@ -25,8 +25,9 @@
 // and __LEM_ORIGIN_PORT__ (lem-config.js, the entry pages) get the build
 // stamp and the configured values spliced in: the runtime never derives
 // them from location. The dashboard's index.html gets the same values (its
-// meta tags), so that D and the frames agree on the build, and
-// __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1).
+// meta tags), so that D and the frames agree on the build,
+// __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1), and
+// __LEM_INSTALL__, the command that adds a machine (InstallCommand).
 package serve
 
 import (
@@ -167,7 +168,28 @@ func (s *Server) replacer() *strings.Replacer {
 	}
 	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
 		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port,
-		"__LEM_PROVIDERS__", providersAttr(s.o.Providers))
+		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
+		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)))
+}
+
+// InstallScriptURL is where Lem's signed bootstrap is published (install.sh's
+// own header gives the same URL).
+const InstallScriptURL = "https://lem.gg/install.sh"
+
+// HostedOrigin is the control plane the installer enrols a machine to when
+// it is given no --cp (the agent's enroll.DefaultCPOrigin).
+const HostedOrigin = "https://app.lem.gg"
+
+// InstallCommand is the command the dashboard shows for adding a machine to
+// this control plane: the bootstrap, with --cp unless this is the hosted
+// service. It is spliced into index.html (__LEM_INSTALL__), so the dashboard
+// build names no origin but its own.
+func InstallCommand(publicOrigin string) string {
+	cmd := "curl -fsSL " + InstallScriptURL + " | sh"
+	if publicOrigin != HostedOrigin {
+		cmd += " -s -- --cp " + publicOrigin
+	}
+	return cmd
 }
 
 // providersAttr is the provider list as an HTML attribute value: JSON, then
