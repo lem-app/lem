@@ -17,11 +17,32 @@
 
 package loopback
 
-import "errors"
+import (
+	"errors"
+	"fmt"
 
-// systemTables: the darwin reader has not landed yet (ADR-0008 §6.6: the
-// SECURE test is seen failing on the Mac first). There is no /proc, so the
-// listener check fails, as it always has on darwin.
-func systemTables() (Tables, bool, error) {
-	return Tables{}, true, errors.New("pcblist_n reader not implemented")
+	"golang.org/x/sys/unix"
+)
+
+// systemTables reads the listener tables from the net.inet.tcp.pcblist_n
+// sysctl, which an unprivileged process may read in full, every user's
+// sockets included (ADR-0008 §6.6.1), and parses them (ParsePcblist). ok
+// is always true on darwin: there is no /proc to fall back to.
+func systemTables() (t Tables, ok bool, err error) {
+	// The kernel sizes the buffer at the first call and fills it at the
+	// second; ENOMEM means sockets were opened in between. A few tries,
+	// then fail closed.
+	for range 3 {
+		var buf []byte
+		buf, err = unix.SysctlRaw("net.inet.tcp.pcblist_n")
+		if errors.Is(err, unix.ENOMEM) {
+			continue
+		}
+		if err != nil {
+			break
+		}
+		t, err = ParsePcblist(buf)
+		return t, true, err
+	}
+	return Tables{}, true, fmt.Errorf("sysctl net.inet.tcp.pcblist_n: %w", err)
 }
