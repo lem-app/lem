@@ -22,12 +22,6 @@ import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
 
-/** The hosted service's install command; another control plane is named with --cp. */
-export function installCommand(cpOrigin: string): string {
-  const base = 'curl -fsSL https://lem.gg/install.sh | sh';
-  return cpOrigin === 'https://app.lem.gg' ? base : `${base} -s -- --cp ${cpOrigin}`;
-}
-
 /** Online, or offline and when it was last seen. The words are lower case in
  * the text ("online"), capitalised by style. */
 export function MachineStatus({ m, className }: { m: MachineSummary; className?: string }) {
@@ -84,8 +78,14 @@ function AddFirstMachine() {
           <li className="flex gap-3">
             <Step n={1} />
             <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <p className="text-sm font-medium">On the machine, run this in a terminal</p>
-              <CommandBox command={installCommand(cfg.cpOrigin)} />
+              {cfg.installCommand !== null ? (
+                <>
+                  <p className="text-sm font-medium">On the machine, run this in a terminal</p>
+                  <CommandBox command={cfg.installCommand} />
+                </>
+              ) : (
+                <p className="text-sm font-medium">On the machine, install the Lem agent</p>
+              )}
             </div>
           </li>
           <li className="flex gap-3">

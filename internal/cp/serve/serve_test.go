@@ -23,7 +23,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lem-app/lem/internal/agent/enroll"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -126,6 +128,27 @@ func TestProvidersSpliced(t *testing.T) {
 		`{&#34;slug&#34;:&#34;gh&#34;,&#34;name&#34;:&#34;GitHub&#34;}]">`
 	if g.status != http.StatusOK || g.body != want {
 		t.Fatalf("SECURE: index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+	}
+}
+
+// The command that adds a machine is spliced into index.html: the dashboard
+// build names no origin but its own. A control plane other than the hosted
+// one is named with --cp; the hosted one is the installer's default.
+func TestInstallCommandSpliced(t *testing.T) {
+	rt, dash := t.TempDir(), t.TempDir()
+	write(t, rt, map[string]string{"lem-config.js": "//"})
+	write(t, dash, map[string]string{"index.html": `<meta name="lem-install" content="__LEM_INSTALL__">`})
+	h := cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
+	g := get(t, h, cptest.Host, "/", document)
+	want := `<meta name="lem-install" content="curl -fsSL https://lem.gg/install.sh | sh -s -- --cp ` + cptest.Origin + `">`
+	if g.status != http.StatusOK || g.body != want {
+		t.Fatalf("index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+	}
+	if got := serve.InstallCommand(serve.HostedOrigin); got != "curl -fsSL https://lem.gg/install.sh | sh" {
+		t.Fatalf("hosted: %q", got)
+	}
+	if serve.HostedOrigin != enroll.DefaultCPOrigin {
+		t.Fatalf("HostedOrigin %q is not the installer's default %q", serve.HostedOrigin, enroll.DefaultCPOrigin)
 	}
 }
 

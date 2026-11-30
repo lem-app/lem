@@ -24,12 +24,14 @@
       as it stamps the runtime: the origin suffix, its port (empty for the
       default) and the runtime build the frames must report. Each
       placeholder appears once. lem-providers is the sign-in choices, JSON
-      [{"slug", "name"}], one button each (ADR-0007 §3.1).
+      [{"slug", "name"}], one button each (ADR-0007 §3.1). lem-install is
+      the command that adds a machine to this control plane.
     -->
     <meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__" />
     <meta name="lem-providers" content="__LEM_PROVIDERS__" />
     <meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__" />
     <meta name="lem-build" content="__BB_BUILD__" />
+    <meta name="lem-install" content="__LEM_INSTALL__" />
     <meta name="description" content="The terminals and apps on your own machines, in your browser." />
     <meta name="theme-color" content="#fcfbf7" />
     <!-- lem.gg's icons, bundled: the page loads nothing from another origin. -->
