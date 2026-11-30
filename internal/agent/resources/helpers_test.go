@@ -81,8 +81,8 @@ func (e *env) bootID() (string, error) { e.mu.Lock(); defer e.mu.Unlock(); retur
 func (e *env) provider() *tmux.Provider {
 	return tmux.New(tmux.Config{
 		Runner: e.runner, Bin: e.srv.Bin, Sock: e.srv.Sock,
-		User:    tmux.Account{UID: uint32(os.Getuid()), Home: e.srv.Home, Shell: "/bin/sh"},
-		Systemd: func() error { return e.sysd() }, BootID: e.bootID, Env: e.srv.Env(),
+		User:       tmux.Account{UID: uint32(os.Getuid()), Home: e.srv.Home, Shell: "/bin/sh"},
+		Supervisor: func() error { return e.sysd() }, BootID: e.bootID, Env: e.srv.Env(),
 	})
 }
 

@@ -23,9 +23,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/exec"
-	"os/user"
 	"reflect"
 	"sync"
 	"time"
@@ -66,7 +64,7 @@ type Config struct {
 
 	AgentUID uint32
 	TmuxBin  string // "" means the tmux found on PATH
-	TmuxSock string // "" means %t/lem-tmux/tmux.sock (lem-tmux.service)
+	TmuxSock string // "" means tmux.DefaultSocket(): %t/lem-tmux/tmux.sock (lem-tmux.service), on darwin $LEM_TMUX_SOCK
 	ProcRoot string // "/proc" when empty
 
 	// Origins is the agent's configuration of resource origins (ADR-0003
@@ -361,13 +359,12 @@ func sentinelStateID(machineID string) string {
 }
 
 // hostCapabilities reports linger (§11): without it the agent and every
-// shell stop at logout, and the dashboard says so.
+// shell stop at logout, and the dashboard says so. On darwin it is never
+// set, which is the truth: macOS has no per-user linger (ADR-0008 §6.3).
 func hostCapabilities() provider.Capabilities {
 	c := provider.Capabilities{Provider: "host", Available: true, Has: map[provider.Capability]bool{}}
-	if u, err := user.Current(); err == nil {
-		if _, err := os.Stat("/var/lib/systemd/linger/" + u.Username); err == nil {
-			c.Has["host.linger"] = true
-		}
+	if lingerEnabled() {
+		c.Has["host.linger"] = true
 	}
 	return c
 }

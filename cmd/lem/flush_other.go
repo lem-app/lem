@@ -13,14 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-//go:build !linux
+//go:build !linux && !darwin
 
 package main
 
 import "os"
 
-// flushInput does nothing off Linux: the alpha agent runs on Linux (and
-// WSL2); another platform needs its own tcflush before it ships.
+// flushInput does nothing off Linux and darwin: the agent runs on Linux
+// (and WSL2) and macOS; another platform needs its own flush before it
+// ships.
 func flushInput(*os.File) {}
 
 // sameTerminal is unknown off Linux: stdin and stdout are not used as the

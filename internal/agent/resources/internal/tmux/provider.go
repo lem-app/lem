@@ -50,13 +50,16 @@ func exact(id string) string { return "=" + SessionName(id) }
 type Config struct {
 	Runner Runner
 	Bin    string  // absolute tmux path, for attach argv
-	Sock   string  // %t/lem-tmux/tmux.sock
+	Sock   string  // %t/lem-tmux/tmux.sock; on darwin $LEM_TMUX_SOCK
 	User   Account // the agent user's passwd entry
-	// Systemd reports whether a systemd --user manager is running; nil
-	// means SystemdUserRunning. Without one, terminals are unsupported:
-	// there is no setsid fallback (§4.1.1, T35).
-	Systemd func() error
-	// BootID reads the kernel boot ID; nil reads /proc.
+	// Supervisor reports whether a supported supervisor runs the tmux
+	// server: a systemd --user manager (SystemdUserRunning) on Linux,
+	// launchd on darwin (ADR-0008 §4.1); nil means the platform's check.
+	// Without one, terminals are unsupported: there is no setsid fallback
+	// (§4.1.1, T35).
+	Supervisor func() error
+	// BootID reads the kernel boot ID; nil means ReadBootID (/proc on
+	// Linux, kern.bootsessionuuid on darwin).
 	BootID func() (string, error)
 	// Env is the agent's environment, from which the attach client's
 	// ForcedEnv is built; nil means os.Environ().
@@ -76,8 +79,8 @@ var _ provider.TerminalProvider = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
 func New(cfg Config) *Provider {
-	if cfg.Systemd == nil {
-		cfg.Systemd = SystemdUserRunning
+	if cfg.Supervisor == nil {
+		cfg.Supervisor = supervisorRunning
 	}
 	if cfg.BootID == nil {
 		cfg.BootID = ReadBootID
@@ -86,16 +89,6 @@ func New(cfg Config) *Provider {
 		cfg.Env = os.Environ()
 	}
 	return &Provider{cfg: cfg}
-}
-
-// DefaultSocket is lem-tmux.service's socket, %t/lem-tmux/tmux.sock, or
-// "" when XDG_RUNTIME_DIR is unset.
-func DefaultSocket() string {
-	rt := os.Getenv("XDG_RUNTIME_DIR")
-	if rt == "" {
-		return ""
-	}
-	return filepath.Join(rt, "lem-tmux", "tmux.sock")
 }
 
 // SystemdUserRunning reports whether a user manager is running: its
@@ -112,21 +105,12 @@ func SystemdUserRunning() error {
 	return nil
 }
 
-// ReadBootID returns /proc/sys/kernel/random/boot_id.
-func ReadBootID() (string, error) {
-	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(b)), nil
-}
-
 var versionRe = regexp.MustCompile(`(\d+)\.(\d+)`)
 
 // Capabilities implements TerminalProvider.
 func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 	c := provider.Capabilities{Provider: "tmux", Has: map[provider.Capability]bool{}}
-	if err := p.cfg.Systemd(); err != nil {
+	if err := p.cfg.Supervisor(); err != nil {
 		c.Reason = "systemd --user not running"
 		return c
 	}

@@ -156,6 +156,13 @@ func TestT18FindListener(t *testing.T) {
 		{"none", nil, nil, a4, Listener{}},
 		{"exact", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me}},
 		{"wildcard v4", []sock{{"0.0.0.0:3000", 0x0A, other}}, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: other}},
+		// Linux's lookup follows the levels: another UID's [::] (on Linux it
+		// can only be v6-only) never outranks an IPv4 winner (review V1).
+		{"exact beside another UID's [::]", []sock{{"127.0.0.1:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: me}},
+		{"wildcard v4 beside another UID's [::]", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: me}},
+		// Linux delivers IPv4 to an AF_INET6 socket on ::ffff:0.0.0.0.
+		{"::ffff:0.0.0.0 serves 127.0.0.1", nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
+		{"::ffff:0.0.0.0 beside [::] of another UID", nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, me}, {"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other, Ambiguous: true}},
 		{"dual-stack [::] serves 127.0.0.1", nil, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: me}},
 		{"dual-stack, other UID", nil, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
 		{"v4-mapped", nil, []sock{{"[::ffff:127.0.0.1]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: other}},
@@ -170,6 +177,82 @@ func TestT18FindListener(t *testing.T) {
 		if got := FindListener(tables(t, c.v4, c.v6), c.dial); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// SECURE (review macos-runtime-1 N1, V1), darwin tables: for an IPv4
+// dial, a listener of another UID at either wildcard level that serves
+// IPv4 refuses the dial for the pinned UID, whichever level the pinned
+// listener won. Shape of the attack: the victim's AF_INET6 socket on
+// [::ffff:0.0.0.0]:P (a tcp row on darwin, level 2) with SO_REUSEPORT,
+// joined by another user's dual-stack [::]:P (level 3), which XNU may
+// prefer. Another user's v6-only [::]:P (inp_vflag 0x2) never gets an
+// IPv4 connection and must not refuse the app.
+func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
+	a4 := "127.0.0.1:3000"
+	g := Guard{Pin: resource.ListenerPin{UID: me}}
+	darwin := func(v4, v6 []sock, v6only bool) Tables {
+		tb := tables(t, v4, v6)
+		tb.Darwin = true
+		for i := range tb.TCP6 {
+			tb.TCP6[i].V6Only = v6only
+		}
+		return tb
+	}
+	for _, c := range []struct {
+		name   string
+		v4, v6 []sock
+	}{
+		{"0.0.0.0 pinned, [::] foreign", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}},
+		{"127.0.0.1 pinned, 0.0.0.0 foreign", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil},
+		{"127.0.0.1 pinned, [::] foreign", []sock{{"127.0.0.1:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}},
+		{"0.0.0.0 shared by both", []sock{{"0.0.0.0:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil},
+	} {
+		l := FindListener(darwin(c.v4, c.v6, false), netip.MustParseAddrPort(a4))
+		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
+			t.Errorf("SECURE: darwin, %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
+		}
+	}
+	// V1: a foreign v6-only [::] beside the pinned IPv4 listener is not a
+	// competitor; alone, it is not an IPv4 listener at all.
+	for _, v4 := range [][]sock{{{"0.0.0.0:3000", 0x0A, me}}, {{"127.0.0.1:3000", 0x0A, me}}} {
+		l := FindListener(darwin(v4, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4))
+		if err := g.checkListener(l, a4); err != nil || l.Ambiguous {
+			t.Errorf("darwin, %s beside a foreign v6-only [::]: %+v %v", v4[0].ap, l, err)
+		}
+	}
+	if l := FindListener(darwin(nil, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4)); l.Found {
+		t.Errorf("darwin: a v6-only [::] alone serves 127.0.0.1: %+v", l)
+	}
+	// The pinned UID alone on every level still passes.
+	l := FindListener(darwin([]sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, me}}, false), netip.MustParseAddrPort(a4))
+	if err := g.checkListener(l, a4); err != nil {
+		t.Fatalf("one UID on every level: %v", err)
+	}
+}
+
+// V1 (review macos-runtime-1): on Linux any local user can bind a
+// v6-only [::]:P beside a running 127.0.0.1:P or 0.0.0.0:P app (no bind
+// conflict), and /proc/net/tcp6 shows it as [::]. It must not turn the
+// app into foreign_listener: Linux never hands it an IPv4 connection.
+func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
+	a4 := "127.0.0.1:3000"
+	g := Guard{Pin: resource.ListenerPin{UID: me}}
+	for _, v4 := range [][]sock{{{"127.0.0.1:3000", 0x0A, me}}, {{"0.0.0.0:3000", 0x0A, me}}} {
+		tb := tables(t, v4, []sock{{"[::]:3000", 0x0A, other}})
+		l := FindListener(tb, netip.MustParseAddrPort(a4))
+		if err := g.checkListener(l, a4); err != nil {
+			t.Errorf("V1: %s beside another user's [::]: %+v %v", v4[0].ap, l, err)
+		}
+	}
+	// What Linux does refuse is unchanged: a foreign listener that wins.
+	l := FindListener(tables(t, nil, []sock{{"[::]:3000", 0x0A, other}}), netip.MustParseAddrPort(a4))
+	if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
+		t.Errorf("SECURE: another user's [::] alone: %s", r)
+	}
+	l = FindListener(tables(t, nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}), netip.MustParseAddrPort(a4))
+	if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
+		t.Errorf("SECURE: another user's [::ffff:0.0.0.0] alone: %s", r)
 	}
 }
 
