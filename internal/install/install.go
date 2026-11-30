@@ -30,7 +30,8 @@ import (
 // InstallOptions are `lem install`'s flags.
 type InstallOptions struct {
 	From               string // the release directory (--from DIR; install.sh passes its staging directory)
-	CP                 string // --cp: the control plane to enrol to
+	CP                 string // --cp: the control plane to enrol to (empty: the Installer's DefaultCP)
+	NoEnroll           bool   // --no-enroll: install, but do not enrol (the agent stays stopped)
 	CAFile             string // --ca-file: a private CA, copied to $XDG_CONFIG_HOME/lem/ca.pem
 	EnableLinger       bool   // --enable-linger
 	AcceptFormatChange bool   // --accept-format-change (an install over an older version)
@@ -147,7 +148,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.in.step("units placed"); err != nil {
 		return err
 	}
-	if err := s.enrollStep(opt.CP); err != nil {
+	if err := s.enrollStep(opt.CP, opt.NoEnroll); err != nil {
 		return err
 	}
 	if err := s.startAgent(v, agentUnitChanged); err != nil {
@@ -209,11 +210,13 @@ func (s *session) putCA(ca []byte) error {
 	return err
 }
 
-// enrollStep is §6.4 step 6: already enrolled, show it and go on; else run
-// the enroll flow if a control plane is given (or typed at a prompt); a
-// non-interactive run without consent stops here with the command to
-// resume.
-func (s *session) enrollStep(cp string) error {
+// enrollStep is §6.4 step 6: already enrolled, show it and go on (an
+// existing enrollment always wins over the default; a different --cp was
+// refused by the preflight); --no-enroll stops here; else run the enroll
+// flow to --cp, or to the default control plane (said first, on one line),
+// or to one typed at a prompt when there is no default. A non-interactive
+// run without consent stops here with the command to resume.
+func (s *session) enrollStep(cp string, noEnroll bool) error {
 	in := s.in
 	have, err := in.enrolledTo()
 	if err != nil {
@@ -223,13 +226,28 @@ func (s *session) enrollStep(cp string) error {
 		in.say("enrolled to %s", have)
 		return nil
 	}
-	if cp == "" && in.Prompt.Interactive() {
+	cpArg := " --cp " + cp
+	if noEnroll {
+		return refuse(ErrEnrollPending, "installed, but not enrolled (--no-enroll): the agent starts only once this machine is enrolled",
+			"enrol with: lem install --from DIR [--cp https://<control plane>] (without --cp: "+defaultCPHint(in.DefaultCP)+")")
+	}
+	switch {
+	case cp != "":
+		in.say("enrolling this machine to %s", cp)
+	case in.DefaultCP != "":
+		cp, cpArg = in.DefaultCP, ""
+		in.say("enrolling this machine to %s, the hosted service (the default: for your own control plane, stop and pass --cp https://<yours>)", cp)
+	case in.Prompt.Interactive():
 		if cp, err = in.Prompt.Ask("Control plane to enrol this machine to (for example https://lem.example): "); err != nil {
 			return err
 		}
 		cp = strings.TrimSpace(cp)
+		cpArg = " --cp " + cp
 	}
-	resume := "resume with: lem install --from DIR --cp https://<control plane> (from a terminal, or with --expect-issuer and --expect-account)"
+	if cp == "" {
+		cpArg = " --cp https://<control plane>"
+	}
+	resume := "resume with: lem install --from DIR" + cpArg + " (from a terminal, or with --expect-issuer and --expect-account)"
 	if cp == "" {
 		return refuse(ErrEnrollPending, "installed, but not enrolled: the agent starts only once this machine is enrolled", resume)
 	}
@@ -241,6 +259,14 @@ func (s *session) enrollStep(cp string) error {
 		return refuse(ErrEnrollPending, "enrollment did not complete: "+err.Error(), resume)
 	}
 	return s.in.step("enrolled")
+}
+
+// defaultCPHint names the default control plane for a hint.
+func defaultCPHint(def string) string {
+	if def == "" {
+		return "none, --cp is required"
+	}
+	return def
 }
 
 // startAgent is §6.4 step 7: enable and start the agent (or restart it if

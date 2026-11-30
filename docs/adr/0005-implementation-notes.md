@@ -3,7 +3,7 @@
 What branch `feat/installer-core` (cut from `refactor/platform`) builds of ADR-0005 revision 4, and
 where it reads the ADR differently, chooses where the ADR is silent, or defers. The owner's stated
 defaults apply throughout: one pinned key, Linux amd64/arm64, manual updates, no default control
-plane, the `lem` name kept with a preflight warning, network homes refused, format changes only with
+plane (revised 2026-11-29: the hosted service is the default, §Q), the `lem` name kept with a preflight warning, network homes refused, format changes only with
 consent. Items marked **[amend]** propose a change to the ADR text.
 
 Package layout:
@@ -771,3 +771,36 @@ verify …`, then removes by name what the verifier leaves there (`systemd/priva
 `TestVerifyNeverTouchesTheUserManagersSocket` (the fake verifier does what 249 does; the user
 manager's socket inode must be unchanged after an install and an update) and
 `TestVerifyRuntimeLeftoverIsRemoved`.
+
+## Q. The hosted service as the default control plane (owner decision, 2026-11-29)
+
+Q6 is revised (ADR-0005 §15): without `--cp`, an unenrolled machine is enrolled to the hosted
+service.
+
+- **One constant**, `DefaultCPOrigin = "https://app.lem.gg"` in `internal/agent/enroll/enroll.go`.
+  `lem enroll` uses it when `--cp` is absent; `cmd/lem` passes it to the installer as
+  `Installer.DefaultCP`. A fork whose default is its own control plane changes that constant.
+- **What an empty `--cp` meant before:** `lem install` installed everything up to step 6, then,
+  from a terminal, asked "Control plane to enrol this machine to"; without a terminal (every
+  `curl … | sh`) it stopped with `ErrEnrollPending`, "installed, but not enrolled", exit 1, and the
+  resume command. `lem enroll` without `--cp` was a usage error (exit 2).
+- **Now:** already enrolled, the enrollment wins and nothing is re-pointed (a different explicit
+  `--cp` is refused by the preflight, as before). Not enrolled: `--cp`, else the default, named on
+  one line first ("enrolling this machine to https://app.lem.gg, the hosted service (the default:
+  for your own control plane, stop and pass --cp …)"); `lem enroll` prints the same. No prompt
+  while a default exists (the installer still prompts when `DefaultCP` is empty). Unattended
+  consent is unchanged: `curl … | sh` has no terminal, so without `--expect-issuer` and
+  `--expect-account` it still stops at step 6 (ADR-0005 §6.2), now with a resume command that needs
+  no `--cp`.
+- **`--no-enroll`** asks for the old non-interactive outcome explicitly: installed, not enrolled,
+  agent not started, `ErrEnrollPending` (exit 1), staging kept for the resume. It refuses `--cp` and
+  the `--expect-*` flags. No test lane relied on the empty value: the installer harness enrols its
+  machine with the fixture first, and the shipped lane stops at the preflight.
+- **`--ca-file` needs an explicit `--cp`**: a private CA is for a self-hosted control plane, never
+  the hosted service. An explicit `--cp` must be an https origin (one trailing slash dropped),
+  checked before anything runs.
+- **Tests** (no test contacts app.lem.gg): `TestDefaultControlPlane` (the installer over the fake
+  enroller: default used and named, `--cp` overrides, an existing enrollment wins, unattended
+  resume, `--no-enroll`), `TestInstallControlPlaneFlags` (the binary's wiring and the flag
+  refusals), `TestEnrollOrigin`, and `lem enroll` without flags, which stops at the consent check
+  before any key or request.

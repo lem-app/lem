@@ -207,7 +207,8 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 		Arch: runtime.GOARCH, Version: version, Self: d.self, Keys: d.keys,
 		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
 		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
-		HTTP: d.http, Download: d.download,
+		DefaultCP: enroll.DefaultCPOrigin,
+		HTTP:      d.http, Download: d.download,
 	}
 }
 
@@ -227,11 +228,12 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	switch cmd {
 	case "install":
 		fs.StringVar(&iopt.From, "release-dir", "", "the same as --from (install.sh passes its staging directory)")
-		fs.StringVar(&iopt.CP, "cp", "", "the control plane to enrol to, e.g. https://lem.example")
+		fs.StringVar(&iopt.CP, "cp", "", "the control plane to enrol to, e.g. https://lem.example (default: the hosted service, "+enroll.DefaultCPOrigin+")")
+		fs.BoolVar(&iopt.NoEnroll, "no-enroll", false, "install, but do not enrol this machine (the agent starts once it is enrolled)")
 		fs.StringVar(&issuer, "expect-issuer", "", "unattended enrollment: the approver's identity provider")
 		fs.StringVar(&account, "expect-account", "", "unattended enrollment: the approver's verified email")
 		fs.StringVar(&tenant, "expect-tenant", "", "unattended enrollment, optional: the tenant ID")
-		fs.StringVar(&iopt.CAFile, "ca-file", "", "a private CA (PEM) for a self-hosted control plane")
+		fs.StringVar(&iopt.CAFile, "ca-file", "", "a private CA (PEM) for a self-hosted control plane (needs --cp)")
 		fs.BoolVar(&iopt.EnableLinger, "enable-linger", false, "keep Lem running after logout (loginctl enable-linger)")
 		fs.BoolVar(&iopt.AcceptFormatChange, "accept-format-change", false, "over an older version: accept a persisted-format change")
 		fs.BoolVar(&iopt.AllowDowngrade, "allow-downgrade", false, "over a newer version: allow it (needs an interactive yes)")
@@ -254,6 +256,12 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	if fs.NArg() != 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
+	}
+	if cmd == "install" {
+		if err := checkInstallFlags(&iopt, issuer, account, tenant); err != nil {
+			sayTo(stderr, "lem install: %v\n", err)
+			return 2
+		}
 	}
 	d, err := newDeps(stdin, stdout)
 	if err != nil {
@@ -283,6 +291,31 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		return 1
 	}
 	return 0
+}
+
+// checkInstallFlags checks lem install's control-plane flags before
+// anything runs. --cp is an https origin (one trailing slash dropped);
+// without it an unenrolled machine is enrolled to the hosted service
+// (enroll.DefaultCPOrigin), and an enrolled one stays where it is.
+// --ca-file needs an explicit --cp: a private CA is for a self-hosted
+// control plane, never the hosted service. --no-enroll takes no
+// enrollment flag.
+func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string) error {
+	if o.CP != "" {
+		cp, err := cpFlag(o.CP)
+		if err != nil {
+			return err
+		}
+		o.CP = cp
+	}
+	if o.NoEnroll && (o.CP != "" || issuer != "" || account != "" || tenant != "") {
+		return errors.New("--no-enroll cannot be combined with --cp, --expect-issuer, --expect-account or --expect-tenant")
+	}
+	if o.CAFile != "" && o.CP == "" {
+		return errors.New("--ca-file needs --cp: a private CA is for a self-hosted control plane, never the default (the hosted service, " +
+			enroll.DefaultCPOrigin + "); pass --cp https://<your control plane> with it")
+	}
+	return nil
 }
 
 // absDir makes a --from or --release-dir path absolute, so the installer

@@ -22,6 +22,11 @@
 #   curl -fsSL https://lem.gg/install.sh | sh
 #   curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example
 #
+# Without --cp, `lem install` enrols the machine to the hosted service
+# (https://app.lem.gg) and says so first; a self-hosted control plane needs
+# --cp (and --ca-file only with it). A machine already enrolled stays where
+# it is. --no-enroll installs without enrolling.
+#
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
 # Environment:

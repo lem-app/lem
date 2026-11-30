@@ -41,6 +41,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// DefaultCPOrigin is the control plane `lem enroll` and `lem install` enrol
+// a machine to when no --cp is given: the hosted service. Self-hosters pass
+// --cp; a fork whose default is its own control plane changes this one
+// constant.
+const DefaultCPOrigin = "https://app.lem.gg"
+
 // Errors a caller distinguishes.
 var (
 	ErrAlreadyEnrolled = errors.New("enroll: this machine is already enrolled")

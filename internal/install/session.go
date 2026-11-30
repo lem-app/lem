@@ -54,6 +54,11 @@ type Installer struct {
 	Enroll  Enroller
 	Out     io.Writer
 
+	// DefaultCP is the control plane an unenrolled machine is enrolled to
+	// when no --cp is given (enroll.DefaultCPOrigin, the hosted service).
+	// Empty: there is none, and an interactive run asks for one.
+	DefaultCP string
+
 	// HTTP fetches releases for `lem update` without --from (fetch.go);
 	// nil means fetching is not available. Download, if set, is a mirror
 	// directory URL (https only) instead of the GitHub release URLs.

@@ -338,7 +338,8 @@ both. Then:
   Without them a non-interactive install stops at step 6 and says to resume with `lem install`.
   `lem enroll`'s closing hint [V `cmd/lem/enroll.go:82`] becomes `lem install` or `systemctl --user
   enable --now lem-agent.service`, not a foreground `lem agent run`.
-- No compiled-in default control plane (Q6). The origin is stored as `cp_origin`, bound into every
+- The compiled-in default control plane is the hosted service, `https://app.lem.gg` (Q6, revised
+  2026-11-29), used only to enrol an unenrolled machine when `--cp` is absent. The origin is stored as `cp_origin`, bound into every
   signed layout (ADR-0002 §5), and never changed by updates. Changing control plane is the manual
   steps `ErrRevokedState` points to [V `internal/agent/enroll/enroll.go:44-49`]: stop the agent,
   rename the state directory aside, `lem enroll --cp <new>`, start; terminals keep running.
@@ -698,7 +699,12 @@ decided and recorded here, lem.gg is not called a second channel anywhere user-f
 5. **macOS.** *Default:* not in v0.1.0. *If in:* the Apple Developer Program (USD 99/year [A]) for
    notarization and an ADR-0004 amendment for launchd. **Answer:** Linux only in v0.1.0.
 6. **Default control plane in the installer.** *Default:* none until Lem Cloud is deployed (P7).
-   *If one:* `lem install` suggests it and still asks. **Answer:** the default (none).
+   *If one:* `lem install` suggests it and still asks. **Answer:** the default (none), revised on
+   2026-11-29 once the hosted service was deployed: **the hosted service, `https://app.lem.gg`, is
+   the default.** Without `--cp`, `lem install` and `lem enroll` enrol an unenrolled machine there,
+   saying so on one line first (no prompt); an existing enrollment wins; `--ca-file` needs an
+   explicit `--cp`; `--no-enroll` installs without enrolling. One constant, `DefaultCPOrigin` in
+   `internal/agent/enroll/enroll.go` (implementation notes §Q).
 7. **Control-plane artifacts in v0.1.0.** *Default:* ship `lem-control_V_linux_amd64.tar.gz` with
    §9's upgrade procedure, because no hosted control plane exists and an agent release is otherwise
    unusable outside the owner's own deployment. *If none:* the manifest holds agent and source only,

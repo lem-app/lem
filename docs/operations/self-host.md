@@ -83,6 +83,23 @@ The health checks and alarms of the hosted service are AWS resources. Without AW
 unless you point your own monitor at `https://app.example.org/healthz` (503 on a warning or a failed
 self-check) and at TCP 443 and 9201 on the relay host (9201 closes on a warning).
 
+## Machines: pass `--cp`
+
+Without `--cp`, `install.sh`, `lem install` and `lem enroll` enrol a machine to the hosted service,
+`https://app.lem.gg` (they say so on one line before they do). Machines for your control plane
+need it named:
+
+```sh
+curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example.org
+lem enroll --cp https://lem.example.org
+```
+
+With your own CA add `--ca-file ca.pem`, which `lem install` accepts only together with `--cp`. A
+machine already enrolled to your control plane stays there when `lem install` runs again without
+`--cp` (an existing enrollment wins; a different `--cp` is refused). A fork whose default is its
+own control plane changes the one constant `DefaultCPOrigin` in
+`internal/agent/enroll/enroll.go`.
+
 ## What is not covered
 
 - A port other than 443 for the dashboard (ADR-0006 R-7, the `selfhost` lane: not built).
