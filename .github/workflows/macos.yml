@@ -96,13 +96,16 @@ jobs:
           cache: false
 
       # A second, standard (non-admin) local user, as the owner of the
-      # foreign listener in the SECURE test (ADR-0008 §6.6, §9.2). It has no
-      # GUI login and needs none.
+      # foreign listener in the SECURE tests (ADR-0008 §6.6, §9.2) and of a
+      # log file the agent must refuse. It has no GUI login and needs none.
+      # Its Full Name holds a colon, which `id -P` prints raw (review
+      # macos-runtime-1 S1).
       - name: Create the foreign listener's user
         run: |
           set -eu
-          sudo -n sysadminctl -addUser lemforeign -fullName "Lem foreign listener" -password "$(openssl rand -hex 16)" 2>&1
+          sudo -n sysadminctl -addUser lemforeign -fullName "Lem: foreign listener" -password "$(openssl rand -hex 16)" 2>&1
           id lemforeign
+          id -P lemforeign
           [ "$(id -u lemforeign)" != "$(id -u)" ]
           sudo -n -u lemforeign /usr/bin/true
 
@@ -119,5 +122,5 @@ jobs:
           # The listener table and the guard: the whole package.
           go test -count=1 -v ./internal/agent/resources/internal/loopback/
           # The other darwin readers.
-          go test -count=1 -v -run 'Darwin|MasterPasswd|BootSession' \
+          go test -count=1 -v -run 'Darwin|SECURE|MasterPasswd|LookupAccountBSD|BootSession|AgentLog' \
             ./internal/agent/resources/internal/tmux/ ./internal/agent/resources/ ./cmd/lem/

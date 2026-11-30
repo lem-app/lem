@@ -1227,9 +1227,9 @@ One line per task. The evidence is the output quoted. Both versions agreed unles
 
 Branch `feat/macos-agent-runtime`, PR #123 against `refactor/platform`. The installer half
 (P1.4-P1.6, P1.8) is separate work; nothing under `internal/install`, the plist templates,
-`install.sh` or `scripts/release/` changed here. Linux behaviour is unchanged: the moved Linux code
-is byte-identical, every Linux default is the previous one, and `scripts/go-test.sh` and
-`scripts/e2e.sh` pass.
+`install.sh` or `scripts/release/` changed here. Linux behaviour is unchanged, except for review 1's
+N1 tightening of `FindListener` (below): the moved Linux code is byte-identical, every Linux
+default is the previous one, and `scripts/go-test.sh` and `scripts/e2e.sh` pass.
 
 **Where the code is.** Parsers in untagged files, tested in the Linux lanes; the syscall or exec
 edge in `_darwin.go`, with a `!darwin` file holding the previous Linux code:
@@ -1290,6 +1290,40 @@ flushInput (TIOCFLUSH, FREAD): 4 typed-ahead bytes discarded
 The same run dialled `127.0.0.1` and `::1` from the job through the guard (`TestDarwinLiveOwnListeners`,
 and T17-T21 over the live table), which §14.4 listed as unverified for loopback under Local Network
 privacy: loopback connects. That was the job's shell, not a LaunchAgent.
+
+**After review 1** (`reviews/macos-runtime-1.md`; each fix has a test seen failing without it):
+
+- **S1.** `id -P` prints gecos (the Full Name) raw, and a Full Name may hold `:`. The parser now
+  reads name, passwd and uid, then gid, change and expire (which must be numbers), from the left,
+  and home and shell from the right. The uid check stays: `id -P 501` first looks up a user *named*
+  501. If `id -P` fails or prints no entry for the uid (a directory offline or slow at login),
+  `LookupAccount` takes the home from `os/user` by uid, with the uid checked, and the shell
+  `/bin/zsh`, logged. 10 s bound the whole lookup. So a directory problem costs the user's shell,
+  not the agent. The macOS job's second user is named `Lem: foreign listener`, and the live test
+  reads its 11-field line.
+- **N1.** For an IPv4 dial, a listener of another uid at either wildcard level (0.0.0.0, or
+  `[::]`, `::ffff:127.0.0.1` or `::ffff:0.0.0.0` in tcp6) makes the result ambiguous, whichever
+  level won. The table's order among wildcard sockets is not XNU's (an AF_INET6 socket on
+  `::ffff:0.0.0.0` is a tcp row at level 2, but in XNU it competes with `[::]`), and a port shared
+  across uids is never a legitimate app. `::ffff:0.0.0.0` is now a level-3 address, on Linux too,
+  where it had been invisible to `FindListener`. **These are the only Linux-visible changes:**
+  both only refuse more, and only for a port held by two uids or by an IPv4-mapped wildcard
+  listener.
+- **N2.** The live SECURE tests include the darwin-only shape: `lemforeign` joins this user's
+  `SO_REUSEPORT` wildcard listener (`0.0.0.0`, and `[::]` dialled as v4 and as v6), which XNU
+  permits between two wildcard binds. The kernel lists both PCBs, and the dial is refused.
+- **N3.** The darwin reader calls `sysctl(3)` itself, through `syscall.sysctl`, the symbol
+  `golang.org/x/net/route` links and the standard library keeps for it. On `ENOMEM` it doubles the
+  buffer, up to 64 MiB, instead of probing the size again. Unknown `inp_vflag` values on unrelated
+  rows still fail the whole table. Tolerating them would make the parser decide which rows
+  "could be the listener", and fail closed is the rule.
+- **N4.** The log file's owner check has a test: on Linux with the required uid moved, and on the
+  macOS job with a 0666 file `sudo chown`ed to `lemforeign`. Not changed: a start-up failure of
+  the log goes to stderr, which is `/dev/null` under launchd, and rotation is checked hourly.
+- **N5.** On darwin `LEM_TMUX_SOCK` is used only if its parent directory is a real directory owned
+  by the agent's uid and not group- or other-writable (`tmux/sockdir.go`). Otherwise terminals
+  are unavailable, rather than attached to a tmux server another user put there.
+- **N6** (the job triggers only on `refactor/platform`) stays as it is, until the trunk moves to `main`.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
 `LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2
