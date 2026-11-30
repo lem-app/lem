@@ -18,6 +18,7 @@
 package probe
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -32,6 +33,9 @@ import (
 // This file sorts after probe_test.go: its connections come after the
 // relay quota measurements.
 func TestBehindNAT(t *testing.T) {
+	if os.Getenv("LEM_E2E_BUNDLE") != "" {
+		t.Skip("the bundle's world has no machine c")
+	}
 	setup(t)
 	sig := aliceFor(t).Signal()
 	m := world.machines["c"]
