@@ -54,6 +54,7 @@ jobs:
       - name: install.sh, bootstrap only (scripts/installer-test.sh --bootstrap-only)
         env:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out-bootstrap
+          LEM_BUILD_PROGRESS: plain
         run: ./scripts/installer-test.sh --bootstrap-only ${{ matrix.distro }}
 
       - name: Installer against a real systemd --user (scripts/installer-test.sh)
