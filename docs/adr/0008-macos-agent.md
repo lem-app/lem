@@ -167,7 +167,7 @@ platform-tagged files on the agent side are `cmd/lem/flush_{linux,other}.go` and
 | Where | Assumes | Verdict and darwin answer |
 |---|---|---|
 | `internal/agent/resources/internal/tmux/cwd.go:95-112`, `:117-118` | Account from `getent passwd`, falling back to `/etc/passwd`, 7 fields | **D, blocking.** macOS has no `getent`, and `/etc/passwd` holds only system accounts: users live in Directory Services. `resources.New` fails, so **`lem agent run` exits 1 at start** [V `internal/agent/resources/manager.go:196-200`, `:211-215`]. Darwin: `id -P <uid>` (a 10-field master.passwd line) or `dscl /Search -read`; `os/user.LookupId` works without cgo on darwin [V GOROOT `os/user/cgo_lookup_syscall.go:1`] but has no shell field. Recommended: `id -P <uid>`. Verified [V S1, S2]: `id -P 501` printed `runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash`, 10 fields with home in field 9 and shell in field 10 (a second user's line had `/bin/zsh`); `getent` is absent and the user is not in `/etc/passwd`; `os/user.LookupId` in the `CGO_ENABLED=0` binary returned the name and home |
-| `internal/agent/resources/internal/tmux/provider.go:103-113` (`SystemdUserRunning`), `:129-131` | A user manager: `$XDG_RUNTIME_DIR/systemd/private` | **D.** It exists so that a tmux server can never land in the agent's cgroup. The `-N` rule already guarantees that [V `runner.go:40-49`]. Darwin default: launchd is always the supervisor, so the check returns nil. Rename `Config.Systemd` to `Config.Supervisor`. The reason string becomes "no supported supervisor" |
+| `internal/agent/resources/internal/tmux/provider.go:103-113` (`SystemdUserRunning`), `:129-131` | A user manager: `$XDG_RUNTIME_DIR/systemd/private` | **D.** It exists so that a tmux server can never land in the agent's cgroup. The `-N` rule already guarantees that [V `runner.go:40-49`]. Darwin default: launchd is always the supervisor, so the check returns nil. Rename `Config.Systemd` to `Config.Supervisor`. ~~The reason string becomes "no supported supervisor"~~ **Implemented (P1.2) differently:** the reason string stays "systemd --user not running". On darwin the check never fails, so the string is only ever sent from Linux, whose wire output must not change |
 | `provider.go:116-122` (`ReadBootID`) | `/proc/sys/kernel/random/boot_id` | **D.** `sysctl kern.bootsessionuuid` via `unix.Sysctl`. Verified [V S1, S2]: `unix.Sysctl("kern.bootsessionuuid")` returned the same UUID as `sysctl -n` (`0D2444FC-8BAB-4C97-B82E-60A3CDC37283` in S1), for a standard user too, and it was stable within the boot. That it changes at a reboot cannot be shown in a job (§14.4). An empty value only weakens "lost" detection, which already tolerates it [V `provider.go:276`] |
 | `provider.go:93-99` (`DefaultSocket`) | `%t` = `$XDG_RUNTIME_DIR` | **D.** There is no `XDG_RUNTIME_DIR` on macOS. The socket path comes from the plist through `LEM_TMUX_SOCK` (§6.4). `manager.go:222-225` reads it |
 | `units/lem-tmux.service`, `units/lem-agent.service` | systemd unit syntax | **N/A.** Replaced by two plist templates (§6.2) |
@@ -607,6 +607,26 @@ of the field. `0x2` gives a `TCP6` row. `0x3`, a dual-stack `[::]` socket, gives
 (`tcp6` `::` serves `127.0.0.1`) applies unchanged. A row is LISTEN when `t_state` is 1 (every
 listener also had `SO_ACCEPTCONN`). The UID is `so_uid`.
 
+Three details the implementation (P1.3) found in the fixtures, which the parser and its tests pin:
+
+- **`t_state` must be translated, not copied.** XNU's `TCPS_TIME_WAIT` is 10, and `/proc`'s
+  `TCP_LISTEN` is `0x0A`, the value `FindListener` compares with. Both fixtures hold TIME_WAIT
+  sockets of uid 501 on `127.0.0.1:49199-49203`. A copied state would make each a "listener", and
+  one on the exact address would win the first precedence level over another user's `0.0.0.0`
+  listener on the same port: a bypass. The parser maps 1 to LISTEN, 0-10 to "not LISTEN", and
+  refuses anything else.
+- **`inp_vflag` is one byte** (offset 44). The next byte is `inp_ip_ttl`, 64 (`0x40`) for kernel
+  PCBs, so a 32-bit read gives `0x4001`. Only `0x1`, `0x2` and `0x3` are accepted.
+- **`xso_family` is not a check.** In the 15.8.2 fixture, 6 `AF_INET6` sockets connected to IPv4
+  peers carry `inp_vflag` `0x1` (family 30), and the user-space items carry family 0. `inp_vflag`
+  decides the table, and the family is not read.
+
+The parser also requires what both fixtures show: every item's six records in the kernel's order
+(`0x10, 0x01, 0x02, 0x04, 0x08, 0x20`), `xso_protocol` 6, and a trailing `xinpgen` that ends the
+buffer exactly. A record of length 24 inside an item is not a trailer: the item is incomplete. The
+header and trailer `xig_gen` agreed in both fixtures (326, 294) and are not compared: under churn
+they differ, and the window is the one §4.2 already accepts.
+
 **The parser fails closed** on any of these: `xig_len` ≠ 24; a record whose `len` differs from
 the table for its `kind`; an unknown `kind`; a record that runs past the buffer; an incomplete item
 (not all six kinds); no trailing `xinpgen`. Each makes the lookup "listener check failed", so the
@@ -616,7 +636,11 @@ app is unavailable, never unguarded. Two non-rules:
   37, because the kernel skips PCBs being torn down after counting them [V S1, XNU
   `in_pcblist.c:get_pcblist_n`]. The parser walks lengths and ignores the count.
 - XNU may append Skywalk user-space flows in the same record format (`nstat_userland_list_snapshot`).
-  None appeared. They would parse as ordinary items.
+  **Correction (P1.3):** revision 2 said none appeared. The 26.7.2 fixture holds 13 such items,
+  after the kernel's 21 and before the trailer: `xso_family` 0, `so_uid` 0, `inp_ip_ttl` 0, none
+  LISTEN (12 ESTABLISHED, 1 TIME_WAIT on `192.168.64.10:62xxx`). They have the item shape and
+  parse as ordinary rows. A user-space listener reported with uid 0 would be refused under any
+  pin but 0, which the agent never has (T36).
 
 **Stability** [V S2 for 15/26; XNU source for the rest]. The six struct definitions and their
 `pack(4)` are textually identical in `xnu-10002.81.5` (macOS 14), `xnu-11215.1.10` (15.0),
@@ -972,14 +996,14 @@ Revision 1's table, kept for the record (P1.1 is done, §14):
 | # | Task | Size |
 |---|---|---|
 | P1.1 | Spike: **done** (runs S1-S3, §14). The workflow and scripts stay on `spike/macos` | (M, spent) |
-| P1.2 | Agent: `LookupAccount` (darwin) from `id -P <uid>` (10 fields: home 9, shell 10), `ReadBootID` from `kern.bootsessionuuid`, `Supervisor` check, `LEM_TMUX_SOCK`, `hostCapabilities`, `flushInput`, log file with `dup2` and rotation | M |
-| P1.3 | Agent: `pcblist_n` listener table. **The layout is known (§6.6.1): `pack(4)` offsets, record-length check per kind, walk by lengths, ignore `xig_count`, `inp_vflag` mapping.** Linux-lane unit tests over the **recorded fixtures** from the spike branch and over truncated or mis-sized copies | M → **S-M** |
+| P1.2 | **Done (§15).** Agent: `LookupAccount` (darwin) from `id -P <uid>` (10 fields: home 9, shell 10), `ReadBootID` from `kern.bootsessionuuid`, `Supervisor` check, `LEM_TMUX_SOCK`, `hostCapabilities`, `flushInput`, log file with `dup2` and rotation | M |
+| P1.3 | **Done (§15).** Agent: `pcblist_n` listener table. **The layout is known (§6.6.1): `pack(4)` offsets, record-length check per kind, walk by lengths, ignore `xig_count`, `inp_vflag` mapping.** Linux-lane unit tests over the **recorded fixtures** from the spike branch and over truncated or mis-sized copies | M → **S-M** |
 | P1.4 | Installer: `launchdSupervisor`, `darwinHost`, the `Host` method changes, per-OS layout and names, `run/`, `cmd/lem` seam by build tag. **`Stop` polls `launchctl print gui/<uid>/<label>` until it exits 113 (bootout is asynchronous); the "loaded" test is that exit status; the exit statuses 3 (bootout, not loaded), 5 (bootstrap, already loaded), 113 (no such service) and 125 (no gui domain) are mapped, and anything else fails closed** | L |
 | P1.5 | Plist templates, renderer, verifier, R-13 darwin case; per-GOOS allowlist; `TarballName(goos, arch)`. **`@LEM_BIN@` must be `V/lem`, because `procargs2` does not resolve symlinks** | M |
 | P1.6 | `install.sh` darwin path and its cases (`gui/<uid>` check, exit 125 → §6.3 text; verifier `minisign`, or OpenSSL ≥ 3 on `PATH`; Rosetta refusal); `package.sh` darwin tarball, licences | M |
-| P1.7 | Linux lane: darwin cross-compile, vet, `go test -c` in `scripts/go-test.sh` | S |
+| P1.7 | **Done (§15).** Linux lane: darwin cross-compile, vet, `go test -c` in `scripts/go-test.sh` | S |
 | P1.8 | Docs: README prerequisites (`brew install tmux minisign`), §6.3's lifetime text, Apple `container` note. **Plus: Local Network (allow "a.out"/lem, may be asked again after an update), Full Disk Access for tmux at its Cellar path (again after `brew upgrade tmux`), a Login Items entry named "lem"** | S |
-| **P1.9** | **A minimal macOS CI job, brought forward from phase 3.** The spike showed that a hosted job can bootstrap into `gui/<uid>` (§9.2), so phase 1 need not wait for the full lane to run the security test on a real Mac. The job: native `go test` of the darwin readers (`pcblist_n`, `procargs2`, `id -P`, boot ID); the `SECURE:` foreign-listener test (a `sysadminctl` user listens and must be refused `foreign_listener`), seen failing before P1.3's reader lands; and `install.sh` → `lem install --no-enroll` with both jobs loaded, then `lem uninstall --yes`. It also checks the image property of §9.2 first. Guarded by the P3.1 checks, in their simplest form | **S-M (new)** |
+| **P1.9** | **A minimal macOS CI job, brought forward from phase 3.** *Done except the install step (§15).* The spike showed that a hosted job can bootstrap into `gui/<uid>` (§9.2), so phase 1 need not wait for the full lane to run the security test on a real Mac. The job: native `go test` of the darwin readers (`pcblist_n`, `procargs2`, `id -P`, boot ID); the `SECURE:` foreign-listener test (a `sysadminctl` user listens and must be refused `foreign_listener`), seen failing before P1.3's reader lands; and `install.sh` → `lem install --no-enroll` with both jobs loaded, then `lem uninstall --yes`. It also checks the image property of §9.2 first. Guarded by the P3.1 checks, in their simplest form | **S-M (new)** |
 | **P1.10** | **Manual checklist, first pass, on a real Mac (not a runner)**: what the runner cannot show. A quarantined tarball is blocked; TCC prompts or EPERM for a pane reading `~/Documents`; the Local Network alert's text and whether it returns after an update; the Login Items entry after logout and login; `kern.bootsessionuuid` changing at a reboot; and the stale socket after a real reboot | **S (new)** |
 
 Sizes: P1.3 shrinks by about a day; P1.9 adds 2-3 days, and P3.3 later shrinks by about as much
@@ -1198,6 +1222,81 @@ One line per task. The evidence is the output quoted. Both versions agreed unles
   itself. The P1.9 job does that in passing.
 - **Future macOS versions:** `pcblist_n`, the `launchctl` output and the exit statuses are all
   unpromised. The lane is the guard.
+
+## 15. Implementation notes: phase 1, agent runtime (P1.2, P1.3, P1.7, P1.9)
+
+Branch `feat/macos-agent-runtime`, PR #123 against `refactor/platform`. The installer half
+(P1.4-P1.6, P1.8) is separate work; nothing under `internal/install`, the plist templates,
+`install.sh` or `scripts/release/` changed here. Linux behaviour is unchanged: the moved Linux code
+is byte-identical, every Linux default is the previous one, and `scripts/go-test.sh` and
+`scripts/e2e.sh` pass.
+
+**Where the code is.** Parsers in untagged files, tested in the Linux lanes; the syscall or exec
+edge in `_darwin.go`, with a `!darwin` file holding the previous Linux code:
+
+| Task | Parser (untagged) | darwin edge | Linux (`!darwin`) |
+|---|---|---|---|
+| P1.2 account, boot ID | `tmux/passwd_bsd.go`: `parseMasterPasswd`, `parseBootSessionUUID` | `tmux/platform_darwin.go`: `/usr/bin/id -P`, `unix.Sysctl("kern.bootsessionuuid")`, `supervisorRunning` = nil, `DefaultSocket` = `$LEM_TMUX_SOCK` (absolute only) | `tmux/platform_other.go` (getent, `/proc`, `SystemdUserRunning`, `XDG_RUNTIME_DIR`) |
+| P1.2 linger | | `resources/linger_darwin.go`: false | `resources/linger_other.go` |
+| P1.2 flush | | `cmd/lem/flush_darwin.go`: `TIOCFLUSH`, `FREAD` = 1 | `flush_linux.go` (unchanged); `flush_other.go` is now `!linux && !darwin` |
+| P1.2 log file | `cmd/lem/agentlog.go`: rotation and open rules | `cmd/lem/agentlog_darwin.go`: `LEM_LOG_FILE`, `dup2` onto 1 and 2 | `agentlog_other.go`: no-op |
+| P1.3 listener table | `loopback/pcblist.go`: `ParsePcblist` | `loopback/tables_darwin.go`: `unix.SysctlRaw("net.inet.tcp.pcblist_n")`, ENOMEM retried twice | `tables_other.go`: none, so `/proc` as before |
+
+`tmux.Config.Systemd` is now `Config.Supervisor`. On darwin `ReadTables("/proc")` and the resolver's
+capability check read `pcblist_n`; another `ProcRoot` is still read as a `/proc` directory, which
+only tests supply, so the existing guard tests run unchanged on the Mac over the live table. The log
+file is opened before anything else in `lem agent run`; a symlink, a FIFO or another user's file is
+refused, the mode is forced to 0600, and a file that cannot be opened is reported on stderr while
+the agent runs on (a missing log is no reason to stop serving).
+
+**P1.7.** `scripts/go-test.sh` runs `GOOS=darwin GOARCH=arm64 go build ./...`, `go vet` of
+`cmd/lem`, `internal/agent`, `internal/install` and `internal/release`, and links every one of their
+test packages as a darwin test binary (20 packages).
+
+**P1.3's tests (Linux lane).** Over the two fixtures, copied from `spike/macos` and checked against
+the SHA-256 values §6.6.1 records: every listener and owner, `FindListener`'s levels, the TIME_WAIT
+trap; `TestSECUREPcblistListenerOwner`, the guard's decision for uid 501; every truncation of the
+buffer, every wrong length, unknown kind, out-of-order, missing or duplicated record, a bad
+`inp_vflag`, `xso_protocol` or `t_state`, bytes after the trailer; `xig_count` changed without
+effect; and a fuzz target. Each rule was planted out and its test seen failing (the PR lists them).
+
+**P1.9, the macOS job** (`.github/workflows/macos.yml`, `macos-15` arm64, pushes to the trunk, PRs
+touching darwin paths, and by hand). Its first step checks the §9.2 image property: GitHub-hosted,
+darwin/arm64 and not Rosetta, `launchctl managername` = `Aqua`, the console user is the job's user,
+`launchctl print gui/<uid>` succeeds, and the shell's audit session (`sudo launchctl procinfo $$`)
+equals `gui/<uid>`'s `asid`. The session was 100003 in these runs, not the spike's 100002, so the
+step compares the two and assumes no value. It then creates a standard user with `sysadminctl` and
+runs the darwin tests natively with `CGO_ENABLED=0`: the whole loopback package over the live
+kernel table, and the darwin tests of `tmux`, `resources` and `cmd/lem`. The foreign listener is a
+copy of the test binary run with `sudo -n -u`: `/usr/bin/python3` as a fresh user took 7.7 s to
+start in one run and more than 20 s in the next.
+
+**Seen failing first** (§6.6). At `56235ef` the darwin reader was a stub returning an error, as darwin
+had no listener table before. Run https://github.com/lem-app/lem/actions/runs/46351788212 failed:
+`SECURE: no listener table, so no decision: pcblist_n reader not implemented`, and so did every guard
+test over the real table. With the reader, run https://github.com/lem-app/lem/actions/runs/46352549234
+passed (39 tests), quoting, for each of five shapes of uid 502's listener:
+
+```
+SECURE: 127.0.0.1 listener of lemforeign (uid 502) on port 49216: pcblist_n names uid 502; guarded dial to 127.0.0.1:49216 refused foreign_listener with 0 accepts; probe foreign_listener; app.create refused foreign_listener (listener uid 502, user "lemforeign")
+SECURE: :: listener of lemforeign (uid 502) on port 49222: pcblist_n names uid 502; guarded dial to 127.0.0.1:49222 refused foreign_listener with 0 accepts; probe foreign_listener; app.create refused foreign_listener (listener uid 502, user "lemforeign")
+pcblist_n read as uid 501: 52 tcp and 7 tcp6 rows, rows per owner uid map[0:21 501:38]
+LookupAccount(501) from id -P: home /Users/runner, shell /bin/bash (dscl and os/user agree)
+ReadBootID: kern.bootsessionuuid E6AD616A-BB23-498A-9CA3-DFCE281F8A09
+LEM_LOG_FILE: stdout, stderr and a panic landed in the file (922 bytes); nothing on the original fds
+flushInput (TIOCFLUSH, FREAD): 4 typed-ahead bytes discarded
+```
+
+The same run dialled `127.0.0.1` and `::1` from the job through the guard (`TestDarwinLiveOwnListeners`,
+and T17-T21 over the live table), which §14.4 listed as unverified for loopback under Local Network
+privacy: loopback connects. That was the job's shell, not a LaunchAgent.
+
+**Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
+`LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2
+shows, because the agent reads nothing else on darwin; `lem install` must create `run/`; and P1.9's
+job gains `install.sh` → `lem install --no-enroll` with both jobs loaded, then `lem uninstall --yes`.
+`tmuxtest`'s `/proc` reader (§4.5) and the tmux-backed tests on a Mac are not done either; the tmux
+tests skip without tmux on the runner.
 
 ## Appendix A. Sources (read 2026-11-29)
 

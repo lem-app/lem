@@ -31,6 +31,9 @@
 name: macOS
 
 on:
+  # By hand too: the job checks an undocumented image property, worth
+  # re-checking when GitHub ships a new macos-15 image.
+  workflow_dispatch:
   push:
     branches: [refactor/platform]
   pull_request:
