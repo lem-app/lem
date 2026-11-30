@@ -39,6 +39,10 @@
 #   lem-V-src.tar.gz            the source tree, which everything below is
 #                               then built from (extracted afresh)
 #   lem_V_linux_{amd64,arm64}.tar.gz
+#   lem_V_darwin_arm64.tar.gz   only when DARWIN_IN_RELEASE=1 (below; 0
+#                               until ADR-0008 phase 3), or in a test-key
+#                               build with LEM_TEST_DARWIN=1; otherwise it
+#                               is built and left out
 #   lem-control_V_linux_amd64.tar.gz   (with DASHBOARD_DIST)
 #   install.sh                  the tree's, pinning the key the binary pins
 #   lem-release.txt             the manifest, UNSIGNED (signing is the
@@ -176,6 +180,50 @@ for arch in amd64 arm64; do
   tarball "$OUT/lem_${V}_linux_${arch}.tar.gz" "$d"
 done
 names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_linux_arm64.tar.gz")
+
+# ---- 5b. the darwin/arm64 tarball (ADR-0008 §4.4) ------------------------------------
+# Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
+# signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
+# stays reproducible. THE GATE: no release lists it before ADR-0008 phase 3
+# (the macOS lifecycle lane) lands, because its allowlist and placeholders
+# freeze at the first release that does. DARWIN_IN_RELEASE is the one
+# switch: 0 builds it and leaves it out of OUT and the manifest; 1 ships it
+# (then update scripts/test/release-test.sh's expected asset list). A test-
+# key build (lem_testkeys) may list it with LEM_TEST_DARWIN=1, for the macOS
+# CI job; a release build never may.
+DARWIN_IN_RELEASE=0
+darwin_listed="$DARWIN_IN_RELEASE"
+if [ -n "${LEM_TEST_DARWIN:-}" ]; then
+  [ "$LEM_TEST_DARWIN" = 1 ] && [ -n "$TAGS" ] || die "LEM_TEST_DARWIN=1 is for test-key builds only"
+  darwin_listed=1
+fi
+echo "==> lem darwin/arm64${TAGS:+ (tags $TAGS)}"
+dd="$W/agent-darwin-arm64"
+mkdir -p "$dd/units" "$dd/licenses"
+GOOS=darwin GOARCH=arm64 go build -mod=vendor -trimpath -buildvcs=false ${TAGS:+-tags "$TAGS"} -ldflags "$LDFLAGS" -o "$dd/lem" ./cmd/lem
+darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps \
+  -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' ./cmd/lem | sort -u)"
+# shellcheck disable=SC2086
+"$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$dd/licenses" $darwin_mods
+cp internal/agent/resources/internal/tmux/units/gg.lem.agent.plist \
+  internal/agent/resources/internal/tmux/units/gg.lem.tmux.plist \
+  internal/agent/resources/internal/tmux/units/tmux.conf "$dd/units/"
+cp LICENSE THIRD_PARTY_NOTICES.md "$dd/"
+printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$dd/SOURCE"
+normalize "$dd"
+darwin_tgz="lem_${V}_darwin_arm64.tar.gz"
+if [ "$darwin_listed" = 1 ]; then
+  tarball "$OUT/$darwin_tgz" "$dd"
+  names+=("$darwin_tgz")
+  # The release's install.sh then accepts a Mac (it refuses one at once
+  # otherwise): exactly its one macos_builds line changes.
+  [ "$(grep -cx $'\tmacos_builds=no' "$OUT/install.sh")" = 1 ] || die "install.sh has no single macos_builds=no line"
+  sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$OUT/install.sh"
+  [ "$(grep -cx $'\tmacos_builds=yes' "$OUT/install.sh")" = 1 ] || die "install.sh: macos_builds was not set"
+else
+  tarball "$W/$darwin_tgz" "$dd"
+  echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0, ADR-0008 §11): $(sha256sum <"$W/$darwin_tgz" | cut -c1-64)"
+fi
 
 # ---- 6. the control plane (ADR-0005 Q7: shipped, amd64) ---------------------------
 if [ -n "$DASH" ]; then

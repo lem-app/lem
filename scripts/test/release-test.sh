@@ -254,6 +254,53 @@ rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/
 refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A (S-6)" "pins test key A" \
   lem-release verify -pub "$TK/test-a.pub" "$T/outTK"
 
+# ---- ADR-0008: the darwin/arm64 tarball, and the gate that keeps it out -------------
+# No release lists it before ADR-0008 phase 3: package.sh builds it and leaves
+# it out (DARWIN_IN_RELEASE=0). A test-key build lists it with LEM_TEST_DARWIN=1
+# (the macOS CI job installs that); then it is checked like the Linux ones.
+check "darwin gate: package.sh's switch is DARWIN_IN_RELEASE=0 (ADR-0008 §11)" \
+  grep -qx 'DARWIN_IN_RELEASE=0' "$SRC/scripts/release/package.sh"
+check "darwin gate: a release build holds and lists no darwin tarball, and says it built one" bash -c '
+  ! ls "$1" | grep -q darwin && ! grep -q darwin "$1/lem-release.txt" && ! grep -q darwin "$1/SHA256SUMS" &&
+  grep -q "lem_0.1.0_darwin_arm64.tar.gz built, not released" "$1.log"' _ "$T/outA"
+check "darwin gate: built reproducibly even when not released (the same hash in builds A and B)" bash -c '
+  a=$(sed -n "s/.*darwin_arm64.tar.gz built, not released.*: \([0-9a-f]\{64\}\)$/\1/p" "$1.log") &&
+  test -n "$a" && test "$a" = "$(sed -n "s/.*darwin_arm64.tar.gz built, not released.*: \([0-9a-f]\{64\}\)$/\1/p" "$2.log")"' _ "$T/outA" "$T/outB"
+refuses "darwin gate: LEM_TEST_DARWIN=1 is refused for a release build" "for test-key builds only" bash -c '
+  mkdir -p "$1/outD" && LEM_TEST_DARWIN=1 bash "$2/scripts/release/package.sh" "$2" "$1/outD" 0.1.0 "$3" 2025-11-29 1' _ "$T" "$SRC" "$COMMIT"
+tkd() { # DIR: a test-key build listing the darwin tarball
+  rm -rf "$1" "$1.src" && mkdir -p "$1" && cp -a "$SRC" "$1.src" &&
+    LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$TKEY" LEM_TEST_DARWIN=1 \
+      bash "$1.src/scripts/release/package.sh" "$1.src" "$1" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" >"$1.log" 2>&1
+}
+D1="$T/outTKD1"
+D2="$T/deeper/outTKD2"
+check "darwin: a test-key build with LEM_TEST_DARWIN=1 lists lem_0.1.0_darwin_arm64.tar.gz" bash -c '
+  '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$1" &&
+  test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt"' _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH"
+check "darwin: two test-key builds in different directories give the same darwin tarball (R-08)" bash -c '
+  '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$7" && cmp -s "$1/lem_0.1.0_darwin_arm64.tar.gz" "$7/lem_0.1.0_darwin_arm64.tar.gz"' \
+  _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH" "$D2"
+check "darwin: the tarball holds exactly the darwin allowlist, no directory entries" bash -c '
+  l="$(tar -tzf "$1/lem_0.1.0_darwin_arm64.tar.gz")" && ! grep -q "/$" <<<"$l" &&
+  for n in lem units/gg.lem.agent.plist units/gg.lem.tmux.plist units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go; do grep -qx "$n" <<<"$l" || exit 1; done &&
+  ! grep -vE "^(lem|units/(gg\.lem\.agent\.plist|gg\.lem\.tmux\.plist|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$l"' _ "$D1"
+check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
+  d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
+  cmp -s "$d/units/gg.lem.agent.plist" "$2/gg.lem.agent.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
+  cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/agent/resources/internal/tmux/units"
+check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x0100000c), mode 0755" bash -c '
+  d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
+  test "$(od -An -v -tx1 -N8 "$d/lem" | tr -d " \n")" = cffaedfe0c000001 &&
+  tar -tvzf "$1/lem_0.1.0_darwin_arm64.tar.gz" --numeric-owner lem | grep -q "^-rwxr-xr-x 0/0 "' _ "$D1"
+check "darwin gate: a release build's install.sh refuses a Mac at once (macos_builds=no)" \
+  grep -qx $'\tmacos_builds=no' "$T/outA/install.sh"
+check "darwin: the test-key build's install.sh accepts a Mac, and differs only in that line" bash -c '
+  grep -qx "$(printf "\tmacos_builds=yes")" "$1/install.sh" &&
+  diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$D1" "$T/outTK"
+check "darwin: the Linux tarballs of that build are the same with or without LEM_TEST_DARWIN" bash -c '
+  cmp -s "$1/lem_0.1.0_linux_amd64.tar.gz" "$2/lem_0.1.0_linux_amd64.tar.gz" && cmp -s "$1/lem_0.1.0_linux_arm64.tar.gz" "$2/lem_0.1.0_linux_arm64.tar.gz"' _ "$D1" "$T/outTK"
+
 # ---- R-09, R-11: release-build.sh's guards, against real git ------------------------
 echo "==> the ceremony scripts against a local origin"
 export GIT_CONFIG_GLOBAL="$T/gitconfig"

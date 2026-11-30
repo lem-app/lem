@@ -215,7 +215,7 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 		return fail(refuse(ErrFetch, fmt.Sprintf("%s holds release %s, not %s", base, rel.Manifest.Version, want), ""))
 	}
 	if !manifestOnly {
-		tb, err := rel.Tarball(in.Arch)
+		tb, err := rel.TarballFor(in.Layout.goos(), in.Arch)
 		if err != nil {
 			return fail(err)
 		}

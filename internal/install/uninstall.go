@@ -51,7 +51,19 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		return err
 	}
 	inside := in.insideLem()
+	if in.Layout.darwin() {
+		if opt.DisableLinger {
+			return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
+		}
+		if inside {
+			return refuse(ErrNotOnMacOS, "you are typing in a Lem terminal, and continuing outside it is not on macOS yet (ADR-0008 phase 2): stopping the terminal server would end this uninstall half-way",
+				"run lem uninstall from a terminal outside Lem (Terminal.app, or ssh)")
+		}
+	}
 	warning := "This stops and disables lem-agent.service and lem-tmux.service. Stopping lem-tmux.service ends every terminal."
+	if in.Layout.darwin() {
+		warning = "This boots out the LaunchAgents gg.lem.agent and gg.lem.tmux. Stopping gg.lem.tmux ends every terminal."
+	}
 	if inside {
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."
 	} else {
@@ -105,9 +117,13 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	defer s.close()
 
-	for _, u := range []string{unitAgent, unitTmux} {
+	for _, u := range []string{in.Layout.agentUnit(), in.Layout.tmuxUnit()} {
 		if err := in.Systemd.DisableNow(ctx, u); err != nil {
-			in.say("note: systemctl --user disable --now %s: %v", u, err)
+			if in.Layout.darwin() {
+				in.say("note: launchctl bootout %s: %v", u, err)
+			} else {
+				in.say("note: systemctl --user disable --now %s: %v", u, err)
+			}
 		}
 	}
 	if err := in.step("stopped"); err != nil {
@@ -160,7 +176,7 @@ func (s *session) removeAll() (kept int, err error) {
 		}
 	}
 	for _, f := range []struct{ dir, name string }{
-		{l.UnitDir(), unitAgent}, {l.UnitDir(), unitTmux}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
+		{l.UnitDir(), l.agentUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
 	} {
 		d, err := openDir(f.dir)
 		if err != nil {
@@ -175,6 +191,20 @@ func (s *session) removeAll() (kept int, err error) {
 	for _, n := range []string{currentLink, previousLink} {
 		if err := count(s.removeLink(s.lib, n, release.IsVersionDir)); err != nil {
 			return kept, err
+		}
+	}
+	// macOS: the tmux socket, only if it is a socket (tmux made it, so it
+	// has no recorded hash; a graceful stop leaves it behind). run/ itself
+	// goes with the recorded directories below, if empty.
+	if l.darwin() {
+		if rd, err := s.lib.sub(runDir); err == nil {
+			if st, ok, _ := rd.lstat(tmuxSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+				if err := rd.unlink(tmuxSock); err != nil {
+					rd.close()
+					return kept, err
+				}
+			}
+			rd.close()
 		}
 	}
 	names, err := s.lib.names()

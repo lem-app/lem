@@ -47,6 +47,15 @@ type updateFlags struct {
 // current, place the units, restart the agent, health-check, and roll
 // back automatically on failure.
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
+	if in.Layout.darwin() {
+		// ADR-0008 phase 2: the launchd health check, the plist re-render
+		// and re-bootstrap, the rollback. Nothing half-working before.
+		what := "lem update"
+		if opt.Rollback {
+			what = "lem update --rollback"
+		}
+		return errNotOnMacOSYet(what)
+	}
 	if opt.Rollback {
 		return in.rollbackCmd(ctx)
 	}

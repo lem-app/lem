@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+Copyright (c) 2025 Lem
+
+The LaunchAgent for Lem's tmux server on macOS (ADR-0008 §6.2), the
+counterpart of lem-tmux.service. A template: the installer renders the
+absolute paths of tmux, its socket and tmux.conf, each the whole text of a
+string element (frozen at the first darwin release), and places it in
+~/Library/LaunchAgents, then bootstraps it into gui/<uid>.
+
+The server runs in the foreground (-D) on a Lem-only socket in
+~/.local/lib/lem/run, with Lem's config. The agent never starts a tmux
+server (every command it issues carries -N). KeepAlive with SuccessfulExit
+false is Restart=on-failure. Interactive: the user's shells and builds run
+here, without background throttling.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>gg.lem.tmux</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/tmux</string><string>-D</string>
+    <string>-S</string><string>/Users/u &amp; co/.local/lib/lem/run/tmux.sock</string>
+    <string>-f</string><string>/Users/u &amp; co/.config/lem/tmux.conf</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>LC_CTYPE</key><string>UTF-8</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>

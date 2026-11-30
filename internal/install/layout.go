@@ -31,6 +31,22 @@ type Layout struct {
 	DataHome   string // effective $XDG_DATA_HOME
 	CacheHome  string // effective $XDG_CACHE_HOME
 	RuntimeDir string // $XDG_RUNTIME_DIR, "" if unset
+
+	// OS is runtime.GOOS, set by main: "darwin" is macOS under launchd
+	// (ADR-0008 §6.4); anything else, "" included, is Linux under
+	// systemd --user, exactly as before.
+	OS string
+}
+
+// darwin reports a macOS layout (ADR-0008).
+func (l Layout) darwin() bool { return l.OS == "darwin" }
+
+// goos is the release platform of this layout.
+func (l Layout) goos() string {
+	if l.darwin() {
+		return "darwin"
+	}
+	return "linux"
 }
 
 // LayoutFrom computes the layout from environment values (HOME and the
@@ -70,7 +86,57 @@ const (
 	currentLink  = "current"
 	previousLink = "previous"
 	stagingMark  = ".lem-staging"
+
+	// macOS (ADR-0008 §6.2, §6.4): the two LaunchAgents' files (their
+	// labels are the names without .plist), the tmux socket's directory
+	// inside the library, and the socket. Frozen at the first darwin
+	// release, like the systemd unit names.
+	plistAgent = "gg.lem.agent.plist"
+	plistTmux  = "gg.lem.tmux.plist"
+	runDir     = "run"
+	tmuxSock   = "tmux.sock"
+	agentLog   = "agent.log"
+	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
+	// macOS, and tmux needs its terminating NUL (ADR-0008 §6.4).
+	maxSockPath = 100
 )
+
+// agentUnit and tmuxUnit are the supervisor's file names for the two jobs.
+func (l Layout) agentUnit() string {
+	if l.darwin() {
+		return plistAgent
+	}
+	return unitAgent
+}
+
+func (l Layout) tmuxUnit() string {
+	if l.darwin() {
+		return plistTmux
+	}
+	return unitTmux
+}
+
+// templateNames are the three files a release's units/ holds for this
+// platform, in the order they are placed.
+func (l Layout) templateNames() []string {
+	if l.darwin() {
+		return darwinTemplateNames
+	}
+	return templateNames
+}
+
+var darwinTemplateNames = []string{plistTmux, plistAgent, tmuxConf}
+
+// RunDir is ~/.local/lib/lem/run (0700), the tmux socket's directory on
+// macOS, created and recorded by the installer: macOS has no
+// XDG_RUNTIME_DIR, and $TMPDIR is cleaned of unaccessed files.
+func (l Layout) RunDir() string { return filepath.Join(l.Lib(), runDir) }
+
+// TmuxSock is the tmux socket on macOS, rendered into both plists.
+func (l Layout) TmuxSock() string { return filepath.Join(l.RunDir(), tmuxSock) }
+
+// AgentLog is the agent's own log file on macOS (it rotates it itself).
+func (l Layout) AgentLog() string { return filepath.Join(l.StateDir(), agentLog) }
 
 // Lib is ~/.local/lib/lem (0700): version directories, current, previous,
 // install.json, .lock and .staging-*.
@@ -79,8 +145,13 @@ func (l Layout) Lib() string { return filepath.Join(l.Home, ".local", "lib", "le
 // BinDir is ~/.local/bin, where the lem symlink goes.
 func (l Layout) BinDir() string { return filepath.Join(l.Home, ".local", "bin") }
 
-// UnitDir is $XDG_CONFIG_HOME/systemd/user.
-func (l Layout) UnitDir() string { return filepath.Join(l.ConfigHome, "systemd", "user") }
+// UnitDir is $XDG_CONFIG_HOME/systemd/user; on macOS ~/Library/LaunchAgents.
+func (l Layout) UnitDir() string {
+	if l.darwin() {
+		return filepath.Join(l.Home, "Library", "LaunchAgents")
+	}
+	return filepath.Join(l.ConfigHome, "systemd", "user")
+}
 
 // ConfDir is $XDG_CONFIG_HOME/lem (tmux.conf, ca.pem).
 func (l Layout) ConfDir() string { return filepath.Join(l.ConfigHome, "lem") }
@@ -127,5 +198,8 @@ func (l Layout) createdDirs() []string {
 	add(l.BinDir())
 	add(l.UnitDir())
 	add(l.ConfDir())
+	if l.darwin() {
+		add(l.RunDir())
+	}
 	return out
 }

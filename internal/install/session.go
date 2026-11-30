@@ -491,7 +491,7 @@ func (s *session) newStaging() (*staging, error) {
 // from dir and checks the staged copy's archive. Only the copy is read
 // from here on (R-06).
 func (s *session) stage(rel *release.Release, from string) (*staging, error) {
-	f, err := rel.Tarball(s.in.Arch)
+	f, err := rel.TarballFor(s.in.Layout.goos(), s.in.Arch)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +518,7 @@ func (s *session) stage(rel *release.Release, from string) (*staging, error) {
 		return nil, err
 	}
 	st.tgz = os.NewFile(uintptr(fd), st.d.join(f.Name))
-	if st.archive, err = release.OpenArchive(st.tgz, s.in.Arch); err != nil {
+	if st.archive, err = release.OpenArchiveFor(st.tgz, s.in.Layout.goos(), s.in.Arch); err != nil {
 		st.remove()
 		return nil, err
 	}
@@ -527,17 +527,24 @@ func (s *session) stage(rel *release.Release, from string) (*staging, error) {
 
 // stagingFiles are the fixed names a staging directory may hold, the only
 // ones removed from it.
-func stagingFiles(names []string) []string {
+func stagingFiles(names []string, darwin bool) []string {
+	re := tarballRE
+	if darwin {
+		re = darwinTarballRE
+	}
 	out := []string{stagingMark, release.ManifestName, release.SignatureName, "lem"}
 	for _, n := range names {
-		if tarballRE.MatchString(n) {
+		if re.MatchString(n) {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
-var tarballRE = regexp.MustCompile(`^lem_[0-9a-z.-]{5,40}_linux_(amd64|arm64)\.tar\.gz$`)
+var (
+	tarballRE       = regexp.MustCompile(`^lem_[0-9a-z.-]{5,40}_linux_(amd64|arm64)\.tar\.gz$`)
+	darwinTarballRE = regexp.MustCompile(`^lem_[0-9a-z.-]{5,40}_darwin_arm64\.tar\.gz$`)
+)
 
 // remove deletes the staging directory file by file (never recursively).
 func (st *staging) remove() {
@@ -565,7 +572,7 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 			rd.close()
 			return err
 		}
-		for _, n := range []string{unitAgent, unitTmux} {
+		for _, n := range []string{s.in.Layout.agentUnit(), s.in.Layout.tmuxUnit()} {
 			if err := rd.unlink(n); err != nil {
 				rd.close()
 				return err
@@ -574,7 +581,7 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 		rd.close()
 		_, _ = d.rmdir("render")
 	}
-	for _, n := range stagingFiles(names) {
+	for _, n := range stagingFiles(names, s.in.Layout.darwin()) {
 		if st, ok, _ := d.lstat(n); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 			if err := d.unlink(n); err != nil {
 				return err
@@ -714,7 +721,7 @@ func (s *session) removeVersion(v string) error {
 		}
 	}
 	if ud, err := vd.sub("units"); err == nil {
-		for _, n := range templateNames {
+		for _, n := range s.in.Layout.templateNames() {
 			if _, err := s.removeOurs(ud, n); err != nil {
 				ud.close()
 				return err

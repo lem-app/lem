@@ -44,6 +44,10 @@ type InstallOptions struct {
 // nothing unchanged; a run that stopped at enrollment resumes there; over
 // an older installed version it is an update (§8).
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
+	if in.Layout.darwin() && opt.EnableLinger {
+		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
+			"run lem install without --enable-linger; for a Mac that must come back after a reboot, see ADR-0008 §6.3 (automatic login)")
+	}
 	f, err := in.preflight(ctx, opt.CP)
 	if err != nil {
 		return err
@@ -95,6 +99,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 	}
 	agentUnitChanged := false
+	if cur != "" && cur != v && in.Layout.darwin() {
+		return errUpdateNotOnMacOS(cur, v)
+	}
 	if cur != "" && cur != v {
 		// Over another installed version this is an update (§8), and then
 		// the rest of the install: a run that stopped at enrollment is
@@ -116,6 +123,15 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 		err = s.verifyUnits(st, v, f.tmux)
 		st.remove()
+		if err == nil && in.Layout.darwin() {
+			// The socket's directory, made and checked before anything is
+			// placed: on macOS a plist in ~/Library/LaunchAgents is loaded at
+			// the next login whether this run bootstraps it or not, so a
+			// refusal here must leave none (review macos-installer-1, S1).
+			// launchd creates no directory (RuntimeDirectory= on Linux), and
+			// tmux does not create the parent of -S.
+			err = s.makeRunDir()
+		}
 		if err != nil {
 			if cur == "" {
 				_ = s.removeVersion(v)
@@ -138,14 +154,26 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			}
 		}
 		if p.terminalsPending() && cur != "" {
-			in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
+			if in.Layout.darwin() {
+				in.say("%s", in.darwinTerminalsPending())
+			} else {
+				in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
+			}
 		}
-		agentUnitChanged = p[unitAgent]
+		agentUnitChanged = p[in.Layout.agentUnit()]
 	}
 	if err := s.binLink(); err != nil {
 		return err
 	}
-	if err := in.Systemd.EnableNow(ctx, unitTmux); err != nil {
+	if in.Layout.darwin() && cur == "" {
+		in.say("macOS may now say \"Background Items Added\": Lem's LaunchAgents appear in System Settings > General > Login Items as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem.")
+	}
+	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
+		if in.Layout.darwin() && cur == "" {
+			// A placed plist loads at the next login: a fresh install that
+			// could not start it takes it back (S1).
+			s.unplace(plistTmux)
+		}
 		return err
 	}
 	if err := s.in.step("units placed"); err != nil {
@@ -154,7 +182,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.enrollStep(opt); err != nil {
 		return err
 	}
-	if err := s.startAgent(v, agentUnitChanged); err != nil {
+	if err := s.startAgent(v, f.tmux, agentUnitChanged); err != nil {
 		return err
 	}
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
@@ -331,29 +359,60 @@ func defaultCPHint(def string) string {
 
 // startAgent is §6.4 step 7: enable and start the agent (or restart it if
 // its unit changed), then the health check. A running, unchanged agent on
-// this version is left alone.
-func (s *session) startAgent(v string, unitChanged bool) error {
+// this version is left alone. On macOS this is also where the agent's
+// plist is placed (an enabled LaunchAgent, S2); a fresh install whose
+// agent does not start or become healthy boots it out and takes the plist
+// back, so that nothing respawns from the next login. "Fresh" is a plist
+// this run placed where there was none: also the enrolled run after a
+// --no-enroll one.
+func (s *session) startAgent(v, tmux string, unitChanged bool) error {
+	if !s.in.Layout.darwin() {
+		return s.startAgentUnit(v, unitChanged)
+	}
+	_, statErr := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistAgent))
+	fresh := statErr != nil
+	changed, err := s.placeAgentPlist(v, tmux)
+	if err != nil {
+		return err
+	}
+	err = s.startAgentUnit(v, unitChanged || changed)
+	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
+		if serr := s.in.Systemd.Stop(s.ctx, plistAgent); serr != nil {
+			s.in.say("note: launchctl bootout gg.lem.agent: %v", serr)
+		}
+		s.unplace(plistAgent)
+		s.in.say("the agent's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")
+	}
+	return err
+}
+
+func (s *session) startAgentUnit(v string, unitChanged bool) error {
 	in := s.in
-	u, err := in.Systemd.Show(s.ctx, unitAgent)
+	u, err := in.Systemd.Show(s.ctx, s.in.Layout.agentUnit())
 	if err != nil {
 		return err
 	}
 	if u.ActiveState == "active" && !unitChanged {
 		if exe, err := in.Host.Exe(u.MainPID); err == nil && isUnder(exe, existingReal(filepath.Join(s.lib.path, v))) {
 			if u.UnitFileState != "enabled" {
-				return in.Systemd.EnableNow(s.ctx, unitAgent)
+				return in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
 			}
 			return nil
 		}
 	}
-	if u.ActiveState == "active" {
-		err = in.Systemd.Restart(s.ctx, unitAgent)
+	if in.Layout.darwin() && u.LoadState == "loaded" && u.ActiveState != "active" {
+		// launchd: a loaded job between respawns (ThrottleInterval) keeps
+		// the plist it was bootstrapped with; bootout and bootstrap read
+		// the placed one and start it now.
+		err = in.Systemd.Restart(s.ctx, in.Layout.agentUnit())
+	} else if u.ActiveState == "active" {
+		err = in.Systemd.Restart(s.ctx, s.in.Layout.agentUnit())
 		if err == nil && u.UnitFileState != "enabled" {
-			err = in.Systemd.EnableNow(s.ctx, unitAgent)
+			err = in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
 		}
 	} else {
-		_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
-		err = in.Systemd.EnableNow(s.ctx, unitAgent)
+		_ = in.Systemd.ResetFailed(s.ctx, s.in.Layout.agentUnit())
+		err = in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
 	}
 	if err != nil {
 		return err
@@ -364,9 +423,15 @@ func (s *session) startAgent(v string, unitChanged bool) error {
 	return s.health(v, false)
 }
 
-// lingerStep is §6.4 step 8: linger only with consent.
+// lingerStep is §6.4 step 8: linger only with consent. macOS has no
+// linger: the step says what that means instead (ADR-0008 §6.3), and asks
+// nothing.
 func (s *session) lingerStep(flag bool) error {
 	in := s.in
+	if in.Layout.darwin() {
+		in.say("%s", darwinLifetime)
+		return nil
+	}
 	on, err := in.Systemd.Linger(s.ctx)
 	if err != nil || on {
 		return nil

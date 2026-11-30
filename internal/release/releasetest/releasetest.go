@@ -155,6 +155,20 @@ func ELF(arch, marker string) []byte {
 	return append(h, marker...)
 }
 
+// MachO is a minimal 64-bit Mach-O executable header for darwin/arm64
+// (MH_MAGIC_64, CPU_TYPE_ARM64, MH_EXECUTE), then marker; cpu overrides
+// the CPU type when non-zero (an x86_64 binary is 0x01000007).
+func MachO(cpu uint32, marker string) []byte {
+	if cpu == 0 {
+		cpu = 0x0100000c
+	}
+	h := make([]byte, 32)
+	binary.LittleEndian.PutUint32(h[0:], 0xfeedfacf)
+	binary.LittleEndian.PutUint32(h[4:], cpu)
+	binary.LittleEndian.PutUint32(h[12:], 2)
+	return append(h, marker...)
+}
+
 // TarEntry is one archive entry.
 type TarEntry struct {
 	Name     string
@@ -217,10 +231,29 @@ func DefaultTemplates() Templates {
 	}
 }
 
+// DarwinTemplates are minimal LaunchAgent templates in the frozen plist
+// context (ADR-0008 §6.2): each placeholder the whole text of a <string>.
+func DarwinTemplates() Templates {
+	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
+	return Templates{
+		Agent: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.agent</string>\n" +
+			"  <key>ProgramArguments</key>\n  <array><string>@LEM_BIN@</string><string>agent</string><string>run</string></array>\n" +
+			"  <key>EnvironmentVariables</key>\n  <dict>\n    <key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>\n" +
+			"    <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>\n    <key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>\n  </dict>\n" +
+			"  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
+		Tmux: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.tmux</string>\n" +
+			"  <key>ProgramArguments</key>\n  <array><string>@TMUX_BIN@</string><string>-D</string><string>-S</string><string>@TMUX_SOCK@</string>" +
+			"<string>-f</string><string>@TMUX_CONF@</string></array>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
+		Conf: "set -s exit-empty off\n",
+	}
+}
+
 // Spec describes a test release.
 type Spec struct {
 	Version   string // X.Y.Z
-	Arch      string // default amd64
+	OS        string // "" (linux) or darwin: a darwin/arm64 tarball with plists (ADR-0008)
+	Arch      string // default amd64 (arm64 for darwin)
 	Commit    string
 	Date      string
 	Formats   []release.Format // default enrollment 1, install 1, state 1
@@ -246,6 +279,17 @@ type Built struct {
 // Write builds spec's tarball and manifest, signs it with k and writes the
 // three files into dir.
 func Write(dir string, k *Key, spec Spec) (*Built, error) {
+	darwin := spec.OS == "darwin"
+	goos, agentName, tmuxName, d := "linux", "units/lem-agent.service", "units/lem-tmux.service", DefaultTemplates()
+	if darwin {
+		goos, agentName, tmuxName, d = "darwin", "units/gg.lem.agent.plist", "units/gg.lem.tmux.plist", DarwinTemplates()
+		if spec.Arch == "" {
+			spec.Arch = "arm64"
+		}
+		if spec.Binary == nil {
+			spec.Binary = MachO(0, "lem "+spec.Version)
+		}
+	}
 	if spec.Arch == "" {
 		spec.Arch = "amd64"
 	}
@@ -258,7 +302,6 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	if spec.Formats == nil {
 		spec.Formats = []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 1}}
 	}
-	d := DefaultTemplates()
 	if spec.Templates.Agent == "" {
 		spec.Templates.Agent = d.Agent
 	}
@@ -275,8 +318,8 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	if entries == nil {
 		entries = []TarEntry{
 			{Name: "lem", Body: spec.Binary},
-			{Name: "units/lem-agent.service", Body: []byte(spec.Templates.Agent)},
-			{Name: "units/lem-tmux.service", Body: []byte(spec.Templates.Tmux)},
+			{Name: agentName, Body: []byte(spec.Templates.Agent)},
+			{Name: tmuxName, Body: []byte(spec.Templates.Tmux)},
 			{Name: "units/tmux.conf", Body: []byte(spec.Templates.Conf)},
 			{Name: "LICENSE", Body: []byte("AGPL-3.0-or-later\n")},
 			{Name: "SOURCE", Body: []byte(spec.Commit + "\n")},
@@ -288,7 +331,7 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, err := release.TarballName(v, spec.Arch)
+	name, err := release.TarballNameFor(v, goos, spec.Arch)
 	if err != nil {
 		return nil, err
 	}

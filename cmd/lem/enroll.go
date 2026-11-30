@@ -81,7 +81,7 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "%s\n", afterEnrollHint(install.LayoutFrom(environment())))
+	sayTo(stdout, "%s\n", afterEnrollHint(layoutFrom(environment())))
 	return 0
 }
 
@@ -89,6 +89,9 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // set up (its agent unit is in place), start that unit; otherwise install
 // Lem, which finds the enrollment and starts the agent.
 func afterEnrollHint(l install.Layout) string {
+	if h, ok := darwinStartHint(l); ok {
+		return h
+	}
 	if fi, err := os.Stat(filepath.Join(l.UnitDir(), "lem-agent.service")); err == nil && fi.Mode().IsRegular() {
 		return "Start the agent: systemctl --user enable --now lem-agent.service"
 	}

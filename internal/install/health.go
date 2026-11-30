@@ -46,9 +46,9 @@ func (s *session) health(v string, needConnected bool) error {
 	deadline := in.Clock.Now().Add(healthTimeout)
 	var stableSince time.Time
 	lastPID, lastRestarts := -1, -1
-	reason := "lem-agent.service did not start"
+	reason := in.Layout.agentUnit() + " did not start"
 	for {
-		u, err := in.Systemd.Show(s.ctx, unitAgent)
+		u, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
 		now := in.Clock.Now()
 		switch {
 		case err != nil:
@@ -65,12 +65,12 @@ func (s *session) health(v string, needConnected bool) error {
 			// limit's window still counts, which is what reset-failed is for.
 			return refuse(ErrUnhealthy, fmt.Sprintf("version %s failed and is not restarting (exit code %d, status %d)", v, u.ExecMainCode, u.ExecMainStatus), "")
 		case u.ActiveState != "active" || u.MainPID <= 0:
-			reason = fmt.Sprintf("lem-agent.service is %s", u.ActiveState)
+			reason = fmt.Sprintf("%s is %s", in.Layout.agentUnit(), u.ActiveState)
 			stableSince, lastPID = time.Time{}, -1
 		default:
 			exe, err := in.Host.Exe(u.MainPID)
 			if err != nil || !isUnder(exe, want) {
-				reason = fmt.Sprintf("lem-agent.service runs %s, not version %s", exe, v)
+				reason = fmt.Sprintf("%s runs %s, not version %s", in.Layout.agentUnit(), exe, v)
 				stableSince, lastPID = time.Time{}, -1
 				break
 			}
@@ -78,7 +78,7 @@ func (s *session) health(v string, needConnected bool) error {
 				stableSince, lastPID, lastRestarts = now, u.MainPID, u.NRestarts
 			}
 			if now.Sub(stableSince) < healthStable {
-				reason = "lem-agent.service kept restarting"
+				reason = in.Layout.agentUnit() + " kept restarting"
 				break
 			}
 			if needConnected && !in.connected(u) {

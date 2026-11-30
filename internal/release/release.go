@@ -116,7 +116,8 @@ func readBounded(path string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// TarballName is the agent tarball's name for version v and a GOARCH.
+// TarballName is the Linux agent tarball's name for version v and a
+// GOARCH.
 func TarballName(v Version, arch string) (string, error) {
 	switch arch {
 	case "amd64", "arm64":
@@ -125,9 +126,32 @@ func TarballName(v Version, arch string) (string, error) {
 	return "", fmt.Errorf("%w (this is %s)", ErrUnsupportedArch, arch)
 }
 
-// Tarball selects this architecture's tarball by its computed name.
+// TarballNameFor is the agent tarball's name for version v, a GOOS and a
+// GOARCH. linux is TarballName; darwin is arm64 only (ADR-0008 §2, §12 Q2:
+// Apple silicon only).
+func TarballNameFor(v Version, goos, arch string) (string, error) {
+	switch goos {
+	case "linux":
+		return TarballName(v, arch)
+	case "darwin":
+		if arch == "arm64" {
+			return fmt.Sprintf("lem_%s_darwin_arm64.tar.gz", v), nil
+		}
+		return "", fmt.Errorf("%w: on macOS, Apple silicon (arm64) only (this is %s)", ErrUnsupportedArch, arch)
+	}
+	return "", fmt.Errorf("%w (this is %s/%s)", ErrUnsupportedArch, goos, arch)
+}
+
+// Tarball selects this architecture's Linux tarball by its computed name.
 func (r *Release) Tarball(arch string) (File, error) {
-	name, err := TarballName(r.Manifest.Version, arch)
+	return r.TarballFor("linux", arch)
+}
+
+// TarballFor selects the tarball for a GOOS and a GOARCH by its computed
+// name. A Linux updater never computes a darwin name, so a darwin line in a
+// manifest is invisible to it (ADR-0008 §4.4).
+func (r *Release) TarballFor(goos, arch string) (File, error) {
+	name, err := TarballNameFor(r.Manifest.Version, goos, arch)
 	if err != nil {
 		return File{}, err
 	}

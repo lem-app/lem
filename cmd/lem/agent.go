@@ -179,7 +179,7 @@ func runStatus(stdout, stderr io.Writer) int {
 	if st, err := dir.LoadStatus(); err == nil {
 		pid = st.PID
 	}
-	for _, l := range install.Report(install.LayoutFrom(environment()), install.ProcHost{}, pid) {
+	for _, l := range install.Report(layoutFrom(environment()), newHost(), pid) {
 		sayTo(stdout, "%s\n", l)
 	}
 	enr, err := dir.LoadEnrollment()

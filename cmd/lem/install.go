@@ -46,6 +46,7 @@ import (
 // the real environment; tests build it from a temporary HOME and fakes.
 type installDeps struct {
 	env      map[string]string
+	goos     string // the installer's Layout.OS (installOS); tests leave it "" (Linux)
 	euid     int
 	self     string
 	keys     release.KeySet
@@ -65,7 +66,15 @@ var errTestBinary = errors.New("refusing to drive the real system from a test bi
 
 // envKeys are the variables the installer is given; nothing below main
 // reads the environment.
-var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"}
+var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+	"TMUX"} // TMUX: on macOS, whether this runs in a Lem terminal (ADR-0008 §6.1)
+
+// layoutFrom is the installer's layout on this platform.
+func layoutFrom(env map[string]string) install.Layout {
+	l := install.LayoutFrom(env)
+	l.OS = installOS
+	return l
+}
 
 func environment() map[string]string {
 	env := map[string]string{}
@@ -93,14 +102,16 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 	// §6.2); lem update and lem uninstall keep the old rule, so that a
 	// script's </dev/null still means no.
 	con := openConsole(stdin, stdout, ttyOpenerFor(cmd))
+	env := environment()
 	return &installDeps{
-		env:     environment(),
+		env:     env,
+		goos:    installOS,
 		euid:    os.Geteuid(),
 		self:    self,
 		keys:    release.Pinned(),
-		systemd: install.NewSystemd(r, os.Getuid()),
+		systemd: newSupervisor(r, layoutFrom(env)),
 		runner:  r,
-		host:    install.ProcHost{},
+		host:    newHost(),
 		clock:   install.RealClock{},
 		prompt:  &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: con.interactive, flush: con.flush},
 		enroller: func(issuer, account, tenant string) install.Enroller {
@@ -217,8 +228,10 @@ func (e *cliEnroller) mapErr(err error) error {
 }
 
 func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string) *install.Installer {
+	l := install.LayoutFrom(d.env)
+	l.OS = d.goos
 	return &install.Installer{
-		Layout: install.LayoutFrom(d.env), Env: d.env, EUID: d.euid,
+		Layout: l, Env: d.env, EUID: d.euid,
 		Arch: runtime.GOARCH, Version: version, Self: d.self, Keys: d.keys,
 		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
 		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
