@@ -108,6 +108,11 @@ type Enroller interface {
 // confirm the approver unattended.
 var ErrEnrollmentNeedsConsent = errors.New("enrollment needs a terminal, or both --expect-issuer and --expect-account")
 
+// ErrEnrollmentDeclined is what an Enroller returns when the approving
+// account was not accepted on this machine (the person did not type yes,
+// or the --expect flags did not match).
+var ErrEnrollmentDeclined = errors.New("the approving account was not accepted on this machine")
+
 // RealClock is the wall clock.
 type RealClock struct{}
 

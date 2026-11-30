@@ -26,7 +26,8 @@ export const D = 'https://app.lem.test';
 export const SUFFIX = 'u.lem.test';
 export const LOGS = '/logs';
 export const APP_PORT = 8080;
-export const MACHINES = { a: 'machine-a', b: 'machine-b' } as const;
+/** c is behind a NAT, out of the browsers' reach (e2e/README.md, "Machine c"). */
+export const MACHINES = { a: 'machine-a', b: 'machine-b', c: 'machine-c' } as const;
 /** The enroll phase's signed-in browser state, kept for the revoke phase. */
 export const ENROLL_SESSION = '/logs/alice-enroll-session.json';
 export type MachineName = keyof typeof MACHINES;
@@ -105,7 +106,7 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
 
 /** Asks scripts/e2e.sh to act on the topology (a fixed list: restart
  * a-agent, b-agent, edge-agent or control; stop or start a-agent, b-agent
- * or control; reenrol b). */
+ * or control; reenrol b; udp-block or udp-open c, machine c's UDP out). */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });

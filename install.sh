@@ -27,6 +27,12 @@
 # --cp (and --ca-file only with it). A machine already enrolled stays where
 # it is. --no-enroll installs without enrolling.
 #
+# At a terminal it is one run: lem install shows the enrollment code and
+# asks for the consent on the controlling terminal (/dev/tty; stdin is this
+# script, and lem install gets /dev/null). With no terminal at all (CI,
+# ssh without -t) it stops after installing, with status 3 and the one
+# command that finishes it.
+#
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
 # Environment:
@@ -449,16 +455,27 @@ main() {
 	# From here on the staging directory is lem install's: it removes it
 	# when done, and any marked leftover on its next run.
 	trap - INT TERM HUP
+	# Under `curl … | sh` stdin is this script: lem install gets /dev/null
+	# instead, and asks its questions (the enrollment consent) on the
+	# controlling terminal, /dev/tty, when there is one (ADR-0005 §6.2).
 	if [ -t 0 ]; then
 		"$stage/lem" install --release-dir "$stage" "$@"
 	else
 		"$stage/lem" install --release-dir "$stage" "$@" </dev/null
 	fi
 	rc=$?
-	if [ "$rc" != 0 ]; then
-		say "lem install stopped (status $rc); what it printed says how to go on."
+	case "$rc" in
+	0) ;;
+	3)
+		# Installed; the machine is not enrolled yet (lem install's
+		# exitEnrollPending). It printed the one command that finishes it.
+		say "Lem is installed; one step is left, the command printed above."
+		;;
+	*)
+		say "lem install failed (status $rc); what it printed says why."
 		say "the verified release stays in $stage until the next lem install."
-	fi
+		;;
+	esac
 	exit "$rc"
 }
 

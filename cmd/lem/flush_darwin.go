@@ -31,3 +31,9 @@ const fread = 0x1
 // (ADR-0008 §4.1), so typed-ahead input cannot answer a prompt; BSD has
 // TIOCFLUSH where Linux has TCFLSH.
 func flushInput(f *os.File) { _ = unix.IoctlSetPointerInt(int(f.Fd()), unix.TIOCFLUSH, fread) }
+
+// sameTerminal is unknown on darwin, as before this file existed
+// (flush_other.go): stdin and stdout are not used as the console, and the
+// controlling terminal is (openConsole). Giving darwin Linux's fstat test
+// is the installer's half of ADR-0008 phase 1.
+func sameTerminal(_, _ *os.File) bool { return false }

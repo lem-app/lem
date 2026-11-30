@@ -35,6 +35,9 @@
 #               floor (I-10), the terminal surviving it all (I-12)
 #   uninstall   canaries survive; nothing of Lem is left; linger as it was
 #               (I-04, I-05, I-01)
+#   one command curl | sh at a terminal enrols in the same run (consent on
+#               /dev/tty); without a terminal it stops with exit 3 and the
+#               command that finishes it; consent never from piped stdin
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -465,7 +468,133 @@ check "uninstall: nothing that was there before the install is gone" test -z "$g
 check "uninstall: nothing outside HOME changed over the whole run (I-01)" test "$(outside)" = "$base_outside"
 outside_diff
 
+case_onecommand
 systemctl stop lemt-session >/dev/null 2>&1 || true
+}
+
+# on_tty CMD [PROMPT ANSWER]...: the shell command line CMD, as the user
+# in a login session, on a pseudo-terminal (script) that is its
+# controlling terminal, as a person's terminal is (the session's one: `su
+# -c` itself leaves none, which is also why as_user has no terminal). Each
+# ANSWER is typed on that terminal once its PROMPT (a fixed string) is on
+# it, in order, as a person answers what is asked. The terminal's output
+# goes to OUT; the status is CMD's (killed after 240 s: an unanswered
+# question shows as that).
+CONSENT='Type yes to give this account control of this machine through'
+LINGER='Enable linger, so Lem keeps running after you log out'
+on_tty() {
+  local cmd="$1" fifo=/var/tmp/lemt-tty.in pid rc killer
+  shift
+  rm -f "$fifo"
+  mkfifo -m 0600 "$fifo"
+  exec 3<>"$fifo"
+  : >"$OUT"
+  # su -c starts a new session without a terminal, so script runs inside
+  # it: a new pseudo-terminal, the controlling terminal of CMD, fed from
+  # the FIFO and echoed to OUT.
+  su -l "$U" -c "script -qfec $(printf '%q' "$cmd") /dev/null" <"$fifo" >"$OUT" 2>&1 &
+  pid=$!
+  (sleep 240; kill "$pid" 2>/dev/null) &
+  killer=$!
+  while [ $# -ge 2 ]; do
+    for _ in $(seq 1 480); do
+      if grep -qF -- "$1" "$OUT"; then
+        sleep 1
+        printf '%s\n' "$2" >&3
+        break
+      fi
+      kill -0 "$pid" 2>/dev/null || break 2
+      sleep 0.5
+    done
+    shift 2
+  done
+  wait "$pid"
+  rc=$?
+  kill "$killer" 2>/dev/null
+  exec 3>&-
+  rm -f "$fifo"
+  return "$rc"
+}
+
+# The one-command install (ADR-0005 §6.2 as amended): `curl … | sh` at a
+# terminal enrols through /dev/tty in the same run; without a terminal it
+# stops with one command that, pasted, finishes it. Against the harness's
+# control plane (the fixture server, which approves every enrollment and
+# logs the device's decision). The machine is unenrolled for it: the
+# fixture's enrollment is moved aside.
+case_onecommand() {
+  echo "==> one command: curl | sh at a terminal, and without one"
+  local cpo=https://localhost:8443 piped resume
+  piped="cat $REL/install.sh | env LEM_DOWNLOAD_URL=$URL/v0.1.0 sh -s -- --cp $cpo"
+  mv "$H/.local/state/lem" "$H/.local/state/lem.fixture"
+  decisions() { grep -c "enroll decision $1" "$LOG"; }
+  local acc0 rej0
+  acc0="$(decisions accept)"
+  rej0="$(decisions reject)"
+
+  # (b) No terminal at all (setsid: no controlling terminal; as CI or ssh
+  # without -t): installed, one step left, exit 3, the command printed.
+  setsid -w su -l "$U" -c "$piped" </dev/null >"$OUT" 2>&1
+  local rc=$?
+  resume="$(sed -n 's|^    \(/.*/lem install --from /.*\)$|\1|p' "$OUT" | head -n 1)"
+  check "one command: without a terminal, installed and waiting, exit 3, not a failure (rc $rc)" bash -c \
+    "test $rc = 3 && grep -qF 'Lem is installed. One step is left' $OUT && grep -qF 'one step is left, the command printed above' $OUT && ! grep -q 'failed (status' $OUT"
+  check "one command: ... the agent is not started before enrollment" test "$(show lem-agent.service ActiveState)" != active
+  check "one command: ... the printed command is absolute, names this staging directory and the --cp ($resume)" bash -c '
+    case "$1" in "$2/current/lem install --from $2/.staging-"*" --cp $3") d="${1#* --from }"; test -d "${d%% --cp *}" ;; *) false ;; esac' _ "$resume" "$LIB" "$cpo"
+
+  # SECURE: no terminal: "yes" on stdin never answers; enrollment does not
+  # start without --expect-issuer and --expect-account.
+  local starts0
+  starts0="$(grep -c 'enroll start' "$LOG")"
+  printf 'yes\n' | setsid -w su -l "$U" -c "$LIB/current/lem enroll --cp $cpo" >"$OUT" 2>&1
+  rc=$?
+  check "SECURE: one command: no terminal, yes piped into lem enroll: refused before any request (rc $rc)" bash -c \
+    "test $rc = 2 && test \"\$(grep -c 'enroll start' $LOG)\" = $starts0 && test ! -e $H/.local/state/lem/enrollment.json"
+
+  # SECURE: a terminal and piped stdin: the answer comes from the terminal
+  # only. "yes" piped in, "no" typed: rejected, not enrolled.
+  on_tty "printf 'yes\\nyes\\n' | $LIB/current/lem enroll --cp $cpo" "$CONSENT" no
+  rc=$?
+  check "SECURE: one command: yes piped, no typed at the terminal: rejected, not enrolled (rc $rc)" bash -c \
+    "test $rc != 0 && test \"\$(grep -c 'enroll decision reject' $LOG)\" = $((rej0 + 1)) && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $acc0 && test ! -e $H/.local/state/lem/enrollment.json"
+
+  # (c) The printed command, pasted verbatim at a terminal: enrols (yes
+  # typed), starts the agent, asks about linger (answered no here),
+  # finishes the install.
+  if [ -n "$resume" ] && on_tty "$resume" "$CONSENT" yes "$LINGER" n; then
+    ok "one command: the printed command, pasted at a terminal, finishes the install"
+  else
+    bad "one command: the printed command, pasted at a terminal, finishes the install"
+    dump 30
+  fi
+  check "one command: ... enrolled to the harness control plane, accepted on the terminal, agent running 0.1.0" bash -c \
+    "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
+  check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
+  check "one command: ... the linger question came after yes on the same terminal; answered no, linger stays off" bash -c \
+    "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
+  check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
+
+  # (a) curl | sh at a terminal: stdin is the script, the controlling
+  # terminal is the person's: everything in one run. With --enable-linger,
+  # so the consent is the only question.
+  as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
+  mv "$H/.local/state/lem" "$H/.local/state/lem.resumed"
+  if on_tty "$piped --enable-linger" "$CONSENT" yes; then
+    ok "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
+  else
+    bad "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
+    dump 40
+  fi
+  check "one command: ... the code and the approver were shown on the terminal, and it says Lem is running" bash -c \
+    "grep -q 'BCDF-GHJK\|BCDFGHJK' $OUT && grep -qF 'approver@lem-installer-test.invalid' $OUT && grep -qF 'Lem 0.1.0 is installed and running' $OUT"
+  check "one command: ... accepted once more, agent running" bash -c \
+    "test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2))"
+  check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
+  check "one command: ... --enable-linger: no linger question, linger on" bash -c \
+    "! grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U"
+  check "one command: ... the consent question names the control plane" bash -c "grep -qF '$CONSENT $cpo:' $OUT"
+  as_user "$LIB/0.1.0/lem" uninstall --yes --disable-linger || { bad "one command: the last uninstall"; dump 20; }
 }
 
 # R-10: a published release, downloaded by release-verify.yml and copied

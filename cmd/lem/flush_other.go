@@ -23,3 +23,7 @@ import "os"
 // (and WSL2) and macOS; another platform needs its own flush before it
 // ships.
 func flushInput(*os.File) {}
+
+// sameTerminal is unknown off Linux: stdin and stdout are not used as the
+// console, and the controlling terminal is (openConsole).
+func sameTerminal(_, _ *os.File) bool { return false }

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Waits until the control plane serves the dashboard over TLS and both
-// machines' lem enroll show their codes.
+// machines' lem enroll show their codes (all three).
 
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -25,7 +25,7 @@ export default async function globalSetup(): Promise<void> {
     try {
       const r = await fetch('https://app.lem.test/');
       if (!r.ok) throw new Error(`dashboard ${r.status}`);
-      const waiting = ['a', 'b'].filter((m) => {
+      const waiting = ['a', 'b', 'c'].filter((m) => {
         const f = `/logs/${m}-enroll.log`;
         return !existsSync(f) || !/type this code/.test(readFileSync(f, 'utf8')) && !/Enrolled as machine/.test(readFileSync(f, 'utf8'));
       });
