@@ -34,6 +34,7 @@ import type {
   ResourceListResponse,
   MeResponse,
   SessionListResponse,
+  RelayUsageResponse,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -60,6 +61,8 @@ export interface Api {
   revokeMachine(machineId: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
+  /** This month's relay usage; null when the deployment sets no allowance. */
+  relayUsage(): Promise<RelayUsageResponse | null>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -181,6 +184,16 @@ export class HttpApi implements Api {
   /** Signs out every session of the user, this one included (ADR-0007 §3.4). */
   async logoutAll(): Promise<void> {
     await this.call('POST', '/auth/logout-all', null, 204);
+  }
+
+  /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */
+  async relayUsage(): Promise<RelayUsageResponse | null> {
+    try {
+      return await this.call('GET', '/v1/relay/usage', 'relay.usage.response', 200);
+    } catch (e) {
+      if (e instanceof ProblemError && e.problem.code === 'not_found') return null;
+      throw e;
+    }
   }
 }
 

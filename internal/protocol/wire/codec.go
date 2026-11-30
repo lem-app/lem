@@ -123,6 +123,7 @@ func init() {
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
+		{"relay.usage.response", RelayUsageResponse{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
 	}
@@ -281,6 +282,7 @@ func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDe
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
@@ -368,9 +370,10 @@ func init() {
 		{"conflict", "Conflict", 409},
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
-		{"unavailable", "Unavailable", 503},       // an outage: retry later
-		{"not_reported", "Not reported yet", 409}, // the machine has sent no inventory yet
-		{"internal", "Internal error", 500},       // a bug: retrying will not help
+		{"unavailable", "Unavailable", 503},                 // an outage: retry later
+		{"not_reported", "Not reported yet", 409},           // the machine has sent no inventory yet
+		{"relay_exhausted", "Relay allowance used up", 403}, // ADR-0006 Appendix C.7
+		{"internal", "Internal error", 500},                 // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},

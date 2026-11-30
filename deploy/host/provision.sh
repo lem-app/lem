@@ -290,6 +290,18 @@ if [ "$role" = cp ]; then
   cert=/var/lib/lem/lego/certificates/cp.crt
 else
   check_secret /etc/lem/secrets/turn/turn-secret 64534
+  # The relay meter (ADR-0006 Appendix C): coturn's CLI password, and the
+  # lem-control image it runs.
+  if grep -qE '^LEM_TURN_ALLOWANCE=.+' /etc/lem/lem.env; then
+    check_secret /etc/lem/secrets/turn/turn-cli-password 64534
+    if ! grep -qE '^LEM_CONTROL_IMAGE=.+' /etc/lem/lem.env; then
+      echo "    missing: LEM_CONTROL_IMAGE in /etc/lem/lem.env (the relay meter runs it; docs/operations/deploy.md)"
+      missing=1
+    elif ! docker image inspect "$(sed -n 's/^LEM_CONTROL_IMAGE=//p' /etc/lem/lem.env)" >/dev/null 2>&1; then
+      echo "    missing: the image LEM_CONTROL_IMAGE names is not loaded (docker load)"
+      missing=1
+    fi
+  fi
   if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" -gt 443 ]; then
     echo "    missing: net.ipv4.ip_unprivileged_port_start is $(sysctl -n net.ipv4.ip_unprivileged_port_start), not 443 (/etc/sysctl.d/60-lem-turn.conf): coturn cannot bind 443"
     missing=1

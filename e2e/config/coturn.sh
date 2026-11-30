@@ -19,10 +19,13 @@
 # address, the realm, the control plane's secret, the TLS pair, and the
 # run's subnet allowed as a peer (the template denies every private range,
 # the harness's 172.30.x/24 included), and the log also written to the
-# shared logs volume, where the probe reads it (TestCoturn). Every other
-# line is the template's.
+# shared logs volume, where the probe and the relay meter read it
+# (TestCoturn; ADR-0006 Appendix C). Every other line is the template's.
+# The relay meter's additions are the deployment's (deploy/turn/
+# coturn-entrypoint.sh with a CLI password): the telnet CLI on loopback,
+# which only the meter, in this container's network namespace, reaches.
 set -eu
-: "${NET:?}" "${TURN_SECRET:?}"
+: "${NET:?}" "${TURN_SECRET:?}" "${TURN_CLI_PASSWORD:?}"
 IP="${NET}.12"
 sed -e "s|^#listening-ip=.*|listening-ip=${IP}|" \
     -e "s|^#relay-ip=.*|relay-ip=${IP}|" \
@@ -34,6 +37,7 @@ sed -e "s|^#listening-ip=.*|listening-ip=${IP}|" \
     -e "s|^#allowed-peer-ip=.*|allowed-peer-ip=${NET}.0-${NET}.255|" \
     -e "s|^log-file=stdout$|log-file=/logs/coturn.log|" \
     /etc/coturn/turnserver.conf.template >/tmp/turnserver.conf
+printf 'cli\ncli-password=%s\n' "$TURN_CLI_PASSWORD" >>/tmp/turnserver.conf
 # The substitutions took. coturn only warns about an option it does not
 # know ("Bad configuration format"); the probe fails on that line.
 grep -q "^listening-ip=${IP}$" /tmp/turnserver.conf

@@ -174,14 +174,40 @@ type TURN struct {
 	URLs   []string      // stun:, turn: and turns: URLs handed to both ends
 	Secret string        // shared with coturn; empty means no relay
 	TTL    time.Duration // credential lifetime
+	// Allowance is each user's relayed bytes per UTC month (ADR-0006
+	// Appendix C), in and out at both ends; 0 means unlimited and no meter.
+	// With one, the relay meter must run beside coturn, and TTL is at most
+	// MaxMeteredTURNTTL.
+	Allowance int64
 }
 
 // TURN credential lifetimes: ADR-0001 makes 24 h a defect; the harness
-// caps it at 600 s.
+// caps it at 600 s. Under an allowance a credential outlives its user's
+// last report by at most its TTL, and Lem never restarts ICE: ADR-0006
+// Appendix C.1 caps it at 2 minutes.
 const (
-	DefaultTURNTTL = 10 * time.Minute
-	MaxTURNTTL     = time.Hour
+	DefaultTURNTTL    = 10 * time.Minute
+	MaxTURNTTL        = time.Hour
+	MaxMeteredTURNTTL = 2 * time.Minute
 )
+
+// ParseBytes reads a byte count: a decimal integer, optionally followed by
+// MB or GB (powers of ten, as Lightsail and the ADR count transfer).
+func ParseBytes(s string) (int64, error) {
+	mult := int64(1)
+	num := s
+	switch {
+	case strings.HasSuffix(s, "GB"):
+		mult, num = 1_000_000_000, strings.TrimSuffix(s, "GB")
+	case strings.HasSuffix(s, "MB"):
+		mult, num = 1_000_000, strings.TrimSuffix(s, "MB")
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n <= 0 || n > (1<<53)/mult {
+		return 0, fmt.Errorf("%q is not a positive byte count (bytes, or a whole number of MB or GB)", s)
+	}
+	return n * mult, nil
+}
 
 // Issuer is one OIDC provider.
 type Issuer struct {
@@ -322,6 +348,7 @@ type fileConfig struct {
 		Secret     string   `json:"secret"`
 		SecretFile string   `json:"secret_file"`
 		TTL        string   `json:"ttl"`
+		Allowance  string   `json:"allowance"`
 	} `json:"turn"`
 }
 
@@ -447,6 +474,13 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 				errs = append(errs, fmt.Errorf("config: turn ttl %q: %w", f.TURN.TTL, err))
 			}
 			c.TURN.TTL = d
+		}
+		if f.TURN.Allowance != "" {
+			n, err := ParseBytes(f.TURN.Allowance)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("config: turn allowance: %w", err))
+			}
+			c.TURN.Allowance = n
 		}
 		if f.TURN.Secret != "" {
 			sources++
@@ -669,6 +703,15 @@ func (c *Config) Validate() error {
 	}
 	if hasRelay != (c.TURN.Secret != "") {
 		bad("turn: urls and a turn secret go together")
+	}
+	if c.TURN.Allowance < 0 {
+		bad("turn allowance must be positive")
+	}
+	if c.TURN.Allowance > 0 && !hasRelay {
+		bad("a turn allowance needs a relay (turn: urls and a secret)")
+	}
+	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
+		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
 	}
 	if len(c.Issuers) > MaxIssuers {
 		bad("at most %d issuers (the dashboard shows one button each)", MaxIssuers)

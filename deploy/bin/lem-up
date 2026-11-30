@@ -24,7 +24,10 @@
 #         nginx and lem-control.
 #   TURN: fills the instance's addresses (lem.env, or the instance
 #         metadata), then coturn and the warning listener; coturn stays
-#         stopped while this month's byte stop holds (lem-selfcheck).
+#         stopped while this month's byte stop holds (lem-selfcheck). With
+#         LEM_TURN_ALLOWANCE set, also the relay meter (ADR-0006 App. C),
+#         which runs even while the byte stop holds: its reports keep the
+#         CP from failing closed for the users it can still reach direct.
 #
 # Refuses while the restore gate (/etc/lem/enabled) is absent: a restore in
 # progress (deploy/bin/lem-restore opens it when done).
@@ -67,11 +70,21 @@ else
     lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
   month="$(date -u +%Y-%m)"
+  meter=()
+  if lem_meter_on; then
+    # coturn (uid 64534) writes its log here; the meter, the same uid,
+    # reads it and keeps its state beside it (lem-common.sh).
+    install -d -m 0750 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_COTURN_LOG_DIR"
+    install -d -m 0700 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_METER_DIR"
+    [ -f "$LEM_ETC/secrets/turn/turn-cli-password" ] ||
+      lem_die "LEM_TURN_ALLOWANCE is set but $LEM_ETC/secrets/turn/turn-cli-password is missing (docs/operations/deploy.md, \"Secrets\"); nothing started"
+    meter=(meter)
+  fi
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then
     lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/runbook.md, \"The byte stop tripped\")"
-    lem_compose up --detach --remove-orphans warn
+    lem_compose --profile meter up --detach --remove-orphans warn "${meter[@]}"
   else
-    lem_compose up --detach --remove-orphans coturn warn
+    lem_compose --profile meter up --detach --remove-orphans coturn warn "${meter[@]}"
   fi
 fi
 lem_compose ps

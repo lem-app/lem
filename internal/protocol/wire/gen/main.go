@@ -445,9 +445,11 @@ func examples() map[string][]example {
 			ex("ipv6", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "2001:db8:1::/48", ExpiresAt: now + 600000})},
 		"http/enrollment.approve.request": {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, ReplacesMachineID: machineID})},
 		"http/connection.create.request":  {ex("ok", wire.ConnectionCreateRequest{MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"})},
-		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice})},
-		"http/operation.create.request":   {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
-		"http/operation.create.response":  {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
+		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice}),
+			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"})},
+		"http/relay.usage.response":      {ex("ok", wire.RelayUsageResponse{Used: 3_200_000_000, Allowance: 20_000_000_000, ResetsAt: 1796083200000})},
+		"http/operation.create.request":  {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
+		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -475,7 +477,7 @@ func examples() map[string][]example {
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported"))},
+		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted"))},
 
 		// frame
 		"frame/init": {

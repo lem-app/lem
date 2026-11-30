@@ -71,6 +71,9 @@ services:
     environment:
       LEM_APP_HOST: ${LEM_APP_HOST:?}
       LEM_ORIGIN_SUFFIX: ${LEM_ORIGIN_SUFFIX:?}
+      # The relay meter's address (ADR-0006 Appendix C.5); loopback, which
+      # never sends a report, when no allowance is set.
+      LEM_TURN_REPORT_FROM: ${LEM_TURN_REPORT_FROM:-127.0.0.1}
       NGINX_ENVSUBST_FILTER: "^LEM_"
       NGINX_ENVSUBST_TEMPLATE_DIR: /etc/lem-nginx/templates
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d

@@ -19,6 +19,7 @@ do when an alarm mails. Its companions:
 | CP | `lego` (run by the timer) | `LEGO_IMAGE` | 64101 | `acme` | `/etc/lem/secrets/lego/aws-credentials`, `/var/lib/lem/lego` |
 | CP | `admin` (on demand) | `LEM_CONTROL_IMAGE` | 10001 | none | as `control` |
 | TURN | `coturn` | `COTURN_IMAGE` | 64534 | host (UDP 3478, TCP 443, UDP 49160-49999) | `deploy/turn`, `deploy/coturn`, `/etc/lem/secrets/turn/turn-secret`, lego's certificates |
+| TURN | `meter` (with `LEM_TURN_ALLOWANCE`) | `LEM_CONTROL_IMAGE` (lem.env) | 64534 | host (no listener; coturn's CLI on 127.0.0.1:5766, HTTPS out to the CP) | `/var/log/lem-coturn` (read-only), `/var/lib/lem/meter`, `/etc/lem/secrets/turn/turn-secret`, `turn-cli-password` |
 | TURN | `warn` | `NGINX_IMAGE` | 64101 | `public` (9201 published) | `deploy/nginx` |
 | TURN | `lego` (run by the timer) | `LEGO_IMAGE` | 64534 | `acme` (80 published while it runs) | `/var/lib/lem/lego` |
 
@@ -47,7 +48,9 @@ container's traffic to the instance metadata service, and coturn's (uid 64534, h
 | `/etc/lem/control/control.json` | 0644 root | rendered by `lem-up` from `deploy/control/control.json.template`; no secret in it |
 | `/etc/lem/secrets/control/` | 0700 10001 | `turn-secret`, `google-client-secret`, `github-client-secret` (each 0600 10001) |
 | `/etc/lem/secrets/lego/` | 0700 64101 | `aws-credentials` (0600 64101) |
-| `/etc/lem/secrets/turn/` | 0700 64534 | `turn-secret` (0600 64534), TURN instance |
+| `/etc/lem/secrets/turn/` | 0700 64534 | `turn-secret` (0600 64534), TURN instance; with a relay allowance also `turn-cli-password` (0600 64534) |
+| `/var/log/lem-coturn/` | 0750 64534 | TURN with a relay allowance: coturn's `turn.log` (and last week's `turn.log.1`), which the meter reads |
+| `/var/lib/lem/meter/` | 0700 64534 | TURN with a relay allowance: the meter's `state.json` and `status` |
 | `/var/lib/lem/control/` | 0700 10001 | `control.db` (+ `-wal`, `-shm`), `permit-signing.key` (0600, made at the first start) |
 | `/var/lib/lem/lego/` | 0700 64101 (CP) or 64534 (TURN) | the ACME account key, `certificates/cp.*` or `turn.*` |
 | `/var/lib/lem/selfcheck/` | 0700 root | the self-check's state: this month's byte count, the byte stop's marker |
@@ -62,7 +65,7 @@ value that does not check out):
 | `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
 | `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
-| `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it |
+| `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
 | `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, restore steps) |
 | `lem-backup`, `lem-restore` | by hand, CP | [`backup-restore.md`](backup-restore.md) |
 | `lem-acme-account` | once per ACME server | registers the account; `--print` the CAA values, `--route53-batch` the change batch |
@@ -80,6 +83,7 @@ repository. Make each one on your workstation and pipe it straight into place:
 | TURN shared secret | CP `/etc/lem/secrets/control/turn-secret` (10001) **and** TURN `/etc/lem/secrets/turn/turn-secret` (64534): the same value | `openssl rand -base64 48 \| tr -d '\n'` | below, "Rotating the TURN secret" |
 | Google OAuth client secret | CP `/etc/lem/secrets/control/google-client-secret` (10001) | Google Cloud console, the OAuth client of `LEM_GOOGLE_CLIENT_ID` | add a second secret, switch, restart `control`, delete the old |
 | GitHub App client secret | CP `/etc/lem/secrets/control/github-client-secret` (10001) | GitHub App settings, "Generate a new client secret" | as Google's |
+| coturn CLI password (relay allowance only) | TURN `/etc/lem/secrets/turn/turn-cli-password` (64534): read by coturn's entrypoint and the meter only | `openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '=\n'` (base64url, 43 characters) | with the TURN secret: install the new file, `lem-up`, restart `coturn` and `meter` |
 | Route 53 key (lego) | CP `/etc/lem/secrets/lego/aws-credentials` (64101), `[default]` profile | [`lightsail.md`](lightsail.md) step 6 | every 90 days |
 | Permit-signing key | CP `/var/lib/lem/control/permit-signing.key` | made by lem-control at its first start | only on withdrawal: `lem-admin new-permit-key` with the server stopped (ADR-0002 L21) |
 | ACME account keys | `/var/lib/lem/lego/accounts/` | made by lego; copied off the host, `age`-encrypted to the owner's key, right after registration ([`lightsail.md`](lightsail.md) step 8): a rebuilt TURN instance needs them back, or CAA refuses it | rarely; update CAA to match |
@@ -212,15 +216,88 @@ alpha's volume (ADR-0006 §9.3: `json-file` rotates by size only).
 open tab reconnects once, without a click, if it is over within a lease (ADR-0006 §9.2). Never
 `docker compose down` on the CP instance: there is no need, and `up` alone recreates what changed.
 
+### The relay allowance (ADR-0006 Appendix C)
+
+With `LEM_TURN_ALLOWANCE` set (the hosted service: `20GB`, on **both** instances), each user may
+relay that many bytes per UTC month, in and out at both ends of a relayed connection. The TURN
+instance runs the relay meter (`meter`, the lem-control image, `lem-control relay-meter`) beside
+coturn: it reads coturn's log, reports each user's bytes to the CP every 10 s over HTTPS
+(`/v1/relay/report`, signed with a key derived from the TURN secret, passed by nginx from
+`LEM_TURN_REPORT_FROM` only), and ends a user's relayed sessions over coturn's CLI once the CP says
+the user is over. Over the allowance a user's connections are direct only; the dashboard says
+"Direct only: relay allowance used up" and when it resets. Usage: the dashboard's machine list
+shows "Relay this month: 3.2 of 20 GB, resets 1 December".
+
+**Fail closed.** The CP refuses relay to everyone (connections go direct only; "relay is
+unavailable right now") when no report has arrived for 60 s, when 5 credentials were minted in 5
+minutes and no allocation was reported, or when over 50 MB of unmapped usage was reported in 5
+minutes; its log says why at Warn (`relay: fail closed`). The meter ends every relayed session once
+its reports have gone unacknowledged for 60 s. Both clear by themselves. The TURN self-check warns
+(the warning listener closes: `lem-turn-warning`) while the meter's status is not `ok` or is over 2
+minutes old.
+
+**Turning it on** (both instances, back to back: between steps 2 and 3 the CP fails closed, so
+new connections are direct only; coturn's restart in step 3 makes every relayed tab reconnect once):
+
+1. On the workstation, make the CLI password and copy it to the TURN instance (it never goes to the
+   CP):
+
+   ```sh
+   p=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+   printf %s "$p" | ssh ubuntu@TURN_IP 'sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-cli-password'
+   unset p
+   ```
+
+2. CP instance: in `/etc/lem/lem.env` set `LEM_TURN_ALLOWANCE=20GB` and `LEM_TURN_REPORT_FROM=` the
+   TURN instance's static IPv4; update the bundle to the release, then `sudo
+   /opt/lem/deploy/bin/lem-up` (it renders `control.json` with the allowance and `ttl: 1m`,
+   restarts `control`, and recreates `nginx` with the report path). Check:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://app.lem.gg/v1/relay/report   # 403: not from the TURN address
+   sudo docker logs --since 2m lem-cp-control-1 | grep 'relay: fail closed'              # expected until step 3
+   ```
+
+3. TURN instance: load the same lem-control image as the CP's (`docker load`, the tar's SHA-256
+   checked as in [`upgrade.md`](upgrade.md)); in `/etc/lem/lem.env` set `LEM_CONTROL_IMAGE=` to the
+   id `docker load` printed **on this instance**, and `LEM_TURN_ALLOWANCE=20GB`. Update the bundle
+   to the release (`/opt/lem`), then `sudo /opt/lem/deploy/host/provision.sh` (it lists anything
+   missing) and `sudo /opt/lem/deploy/bin/lem-up`: coturn restarts with its log in
+   `/var/log/lem-coturn` and its CLI on loopback, and `meter` starts. Check:
+
+   ```sh
+   sudo docker compose -p lem-turn ps                    # coturn, meter, warn running
+   sudo ss -ltnp | grep 5766                             # 127.0.0.1:5766 only
+   sudo cat /var/lib/lem/meter/status                    # ok, within 10 s
+   sudo docker logs --since 5m lem-turn-meter-1          # "metering", no "report not acknowledged"
+   sudo /opt/lem/deploy/bin/lem-selfcheck status         # no relay meter warning
+   ```
+
+   And on the CP, `sudo docker logs --since 5m lem-cp-control-1 | grep 'relay:'` ends with
+   `relay: open again` after the fail-closed line of step 2.
+4. From a browser: the machine list shows "Relay this month: …"; a relay-only terminal opens.
+
+**Turning it off**: empty `LEM_TURN_ALLOWANCE` on the CP first (`lem-up`: no allowance, no report
+route), then on the TURN instance (`lem-up`; then `sudo docker compose -p lem-turn --profile meter
+stop meter`). Usage already counted stays in the database.
+
+**A user over the allowance** is direct only until the 1st of the next month (UTC). There is no
+command to raise one user's allowance (Appendix C: a plan field later). The meter's log
+(`docker logs lem-turn-meter-1`) records every `sessions ended`; the CP's records clamped or
+unknown-handle reports at Warn.
+
 ### Rotating the TURN secret
 
-After a suspected leak, or with the coturn CLI password (stage 2). It ends every relayed session
+After a suspected leak, or with the coturn CLI password (relay allowance). It ends every relayed session
 (ADR-0006 §6, H5 unmeasured), and changes every user's relay handle; coturn's restart resets the
 quotas anyway.
 
 1. Make the new secret and install it on both hosts, as in "Secrets" above (the same value).
 2. TURN instance: `sudo docker compose -p lem-turn restart coturn` (the entrypoint reads the file
-   at every start). CP instance: `sudo docker compose -p lem-cp restart control`.
+   at every start), and with a relay allowance `sudo docker compose -p lem-turn --profile meter
+   restart meter` (its report key derives from the secret). CP instance: `sudo docker compose -p
+   lem-cp restart control`. Until both run the new secret, the CP refuses the meter's reports
+   (bad signature) and fails closed after 60 s: do the two hosts back to back.
 3. Check: a relay-only terminal from the dashboard (the connection menu's "Relay only"), and
    `sudo docker logs --since 5m lem-turn-coturn-1 | grep -c 'allocation new'` above 0.
 

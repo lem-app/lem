@@ -424,7 +424,7 @@ PSL listing takes months to undo** [W9], and it also resets app storage (ADR-000
 | Session cookies | Not held: the database keeps hashes | `lem-control admin revoke-sessions` (R-2) | A read gives hashes only; database write access is CP compromise |
 | **OIDC client secret** | `client_secret_file`, 0600 | Add a second at the provider, switch, restart, delete the old [A]. Microsoft secrets expire within 2 years [A] | Phishing under Lem's client name. No sign-in: codes are bound to Lem's PKCE verifier |
 | **TURN shared secret** | coturn config (TURN) and `turn.secret_file` (CP), 0600, copied by SSH | Change both and restart coturn, which ends every relayed session, as a leak needs. H5 covers rotation without a restart | Relay credentials for any user; in stage 2, signed usage reports (Appendix C). No inward reach (§3.7), no plaintext (DTLS) |
-| coturn CLI password (stage 2 only) | Hashed in `turnserver.conf`; 0600 for the meter | With the TURN secret | `stop`, quota changes, every session listed: §3.6's limits undone (Appendix C.4) |
+| coturn CLI password (stage 2 only) | `/etc/lem/secrets/turn/turn-cli-password`, 0600, read by coturn's entrypoint and the meter; in clear in the rendered tmpfs configuration, beside the TURN secret (§17 R8.4) | With the TURN secret | `stop`, quota changes, every session listed: §3.6's limits undone (Appendix C.4) |
 | TLS keys | lego's directory on each instance, 0600; a new key per renewal | Each renewal; revoke via ACME on suspicion | On-path with `app.lem.gg` or the wildcard: CP-equivalent (ADR-0002 §3). `turn.lem.gg`: a fake relay, which sees only DTLS |
 | ACME account keys | lego's directory | Rarely; update CAA to match | Issuance (on the CP, only together with the Route 53 key) |
 | Route 53 key (CP only) | 0600, read by lego only | Every 90 days | TXT at the two challenge names |
@@ -745,7 +745,8 @@ during a browser-side blip reaches the host by `policy.revoke` within seconds, w
 does. A CP change without a wire change; no help across a CP restart.
 
 **Before sign-up opens beyond the allowlist:** PLAN's per-prefix share of the handshake cap;
-per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier); relay cost for
+per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier; *built
+2026-11-30, branch `feat/relay-allowance`: §17's notes R8.1-R8.15, the deviations among them*); relay cost for
 unverified accounts (§3.6); audit and session retention;
 off-account backups; the clone-alert banner; Google, if it was not chosen; a readiness endpoint; the
 AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if §5.3 calls for it.
@@ -1283,6 +1284,128 @@ Notes from the first deployment (2026-11-29, trunk bfd3984):
   - **Runbook corrections:** Lightsail's key-pair fingerprint is the MD5 of the DER public key;
     the Lightsail budget is $45 and also counts the account's other Lightsail instance (owner,
     2026-11-29); the first source build needs `LEM_ALLOW_UNTAGGED=1`.
+
+## 17. Implementation notes: R-8 (2026-11-30, branch `feat/relay-allowance`)
+
+What was built for Appendix C, stage 2 of §3.6, and every place the build differs from the text,
+with the reason. The files: `internal/cp/relay` (the CP's ledger: reports, the mint decision,
+fail-closed, `GET /v1/relay/usage`), `internal/cp/relaymeter` (`lem-control relay-meter`: the log
+grammar, the tailer, the session map, the reports, the CLI client), `internal/cp/store/relay.go`
+and migration 7 (`relay_handles`, `relay_usage`, `relay_meter`), `internal/cp/live/api.go` (the
+mint), `internal/cp/config` (`turn.allowance`), the wire contract (`relay` in
+`connection.create.response`, `relay.usage.response`, the problem `relay_exhausted`), the
+dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bundle
+(`deploy/turn/compose.yaml` `meter`, `coturn-entrypoint.sh`, `lem-up`, `lem-selfcheck`,
+`lem-maintenance`, the CP's nginx template, `control.json.template`, `lem.env.example`,
+`provision.sh`), the harness (`e2e/compose.yaml` `meter`, the `allowance` lane) and
+`docs/operations/deploy.md` ("The relay allowance").
+
+- **R8.1. The value.** `turn.allowance` in `control.json` (`"20GB"`, `"50MB"` or bytes; absent or
+  empty: unlimited, no meter, no route), filled from `LEM_TURN_ALLOWANCE` in `lem.env` on both
+  instances (the TURN instance reads it to run the meter). Hosted: 20 GB (10^9 bytes, as Lightsail
+  counts). `relay.Ledger.Decide` reads it for every user; a per-user value waits for a plan field
+  (C.1). Under an allowance `turn.ttl` above 2m is refused at start; the bundle now renders `1m`
+  for every deployment, metered or not: expiry is checked once per session (H3), so a short TTL
+  costs nothing.
+- **R8.2. Deviation: the signature covers the exact body.** C.5 signs `boot ‖ seq ‖ body`; the body
+  already carries `coturn_boot` and `seq`, so the meter signs the body's bytes alone
+  (`X-Lem-Relay-Signature`, unpadded base64url of HMAC-SHA256(K_m, body)), which has no
+  concatenation to get wrong. The CP accepts only the body's canonical encoding (re-encoding the
+  decoded report must give the same bytes), so no duplicate, case-folded or unknown member, and no
+  other spelling of a number, passes even when signed. The report is not in the wire catalogue: the
+  meter and the CP are one binary, and `internal/cp/relay/report.go` is the contract.
+- **R8.3. Deviation: the allocation trigger counts relay-only mints and new allocations.** C.7's
+  "≥ 5 mints in 5 minutes with `allocs` = 0" is read with `allocs` = the `allocation new` lines in
+  the report's interval (a gauge of open allocations reads 0 between short connections), and with
+  only **relay-only** mints counted: the host end of a relay-only connection always allocates (the
+  agent is given the relay alone), while a browser on an `auto` connection that goes direct need
+  not. The first harness run counted every mint, and the WebKit lane failed closed twice in 10
+  minutes with no meter fault (its `auto` tabs allocated nothing), refusing relay to its NAT and
+  relay specs. Mints count only once older than 30 s (three intervals). A blind meter is still
+  caught by the relay-only connections that do happen, by `unmapped`, and by the stop.
+- **R8.4. Deviation: the CLI password is not hashed.** It is its own secret file, as §6 says
+  (`/etc/lem/secrets/turn/turn-cli-password`, 0600 64534, read by coturn's entrypoint and the meter
+  only), and coturn's entrypoint writes it in clear into the rendered configuration, the tmpfs file
+  (0600) that already holds the TURN secret in clear. Hashing needs `turnadmin -P -p <password>`,
+  the password on a command line, and protects nothing that file's TURN secret does not already
+  give away. The CLI binds coturn's default 127.0.0.1:5766; `TestRelayAllowanceCut` sees `cs` work.
+- **R8.5. Deviation: the TURN warning comes from the meter.** C.7 has the CP close the TURN
+  warning listener on fail-closed; the CP cannot reach the TURN host. The CP logs every change at
+  Warn (`relay: fail closed`, `relay: open again`) and puts the reason in its answer
+  (`fail_closed`); the meter writes `warn <reason>` to its status file, as it does once its own
+  reports go unacknowledged for 60 s; `lem-selfcheck` raises the warning (the listener closes) for
+  a status that is not `ok` or is over 2 minutes old (a dead meter). A dead CP is the CP's own
+  health check.
+- **R8.6. Reports in flight.** The meter persists `{inode, offset, boot, seq, map, queue, over}`
+  at every report it cuts and every acknowledgement; the position and map are those of the last
+  cut, so a restarted meter re-reads what it had read but not cut, and its unacknowledged reports
+  go first, unchanged. While a report is unacknowledged no new one is cut (the next one gathers
+  everything since), so an outage of the CP does not queue a report per 10 s; at a `Coturn Version`
+  banner the old boot's usage is cut at once. The CP counts a `(coturn_boot, seq)` once and only
+  above its stream's last seq; a replay is acknowledged, counts nothing, and is no sign of life. A
+  meter whose state file is lost starts a new boot from the current file's start and charges its
+  contents again: over-charging, never under; the state lives in `/var/lib/lem/meter`.
+- **R8.7. The clamp.** A user's charge in one report is at most R × max(time since the previous
+  counted report, F), R = 16 × 4 × `max-bps` = 40 MB/s; the excess is logged at Warn and not
+  counted. Whether coturn's `rb` counts packets `max-bps` drops is not measured (H8): if it does, a
+  saturating user is under-charged by the clamp, never over-charged.
+- **R8.8. Unknown handles.** Usage of a handle no mint recorded is charged to no one and logged at
+  Warn. Only a holder of the TURN secret, a credential minted before this migration, or one minted
+  after a restored snapshot was taken can produce one; it is not counted toward the unmapped
+  trigger (the harness's own self-minted credentials would trip it).
+- **R8.9. The grammar, hardened.** Beyond C.3: a line of 1,023 bytes or more is refused whole
+  (coturn renders a record into 1,024 bytes, so its end may be a client's text); the timestamp
+  prefix is the ISO form the pinned coturn writes; the realm is the configured one; a usage or
+  closed line acts on a mapped session only if its username is the one the session's `allocation
+  new` named (else unmapped, or ignored). Golden lines: `internal/cp/relaymeter/testdata/
+  golden-4.19.2.log`, from the harness's coturn; re-captured at every coturn bump (§3.7).
+- **R8.10. Kill cadence.** The meter reads the log every second, so a new session of an over user
+  is ended about a second after coturn logs it; a session still mapped 5 s after its `cs` is sent
+  `cs` again. With reports unacknowledged for 60 s every mapped session is ended, and every new one,
+  until a report is acknowledged.
+- **R8.11. What the user sees.** `connection.create.response` carries `relay: "exhausted"` or
+  `"unavailable"` when it holds no TURN entry; the dashboard's connection says "Direct only: relay
+  allowance used up." (or "Direct only: the relay is unavailable right now."), and does not fall
+  back to the relay (§3.6, step 11, needs one). A relay-only request is refused `relay_exhausted`
+  (403) or `unavailable` (503, which the dashboard waits out as an outage). The machine list shows
+  "Relay this month: 3.2 of 20 GB, resets 1 December", or the warning "Direct only: relay allowance
+  used up. It resets 1 December."; `GET /v1/relay/usage` answers `not_found` without an allowance,
+  and the line is not shown.
+- **R8.12. Deployment.** `meter` (profile `meter`) runs the CP's image as coturn's uid in the host's
+  network namespace, with coturn's log directory read-only, its state directory, and the two secrets
+  read-only; `lem-up` starts it when `LEM_TURN_ALLOWANCE` is set, also while the byte stop holds.
+  coturn, with `LEM_TURN_METER=1`, adds `verbose`, `cli` and `cli-password` and logs to
+  `/var/log/lem-coturn/turn.log`; `lem-maintenance` rotates it weekly (rename, SIGHUP). The CP's
+  nginx passes `/v1/relay/report` from `LEM_TURN_REPORT_FROM` only. The operator steps are in
+  `docs/operations/deploy.md`, "The relay allowance". Not run on AWS.
+- **R8.13. Tests.** `SECURE:` unit tests, each seen failing with its control removed (the PR lists
+  the plants): `internal/cp/live/relay_test.go` (over the allowance: no TURN entry, relay-only
+  refused, direct created, another user unaffected; signature, Origin, Fetch Metadata, cookie and
+  canonical-body refusals count nothing and keep nothing alive; a replayed or stale `(boot, seq)`
+  counts once; the clamp; each fail-closed trigger; the handle recorded before the credential
+  leaves; the TTL cap) and `internal/cp/relaymeter/meter_test.go` (golden lines; usernames with
+  `>`, `,`, `=`, an `ERROR wrong username:` line with a forged `allocation new`, another realm or
+  level, a truncated line: charge no one; a session without `allocation new`, or after a coturn
+  restart reusing an old ID: unmapped; a TLS `allocation new` mapped; `cs` for an over user's
+  sessions and its new ones; `cs` for all after 60 s unacknowledged; resume and rotation). Harness:
+  every lane runs with the meter and a 20 GB allowance (the forced-relay specs included); a fifth
+  lane, `allowance` (`control-allowance.json`, 50 MB), runs `TestRelayAllowanceCut` (a relayed
+  download cut within 15 s of the CP counting the user over; auto then direct only, relay-only
+  refused, a fresh credential's session ended on sight; the report path refused by nginx from
+  anywhere but coturn's address) and `TestRelayAllowanceMeterDown` (the meter stopped: fail-closed
+  within 60-90 s; back: open within two intervals). The stage-1 probe tests poll with self-minted
+  10-minute credentials, as the CP's TTL is now 1 minute.
+- **R8.14. Deviation: two intervals of grace after a CP start.** C.7 gives one. The meter's next
+  report can come a full interval after the CP is back (the harness saw the fail-closed Warn at
+  every start, the first report following within a second), so the grace is two intervals: 20 s in
+  which a CP that has just started, with no fresh report, still mints relay credentials. The meter
+  also sends its first report as soon as it starts.
+- **R8.15. Open.** H8 (the meter against the byte-stop counter), H9 (overshoot and time to kill
+  under 16 hostile allocations at 1,500 B and 64 KB) and H10 (mint to first allocation; `cs` from
+  the meter measured only as the allowance lane's cut; final usage at SIGTERM) are not measured; the
+  50 MB lane logs its cut time (`MEASURE H9`). Appendix C's numbers still assume `user-quota` 8 in
+  places (§11.1, R-6 "Left"). The relay cost for unverified accounts (§3.6, "Sign-up abuse") is not
+  part of R-8 and stays open before sign-up opens.
 
 ---
 

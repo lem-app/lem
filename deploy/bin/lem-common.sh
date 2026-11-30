@@ -111,7 +111,15 @@ lem_load() {
   case "$LEM_APP_HOST" in
     *".$LEM_ORIGIN_SUFFIX") lem_die "$LEM_ENV: LEM_APP_HOST must not be under LEM_ORIGIN_SUFFIX (it would be a label host)" ;;
   esac
+  # The relay allowance (ADR-0006 Appendix C): empty is unlimited.
+  LEM_TURN_ALLOWANCE="${LEM_TURN_ALLOWANCE:-}"
+  [[ "$LEM_TURN_ALLOWANCE" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
+    lem_die "$LEM_ENV: LEM_TURN_ALLOWANCE must be empty or a whole number of MB or GB (20GB)"
+  export LEM_TURN_ALLOWANCE
   if [ "$LEM_ROLE" = cp ]; then
+    if [ -n "$LEM_TURN_ALLOWANCE" ]; then
+      lem_need LEM_TURN_REPORT_FROM "$LEM_RE_IPV4" "the TURN instance's static IPv4 address (the relay meter's reports)"
+    fi
     # provision.sh runs before the image is there (LEM_ALLOW_NO_IMAGE).
     if [ -z "${LEM_ALLOW_NO_IMAGE:-}" ] || [ -n "${LEM_CONTROL_IMAGE:-}" ]; then
       lem_need LEM_CONTROL_IMAGE "$LEM_RE_IMAGE" "an image pinned by digest (repo@sha256:... or sha256:<id>)"
@@ -142,6 +150,10 @@ lem_load() {
       lem_need LEM_AWS_HOSTED_ZONE_ID "$LEM_RE_ZONE" "a Route 53 hosted zone id"
     fi
   else
+    # The relay meter is the lem-control image.
+    if [ -n "$LEM_TURN_ALLOWANCE" ] && { [ -z "${LEM_ALLOW_NO_IMAGE:-}" ] || [ -n "${LEM_CONTROL_IMAGE:-}" ]; }; then
+      lem_need LEM_CONTROL_IMAGE "$LEM_RE_IMAGE" "an image pinned by digest (the relay meter runs it)"
+    fi
     lem_need LEM_BYTE_STOP_GB "$LEM_RE_INT" "a number of GB"
     lem_need LEM_WARN_PORT "$LEM_RE_INT" "a port"
     lem_need LEM_TURN_TOTAL_QUOTA "$LEM_RE_INT" "a number"
@@ -256,6 +268,15 @@ lem_render_template() {
   done
   printf '%s\n' "$s"
 }
+
+# The relay meter's directories on the TURN instance (ADR-0006 Appendix C):
+# coturn's log file, which coturn writes and the meter reads, and the
+# meter's state and status (read by lem-selfcheck).
+LEM_COTURN_LOG_DIR="${LEM_COTURN_LOG_DIR:-/var/log/lem-coturn}"
+LEM_METER_DIR="${LEM_METER_DIR:-/var/lib/lem/meter}"
+
+# lem_meter_on: this TURN instance runs the relay meter.
+lem_meter_on() { [ "$LEM_ROLE" = turn ] && [ -n "${LEM_TURN_ALLOWANCE:-}" ]; }
 
 # lem_cert_name: lego's certificate name on this instance.
 lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }

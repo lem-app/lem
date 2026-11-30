@@ -48,6 +48,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -67,6 +68,7 @@ type Core struct {
 	Signer signing.Service
 	Enroll *enroll.Handlers
 	Hub    *live.Hub
+	Relay  *relay.Ledger
 	Serve  *serve.Server
 
 	now func() time.Time
@@ -125,8 +127,13 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		return nil, err
 	}
 	az := authz.Owner{DB: db}
+	ledger, err := relay.New(ctx, relay.Options{Allowance: cfg.TURN.Allowance, Secret: cfg.TURN.Secret, DB: db, Now: now})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
-		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now)})
+		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger})
 	// Revocation fans out to the live side first, then to the caller's
 	// listener; neither blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
@@ -144,6 +151,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
 		Enroll: enroll.New(cfg, db, az, a, signer, now, eo),
 		Hub:    hub,
+		Relay:  ledger,
 		Serve:  srv,
 		now:    now,
 		mux:    http.NewServeMux(),
@@ -168,6 +176,7 @@ const SweepInterval = time.Minute
 // that OnSessionRevoked hears of expiry too (ADR-0002 §10), until ctx ends.
 func (c *Core) Run(ctx context.Context) {
 	go c.Hub.Run(ctx)
+	go c.Relay.Run(ctx)
 	t := time.NewTicker(SweepInterval)
 	defer t.Stop()
 	for {

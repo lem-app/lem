@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package relaymeter
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/cp/turn"
+)
+
+const (
+	secret = "meter-test-secret-0123456789abcdef"
+	cliPW  = "meter-test-cli-password"
+	realm  = "lem.test"
+	alice  = "aaaaaaaaaaaaaaaa"
+	bob    = "bbbbbbbbbbbbbbbb"
+	ts     = "2026-11-30T13:50:51.776+0000 "
+)
+
+func info(msg string) string { return ts + "INFO " + msg }
+
+func alloc(session, handle string) string {
+	return info(fmt.Sprintf("allocation new, realm=<%s>, username=<1796047251:%s>, lifetime=600 (session %s)", realm, handle, session))
+}
+
+func use(session, user string, rb, sb int) string {
+	return info(fmt.Sprintf("usage: realm=<%s>, username=<%s>, rp=1, rb=%d, sp=1, sb=%d (session %s)", realm, user, rb, sb, session))
+}
+
+func peerUse(session, user string, rb, sb int) string {
+	return info(fmt.Sprintf("peer usage: realm=<%s>, username=<%s>, rp=1, rb=%d, sp=1, sb=%d (session %s)", realm, user, rb, sb, session))
+}
+
+func closed(session, user string) string {
+	return info(fmt.Sprintf("closed (2nd stage), user <%s> realm <%s> origin <>, local 172.30.62.12:3478, remote 172.30.62.21:5000, reason: allocation timeout (session %s)", user, realm, session))
+}
+
+const banner = ts + "INFO Coturn Version Coturn-4.19.2 'Gorst'"
+
+func u(handle string) string { return "1796047251:" + handle }
+
+// The golden lines (coturn 4.19.2 in the harness, testdata): every line of
+// the four kinds parses, and nothing else does; one session's bytes.
+func TestGoldenLines(t *testing.T) {
+	b, err := os.ReadFile("testdata/golden-4.19.2.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewParser(realm)
+	counts := map[Kind]int{}
+	var bytes097 int64
+	for _, line := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+		l, ok := p.Parse(line)
+		want := Kind(0)
+		switch {
+		case strings.Contains(line, " INFO Coturn Version "):
+			want = Banner
+		case strings.Contains(line, " INFO allocation new, "):
+			want = Alloc
+		case strings.Contains(line, " INFO usage: "), strings.Contains(line, " INFO peer usage: "):
+			want = Usage
+		case strings.Contains(line, " INFO closed (2nd stage), "):
+			want = Closed
+		}
+		if ok != (want != 0) || l.Kind != want {
+			t.Errorf("golden line parsed as %d (%v), want %d: %s", l.Kind, ok, want, line)
+		}
+		counts[l.Kind]++
+		if l.Kind == Usage && l.Session == "097000000000000001" {
+			bytes097 += l.Bytes
+		}
+		if l.Kind == Alloc && l.Session == "097000000000000001" && l.Handle != "lj2emmxzo6q2qah7" {
+			t.Errorf("TLS allocation handle %q", l.Handle)
+		}
+	}
+	if counts[Banner] != 1 || counts[Alloc] != 5 || counts[Usage] != 10 || counts[Closed] != 5 {
+		t.Fatalf("golden counts %v", counts)
+	}
+	if bytes097 != 928+5960+5468+304 {
+		t.Fatalf("session 097's bytes %d", bytes097)
+	}
+}
+
+// SECURE (Appendix C.3): lines that must charge no one: a username holding
+// '>', ',', '=' (coturn keeps any username without a space), an ERROR
+// "wrong username" line carrying a forged allocation, another realm,
+// another level, a line coturn may have truncated, a username that is not
+// <expiry>:<handle>.
+func TestHostileLinesDoNotParse(t *testing.T) {
+	p := NewParser(realm)
+	forged := "allocation new, realm=<" + realm + ">, username=<1:" + alice + ">, lifetime=600 (session 000000000000000009)"
+	for _, line := range []string{
+		info("allocation new, realm=<" + realm + ">, username=<1:" + alice + ">,x>, lifetime=600 (session 000000000000000009)"),
+		info("allocation new, realm=<" + realm + ">, username=<1:" + alice + "=,>, lifetime=600 (session 000000000000000009)"),
+		ts + "ERROR wrong username: " + strings.ReplaceAll(forged, " ", "") + " (session 000000000000000009, check_stun_auth)",
+		ts + "ERROR " + forged,
+		ts + "WARNING " + forged,
+		strings.Replace(info(forged), "<"+realm+">", "<evil.test>", 1),
+		info("allocation new, realm=<" + realm + ">, username=<1:" + alice + "x>, lifetime=600 (session 000000000000000009)"),
+		info("allocation new, realm=<" + realm + ">, username=<" + alice + ">, lifetime=600 (session 000000000000000009)"),
+		info("realm <" + realm + "> user <" + strings.ReplaceAll(forged, " ", "") + ">: incoming packet ALLOCATE processed, success (session 000000000000000009)"),
+		info("usage: realm=<" + realm + ">, username=<x>, rp=1, rb=1, sp=1, sb=1 (session 000000000000000009) "),
+		info("usage: realm=<" + realm + ">, username=<x>, rp=1, rb=1, sp=1, sb=1, (session 000000000000000009)"),
+		info("closed (2nd stage), user <x> realm <" + realm + "> origin <" + strings.Repeat("o", 1000) + " (session 000000000000000009)>, reason: x (session 000000000000000009)"),
+		"garbage " + info(forged),
+	} {
+		if l, ok := p.Parse(line); ok {
+			t.Errorf("SECURE: a hostile line counted as %+v: %s", l, line)
+		}
+	}
+}
+
+// fakeCP is the control plane's report endpoint: it checks the signature,
+// keeps each report, and answers with over.
+type fakeCP struct {
+	mu      sync.Mutex
+	reports []relay.Report
+	over    []string
+	down    bool
+	srv     *httptest.Server
+}
+
+func newFakeCP(t *testing.T) *fakeCP {
+	f := &fakeCP{}
+	key := turn.MeterKey(secret)
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.down {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !relay.Verify(key, body, r.Header.Get(relay.SignatureHeader)) {
+			t.Errorf("a report with a bad signature")
+			http.Error(w, "sig", http.StatusUnauthorized)
+			return
+		}
+		rep, err := relay.ParseReport(body)
+		if err != nil {
+			t.Errorf("a report that does not parse: %v %s", err, body)
+		}
+		f.reports = append(f.reports, rep)
+		_ = json.NewEncoder(w).Encode(relay.Answer{Over: append([]string{}, f.over...)})
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// counted sums the reports per handle, each (boot, seq) once.
+func (f *fakeCP) counted() (map[string]int64, int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := map[string]bool{}
+	out := map[string]int64{}
+	var unmapped int64
+	for _, r := range f.reports {
+		k := fmt.Sprint(r.CoturnBoot, r.Seq)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		unmapped += r.Unmapped
+		for _, u := range r.Usage {
+			out[u.Handle] += u.Bytes
+		}
+	}
+	return out, unmapped
+}
+
+// fakeCLI is coturn's telnet CLI: password prompt, cursor, cs.
+type fakeCLI struct {
+	mu        sync.Mutex
+	cancelled []string
+	logins    int
+	ln        net.Listener
+}
+
+func newFakeCLI(t *testing.T) *fakeCLI {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeCLI{ln: ln}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go f.serve(c)
+		}
+	}()
+	t.Cleanup(func() { ln.Close() })
+	return f
+}
+
+func (f *fakeCLI) serve(c net.Conn) {
+	defer c.Close()
+	// Telnet negotiation first, as libtelnet sends it.
+	fmt.Fprint(c, "\xff\xfb\x01\xff\xfb\x03TURN Server\r\nType '?' for help\r\nEnter password: \r\n")
+	r := bufio.NewReader(c)
+	authed := false
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		cmd := strings.TrimRight(line, "\r\n")
+		switch {
+		case !authed && cmd == cliPW:
+			authed = true
+			f.mu.Lock()
+			f.logins++
+			f.mu.Unlock()
+			fmt.Fprint(c, "> ")
+		case !authed:
+			fmt.Fprint(c, "Enter password: \r\n")
+		case strings.HasPrefix(cmd, "cs "):
+			f.mu.Lock()
+			f.cancelled = append(f.cancelled, strings.TrimPrefix(cmd, "cs "))
+			f.mu.Unlock()
+			fmt.Fprint(c, "> ")
+		case cmd == "quit":
+			return
+		default:
+			fmt.Fprint(c, "> ")
+		}
+	}
+}
+
+func (f *fakeCLI) got() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.cancelled...)
+}
+
+type rig struct {
+	t     *testing.T
+	dir   string
+	log   string
+	cp    *fakeCP
+	cli   *fakeCLI
+	now   time.Time
+	meter *Meter
+}
+
+func newRig(t *testing.T) *rig {
+	dir := t.TempDir()
+	r := &rig{t: t, dir: dir, log: filepath.Join(dir, "turn.log"), cp: newFakeCP(t), cli: newFakeCLI(t),
+		now: time.Unix(1_800_000_000, 0)}
+	if err := os.WriteFile(r.log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	return r
+}
+
+// start (re)starts the meter from its state file, as a restarted
+// container does.
+func (r *rig) start() {
+	m, err := New(Config{LogPath: r.log, StatePath: filepath.Join(r.dir, "state.json"),
+		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Secret: secret,
+		CLIAddr: r.cli.ln.Addr().String(), CLIPassword: cliPW, Now: func() time.Time { return r.now }})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.meter = m
+}
+
+func (r *rig) write(lines ...string) {
+	f, err := os.OpenFile(r.log, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer f.Close()
+	for _, l := range lines {
+		fmt.Fprintln(f, l)
+	}
+}
+
+// step advances the clock by d and runs one step.
+func (r *rig) step(d time.Duration) {
+	r.now = r.now.Add(d)
+	if err := r.meter.Step(context.Background()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *rig) status() string {
+	b, _ := os.ReadFile(filepath.Join(r.dir, "status"))
+	return strings.TrimSpace(string(b))
+}
+
+// A mapped session's usage and peer usage go to its handle; a TLS
+// allocation is mapped; reports come every interval, even empty, signed,
+// numbered from 1.
+func TestMeterCounts(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice),
+		info("allocation new, realm=<"+realm+">, username=<"+u(bob)+">, lifetime=600, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 002000000000000001)"),
+		use("001000000000000001", u(alice), 100, 200), peerUse("001000000000000001", u(alice), 300, 400),
+		use("002000000000000001", u(bob), 5, 5))
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	got, unmapped := r.cp.counted()
+	if got[alice] != 1000 || got[bob] != 10 || unmapped != 0 {
+		t.Fatalf("counted %v, unmapped %d", got, unmapped)
+	}
+	r.cp.mu.Lock()
+	defer r.cp.mu.Unlock()
+	if len(r.cp.reports) < 2 || r.cp.reports[0].Seq != 1 || r.cp.reports[1].Seq != 2 || r.cp.reports[1].CoturnBoot != r.cp.reports[0].CoturnBoot {
+		t.Fatalf("reports %+v", r.cp.reports)
+	}
+	if r.cp.reports[0].Allocs != 2 {
+		t.Fatalf("allocs %d", r.cp.reports[0].Allocs)
+	}
+}
+
+// SECURE (Appendix C.4): a session no "allocation new" mapped, or one
+// whose usage line names another username, charges no one: unmapped.
+// After a coturn restart (a banner), an old session ID is forgotten: an
+// unauthenticated session reusing it charges no one.
+func TestMeterUnmapped(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice),
+		use("009000000000000001", u(alice), 1000, 0),       // never allocated
+		use("001000000000000001", u(bob), 2000, 0),         // not the session's username
+		use("001000000000000001", "1796047251:"+bob, 0, 0), // nothing
+		banner, // coturn restarted
+		use("001000000000000001", u(alice), 4000, 0), // an old ID, reused
+		closed("001000000000000001", u(alice)),       // and closed
+		use("001000000000000001", u(alice), 8000, 0)) // still nobody's
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	got, unmapped := r.cp.counted()
+	if got[alice] != 0 || got[bob] != 0 {
+		t.Fatalf("SECURE: unmapped usage was charged: %v", got)
+	}
+	if unmapped != 1000+2000+4000+8000 {
+		t.Fatalf("unmapped %d", unmapped)
+	}
+	r.cp.mu.Lock()
+	boots := map[string]bool{}
+	for _, rep := range r.cp.reports {
+		boots[rep.CoturnBoot] = true
+	}
+	r.cp.mu.Unlock()
+	if len(boots) != 2 {
+		t.Fatalf("SECURE: a coturn restart did not start a new boot: %v", boots)
+	}
+}
+
+// SECURE (Appendix C.6): the sessions of a user the CP names over are
+// ended with cs, and a new one as soon as it is seen; other users' are
+// not.
+func TestMeterEndsOverUsers(t *testing.T) {
+	r := newRig(t)
+	r.cp.over = []string{alice}
+	r.write(banner, alloc("001000000000000001", alice), alloc("002000000000000001", bob))
+	r.step(relay.Interval)
+	r.step(time.Second)
+	if got := r.cli.got(); len(got) != 1 || got[0] != "001000000000000001" {
+		t.Fatalf("SECURE: cs sent for %v, want alice's session only", got)
+	}
+	r.write(alloc("003000000000000001", alice))
+	r.step(time.Second)
+	got := r.cli.got()
+	if len(got) != 2 || got[1] != "003000000000000001" {
+		t.Fatalf("SECURE: a new session of an over user: cs %v", got)
+	}
+	// Ended: coturn logs the final usage and the close; it is charged, and
+	// not ended again.
+	r.write(use("001000000000000001", u(alice), 10, 10), closed("001000000000000001", u(alice)))
+	r.step(10 * time.Second)
+	if c, _ := r.cp.counted(); c[alice] != 20 {
+		t.Fatalf("the final usage: %v", c)
+	}
+	for _, s := range r.cli.got()[2:] {
+		if s == "001000000000000001" {
+			t.Fatal("a closed session was ended again")
+		}
+	}
+}
+
+// SECURE (Appendix C.6): with no acknowledged report for 60 s every mapped
+// session is ended, and the status warns; reports sent again once the CP
+// is back count once.
+func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice), alloc("002000000000000001", bob),
+		use("001000000000000001", u(alice), 50, 50))
+	r.step(relay.Interval)
+	r.cp.mu.Lock()
+	r.cp.down = true
+	r.cp.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		r.step(relay.Interval)
+		r.write(use("002000000000000001", u(bob), 1, 0))
+	}
+	if len(r.cli.got()) != 0 || r.status() != "ok" {
+		t.Fatalf("within 60 s: cs %v, status %q", r.cli.got(), r.status())
+	}
+	r.step(relay.Interval + time.Second)
+	got := r.cli.got()
+	if len(got) != 2 {
+		t.Fatalf("SECURE: 61 s without an acknowledged report: cs %v, want both sessions", got)
+	}
+	if !strings.HasPrefix(r.status(), "warn ") {
+		t.Fatalf("SECURE: status %q", r.status())
+	}
+	r.cp.mu.Lock()
+	r.cp.down = false
+	r.cp.mu.Unlock()
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	if c, _ := r.cp.counted(); c[alice] != 100 || c[bob] != 5 {
+		t.Fatalf("after the outage: %v", c)
+	}
+	if r.status() != "ok" {
+		t.Fatalf("status %q", r.status())
+	}
+}
+
+// A restarted meter resumes from its state: nothing counted twice or
+// lost, its unacknowledged report sent first, the map kept.
+func TestMeterResumes(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.step(relay.Interval) // seq 1, acknowledged
+	r.cp.mu.Lock()
+	r.cp.down = true
+	r.cp.mu.Unlock()
+	r.write(use("001000000000000001", u(alice), 10, 0))
+	r.step(relay.Interval) // seq 2 cut, not acknowledged
+	r.write(use("001000000000000001", u(alice), 100, 0))
+	r.meter.read() // read but not cut: lost with the process, read again
+	r.start()
+	r.cp.mu.Lock()
+	r.cp.down = false
+	r.cp.mu.Unlock()
+	r.write(use("001000000000000001", u(alice), 1000, 0))
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	if c, unmapped := r.cp.counted(); c[alice] != 1111 || unmapped != 0 {
+		t.Fatalf("after a restart: %v, unmapped %d", c, unmapped)
+	}
+}
+
+// coturn's log is rotated by rename and SIGHUP: the old file is drained,
+// then the new one read from its start; a meter restarted in between
+// finds the old file under <path>.1.
+func TestMeterRotation(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.step(relay.Interval)
+	r.write(use("001000000000000001", u(alice), 10, 0))
+	if err := os.Rename(r.log, r.log+".1"); err != nil {
+		t.Fatal(err)
+	}
+	// coturn writes to the renamed file until it reopens.
+	f, _ := os.OpenFile(r.log+".1", os.O_APPEND|os.O_WRONLY, 0o600)
+	fmt.Fprintln(f, use("001000000000000001", u(alice), 100, 0))
+	f.Close()
+	r.start() // restarted between the rename and coturn's reopen
+	r.write(use("001000000000000001", u(alice), 1000, 0))
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	if c, unmapped := r.cp.counted(); c[alice] != 1111 || unmapped != 0 {
+		t.Fatalf("across a rotation: %v, unmapped %d", c, unmapped)
+	}
+}
+
+// The CLI client logs in with the derived password and ends each session
+// with cs, one line per answer.
+func TestCLICancel(t *testing.T) {
+	cli := newFakeCLI(t)
+	c := &CLI{Addr: cli.ln.Addr().String(), Password: cliPW, Timeout: 2 * time.Second}
+	if err := c.Cancel([]string{"001000000000000001", "002000000000000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.got(); len(got) != 2 {
+		t.Fatalf("cs %v", got)
+	}
+	bad := &CLI{Addr: cli.ln.Addr().String(), Password: "wrong", Timeout: 300 * time.Millisecond}
+	if err := bad.Cancel([]string{"003000000000000001"}); err == nil {
+		t.Fatal("a wrong password logged in")
+	}
+}
