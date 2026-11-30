@@ -481,7 +481,9 @@ systemctl stop lemt-session >/dev/null 2>&1 || true
 # goes to OUT; the status is CMD's (killed after 240 s: an unanswered
 # question shows as that).
 CONSENT='Type yes to give this account control of this machine through'
-LINGER='Enable linger, so Lem keeps running after you log out'
+# The linger question's tail (its head has an apostrophe, which the
+# checks' quoting cannot hold): it ends in [Y/n], Enter is yes.
+LINGER='Recommended for servers (runs loginctl enable-linger) [Y/n]'
 on_tty() {
   local cmd="$1" fifo=/var/tmp/lemt-tty.in pid rc killer
   shift
@@ -576,11 +578,12 @@ case_onecommand() {
   check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
 
   # (a) curl | sh at a terminal: stdin is the script, the controlling
-  # terminal is the person's: everything in one run. With --enable-linger,
-  # so the consent is the only question.
+  # terminal is the person's: everything in one run. The linger question
+  # is answered with Enter alone: its default is yes (the usual install
+  # is over SSH on a server, which must stay up after logout).
   as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
   mv "$H/.local/state/lem" "$H/.local/state/lem.resumed"
-  if on_tty "$piped --enable-linger" "$CONSENT" yes; then
+  if on_tty "$piped" "$CONSENT" yes "$LINGER" ""; then
     ok "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
   else
     bad "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
@@ -591,8 +594,8 @@ case_onecommand() {
   check "one command: ... accepted once more, agent running" bash -c \
     "test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2))"
   check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
-  check "one command: ... --enable-linger: no linger question, linger on" bash -c \
-    "! grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U"
+  check "one command: ... the linger question, answered with Enter: linger on, recorded as Lem's" bash -c \
+    "grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U && grep -q '\"linger_enabled_by_lem\": true' $LIB/install.json"
   check "one command: ... the consent question names the control plane" bash -c "grep -qF '$CONSENT $cpo:' $OUT"
   as_user "$LIB/0.1.0/lem" uninstall --yes --disable-linger || { bad "one command: the last uninstall"; dump 20; }
 }

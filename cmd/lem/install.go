@@ -179,9 +179,41 @@ func (p *termPrompter) Confirm(q string) (bool, error) {
 	return a == "y" || a == "yes", err
 }
 
-func (p *termPrompter) Ask(q string) (string, error) {
+// ConfirmDefaultYes asks a question whose recommended answer is yes: an
+// empty answer (Enter) is yes, "n" or "no" is no. Anything else asks once
+// more, and is no the second time. Without a terminal, or when the
+// terminal closes before an answer, it is no: consent is never assumed
+// without a person there to give it.
+func (p *termPrompter) ConfirmDefaultYes(q string) (bool, error) {
 	if !p.interactive {
-		return "", nil
+		return false, nil
+	}
+	prompt := q + " [Y/n] "
+	for try := 0; try < 2; try++ {
+		a, eof, err := p.ask(prompt)
+		if err != nil || (eof && a == "") {
+			return false, err
+		}
+		switch strings.ToLower(a) {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+		prompt = "Please answer y or n. " + q + " [Y/n] "
+	}
+	return false, nil
+}
+
+func (p *termPrompter) Ask(q string) (string, error) {
+	a, _, err := p.ask(q)
+	return a, err
+}
+
+// ask is Ask that also says whether the input ended (EOF) before a newline.
+func (p *termPrompter) ask(q string) (string, bool, error) {
+	if !p.interactive {
+		return "", false, nil
 	}
 	// Nothing typed before the question answers it: not what was typed
 	// while the release downloaded, nor a second "yes" at the consent
@@ -192,10 +224,11 @@ func (p *termPrompter) Ask(q string) (string, error) {
 	_, _ = p.in.Discard(p.in.Buffered())
 	fmt.Fprint(p.out, q)
 	line, err := p.in.ReadString('\n')
-	if errors.Is(err, io.EOF) {
+	eof := errors.Is(err, io.EOF)
+	if eof {
 		err = nil
 	}
-	return strings.TrimSpace(line), err
+	return strings.TrimSpace(line), eof, err
 }
 
 // cliEnroller is the `lem enroll` flow, unchanged (ADR-0005 §7), asked on

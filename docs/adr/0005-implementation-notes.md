@@ -895,3 +895,27 @@ again", and `lem install` alone answered "needs --from DIR".
   true"); S2's decline mapped to `ErrEnrollPending` → `TestEnrollmentOutcomes` and
   `TestInstallDeclinedEnrollment` ("exit 3"); N3's `sameTerminal` check removed →
   `TestConsoleSource` ("two different terminals on stdin and stdout counted as one console").
+
+## S. The linger question defaults to yes (owner decision, 2026-11-30)
+
+The usual install is over SSH on a server or VM: install, log out. With the old question ("Enable
+linger, so Lem keeps running after you log out (loginctl enable-linger)? [y/N]") Enter meant no,
+and the machine went offline at the first logout. The question is now:
+
+    Keep Lem running when you're not logged in? Recommended for servers (runs loginctl enable-linger) [Y/n]
+
+- **Answers** (`termPrompter.ConfirmDefaultYes`, `cmd/lem/install.go`): Enter, `y` or `yes` →
+  yes; `n` or `no` → no; anything else asks once more ("Please answer y or n. …") and is no the
+  second time; the input ending before an answer (Ctrl-D) is no. `TestConfirmDefaultYes`.
+- **Unchanged:** without a terminal the answer is no, never the default (I-05: consent is given
+  by a person; `--enable-linger` is the unattended way). Typed-ahead input is discarded before
+  the question (`TestQuestionsDiscardTypeAhead`: an `n` or an Enter typed ahead does not answer
+  it). Every other question keeps `Confirm`'s default of no (`[y/N]`), "Replace unit files you
+  changed…" among them. macOS asks nothing and prints the §6.3 text (ADR-0008).
+- **On no:** "Linger left off: Lem stops when you log out. To keep it running later: loginctl
+  enable-linger (or lem install --enable-linger)".
+- **Tests:** `TestLingerConsent` (Enter enables it and is recorded as Lem's; no terminal leaves it
+  off; `--enable-linger` at a terminal asks nothing). The lifecycle harness (`case_onecommand`):
+  (c) answers `n` and checks "Linger left off"; (a), `curl | sh` at a terminal, now answers the
+  question with Enter alone and checks linger is on and recorded as Lem's, in place of passing
+  `--enable-linger` (the flag stays covered by the reinstall row, I-05).

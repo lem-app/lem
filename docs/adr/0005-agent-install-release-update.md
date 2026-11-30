@@ -223,7 +223,8 @@ stdin and stdout are not the same terminal, `lem install` and `lem enroll` open 
 read-write and, if it is a terminal, show the code, the approver's identity and every question
 there and read the answers there, never from stdin (which `install.sh` replaces with `/dev/null`).
 So `curl … | sh` run by a person at a terminal installs, enrols and starts Lem in one run; after
-`yes` it may ask one more question there, whether to enable linger (none with `--enable-linger`).
+`yes` it may ask one more question there, whether to keep Lem running when the user is not logged
+in, linger, whose default is yes (none with `--enable-linger`).
 The consent question names the control plane's origin, the one thing in it known locally. Every
 question discards what was typed before it (tcflush, as the consent always did), and Ctrl-C at a
 question ends the run at once. `lem update` and `lem uninstall` keep the old rule (stdin and
@@ -279,7 +280,9 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
 7. Only once enrolled: `systemctl --user enable --now lem-agent.service`, then the health check
    (§8.4).
 8. Linger: if off, explain that the agent and every shell stop at logout without it (ADR-0004 §11)
-   and ask. On `yes` (or `--enable-linger`), run `loginctl enable-linger` as the user (upstream
+   and ask, with yes as the default (`[Y/n]`: the usual install is over SSH on a server, which
+   must stay up after the person logs out; amended 2026-11-30). A person at a terminal pressing
+   Enter consents; with no terminal the answer is still no. On `yes` (or `--enable-linger`), run `loginctl enable-linger` as the user (upstream
    polkit allows `set-self-linger` [W 10]); if a distribution refuses, print the `sudo` command.
 
 ### 6.5 Layout, archive handling and bookkeeping
@@ -576,7 +579,7 @@ may legitimately differ.
 | I-02 | A test-build hook kills the installer after each step of §6.4 and of §8.4's sequences → the next run converges; `current` always names a complete version; no unrecorded file is left | Write-ahead record; renames |
 | I-03 | Re-install of the same version: no file rewritten, both units' `MainPID` unchanged; a user-edited unit is reported and kept | Idempotency |
 | I-04 | Uninstall with canaries in `~/.local/lib/lem/`, `~/.config/systemd/user/`, `~/.lem/`, `~/.tmux.conf`, `~/.ssh/authorized_keys`, a modified unit, a foreign `~/.local/bin/lem`, and `~/.local/lib/lem` replaced by a symlink → all survive, the symlinked case refuses. With `install.json` edited to list `~/.ssh/authorized_keys` (hash matching) → it survives. `--purge-state` → the state directory is renamed, nothing deleted | Computed deletion set; no recursive delete; purge by rename |
-| I-05 | Linger: non-interactive without `--enable-linger`, and `no` → absent; `yes` → present; uninstall disables only what it enabled; a denying polkit policy → command printed, nothing else run | Consent |
+| I-05 | Linger: non-interactive without `--enable-linger`, and `no` → absent; `yes`, or Enter at a terminal, → present; uninstall disables only what it enabled; a denying polkit policy → command printed, nothing else run | Consent |
 | I-06 | Non-interactive without both `--expect-*` → no machine, agent never started, the resume command printed; `lem install` again resumes. Enrolled to another `cp_origin` than `--cp` → refused | Enrollment never automatic; pin |
 | I-07 | Shell and manager differ in `HOME` or an `XDG_*` → stops before writing. `HOME` on NFS → refused. Another `lem` earlier on `PATH` → warned | Preflight |
 | I-08 | Older signed version, or same version with other hashes → refused; `--allow-downgrade` non-interactively → refused | Downgrade |

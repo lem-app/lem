@@ -222,8 +222,15 @@ test('screens: enrollment', async ({ page }) => {
 
   await page.getByLabel('Name it').fill('new-box');
   await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByText('Answer yes on the machine')).toBeVisible();
+  await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
   await shot(page, '24-enroll-done');
+
+  // The machine joins: the next poll of the list has it, online.
+  const joined = { machine_id: 'm_newbox', alias: 'new-box', status: 'active', online: true, key_version: 1 };
+  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [...MIXED.machines, joined] }));
+  await expect(page.getByText('new-box has joined and is online.')).toBeVisible();
+  await shot(page, '24b-enroll-connected');
+  await page.unroute(`${D}/v1/machines`);
 });
 
 test('screens: enrollment, an account with no email', async ({ page }) => {

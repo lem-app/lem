@@ -100,7 +100,7 @@ run ID into a new shared directory.
 
 ```zsh
 setopt interactivecomments
-BRANCH=feat/macos-phase3
+BRANCH=refactor/platform
 SHA="$(git ls-remote https://github.com/lem-app/lem.git "refs/heads/$BRANCH" | cut -f1)"
 echo "commit under test: $SHA"
 T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -528,11 +528,11 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
    sudo sysadminctl -deleteUser lemcheck
    ```
 
-3. Move the report out and remove the kit:
+3. Copy the report out (lemcheck owns it and /Users/Shared is sticky, so removing it needs sudo) and remove the kit:
 
    ```zsh
    setopt interactivecomments
-   mv /Users/Shared/lem-check-report.tgz ~/lem-check-report.tgz
+   cp /Users/Shared/lem-check-report.tgz ~/lem-check-report.tgz && sudo rm /Users/Shared/lem-check-report.tgz
    rm -r /Users/Shared/lem-check-kit
    ```
 

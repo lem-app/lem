@@ -88,6 +88,9 @@ type Host interface {
 type Prompter interface {
 	Interactive() bool
 	Confirm(question string) (bool, error)
+	// ConfirmDefaultYes is Confirm for a question whose recommended answer
+	// is yes: an empty answer is yes. Non-interactive, it is still no.
+	ConfirmDefaultYes(question string) (bool, error)
 	Ask(question string) (string, error)
 }
 

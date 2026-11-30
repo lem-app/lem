@@ -429,6 +429,11 @@ func (s *session) startAgentUnit(v string, unitChanged bool) error {
 	return s.health(v, false)
 }
 
+// LingerQuestion is the linger step's question. Yes is the recommended
+// answer (an empty answer), as the usual install is on a server reached
+// over SSH; without a terminal the answer is still no.
+const LingerQuestion = "Keep Lem running when you're not logged in? Recommended for servers (runs loginctl enable-linger)"
+
 // lingerStep is §6.4 step 8: linger only with consent. macOS has no
 // linger: the step says what that means instead (ADR-0008 §6.3), and asks
 // nothing.
@@ -445,12 +450,12 @@ func (s *session) lingerStep(flag bool) error {
 	in.say("Linger is off: when you log out, the agent and every shell in Lem stop (ADR-0004 §11).")
 	yes := flag
 	if !yes {
-		if yes, err = in.Prompt.Confirm("Enable linger, so Lem keeps running after you log out (loginctl enable-linger)?"); err != nil {
+		if yes, err = in.Prompt.ConfirmDefaultYes(LingerQuestion); err != nil {
 			return err
 		}
 	}
 	if !yes {
-		in.say("Linger left off. To enable it later: loginctl enable-linger")
+		in.say("Linger left off: Lem stops when you log out. To keep it running later: loginctl enable-linger (or lem install --enable-linger)")
 		return nil
 	}
 	s.rec.Linger = true
