@@ -73,3 +73,39 @@ func TestDarwinAgentLogTakesStdio(t *testing.T) {
 	}
 	t.Logf("LEM_LOG_FILE: stdout, stderr and a panic landed in the file (%d bytes); nothing on the original fds", len(got))
 }
+
+// SECURE (review macos-runtime-1 N4): a log file of another user, even one
+// this user may write, is refused and left as it was. The macOS job's
+// second user owns it (sudo chown).
+func TestSECUREDarwinAgentLogRefusesAnotherUsersFile(t *testing.T) {
+	other := os.Getenv("LEM_TEST_FOREIGN_USER")
+	if other == "" {
+		if os.Getenv("LEM_TEST_REQUIRE_LIVE") == "1" {
+			t.Fatal("LEM_TEST_FOREIGN_USER is not set")
+		}
+		t.Skip("LEM_TEST_FOREIGN_USER is not set")
+	}
+	path := filepath.Join(t.TempDir(), "agent.log")
+	if err := os.WriteFile(path, []byte("theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sudo", "-n", "chown", other, path).CombinedOutput(); err != nil {
+		t.Fatalf("sudo chown %s: %v %s", other, err, out)
+	}
+	opens := 0
+	l, err := newAgentLog(path, func(*os.File) error { opens++; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.check(true); err == nil || opens != 0 {
+		t.Fatalf("SECURE: opened %s's writable log file (%d opens): %v", other, opens, err)
+	} else {
+		t.Logf("SECURE: a 0666 log file owned by %s refused: %v", other, err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "theirs\n" {
+		t.Fatalf("SECURE: the file was written: %q", b)
+	}
+}

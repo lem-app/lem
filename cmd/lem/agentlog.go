@@ -37,6 +37,7 @@ type agentLog struct {
 	path     string
 	max      int64
 	redirect func(*os.File) error
+	uid      int // the file's required owner: this process's euid
 }
 
 const (
@@ -48,7 +49,7 @@ func newAgentLog(path string, redirect func(*os.File) error) (*agentLog, error) 
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("log file %q is not a clean absolute path", path)
 	}
-	return &agentLog{path: path, max: agentLogMax, redirect: redirect}, nil
+	return &agentLog{path: path, max: agentLogMax, redirect: redirect, uid: os.Geteuid()}, nil
 }
 
 // check rotates the file when it is past max, and opens it when start is
@@ -83,7 +84,7 @@ func (l *agentLog) open() error {
 		return err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Geteuid() {
+	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != l.uid {
 		return fmt.Errorf("log file %s is not a regular file of this user", l.path)
 	}
 	if fi.Mode().Perm() != 0o600 {

@@ -125,6 +125,35 @@ func TestAgentLogStartAndRotation(t *testing.T) {
 	}
 }
 
+// SECURE (review macos-runtime-1 N4): a log file that is not this user's
+// is refused, and nothing is written to it. A real file of another user
+// needs root to make; here the required owner is moved instead, and the
+// macOS job does it with a real second user (agentlog_darwin_test.go).
+func TestSECUREAgentLogRefusesAnotherUsersFile(t *testing.T) {
+	l, path, opens := testLog(t, 1<<20)
+	if err := os.WriteFile(path, []byte("theirs\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.uid = os.Geteuid() + 1
+	if err := l.check(true); err == nil || *opens != 0 {
+		t.Fatalf("SECURE: opened a file owned by uid %d as uid %d (%d opens): %v", os.Geteuid(), l.uid, *opens, err)
+	}
+	if read(t, path) != "theirs\n" {
+		t.Fatalf("SECURE: the other user's file was written: %q", read(t, path))
+	}
+	if fi, _ := os.Stat(path); fi.Mode() != before.Mode() {
+		t.Fatalf("the other user's file mode was changed: %v to %v", before.Mode(), fi.Mode())
+	}
+	l.uid = os.Geteuid()
+	if err := l.check(true); err != nil || *opens != 1 {
+		t.Fatalf("own file: %v", err)
+	}
+}
+
 // Nothing at the path is followed or blocked on: a symlink and a FIFO are
 // refused, and neither the symlink's target nor .1 is touched.
 func TestAgentLogRefusesNonRegular(t *testing.T) {
