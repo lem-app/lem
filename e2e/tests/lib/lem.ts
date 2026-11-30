@@ -342,7 +342,22 @@ export async function contentFrame(page: Page, r: Res): Promise<Frame> {
 
 /** Types into a terminal frame and waits for the text to appear. */
 export async function typeIn(page: Page, f: Frame, text: string, expectText: string | RegExp): Promise<void> {
-  await f.locator('.xterm').click();
+  // The keys go where the focus is, and a click can miss the frame: right
+  // after a viewport resize Chromium delivered it to D's document, on the
+  // IFRAME element, and the frame never saw it (measured: D's mousedown and
+  // focusin on the iframe, the frame's textarea blur, then every key on the
+  // IFRAME in D). A script cannot focus the frame (focus without user
+  // activation is denied), so the click is repeated until the terminal has
+  // the focus.
+  await expect
+    .poll(
+      async () => {
+        await f.locator('.xterm').click();
+        return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+      },
+      { timeout: 15_000, intervals: [100, 250, 500], message: 'the terminal frame to take the focus' },
+    )
+    .toBe(true);
   await page.keyboard.type(text);
   await expect(f.locator('.xterm-rows')).toContainText(expectText, { timeout: 20_000 });
 }
