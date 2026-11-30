@@ -39,7 +39,7 @@ agent does not embed.
 - **`run/` is checked, not only created**: a real directory (O_NOFOLLOW), owned by the user, mode
   exactly 0700; one that was there already and is not is refused, never repaired (PR #123's review:
   the agent will refuse a socket whose parent is group- or other-writable or foreign-owned).
-  `TestSECUREMacRunDir` fails without the check.
+  `TestSECUREMacRun` fails without the check.
 - **A loaded but not running agent job is restarted** by `lem install` (bootout and bootstrap), not
   left to launchd's `ThrottleInterval`: `EnableNow` does nothing for a loaded job, and the job keeps
   the plist it was bootstrapped with. `Show` maps a row without a PID and last status 0 to

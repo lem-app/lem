@@ -37,6 +37,9 @@ import (
 
 func macMachine(t *testing.T) (*installtest.Machine, *install.Installer) {
 	t.Helper()
+	// The socket path must fit sun_path (100 bytes, checked by preflight),
+	// and macOS's $TMPDIR (/var/folders/xx/.../T/) alone is about 50.
+	t.Setenv("TMPDIR", "/tmp")
 	m := installtest.NewMachine(t)
 	m.L.OS = "darwin"
 	// launchd's view: HOME and PATH, no XDG (the shell has none either).
@@ -173,21 +176,21 @@ func TestMacUninstallKeepsANonSocket(t *testing.T) {
 // directory of the user's with mode 0700 (PR #123): a run/ that is group-
 // or other-writable, or a symlink, made by someone else beforehand, is
 // refused, not adopted, and nothing is bootstrapped.
-func TestSECUREMacRunDir(t *testing.T) {
+func TestSECUREMacRun(t *testing.T) {
 	for name, plant := range map[string]func(run string) error{
-		"mode 0777": func(run string) error {
+		"0777": func(run string) error {
 			if err := os.Mkdir(run, 0o777); err != nil {
 				return err
 			}
 			return os.Chmod(run, 0o777)
 		},
-		"mode 0750": func(run string) error {
+		"0750": func(run string) error {
 			if err := os.Mkdir(run, 0o750); err != nil {
 				return err
 			}
 			return os.Chmod(run, 0o750)
 		},
-		"a symlink to a directory": func(run string) error {
+		"symlink": func(run string) error {
 			target := filepath.Join(filepath.Dir(filepath.Dir(run)), "elsewhere")
 			if err := os.Mkdir(target, 0o700); err != nil {
 				return err
@@ -306,7 +309,7 @@ func TestMacPreflight(t *testing.T) {
 			m.Host.Mounts += "2 0 0:0 / " + m.Home + " rw - smbfs //srv/home rw\n"
 		}, install.ErrNetworkHome, "smbfs"},
 		"no tmux": {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux, "brew install tmux"},
-		"a socket path too long for sun_path": {func(m *installtest.Machine, in *install.Installer) {
+		"long socket": {func(m *installtest.Machine, in *install.Installer) {
 			long := filepath.Join(m.Home, strings.Repeat("h", 80))
 			if err := os.MkdirAll(long, 0o700); err != nil {
 				t.Fatal(err)
