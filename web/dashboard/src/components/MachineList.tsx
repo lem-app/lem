@@ -69,42 +69,45 @@ function AddFirstMachine() {
             Lem reaches your machines through a small agent that runs on each one. Install it on a Linux
             machine, approve it here, and its terminals and apps open in this browser.
           </p>
-          <Button className="mt-2 self-start" onClick={() => navigate('/enroll')}>
-            <Plus aria-hidden="true" />
-            Add machine
+        </div>
+        <div className="flex flex-col gap-5">
+          <ol className="flex flex-col gap-5">
+            <li className="flex gap-3">
+              <Step n={1} />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                {cfg.installCommand !== null ? (
+                  <>
+                    <p className="text-sm font-medium">On the machine, run this in a terminal</p>
+                    <CommandBox command={cfg.installCommand} />
+                  </>
+                ) : (
+                  <p className="text-sm font-medium">On the machine, install the Lem agent</p>
+                )}
+              </div>
+            </li>
+            <li className="flex gap-3">
+              <Step n={2} />
+              <p className="text-sm">
+                <span className="font-medium">It shows a code and a link to this site.</span>{' '}
+                <span className="text-secondary-foreground">
+                  Open the link, or choose I have a code below.
+                </span>
+              </p>
+            </li>
+            <li className="flex gap-3">
+              <Step n={3} />
+              <p className="text-sm">
+                <span className="font-medium">Type the code, check the details and approve,</span>{' '}
+                <span className="text-secondary-foreground">
+                  then type yes in the machine&apos;s terminal.
+                </span>
+              </p>
+            </li>
+          </ol>
+          <Button className="ml-9 self-start" onClick={() => navigate('/enroll')}>
+            I have a code
           </Button>
         </div>
-        <ol className="flex flex-col gap-5">
-          <li className="flex gap-3">
-            <Step n={1} />
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              {cfg.installCommand !== null ? (
-                <>
-                  <p className="text-sm font-medium">On the machine, run this in a terminal</p>
-                  <CommandBox command={cfg.installCommand} />
-                </>
-              ) : (
-                <p className="text-sm font-medium">On the machine, install the Lem agent</p>
-              )}
-            </div>
-          </li>
-          <li className="flex gap-3">
-            <Step n={2} />
-            <p className="text-sm">
-              <span className="font-medium">It shows a code and a link to this site.</span>{' '}
-              <span className="text-secondary-foreground">
-                Open <span className="font-medium text-foreground">Add machine</span> here and type the code.
-              </span>
-            </p>
-          </li>
-          <li className="flex gap-3">
-            <Step n={3} />
-            <p className="text-sm">
-              <span className="font-medium">Check the details and approve,</span>{' '}
-              <span className="text-secondary-foreground">then type yes on the machine.</span>
-            </p>
-          </li>
-        </ol>
       </div>
     </Card>
   );

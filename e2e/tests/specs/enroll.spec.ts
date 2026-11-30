@@ -48,7 +48,15 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
     await expect(page.getByTestId('approver')).toContainText('alice@lem.test');
     await page.getByLabel('Name it').fill(MACHINES[m]);
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByText(`Answer yes on the machine to finish enrolling ${MACHINES[m]}`)).toBeVisible();
+    if (m === 'a') {
+      // Machine a waits for its person's yes (typed below).
+      await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
+      await expect(page.getByText(`Waiting for ${MACHINES[m]} to join`)).toBeVisible();
+    } else {
+      // b and c answer nobody: the page sees each one join and come online.
+      await expect(page.getByText(`${MACHINES[m]} has joined and is online.`)).toBeVisible({ timeout: 120_000 });
+      await expect(page.getByRole('button', { name: 'Open machine' })).toBeVisible();
+    }
   }
   // Machine a's person reads who approved, then types yes.
   await expect.poll(() => log('a-enroll.log'), { timeout: 60_000 }).toMatch(/Approved by an account of https:\/\/idp\.lem\.test[\s\S]*alice@lem\.test \(verified\)[\s\S]*Type yes/);

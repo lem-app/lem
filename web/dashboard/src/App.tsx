@@ -151,6 +151,9 @@ function SignedOut({
                 ? 'Then type the code your machine is showing, to approve it.'
                 : 'The terminals and apps on your own machines, in your browser.'}
             </CardDescription>
+            <CardDescription data-testid="new-account">
+              New to Lem? Signing in for the first time creates your account.
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-7 pt-4">
             <SignedOutNotices notice={notice} pending={pending} left={left} />
