@@ -16,7 +16,7 @@
 # The network is used only while the image is built (pnpm install).
 
 # node:24-bookworm-slim, the same digest as docker/go.Dockerfile.
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS deps
+FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS deps
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./

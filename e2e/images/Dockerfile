@@ -13,7 +13,7 @@
 ARG COTURN_IMAGE
 
 # golang:1.25-bookworm, the same digest as docker/go.Dockerfile.
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS go-build
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -35,7 +35,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
 
 # --- the dashboard, built as web/dashboard/Dockerfile builds it ----------------
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS dashboard
+FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
@@ -91,19 +91,19 @@ ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME
 CMD ["lem", "--help"]
 
 # --- wildcard DNS, no upstream -------------------------------------------------
-FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS dns
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS dns
 RUN apk add --no-cache dnsmasq >/dev/null
 COPY e2e/config/dns.sh /usr/local/bin/dns.sh
 CMD ["sh", "/usr/local/bin/dns.sh"]
 
 # --- one-shot: throwaway CA and leaf, and writable shared directories ----------
-FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS certs
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS certs
 RUN apk add --no-cache openssl >/dev/null
 COPY e2e/config/gen-certs.sh /usr/local/bin/gen-certs.sh
 CMD ["sh", "-c", "gen-certs.sh && mkdir -p /logs/ctl && chmod 1777 /logs /logs/ctl"]
 
 # --- the edges (TLS terminators) and the hostile evil.test origin --------------
-FROM nginx:1.27-bookworm@sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d AS nginx
+FROM nginx:1.29-bookworm@sha256:8adbdcb969e2676478ee2c7ad333956f0c8e0e4c5a7463f4611d7a2e7a7ff5dc AS nginx
 COPY e2e/config/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY e2e/config/evil /srv/evil
 RUN rm -f /etc/nginx/conf.d/default.conf
@@ -117,7 +117,7 @@ ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 # --- Playwright: the browser suite and its browsers -----------------------------
 # The image bundles the browsers for exactly this Playwright version, so
 # @playwright/test in e2e/tests/package.json must match it.
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
+FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS playwright
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
