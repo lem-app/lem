@@ -201,6 +201,19 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 				t.Errorf("SECURE: %s: 0.0.0.0:47013 (uid %d) beside [::]:47013 (uid %d), pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, pin, l, r)
 			}
 		}
+
+		// V1: the same item made v6-only (inp_vflag 0x2), which anyone may
+		// bind beside an IPv4 listener and which XNU never hands an IPv4
+		// connection: the owner of 0.0.0.0:47013 (uid 502) stays allowed.
+		m[ds+offVflag] = vflagIPv6
+		if mt, err = ParsePcblist(m); err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		l = FindListener(mt, netip.MustParseAddrPort("127.0.0.1:47013"))
+		pg := Guard{Pin: resource.ListenerPin{UID: fixtureForeignUID}}
+		if err := pg.checkListener(l, "127.0.0.1:47013"); err != nil || l.Ambiguous {
+			t.Errorf("%s: 0.0.0.0:47013 (uid %d) beside a v6-only [::]:47013 (uid %d), pin uid %d: %+v, %v", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, err)
+		}
 	}
 }
 

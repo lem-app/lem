@@ -127,6 +127,8 @@ func listenShape(host, port string, reuse bool) (net.Listener, error) {
 		network = "tcp" // dual-stack
 	case "::1":
 		network = "tcp6"
+	case "v6only::":
+		network, addr = "tcp6", net.JoinHostPort("::", port) // Go sets IPV6_V6ONLY for tcp6
 	}
 	lc := net.ListenConfig{}
 	if reuse {
@@ -428,4 +430,57 @@ func TestDarwinPcblistBufferGrows(t *testing.T) {
 	}
 	t.Logf("pcblist_n from a 64-byte start: grew to read %d bytes, %d tcp and %d tcp6 rows (from the kernel's estimate: %d bytes)",
 		len(small), len(st.TCP), len(st.TCP6), len(full))
+}
+
+// V1 (review macos-runtime-1), live: another user binds a v6-only [::]:P
+// beside this user's 0.0.0.0:P (XNU allows it: in6_pcbbind skips the
+// v4-mapped conflict for IPV6_V6ONLY). The table marks the row v6-only,
+// the lookup is not ambiguous, and the guarded dial reaches this user's
+// listener, never the other's.
+func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
+	user := os.Getenv("LEM_TEST_FOREIGN_USER")
+	if user == "" {
+		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
+	}
+	uid := lookupUID(t, user)
+	bin := helperBinary(t)
+	own := listen(t, "tcp4", "0.0.0.0:0")
+	p := port(own)
+	f, bindErr := startForeign(t, bin, user, "v6only::", p, false)
+	if f == nil {
+		if strings.Contains(bindErr, "address already in use") {
+			t.Logf("V1: the kernel refused uid %d a v6-only [::]:%d beside uid %d's 0.0.0.0:%d: %s", uid, p, me, p, bindErr)
+			return
+		}
+		t.Fatalf("foreign v6-only [::]:%d: %s", p, bindErr)
+	}
+	tb, err := ReadTables("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *Socket
+	for i, s := range tb.TCP6 {
+		if s.Port == p && s.State == stListen && s.UID == uid {
+			row = &tb.TCP6[i]
+		}
+	}
+	if row == nil || !row.V6Only {
+		t.Fatalf("V1: uid %d's v6-only [::]:%d in the table: %+v", uid, p, row)
+	}
+	ap := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), p)
+	l := FindListener(tb, ap)
+	if !l.Found || l.Ambiguous || l.UID != me {
+		t.Fatalf("V1: %v with uid %d's v6-only [::] beside: %+v", ap, uid, l)
+	}
+	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
+	if r := reason(dial(g, ap.String())); r != "connected" {
+		t.Fatalf("V1: guarded dial to %v: %s", ap, r)
+	}
+	select {
+	case <-f.accepts:
+		t.Fatal("V1: the IPv4 dial reached the v6-only listener")
+	case <-time.After(200 * time.Millisecond):
+	}
+	t.Logf("V1: uid %d's v6-only [::]:%d (V6Only %v) beside uid %d's 0.0.0.0:%d: lookup %+v; guarded dial to %v connected, own accepts %d, foreign 0",
+		uid, p, row.V6Only, me, p, l, ap, own.n.Load())
 }

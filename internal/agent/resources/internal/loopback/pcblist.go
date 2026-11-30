@@ -98,8 +98,9 @@ func knownKind(k uint32) bool {
 // Tables as /proc/net/tcp and tcp6, so FindListener and the guard apply
 // unchanged. inp_vflag decides the table: 0x1 is a TCP row whose address
 // is the field's last 4 bytes; 0x2 and 0x3 (a dual-stack socket) are TCP6
-// rows, where Linux puts a dual-stack socket too. The UID is so_uid; a
-// row is LISTEN when t_state is TCPS_LISTEN.
+// rows, where Linux puts a dual-stack socket too, and a 0x2 row is
+// V6Only. The UID is so_uid; a row is LISTEN when t_state is TCPS_LISTEN.
+// The result is marked Darwin, for FindListener's cross-level rule.
 //
 // It fails, and the whole table with it, on: a header whose xig_len is not
 // 24; a record whose kind is unknown, out of the item's order or whose
@@ -114,7 +115,7 @@ func ParsePcblist(b []byte) (Tables, error) {
 	if l := le.Uint32(b); l != xinpgenLen {
 		return Tables{}, fmt.Errorf("pcblist: header xig_len %d, want %d", l, xinpgenLen)
 	}
-	var t Tables
+	t := Tables{Darwin: true}
 	off := roundup8(xinpgenLen)
 	for {
 		if off+8 > len(b) {
@@ -179,6 +180,7 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 		s.Addr = netip.AddrFrom4([4]byte(inp[offLaddr+12 : offLaddr+16]))
 	case vflagIPv6, vflagIPv4 | vflagIPv6:
 		s.Addr, v6 = netip.AddrFrom16([16]byte(inp[offLaddr:offLaddr+16])), true
+		s.V6Only = vflag&vflagIPv4 == 0 // 0x2: IPV6_V6ONLY, never an IPv4 connection
 	default:
 		return Socket{}, false, 0, fmt.Errorf("pcblist: inp_vflag %#x", vflag)
 	}
