@@ -20,6 +20,11 @@
  * the CP says whether the sign-in is fresh enough, else /auth/step-up). The replaced machine,
  * if any, is chosen here from the list, never taken from the URL. The code
  * is never kept: after a step-up it is typed again.
+ *
+ * The page starts with the command that installs Lem, shown before any
+ * step-up, since a code comes only after it has run. After the approval it
+ * waits for the machine to join (the person types yes there) by polling the
+ * machine list.
  */
 
 import {
@@ -32,12 +37,12 @@ import {
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
-import { normaliseUserCode, ProblemError, stepUpUrl } from '@/api/client';
-import type { EnrollmentLookupResponse } from '@/api/types';
+import { normaliseUserCode, ProblemError, stepUpUrl, type Api } from '@/api/client';
+import type { EnrollmentLookupResponse, MachineSummary } from '@/api/types';
 import { WireError } from '@/api/wire';
-import { Eyebrow } from '@/components/brand';
+import { CommandBox, Eyebrow } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, Input, Label, Select } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
@@ -46,10 +51,73 @@ import { cn } from '@/lib/utils';
 type Phase =
   | { name: 'code' }
   | { name: 'review'; code: string; found: EnrollmentLookupResponse }
-  | { name: 'done'; alias: string };
+  | { name: 'done'; alias: string; joining: Joining };
+
+/** What the approval should bring online: a new machine, or the replaced
+ * machine with a newer key. `before` is the list at the time of approving. */
+export type Joining =
+  | { kind: 'new'; alias: string; before: MachineSummary[] }
+  | { kind: 'replaces'; machineId: string; keyVersion: number };
+
+/** The machine the approval brought online, if it is there yet. A new
+ * machine is an id that was not listed before, by the approved name, or the
+ * only new one. A replacement keeps its id and gets a newer key. */
+export function joinedMachine(j: Joining, now: MachineSummary[]): MachineSummary | undefined {
+  if (j.kind === 'replaces') {
+    const m = now.find((x) => x.machine_id === j.machineId);
+    return m !== undefined && m.status === 'active' && m.online && m.key_version > j.keyVersion
+      ? m
+      : undefined;
+  }
+  const known = new Set(j.before.map((x) => x.machine_id));
+  const fresh = now.filter((x) => !known.has(x.machine_id) && x.status === 'active');
+  const m = fresh.find((x) => x.alias === j.alias) ?? (fresh.length === 1 ? fresh[0] : undefined);
+  return m?.online === true ? m : undefined;
+}
+
+/** How often, and how many times, the done step asks for the machine list. */
+export const JOIN_POLL_MS = 2_000;
+export const JOIN_POLLS = 150; // 5 minutes
+
+type JoinState = { name: 'waiting' } | { name: 'connected'; machine: MachineSummary } | { name: 'timeout' };
+
+/** Polls the machine list until the approved machine is online, the polls
+ * run out, or the page goes away. */
+function useJoining(api: Api, joining: Joining | null): JoinState {
+  const [state, setState] = useState<JoinState>({ name: 'waiting' });
+  useEffect(() => {
+    // The page reaches the done step once, and never leaves it.
+    if (joining === null) return;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let left = JOIN_POLLS;
+    const tick = async () => {
+      left -= 1;
+      try {
+        const m = joinedMachine(joining, (await api.machines({ signal: ctl.signal })).machines);
+        if (ctl.signal.aborted) return;
+        if (m !== undefined) {
+          setState({ name: 'connected', machine: m });
+          return;
+        }
+      } catch {
+        // A failed poll is retried with the next one.
+      }
+      if (ctl.signal.aborted) return;
+      if (left <= 0) setState({ name: 'timeout' });
+      else timer = setTimeout(() => void tick(), JOIN_POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), JOIN_POLL_MS);
+    return () => {
+      ctl.abort();
+      clearTimeout(timer);
+    };
+  }, [api, joining]);
+  return state;
+}
 
 export function EnrollPage() {
-  const { api, session } = useLem();
+  const { api, cfg, session } = useLem();
   const [machines] = useLoad(() => api.machines(), 'machines');
   const [phase, setPhase] = useState<Phase>({ name: 'code' });
   const [code, setCode] = useState('');
@@ -94,6 +162,14 @@ export function EnrollPage() {
     setError(null);
     setBusy(true);
     try {
+      // The list as it was before approving, to tell the new machine from it.
+      const before =
+        machines.state === 'ok'
+          ? machines.value.machines
+          : await api.machines().then(
+              (r) => r.machines,
+              () => [],
+            );
       await api.approveEnrollment({
         user_code: phase.code,
         enrollment_id: phase.found.enrollment_id,
@@ -103,13 +179,14 @@ export function EnrollPage() {
         // the other, never both.
         ...(replaces === '' ? { alias: alias.trim() } : { replaces_machine_id: replaces }),
       });
+      const old = before.find((m) => m.machine_id === replaces);
       setPhase({
         name: 'done',
-        alias:
-          (replaces === '' ? alias.trim() : '') ||
-          (machines.state === 'ok'
-            ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
-            : ''),
+        alias: replaces === '' ? alias.trim() : (old?.alias ?? ''),
+        joining:
+          replaces === ''
+            ? { kind: 'new', alias: alias.trim(), before }
+            : { kind: 'replaces', machineId: replaces, keyVersion: old?.key_version ?? 0 },
       });
     } catch (err) {
       fail(err);
@@ -118,7 +195,9 @@ export function EnrollPage() {
     }
   };
 
-  const step = phase.name === 'done' ? 2 : phase.name === 'review' && !stepUp ? 1 : 0;
+  const join = useJoining(api, phase.name === 'done' ? phase.joining : null);
+  const step =
+    phase.name === 'done' ? (join.name === 'connected' ? 3 : 2) : phase.name === 'review' && !stepUp ? 1 : 0;
   const replacedAlias =
     machines.state === 'ok'
       ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
@@ -130,7 +209,7 @@ export function EnrollPage() {
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Add a machine</h1>
           <p className="text-sm text-muted-foreground">
-            Approve a machine that is running the Lem installer, so you can reach it from here.
+            Run Lem on the new machine, then approve it here so you can reach it from this browser.
           </p>
         </div>
         <Steps current={step} />
@@ -138,6 +217,7 @@ export function EnrollPage() {
       <Card>
         <CardContent className="flex flex-col gap-5 p-5 md:p-7">
           {error !== null && <Alert variant="destructive">{error}</Alert>}
+          {phase.name === 'code' && <RunLem command={cfg.installCommand} />}
           {stepUp && phase.name !== 'done' && (
             <div className="flex flex-col items-start gap-3">
               <span
@@ -294,28 +374,87 @@ export function EnrollPage() {
               </div>
             </div>
           )}
-          {phase.name === 'done' && (
-            <div className="flex flex-col items-center gap-4 py-2 text-center">
-              <span
-                aria-hidden="true"
-                className="grid size-12 place-items-center rounded-full bg-green-50 text-green-700"
-              >
-                <CircleCheck className="size-6" />
-              </span>
-              <div className="flex flex-col gap-1">
-                <p className="text-lg font-semibold">Approved</p>
-                <p role="status" className="text-sm text-secondary-foreground">
-                  Answer yes on the machine to finish enrolling {phase.alias}.
-                </p>
-                <p className="text-xs text-muted-foreground">It shows in your machines once it has joined.</p>
-              </div>
-              <Button variant="outline" onClick={() => navigate('/')}>
-                Back to machines
-              </Button>
-            </div>
-          )}
+          {phase.name === 'done' && <Done alias={phase.alias} join={join} />}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+/** The first step: the command to run on the new machine, if the CP gave one. */
+function RunLem({ command }: { command: string | null }) {
+  const lemEnroll = <code className="whitespace-nowrap font-mono text-[13px]">lem enroll</code>;
+  return (
+    <div className="flex flex-col gap-2 border-b border-border pb-5" data-testid="run-lem">
+      {command !== null ? (
+        <>
+          <p className="text-sm font-medium">On the new machine, run this in a terminal</p>
+          <CommandBox command={command} />
+          <p className="text-xs text-muted-foreground">
+            It shows a code and a link to this page. A machine that already has Lem installed can run{' '}
+            {lemEnroll} instead.
+          </p>
+        </>
+      ) : (
+        <p className="text-sm">
+          On a machine that already has Lem installed, run {lemEnroll} in a terminal. It shows a code and a
+          link to this page.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** After the approval: the last step on the machine, then the machine. */
+function Done({ alias, join }: { alias: string; join: JoinState }) {
+  const name = alias === '' ? 'the machine' : alias;
+  return (
+    <div className="flex flex-col items-center gap-4 py-2 text-center">
+      <span
+        aria-hidden="true"
+        className="grid size-12 place-items-center rounded-full bg-green-50 text-green-700"
+      >
+        <CircleCheck className="size-6" />
+      </span>
+      {join.name === 'waiting' && (
+        <div className="flex flex-col gap-1">
+          <p className="text-lg font-semibold">Approved</p>
+          <p role="status" className="text-sm font-medium">
+            Last step: type yes in the machine&apos;s terminal.
+          </p>
+          <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+            Waiting for {name} to join…
+          </p>
+        </div>
+      )}
+      {join.name === 'connected' && (
+        <div className="flex flex-col gap-1">
+          <p className="text-lg font-semibold">Connected</p>
+          <p role="status" className="text-sm text-secondary-foreground">
+            {join.machine.alias} has joined and is online.
+          </p>
+        </div>
+      )}
+      {join.name === 'timeout' && (
+        <div className="flex flex-col gap-1">
+          <p className="text-lg font-semibold">Approved</p>
+          <p role="status" className="text-sm text-secondary-foreground">
+            Answer yes on the machine to finish enrolling {alias}.
+          </p>
+          <p className="text-xs text-muted-foreground">It shows in your machines once it has joined.</p>
+        </div>
+      )}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row">
+        <Button variant="outline" onClick={() => navigate('/')}>
+          Back to machines
+        </Button>
+        {join.name === 'connected' && (
+          <Button onClick={() => navigate(`/machines/${encodeURIComponent(join.machine.machine_id)}`)}>
+            Open machine
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -329,7 +468,7 @@ function Point({ children }: { children: ReactNode }) {
   );
 }
 
-const STEPS = ['Enter the code', 'Check and approve', 'Confirm on the machine'] as const;
+const STEPS = ['Get a code', 'Check and approve', 'Type yes on the machine'] as const;
 
 function Steps({ current }: { current: number }) {
   return (
