@@ -44,7 +44,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/relay"
-	"github.com/lem-app/lem/internal/cp/turn"
 )
 
 // Config is the meter's configuration.
@@ -54,8 +53,12 @@ type Config struct {
 	StatusPath string // "ok" or "warn <reason>": the TURN host's self-check reads it
 	ReportURL  string // https://<app host>/v1/relay/report
 	Realm      string // coturn's realm
-	Secret     string // the TURN secret: K_m derives from it
-	CLIAddr    string // coturn's CLI, 127.0.0.1:5766
+	// Key is K_m, the report key (turn.MeterKey of the TURN secret, made
+	// on the operator's workstation): the meter never holds the secret,
+	// which would let it mint relay credentials (review relay-allowance-1
+	// N-1).
+	Key     []byte
+	CLIAddr string // coturn's CLI, 127.0.0.1:5766
 	// CLIPassword is coturn's cli-password (its own secret file, ADR-0006
 	// §6, which only coturn and the meter read).
 	CLIPassword string
@@ -100,6 +103,9 @@ type Meter struct {
 	lastAck  time.Time
 	cancels  map[string]time.Time // session → when cs was last sent
 	warn     string
+	started  time.Time
+	cliErr   error     // the last failed login or cs; nil once one works
+	cliCheck time.Time // the last login probe
 }
 
 // New returns a meter, resumed from its state file if there is one.
@@ -116,10 +122,10 @@ func New(cfg Config) (*Meter, error) {
 	if cfg.HTTP == nil {
 		cfg.HTTP = &http.Client{Timeout: 5 * time.Second}
 	}
-	if cfg.Secret == "" || cfg.CLIPassword == "" || cfg.ReportURL == "" || cfg.LogPath == "" || cfg.StatePath == "" || cfg.Realm == "" {
-		return nil, errors.New("relaymeter: log, state, report URL, realm, secret and CLI password are required")
+	if len(cfg.Key) < 32 || cfg.CLIPassword == "" || cfg.ReportURL == "" || cfg.LogPath == "" || cfg.StatePath == "" || cfg.Realm == "" {
+		return nil, errors.New("relaymeter: log, state, report URL, realm, report key and CLI password are required")
 	}
-	m := &Meter{cfg: cfg, parser: NewParser(cfg.Realm), key: turn.MeterKey(cfg.Secret),
+	m := &Meter{cfg: cfg, parser: NewParser(cfg.Realm), key: cfg.Key,
 		cli:  &CLI{Addr: cfg.CLIAddr, Password: cfg.CLIPassword},
 		tail: tailer{path: cfg.LogPath}, over: map[string]bool{}, cancels: map[string]time.Time{}}
 	b, err := os.ReadFile(cfg.StatePath)
@@ -148,7 +154,7 @@ func New(cfg Config) (*Meter, error) {
 	now := cfg.Now()
 	// The first report goes out at the first step: a CP that was waiting
 	// for one (its grace after a start is one interval) hears at once.
-	m.lastAck = now
+	m.lastAck, m.started = now, now
 	return m, nil
 }
 
@@ -204,6 +210,7 @@ func (m *Meter) Step(ctx context.Context) error {
 	}
 	m.send(ctx)
 	m.enforce()
+	m.probeCLI()
 	m.status()
 	return err
 }
@@ -233,10 +240,18 @@ func (m *Meter) read() error {
 			m.sessions[l.Session] = l.Username
 			m.allocs++
 		case Usage:
-			if u, ok := m.sessions[l.Session]; ok && u == l.Username {
+			switch u, ok := m.sessions[l.Session]; {
+			case ok && u == l.Username:
 				m.bucket[handleOf(u)] += l.Bytes
-			} else {
+			case l.Peer:
+				// Relayed bytes of a session the meter cannot attribute:
+				// only an allocation has a relay endpoint, so a meter blind
+				// to allocations shows here (Appendix C.7's unmapped).
 				m.unmapped += l.Bytes
+			default:
+				// Client bytes of an unmapped session: any TCP or TLS
+				// client makes them without an account. Never a trigger
+				// (review relay-allowance-1 B-1).
 			}
 		case Closed:
 			if u, ok := m.sessions[l.Session]; ok && u == l.Username {
@@ -256,9 +271,19 @@ func (m *Meter) read() error {
 // with the position and map, before anything is sent. Every Interval a
 // report is cut even when empty; at a banner, only if something was read.
 func (m *Meter) cut(ino uint64, off int64) error {
-	m.lastCut = m.cfg.Now()
+	now := m.cfg.Now()
+	// The span the report covers: since the previous cut, or since this
+	// process started. The CP clamps a user's bytes to R × this span, so a
+	// report cut after a CP outage is not clamped to the arrival spacing
+	// (review relay-allowance-1 S-2).
+	from := m.lastCut
+	if from.Before(m.started) {
+		from = m.started
+	}
+	span := now.Sub(from).Milliseconds()
+	m.lastCut = now
 	m.seq++
-	rep := relay.Report{CoturnBoot: m.boot, Seq: m.seq, Allocs: m.allocs, Unmapped: m.unmapped, Usage: []relay.Use{}}
+	rep := relay.Report{CoturnBoot: m.boot, Seq: m.seq, SpanMS: max(span, 0), Allocs: m.allocs, Unmapped: m.unmapped, Usage: []relay.Use{}}
 	handles := make([]string, 0, len(m.bucket))
 	for h := range m.bucket {
 		handles = append(handles, h)
@@ -301,8 +326,11 @@ func (m *Meter) send(ctx context.Context) {
 			m.over[h] = true
 		}
 		m.warn = ""
-		if ans.FailClosed != "" {
+		switch {
+		case ans.FailClosed != "":
 			m.warn = "control plane fails closed: " + ans.FailClosed
+		case ans.Alert != "":
+			m.warn = "control plane alert: " + ans.Alert
 		}
 		if err := m.save(); err != nil {
 			slog.Error("relaymeter: save", "err", err)
@@ -362,13 +390,36 @@ func (m *Meter) enforce() {
 		reason = "no acknowledged report for 60 s"
 	}
 	if err := m.cli.Cancel(ids); err != nil {
+		m.cliErr = err
 		slog.Error("relaymeter: coturn cli", "err", err, "sessions", len(ids))
 		return
 	}
+	m.cliErr = nil
+	m.cliCheck = now
 	for _, s := range ids {
 		m.cancels[s] = now
 	}
 	slog.Warn("relaymeter: sessions ended", "count", len(ids), "reason", reason)
+}
+
+// probeCLI logs in to coturn's CLI once an interval when nothing was
+// ended meanwhile: a CLI that refuses the password, or is not listening,
+// would otherwise leave enforcement broken with every report acknowledged
+// (review relay-allowance-1 S-1).
+func (m *Meter) probeCLI() {
+	now := m.cfg.Now()
+	if now.Sub(m.cliCheck) < m.cfg.Interval {
+		return
+	}
+	m.cliCheck = now
+	if err := m.cli.Check(); err != nil {
+		if m.cliErr == nil {
+			slog.Error("relaymeter: coturn cli", "err", err)
+		}
+		m.cliErr = err
+		return
+	}
+	m.cliErr = nil
 }
 
 // status writes the self-check's file: "ok", or "warn <reason>".
@@ -380,6 +431,10 @@ func (m *Meter) status() {
 	switch {
 	case m.cfg.Now().Sub(m.lastAck) > relay.StaleAfter:
 		s = "warn no acknowledged report for 60 s\n"
+	case m.tail.missing:
+		s = "warn coturn's log file " + m.cfg.LogPath + " is missing: nothing is metered\n"
+	case m.cliErr != nil:
+		s = "warn coturn cli: " + strings.ReplaceAll(m.cliErr.Error(), "\n", " ") + "\n"
 	case m.warn != "":
 		s = "warn " + m.warn + "\n"
 	}

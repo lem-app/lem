@@ -292,11 +292,26 @@ func TestRelayReportClamp(t *testing.T) {
 			t.Fatalf("usage of %s: %d %v", uid, n, err)
 		}
 	}
+	// A report covering 60 s (the catch-up after a CP outage), arriving
+	// 10 s after the previous one, is clamped at R x 60 s (review
+	// relay-allowance-1 S-2); a span past MaxSpan is refused.
+	before := usage(t, w.b).Used
+	w.h.Clock.Advance(relay.Interval)
+	m.seq++
+	answer(t, send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, SpanMS: 60_000,
+		Usage: []relay.Use{{Handle: h, Bytes: 1 << 40}}}}))
+	if got := usage(t, w.b).Used - before; got != int64(relay.Rate)*60 {
+		t.Fatalf("a report covering 60 s charged %d, want R x 60 s = %d", got, int64(relay.Rate)*60)
+	}
+	m.seq++
+	if r := send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, SpanMS: relay.MaxSpan.Milliseconds() + 1}}); r.Error() != "bad_request" {
+		t.Fatalf("SECURE: a span past MaxSpan: %d %s", r.Status, r.Body)
+	}
 }
 
 // SECURE (Appendix C.7): fail closed, for everyone, on each trigger: no
 // counted report for 60 s (with two intervals of grace after a start);
-// 5 mints in 5 minutes while the reports name no allocation; over 50 MB
+// over 50 MB
 // unmapped in 5 minutes. A relay-only connection is refused unavailable;
 // an auto one goes STUN only, saying "unavailable". Each clears.
 func TestRelayFailClosed(t *testing.T) {
@@ -348,18 +363,33 @@ func TestRelayFailClosed(t *testing.T) {
 				t.Fatalf("relay-only mint %d: %d %s", i+1, r.Status, r.Body)
 			}
 		}
+		var a relay.Answer
 		for i := 0; i < 4; i++ {
-			m.tick(relay.Interval) // allocs 0
+			a = m.tick(relay.Interval) // allocs 0
 		}
-		if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
-			t.Fatalf("SECURE: %d relay-only mints, no allocation seen in 40 s: relay %q", relay.MinMints, note)
+		// SECURE (review relay-allowance-1 B-2): one user's own relay-only
+		// connections that never allocate raise the alert, for the
+		// operator, and close relay for no one: not for her, not for
+		// another user.
+		if a.Alert == "" || a.FailClosed != "" {
+			t.Fatalf("%d relay-only mints, no allocation: the meter was told alert %q, fail_closed %q", relay.MinMints, a.Alert, a.FailClosed)
 		}
-		// An allocation reported opens it again.
+		if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
+			t.Fatalf("SECURE: one user's %d relay-only mints with no allocation closed relay: %d TURN urls, relay %q", relay.MinMints, n, note)
+		}
+		bob := w.h.NewBrowser()
+		bob.Login("idp", cptest.Bob.Subject)
+		bm := cptest.EnrollMachine(t, bob, w.h.NewAgent("192.0.2.11"))
+		bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
+		if r := bob.Connections(bm.ID, trm, "relay"); r.Status != http.StatusCreated {
+			t.Fatalf("SECURE: alice's relay-only mints closed relay for bob: %d %s", r.Status, r.Body)
+		}
+		// An allocation reported clears the alert.
 		m.h.Clock.Advance(relay.Interval)
 		m.seq++
-		answer(t, send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, Allocs: 1, Usage: []relay.Use{}}}))
-		if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
-			t.Fatalf("an allocation seen: %d TURN urls, relay %q", n, note)
+		a = answer(t, send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, Allocs: 1, Usage: []relay.Use{}}}))
+		if a.Alert != "" {
+			t.Fatalf("an allocation seen: alert %q", a.Alert)
 		}
 	})
 	t.Run("unmapped", func(t *testing.T) {

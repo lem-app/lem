@@ -104,6 +104,7 @@ type Ledger struct {
 	samples []sample  // counted reports in the last Window
 	mints   []time.Time
 	closed  string // the fail-closed reason last logged, "" when open
+	alerted string // the alert last logged, "" when none
 }
 
 type sample struct {
@@ -179,11 +180,15 @@ func (l *Ledger) Minted(ctx context.Context, userID string, relayOnly bool) erro
 // FailClosed is why no one may relay at now, or "" (Appendix C.7):
 //   - no counted report for StaleAfter, with StartGrace after the CP
 //     starts (seen_at survives a restart);
-//   - MinMints or more relay-only mints in Window, each older than
-//     mintSettle, while the reports of Window name no allocation;
-//   - more than UnmappedLimit unmapped bytes reported in Window.
+//   - more than UnmappedLimit unmapped bytes reported in Window (the
+//     meter counts only relayed, peer-side bytes as unmapped, which need
+//     an authenticated allocation: review relay-allowance-1 B-1).
 //
-// A change is logged at Warn.
+// C.7's third trigger, relay-only mints with no allocation seen, is an
+// alert only (Alert): one user can make it happen with their own
+// connections, so it must not close relay for everyone (review
+// relay-allowance-1 B-2; owner's decision 2026-11-30). A change is
+// logged at Warn.
 func (l *Ledger) FailClosed(now time.Time) string {
 	if !l.Enabled() {
 		return ""
@@ -196,22 +201,13 @@ func (l *Ledger) FailClosed(now time.Time) string {
 	if grace := l.started.Add(StartGrace - StaleAfter); grace.After(seen) {
 		seen = grace
 	}
-	var allocs, unmapped int64
+	var unmapped int64
 	for _, s := range l.samples {
-		allocs += s.allocs
 		unmapped += s.unmapped
-	}
-	settled := 0
-	for _, t := range l.mints {
-		if !t.After(now.Add(-mintSettle)) {
-			settled++
-		}
 	}
 	switch {
 	case now.Sub(seen) > StaleAfter:
 		reason = "no relay meter report for 60 s"
-	case settled >= MinMints && allocs == 0:
-		reason = "relay-only credentials minted but the meter saw no allocation"
 	case unmapped > UnmappedLimit:
 		reason = "the meter saw over 50 MB of unmapped relay usage"
 	}
@@ -222,6 +218,44 @@ func (l *Ledger) FailClosed(now time.Time) string {
 			slog.Warn("relay: open again: the meter is reporting", "was", l.closed)
 		}
 		l.closed = reason
+	}
+	return reason
+}
+
+// Alert is a warning that does not refuse relay, or "": MinMints or more
+// relay-only mints in Window, each older than mintSettle, while the
+// reports of Window name no allocation. A meter blind to allocations, or
+// one user's connections that never reach the offer, look alike here, so
+// it goes to the operator (the CP's log at Warn, and the meter's status,
+// which raises the TURN host's warning), not to every user.
+func (l *Ledger) Alert(now time.Time) string {
+	if !l.Enabled() {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prune(now)
+	var allocs int64
+	for _, s := range l.samples {
+		allocs += s.allocs
+	}
+	settled := 0
+	for _, t := range l.mints {
+		if !t.After(now.Add(-mintSettle)) {
+			settled++
+		}
+	}
+	reason := ""
+	if settled >= MinMints && allocs == 0 {
+		reason = "relay-only credentials minted but the meter saw no allocation"
+	}
+	if reason != l.alerted {
+		if reason != "" {
+			slog.Warn("relay: alert: relay still allowed; check the meter", "reason", reason)
+		} else {
+			slog.Warn("relay: alert cleared", "was", l.alerted)
+		}
+		l.alerted = reason
 	}
 	return reason
 }
@@ -254,6 +288,7 @@ func (l *Ledger) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			l.FailClosed(l.now())
+			l.Alert(l.now())
 		}
 	}
 }
@@ -299,7 +334,8 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 	for _, u := range rep.Usage {
 		usage[u.Handle] = u.Bytes
 	}
-	got, err := l.db.ApplyRelayReport(r.Context(), store.RelayReport{Boot: rep.CoturnBoot, Seq: rep.Seq, Usage: usage},
+	got, err := l.db.ApplyRelayReport(r.Context(), store.RelayReport{Boot: rep.CoturnBoot, Seq: rep.Seq, Usage: usage,
+		Span: time.Duration(rep.SpanMS) * time.Millisecond},
 		now, Rate, Interval, l.allowance)
 	if err != nil {
 		httpx.Internal(w, r, err)
@@ -320,7 +356,7 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 	if got.Unknown > 0 {
 		slog.Warn("relay: usage of handles no mint recorded was charged to no one", "bytes", got.Unknown)
 	}
-	ans := Answer{Over: got.Over, FailClosed: l.FailClosed(now)}
+	ans := Answer{Over: got.Over, FailClosed: l.FailClosed(now), Alert: l.Alert(now)}
 	if ans.Over == nil {
 		ans.Over = []string{}
 	}

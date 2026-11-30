@@ -282,3 +282,11 @@ is still refused, the active key's id differs from the snapshot's, and `lem-admi
 With each of steps 2-5 left out of `lem-restore` in turn, and with the gate's check left out of
 `lem-gate-boot`, the matching check fails. It cannot test AWS's snapshots, the weekly copy, or the
 real boot ordering: the drill does.
+
+## The relay allowance after a restore
+
+With a relay allowance (ADR-0006 Appendix C) the CP's database holds each user's relayed bytes
+this month and the meter's last counted report. A restore from a snapshot loses what was counted
+after it: the meter's later reports count again from the restored position, so users are
+under-charged for that span, never over-charged. Nothing to do; the next month starts at zero.
+

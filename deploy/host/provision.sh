@@ -294,6 +294,7 @@ else
   # lem-control image it runs.
   if grep -qE '^LEM_TURN_ALLOWANCE=.+' /etc/lem/lem.env; then
     check_secret /etc/lem/secrets/turn/turn-cli-password 64534
+    check_secret /etc/lem/secrets/turn/turn-meter-key 64534
     if ! grep -qE '^LEM_CONTROL_IMAGE=.+' /etc/lem/lem.env; then
       echo "    missing: LEM_CONTROL_IMAGE in /etc/lem/lem.env (the relay meter runs it; docs/operations/deploy.md)"
       missing=1

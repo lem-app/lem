@@ -36,11 +36,9 @@ if ! lem_gate_open; then
   lem_say "maintenance: the restore gate is absent (a restore in progress): no reboot"
   exit 0
 fi
-if lem_meter_on && [ -f "$LEM_COTURN_LOG_DIR/turn.log" ]; then
-  rm -f "$LEM_COTURN_LOG_DIR/turn.log.1"
-  mv "$LEM_COTURN_LOG_DIR/turn.log" "$LEM_COTURN_LOG_DIR/turn.log.1"
-  if lem_running coturn; then lem_compose kill -s HUP coturn >/dev/null; fi
-  lem_say "maintenance: coturn's log rotated"
+if lem_meter_on; then
+  done_="$(lem_rotate_coturn_log)"
+  [ -z "$done_" ] || lem_say "maintenance: $done_"
 fi
 if [ -f /var/run/reboot-required ]; then
   lem_say "maintenance: rebooting for $(tr '\n' ' ' </var/run/reboot-required.pkgs 2>/dev/null || echo 'an update')"

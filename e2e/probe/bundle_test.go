@@ -205,6 +205,23 @@ func TestBundleHeaders(t *testing.T) {
 			t.Fatalf("SECURE: port 80 answered a host other than the dashboard's: %d", resp.StatusCode)
 		}
 	})
+	// The relay meter's report path, from anywhere but the TURN address
+	// (LEM_TURN_REPORT_FROM): nginx's own 403, before the CP sees a byte
+	// (ADR-0006 Appendix C.5; review relay-allowance-1 S-6). Without the
+	// restriction the CP answers (here, with no allowance, its not_found).
+	t.Run("relay-report-turn-only", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, top.CP+"/v1/relay/report", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || strings.Contains(string(body), `"code"`) {
+			t.Fatalf("SECURE: the relay report path from the probe's address: %d %.200s, want nginx's 403", resp.StatusCode, body)
+		}
+	})
 	// A request whose query the access log must not show (the bundle test
 	// greps nginx's log for the mark).
 	t.Run("query-mark", func(t *testing.T) {

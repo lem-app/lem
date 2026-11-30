@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"time"
 )
 
 // The meter's report (ADR-0006 Appendix C.5), POST /v1/relay/report. It is
@@ -54,6 +55,11 @@ type Report struct {
 	CoturnBoot string `json:"coturn_boot"`
 	// Seq numbers the boot's reports from 1, each one higher.
 	Seq int64 `json:"seq"`
+	// SpanMS is the time the report covers, in milliseconds: since the
+	// meter's previous report (or its start). The CP clamps each user's
+	// bytes to R × max(this, the time since the previous report arrived,
+	// F), capped at MaxSpan (review relay-allowance-1 S-2).
+	SpanMS int64 `json:"span_ms"`
 	// Allocs is how many allocations coturn made in the interval
 	// ("allocation new" lines).
 	Allocs int64 `json:"allocs"`
@@ -79,7 +85,15 @@ type Answer struct {
 	// FailClosed, when set, is why the CP refuses relay to everyone now
 	// (Appendix C.7): the meter raises the TURN host's warning.
 	FailClosed string `json:"fail_closed,omitempty"`
+	// Alert, when set, is a warning for the operator that refuses no one
+	// (the mint trigger): the meter raises the TURN host's warning.
+	Alert string `json:"alert,omitempty"`
 }
+
+// MaxSpan caps the span a report may claim for its clamp: the meter ends
+// every session once its reports go unacknowledged for StaleAfter, so no
+// honest report covers much more than that and an interval or two.
+const MaxSpan = 10 * time.Minute
 
 var (
 	bootRe   = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -123,6 +137,9 @@ func ParseReport(body []byte) (Report, error) {
 	}
 	if !bootRe.MatchString(r.CoturnBoot) {
 		return Report{}, errors.New("relay: bad coturn_boot")
+	}
+	if r.SpanMS < 0 || r.SpanMS > MaxSpan.Milliseconds() {
+		return Report{}, errors.New("relay: span out of range")
 	}
 	if r.Seq < 1 || r.Seq > maxCount || r.Allocs < 0 || r.Allocs > maxCount || r.Unmapped < 0 || r.Unmapped > maxCount {
 		return Report{}, errors.New("relay: count out of range")

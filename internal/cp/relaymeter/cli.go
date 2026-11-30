@@ -36,11 +36,19 @@ type CLI struct {
 	Timeout  time.Duration // per exchange; 0 = 5 s
 }
 
+// Check logs in and out, ending nothing: the CLI answers, and takes the
+// password.
+func (c *CLI) Check() error { return c.run(nil) }
+
 // Cancel ends each session, in one login.
 func (c *CLI) Cancel(sessions []string) error {
 	if len(sessions) == 0 {
 		return nil
 	}
+	return c.run(sessions)
+}
+
+func (c *CLI) run(sessions []string) error {
 	to := c.Timeout
 	if to == 0 {
 		to = 5 * time.Second

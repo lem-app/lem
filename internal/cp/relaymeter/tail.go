@@ -36,6 +36,10 @@ type tailer struct {
 	ino     uint64
 	off     int64 // the end of the last whole line returned
 	partial []byte
+	missing bool // the log file does not exist (the status warns)
+	// onEOF, if set (tests), runs at each end of file before the rotation
+	// check: where coturn's last write to the old file can land.
+	onEOF func()
 }
 
 func inode(fi fs.FileInfo) uint64 {
@@ -95,11 +99,18 @@ func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 	if t.f == nil {
 		if err := t.openCurrent(); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return nil // coturn has not written it yet
+				t.missing = true // nothing is metered: the status warns
+				return nil
 			}
 			return err
 		}
 	}
+	if _, err := os.Stat(t.path); err != nil {
+		t.missing = errors.Is(err, fs.ErrNotExist)
+	} else {
+		t.missing = false
+	}
+	drained := false
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := t.f.Read(buf)
@@ -127,11 +138,23 @@ func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
-		// At the end: rotated away? Then the old file is drained; move on.
+		// At the end: rotated away? coturn may still have written its last
+		// lines to the old file between our read and the stat, so the old
+		// file is read to its end once more after the new one is seen, and
+		// only then left (review relay-allowance-1 S-4).
+		if t.onEOF != nil {
+			t.onEOF()
+		}
 		fi, serr := os.Stat(t.path)
 		if serr != nil || inode(fi) == t.ino {
+			drained = false
 			return nil
 		}
+		if !drained {
+			drained = true
+			continue
+		}
+		drained = false
 		if err := t.openCurrent(); err != nil {
 			return err
 		}

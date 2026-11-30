@@ -76,8 +76,10 @@ else
     # reads it and keeps its state beside it (lem-common.sh).
     install -d -m 0750 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_COTURN_LOG_DIR"
     install -d -m 0700 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_METER_DIR"
-    [ -f "$LEM_ETC/secrets/turn/turn-cli-password" ] ||
-      lem_die "LEM_TURN_ALLOWANCE is set but $LEM_ETC/secrets/turn/turn-cli-password is missing (docs/operations/deploy.md, \"Secrets\"); nothing started"
+    for f in turn-cli-password turn-meter-key; do
+      [ -f "$LEM_ETC/secrets/turn/$f" ] ||
+        lem_die "LEM_TURN_ALLOWANCE is set but $LEM_ETC/secrets/turn/$f is missing (docs/operations/deploy.md, \"The relay allowance\"); nothing started"
+    done
     meter=(meter)
   fi
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then

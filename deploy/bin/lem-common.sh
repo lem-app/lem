@@ -278,6 +278,26 @@ LEM_METER_DIR="${LEM_METER_DIR:-/var/lib/lem/meter}"
 # lem_meter_on: this TURN instance runs the relay meter.
 lem_meter_on() { [ "$LEM_ROLE" = turn ] && [ -n "${LEM_TURN_ALLOWANCE:-}" ]; }
 
+# lem_rotate_coturn_log [MB]: renames coturn's log to turn.log.1 (the
+# previous one goes) and sends coturn SIGHUP, which opens a new turn.log;
+# the meter drains the renamed file first (ADR-0006 Appendix C.2). With MB,
+# only if turn.log is larger: the self-check's size bound, as verbose
+# logging under a flood could otherwise fill the disk (review
+# relay-allowance-1 S-3). Prints what it did; nothing if nothing to do.
+LEM_COTURN_LOG_MAX_MB="${LEM_COTURN_LOG_MAX_MB:-200}"
+lem_rotate_coturn_log() {
+  local f="$LEM_COTURN_LOG_DIR/turn.log" size
+  [ -f "$f" ] || return 0
+  if [ -n "${1:-}" ]; then
+    size="$(stat -c %s "$f")"
+    [ "$size" -gt $(($1 * 1000000)) ] || return 0
+  fi
+  rm -f "$f.1"
+  mv "$f" "$f.1"
+  if lem_running coturn; then lem_compose kill -s HUP coturn >/dev/null; fi
+  echo "coturn's log rotated${1:+ (over $1 MB)}"
+}
+
 # lem_cert_name: lego's certificate name on this instance.
 lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }
 

@@ -142,7 +142,10 @@ server {
     }
     # The relay meter's usage reports (ADR-0006 Appendix C.5): from the
     # TURN instance's address only (LEM_TURN_REPORT_FROM). The CP also
-    # refuses an Origin and checks the signature.
+    # refuses an Origin and checks the signature. Keep this server on
+    # TCP: were it ever to listen on UDP 443 (HTTP/3), a TURN user's UDP
+    # relay would reach it from the TURN address (the signature still
+    # holds). IPv4 only: one address (docs/operations/deploy.md).
     location = /v1/relay/report {
         allow ${LEM_TURN_REPORT_FROM};
         deny all;

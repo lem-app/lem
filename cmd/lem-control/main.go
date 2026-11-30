@@ -65,6 +65,10 @@ func main() {
 	}
 	// `lem-control relay-meter …`: the relay meter, beside coturn on the
 	// TURN host (internal/cp/relaymeter, ADR-0006 Appendix C).
+	if len(os.Args) > 1 && os.Args[1] == "relay-meter-key" {
+		stop()
+		os.Exit(relaymeter.KeyMain(os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "relay-meter" {
 		code := relaymeter.Main(ctx, os.Args[2:], os.Stderr)
 		stop()

@@ -123,6 +123,7 @@ func TestHostileLinesDoNotParse(t *testing.T) {
 		ts + "ERROR " + forged,
 		ts + "WARNING " + forged,
 		strings.Replace(info(forged), "<"+realm+">", "<evil.test>", 1),
+		info("peer usage: realm=<evil.test>, username=<1:" + alice + ">, rp=1, rb=1, sp=1, sb=1 (session 000000000000000009)"),
 		info("allocation new, realm=<" + realm + ">, username=<1:" + alice + "x>, lifetime=600 (session 000000000000000009)"),
 		info("allocation new, realm=<" + realm + ">, username=<" + alice + ">, lifetime=600 (session 000000000000000009)"),
 		info("realm <" + realm + "> user <" + strings.ReplaceAll(forged, " ", "") + ">: incoming packet ALLOCATE processed, success (session 000000000000000009)"),
@@ -287,7 +288,7 @@ func newRig(t *testing.T) *rig {
 // container does.
 func (r *rig) start() {
 	m, err := New(Config{LogPath: r.log, StatePath: filepath.Join(r.dir, "state.json"),
-		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Secret: secret,
+		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret),
 		CLIAddr: r.cli.ln.Addr().String(), CLIPassword: cliPW, Now: func() time.Time { return r.now }})
 	if err != nil {
 		r.t.Fatal(err)
@@ -345,19 +346,18 @@ func TestMeterCounts(t *testing.T) {
 }
 
 // SECURE (Appendix C.4): a session no "allocation new" mapped, or one
-// whose usage line names another username, charges no one: unmapped.
-// After a coturn restart (a banner), an old session ID is forgotten: an
-// unauthenticated session reusing it charges no one.
+// whose usage line names another username, charges no one: its relayed
+// (peer) bytes are unmapped. After a coturn restart (a banner), an old
+// session ID is forgotten: a session reusing it charges no one.
 func TestMeterUnmapped(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice),
-		use("009000000000000001", u(alice), 1000, 0),       // never allocated
-		use("001000000000000001", u(bob), 2000, 0),         // not the session's username
-		use("001000000000000001", "1796047251:"+bob, 0, 0), // nothing
+		peerUse("009000000000000001", u(alice), 1000, 0), // never allocated
+		peerUse("001000000000000001", u(bob), 2000, 0),   // not the session's username
 		banner, // coturn restarted
-		use("001000000000000001", u(alice), 4000, 0), // an old ID, reused
-		closed("001000000000000001", u(alice)),       // and closed
-		use("001000000000000001", u(alice), 8000, 0)) // still nobody's
+		peerUse("001000000000000001", u(alice), 4000, 0), // an old ID, reused
+		closed("001000000000000001", u(alice)),           // and closed
+		peerUse("001000000000000001", u(alice), 8000, 0)) // still nobody's
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
@@ -512,5 +512,139 @@ func TestCLICancel(t *testing.T) {
 	bad := &CLI{Addr: cli.ln.Addr().String(), Password: "wrong", Timeout: 300 * time.Millisecond}
 	if err := bad.Cancel([]string{"003000000000000001"}); err == nil {
 		t.Fatal("a wrong password logged in")
+	}
+}
+
+// SECURE (review relay-allowance-1 B-1): any TCP or TLS client, with no
+// account, makes coturn log client-side usage for its unauthenticated
+// session (an empty or chosen username, its bytes counted before any
+// check). That is never unmapped usage, so no stranger can trip the CP's
+// 50 MB fail-closed; relayed (peer) bytes of an unmapped session are.
+func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
+	r := newRig(t)
+	r.write(banner,
+		use("005000000000000001", "", 60_000_000, 0),
+		peerUse("005000000000000001", "", 0, 0),
+		use("006000000000000001", u(alice), 30_000_000, 30_000_000))
+	r.step(relay.Interval)
+	if got, unmapped := r.cp.counted(); unmapped != 0 || got[alice] != 0 {
+		t.Fatalf("SECURE: an unauthenticated session's client bytes were reported: unmapped %d, charged %v", unmapped, got)
+	}
+	r.write(peerUse("007000000000000001", u(alice), 51_000_000, 0))
+	r.step(relay.Interval)
+	if _, unmapped := r.cp.counted(); unmapped != 51_000_000 {
+		t.Fatalf("an unmapped session's relayed bytes: unmapped %d, want 51000000", unmapped)
+	}
+}
+
+// The report carries the span it covers, so the CP's clamp is not the
+// arrival spacing (review relay-allowance-1 S-2).
+func TestMeterReportSpan(t *testing.T) {
+	r := newRig(t)
+	r.write(banner)
+	r.step(relay.Interval)
+	r.cp.mu.Lock()
+	r.cp.down = true
+	r.cp.mu.Unlock()
+	r.step(relay.Interval) // cut, not acknowledged
+	for i := 0; i < 5; i++ {
+		r.step(relay.Interval)
+	}
+	r.cp.mu.Lock()
+	r.cp.down = false
+	r.cp.mu.Unlock()
+	r.step(relay.Interval) // the queued one
+	r.step(relay.Interval) // the catch-up: since the queued cut, 70 s
+	r.cp.mu.Lock()
+	defer r.cp.mu.Unlock()
+	last := r.cp.reports[len(r.cp.reports)-1]
+	if last.SpanMS != (7 * relay.Interval).Milliseconds() {
+		t.Fatalf("the catch-up report says it covers %d ms, want %d", last.SpanMS, (7 * relay.Interval).Milliseconds())
+	}
+}
+
+// SECURE (review relay-allowance-1 S-1): a CLI that refuses the meter's
+// password turns the status to warn, even with nothing to end; one that
+// takes it, back to ok.
+func TestMeterCLIFailureWarns(t *testing.T) {
+	r := newRig(t)
+	r.write(banner)
+	r.step(relay.Interval)
+	if r.status() != "ok" {
+		t.Fatalf("status %q", r.status())
+	}
+	r.meter.cli.Password = "wrong"
+	r.meter.cli.Timeout = 300 * time.Millisecond
+	r.step(relay.Interval)
+	if !strings.HasPrefix(r.status(), "warn coturn cli:") {
+		t.Fatalf("SECURE: the CLI refused the password and the status is %q", r.status())
+	}
+	r.meter.cli.Password = cliPW
+	r.step(relay.Interval)
+	if r.status() != "ok" {
+		t.Fatalf("the CLI back: status %q", r.status())
+	}
+}
+
+// SECURE (review relay-allowance-1 S-5): with no log file the meter
+// reports nothing and says so in its status.
+func TestMeterMissingLogWarns(t *testing.T) {
+	r := newRig(t)
+	if err := os.Remove(r.log); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	r.step(relay.Interval)
+	if !strings.HasPrefix(r.status(), "warn coturn's log file") {
+		t.Fatalf("SECURE: no log file, status %q", r.status())
+	}
+	r.write(banner)
+	r.step(relay.Interval)
+	if r.status() != "ok" {
+		t.Fatalf("the log back: status %q", r.status())
+	}
+}
+
+// Rotation without a restart: a line coturn writes to the old file after
+// the rename, even after the new file exists, is counted (review
+// relay-allowance-1 S-4).
+func TestMeterRotationLateLine(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.step(relay.Interval)
+	if err := os.Rename(r.log, r.log+".1"); err != nil {
+		t.Fatal(err)
+	}
+	r.write(use("001000000000000001", u(alice), 1000, 0)) // the new file
+	// coturn's last line to the old file lands between the tailer's end of
+	// file and its look at the name.
+	late := false
+	r.meter.tail.onEOF = func() {
+		if late {
+			return
+		}
+		late = true
+		f, _ := os.OpenFile(r.log+".1", os.O_APPEND|os.O_WRONLY, 0o600)
+		fmt.Fprintln(f, use("001000000000000001", u(alice), 10, 0))
+		f.Close()
+	}
+	r.step(relay.Interval)
+	r.step(relay.Interval)
+	if c, _ := r.cp.counted(); c[alice] != 1011 {
+		t.Fatalf("across a rotation with a late line: %v, want 1011", c)
+	}
+}
+
+// relay-meter-key prints K_m for a secret on stdin, the meter's only key.
+func TestKeyMain(t *testing.T) {
+	var out, errb strings.Builder
+	if code := KeyMain(strings.NewReader(secret+"\n"), &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if got, want := strings.TrimSpace(out.String()), fmt.Sprintf("%x", turn.MeterKey(secret)); got != want {
+		t.Fatalf("key %s, want %s", got, want)
+	}
+	if code := KeyMain(strings.NewReader("short"), &out, &errb); code == 0 {
+		t.Fatal("a short secret was taken")
 	}
 }

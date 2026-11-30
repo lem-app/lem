@@ -62,6 +62,7 @@ type RelayReport struct {
 	Boot  string           // coturn_boot
 	Seq   int64            // >= 1
 	Usage map[string]int64 // handle → bytes since the previous report
+	Span  time.Duration    // the time the report covers, as the meter says
 }
 
 // RelayApplied is what counting a report did.
@@ -81,9 +82,9 @@ type RelayApplied struct {
 }
 
 // ApplyRelayReport counts a report once, in the UTC month of now: each
-// handle's bytes go to its user, at most rate × the time since the previous
-// counted report (at least minElapsed) per user, the rest refused (ADR-0006
-// Appendix C.5). It answers with the handles of the users at or over
+// handle's bytes go to its user, at most rate × the longest of the time
+// since the previous counted report, the span the report covers, and
+// minElapsed, per user; the rest is refused (ADR-0006 Appendix C.5). It answers with the handles of the users at or over
 // allowance, duplicate or not.
 func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Time, rate int64,
 	minElapsed time.Duration, allowance int64) (RelayApplied, error) {
@@ -103,7 +104,7 @@ func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Tim
 			if err := tx.QueryRowContext(ctx, `SELECT max(seen_at) FROM relay_meter`).Scan(&prev); err != nil {
 				return err
 			}
-			elapsed := minElapsed
+			elapsed := max(minElapsed, rep.Span)
 			if prev.Valid {
 				elapsed = max(elapsed, now.Sub(fromUnix(prev.Int64)))
 			}

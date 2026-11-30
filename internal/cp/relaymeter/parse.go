@@ -39,7 +39,11 @@ const (
 	// Alloc: "allocation new", plain or TLS: the session's username
 	// passed coturn's HMAC check, so its handle is one the CP minted.
 	Alloc
-	// Usage: "usage" or "peer usage", a delta of rb + sb.
+	// Usage: "usage" or "peer usage", a delta of rb + sb. Peer tells them
+	// apart: coturn counts peer bytes only on a relay endpoint, which exists
+	// only after an authenticated Allocate (ns_turn_server.c:2268, 2325,
+	// 3375, 4660); client bytes it counts for every message a TCP or TLS
+	// client sends, before any authentication (:5149-5153).
 	Usage
 	// Closed: "closed (2nd stage)", after the session's final usage.
 	Closed
@@ -52,6 +56,7 @@ type Line struct {
 	Username string // Alloc: <expiry>:<handle>; Usage and Closed: as logged
 	Handle   string // Alloc only
 	Bytes    int64  // Usage only: rb + sb
+	Peer     bool   // Usage only: a "peer usage" line
 }
 
 // maxLine: coturn renders a record into 1,024 bytes, newline included
@@ -73,7 +78,7 @@ func NewParser(realm string) *Parser {
 		banner: regexp.MustCompile(prefix + `Coturn Version Coturn-[0-9][0-9.]* '[^']*'$`),
 		alloc: regexp.MustCompile(prefix + `allocation new, realm=<` + r + `>, username=<(\d{1,20}:([a-z2-7]{16}))>, ` +
 			`lifetime=\d+(?:, cipher=\S+, method=\S+)? \(session (\d{18})\)$`),
-		usage: regexp.MustCompile(prefix + `(?:peer )?usage: realm=<` + r + `>, username=<([^ ]*)>, ` +
+		usage: regexp.MustCompile(prefix + `(peer )?usage: realm=<` + r + `>, username=<([^ ]*)>, ` +
 			`rp=\d+, rb=(\d{1,15}), sp=\d+, sb=(\d{1,15}) \(session (\d{18})\)$`),
 		closed: regexp.MustCompile(prefix + `closed \(2nd stage\), user <([^ ]*)> realm <` + r + `> .* \(session (\d{18})\)$`),
 	}
@@ -89,9 +94,9 @@ func (p *Parser) Parse(s string) (Line, bool) {
 		return Line{Kind: Alloc, Username: g[1], Handle: g[2], Session: g[3]}, true
 	}
 	if g := p.usage.FindStringSubmatch(s); g != nil {
-		rb, _ := strconv.ParseInt(g[2], 10, 64)
-		sb, _ := strconv.ParseInt(g[3], 10, 64)
-		return Line{Kind: Usage, Username: g[1], Bytes: rb + sb, Session: g[4]}, true
+		rb, _ := strconv.ParseInt(g[3], 10, 64)
+		sb, _ := strconv.ParseInt(g[4], 10, 64)
+		return Line{Kind: Usage, Peer: g[1] != "", Username: g[2], Bytes: rb + sb, Session: g[5]}, true
 	}
 	if g := p.closed.FindStringSubmatch(s); g != nil {
 		return Line{Kind: Closed, Username: g[1], Session: g[2]}, true

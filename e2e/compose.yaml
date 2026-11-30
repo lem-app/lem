@@ -156,7 +156,9 @@ services:
   # host, reading coturn's log from the logs volume (read only), reporting
   # to the control plane through the edge, which passes the report path
   # from coturn's address only, and ending sessions over coturn's CLI on
-  # their shared loopback. Its secrets go to files in its own container.
+  # their shared loopback. It derives its report key from the TURN secret
+  # into a file of its own container (the deployment's operator does that on
+  # the workstation), and never keeps the secret.
   meter:
     image: lem-e2e/control:${E2E_TAG:?}
     init: true
@@ -168,13 +170,13 @@ services:
       - -c
       - >-
         umask 077 &&
-        printf %s "$$TURN_SECRET" >/var/lib/lem-control/turn-secret &&
+        printf %s "$$TURN_SECRET" | lem-control relay-meter-key >/var/lib/lem-control/turn-meter-key &&
         printf %s "$$TURN_CLI_PASSWORD" >/var/lib/lem-control/turn-cli-password &&
         unset TURN_SECRET TURN_CLI_PASSWORD &&
         exec lem-control relay-meter -log /logs/coturn.log
         -state /var/lib/lem-control/meter-state.json -status /var/lib/lem-control/meter-status
         -report-url https://app.lem.test/v1/relay/report -realm lem.test
-        -secret-file /var/lib/lem-control/turn-secret -cli-password-file /var/lib/lem-control/turn-cli-password
+        -key-file /var/lib/lem-control/turn-meter-key -cli-password-file /var/lib/lem-control/turn-cli-password
     volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 

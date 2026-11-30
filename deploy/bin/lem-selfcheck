@@ -180,6 +180,11 @@ case "${1:-check}" in
     fi
     lem_turn_addresses
     if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
+    # coturn's verbose log, bounded by size between the weekly rotations.
+    if lem_meter_on; then
+      done_="$(lem_rotate_coturn_log "$LEM_COTURN_LOG_MAX_MB")"
+      [ -z "$done_" ] || lem_say "selfcheck: $done_"
+    fi
     reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"
