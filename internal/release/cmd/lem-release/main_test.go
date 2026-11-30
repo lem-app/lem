@@ -48,6 +48,17 @@ func signedDir(t *testing.T, k *releasetest.Key, pin string) string {
 // signedDirPins is signedDir with each architecture's binary pinning its
 // own literal.
 func signedDirPins(t *testing.T, k *releasetest.Key, pin, amd64Pin, arm64Pin string) string {
+	return signedDirScript(t, k, amd64Pin, arm64Pin, installScript(pin, "no"))
+}
+
+// installScript is a minimal install.sh pinning pin, with its
+// macos_builds line set to macos.
+func installScript(pin, macos string) string {
+	return "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n\tmacos_builds=" + macos + "\n}\nmain \"$@\"\n"
+}
+
+// signedDirScript is signedDirPins with this install.sh.
+func signedDirScript(t *testing.T, k *releasetest.Key, amd64Pin, arm64Pin, script string) string {
 	t.Helper()
 	dir := t.TempDir()
 	v, _ := release.ParseVersion("0.1.0")
@@ -55,7 +66,7 @@ func signedDirPins(t *testing.T, k *releasetest.Key, pin, amd64Pin, arm64Pin str
 		"lem_0.1.0_linux_amd64.tar.gz": agentTarball("amd64", amd64Pin),
 		"lem_0.1.0_linux_arm64.tar.gz": agentTarball("arm64", arm64Pin),
 		"lem-0.1.0-src.tar.gz":         []byte("source"),
-		"install.sh":                   []byte("#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n}\nmain \"$@\"\n"),
+		"install.sh":                   []byte(script),
 	}
 	m := &release.Manifest{Version: v, Commit: strings.Repeat("ab", 20), Date: "2026-11-29",
 		Formats: []release.Format{{Kind: "enrollment", Schema: 1}}}

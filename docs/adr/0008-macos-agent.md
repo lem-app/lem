@@ -1026,6 +1026,10 @@ after the lane has exercised an update.
 | P2.4 | `lem status` darwin lines | S |
 | P2.5 | The launchd-semantics fake in `installtest`, and the flows over it | M |
 
+Phase 2 is implemented on `feat/macos-phase2`; what is where, and where it departs from §6.1 and
+§6.7 (the re-run's log in `~/Library/Logs`, the detached re-run's own check, "revoked" by the
+agent's `revoked` file), is in `0008-implementation-notes.md`, "Phase 2".
+
 **Phase 3: CI lane.** About 5-8 days.
 
 | # | Task | Size |

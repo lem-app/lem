@@ -56,6 +56,10 @@ type Agent struct {
 	// OnStart runs when it starts, with the state directory and its pid
 	// (to migrate files, or plant a status).
 	OnStart func(state string, pid int)
+	// RespawnEvery (Launchd only): the agent exits and KeepAlive respawns
+	// it under a new PID this often, so a look every second sees a PID
+	// almost always, but never the same one for long.
+	RespawnEvery time.Duration
 }
 
 type unit struct {
@@ -64,6 +68,7 @@ type unit struct {
 	pid        int
 	start      time.Time
 	restarts   int
+	respawn    time.Duration // Agent.RespawnEvery of the running version
 	code, exit int
 	version    string
 	crashes    int  // failed starts since the last good start or reset-failed
@@ -97,6 +102,20 @@ type Systemd struct {
 	Verified  [][]byte // the unit files given to Verify
 	// VerifyRuntimeDirs are the runtime directories Verify was given.
 	VerifyRuntimeDirs []string
+	// Launchd gives the fake launchd's semantics (ADR-0008 §6.1, P2.5),
+	// for a darwin layout: "enabled" is loaded (bootstrapped); a bootstrap
+	// needs the plist in place and runs the program the plist names, not
+	// current/lem; Stop and Restart boot the job out (Restart bootstraps it
+	// again, re-reading the plist); EnableNow leaves a loaded job alone;
+	// there is no "failed", no start limit, no restart counter, and
+	// reset-failed and daemon-reload do nothing. An agent that exits is a
+	// row without a PID: "inactive" after status 0, "activating" otherwise
+	// (KeepAlive respawns it).
+	Launchd bool
+	// BootstrapErr fails launchctl bootstrap of a job (Launchd only).
+	BootstrapErr map[string]error
+	// ShowErr fails Show of a unit (launchctl list unreadable).
+	ShowErr map[string]error
 }
 
 func (s *Systemd) call(format string, args ...any) {
@@ -130,6 +149,12 @@ func (s *Systemd) EnableNow(_ context.Context, name string) error {
 	defer s.mu.Unlock()
 	s.call("enable --now %s", name)
 	u := s.u(name)
+	if s.Launchd {
+		if u.enabled {
+			return nil // loaded: launchctl print exits 0, nothing is done
+		}
+		return s.bootstrap(name)
+	}
 	u.enabled = true
 	if u.active != "active" {
 		return s.start(name)
@@ -146,10 +171,30 @@ func (s *Systemd) DisableNow(_ context.Context, name string) error {
 	return nil
 }
 
+// bootstrap is launchctl bootstrap: the plist must be in place, and the
+// job runs what it names.
+func (s *Systemd) bootstrap(name string) error {
+	u := s.u(name)
+	if u.enabled {
+		return fmt.Errorf("launchctl bootstrap %s exited 5: already loaded", name)
+	}
+	if err := s.BootstrapErr[name]; err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(s.m.L.UnitDir(), name)); err != nil {
+		return fmt.Errorf("launchctl bootstrap %s exited 5: %w", name, err)
+	}
+	u.enabled = true
+	return s.start(name)
+}
+
 func (s *Systemd) Start(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("start %s", name)
+	if s.Launchd && !s.u(name).enabled {
+		return s.bootstrap(name)
+	}
 	if s.u(name).active == "active" {
 		return nil
 	}
@@ -161,6 +206,9 @@ func (s *Systemd) Stop(_ context.Context, name string) error {
 	defer s.mu.Unlock()
 	s.call("stop %s", name)
 	s.stop(name)
+	if s.Launchd {
+		s.u(name).enabled = false // booted out
+	}
 	return nil
 }
 
@@ -169,6 +217,10 @@ func (s *Systemd) Restart(_ context.Context, name string) error {
 	defer s.mu.Unlock()
 	s.call("restart %s", name)
 	s.stop(name)
+	if s.Launchd {
+		s.u(name).enabled = false
+		return s.bootstrap(name)
+	}
 	return s.start(name)
 }
 
@@ -176,6 +228,9 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("reset-failed %s", name)
+	if s.Launchd {
+		return nil
+	}
 	u := s.u(name)
 	if u.active == "failed" {
 		u.active = "inactive"
@@ -185,8 +240,6 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 }
 
 // isAgent: the agent's unit, or on a darwin layout its LaunchAgent plist.
-// (The fake keeps systemd semantics for both; launchd's own are tested
-// against canned launchctl output, ADR-0008 phase 2 adds a launchd fake.)
 func isAgent(name string) bool { return name == "lem-agent.service" || name == "gg.lem.agent.plist" }
 
 func (s *Systemd) stop(name string) {
@@ -217,13 +270,25 @@ func (s *Systemd) start(name string) error {
 	if !isAgent(name) {
 		return nil
 	}
-	cur, err := os.Readlink(filepath.Join(s.m.L.Lib(), "current"))
-	if err != nil {
-		u.active, u.pid = "failed", 0
-		return nil
+	exe := ""
+	if s.Launchd {
+		// launchd runs the plist's ProgramArguments[0] as given.
+		v, path, err := s.plistProgram(name)
+		if err != nil {
+			u.active, u.pid = "inactive", 0
+			return err
+		}
+		u.version, exe = v, path
+	} else {
+		cur, err := os.Readlink(filepath.Join(s.m.L.Lib(), "current"))
+		if err != nil {
+			u.active, u.pid = "failed", 0
+			return nil
+		}
+		u.version, exe = cur, filepath.Join(s.m.L.Lib(), cur, "lem")
 	}
-	u.version = cur
-	s.m.Host.Exes[u.pid] = filepath.Join(s.m.L.Lib(), cur, "lem")
+	cur := u.version
+	s.m.Host.Exes[u.pid] = exe
 	b := Agent{Connects: true}
 	if s.Behave != nil {
 		b = s.Behave(cur)
@@ -232,7 +297,19 @@ func (s *Systemd) start(name string) error {
 	if b.OnStart != nil {
 		b.OnStart(s.m.L.StateDir(), u.pid)
 	}
+	u.respawn = 0
+	if s.Launchd {
+		u.respawn = b.RespawnEvery
+	}
 	switch {
+	case s.Launchd && (b.ExitStatus != 0 || b.CrashLoop):
+		// The row reads "- <status>" between KeepAlive's respawns.
+		st := b.ExitStatus
+		if st == 0 {
+			st = 1
+		}
+		delete(s.m.Host.Exes, u.pid)
+		u.active, u.pid, u.code, u.exit = "activating", 0, 1, st
 	case b.ExitStatus != 0:
 		delete(s.m.Host.Exes, u.pid)
 		u.active, u.pid, u.code, u.exit = "failed", 0, 1, b.ExitStatus
@@ -251,10 +328,60 @@ func (s *Systemd) start(name string) error {
 	return nil
 }
 
+// plistProgram is a plist's ProgramArguments[0] (its first <string> in the
+// library) and the version directory it is in.
+func (s *Systemd) plistProgram(name string) (version, path string, err error) {
+	b, err := os.ReadFile(filepath.Join(s.m.L.UnitDir(), name))
+	if err != nil {
+		return "", "", err
+	}
+	lib := s.m.L.Lib() + "/"
+	_, rest, ok := strings.Cut(string(b), "<string>"+lib)
+	if !ok {
+		return "", "", fmt.Errorf("%s names no program in %s", name, lib)
+	}
+	rel, _, _ := strings.Cut(rest, "</string>")
+	v, _, _ := strings.Cut(rel, "/")
+	if v == "current" {
+		if v, err = os.Readlink(filepath.Join(s.m.L.Lib(), "current")); err != nil {
+			return "", "", err
+		}
+	}
+	return v, lib + rel, nil
+}
+
 func (s *Systemd) Show(_ context.Context, name string) (install.UnitStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.u(name)
+	if err := s.ShowErr[name]; err != nil {
+		return install.UnitStatus{}, err
+	}
+	if s.Launchd {
+		if u.pid > 0 && u.respawn > 0 && s.m.Clock.Now().Sub(u.start) >= u.respawn {
+			// Exited and respawned by KeepAlive: the same program, a new PID.
+			exe := s.m.Host.Exes[u.pid]
+			delete(s.m.Host.Exes, u.pid)
+			s.nextPID++
+			u.pid, u.start = 1000+s.nextPID, s.m.Clock.Now()
+			s.m.Host.Exes[u.pid] = exe
+			s.m.WriteStatus(u.pid, "connected", s.m.Clock.Now())
+		}
+		// The launchctl list row, as launchd.Show maps it.
+		if !u.enabled {
+			return install.UnitStatus{LoadState: "not-found", ActiveState: "inactive", UnitFileState: "disabled"}, nil
+		}
+		st := install.UnitStatus{LoadState: "loaded", UnitFileState: "enabled", MainPID: u.pid, ExecMainCode: 1, ExecMainStatus: u.exit}
+		switch {
+		case u.pid > 0:
+			st.ActiveState = "active"
+		case u.exit == 0:
+			st.ActiveState = "inactive"
+		default:
+			st.ActiveState = "activating"
+		}
+		return st, nil
+	}
 	if u.active == "activating" {
 		u.restarts++ // a crash loop restarts on every look, up to the start limit
 		u.crashes++
@@ -281,8 +408,10 @@ func (s *Systemd) PID(name string) int {
 func (s *Systemd) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if u := s.u("lem-agent.service"); u.active == "active" {
-		return u.version
+	for _, n := range []string{"lem-agent.service", "gg.lem.agent.plist"} {
+		if u := s.u(n); u.active == "active" {
+			return u.version
+		}
 	}
 	return ""
 }
@@ -335,13 +464,22 @@ func (s *Systemd) RunTransient(_ context.Context, unit string, argv []string) er
 	return nil
 }
 
-// Host is a fake /proc and /etc/os-release.
+// Host is a fake /proc and /etc/os-release, and on macOS kern.proc
+// (install.Ancestry, which only a darwin layout asks for).
 type Host struct {
 	Mounts string
 	Cgroup string
 	Exes   map[int]string
 	OS     string
+	// Parents are this process's ancestors, parent first; ParentsErr
+	// fails the walk; IsDetached is a setsid re-run's process.
+	Parents    []int
+	ParentsErr error
+	IsDetached bool
 }
+
+func (h *Host) Ancestors() ([]int, error) { return h.Parents, h.ParentsErr }
+func (h *Host) Detached() bool            { return h.IsDetached }
 
 func (h *Host) Mountinfo() ([]byte, error)  { return []byte(h.Mounts), nil }
 func (h *Host) SelfCgroup() ([]byte, error) { return []byte(h.Cgroup), nil }

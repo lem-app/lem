@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -46,21 +47,17 @@ type updateFlags struct {
 // the format-change consent, stage V/, render and verify V's units, switch
 // current, place the units, restart the agent, health-check, and roll
 // back automatically on failure.
+//
+// On macOS the sequence is the same through the launchd Systemd (ADR-0008
+// §6.7): the agent's plist is re-rendered (it names V/lem) and placed, and
+// the agent's "restart" is a bootout, waited for, then a bootstrap; the
+// tmux job is never restarted without --restart-terminals.
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
-	if in.Layout.darwin() {
-		// ADR-0008 phase 2: the launchd health check, the plist re-render
-		// and re-bootstrap, the rollback. Nothing half-working before.
-		what := "lem update"
-		if opt.Rollback {
-			what = "lem update --rollback"
-		}
-		return errNotOnMacOSYet(what)
-	}
 	if opt.Rollback {
 		return in.rollbackCmd(ctx)
 	}
 	fetched := opt.From == ""
-	if fetched && opt.RestartTerminals && !opt.Check && in.insideLem() {
+	if fetched && opt.RestartTerminals && !opt.Check && in.insideLem(ctx) {
 		// The re-run outside this terminal fetches for itself: a download
 		// made here would be removed before the transient unit reads it.
 		if opt.AllowDowngrade {
@@ -117,7 +114,7 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Check {
 		return in.check(rel)
 	}
-	if opt.RestartTerminals && in.insideLem() {
+	if opt.RestartTerminals && in.insideLem(ctx) {
 		if opt.AllowDowngrade {
 			return refuse(ErrDowngrade, "a downgrade needs an interactive yes, which a re-run outside this terminal cannot give", "run the downgrade without --restart-terminals")
 		}
@@ -266,7 +263,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			}
 		}
 	}
-	agent, err := in.Systemd.Show(s.ctx, unitAgent)
+	agent, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
 	if err != nil {
 		return err
 	}
@@ -332,16 +329,25 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	if err := in.step("placed"); err != nil {
 		return err
 	}
-	u, err := in.Systemd.Show(s.ctx, unitAgent)
+	agentUnit := in.Layout.agentUnit()
+	u, err := in.Systemd.Show(s.ctx, agentUnit)
 	if err != nil {
 		return err
 	}
-	if u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating" {
+	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating"
+	if in.Layout.darwin() {
+		// On macOS a placed agent plist is the enabled agent (it is placed
+		// only once the machine is enrolled, S2), and placeUnits has just
+		// re-rendered it to name p.To's lem. launchd's "restart" is a
+		// bootout, waited for, then a bootstrap that reads it.
+		enabled = s.agentPlistPlaced()
+	}
+	if enabled {
 		// Start limits apply to manual starts too: an old agent that hit
 		// its limit would make the restart onto the fix fail (S-2).
-		_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
-		if err := in.Systemd.Restart(s.ctx, unitAgent); err != nil {
-			return s.rollback(f, "restarting lem-agent.service failed: "+err.Error(), false)
+		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		if err := in.Systemd.Restart(s.ctx, agentUnit); err != nil {
+			return s.rollback(f, "restarting "+agentUnit+" failed: "+err.Error(), false)
 		}
 		p.Step = stepRestarted
 		if err := s.save(); err != nil {
@@ -380,11 +386,24 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	return nil
 }
 
+// agentPlistPlaced reports a gg.lem.agent.plist in ~/Library/LaunchAgents
+// (macOS): the agent is enabled.
+func (s *session) agentPlistPlaced() bool {
+	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistAgent))
+	return err == nil
+}
+
 // restartTerminals restarts lem-tmux.service only with --restart-terminals
-// and a yes (when interactive); otherwise it says a restart is pending.
+// and a yes (when interactive); otherwise it says a restart is pending. On
+// macOS the restart is a bootout of gg.lem.tmux, waited for, and a
+// bootstrap of the placed plist.
 func (s *session) restartTerminals(flag bool) error {
 	in := s.in
 	if !flag {
+		if in.Layout.darwin() {
+			in.say("%s", in.darwinTerminalsPending())
+			return nil
+		}
 		in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. When convenient: lem update --from DIR --restart-terminals")
 		return nil
 	}
@@ -394,13 +413,13 @@ func (s *session) restartTerminals(flag bool) error {
 			return err
 		}
 	}
-	return in.Systemd.Restart(s.ctx, unitTmux)
+	return in.Systemd.Restart(s.ctx, in.Layout.tmuxUnit())
 }
 
 // pruneUnits keeps, for each placed file, only its current content's hash.
 func (s *session) pruneUnits() {
 	for _, p := range []string{
-		filepath.Join(s.in.Layout.UnitDir(), unitAgent), filepath.Join(s.in.Layout.UnitDir(), unitTmux),
+		filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.agentUnit()), filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.tmuxUnit()),
 		filepath.Join(s.in.Layout.ConfDir(), tmuxConf),
 	} {
 		d, err := openDir(filepath.Dir(p))
@@ -427,16 +446,23 @@ func reasonOf(err error) string {
 // on the files now on disk; mark the failed version and switch back;
 // re-render the previous version's own templates over the files the update
 // wrote; reset-failed, start and health-check the rollback too.
+//
+// On macOS (ADR-0008 §6.7) the same five steps: (1) bootout gg.lem.agent,
+// waited for; (2) the floor; (3) mark V failed, switch current back; (4)
+// re-render the previous version's plist, which names its own lem; (5)
+// bootstrap and health-check. With no agent plist placed (never enrolled)
+// there is no agent to start, as there was none to restart.
 func (s *session) rollback(f *facts, reason string, manual bool) error {
 	in := s.in
 	p := s.rec.Pending
 	target, failed := p.From, p.To
+	agentUnit := in.Layout.agentUnit()
 	p.Op, p.Reason, p.Manual = "rollback", reason, manual
 	if err := s.save(); err != nil {
 		return err
 	}
-	if err := in.Systemd.Stop(s.ctx, unitAgent); err != nil {
-		return fmt.Errorf("install: stopping lem-agent.service for the rollback: %w", err)
+	if err := in.Systemd.Stop(s.ctx, agentUnit); err != nil {
+		return fmt.Errorf("install: stopping %s for the rollback: %w", agentUnit, err)
 	}
 	if err := in.step("stopped"); err != nil {
 		return err
@@ -447,8 +473,11 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		if err := s.save(); err != nil {
 			return err
 		}
-		_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
-		startErr := in.Systemd.Start(s.ctx, unitAgent)
+		var startErr error
+		if !in.Layout.darwin() || s.agentPlistPlaced() {
+			_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+			startErr = in.Systemd.Start(s.ctx, agentUnit)
+		}
 		what := s.rec.Result + " (" + reasonOf(err) + ")"
 		if startErr != nil {
 			what += "; starting it again failed: " + startErr.Error()
@@ -482,19 +511,26 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	if err := in.Systemd.DaemonReload(s.ctx); err != nil {
 		return err
 	}
-	_ = in.Systemd.ResetFailed(s.ctx, unitAgent)
-	if err := in.Systemd.Start(s.ctx, unitAgent); err != nil {
-		return err
+	var herr error
+	if !in.Layout.darwin() || s.agentPlistPlaced() {
+		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		if err := in.Systemd.Start(s.ctx, agentUnit); err != nil {
+			return err
+		}
+		if err := in.step("rollback started"); err != nil {
+			return err
+		}
+		herr = s.health(target, p.OldConnected)
 	}
-	if err := in.step("rollback started"); err != nil {
-		return err
-	}
-	herr := s.health(target, p.OldConnected)
 	s.rec.Pending = nil
 	if herr != nil {
 		s.rec.Result = fmt.Sprintf("update to %s failed (%s); the rollback to %s failed too (%s)", failed, reason, target, reasonOf(herr))
 		_ = s.save()
-		return refuse(ErrRollbackFailed, s.rec.Result, "see journalctl --user -u lem-agent.service")
+		hint := "see journalctl --user -u lem-agent.service"
+		if in.Layout.darwin() {
+			hint = "see the agent's log, " + in.Layout.AgentLog()
+		}
+		return refuse(ErrRollbackFailed, s.rec.Result, hint)
 	}
 	s.pruneUnits()
 	if manual {
@@ -570,7 +606,7 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 	if err := s.checkVersion(prev); err != nil {
 		return err
 	}
-	agent, err := in.Systemd.Show(ctx, unitAgent)
+	agent, err := in.Systemd.Show(ctx, in.Layout.agentUnit())
 	if err != nil {
 		return err
 	}

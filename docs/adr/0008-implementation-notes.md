@@ -83,6 +83,8 @@ agent does not embed.
 
 ## Phase 1 limits (refused with "not on macOS yet", `ErrNotOnMacOS`)
 
+*Lifted by phase 2 (below), except linger, which macOS does not have.*
+
 `lem update` in every form (also `--check` and `--rollback`), `lem install` over another installed
 version (an update), `lem uninstall` typed in a Lem terminal (it would end its own terminal), linger.
 The way to a new version until phase 2: `lem uninstall --yes`, then `install.sh` (the state
@@ -116,3 +118,99 @@ It cannot show: TCC prompts or EPERM for a pane (the image has SIP off and pre-g
 Access), the Local Network alert, Background Items as a user sees them, a logout, a reboot, or an
 agent connected to a real control plane (none on the runner yet: phase 3). Those stay on P1.10's
 manual checklist.
+
+# Phase 2: update, rollback, uninstall parity
+
+Branch `feat/macos-phase2` (P2.1 to P2.5, and V1 to V3 of review macos-installer-1). Linux takes
+every old branch: each new one is behind `Layout.darwin()`, and the names the Linux code passes are
+the same strings as before (`in.Layout.agentUnit()` is `lem-agent.service` there).
+
+## What is where
+
+| ADR task | Code |
+|---|---|
+| P2.1 health | `health.go`: the same loop over launchd's `Show` (a PID, `Host.Exe` under `V/`, the PID unchanged for 20 s, `status.json`'s pid when the old agent was connected). On darwin a row without a PID and last status 3 is "revoked" only with the agent's own record, the state directory's `revoked` file (`agentstate.go` `revokedOnDisk`); status 3 without it is a crash loop and fails at 60 s |
+| P2.2 update | `update.go`: the phase-1 refusal is gone, and so is `lem install`'s over another version. `finishUpdate` treats a placed `gg.lem.agent.plist` as the enabled agent; `placeUnits` re-renders it with the rest once it exists (it names `V/lem`), and `Restart` is launchd's bootout, polled until `print` exits 113, then bootstrap. `restartTerminals` restarts `gg.lem.tmux` only with `--restart-terminals`; otherwise the note says "next login, or lem update --restart-terminals" |
+| P2.2 rollback | `update.go` `rollback`: §6.7's five steps through the same code: `Stop` (bootout, waited for), the floor, failed mark and `current` back, `placeUnits(target, …, failed)` (the previous version's plist, naming its own `lem`), `Start` (bootstrap) and the health check. A machine never enrolled has no agent plist, and nothing is started. The "rollback failed" hint names the agent log |
+| P2.3 inside Lem | `macos.go` `insideLemDarwin`: `TMUX` naming the Lem socket, or an ancestor (`DarwinHost.Ancestors`, `kern.proc.pid` `e_ppid`) that is the `gg.lem.tmux` or `gg.lem.agent` row's PID. Unreadable rows or ancestry count as inside: the re-run outside is safe from anywhere |
+| P2.3 detached re-run | `cmd/lem/supervisor_darwin.go` `detachedLaunchd.RunTransient` → `spawnDetached`: `Setsid`, stdin `/dev/null`, output to a new 0600 file (`O_EXCL\|O_NOFOLLOW`), `TMUX` and `TMUX_PANE` removed, not waited for. `uninstall.go` `reRun` prints `tail -f <log>` |
+| P2.4 status | `status.go` `DarwinReport`: both jobs' rows (running with PID, loaded and not running with the last status or signal, not loaded), the lifetime line, the agent log. `cmd/lem` `platformStatus` prints it after `Report`, whose interrupted-update check already goes through `Host.Exe` |
+| P2.5 launchd fake | `installtest.Systemd.Launchd`: loaded is bootstrapped; a bootstrap needs the plist and runs the program it names (not `current/lem`); `Stop`/`Restart` boot out; `EnableNow` leaves a loaded job alone; no "failed", start limit or restart counter; an exited agent is a row without a PID. `macMachine` turns it on, so the phase-1 tests run over it too |
+| V1 | `install.go`: the tmux plist is taken back after a failed bootstrap when no file was there before this run (`Lstat` before any placement), on a repair or an update as on a first install |
+| V2 | `lem-release verify` refuses an `install.sh` without the line `\tmacos_builds=no` while `DarwinReleased` is false (`TestDarwinGateInstallScript`) |
+| V3 | `TestDarwinGateOwnersAgree` reads `scripts/release/package.sh` (now in the go-test image's context) and requires exactly `DARWIN_IN_RELEASE=0` while `DarwinReleased` is false, `=1` once true |
+
+## Decisions and deviations from the ADR text
+
+- **The re-run's log is `~/Library/Logs/lem-<command>-<unix time>.log`**, not
+  `~/.local/state/lem/<name>.log` (§6.1). The state directory is the agent's, and the installer never
+  writes there (ADR-0005 §6.5); `lem uninstall --purge-state`, the very command being re-run, renames
+  it while the re-run writes, so the printed path would be wrong. `~/Library/Logs` is the user's log
+  directory on every Mac (Console.app shows it), nothing of Lem's removes it, and so the log of an
+  uninstall outlives the uninstall, as the journal does on Linux.
+- **The spawn is in `cmd/lem`**, wrapping the launchd `Systemd`: nothing below main executes a
+  command (`TestNoEnvironmentOrExecBelowMain`). `launchd.RunTransient` itself returns an error.
+- **The re-run must know it is outside.** Its parent, the `lem` typed in the pane, may not have exited
+  when the re-run checks its ancestry, which then still reaches the tmux job; `TMUX` is removed but
+  ancestry alone would re-run it again, forever. `DarwinHost.Detached` (the process leads its own
+  session, `getsid(0)` is its PID, and has no controlling terminal, `e_tdev` is `NODEV`) comes first:
+  that is exactly what `setsid` made, and what neither a pane's SIGHUP nor launchd's bootout of the
+  tmux job reaches. A command typed in a pane never leads its session (the shell does). Not
+  covered: `exec lem uninstall` typed in a pane makes `lem` the session leader, but it keeps the
+  pane's terminal, so it is not detached and is re-run as it should be.
+- **"Revoked" needs the agent's record**, as §6.7 says ("only when the agent's own status.json or log
+  says so"). The `revoked` file is used, not `status.json`: it is the agent's durable record
+  (`devstate.RevokedFile`), written before the exit, while `status.json` is a report another start
+  may overwrite.
+- **The agent plist is placed by an update only where it was placed before.** §6.7 says "place
+  `gg.lem.agent.plist` (with `V/lem`)"; on a machine installed with `--no-enroll` there is none, and
+  placing one would enable an agent that cannot run (review macos-installer-1, S2). Such an update
+  restarts nothing, and its rollback starts nothing.
+- **`lem status` runs `launchctl list`** (read only) for §6.8's rows; `Report` stays free of commands
+  and the darwin lines come from `DarwinReport` over the `Systemd` interface.
+- **The health check is the Linux loop unchanged** but for the revoked case and a reason text: launchd's
+  `Show` already maps the row (no "failed", `NRestarts` 0), so PID churn resets the 20 s and a crash
+  loop takes the full 60 s, as §6.7 expects.
+
+## What the macOS job adds (`e2e/macos/install-test.sh`)
+
+On the `--no-enroll` machine: `install.sh` of v0.2.0 over v0.1.0 is an update (no agent plist, the
+tmux PID unchanged); `lem uninstall --yes` typed in a Lem pane with `TMUX` unset re-runs detached,
+the pane ends with the terminal server, and the re-run's log in `~/Library/Logs` ends with
+"Lem is uninstalled". On the enrolled machine: `lem update --from v0.2.0` while every 0.2.0 agent is
+SIGKILLed as it appears fails its health check and rolls back (current 0.1.0, the plist and the
+running process 0.1.0/lem, the tmux PID unchanged); the update again is healthy (0.2.0/lem in the
+plist and in `ps`); `lem status` shows both rows with their PIDs; `lem update --rollback` returns to
+0.1.0; only `--restart-terminals` gives `gg.lem.tmux` a new PID.
+
+## After review macos-phase2-1
+
+- **S1:** `lem-release verify` requires that `install.sh` has exactly one line naming
+  `macos_builds=`, and that it is `\tmacos_builds=no`, while `DarwinReleased` is false. A `no` line
+  followed by a `yes` one, `${macos_builds=…}`, or a second `no` line is refused
+  (`TestDarwinGateInstallScript`).
+- **S2:** three controls get tests that fail without them:
+  - the 20 s PID stability (`TestMacHealthNeedsAStablePID`, with a fake agent that KeepAlive
+    respawns every 10 s, `installtest.Agent.RespawnEvery`);
+  - the job's process being the new `V/lem` (`TestMacHealthNeedsTheNewVersion`, where the new job
+    reads as 0.2.0's binary);
+  - "inside Lem" when `launchctl list` cannot be read (`TestMacInsideLemReRunsDetached/list`,
+    `installtest.Systemd.ShowErr`).
+- **N1:** `DarwinHost.Detached` also requires that none of fds 0-2 is a pipe or a socket. The re-run
+  has `/dev/null` and a log file there. A terminal-less session leader whose output is a pipe into
+  something the bootout ends is no longer taken as outside, and falls through to `TMUX` and
+  ancestry. `TestDarwinHostAncestry` runs a setsid child with stdout a pipe, which must not read as
+  detached.
+- **N3:** the next re-run removes re-run logs older than 30 days (`cmd/lem/rerunlog.go`): only regular
+  files named `lem-<word>-<digits>.log` in that directory (`TestPruneReRunLogs`, in the Linux lane).
+- **N4:** a failed bootstrap reads `launchctl print-disabled gui/<uid>` (read only, and only then). If
+  the label is listed `=> disabled` (`=> true` before macOS 13), the error says the job is turned off
+  in Login Items and how to turn it on, and so does the update's rollback reason
+  (`TestLaunchdBootstrapSaysDisabled`). Not verified on a Mac: that turning "lem" off in Login Items
+  shows in `print-disabled`, and the exit status of such a bootstrap. Both go on P1.10's manual
+  checklist. Any other answer adds nothing to the error.
+- **N5:** `TestDarwinGateOwnersAgree` binds every assignment of `DARWIN_IN_RELEASE`, indented,
+  `export`ed or `readonly`. It stays a consistency check: the gate is `verify`'s refusal of a darwin
+  tarball.
+- **N2, N6:** left as notes. `O_NOFOLLOW` beside `O_EXCL` is belt and braces. `lem status`'s
+  interrupted-update line uses `status.json`'s PID, as on Linux.

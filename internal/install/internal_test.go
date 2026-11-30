@@ -237,7 +237,7 @@ func TestInsideLem(t *testing.T) {
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/not-lem-tmux.service\n": false,
 	} {
 		in := &Installer{Host: cgroupHost(cg)}
-		if in.insideLem() != want {
+		if in.insideLem(context.Background()) != want {
 			t.Errorf("%q: %v", cg, !want)
 		}
 	}

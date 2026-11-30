@@ -99,8 +99,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 	}
 	agentUnitChanged := false
-	if cur != "" && cur != v && in.Layout.darwin() {
-		return errUpdateNotOnMacOS(cur, v)
+	// macOS: whether this run places gg.lem.tmux.plist where there was none,
+	// so that a failed bootstrap takes back only a plist this run placed
+	// (review macos-installer-1, V1), also on a repair or an update.
+	tmuxPlistFresh := false
+	if in.Layout.darwin() {
+		_, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), plistTmux))
+		tmuxPlistFresh = errors.Is(err, os.ErrNotExist)
 	}
 	if cur != "" && cur != v {
 		// Over another installed version this is an update (§8), and then
@@ -169,9 +174,10 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		in.say("macOS may now say \"Background Items Added\": Lem's LaunchAgents appear in System Settings > General > Login Items as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem.")
 	}
 	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
-		if in.Layout.darwin() && cur == "" {
-			// A placed plist loads at the next login: a fresh install that
-			// could not start it takes it back (S1).
+		if tmuxPlistFresh {
+			// A placed plist loads at the next login: a run that placed it
+			// and could not start it takes it back (S1, V1). One that was
+			// there before this run is left: it is not this run's to remove.
 			s.unplace(plistTmux)
 		}
 		return err

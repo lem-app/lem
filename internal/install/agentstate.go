@@ -105,6 +105,21 @@ func (in *Installer) status() (agentStatus, bool) {
 	return st, ok && err == nil
 }
 
+// revokedFile is the agent's durable record that its owner removed the
+// machine (devstate.RevokedFile): it writes it before exiting with status 3.
+const revokedFile = "revoked"
+
+// revokedOnDisk reports that record, read as a regular file.
+func (in *Installer) revokedOnDisk() bool {
+	d, err := openDir(in.Layout.StateDir())
+	if err != nil {
+		return false
+	}
+	defer d.close()
+	_, ok, err := d.readFile(revokedFile, 4<<10)
+	return ok && err == nil
+}
+
 // connected reports whether status.json says the agent running as this
 // unit's MainPID is connected. The pid decides: a killed agent's stale
 // "connected" names its own pid, never the new MainPID (§8.4). status.json's

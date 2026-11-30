@@ -187,12 +187,37 @@ func (l *launchd) bootstrap(ctx context.Context, label, unit string) error {
 		return err
 	}
 	if code != 0 {
+		err := lcErr(args, code, errOut)
 		if code == lcIOError {
-			return fmt.Errorf("%w (exit 5: %s is loaded, or not gone yet)", lcErr(args, code, errOut), label)
+			err = fmt.Errorf("%w (exit 5: %s is loaded, or not gone yet)", err, label)
 		}
-		return lcErr(args, code, errOut)
+		if l.disabled(ctx, label) {
+			err = fmt.Errorf("%w; %s is turned off for this user (System Settings > General > Login Items, or launchctl disable): turn it on there, or run launchctl enable %s, then run lem install again", err, label, l.target(label))
+		}
+		return err
 	}
 	return nil
+}
+
+// disabled reports whether `launchctl print-disabled gui/<uid>` lists the
+// label as disabled (review macos-phase2-1, N4): an agent turned off in
+// Login Items is not bootstrapped, and the failure should say why. Read
+// only, and only to word an error: an unreadable or unknown answer is "not
+// disabled". The output is not API; the lines read are
+// `"<label>" => disabled` (macOS 13 and later) or `=> true` (before).
+func (l *launchd) disabled(ctx context.Context, label string) bool {
+	out, _, code, err := l.launchctl(ctx, "print-disabled", l.domain())
+	if err != nil || code != 0 {
+		return false
+	}
+	for _, ln := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(ln), "=>")
+		if ok && strings.TrimSpace(k) == `"`+label+`"` {
+			v = strings.TrimSpace(v)
+			return v == "disabled" || v == "true"
+		}
+	}
+	return false
 }
 
 // EnableNow bootstraps the job unless it is loaded; a loaded job is left
@@ -387,7 +412,10 @@ func (l *launchd) SetLinger(context.Context, bool) error {
 	return fmt.Errorf("launchd: linger: %w (Lem runs while you are logged in, ADR-0008 §6.3)", ErrNotOnMacOS)
 }
 
-// RunTransient is ADR-0008 phase 2 (a detached re-run with setsid).
-func (l *launchd) RunTransient(context.Context, string, []string) error {
-	return fmt.Errorf("launchd: a re-run outside the terminal server: %w yet (ADR-0008 phase 2)", ErrNotOnMacOS)
-}
+// errNoTransient: launchd has no transient job. The re-run outside the
+// terminal server is a process of its own session (setsid) with its output
+// in a log file (ADR-0008 §6.1), which cmd/lem's darwin supervisor starts:
+// nothing below main executes a command.
+var errNoTransient = errors.New("launchd: no transient jobs; the detached re-run is cmd/lem's")
+
+func (l *launchd) RunTransient(context.Context, string, []string) error { return errNoTransient }

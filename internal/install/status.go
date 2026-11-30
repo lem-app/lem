@@ -16,9 +16,11 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/lem-app/lem/internal/release"
 )
@@ -61,4 +63,32 @@ func Report(l Layout, h Host, agentPID int) []string {
 		}
 	}
 	return lines
+}
+
+// DarwinReport is what lem status adds on macOS (ADR-0008 §6.8): the two
+// jobs' rows of launchctl list (read only: loaded or not, PID, last exit
+// status), the lifetime line in place of linger, and the agent's log.
+// Report's interrupted-update check already goes through Host.Exe
+// (kern.procargs2 on macOS).
+func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
+	lines := []string{"launchd (gui domain of this user):"}
+	for _, u := range []string{plistAgent, plistTmux} {
+		label := strings.TrimSuffix(u, ".plist")
+		st, err := sys.Show(ctx, u)
+		switch {
+		case err != nil:
+			lines = append(lines, fmt.Sprintf("  %s: unknown (%v)", label, err))
+		case st.LoadState != "loaded":
+			lines = append(lines, fmt.Sprintf("  %s: not loaded", label))
+		case st.MainPID > 0:
+			lines = append(lines, fmt.Sprintf("  %s: running, pid %d", label, st.MainPID))
+		case st.ExecMainCode == 2:
+			lines = append(lines, fmt.Sprintf("  %s: loaded, not running (last killed by signal %d)", label, st.ExecMainStatus))
+		default:
+			lines = append(lines, fmt.Sprintf("  %s: loaded, not running (last exit status %d)", label, st.ExecMainStatus))
+		}
+	}
+	return append(lines,
+		"  Lem runs while you are logged in to this Mac (macOS has no linger)",
+		"  agent log: "+l.AgentLog())
 }

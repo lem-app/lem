@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package install_test
+
+import (
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/install/installtest"
+	"github.com/lem-app/lem/internal/release/releasetest"
+)
+
+// ADR-0008 phase 2 over the launchd fake (installtest Launchd): update,
+// its health check and rollback (P2.1, P2.2), the detached re-run and
+// "inside Lem" by ancestry (P2.3), lem status's macOS lines (P2.4).
+
+const (
+	agentPlist = "gg.lem.agent.plist"
+	tmuxPlist  = "gg.lem.tmux.plist"
+)
+
+// macInstalled is a Mac with version v installed, enrolled and healthy.
+func macInstalled(t *testing.T, v string) (*installtest.Machine, *install.Installer) {
+	t.Helper()
+	m, in := macMachine(t)
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, v), CP: cp}); err != nil {
+		t.Fatalf("install %s: %v\n%s", v, err, m.Lines())
+	}
+	return m, in
+}
+
+func macReleaseT(m *installtest.Machine, v string, tpl releasetest.Templates) string {
+	return m.Release(releasetest.Spec{Version: v, OS: "darwin", Templates: tpl})
+}
+
+// plistProgram is ProgramArguments[0] of the placed agent plist.
+func plistProgram(t *testing.T, m *installtest.Machine) string {
+	t.Helper()
+	p := m.Read("Library/LaunchAgents/" + agentPlist)
+	_, rest, ok := strings.Cut(p, "<array><string>")
+	if !ok {
+		t.Fatalf("no ProgramArguments in:\n%s", p)
+	}
+	prog, _, _ := strings.Cut(rest, "</string>")
+	return prog
+}
+
+// tmuxUntouched: the terminal server was neither booted out nor restarted.
+func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
+	t.Helper()
+	if m.Sys.PID(tmuxPlist) != pid || m.Sys.Contains("restart "+tmuxPlist) || m.Sys.Contains("stop "+tmuxPlist) || m.Sys.Contains("disable --now "+tmuxPlist) {
+		t.Fatalf("gg.lem.tmux was restarted (pid %d, was %d): %v", m.Sys.PID(tmuxPlist), pid, m.Sys.Calls)
+	}
+}
+
+// P2.2: lem update on macOS. The agent's plist is re-rendered to name the
+// new V/lem and the agent job booted out and bootstrapped (launchd runs
+// the plist's program, not current/lem, so an update that left the old
+// plist would keep running the old version and fail its health check).
+// gg.lem.tmux is never restarted, though tmux.conf changed: that waits for
+// the next login or --restart-terminals, which restarts it.
+func TestMacUpdate(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	tmuxPID := m.Sys.PID(tmuxPlist)
+	next := releasetest.DarwinTemplates()
+	next.Conf = "set -s exit-empty off\nset -g history-limit 20000\n"
+	m.Out.Reset()
+	if err := in.Update(ctx, install.UpdateOptions{From: macReleaseT(m, "0.3.0", next)}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.3.0" || link(t, lib(m, "previous")) != "0.2.0" || m.Sys.Running() != "0.3.0" {
+		t.Fatalf("current %s previous %s running %s\n%s", link(t, lib(m, "current")), link(t, lib(m, "previous")), m.Sys.Running(), m.Lines())
+	}
+	if got := plistProgram(t, m); got != lib(m, "0.3.0/lem") {
+		t.Fatalf("the agent plist runs %s", got)
+	}
+	if !m.Sys.Contains("restart " + agentPlist) {
+		t.Fatalf("the agent job was not booted out and in: %v", m.Sys.Calls)
+	}
+	if !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
+		t.Fatal("the new tmux.conf was not placed")
+	}
+	tmuxUntouched(t, m, tmuxPID)
+	if out := m.Lines(); !strings.Contains(out, "terminal server restart pending") || !strings.Contains(out, "lem update --restart-terminals") {
+		t.Fatalf("no pending note:\n%s", out)
+	}
+	r := record(t, m)
+	if r.Pending != nil || r.Result != "" || !r.has(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)) {
+		t.Fatalf("record %+v", r)
+	}
+	// lem install over another version is the same update.
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.4.0")}); err != nil {
+		t.Fatalf("install over 0.3.0: %v\n%s", err, m.Lines())
+	}
+	if m.Sys.Running() != "0.4.0" || plistProgram(t, m) != lib(m, "0.4.0/lem") {
+		t.Fatalf("running %s, plist %s", m.Sys.Running(), plistProgram(t, m))
+	}
+	tmuxUntouched(t, m, tmuxPID)
+	// --restart-terminals (non-interactive: the flag is the answer).
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.4.0"), RestartTerminals: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Sys.Contains("restart "+tmuxPlist) || m.Sys.PID(tmuxPlist) == tmuxPID || m.Sys.PID(tmuxPlist) == 0 {
+		t.Fatalf("--restart-terminals did not restart gg.lem.tmux: %v", m.Sys.Calls)
+	}
+}
+
+// P2.1, P2.2, the control: an update whose agent never becomes healthy
+// (launchd's crash loop: a row without a PID, respawned) is rolled back
+// within the health check's 60 s: the agent booted out (waited for), the
+// version marked failed, current switched back, the previous version's
+// plist re-rendered with its own lem, bootstrapped and checked healthy.
+func TestMacUpdateRollsBack(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	tmuxPID := m.Sys.PID(tmuxPlist)
+	old := m.Read("Library/LaunchAgents/" + agentPlist)
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		return installtest.Agent{Connects: true, CrashLoop: v == "0.3.0"}
+	})
+	start := m.Clock.Now()
+	m.Out.Reset()
+	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "rolled back to 0.2.0") {
+		t.Fatalf("an unhealthy update: %v\n%s", err, m.Lines())
+	}
+	if took := m.Clock.Now().Sub(start); took < 60*time.Second {
+		t.Fatalf("the health check gave up after %s, before its 60 s", took)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" || plistProgram(t, m) != lib(m, "0.2.0/lem") {
+		t.Fatalf("not rolled back: current %s running %s plist %s", link(t, lib(m, "current")), m.Sys.Running(), plistProgram(t, m))
+	}
+	if got := m.Read("Library/LaunchAgents/" + agentPlist); got != old {
+		t.Fatalf("the previous version's plist was not re-rendered:\n%s", got)
+	}
+	if i, j := lastIndex(m.Sys.Calls, "stop "+agentPlist), lastIndex(m.Sys.Calls, "start "+agentPlist); i < 0 || j < i {
+		t.Fatalf("no bootout before the rollback's bootstrap: %v", m.Sys.Calls)
+	}
+	if _, err := os.Stat(lib(m, "0.3.0/lem")); err != nil {
+		t.Fatal("the failed version was not kept for diagnosis")
+	}
+	r := record(t, m)
+	if !r.Versions["0.3.0"].Failed || r.Pending != nil || !strings.Contains(r.Result, "rolled back") {
+		t.Fatalf("record %+v", r)
+	}
+	tmuxUntouched(t, m, tmuxPID)
+
+	// The rollback target failing too is reported, with where to look.
+	m2, in2 := macInstalled(t, "0.2.0")
+	m2.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{CrashLoop: true} })
+	err = in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
+	if !errors.Is(err, install.ErrRollbackFailed) || !strings.Contains(err.Error(), filepath.Join(m2.Home, ".local/state/lem/agent.log")) {
+		t.Fatalf("a failed rollback: %v", err)
+	}
+}
+
+// P2.1: a revoked agent exits 3 and launchd respawns it, so the row reads
+// "- 3". With the agent's own record (the state directory's revoked file)
+// that is reported and not rolled back; status 3 without it is a crash
+// loop like any other and is rolled back.
+func TestMacRevokedDuringUpdate(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{ExitStatus: 3, OnStart: func(state string, _ int) {
+				if err := os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked by the control plane (4010)\n"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); !errors.Is(err, install.ErrRevoked) {
+		t.Fatalf("revoked: %v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.3.0" || plistProgram(t, m) != lib(m, "0.3.0/lem") {
+		t.Fatal("a revocation was rolled back")
+	}
+
+	m2, in2 := macInstalled(t, "0.2.0")
+	m2.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{ExitStatus: 3}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	err := in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || link(t, lib(m2, "current")) != "0.2.0" {
+		t.Fatalf("status 3 without the agent's record was taken as revoked: %v", err)
+	}
+}
+
+// P2.1 (review macos-phase2-1, S2): launchd has no restart counter, so a
+// respawn shows only as a new PID. An agent that holds a PID but is
+// respawned every 10 s (each run connected) never holds one for 20 s, and
+// the update is rolled back.
+func TestMacHealthNeedsAStablePID(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{Connects: true, RespawnEvery: 10 * time.Second}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "kept restarting") || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("an agent respawning every 10 s passed the health check: %v", err)
+	}
+}
+
+// P2.1 (review macos-phase2-1, S2): the job's process must be the new
+// version's V/lem (kern.procargs2). launchd runs what the plist names,
+// so an agent that comes up healthy but is another version's binary
+// (a stale plist, a link moved) fails the check and is rolled back.
+func TestMacHealthNeedsTheNewVersion(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{Connects: true, OnStart: func(_ string, pid int) { m.Host.Exes[pid] = lib(m, "0.2.0/lem") }}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "not version 0.3.0") || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("an agent running 0.2.0/lem passed as 0.3.0: %v", err)
+	}
+}
+
+// lem update --rollback on macOS: previous's plist, bootstrapped and
+// healthy; the terminal server untouched.
+func TestMacRollbackCmd(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	tmuxPID := m.Sys.PID(tmuxPlist)
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" || plistProgram(t, m) != lib(m, "0.2.0/lem") {
+		t.Fatalf("current %s running %s plist %s", link(t, lib(m, "current")), m.Sys.Running(), plistProgram(t, m))
+	}
+	tmuxUntouched(t, m, tmuxPID)
+}
+
+// An update of a Mac that was never enrolled places no agent plist (it
+// would be an enabled agent, S2) and starts nothing; tmux is left alone.
+func TestMacUpdateNotEnrolled(t *testing.T) {
+	m, in := macMachine(t)
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatal(err)
+	}
+	tmuxPID := m.Sys.PID(tmuxPlist)
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)); err == nil {
+		t.Fatal("an update placed the agent plist of a machine never enrolled")
+	}
+	if link(t, lib(m, "current")) != "0.3.0" || m.Sys.Contains("restart "+agentPlist) || m.Sys.Contains("start "+agentPlist) {
+		t.Fatalf("current %s, calls %v", link(t, lib(m, "current")), m.Sys.Calls)
+	}
+	tmuxUntouched(t, m, tmuxPID)
+	// --rollback: nothing to start either.
+	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("--rollback: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)); err == nil || m.Sys.Contains("start "+agentPlist) {
+		t.Fatal("a rollback of a machine never enrolled started an agent")
+	}
+}
+
+// V1 (review macos-installer-1): a run whose bootstrap of gg.lem.tmux fails
+// takes the tmux plist back when this run placed it, also on a repair (the
+// first run's take-back left current and V/ in place); a plist that was
+// there before this run is left: it is not this run's to remove.
+func TestMacTmuxTakeBack(t *testing.T) {
+	la := filepath.Join("Library", "LaunchAgents", tmuxPlist)
+	t.Run("placed", func(t *testing.T) {
+		m, in := macMachine(t)
+		from := macRelease(m, "0.2.0")
+		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+			t.Fatal(err)
+		}
+		// Unloaded and its plist gone (a user's launchctl bootout and rm).
+		if err := m.Sys.Stop(ctx, tmuxPlist); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(m.Home, la)); err != nil {
+			t.Fatal(err)
+		}
+		m.Sys.BootstrapErr = map[string]error{tmuxPlist: errors.New("launchctl bootstrap exited 5")}
+		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); err == nil {
+			t.Fatal("a failed bootstrap passed")
+		}
+		if _, err := os.Lstat(filepath.Join(m.Home, la)); err == nil {
+			t.Fatal("the repair run left the tmux plist it placed to the next login")
+		}
+	})
+	t.Run("before", func(t *testing.T) {
+		m, in := macMachine(t)
+		from := macRelease(m, "0.2.0")
+		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+			t.Fatal(err)
+		}
+		if err := m.Sys.Stop(ctx, tmuxPlist); err != nil {
+			t.Fatal(err)
+		}
+		before := m.Read(la)
+		m.Sys.BootstrapErr = map[string]error{tmuxPlist: errors.New("launchctl bootstrap exited 5")}
+		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); err == nil {
+			t.Fatal("a failed bootstrap passed")
+		}
+		if m.Read(la) != before || before == "" {
+			t.Fatal("a tmux plist that was there before this run was taken back")
+		}
+	})
+}
+
+// The agent's take-back (S2) likewise: a plist that was there before this
+// run (an enrolled machine's) is not removed when the agent is unhealthy.
+func TestMacAgentTakeBack(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+		t.Fatal(err)
+	}
+	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} })
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if m.Read("Library/LaunchAgents/"+agentPlist) == "" {
+		t.Fatal("an agent plist that was there before this run was taken back")
+	}
+}
+
+// P2.3: typed in a Lem terminal, uninstall and update --restart-terminals
+// continue detached (RunTransient, a setsid re-run in cmd/lem) and this
+// process changes nothing. "In a Lem terminal" is TMUX naming the Lem
+// socket, or, with TMUX unset or rewritten, an ancestor that is the
+// gg.lem.tmux or gg.lem.agent job's PID (review macos-installer-1, N5).
+func TestMacInsideLemReRunsDetached(t *testing.T) {
+	sock := func(m *installtest.Machine) string { return filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0" }
+	for name, inside := range map[string]func(m *installtest.Machine, in *install.Installer){
+		"tmux": func(m *installtest.Machine, in *install.Installer) { in.Env["TMUX"] = sock(m) },
+		"pane": func(m *installtest.Machine, _ *install.Installer) {
+			m.Host.Parents = []int{7001, 7000, m.Sys.PID(tmuxPlist), 50}
+		},
+		"agent":  func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(agentPlist), 50} },
+		"unread": func(m *installtest.Machine, _ *install.Installer) { m.Host.ParentsErr = errors.New("kern.proc: EPERM") },
+		// launchctl list unreadable (its format changed): inside, fail safe
+		// (review macos-phase2-1, S2).
+		"list": func(m *installtest.Machine, _ *install.Installer) {
+			m.Sys.ShowErr = map[string]error{tmuxPlist: errors.New("launchctl list printed something other than its table")}
+		},
+		"other": func(m *installtest.Machine, in *install.Installer) {
+			in.Env["TMUX"] = "/private/tmp/tmux-501/default,99,0"
+			m.Host.Parents = []int{m.Sys.PID(tmuxPlist)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, in := macInstalled(t, "0.2.0")
+			inside(m, in)
+			before := m.Snapshot()
+			calls := len(m.Sys.Calls)
+			m.Out.Reset()
+			if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			if len(m.Sys.Transient) != 1 || m.Sys.Transient[0][0] != in.Self || !slices.Equal(m.Sys.Transient[0][1:], []string{"uninstall", "--yes"}) {
+				t.Fatalf("transient %v", m.Sys.Transient)
+			}
+			if !maps.Equal(before, m.Snapshot()) {
+				t.Fatal("the in-terminal process removed something")
+			}
+			for _, c := range m.Sys.Calls[calls:] {
+				if !strings.HasPrefix(c, "transient ") {
+					t.Fatalf("the in-terminal process ran %q", c)
+				}
+			}
+			logs := filepath.Join(m.Home, "Library", "Logs", "lem-uninstall-")
+			if out := m.Lines(); !strings.Contains(out, "tail -f "+logs) || !strings.Contains(out, "detached") {
+				t.Fatalf("output:\n%s", out)
+			}
+		})
+	}
+	// update --restart-terminals, after the yes here.
+	m, in := macInstalled(t, "0.2.0")
+	in.Env["TMUX"] = sock(m)
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
+	from := macRelease(m, "0.3.0")
+	if err := in.Update(ctx, install.UpdateOptions{From: from, RestartTerminals: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Sys.Transient) != 1 || !slices.Equal(m.Sys.Transient[0][1:], []string{"update", "--from", from, "--restart-terminals"}) {
+		t.Fatalf("transient %v", m.Sys.Transient)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatal("the in-terminal process updated")
+	}
+}
+
+// P2.3, the control that ends the re-run: the detached process itself
+// (setsid, no terminal) is outside, though TMUX was inherited and its
+// parent, the pane's lem, may not have exited yet. It uninstalls; without
+// the check it would re-run itself forever.
+func TestMacDetachedReRunProceeds(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	in.Env["TMUX"] = filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0"
+	m.Host.Parents = []int{9000, 8999, m.Sys.PID(tmuxPlist)}
+	m.Host.IsDetached = true
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if len(m.Sys.Transient) != 0 {
+		t.Fatalf("the detached re-run re-ran itself: %v", m.Sys.Transient)
+	}
+	if !m.Sys.Contains("disable --now "+tmuxPlist) || !m.Sys.Contains("disable --now "+agentPlist) {
+		t.Fatalf("calls %v", m.Sys.Calls)
+	}
+	if _, err := os.Lstat(m.L.Lib()); err == nil {
+		t.Fatal("not uninstalled")
+	}
+}
+
+// P2.4: lem status on macOS: both jobs' launchctl list rows, the lifetime
+// line, the agent's log; and the interrupted-update check through
+// Host.Exe (kern.procargs2).
+func TestMacStatus(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
+	for _, want := range []string{
+		"gg.lem.agent: running, pid " + itoa(m.Sys.PID(agentPlist)),
+		"gg.lem.tmux: running, pid " + itoa(m.Sys.PID(tmuxPlist)),
+		"macOS has no linger",
+		"agent log: " + filepath.Join(m.Home, ".local/state/lem/agent.log"),
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("status lacks %q:\n%s", want, lines)
+		}
+	}
+	// A crash-looping agent: loaded, no PID, its last status.
+	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 2} })
+	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: loaded, not running (last exit status 2)") {
+		t.Errorf("status:\n%s", lines)
+	}
+	// The agent running another version than current: the check reads it
+	// through Host.Exe.
+	m.Sys.Behave = nil
+	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+		t.Fatal(err)
+	}
+	pid := m.Sys.PID(agentPlist)
+	m.Host.Exes[pid] = lib(m, "0.1.0/lem")
+	if lines := strings.Join(install.Report(m.L, m.Host, pid), "\n"); !strings.Contains(lines, "the running agent is "+lib(m, "0.1.0/lem")+", not version 0.2.0") {
+		t.Errorf("report:\n%s", lines)
+	}
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: not loaded") || !strings.Contains(lines, "gg.lem.tmux: not loaded") {
+		t.Errorf("status after uninstall:\n%s", lines)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
