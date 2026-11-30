@@ -15,7 +15,11 @@
 
 package live
 
-import "github.com/lem-app/lem/internal/protocol/wire"
+import (
+	"time"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
 
 // LiveSockets is how many sockets a handler is still serving.
 func (h *Hub) LiveSockets() int {
@@ -36,4 +40,11 @@ func (h *Hub) OpRoutes() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.ops)
+}
+
+// SlowUpgrades holds each signaling socket for d between its upgrade and
+// its handler serving it, as a busy control plane might.
+func (h *Hub) SlowUpgrades(d time.Duration) {
+	f := func() { time.Sleep(d) }
+	h.afterUpgrade.Store(&f)
 }

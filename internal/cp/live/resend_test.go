@@ -95,6 +95,21 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	}
 }
 
+// A socket the page sees open hears what is routed to its session from
+// then on: the page sends its operations once the socket opens, and the
+// control plane keeps no result. The hub registers the socket before the
+// upgrade answers, so a handler slow to start serving it loses nothing.
+func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
+	w := setup(t)
+	w.h.Core.Hub.SlowUpgrades(500 * time.Millisecond)
+	sig := w.b.Signal()
+	req := post(t, w, w.b, stopDoc("op-o"))
+	agentResult(w, req, "op-o", "succeeded")
+	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-o" || r.State != "succeeded" {
+		t.Fatalf("result %+v", r)
+	}
+}
+
 // A resend while the operation still runs is answered "running"; the
 // first request's final result then reaches the new socket, and ends the
 // resend's route with it, so nothing more is relayed for the key.
