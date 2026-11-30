@@ -52,19 +52,32 @@ func (Resolver) Kind() resource.UpstreamKind { return resource.UpstreamLoopback 
 
 // Capabilities implements UpstreamResolver: the listener check needs
 // /proc/net/tcp, so the resolver is available only where it can be read.
+// On darwin it needs the pcblist_n table, read and parsed in full.
 func (r Resolver) Capabilities(context.Context) provider.Capabilities {
 	c := provider.Capabilities{Provider: "loopback", Has: map[provider.Capability]bool{}}
 	root := r.ProcRoot
 	if root == "" {
 		root = "/proc"
 	}
-	if _, err := os.Stat(root + "/net/tcp"); err != nil {
+	if err := tablesReadable(root); err != nil {
 		c.Reason = "listener table not readable"
 		return c
 	}
 	c.Available = true
 	c.Has[provider.CapAppLoopback] = true
 	return c
+}
+
+// tablesReadable is the Capabilities check: the system's pcblist_n table
+// parses (darwin), or <root>/net/tcp exists.
+func tablesReadable(root string) error {
+	if root == "/proc" {
+		if _, ok, err := systemTables(); ok {
+			return err
+		}
+	}
+	_, err := os.Stat(root + "/net/tcp")
+	return err
 }
 
 func (Resolver) Validate(u resource.Upstream) error { return resource.ValidateUpstream(u) }

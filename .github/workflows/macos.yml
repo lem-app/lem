@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The minimal macOS job of ADR-0008 phase 1 (§11, P1.9): the darwin unit
+# tests, run natively on a GitHub-hosted macos-15 arm64 VM, against the
+# live kernel. The Linux gate (go.yml) already cross-builds, vets and links
+# the darwin test binaries and runs the darwin parsers over recorded
+# buffers; what only a Mac can show is that the sysctls, `id -P` and the
+# ioctls behave as those parsers assume:
+#
+#   - the net.inet.tcp.pcblist_n listener table (ADR-0004 §4.2 on darwin):
+#     the whole loopback package, guard and upstream included, runs over
+#     the live table, and the SECURE test has a second local user listen
+#     on the app's port, which must be refused foreign_listener;
+#   - LookupAccount (id -P), ReadBootID (kern.bootsessionuuid), the
+#     launchd supervisor default and LEM_TMUX_SOCK; host capabilities
+#     without host.linger; flushInput (TIOCFLUSH); the agent's log file.
+#
+# The first step checks the image property the macOS lane rests on
+# (ADR-0008 §9.2): the job's shell runs as the console user inside its
+# gui/<uid> (Aqua) login session. GitHub does not document it, so a change
+# must fail loudly here.
+#
+# The VM is disposable: the job creates a local user and uses sudo, which
+# it may only do on a GitHub-hosted runner (checked first). The tests run
+# with CGO_ENABLED=0, as the release binary is built.
+#
+# Runs on pushes to the trunk and on PRs that touch darwin-relevant paths
+# (ADR-0008 §12 Q7). No `continue-on-error`: a red gate must be red.
+
+name: macOS
+
+on:
+  # By hand too: the job checks an undocumented image property, worth
+  # re-checking when GitHub ships a new macos-15 image.
+  workflow_dispatch:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+    paths:
+      - '**/*_darwin.go'
+      - '**/*_darwin_test.go'
+      - 'cmd/lem/**'
+      - 'internal/agent/resources/**'
+      - 'internal/install/**'
+      - 'internal/release/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/macos.yml'
+
+# Same policy as go.yml: cancel superseded runs, never on the trunk itself.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  darwin:
+    name: darwin unit tests (macos-15 arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+        run: |
+          set -eu
+          fail() { echo "::error::$*"; exit 1; }
+          [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ] ||
+            fail "not a GitHub-hosted runner: this job creates a user and uses sudo"
+          [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || fail "not darwin/arm64: $(uname -s)/$(uname -m)"
+          [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || fail "running under Rosetta"
+          uid="$(id -u)"
+          echo "sw_vers: $(sw_vers -productVersion) ($(sw_vers -buildVersion)); kernel $(uname -v | sed 's/.*root://')"
+          mgr="$(launchctl managername)"
+          console="$(stat -f %Su /dev/console)"
+          echo "uid=$uid user=$(id -un) managername=$mgr console=$console"
+          [ "$mgr" = Aqua ] || fail "launchctl managername is '$mgr', not Aqua"
+          [ "$console" = "$(id -un)" ] || fail "the console user is '$console', not $(id -un)"
+          launchctl print "gui/$uid" >/dev/null || fail "launchctl print gui/$uid failed: no GUI login domain"
+          asid="$(launchctl print "gui/$uid" | awk '$1 == "asid" && $2 == "=" { print $3; exit }')"
+          sid="$(sudo -n launchctl procinfo "$$" | awk '$1 == "session" && $2 == "id" && $3 == "=" { print $4; exit }')"
+          echo "gui/$uid asid=$asid; this shell's audit session id=$sid"
+          [ -n "$asid" ] && [ "$asid" = "$sid" ] || fail "this shell is not in gui/$uid's audit session ($sid vs $asid)"
+          echo "OK: the job's shell is in gui/$uid (Aqua, audit session $sid)"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          # The toolchain of docker/go.Dockerfile's golang:1.25 image.
+          go-version: '1.25.14'
+          cache: false
+
+      # A second, standard (non-admin) local user, as the owner of the
+      # foreign listener in the SECURE tests (ADR-0008 §6.6, §9.2) and of a
+      # log file the agent must refuse. It has no GUI login and needs none.
+      # Its Full Name holds a colon, which `id -P` prints raw (review
+      # macos-runtime-1 S1).
+      - name: Create the foreign listener's user
+        run: |
+          set -eu
+          sudo -n sysadminctl -addUser lemforeign -fullName "Lem: foreign listener" -password "$(openssl rand -hex 16)" 2>&1
+          id lemforeign
+          id -P lemforeign
+          [ "$(id -u lemforeign)" != "$(id -u)" ]
+          sudo -n -u lemforeign /usr/bin/true
+
+      - name: Darwin tests (live kernel)
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          LEM_TEST_REQUIRE_LIVE: '1'
+          LEM_TEST_FOREIGN_USER: lemforeign
+        run: |
+          set -eu
+          go version
+          # The listener table and the guard: the whole package.
+          go test -count=1 -v ./internal/agent/resources/internal/loopback/
+          # The other darwin readers.
+          go test -count=1 -v -run 'Darwin|SECURE|MasterPasswd|LookupAccountBSD|BootSession|AgentLog' \
+            ./internal/agent/resources/internal/tmux/ ./internal/agent/resources/ ./cmd/lem/

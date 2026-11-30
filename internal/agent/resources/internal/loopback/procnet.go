@@ -34,6 +34,10 @@ type Socket struct {
 	Port  uint16
 	State uint8
 	UID   uint32
+	// V6Only marks a tcp6 row that cannot serve IPv4. Only darwin's table
+	// says so (inp_vflag 0x2 without 0x1); /proc/net/tcp6 does not show
+	// IPV6_V6ONLY, so a Linux row is always false.
+	V6Only bool
 }
 
 // ParseProcNet parses a /proc/net/tcp (v6=false) or tcp6 (v6=true) table.
@@ -107,11 +111,23 @@ func parseHexAddrPort(s string, v6 bool) (netip.Addr, uint16, error) {
 type Tables struct {
 	TCP  []Socket
 	TCP6 []Socket
+	// Darwin marks a table from pcblist_n (ParsePcblist), whose precedence
+	// levels are not XNU's lookup order (FindListener).
+	Darwin bool
 }
 
 // ReadTables reads <procRoot>/net/tcp and tcp6. A missing tcp6 (IPv6
 // disabled) is an empty table; any other error fails.
+//
+// On darwin the system's tables, procRoot "/proc", come from the
+// net.inet.tcp.pcblist_n sysctl instead (ParsePcblist); another procRoot
+// is still read as a /proc directory, which only tests supply.
 func ReadTables(procRoot string) (Tables, error) {
+	if procRoot == "/proc" {
+		if t, ok, err := systemTables(); ok {
+			return t, err
+		}
+	}
 	var t Tables
 	b, err := os.ReadFile(filepath.Join(procRoot, "net", "tcp"))
 	if err != nil {
@@ -143,7 +159,16 @@ var (
 	any4      = netip.IPv4Unspecified()
 	any6      = netip.IPv6Unspecified()
 	mapped127 = netip.MustParseAddr("::ffff:127.0.0.1")
+	mapped0   = netip.MustParseAddr("::ffff:0.0.0.0")
 )
+
+// dualStack matches the tcp6 rows that can serve an IPv4 dial: a
+// dual-stack [::], or an AF_INET6 socket bound to ::ffff:127.0.0.1 or
+// ::ffff:0.0.0.0 (Linux lists both in tcp6; it delivers IPv4 to both), but
+// never a row known to be v6-only (darwin's inp_vflag 0x2).
+func dualStack(s Socket) bool {
+	return !s.V6Only && (s.Addr == any6 || s.Addr == mapped127 || s.Addr == mapped0)
+}
 
 // FindListener applies the §4.2 row-matching rule for a dial to a. Only
 // LISTEN rows on a's port count, and the first precedence level with a
@@ -151,11 +176,23 @@ var (
 //
 //  1. a row with exactly a, in the table for a's family;
 //  2. that family's wildcard (0.0.0.0 in tcp, :: in tcp6);
-//  3. only for IPv4: tcp6 rows for :: or ::ffff:127.0.0.1, because a
+//  3. only for IPv4: tcp6 rows that serve IPv4 (dualStack), because a
 //     dual-stack [::]:P socket serves 127.0.0.1:P but appears only in tcp6.
 //
 // Several rows at the winning level with different UIDs (SO_REUSEPORT)
-// are ambiguous.
+// are ambiguous. That is Linux's whole rule: its listener lookup follows
+// these levels (exact IPv4, then AF_INET, then AF_INET6 wildcards), and a
+// reuseport group is one UID.
+//
+// A darwin table (Tables.Darwin) adds one: for an IPv4 dial, a winner is
+// ambiguous when any row at the two wildcard levels that serves IPv4 has
+// another UID, whichever level won. XNU's order among wildcard sockets is
+// not the table's (an AF_INET6 socket on ::ffff:0.0.0.0 is a tcp row at
+// level 2 but competes with [::]), and another user may join a wildcard
+// port with SO_REUSEPORT (review macos-runtime-1 N1). A v6-only [::] is
+// ignored there: it never gets an IPv4 connection, and anyone may bind
+// one beside an IPv4 listener (review V1). On Linux the same check would
+// be only that lever: /proc/net/tcp6 cannot tell a v6-only [::] apart.
 func FindListener(t Tables, a netip.AddrPort) Listener {
 	addr := a.Addr()
 	fam, wildcard := t.TCP, any4
@@ -168,7 +205,7 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 	}
 	tables := [][]Socket{fam, fam}
 	if addr.Is4() {
-		levels = append(levels, func(s Socket) bool { return s.Addr == any6 || s.Addr == mapped127 })
+		levels = append(levels, dualStack)
 		tables = append(tables, t.TCP6)
 	}
 	for i, match := range levels {
@@ -183,8 +220,28 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 			l.Found, l.UID = true, s.UID
 		}
 		if l.Found {
+			if t.Darwin && addr.Is4() && wildcardOther(t, a.Port(), l.UID) {
+				l.Ambiguous = true
+			}
 			return l
 		}
 	}
 	return Listener{}
+}
+
+// wildcardOther reports a LISTEN row on port at an IPv4 dial's wildcard
+// levels that serves IPv4 (0.0.0.0 in tcp, dualStack in tcp6) and whose
+// UID is not uid.
+func wildcardOther(t Tables, port uint16, uid uint32) bool {
+	for _, x := range []struct {
+		rows  []Socket
+		match func(Socket) bool
+	}{{t.TCP, func(s Socket) bool { return s.Addr == any4 }}, {t.TCP6, dualStack}} {
+		for _, s := range x.rows {
+			if s.State == stListen && s.Port == port && x.match(s) && s.UID != uid {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -18,15 +18,11 @@ package tmux
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 
 	"github.com/lem-app/lem/internal/agent/resources/resource"
@@ -89,27 +85,8 @@ type Account struct {
 	Shell string
 }
 
-// LookupAccount reads uid's passwd entry through getent (so NSS sources
-// count, like getpwuid(3)), falling back to /etc/passwd where getent is
-// missing.
-func LookupAccount(ctx context.Context, uid uint32) (Account, error) {
-	id := strconv.FormatUint(uint64(uid), 10)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "getent", "passwd", id).Output(); err == nil {
-		if a, ok := parsePasswd(out, uid); ok {
-			return a, nil
-		}
-	}
-	b, err := os.ReadFile("/etc/passwd")
-	if err != nil {
-		return Account{}, err
-	}
-	if a, ok := parsePasswd(b, uid); ok {
-		return a, nil
-	}
-	return Account{}, fmt.Errorf("no passwd entry for uid %d", uid)
-}
+// LookupAccount (platform_other.go, platform_darwin.go) reads uid's entry
+// from the platform's account database.
 
 func parsePasswd(b []byte, uid uint32) (Account, bool) {
 	sc := bufio.NewScanner(bytes.NewReader(b))

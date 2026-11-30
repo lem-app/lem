@@ -99,12 +99,16 @@ check_tag() {
 check_tag
 
 # ---- the release key, for the default release notes: the commit's lem-release.pub
+# minisign prints the key ID with %PRIX64, unpadded: one key in 16 has fewer
+# than 16 digits (a throwaway test key did, and release-test failed on it);
+# the notes show it zero-padded, as lem-release and the README do.
 pubfile="$(git show "$SHA:lem-release.pub" 2>/dev/null)" ||
   die "$SHA has no lem-release.pub (docs/release/README.md §1): refusing to publish"
-KEYID="$(sed -n '1s/^untrusted comment: minisign public key \([0-9A-F]\{16\}\)$/\1/p' <<<"$pubfile")"
+KEYID="$(sed -n '1s/^untrusted comment: minisign public key \([0-9A-F]\{1,16\}\)$/\1/p' <<<"$pubfile")"
 KEYB64="$(sed -n 2p <<<"$pubfile")"
 [ "$(wc -l <<<"$pubfile")" = 2 ] && [ -n "$KEYID" ] && [[ "$KEYB64" =~ ^RW[A-Za-z0-9+/]{54}$ ]] ||
   die "lem-release.pub at $SHA is not a minisign public key file (a comment line with the key ID, then the key)"
+KEYID="$(printf '%16s' "$KEYID" | tr ' ' 0)" # as lem-release key-id prints it
 
 # ---- R-08 was done (release-build.sh --ci-hashes recorded it) ----------------------
 # shellcheck source=release/compare.sh

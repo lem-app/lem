@@ -71,10 +71,10 @@ func newProv(t *testing.T, s *tmuxtest.Server) *testProv {
 	tp.rec = &recorder{Runner: &ExecRunner{Bin: s.Bin, Sock: s.Sock, Env: s.Env()}}
 	tp.Provider = New(Config{
 		Runner: tp.rec, Bin: s.Bin, Sock: s.Sock,
-		User:    Account{UID: uint32(os.Getuid()), Home: s.Home, Shell: "/bin/sh"},
-		Systemd: func() error { return nil },
-		BootID:  func() (string, error) { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.boot, nil },
-		Env:     s.Env(),
+		User:       Account{UID: uint32(os.Getuid()), Home: s.Home, Shell: "/bin/sh"},
+		Supervisor: func() error { return nil },
+		BootID:     func() (string, error) { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.boot, nil },
+		Env:        s.Env(),
 	})
 	return tp
 }
@@ -505,7 +505,7 @@ func TestT35NoEmulation(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	p.cfg.Systemd = SystemdUserRunning
+	p.cfg.Supervisor = SystemdUserRunning
 	_, err := p.Create(context.Background(), newID(), spec)
 	if resource.CodeOf(err) != resource.ErrUnsupported || !strings.Contains(err.Error(), "systemd --user not running") {
 		t.Fatalf("no user manager: %v", err)
@@ -530,7 +530,7 @@ func TestT35NoEmulation(t *testing.T) {
 
 func TestCapabilitiesVersionFloor(t *testing.T) {
 	for v, ok := range map[string]bool{"tmux 3.3a": true, "tmux 3.2": true, "tmux 3.1c": false, "tmux 2.9": false, "tmux next-3.5": true, "tmux master": true, "garbage": false} {
-		p := New(Config{Runner: fakeVersion(v), Systemd: func() error { return nil }})
+		p := New(Config{Runner: fakeVersion(v), Supervisor: func() error { return nil }})
 		if c := p.Capabilities(context.Background()); c.Available != ok {
 			t.Errorf("%q: available=%v", v, c.Available)
 		}
