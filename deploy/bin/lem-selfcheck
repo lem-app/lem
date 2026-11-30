@@ -178,6 +178,7 @@ case "${1:-check}" in
   status)
     if [ -f "$total_file" ]; then echo "this month ($month): $(($(cat "$total_file") / 1000000000)) GB of ${LEM_BYTE_STOP_GB:-?} GB"; fi
     compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null && echo "byte stop: holding"
+    lem_turn_addresses # as check does: the certificate check needs the names
     echo "warnings: $(warnings)"
     ;;
   *)
