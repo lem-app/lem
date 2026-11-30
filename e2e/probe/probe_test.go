@@ -82,14 +82,15 @@ func setup(t *testing.T) {
 		world.alice, world.aliceID = b, me.User.ID
 		// A second probe run on a topology kept up (debugging): the
 		// machines are enrolled already.
-		if ms := b.Machines(); len(ms) == 3 {
+		if ms := b.Machines(); len(ms) == len(machineNames()) {
 			for _, m := range ms {
 				world.machines[strings.TrimPrefix(m.Alias, "machine-")] = m.MachineID
 			}
 			return
 		}
 		b.StepUp()
-		for _, m := range []struct{ name, alias string }{{"a", "machine-a"}, {"b", "machine-b"}, {"c", "machine-c"}} {
+		for _, name := range machineNames() {
+			m := struct{ name, alias string }{name, "machine-" + name}
 			code, fp := top.EnrollCode(t, m.name+"-enroll.log")
 			var lk wire.EnrollmentLookupResponse
 			if st, c := b.API(http.MethodPost, "/v1/enrollments/lookup", &wire.EnrollmentLookupRequest{UserCode: code}, "enrollment.lookup.response", &lk); st != http.StatusOK {
@@ -133,15 +134,25 @@ func setup(t *testing.T) {
 					world.machines["c"] = m.MachineID
 				}
 			}
-			return online == 3 && len(world.machines) == 3
+			return online == len(machineNames()) && len(world.machines) == len(machineNames())
 		})
 	})
 	if world.enrollErr != "" {
 		t.Fatal(world.enrollErr)
 	}
-	if world.alice == nil || len(world.machines) != 3 {
+	if world.alice == nil || len(world.machines) != len(machineNames()) {
 		t.Fatal("setup did not complete")
 	}
+}
+
+// machineNames are the topology's machines: a (attended), b and c
+// (unattended; c behind NAT). The bundle's world (deploy/test/world.yaml,
+// LEM_E2E_BUNDLE) has no machine c.
+func machineNames() []string {
+	if os.Getenv("LEM_E2E_BUNDLE") != "" {
+		return []string{"a", "b"}
+	}
+	return []string{"a", "b", "c"}
 }
 
 // aliceFor is alice's shared profile (one cookie jar, signed in once),
@@ -169,16 +180,16 @@ func TestSignIn(t *testing.T) {
 func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	setup(t)
 	ms := aliceFor(t).Machines()
-	if len(ms) != 3 {
+	if len(ms) != len(machineNames()) {
 		t.Fatalf("machines: %+v", ms)
 	}
 	// Machines b and c enrolled unattended: their logs show the match, never a prompt.
-	for _, name := range []string{"b", "c"} {
+	for _, name := range machineNames()[1:] {
 		if s := top.Log(name + "-enroll.log"); strings.Contains(s, "Type yes") || !strings.Contains(s, "Enrolled as machine") {
 			t.Fatalf("machine %s's enrollment:\n%s", name, s)
 		}
 	}
-	for _, name := range []string{"a", "b", "c"} {
+	for _, name := range machineNames() {
 		Eventually(t, time.Minute, "machine "+name+"'s first inventory", func() bool {
 			st, _ := aliceFor(t).Resources(world.machines[name])
 			return st == http.StatusOK
