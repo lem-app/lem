@@ -20,9 +20,10 @@ package tmux
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"os/user"
 	"strconv"
 	"time"
 
@@ -31,8 +32,8 @@ import (
 
 // The darwin side of the host (ADR-0008 §4.1): launchd runs the tmux
 // server as the gg.lem.tmux LaunchAgent, the plist names the socket, and
-// the account comes from Directory Services. The parsers are in
-// passwd_bsd.go, where the Linux lanes test them.
+// the account comes from Directory Services. The parsers and rules are in
+// passwd_bsd.go and sockdir.go, where the Linux lanes test them.
 
 // supervisorRunning is Config.Supervisor's default. launchd is always the
 // supervisor, and the -N rule (ClientArgs) already keeps the agent from
@@ -41,11 +42,17 @@ import (
 func supervisorRunning() error { return nil }
 
 // DefaultSocket is gg.lem.tmux's socket, which the agent plist passes as
-// LEM_TMUX_SOCK (~/.local/lib/lem/run/tmux.sock), or "" when it is unset
-// or not absolute: there is no XDG_RUNTIME_DIR on macOS.
+// LEM_TMUX_SOCK (~/.local/lib/lem/run/tmux.sock): there is no
+// XDG_RUNTIME_DIR on macOS. It is "" (terminals unavailable) when the
+// variable is unset, or when the path fails checkSocketDir: its directory
+// is not this user's own, or is writable by others.
 func DefaultSocket() string {
 	s := os.Getenv("LEM_TMUX_SOCK")
-	if !filepath.IsAbs(s) {
+	if s == "" {
+		return ""
+	}
+	if err := checkSocketDir(s, os.Geteuid()); err != nil {
+		log.Printf("tmux: LEM_TMUX_SOCK refused: %v", err)
 		return ""
 	}
 	return s
@@ -60,14 +67,29 @@ func ReadBootID() (string, error) {
 	return parseBootSessionUUID(s)
 }
 
-// LookupAccount reads uid's entry with `id -P <uid>`. macOS has no getent,
-// its users are not in /etc/passwd, and os/user without cgo has no shell.
+// LookupAccount reads uid's entry with `id -P <uid>`: macOS has no getent,
+// its users are not in /etc/passwd, and os/user has no shell. If that
+// fails, the home directory comes from os/user by uid and the shell is
+// /bin/zsh (lookupAccountBSD). id -P has 5 s, the whole lookup 10 s.
 func LookupAccount(ctx context.Context, uid uint32) (Account, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/id", "-P", strconv.FormatUint(uint64(uid), 10)).Output()
-	if err != nil {
-		return Account{}, fmt.Errorf("no account entry for uid %d: id -P: %w", uid, err)
+	id := strconv.FormatUint(uint64(uid), 10)
+	idP := func(ctx context.Context) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "/usr/bin/id", "-P", id).Output()
 	}
-	return parseMasterPasswd(out, uid)
+	home := func(uint32) (string, uint32, error) {
+		u, err := user.LookupId(id)
+		if err != nil {
+			return "", 0, err
+		}
+		n, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return "", 0, fmt.Errorf("uid %q", u.Uid)
+		}
+		return u.HomeDir, uint32(n), nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return lookupAccountBSD(ctx, uid, idP, home)
 }

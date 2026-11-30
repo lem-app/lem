@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,6 +57,32 @@ func TestDarwinLookupAccount(t *testing.T) {
 		t.Fatal("an account for uid 4242424")
 	}
 	t.Logf("LookupAccount(%d) from id -P: home %s, shell %s (dscl and os/user agree)", uid, a.Home, a.Shell)
+
+	// S1: the macOS job gives the second user a Full Name with a colon,
+	// which id -P prints raw.
+	other := os.Getenv("LEM_TEST_FOREIGN_USER")
+	if other == "" {
+		return
+	}
+	ou, err := user.Lookup(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := strconv.ParseUint(ou.Uid, 10, 32)
+	raw, err := exec.Command("/usr/bin/id", "-P", ou.Uid).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(raw))
+	if os.Getenv("LEM_TEST_REQUIRE_LIVE") == "1" && strings.Count(line, ":") < 10 {
+		t.Fatalf("id -P %s: %q has no colon in its Full Name (the job sets one)", ou.Uid, line)
+	}
+	b, err := LookupAccount(context.Background(), uint32(n))
+	if err != nil || b.Home != ou.HomeDir || b.Shell != line[strings.LastIndex(line, ":")+1:] {
+		t.Fatalf("LookupAccount(%s) for %q: %+v %v", ou.Uid, line, b, err)
+	}
+	t.Logf("LookupAccount(%s): id -P printed %q (%d fields); home %s, shell %s, from id -P", ou.Uid, line,
+		strings.Count(line, ":")+1, b.Home, b.Shell)
 }
 
 func TestDarwinReadBootID(t *testing.T) {
@@ -75,9 +102,29 @@ func TestDarwinReadBootID(t *testing.T) {
 
 func TestDarwinDefaultSocket(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/501") // not consulted on darwin
-	t.Setenv("LEM_TMUX_SOCK", "/Users/u/.local/lib/lem/run/tmux.sock")
-	if s := DefaultSocket(); s != "/Users/u/.local/lib/lem/run/tmux.sock" {
-		t.Fatalf("LEM_TMUX_SOCK set: %q", s)
+	run := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(run, "tmux.sock")
+	t.Setenv("LEM_TMUX_SOCK", sock)
+	if s := DefaultSocket(); s != sock {
+		t.Fatalf("LEM_TMUX_SOCK in the user's own 0700 run/: %q", s)
+	}
+	// SECURE (N5): a shared directory is refused: /tmp is a symlink to
+	// /private/tmp, which is world-writable.
+	for _, p := range []string{"/tmp/tmux.sock", "/private/tmp/tmux.sock", "/Users/Shared/tmux.sock"} {
+		t.Setenv("LEM_TMUX_SOCK", p)
+		if s := DefaultSocket(); s != "" {
+			t.Errorf("SECURE: LEM_TMUX_SOCK %s accepted", p)
+		}
+	}
+	if err := os.Chmod(run, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEM_TMUX_SOCK", sock)
+	if s := DefaultSocket(); s != "" {
+		t.Errorf("SECURE: a group-writable run/ accepted")
 	}
 	t.Setenv("LEM_TMUX_SOCK", "run/tmux.sock")
 	if s := DefaultSocket(); s != "" {
