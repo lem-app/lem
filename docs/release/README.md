@@ -181,7 +181,10 @@ private CA; `docs/operations/self-host.md`). Run by a person at a terminal, `cur
 all in one run: install, the enrollment code, the wait for approval, the `yes` (asked on the
 terminal, `/dev/tty`, since stdin is the script; the question names the control plane), the agent
 started, and then, unless linger is already on or `--enable-linger` was passed, one more question:
-whether to enable linger. Every question discards what was typed before it. Without a terminal
+"Keep Lem running when you're not logged in? Recommended for servers (runs loginctl
+enable-linger) [Y/n]". Enter means yes, `n` or `no` means no (Lem then stops at logout; enable it
+later with `loginctl enable-linger`), anything else asks once more and is then no. Every question
+discards what was typed before it. Without a terminal
 (CI, `ssh host cmd` without `-t`) the enrollment needs `--expect-issuer` and `--expect-account`;
 without them Lem is installed, the run says one step is left and prints the one command that
 finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and exits with status 3

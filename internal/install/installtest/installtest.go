@@ -548,6 +548,21 @@ func (p *Prompter) Confirm(q string) (bool, error) {
 	return a, nil
 }
 
+// ConfirmDefaultYes takes the next of Answers; with none left the person
+// pressed Enter, which is yes. Non-interactive answers no.
+func (p *Prompter) ConfirmDefaultYes(q string) (bool, error) {
+	p.Asked = append(p.Asked, q)
+	if !p.Tty {
+		return false, nil
+	}
+	if len(p.Answers) == 0 {
+		return true, nil
+	}
+	a := p.Answers[0]
+	p.Answers = p.Answers[1:]
+	return a, nil
+}
+
 func (p *Prompter) Ask(q string) (string, error) {
 	p.Asked = append(p.Asked, q)
 	if !p.Tty || len(p.Lines) == 0 {

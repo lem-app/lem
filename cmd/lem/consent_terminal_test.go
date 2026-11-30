@@ -182,6 +182,101 @@ func TestQuestionsDiscardTypeAhead(t *testing.T) {
 			t.Fatalf("SECURE: typed ahead y, then %q at the question: answered %v (%v)", typed, yes, err)
 		}
 	}
+	// The same for a question whose default is yes (linger): an "n" typed
+	// ahead does not answer it, nor does a stray Enter.
+	for _, c := range []struct {
+		ahead, typed string
+		want         bool
+	}{{"n\n", "", true}, {"\n", "n", false}} {
+		master, tty := newPTY(t)
+		con := newConsole(tty, tty, tty, func() {})
+		p := &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: true, flush: con.flush}
+		if _, err := master.Write([]byte(c.ahead)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		go func() {
+			buf := make([]byte, 4096)
+			var seen strings.Builder
+			for !strings.Contains(seen.String(), "Keep Lem running? [Y/n]") {
+				n, err := master.Read(buf)
+				if err != nil {
+					return
+				}
+				seen.Write(buf[:n])
+			}
+			time.Sleep(100 * time.Millisecond)
+			_, _ = master.Write([]byte(c.typed + "\n"))
+		}()
+		yes, err := p.ConfirmDefaultYes("Keep Lem running?")
+		if err != nil || yes != c.want {
+			t.Fatalf("SECURE: typed ahead %q, then %q at the question: answered %v (%v)", c.ahead, c.typed, yes, err)
+		}
+	}
+}
+
+// lineByLine gives one line per Read, as a person typing after each
+// question does (what is buffered before a question is discarded).
+type lineByLine struct{ lines []string }
+
+func (r *lineByLine) Read(b []byte) (int, error) {
+	for len(r.lines) > 0 && r.lines[0] == "" {
+		r.lines = r.lines[1:]
+	}
+	if len(r.lines) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b, r.lines[0])
+	r.lines[0] = r.lines[0][n:]
+	return n, nil
+}
+
+// ConfirmDefaultYes (the linger question): Enter is yes, n or no is no,
+// anything else asks once more and is then no; a closed input or no
+// terminal is no, never an assumed yes.
+func TestConfirmDefaultYes(t *testing.T) {
+	for _, c := range []struct {
+		input string
+		want  bool
+		asked int
+	}{
+		{"\n", true, 1},
+		{"  \n", true, 1},
+		{"y\n", true, 1},
+		{"YES\n", true, 1},
+		{"n\n", false, 1},
+		{"No\n", false, 1},
+		{"maybe\ny\n", true, 2},
+		{"maybe\n\n", true, 2},
+		{"maybe\nn\n", false, 2},
+		{"maybe\nsure\n", false, 2},
+		{"", false, 1},        // Ctrl-D: the input ended, not an answer
+		{"maybe\n", false, 2}, // ended at the second asking
+	} {
+		var out strings.Builder
+		p := &termPrompter{in: bufio.NewReader(&lineByLine{lines: strings.SplitAfter(c.input, "\n")}), out: &out, interactive: true}
+		yes, err := p.ConfirmDefaultYes("Keep Lem running?")
+		if err != nil || yes != c.want {
+			t.Errorf("%q: answered %v (%v), want %v", c.input, yes, err, c.want)
+		}
+		if n := strings.Count(out.String(), "Keep Lem running? [Y/n] "); n != c.asked {
+			t.Errorf("%q: asked %d times, want %d:\n%s", c.input, n, c.asked, out.String())
+		}
+		if c.asked == 2 && !strings.Contains(out.String(), "Please answer y or n.") {
+			t.Errorf("%q: re-asked without saying why:\n%s", c.input, out.String())
+		}
+	}
+	// SECURE: without a terminal the default is not taken: no.
+	var out strings.Builder
+	p := &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: false}
+	if yes, err := p.ConfirmDefaultYes("Keep Lem running?"); yes || err != nil || out.Len() != 0 {
+		t.Fatalf("SECURE: non-interactive answered %v (%v), printed %q", yes, err, out.String())
+	}
+	// Confirm keeps its default of no.
+	p = &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: true}
+	if yes, _ := p.Confirm("Replace unit files you changed with the release's?"); yes || !strings.Contains(out.String(), "[y/N] ") {
+		t.Fatalf("Confirm: Enter answered %v:\n%s", yes, out.String())
+	}
 }
 
 // N5: Ctrl-C while a question waits on the terminal ends the process at
