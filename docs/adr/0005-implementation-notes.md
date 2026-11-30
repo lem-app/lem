@@ -890,3 +890,8 @@ again", and `lem install` alone answered "needs --from DIR".
   interactive yes). `TestConsoleSource` case 7.
 - **N1.** When the printed command's staging directory is gone, `lem install` says so and gives
   the install line again (`stagingGone`). `TestResumeWithTheStagingDirectoryGone`.
+- **Planted (restored after each):** S1's flush removed from `termPrompter.Ask` →
+  `TestQuestionsDiscardTypeAhead` ("SECURE: typed ahead y, then "n" at the question: answered
+  true"); S2's decline mapped to `ErrEnrollPending` → `TestEnrollmentOutcomes` and
+  `TestInstallDeclinedEnrollment` ("exit 3"); N3's `sameTerminal` check removed →
+  `TestConsoleSource` ("two different terminals on stdin and stdout counted as one console").
