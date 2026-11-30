@@ -337,7 +337,7 @@ function Steps({ current }: { current: number }) {
       {STEPS.map((label, i) => (
         <li
           key={label}
-          className="flex min-w-0 flex-1 items-center gap-2"
+          className={cn('flex min-w-0 items-center gap-2', i === current ? 'flex-[2_0_auto]' : 'flex-1')}
           aria-current={i === current ? 'step' : undefined}
         >
           <span
@@ -352,7 +352,11 @@ function Steps({ current }: { current: number }) {
             {i < current ? <Check className="size-3.5" /> : i + 1}
           </span>
           <span
-            className={cn('truncate', i === current ? 'font-medium' : 'text-muted-foreground max-sm:sr-only')}
+            className={cn(
+              i === current
+                ? 'whitespace-nowrap font-medium'
+                : 'truncate text-muted-foreground max-sm:sr-only',
+            )}
           >
             {label}
           </span>
