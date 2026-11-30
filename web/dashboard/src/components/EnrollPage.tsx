@@ -42,7 +42,7 @@ import { useLem, useLoad } from '@/app-context';
 import { normaliseUserCode, ProblemError, stepUpUrl, type Api } from '@/api/client';
 import type { EnrollmentLookupResponse, MachineSummary } from '@/api/types';
 import { WireError } from '@/api/wire';
-import { CommandBox, Eyebrow } from '@/components/brand';
+import { CommandBox, Eyebrow, MacNote } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, Input, Label, Select } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
@@ -390,6 +390,7 @@ function RunLem({ command }: { command: string | null }) {
         <>
           <p className="text-sm font-medium">On the new machine, run this in a terminal</p>
           <CommandBox command={command} />
+          <MacNote />
           <p className="text-xs text-muted-foreground">
             It shows a code and a link to this page. A machine that already has Lem installed can run{' '}
             {lemEnroll} instead.

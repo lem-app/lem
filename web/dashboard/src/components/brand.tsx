@@ -160,3 +160,14 @@ export function CommandBox({ command, className }: { command: string; className?
     </div>
   );
 }
+
+/** What a Mac needs before the install command: Homebrew's tmux and
+ * minisign (ADR-0008; the system openssl cannot verify the signature). */
+export function MacNote() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      On a Mac (Apple silicon, macOS 15 or later), first run{' '}
+      <code className="whitespace-nowrap font-mono text-[13px]">brew install tmux minisign</code>.
+    </p>
+  );
+}
