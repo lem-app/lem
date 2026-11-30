@@ -319,6 +319,62 @@ describe('ResourceConnection', () => {
     });
   });
 
+  // The frame (lem-frame.js onPrepare) makes a new certificate per prepare
+  // and reports the fp of its latest prepare only; an fp does not say which
+  // prepare it answers. "Relay only" clicked while the first prepare's fp
+  // was on its way (e2e nat.spec.ts, chromium under load) got a permit for
+  // that fp, then the frame answered with the second certificate: "The
+  // frame answered with another certificate."
+  it('a reconnect while a prepare is in flight takes its fp: the permit names the certificate the frame holds', async () => {
+    const s = setup(base, { autoFp: false });
+    // The frame's certificates, one per prepare it took; it holds the last.
+    const made: Uint8Array[] = [];
+    const prepare = () => made.push(new Uint8Array(32).fill(0x10 + made.length));
+    const held = () => made[made.length - 1] ?? FP;
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
+    // The frame has made the first certificate; its fp is posted but not
+    // yet delivered when the user clicks "Relay only".
+    prepare();
+    const first = held();
+    void s.conn.reconnect('relay');
+    await flush();
+    // The frame takes any later prepare in turn, and reports its fp only.
+    const prepares = s.posted.filter((m) => m.t === 'prepare').length;
+    for (let i = 1; i < prepares; i++) prepare();
+    s.frame({ v: 1, t: 'fp', fp_b: encodeBase64Url(first) });
+    await flush();
+    if (held() !== first) s.frame({ v: 1, t: 'fp', fp_b: encodeBase64Url(held()) });
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['relay']);
+    expect(s.creates[0]?.fp_b, 'the permit names the certificate the frame holds').toBe(
+      encodeBase64Url(held()),
+    );
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(held()) });
+    await flush();
+    expect(s.sent.some((m) => m.type === 'connection.client_error')).toBe(false);
+    expect(s.sent).toContainEqual({ type: 'connection.answer', cid: base.cid, sdp: sdpWith(held()) });
+    expect(s.conn.snapshot.status).toBe('connecting');
+  });
+
+  it('a reconnect before the frame is initialised waits for it: the first connection uses the transport chosen', async () => {
+    const s = setup(base);
+    const left = s.limiter.left(terminal.ref.id);
+    void s.conn.start(document.createElement('div'));
+    void s.conn.reconnect('relay');
+    await flush();
+    expect(s.posted.length).toBe(0);
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
+    expect(s.creates.map((c) => c.transport)).toEqual(['relay']);
+    expect(s.limiter.left(terminal.ref.id), 'no reconnect spent').toBe(left);
+  });
+
   it('ICE from the frame goes out only after the answer, and is capped (O-06)', async () => {
     const s = await connected(base);
     const iceOut = () => s.sent.filter((m) => m.type === 'connection.ice').length;

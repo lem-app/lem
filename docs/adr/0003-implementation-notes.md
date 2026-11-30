@@ -126,6 +126,13 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   frame (`window.top.frames`) as the cross-origin sender, which COOP does not stop.
 - **Firefox and WebKit raced init.** The frame dropped a `prepare` that arrived while init's
   WebCrypto host check was still running; messages are now handled in order behind init.
+- **A reconnect raced the first `prepare`.** `fp` does not say which `prepare` it answers, and the
+  frame reports only its latest. "Relay only" clicked as a tab opened sent a second `prepare` while
+  the first one's `fp` was on its way; D bound the permit to that `fp`, the frame answered with the
+  second certificate, and D failed the connection ("The frame answered with another certificate";
+  e2e `nat.spec.ts` on Chromium under load). D now keeps one `prepare` in flight: a connect meanwhile
+  takes its `fp`, whose certificate no permit has named yet, and a reconnect before init waits for
+  the first connection, which uses the transport chosen.
 - **Harness limits on Firefox** (Playwright, this container): a second connection in one app origin
   (after a reload, or a second tab) gathers no candidates, as `web/tests-runtime/README.md` (Skips) records, so
   O-12, O-15 and the reload spec are `fixme` there; a synthetic paste event's `clipboardData` is ignored, so the paste
