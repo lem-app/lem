@@ -109,8 +109,13 @@ hostile() { # NAME: a copy of v0.1.0 to spoil
 t="lem_0.1.0_linux_${host}.tar.gz"
 hostile h-tampered
 # One byte in the middle of the tarball: its size stays, its hash does not.
+# The byte is inverted, not overwritten with a constant: a constant equal to
+# the byte already there (one tarball in 256) would change nothing.
 size="$(stat -c %s "$OUT/h-tampered/$t")"
-printf '\001' | dd of="$OUT/h-tampered/$t" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
+mid="$((size / 2))"
+byte="$(od -An -tu1 -j "$mid" -N1 "$OUT/h-tampered/$t" | tr -d ' ')"
+# shellcheck disable=SC2059 # the format is the octal escape of the new byte
+printf "\\$(printf '%03o' "$((byte ^ 255))")" | dd of="$OUT/h-tampered/$t" bs=1 seek="$mid" conv=notrunc 2>/dev/null
 cmp -s "$OUT/v0.1.0/$t" "$OUT/h-tampered/$t" && { echo "tampering failed" >&2; exit 1; }
 hostile h-wrong-key
 minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
