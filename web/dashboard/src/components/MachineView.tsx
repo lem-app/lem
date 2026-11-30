@@ -13,6 +13,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
+import {
+  AppWindow,
+  ArrowLeft,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  ServerOff,
+  SquareTerminal,
+  Trash2,
+  type LucideIcon,
+} from 'lucide-react';
 import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import {
@@ -27,8 +38,21 @@ import {
 } from '@/api/operations';
 import type { AppItem, InventoryItem, OperationDoc, TerminalItem } from '@/api/types';
 import { WireError } from '@/api/wire';
+import { Dot, PageHeader, type Tone } from '@/components/brand';
+import { MachineStatus } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card, CardContent, CardHeader, CardTitle, Input, Label } from '@/components/ui/card';
+import {
+  Alert,
+  Badge,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  Skeleton,
+} from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
@@ -132,46 +156,77 @@ export function MachineView({ machineId }: { machineId: string }) {
     void run('app', appCreate(machineId, label, port, uid));
   };
 
+  const terminals = res.state === 'ok' ? res.value.resources.filter(isTerminal) : [];
+  const apps = res.state === 'ok' ? res.value.resources.filter(isApp) : [];
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {waiting > 0 && (
-        <p role="status" className="text-sm text-neutral-600">
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
           Waiting for sign-out clean-up in this browser to finish before opening…
         </p>
       )}
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{alias}</h1>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setListState(null);
-              reload();
-            }}
-          >
-            Refresh
-          </Button>
-          {!revoked && removing === null && (
-            <Button variant="outline" size="sm" onClick={() => setRemoving('ask')}>
-              Remove machine
-            </Button>
-          )}
-        </div>
+      <div className="flex flex-col gap-3">
+        <a
+          href="/"
+          className="inline-flex items-center gap-1.5 self-start rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/');
+          }}
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Machines
+        </a>
+        <PageHeader
+          title={alias}
+          description={machine !== undefined ? <MachineStatus m={machine} className="text-sm" /> : undefined}
+          actions={
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setListState(null);
+                  reload();
+                }}
+              >
+                <RefreshCw aria-hidden="true" />
+                Refresh
+              </Button>
+              {!revoked && removing === null && (
+                <Button variant="destructive-outline" size="sm" onClick={() => setRemoving('ask')}>
+                  <Trash2 aria-hidden="true" />
+                  Remove machine
+                </Button>
+              )}
+            </>
+          }
+        />
       </div>
       {revoked && (
-        <Alert>
+        <Alert icon={ServerOff}>
           This machine was removed. Its agent stopped, and it can only come back by enrolling again.
         </Alert>
       )}
       {(removing === 'ask' || removing === 'busy') && (
-        <Alert variant="destructive" role="alertdialog" aria-label={`Remove ${alias}`}>
-          <p>
-            Remove <strong>{alias}</strong>? Its open terminals and apps close now, its agent stops, and this
-            cannot be undone: to use it again it must enroll as a new machine.
+        <Alert variant="destructive" icon={Trash2} role="alertdialog" aria-label={`Remove ${alias}`}>
+          <p className="font-medium">
+            Remove <strong>{alias}</strong>?
           </p>
-          <div className="mt-2 flex gap-2">
-            <Button size="sm" disabled={removing === 'busy'} onClick={() => void remove()}>
+          <p className="mt-1">
+            Its open terminals and apps close now, its agent stops, and this cannot be undone: to use it again
+            it must enroll as a new machine.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={removing === 'busy'}
+              onClick={() => void remove()}
+            >
+              {removing === 'busy' && <LoaderCircle className="animate-spin" aria-hidden="true" />}
               {removing === 'busy' ? 'Removing…' : `Remove ${alias}`}
             </Button>
             <Button
@@ -187,7 +242,8 @@ export function MachineView({ machineId }: { machineId: string }) {
       )}
       {error !== null && <Alert variant="destructive">{error}</Alert>}
       {listState === 'refreshing' && (
-        <p role="status" className="text-sm text-neutral-600">
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
           Refreshing the list…
         </p>
       )}
@@ -197,131 +253,185 @@ export function MachineView({ machineId }: { machineId: string }) {
           again.
         </Alert>
       )}
-      {res.state === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}
-      {res.state === 'error' && <Alert variant="destructive">{res.message}</Alert>}
+      {res.state === 'loading' && (
+        <div className="grid gap-6 lg:grid-cols-2" role="status" aria-label="Loading">
+          <Skeleton className="h-56 rounded-xl" />
+          <Skeleton className="h-56 rounded-xl" />
+        </div>
+      )}
+      {res.state === 'error' && (
+        <Alert variant="destructive">
+          <p>{res.message}</p>
+          <Button size="xs" variant="destructive-outline" className="mt-2" onClick={reload}>
+            Try again
+          </Button>
+        </Alert>
+      )}
       {res.state === 'ok' && (
         <>
-          <Card>
-            <CardHeader>
-              <CardTitle>Terminals</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <ul className="divide-y divide-neutral-200" aria-label="Terminals">
-                {res.value.resources.filter(isTerminal).map((t) => (
-                  <li key={t.ref.id} className="flex items-center justify-between gap-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{t.label}</span>
-                      <Badge variant={t.state === 'running' ? 'success' : 'outline'}>{t.state}</Badge>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" disabled={t.state !== 'running'} onClick={() => openAndShow(t)}>
-                        Open
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy !== null || t.state !== 'running'}
-                        onClick={() => void run('stop', terminalStop(t.ref.id))}
-                      >
-                        Stop
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              <form className="flex items-end gap-2" onSubmit={createTerminal}>
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor="term-label">New terminal</Label>
-                  <Input
-                    id="term-label"
-                    value={termLabel}
-                    maxLength={64}
-                    onChange={(e) => setTermLabel(e.target.value)}
-                  />
-                </div>
-                <Button type="submit" disabled={busy !== null || termLabel.trim() === ''}>
-                  {busy === 'terminal' ? 'Creating…' : 'Create terminal'}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Apps</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <ul className="divide-y divide-neutral-200" aria-label="Apps">
-                {res.value.resources.filter(isApp).map((a) => (
-                  <li key={a.ref.id} className="flex items-center justify-between gap-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{a.label}</span>
-                      <span className="text-xs text-neutral-600">
-                        {a.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:{a.upstream.port}
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <Card>
+              <SectionHeader
+                icon={SquareTerminal}
+                title="Terminals"
+                count={terminals.length}
+                hint="Shells on this machine. They keep running when you close the tab."
+              />
+              <CardContent className="flex flex-col gap-4">
+                <ul className="flex flex-col divide-y divide-border" aria-label="Terminals">
+                  {terminals.map((t) => (
+                    <li key={t.ref.id} className="flex items-center gap-3 py-2.5 first:pt-0">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate font-medium">{t.label}</span>
+                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <Dot
+                            tone={TERMINAL_TONE[t.state]}
+                            pulse={t.state === 'starting' || t.state === 'stopping'}
+                          />
+                          <span className="capitalize">{t.state}</span>
+                        </span>
                       </span>
-                      <Badge variant={a.reachability === 'reachable' ? 'success' : 'warning'}>
-                        {a.reachability}
-                      </Badge>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" disabled={!a.published} onClick={() => openAndShow(a)}>
-                        Open
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy !== null}
-                        onClick={() => void run('delete', appDelete(a.ref.id))}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              {approval !== null && (
-                <Alert>
-                  <p>
-                    Port {approval.port} on this machine is served by{' '}
-                    {approval.listener === 'none'
-                      ? 'no listener the agent can identify (for example a Docker port forward)'
-                      : `another user, UID ${approval.listener.uid}${approval.listener.user ? ` (${approval.listener.user})` : ''}`}
-                    . Publishing it sends your requests, cookies included, to that program.
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <Button size="sm" onClick={approve}>
-                      Publish anyway
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setApproval(null)}>
-                      Cancel
-                    </Button>
+                      <div className="flex shrink-0 gap-1.5">
+                        <Button size="sm" disabled={t.state !== 'running'} onClick={() => openAndShow(t)}>
+                          Open
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null || t.state !== 'running'}
+                          onClick={() => void run('stop', terminalStop(t.ref.id))}
+                        >
+                          Stop
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {terminals.length === 0 && <p className="text-sm text-muted-foreground">No terminals yet.</p>}
+                <form
+                  className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-subtle p-3"
+                  onSubmit={createTerminal}
+                >
+                  <div className="flex min-w-40 flex-1 flex-col gap-1.5">
+                    <Label htmlFor="term-label">New terminal</Label>
+                    <Input
+                      id="term-label"
+                      value={termLabel}
+                      maxLength={64}
+                      onChange={(e) => setTermLabel(e.target.value)}
+                    />
                   </div>
-                </Alert>
-              )}
-              <form className="flex flex-wrap items-end gap-2" onSubmit={publish}>
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor="app-label">App name</Label>
-                  <Input
-                    id="app-label"
-                    value={appLabel}
-                    maxLength={64}
-                    onChange={(e) => setAppLabel(e.target.value)}
-                  />
-                </div>
-                <div className="flex w-32 flex-col gap-1">
-                  <Label htmlFor="app-port">Loopback port</Label>
-                  <Input
-                    id="app-port"
-                    inputMode="numeric"
-                    value={appPort}
-                    onChange={(e) => setAppPort(e.target.value)}
-                  />
-                </div>
-                <Button type="submit" disabled={busy !== null || appLabel.trim() === '' || appPort === ''}>
-                  {busy === 'app' ? 'Publishing…' : 'Publish app'}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
+                  <Button type="submit" variant="outline" disabled={busy !== null || termLabel.trim() === ''}>
+                    {busy === 'terminal' ? (
+                      <LoaderCircle className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus aria-hidden="true" />
+                    )}
+                    {busy === 'terminal' ? 'Creating…' : 'Create terminal'}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+            <Card>
+              <SectionHeader
+                icon={AppWindow}
+                title="Apps"
+                count={apps.length}
+                hint="Web apps listening on this machine's loopback, each opened on its own isolated origin."
+              />
+              <CardContent className="flex flex-col gap-4">
+                <ul className="flex flex-col divide-y divide-border" aria-label="Apps">
+                  {apps.map((a) => (
+                    <li key={a.ref.id} className="flex items-center gap-3 py-2.5 first:pt-0">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate font-medium">{a.label}</span>
+                        <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                          <code className="font-mono">
+                            {a.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:{a.upstream.port}
+                          </code>
+                          <span aria-hidden="true">·</span>
+                          <Dot tone={a.reachability === 'reachable' ? 'green' : 'amber'} />
+                          <span>{REACHABILITY[a.reachability]}</span>
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 gap-1.5">
+                        <Button size="sm" disabled={!a.published} onClick={() => openAndShow(a)}>
+                          Open
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null}
+                          onClick={() => void run('delete', appDelete(a.ref.id))}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {apps.length === 0 && <p className="text-sm text-muted-foreground">No apps published yet.</p>}
+                {approval !== null && (
+                  <Alert variant="warning">
+                    <p className="font-medium">Check who serves port {approval.port}</p>
+                    <p className="mt-1">
+                      Port {approval.port} on this machine is served by{' '}
+                      {approval.listener === 'none'
+                        ? 'no listener the agent can identify (for example a Docker port forward)'
+                        : `another user, UID ${approval.listener.uid}${approval.listener.user ? ` (${approval.listener.user})` : ''}`}
+                      . Publishing it sends your requests, cookies included, to that program.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button size="sm" onClick={approve}>
+                        Publish anyway
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setApproval(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </Alert>
+                )}
+                <form
+                  className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-subtle p-3"
+                  onSubmit={publish}
+                >
+                  <div className="flex min-w-36 flex-1 flex-col gap-1.5">
+                    <Label htmlFor="app-label">App name</Label>
+                    <Input
+                      id="app-label"
+                      value={appLabel}
+                      maxLength={64}
+                      placeholder="e.g. Open WebUI"
+                      onChange={(e) => setAppLabel(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex w-28 flex-col gap-1.5">
+                    <Label htmlFor="app-port">Loopback port</Label>
+                    <Input
+                      id="app-port"
+                      inputMode="numeric"
+                      value={appPort}
+                      placeholder="8080"
+                      className="font-mono"
+                      onChange={(e) => setAppPort(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={busy !== null || appLabel.trim() === '' || appPort === ''}
+                  >
+                    {busy === 'app' ? (
+                      <LoaderCircle className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus aria-hidden="true" />
+                    )}
+                    {busy === 'app' ? 'Publishing…' : 'Publish app'}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
           {res.value.unknown.length > 0 && (
             <Alert>
               {res.value.unknown.length} resource(s) have not been seen since the machine's state was reset.
@@ -330,5 +440,51 @@ export function MachineView({ machineId }: { machineId: string }) {
         </>
       )}
     </div>
+  );
+}
+
+const TERMINAL_TONE: Record<TerminalItem['state'], Tone> = {
+  starting: 'amber',
+  running: 'green',
+  stopping: 'amber',
+  stopped: 'grey',
+  exited: 'grey',
+  lost: 'red',
+  failed: 'red',
+};
+
+const REACHABILITY: Record<AppItem['reachability'], string> = {
+  reachable: 'reachable',
+  unreachable: 'not reachable',
+  foreign_listener: 'served by another user',
+};
+
+function SectionHeader({
+  icon: Icon,
+  title,
+  count,
+  hint,
+}: {
+  icon: LucideIcon;
+  title: string;
+  count: number;
+  hint: string;
+}) {
+  return (
+    <CardHeader className="flex-row items-start gap-3">
+      <span
+        aria-hidden="true"
+        className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-subtle text-secondary-foreground"
+      >
+        <Icon className="size-4" />
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <CardTitle className="flex items-center gap-2">
+          {title}
+          {count > 0 && <Badge variant="muted">{count}</Badge>}
+        </CardTitle>
+        <CardDescription className="text-xs">{hint}</CardDescription>
+      </div>
+    </CardHeader>
   );
 }

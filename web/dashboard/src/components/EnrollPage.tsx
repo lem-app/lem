@@ -22,14 +22,26 @@
  * is never kept: after a step-up it is typed again.
  */
 
-import { useState, type FormEvent } from 'react';
+import {
+  Check,
+  CircleCheck,
+  Fingerprint,
+  KeyRound,
+  LoaderCircle,
+  ShieldAlert,
+  ShieldCheck,
+  UserRound,
+} from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import { normaliseUserCode, ProblemError, stepUpUrl } from '@/api/client';
 import type { EnrollmentLookupResponse } from '@/api/types';
 import { WireError } from '@/api/wire';
+import { Eyebrow } from '@/components/brand';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, CardHeader, CardTitle, Input, Label } from '@/components/ui/card';
+import { Alert, Card, CardContent, Input, Label, Select } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
+import { cn } from '@/lib/utils';
 
 type Phase =
   | { name: 'code' }
@@ -106,131 +118,247 @@ export function EnrollPage() {
     }
   };
 
+  const step = phase.name === 'done' ? 2 : phase.name === 'review' && !stepUp ? 1 : 0;
+  const replacedAlias =
+    machines.state === 'ok'
+      ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
+      : '';
+
   return (
-    <Card className="max-w-xl">
-      <CardHeader>
-        <CardTitle>Enroll a machine</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {error !== null && <Alert variant="destructive">{error}</Alert>}
-        {stepUp && phase.name !== 'done' && (
-          <Alert>
-            <p>Approving a machine needs a recent sign-in.</p>
-            <Button asChild size="sm" className="mt-2">
-              <a href={stepUpUrl('/enroll')}>Confirm it is you</a>
-            </Button>
-          </Alert>
-        )}
-        {phase.name === 'code' && !stepUp && (
-          <form className="flex flex-col gap-3" onSubmit={(e) => void lookup(e)}>
-            <p className="text-sm">
-              Type a code only if <code>lem-agent enroll</code> is showing it on a machine in front of you.
-              Never type a code someone sent you.
-            </p>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="user-code">Code</Label>
-              <Input
-                id="user-code"
-                autoComplete="off"
-                spellCheck={false}
-                value={code}
-                maxLength={12}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </div>
-            <Button type="submit" disabled={busy}>
-              {busy ? 'Looking up…' : 'Continue'}
-            </Button>
-          </form>
-        )}
-        {phase.name === 'review' && !stepUp && (
-          <div className="flex flex-col gap-3">
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt className="text-neutral-600">Machine name</dt>
-              <dd>{phase.found.hints.hostname ?? 'not given'}</dd>
-              <dt className="text-neutral-600">System</dt>
-              <dd>
-                {[phase.found.hints.os, phase.found.hints.agent_version].filter(Boolean).join(', ') ||
-                  'not given'}
-              </dd>
-              <dt className="text-neutral-600">Key fingerprint</dt>
-              <dd>
-                <code data-testid="key-fingerprint">{phase.found.key_fingerprint}</code>
-              </dd>
-              <dt className="text-neutral-600">Started from</dt>
-              <dd>{phase.found.start_network}</dd>
-            </dl>
-            <p className="text-sm">
-              Check that the fingerprint matches the one the machine shows. Approving adds this machine to
-              your account: you will be able to open terminals and apps on it, which run as the user that
-              started the agent. The machine gets no access to your account or your other machines. The
-              machine then asks for a final <code>yes</code> before it joins.
-            </p>
-            <p className="text-sm" data-testid="approver">
-              Approving as {session.user.name}
-              {session.user.email !== undefined ? ` (${session.user.email})` : ''}, into {session.tenant.name}
-              .
-            </p>
-            {session.user.email === undefined && (
-              <Alert>
-                No email on this account. The machine will show your name and sign-in provider instead, so
-                check those before you answer yes there.
-              </Alert>
-            )}
-            {replaces === '' ? (
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="alias">Name it</Label>
-                <Input id="alias" value={alias} maxLength={64} onChange={(e) => setAlias(e.target.value)} />
-              </div>
-            ) : (
-              <p className="text-sm" data-testid="keeps-name">
-                It keeps the name{' '}
-                {machines.state === 'ok'
-                  ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
-                  : ''}
-                , and that machine&apos;s old key stops working.
-              </p>
-            )}
-            {machines.state === 'ok' && machines.value.machines.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="replaces">This replaces (optional)</Label>
-                <select
-                  id="replaces"
-                  className="h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm"
-                  value={replaces}
-                  onChange={(e) => setReplaces(e.target.value)}
-                >
-                  <option value="">No machine: it is new</option>
-                  {machines.value.machines.map((m) => (
-                    <option key={m.machine_id} value={m.machine_id}>
-                      {m.alias}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <Button
-                onClick={() => void approve()}
-                disabled={busy || (alias.trim() === '' && replaces === '')}
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Add a machine</h1>
+          <p className="text-sm text-muted-foreground">
+            Approve a machine that is running the Lem installer, so you can reach it from here.
+          </p>
+        </div>
+        <Steps current={step} />
+      </div>
+      <Card>
+        <CardContent className="flex flex-col gap-5 p-5 md:p-7">
+          {error !== null && <Alert variant="destructive">{error}</Alert>}
+          {stepUp && phase.name !== 'done' && (
+            <div className="flex flex-col items-start gap-3">
+              <span
+                aria-hidden="true"
+                className="grid size-10 place-items-center rounded-full bg-highlight/30 text-foreground"
               >
-                {busy ? 'Approving…' : 'Approve'}
-              </Button>
-              <Button variant="outline" onClick={() => setPhase({ name: 'code' })}>
-                Cancel
+                <KeyRound className="size-5" />
+              </span>
+              <div className="flex flex-col gap-1">
+                <p className="font-medium">Approving a machine needs a recent sign-in.</p>
+                <p className="text-sm text-muted-foreground">
+                  Sign in again with your provider, and you come straight back here to type the code.
+                </p>
+              </div>
+              <Button asChild>
+                <a href={stepUpUrl('/enroll')}>Confirm it is you</a>
               </Button>
             </div>
-          </div>
-        )}
-        {phase.name === 'done' && (
-          <div className="flex flex-col gap-3">
-            <Alert>Approved. Answer yes on the machine to finish enrolling {phase.alias}.</Alert>
-            <Button variant="outline" onClick={() => navigate('/')}>
-              Back to machines
-            </Button>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          )}
+          {phase.name === 'code' && !stepUp && (
+            <form className="flex flex-col gap-5" onSubmit={(e) => void lookup(e)}>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="user-code">Code</Label>
+                <Input
+                  id="user-code"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  placeholder="XXXX-XXXX"
+                  value={code}
+                  maxLength={12}
+                  className="h-14 text-center font-mono text-2xl uppercase tracking-[0.2em] placeholder:tracking-[0.2em] placeholder:text-muted-foreground/40"
+                  onChange={(e) => setCode(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The 8-letter code the machine shows, after{' '}
+                  <span className="whitespace-nowrap">&ldquo;and type this code&rdquo;</span>.
+                </p>
+              </div>
+              <Alert variant="warning" icon={ShieldAlert}>
+                Type a code only if a machine in front of you is showing it (the Lem installer, or{' '}
+                <code className="whitespace-nowrap font-mono text-[13px]">lem enroll</code>). Never type a
+                code someone sent you.
+              </Alert>
+              <Button type="submit" size="lg" disabled={busy}>
+                {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {busy ? 'Looking up…' : 'Continue'}
+              </Button>
+            </form>
+          )}
+          {phase.name === 'review' && !stepUp && (
+            <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-3">
+                <Eyebrow>The machine asking to join</Eyebrow>
+                <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+                  <dt className="text-muted-foreground">Machine name</dt>
+                  <dd className="font-medium">{phase.found.hints.hostname ?? 'not given'}</dd>
+                  <dt className="text-muted-foreground">System</dt>
+                  <dd>
+                    {[phase.found.hints.os, phase.found.hints.agent_version].filter(Boolean).join(', ') ||
+                      'not given'}
+                  </dd>
+                  <dt className="text-muted-foreground">Started from</dt>
+                  <dd className="font-mono text-[13px]">{phase.found.start_network}</dd>
+                </dl>
+              </div>
+              <div className="flex flex-col gap-2 rounded-lg border-2 border-foreground/80 bg-subtle p-4">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <Fingerprint className="size-4 text-brand" aria-hidden="true" />
+                  Key fingerprint
+                </p>
+                <code
+                  data-testid="key-fingerprint"
+                  className="break-all font-mono text-lg font-medium tracking-wide md:text-xl"
+                >
+                  {phase.found.key_fingerprint}
+                </code>
+                <p className="text-sm text-secondary-foreground">
+                  Check that the fingerprint matches the one the machine shows.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 text-sm">
+                <p className="font-medium">Approving adds this machine to your account:</p>
+                <ul className="flex flex-col gap-1.5 text-secondary-foreground">
+                  <Point>
+                    you will be able to open terminals and apps on it, which run as the user that started the
+                    agent.
+                  </Point>
+                  <Point>The machine gets no access to your account or your other machines.</Point>
+                  <Point>
+                    The machine then asks for a final <code className="font-mono">yes</code> before it joins.
+                  </Point>
+                </ul>
+              </div>
+              <div className="flex items-start gap-3 rounded-lg border border-border bg-surface p-3.5">
+                <UserRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <p className="text-sm" data-testid="approver">
+                  Approving as {session.user.name}
+                  {session.user.email !== undefined ? ` (${session.user.email})` : ''}, into{' '}
+                  {session.tenant.name}.
+                </p>
+              </div>
+              {session.user.email === undefined && (
+                <Alert variant="warning">
+                  No email on this account. The machine will show your name and sign-in provider instead, so
+                  check those before you answer yes there.
+                </Alert>
+              )}
+              <div className="grid gap-4 border-t border-border pt-5 sm:grid-cols-2">
+                {replaces === '' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="alias">Name it</Label>
+                    <Input
+                      id="alias"
+                      value={alias}
+                      maxLength={64}
+                      onChange={(e) => setAlias(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <p className="self-end text-sm" data-testid="keeps-name">
+                    It keeps the name {replacedAlias}, and that machine&apos;s old key stops working.
+                  </p>
+                )}
+                {machines.state === 'ok' && machines.value.machines.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="replaces">This replaces (optional)</Label>
+                    <Select id="replaces" value={replaces} onChange={(e) => setReplaces(e.target.value)}>
+                      <option value="">No machine: it is new</option>
+                      {machines.value.machines.map((m) => (
+                        <option key={m.machine_id} value={m.machine_id}>
+                          {m.alias}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button variant="outline" onClick={() => setPhase({ name: 'code' })}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={() => void approve()}
+                  disabled={busy || (alias.trim() === '' && replaces === '')}
+                >
+                  {busy ? (
+                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck aria-hidden="true" />
+                  )}
+                  {busy ? 'Approving…' : 'Approve'}
+                </Button>
+              </div>
+            </div>
+          )}
+          {phase.name === 'done' && (
+            <div className="flex flex-col items-center gap-4 py-2 text-center">
+              <span
+                aria-hidden="true"
+                className="grid size-12 place-items-center rounded-full bg-green-50 text-green-700"
+              >
+                <CircleCheck className="size-6" />
+              </span>
+              <div className="flex flex-col gap-1">
+                <p className="text-lg font-semibold">Approved</p>
+                <p role="status" className="text-sm text-secondary-foreground">
+                  Answer yes on the machine to finish enrolling {phase.alias}.
+                </p>
+                <p className="text-xs text-muted-foreground">It shows in your machines once it has joined.</p>
+              </div>
+              <Button variant="outline" onClick={() => navigate('/')}>
+                Back to machines
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Point({ children }: { children: ReactNode }) {
+  return (
+    <li className="flex gap-2">
+      <Check className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true" />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+const STEPS = ['Enter the code', 'Check and approve', 'Confirm on the machine'] as const;
+
+function Steps({ current }: { current: number }) {
+  return (
+    <ol className="flex items-center gap-2 text-xs sm:text-sm" aria-label="Steps">
+      {STEPS.map((label, i) => (
+        <li
+          key={label}
+          className="flex min-w-0 flex-1 items-center gap-2"
+          aria-current={i === current ? 'step' : undefined}
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'grid size-6 shrink-0 place-items-center rounded-full font-mono text-xs font-semibold',
+              i < current && 'bg-foreground text-background',
+              i === current && 'bg-brand text-foreground',
+              i > current && 'border border-input text-muted-foreground',
+            )}
+          >
+            {i < current ? <Check className="size-3.5" /> : i + 1}
+          </span>
+          <span
+            className={cn('truncate', i === current ? 'font-medium' : 'text-muted-foreground max-sm:sr-only')}
+          >
+            {label}
+          </span>
+          {i < STEPS.length - 1 && <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-input" />}
+        </li>
+      ))}
+    </ol>
   );
 }

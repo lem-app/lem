@@ -21,11 +21,13 @@
  * all of it, this tab included.
  */
 
+import { LoaderCircle, LogOut, Monitor, ShieldCheck, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { useLem, useLoad } from '@/app-context';
+import { PageHeader } from '@/components/brand';
 import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { since } from '@/lib/utils';
+import { Alert, Badge, Card, CardHeader, Skeleton } from '@/components/ui/card';
+import { cn, since } from '@/lib/utils';
 
 export function SessionsPage() {
   const { api, signOutEverywhere } = useLem();
@@ -44,56 +46,85 @@ export function SessionsPage() {
   };
 
   return (
-    <Card className="max-w-2xl">
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle>Recent sign-ins</CardTitle>
-        {!asking && (
-          <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
-            Sign out everywhere
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {asking && (
-          <Alert variant="destructive" role="alertdialog" aria-label="Sign out everywhere">
-            <p>
-              Sign out of Lem in every browser, this one included? Open terminals and apps close everywhere.
-              Anyone using this account elsewhere must sign in again.
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <PageHeader
+        title="Sign-ins"
+        description="Every browser signed in to your Lem account."
+        actions={
+          !asking && (
+            <Button variant="destructive-outline" onClick={() => setAsking(true)}>
+              <LogOut aria-hidden="true" />
+              Sign out everywhere
+            </Button>
+          )
+        }
+      />
+      {asking && (
+        <Alert variant="destructive" icon={LogOut} role="alertdialog" aria-label="Sign out everywhere">
+          <p className="font-medium">Sign out of Lem in every browser, this one included?</p>
+          <p className="mt-1">
+            Open terminals and apps close everywhere. Anyone using this account elsewhere must sign in again.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" disabled={busy} onClick={everywhere}>
+              {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+              {busy ? 'Signing out…' : 'Sign out of every session'}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {error !== null && <Alert variant="destructive">{error}</Alert>}
+      {list.state === 'loading' && (
+        <div className="flex flex-col gap-2" role="status" aria-label="Loading sign-ins">
+          <Skeleton className="h-16 rounded-xl" />
+          <Skeleton className="h-16 rounded-xl" />
+        </div>
+      )}
+      {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
+      {list.state === 'ok' && (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between gap-3 border-b border-border pb-4">
+            <p className="flex items-center gap-2 text-sm text-secondary-foreground">
+              <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>Signed in with {list.value.provider}.</span>
             </p>
-            <div className="mt-2 flex gap-2">
-              <Button size="sm" disabled={busy} onClick={everywhere}>
-                {busy ? 'Signing out…' : 'Sign out of every session'}
-              </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
-                Cancel
-              </Button>
-            </div>
-          </Alert>
-        )}
-        {error !== null && <Alert variant="destructive">{error}</Alert>}
-        {list.state === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}
-        {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
-        {list.state === 'ok' && (
-          <>
-            <p className="text-sm text-neutral-600">Signed in with {list.value.provider}.</p>
-            <ul className="divide-y divide-neutral-200" aria-label="Sessions">
-              {list.value.sessions.map((s) => (
-                <li key={s.session_id} className="flex items-center justify-between gap-4 py-2 text-sm">
-                  <div className="flex min-w-0 flex-col">
-                    <span>
+            <Badge variant="muted">{list.value.sessions.length} active</Badge>
+          </CardHeader>
+          <ul className="divide-y divide-border" aria-label="Sessions">
+            {list.value.sessions.map((s) => {
+              const Icon = /iOS|Android|iPhone|iPad/i.test(s.agent ?? '') ? Smartphone : Monitor;
+              return (
+                <li key={s.session_id} className="flex items-center gap-3.5 px-5 py-3.5 text-sm">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'grid size-9 shrink-0 place-items-center rounded-lg border',
+                      s.current
+                        ? 'border-foreground bg-foreground text-background'
+                        : 'border-border bg-subtle text-muted-foreground',
+                    )}
+                  >
+                    <Icon className="size-4" />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="font-medium">
                       {s.agent ?? 'Unknown browser'}, from {s.network ?? 'an unknown network'}
                     </span>
-                    <span className="text-xs text-neutral-600">
-                      Signed in {since(s.signed_in_at)} · <code>{s.session_id}</code>
+                    <span className="truncate text-xs text-muted-foreground">
+                      Signed in {since(s.signed_in_at)} ·{' '}
+                      <code className="font-mono text-[11px]">{s.session_id}</code>
                     </span>
                   </div>
                   {s.current && <Badge variant="success">This session</Badge>}
                 </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </CardContent>
-    </Card>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </div>
   );
 }

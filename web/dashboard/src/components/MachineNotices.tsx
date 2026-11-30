@@ -22,6 +22,7 @@
  */
 
 import type { MachineNotice } from '@/api/types';
+import { ShieldAlert } from 'lucide-react';
 import { Alert } from '@/components/ui/card';
 
 const when = (ms: number): string =>
@@ -36,13 +37,14 @@ export function noticeText(n: MachineNotice): string {
 export function MachineNotices({ notices }: { notices: MachineNotice[] }) {
   if (notices.length === 0) return null;
   return (
-    <Alert className="mb-4" data-testid="machine-notices">
-      <ul className="flex flex-col gap-1" aria-label="Recent machine changes">
+    <Alert variant="warning" icon={ShieldAlert} className="mb-6" data-testid="machine-notices">
+      <p className="font-medium">Recent changes to your machines</p>
+      <ul className="mt-1 flex flex-col gap-0.5" aria-label="Recent machine changes">
         {notices.map((n) => (
           <li key={`${n.machine_id}-${n.at}`}>{noticeText(n)}</li>
         ))}
       </ul>
-      <p className="mt-2 text-xs">
+      <p className="mt-2 text-xs text-amber-900">
         Not you? Remove the machine, sign out everywhere, and secure your sign-in provider account.
       </p>
     </Alert>
