@@ -154,6 +154,25 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 	}
 }
 
+// Installed, not enrolled (no person at a terminal): exit 3, not a
+// failure; the finishing command on a line of its own, verbatim; pasted,
+// it finishes the install.
+func TestInstallPendingEnrollment(t *testing.T) {
+	m := installtest.NewMachine(t)
+	m.Enroll.NeedsTerm = true
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	code, out, stderr := lemWith(fakeDeps(m), "install", "--release-dir", rel)
+	cmdline := m.L.CurrentBin() + " install --from " + rel
+	if code != exitEnrollPending || stderr != "" || !strings.Contains(out, "\n    "+cmdline+"\n") || strings.Contains(out, "lem install:") {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, stderr)
+	}
+	m.Enroll.NeedsTerm = false
+	args := strings.Fields(cmdline)[1:]
+	if code, out, stderr := lemWith(fakeDeps(m), args...); code != 0 || m.Sys.Running() != "0.1.0" {
+		t.Fatalf("the printed command: exit %d\n%s\n%s", code, out, stderr)
+	}
+}
+
 // ADR-0005 §8.3: given a newer enrollment.json, lem agent run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.

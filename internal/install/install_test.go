@@ -270,13 +270,20 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("an existing enrollment was re-pointed: %v\n%s", m.Enroll.Origins, m.Lines())
 	}
 
-	// Unattended without consent: stops at enrollment, the resume command
-	// needs no --cp.
+	// Unattended without consent: stops at enrollment with the one command
+	// that finishes it, by absolute paths and without --cp; that command
+	// (lem install --from the same directory) then finishes it.
 	m = installtest.NewMachine(t)
 	m.Enroll.NeedsTerm = true
-	err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))})
-	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "lem install --from DIR (from a terminal") {
+	from := m.Release(spec("0.1.0"))
+	err := withDefault(m).Install(ctx, install.InstallOptions{From: from})
+	want := "\n    " + m.L.CurrentBin() + " install --from " + from + "\n"
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Lem is installed. One step is left") {
 		t.Fatalf("unattended: %v", err)
+	}
+	m.Enroll.NeedsTerm = false
+	if err := withDefault(m).Install(ctx, install.InstallOptions{From: from}); err != nil || m.Sys.Running() != "0.1.0" {
+		t.Fatalf("the printed command did not finish it: %v", err)
 	}
 
 	// --no-enroll: installed, not enrolled, the agent not started.

@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+
+	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/agent/tlstrust"
+	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// newPTY is a pseudo-terminal: the master is the person's keyboard and
+// screen, the slave what /dev/tty would be.
+func newPTY(t *testing.T) (master, slave *os.File) {
+	t.Helper()
+	m, s, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pseudo-terminal here: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close(); _ = s.Close() })
+	return m, s
+}
+
+func pipeFiles(t *testing.T) (r, w *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	return r, w
+}
+
+// ADR-0005 §6.2 as amended: where the questions are asked and the answers
+// read. stdin is read only when stdin and stdout are a terminal; otherwise
+// only the controlling terminal; without one, nothing.
+func TestConsoleSource(t *testing.T) {
+	_, slave := newPTY(t)
+	r, w := pipeFiles(t)
+	noTTY := func() (*os.File, error) { return nil, errors.New("ENXIO") }
+
+	// 1. stdin and stdout are a terminal: they are used, /dev/tty is not opened.
+	opened := false
+	c := openConsole(slave, slave, func() (*os.File, error) { opened = true; return nil, errors.New("x") })
+	if !c.interactive || c.in != io.Reader(slave) || opened {
+		t.Fatalf("a terminal on stdin and stdout: interactive %v, opened /dev/tty %v", c.interactive, opened)
+	}
+
+	// 2. stdin a pipe (curl | sh), a controlling terminal: questions and
+	// answers on it.
+	_, tty := newPTY(t)
+	c = openConsole(r, w, func() (*os.File, error) { return tty, nil })
+	if !c.interactive || c.in != io.Reader(tty) || c.out != io.Writer(tty) || c.tty != tty {
+		t.Fatal("piped stdin with a controlling terminal: not asked on /dev/tty")
+	}
+
+	// 3. No controlling terminal (CI, ssh without -t, setsid): nothing is
+	// read, not even stdin.
+	stdin := strings.NewReader("yes\n")
+	c = openConsole(stdin, w, noTTY)
+	if c.interactive {
+		t.Fatal("no terminal at all, yet interactive")
+	}
+	if b, _ := io.ReadAll(c.in); len(b) != 0 || stdin.Len() != len("yes\n") {
+		t.Fatal("without a terminal the answers came from stdin")
+	}
+
+	// 4. /dev/tty that is not a terminal (a file in its place): refused,
+	// and closed.
+	f, err := os.CreateTemp(t.TempDir(), "tty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = openConsole(r, w, func() (*os.File, error) { return f, nil })
+	if c.interactive {
+		t.Fatal("a regular file as /dev/tty counted as a terminal")
+	}
+	if _, err := f.Write([]byte("x")); err == nil {
+		t.Fatal("the rejected /dev/tty was left open")
+	}
+
+	// 5. stdin a terminal but stdout redirected, and no controlling
+	// terminal: not interactive (the person would not see the approver).
+	if c := openConsole(slave, w, noTTY); c.interactive {
+		t.Fatal("a terminal on stdin only counted as a console")
+	}
+
+	// The binary's opener never opens a terminal from a test binary.
+	if f, err := openControllingTTY(); err == nil {
+		_ = f.Close()
+		t.Fatal("a test binary opened /dev/tty")
+	}
+}
+
+// fakeEnrollCP answers the enrollment endpoints: approved at once by
+// a@example.com; it records the device's decision.
+type fakeEnrollCP struct {
+	srv       *httptest.Server
+	mu        sync.Mutex
+	decisions []string
+	started   int
+}
+
+func newFakeEnrollCP(t *testing.T) *fakeEnrollCP {
+	t.Helper()
+	f := &fakeEnrollCP{}
+	mux := http.NewServeMux()
+	write := func(w http.ResponseWriter, code int, v any) {
+		b, err := wire.Encode(wire.ChanHTTP, v)
+		if err != nil {
+			t.Errorf("encode: %v", err)
+		}
+		w.WriteHeader(code)
+		_, _ = w.Write(b)
+	}
+	mux.HandleFunc("POST /v1/enrollments", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.started++
+		f.mu.Unlock()
+		write(w, http.StatusCreated, wire.EnrollmentStartResponse{
+			EnrollmentID: "enr_1", DeviceCode: protocol.EncodeBase64URL(make([]byte, 32)),
+			UserCode: "BCDFGHJK", VerificationURI: f.srv.URL + "/enroll",
+			EnrollChallenge: protocol.EncodeBase64URL(make([]byte, 32)), ExpiresIn: 600, Interval: 1,
+		})
+	})
+	mux.HandleFunc("POST /v1/enrollments/exchange", func(w http.ResponseWriter, r *http.Request) {
+		write(w, http.StatusOK, wire.EnrollmentExchangeResponse{
+			EnrollmentID: "enr_1",
+			Approver:     wire.Approver{Name: "A", Email: "a@example.com", EmailVerified: true, Issuer: "https://accounts.google.com"},
+			Tenant:       wire.Tenant{ID: "t1", Name: "T"}, OwnerUserID: "u1",
+		})
+	})
+	mux.HandleFunc("POST /v1/enrollments/confirm", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Decision string `json:"decision"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.mu.Lock()
+		f.decisions = append(f.decisions, req.Decision)
+		f.mu.Unlock()
+		if req.Decision != protocol.DecisionAccept {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		anchor, _, _ := ed25519.GenerateKey(rand.Reader)
+		write(w, http.StatusOK, wire.EnrollmentConfirmResponse{
+			MachineID: "m1", KeyVersion: 1,
+			Owner:           wire.Principal{Iss: f.srv.URL, Sub: "u1", Ten: "t1"},
+			ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
+			PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
+		})
+	})
+	f.srv = httptest.NewTLSServer(mux)
+	t.Cleanup(f.srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(tlstrust.CAFileEnv, ca)
+	return f
+}
+
+func (f *fakeEnrollCP) got() ([]string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.decisions...), f.started
+}
+
+// person types answer on the terminal once the consent question is on it;
+// the returned function is what the terminal showed so far.
+func person(t *testing.T, master *os.File, answer string) func() string {
+	t.Helper()
+	var seen bytes.Buffer
+	var mu sync.Mutex
+	go func() {
+		buf := make([]byte, 4096)
+		asked := false
+		for {
+			n, err := master.Read(buf)
+			mu.Lock()
+			seen.Write(buf[:n])
+			now := strings.Contains(seen.String(), "Type yes to give this account control")
+			mu.Unlock()
+			if now && !asked {
+				asked = true
+				time.Sleep(100 * time.Millisecond)
+				_, _ = master.Write([]byte(answer + "\n"))
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return seen.String()
+	}
+}
+
+// lemEnrollOn runs lem enroll with stdin, and openTTY as the controlling
+// terminal.
+func lemEnrollOn(t *testing.T, stdin io.Reader, openTTY func() (*os.File, error), args ...string) (int, string, string) {
+	t.Helper()
+	saved := ttyOpener
+	ttyOpener = openTTY
+	t.Cleanup(func() { ttyOpener = saved })
+	var out, errb bytes.Buffer
+	code := runEnroll(args, stdin, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+// SECURE: under `curl … | sh` (or `printf yes | lem enroll`) the consent
+// is answered on the controlling terminal only: "yes" piped into stdin
+// never confirms the approver; the person at the terminal does.
+func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
+	path := stateHome(t)
+	cp := newFakeEnrollCP(t)
+	master, tty := newPTY(t)
+	person(t, master, "no")
+	code, out, stderr := lemEnrollOn(t, strings.NewReader("yes\nyes\nyes\n"), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
+	dec, _ := cp.got()
+	if code != 1 || len(dec) != 1 || dec[0] != protocol.DecisionReject {
+		t.Fatalf("SECURE: piped yes answered the consent: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err == nil {
+		t.Fatal("SECURE: enrolled though the person typed no")
+	}
+
+	// The same flow, the person types yes on the terminal: enrolled, and
+	// the hint works verbatim.
+	path = stateHome(t)
+	cp = newFakeEnrollCP(t)
+	master, tty = newPTY(t)
+	screen := person(t, master, "yes")
+	code, out, stderr = lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
+	dec, _ = cp.got()
+	if code != 0 || len(dec) != 1 || dec[0] != protocol.DecisionAccept {
+		t.Fatalf("yes on the terminal: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {
+		t.Fatal("not enrolled")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !strings.Contains(screen(), "a@example.com") {
+		t.Fatal("the approver was not shown on the terminal the answer came from")
+	}
+	if !strings.Contains(out, "curl -fsSL https://lem.gg/install.sh | sh") {
+		t.Fatalf("after enrolling an uninstalled machine: %q", out)
+	}
+}
+
+// SECURE: no terminal at all (CI, ssh without -t, setsid): whatever stdin
+// holds, enrollment does not start without --expect-issuer and
+// --expect-account: no key, no request to the control plane.
+func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
+	path := stateHome(t)
+	cp := newFakeEnrollCP(t)
+	code, _, stderr := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return nil, errors.New("ENXIO") }, "--cp", cp.srv.URL)
+	if _, started := cp.got(); code != 2 || started != 0 || !strings.Contains(stderr, "--expect-issuer and --expect-account") {
+		t.Fatalf("SECURE: enrollment started without a terminal: exit %d, %d starts, %q", code, started, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
+		t.Fatal("SECURE: a key was made without a terminal")
+	}
+	// A "terminal" that is a regular file: the same.
+	f, err := os.CreateTemp(t.TempDir(), "tty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("yes\n"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return f, nil }, "--cp", cp.srv.URL); code != 2 {
+		t.Fatalf("SECURE: a file as /dev/tty answered: exit %d", code)
+	}
+}
+
+// After lem enroll, the next step works verbatim: on an installed machine
+// (its agent unit is in place), start that unit.
+func TestAfterEnrollHint(t *testing.T) {
+	home := t.TempDir()
+	l := install.LayoutFrom(map[string]string{"HOME": home})
+	if h := afterEnrollHint(l); !strings.Contains(h, "install.sh | sh") {
+		t.Fatalf("not installed: %q", h)
+	}
+	if err := os.MkdirAll(l.UnitDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.UnitDir(), "lem-agent.service"), []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h := afterEnrollHint(l); h != "Start the agent: systemctl --user enable --now lem-agent.service" {
+		t.Fatalf("installed: %q", h)
+	}
+}

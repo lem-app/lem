@@ -39,9 +39,11 @@ plane, coturn, a fake OIDC provider and two agent machines on an isolated Docker
 - **Signed releases start with v0.1.0.** What is published is on the
   [releases page](https://github.com/lem-app/lem/releases); how a release is built, signed and
   verified is in [`docs/release/README.md`](./docs/release/README.md). Installed with
-  `curl -fsSL https://lem.gg/install.sh | sh`, a machine is enrolled to the hosted service,
-  `https://app.lem.gg`; for your own control plane add `-s -- --cp https://your.host`
-  ([`docs/operations/self-host.md`](./docs/operations/self-host.md)).
+  `curl -fsSL https://lem.gg/install.sh | sh`, run at a terminal, a machine is installed, enrolled
+  to the hosted service, `https://app.lem.gg` (you approve the code and type `yes`), and started in
+  one run; for your own control plane add `-s -- --cp https://your.host`
+  ([`docs/operations/self-host.md`](./docs/operations/self-host.md)). Without a terminal it stops
+  after installing and prints the one command that finishes it.
 - No sharing: every resource is visible to its owner only. Also not built: workspaces,
   Compose/OCI app installs, a CLI or local API beyond `lem enroll`, `lem agent run`, `lem status`
   and `lem version`.

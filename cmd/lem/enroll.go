@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/agent/enroll"
+	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -63,32 +65,55 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	_, err = enroll.Run(ctx, enroll.Config{
-		CPOrigin:    origin,
-		Dir:         dir,
-		Hints:       hints(),
-		In:          stdin,
-		Out:         stdout,
-		Interactive: isTerminal(stdin) && isTerminal(stdout),
-		Flush: func() {
-			if f, ok := stdin.(*os.File); ok && isTerminal(f) {
-				flushInput(f)
-			}
-		},
-		ExpectIssuer:  *issuer,
-		ExpectAccount: *account,
-		ExpectTenant:  *tenant,
-	})
+	con := openConsole(stdin, stdout, ttyOpener)
+	defer con.close()
+	_, err = enroll.Run(ctx, con.enrollConfig(origin, dir, *issuer, *account, *tenant))
 	switch {
 	case errors.Is(err, enroll.ErrNeedExpect):
-		fmt.Fprintln(stderr, "lem enroll: not run from a terminal: pass both --expect-issuer and --expect-account")
+		fmt.Fprintln(stderr, "lem enroll: no terminal to confirm the approver on: run it in a terminal, or pass both --expect-issuer and --expect-account")
 		return 2
 	case err != nil:
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "Start the agent: run lem install again to finish the installation, or systemctl --user enable --now lem-agent.service\n")
+	sayTo(stdout, "%s\n", afterEnrollHint(install.LayoutFrom(environment())))
 	return 0
+}
+
+// afterEnrollHint is what to run next, verbatim: on a machine lem install
+// set up (its agent unit is in place), start that unit; otherwise install
+// Lem, which finds the enrollment and starts the agent.
+func afterEnrollHint(l install.Layout) string {
+	if fi, err := os.Stat(filepath.Join(l.UnitDir(), "lem-agent.service")); err == nil && fi.Mode().IsRegular() {
+		return "Start the agent: systemctl --user enable --now lem-agent.service"
+	}
+	return "Install Lem to run the agent (it keeps this enrollment): curl -fsSL https://lem.gg/install.sh | sh"
+}
+
+// ttyOpener opens the controlling terminal for openConsole; tests replace
+// it with a pseudo-terminal or a failure.
+var ttyOpener = openControllingTTY
+
+// enrollConfig is one enrollment asked on this console (ADR-0005 §6.2):
+// interactive only with a person at a terminal, answers read only from it,
+// typed-ahead input on it discarded before the question.
+func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account, tenant string) enroll.Config {
+	return enroll.Config{
+		CPOrigin:    origin,
+		Dir:         dir,
+		Hints:       hints(),
+		In:          c.in,
+		Out:         c.out,
+		Interactive: c.interactive,
+		Flush: func() {
+			if c.tty != nil {
+				flushInput(c.tty)
+			}
+		},
+		ExpectIssuer:  issuer,
+		ExpectAccount: account,
+		ExpectTenant:  tenant,
+	}
 }
 
 // enrollOrigin is the control plane lem enroll uses: --cp (an https

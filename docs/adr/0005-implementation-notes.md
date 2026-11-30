@@ -804,3 +804,51 @@ service.
   resume, `--no-enroll`), `TestInstallControlPlaneFlags` (the binary's wiring and the flag
   refusals), `TestEnrollOrigin`, and `lem enroll` without flags, which stops at the consent check
   before any key or request.
+
+## R. One command at a terminal (v0.1.1, after the owner's first install)
+
+The owner's first real install took three commands: `curl … | sh` stopped at enrollment ("not run
+from a terminal"), `lem` was not on the shell's `PATH`, `lem enroll` then said "run lem install
+again", and `lem install` alone answered "needs --from DIR".
+
+- **Where the terminal is opened: in the Go prompt code, not in `install.sh`.** `openConsole`
+  (`cmd/lem/consent_terminal.go`) serves `lem install` and `lem enroll`, so it holds however they are
+  started: through `install.sh`, by hand, by a script. Stdin is used only when stdin and stdout are
+  both terminals; otherwise `/dev/tty` is opened read-write and used for the questions and the
+  answers only if `isatty` holds on it; otherwise nothing is read at all (an EOF reader, so not
+  even stdin). `install.sh` still hands `lem install` `/dev/null` under a pipe, so the script's
+  own text can never reach a question. Doing it in `install.sh` (`lem install … </dev/tty`) would
+  have left `printf yes | lem enroll` and every other caller to the old rule, made the answer
+  source depend on a shell redirection, and given the Go side a stdin it could not tell from a
+  person. The cases: no controlling terminal (CI, a service, `ssh host cmd` without `-t`,
+  `setsid`) → `open` fails (ENXIO) → not interactive; `/dev/tty` not readable and writable → not
+  interactive; something that is not a terminal in its place → refused and closed; `curl | sudo -u
+  x sh` → the terminal is still the person's (sudo's own pty or the original one), which is the
+  intent; a process in the background reading the terminal is stopped by the kernel (SIGTTIN), not
+  answered.
+- **Without a terminal**, `lem install` exits **3** (`exitEnrollPending`) with "Lem is installed.
+  One step is left: …" and the one command that finishes it, on a line of its own:
+  `<lib>/current/lem install --from <the same release directory> [--cp …] [--enable-linger]`.
+  Absolute paths (it works pasted into the same shell); install.sh's staging directory stays until
+  that run, which removes it. `install.sh` reports status 3 as "Lem is installed; one step is left,
+  the command printed above", not as a failure. Each line is sanitised separately (an enrollment
+  error may carry control-plane text), so the command keeps its own line.
+- **PATH:** the note moved to the end of a completed install and names the exact
+  `export PATH="…/.local/bin:$PATH"` line (Ubuntu's `~/.profile` adds `~/.local/bin` only at a
+  login after it exists).
+- **`lem enroll`'s last line** works verbatim: on a machine `lem install` set up (its agent unit
+  is present) `systemctl --user enable --now lem-agent.service`; otherwise the `install.sh` line.
+- **Tests.** Go: `TestConsoleSource` (real pseudo-terminals: stdin+stdout terminals, piped stdin
+  with a controlling terminal, none, a regular file as `/dev/tty`, stdout redirected);
+  `TestConsentIsNeverReadFromPipedStdin` (SECURE: "yes" piped, "no" typed on the terminal →
+  rejected; "yes" typed → enrolled, the approver shown on that terminal);
+  `TestConsentNeedsATerminalOrTheExpectFlags` (SECURE: no terminal, or a file as `/dev/tty`, "yes"
+  on stdin → no key, no request); `TestInstallPendingEnrollment` (exit 3, the command on its own
+  line, then run as printed: installed and running); `TestDefaultControlPlane` (the printed
+  command finishes it); `TestAfterEnrollHint`. Lifecycle (`case_onecommand`, against the fixture
+  server acting as control plane, which approves at once and logs the device's decision): (b)
+  `curl | sh` under `setsid` → exit 3, the agent not started, the absolute command printed;
+  SECURE: no terminal and `yes` piped into `lem enroll` → refused before any request; SECURE: a
+  terminal, `yes` piped, `no` typed → rejected; (c) the printed command pasted at a terminal →
+  enrolled, running, staging gone; (a) `curl | sh` on a terminal (`script`) → installed, code and
+  approver shown, accepted, running, in one run.

@@ -87,7 +87,8 @@ func productionDeps(stdin io.Reader, stdout io.Writer) (*installDeps, error) {
 		return nil, err
 	}
 	r := execRunner{}
-	interactive := isTerminal(stdin) && isTerminal(stdout)
+	// The console lives as long as the process: one lem install.
+	con := openConsole(stdin, stdout, ttyOpener)
 	return &installDeps{
 		env:     environment(),
 		euid:    os.Geteuid(),
@@ -97,9 +98,9 @@ func productionDeps(stdin io.Reader, stdout io.Writer) (*installDeps, error) {
 		runner:  r,
 		host:    install.ProcHost{},
 		clock:   install.RealClock{},
-		prompt:  &termPrompter{in: bufio.NewReader(stdin), out: stdout, interactive: interactive},
+		prompt:  &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: con.interactive},
 		enroller: func(issuer, account, tenant string) install.Enroller {
-			return &cliEnroller{in: stdin, out: stdout, issuer: issuer, account: account, tenant: tenant}
+			return &cliEnroller{con: con, issuer: issuer, account: account, tenant: tenant}
 		},
 		http:     releaseClient(),
 		download: os.Getenv("LEM_DOWNLOAD_URL"),
@@ -173,10 +174,10 @@ func (p *termPrompter) Ask(q string) (string, error) {
 	return strings.TrimSpace(line), err
 }
 
-// cliEnroller is the `lem enroll` flow, unchanged (ADR-0005 §7).
+// cliEnroller is the `lem enroll` flow, unchanged (ADR-0005 §7), asked on
+// the install's console.
 type cliEnroller struct {
-	in                      io.Reader
-	out                     io.Writer
+	con                     *console
 	issuer, account, tenant string
 }
 
@@ -185,16 +186,7 @@ func (e *cliEnroller) Enroll(ctx context.Context, cp string) error {
 	if err != nil {
 		return err
 	}
-	_, err = enroll.Run(ctx, enroll.Config{
-		CPOrigin: cp, Dir: dir, Hints: hints(), In: e.in, Out: e.out,
-		Interactive: isTerminal(e.in) && isTerminal(e.out),
-		Flush: func() {
-			if f, ok := e.in.(*os.File); ok && isTerminal(f) {
-				flushInput(f)
-			}
-		},
-		ExpectIssuer: e.issuer, ExpectAccount: e.account, ExpectTenant: e.tenant,
-	})
+	_, err = enroll.Run(ctx, e.con.enrollConfig(cp, dir, e.issuer, e.account, e.tenant))
 	if errors.Is(err, enroll.ErrNeedExpect) {
 		return install.ErrEnrollmentNeedsConsent
 	}
@@ -286,12 +278,35 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	case "uninstall":
 		err = in.Uninstall(ctx, xopt)
 	}
+	if errors.Is(err, install.ErrEnrollPending) {
+		// Installed, waiting for one step the person takes: an expected
+		// state, not a failure, and its own status (exitEnrollPending)
+		// so that install.sh and scripts can tell it apart.
+		// Line by line: each line is sanitised (an enrollment error may
+		// carry the control plane's text), and the command stays on a
+		// line of its own.
+		text := err.Error()
+		var r *install.Refusal
+		if errors.As(err, &r) {
+			text = r.What + "\n" + r.Fix
+		}
+		sayTo(stdout, "\n")
+		for _, l := range strings.Split(text, "\n") {
+			sayTo(stdout, "%s\n", l)
+		}
+		return exitEnrollPending
+	}
 	if err != nil {
 		sayTo(stderr, "lem %s: %v\n", cmd, err)
 		return 1
 	}
 	return 0
 }
+
+// exitEnrollPending is lem install's status when Lem is installed and the
+// machine is not enrolled yet (ADR-0005 §6.2): what it printed is the one
+// command that finishes it. Any other non-zero status is a failure.
+const exitEnrollPending = 3
 
 // checkInstallFlags checks lem install's control-plane flags before
 // anything runs. --cp is an https origin (one trailing slash dropped);

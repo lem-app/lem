@@ -177,10 +177,14 @@ curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example.org    
 Without `--cp` the machine is enrolled to the hosted service, `https://app.lem.gg`; `lem install`
 names the control plane on one line before it enrols, and a machine already enrolled stays where
 it is. A self-hosted control plane needs `--cp` (and `--ca-file`, which needs `--cp`, for a
-private CA; `docs/operations/self-host.md`). `curl … | sh` has no terminal, so the enrollment
-there is unattended and needs `--expect-issuer` and `--expect-account`; without them the install
-stops before enrolling and prints the command to resume from a terminal (ADR-0005 §6.2).
-`--no-enroll` installs without enrolling.
+private CA; `docs/operations/self-host.md`). Run by a person at a terminal, `curl … | sh` does it
+all in one run: install, the enrollment code, the wait for approval, the `yes` (asked on the
+terminal, `/dev/tty`, since stdin is the script), and the agent started. Without a terminal (CI,
+`ssh host cmd` without `-t`) the enrollment needs `--expect-issuer` and `--expect-account`;
+without them Lem is installed, the run says one step is left and prints the one command that
+finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and exits with status 3
+(ADR-0005 §6.2). `--no-enroll` installs without enrolling. If `~/.local/bin` is not on the shell's
+`PATH` yet, the last line says so and gives the `export PATH=…` line.
 
 The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at
