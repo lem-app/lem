@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The installer half of ADR-0008 phase 1's macOS job (P1.9's install step),
+# separate from macos.yml (the agent runtime's darwin tests):
+#
+# - release (ubuntu): the TEST releases v0.1.0 and v0.2.0 through the real
+#   pipeline (scripts/release/package.sh, docker/macos-test-release.
+#   Dockerfile): lem_testkeys builds listing the darwin/arm64 tarball,
+#   signed by test key A. A release build never lists it (DARWIN_IN_RELEASE=0).
+# - macos (macos-15 arm64): checks the image property the lane rests on
+#   (the job's shell is in the console user's gui/<uid> session, ADR-0008
+#   §9.2), writes the guard's boot-bound marker, runs the installer's
+#   darwin tests natively, serves the releases over HTTPS on 127.0.0.1 and
+#   runs e2e/macos/install-test.sh: install.sh's macOS refusals, install.sh
+#   -> lem install --no-enroll with gg.lem.tmux running, gg.lem.agent
+#   bootstrapped next to it, a repair run, the phase-2 refusals, lem
+#   uninstall --yes, and install/uninstall again at once.
+#
+# The VM is disposable: the job uses sudo (the marker) and drives launchd as
+# the runner user, which it may only do on a GitHub-hosted runner (checked
+# first, and again by install-test.sh). No `continue-on-error`.
+
+name: macOS installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [refactor/platform]
+  pull_request:
+    branches: [refactor/platform]
+    paths:
+      - 'install.sh'
+      - 'cmd/lem/**'
+      - 'internal/install/**'
+      - 'internal/release/**'
+      - 'internal/agent/resources/internal/tmux/units/**'
+      - 'scripts/release/**'
+      - 'e2e/macos/**'
+      - 'docker/macos-test-release.Dockerfile*'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/macos-installer.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: test releases with the darwin tarball (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test releases (scripts/release/package.sh, test key A)
+        run: |
+          set -eu
+          docker buildx build --label org.lem.harness=macos-release \
+            --output "type=local,dest=$RUNNER_TEMP/releases" \
+            --file docker/macos-test-release.Dockerfile .
+          ls -lR "$RUNNER_TEMP/releases"
+      - name: Upload the test releases
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/releases
+          retention-days: 3
+          if-no-files-found: error
+
+  macos:
+    name: install, both LaunchAgents, uninstall (macos-15 arm64)
+    needs: release
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+        run: |
+          set -eu
+          fail() { echo "::error::$*"; exit 1; }
+          [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ] ||
+            fail "not a GitHub-hosted runner: this job uses sudo and drives launchd"
+          [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || fail "not darwin/arm64: $(uname -s)/$(uname -m)"
+          [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || fail "running under Rosetta"
+          uid="$(id -u)"
+          echo "sw_vers: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          [ "$(launchctl managername)" = Aqua ] || fail "launchctl managername is not Aqua"
+          [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] || fail "the console user is not $(id -un)"
+          launchctl print "gui/$uid" >/dev/null || fail "launchctl print gui/$uid failed: no GUI login domain"
+          asid="$(launchctl print "gui/$uid" | awk '$1 == "asid" && $2 == "=" { print $3; exit }')"
+          sid="$(sudo -n launchctl procinfo "$$" | awk '$1 == "session" && $2 == "id" && $3 == "=" { print $4; exit }')"
+          [ -n "$asid" ] && [ "$asid" = "$sid" ] || fail "this shell is not in gui/$uid's audit session ($sid vs $asid)"
+          echo "OK: the job's shell is in gui/$uid (Aqua, audit session $sid)"
+
+      - name: The guard's marker (root-owned, this boot, this run)
+        run: |
+          set -eu
+          printf 'boot %s\nrun %s\n' "$(sysctl -n kern.bootsessionuuid)" "$GITHUB_RUN_ID" |
+            sudo -n tee /etc/lem-installer-test >/dev/null
+          sudo -n chmod 0644 /etc/lem-installer-test
+          ls -l /etc/lem-installer-test
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25.14'
+          cache: false
+
+      - name: tmux and minisign from Homebrew (the macOS prerequisites, ADR-0008 §6.9)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -eu
+          brew install tmux minisign
+          tmux -V
+          minisign -v
+          echo "openssl on PATH: $(command -v openssl): $(openssl version)"
+
+      - name: The installer's darwin tests, native (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          set -eu
+          go version
+          go vet ./internal/install/... ./internal/release/... ./cmd/lem/...
+          go test -count=1 -v -run 'DarwinHost|Launchd|Plist|Procargs|DarwinMounts|Mac|ParseLaunchctlList' ./internal/install/
+          go test -count=1 -run 'Darwin|Tarball' ./internal/release/...
+
+      - name: Download the test releases
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/releases
+
+      - name: Serve them over HTTPS on 127.0.0.1:8443 (the installer harness's fixture, native)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -eu
+          go build -trimpath -o "$RUNNER_TEMP/fixture" ./e2e/installer/fixture
+          "$RUNNER_TEMP/fixture" gen-cert -dir "$RUNNER_TEMP/tls"
+          nohup "$RUNNER_TEMP/fixture" serve -root "$RUNNER_TEMP/releases" -addr 127.0.0.1:8443 \
+            -cert "$RUNNER_TEMP/tls/server.crt" -key "$RUNNER_TEMP/tls/server.key" -http 127.0.0.1:8080 \
+            -log "$RUNNER_TEMP/release-server.log" >"$RUNNER_TEMP/release-server.out" 2>&1 &
+          for _ in $(seq 1 50); do
+            curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt && break
+            sleep 0.2
+          done
+          curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" https://127.0.0.1:8443/v0.1.0/lem-release.txt
+
+      - name: install.sh -> lem install --no-enroll, both LaunchAgents, lem uninstall (e2e/macos/install-test.sh)
+        env:
+          CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
+          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
+        run: bash e2e/macos/install-test.sh "$RUNNER_TEMP/releases"
+
+      - name: launchd state and logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-out"
+          launchctl list > "$RUNNER_TEMP/macos-out/launchctl-list.txt" 2>&1 || true
+          for l in gg.lem.tmux gg.lem.agent; do launchctl print "gui/$(id -u)/$l" > "$RUNNER_TEMP/macos-out/print-$l.txt" 2>&1 || true; done
+          cp "$HOME/.local/state/lem/agent.log" "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/release-server.log" "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
+          log show --last 15m --predicate 'subsystem == "com.apple.xpc.launchd" AND eventMessage CONTAINS "gg.lem"' \
+            > "$RUNNER_TEMP/macos-out/launchd-log.txt" 2>&1 || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-out
+          retention-days: 14
+          if-no-files-found: warn

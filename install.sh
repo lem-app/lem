@@ -33,6 +33,12 @@
 # ssh without -t) it stops after installing, with status 3 and the one
 # command that finishes it.
 #
+# On macOS (ADR-0008): Apple silicon and macOS 15 or later only, a GUI login
+# session for this user (launchctl print gui/<uid>), and tmux and minisign
+# from Homebrew (brew install tmux minisign): the system openssl is LibreSSL,
+# which cannot verify the signature. No release carries a macOS build before
+# ADR-0008 phase 3.
+#
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
 # Environment:
@@ -140,11 +146,30 @@ main() {
 	fi
 	os="$(uname -s)"
 	mach="$(uname -m)"
-	[ "$os" = Linux ] || die "Lem releases are for Linux only (this is $os)"
-	case "$mach" in
-	x86_64 | amd64) goarch=amd64 ;;
-	aarch64 | arm64) goarch=arm64 ;;
-	*) die "Lem releases are for x86_64 and aarch64 only (this is $mach)" ;;
+	case "$os" in
+	Linux)
+		goos=linux
+		case "$mach" in
+		x86_64 | amd64) goarch=amd64 ;;
+		aarch64 | arm64) goarch=arm64 ;;
+		*) die "Lem releases are for x86_64 and aarch64 only (this is $mach)" ;;
+		esac
+		;;
+	Darwin)
+		# ADR-0008 §2, §12 Q1, Q2: Apple silicon only (not under Rosetta,
+		# where uname -m says x86_64), macOS 15 or later.
+		goos=darwin goarch=arm64
+		[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ] ||
+			die "this shell runs under Rosetta (x86_64 emulation): Lem on macOS is for Apple silicon, run natively (arch -arm64 /bin/sh)"
+		[ "$mach" = arm64 ] || die "Lem on macOS is for Apple silicon (arm64) only; this Mac is $mach"
+		macos="$(sw_vers -productVersion 2>/dev/null)"
+		case "$macos" in
+		[1-9][0-9] | [1-9][0-9].*) ;;
+		*) die "Lem needs macOS 15 or later; this is macOS ${macos:-of an unknown version}" ;;
+		esac
+		[ "${macos%%.*}" -ge 15 ] || die "Lem needs macOS 15 or later; this is macOS $macos"
+		;;
+	*) die "Lem releases are for Linux and macOS only (this is $os)" ;;
 	esac
 
 	want_version="${LEM_VERSION:-}"
@@ -179,6 +204,10 @@ main() {
 
 	# ---- 2. tools ---------------------------------------------------------
 	pkg_hint() {
+		if [ "$goos" = darwin ]; then
+			printf 'brew install %s' "$1"
+			return
+		fi
 		id_like=''
 		if [ -r /etc/os-release ]; then
 			id_like="$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' /etc/os-release | tr -d '"' | tr '\n' ' ')"
@@ -207,7 +236,14 @@ main() {
 	else
 		die "curl or wget is required: $(pkg_hint curl curl)"
 	fi
-	need sha256sum coreutils coreutils
+	if [ "$goos" = darwin ] && ! command -v sha256sum >/dev/null 2>&1; then
+		# macOS 15 ships sha256sum (GNU output); shasum (perl) is older.
+		need shasum shasum shasum
+		sha256() { shasum -a 256; }
+	else
+		need sha256sum coreutils coreutils
+		sha256() { sha256sum; }
+	fi
 	need tar tar tar
 	need gzip gzip gzip
 	need od coreutils coreutils
@@ -217,15 +253,23 @@ main() {
 	need sed sed sed
 	need head coreutils coreutils
 
-	# lem install refuses a machine without a systemd user manager (ADR-0005
-	# §6.3); say so before anything is downloaded or written.
-	command -v systemctl >/dev/null 2>&1 || die "systemd is required: Lem runs under systemd --user (systemctl not found)"
-	st="$(systemctl --user is-system-running 2>/dev/null)"
-	case "$st" in
-	'' | offline | unknown)
-		die "no systemd user manager answers (systemctl --user is-system-running: ${st:-nothing}). Lem needs systemd --user: log in through a normal session (on WSL2 enable systemd in /etc/wsl.conf)"
-		;;
-	esac
+	if [ "$goos" = darwin ]; then
+		# lem install refuses a user with no GUI login session, where its
+		# LaunchAgents would run (ADR-0008 §6.3); say so first. The exit
+		# status only: the output of launchctl print is not API.
+		launchctl print "gui/$(id -u)" >/dev/null 2>&1 ||
+			die "no GUI login session for this user (launchctl print gui/$(id -u) failed). Lem on macOS runs while you are logged in to this Mac: log in at its screen (over SSH it works while you are also logged in there), or turn on automatic login"
+	else
+		# lem install refuses a machine without a systemd user manager (ADR-0005
+		# §6.3); say so before anything is downloaded or written.
+		command -v systemctl >/dev/null 2>&1 || die "systemd is required: Lem runs under systemd --user (systemctl not found)"
+		st="$(systemctl --user is-system-running 2>/dev/null)"
+		case "$st" in
+		'' | offline | unknown)
+			die "no systemd user manager answers (systemctl --user is-system-running: ${st:-nothing}). Lem needs systemd --user: log in through a normal session (on WSL2 enable systemd in /etc/wsl.conf)"
+			;;
+		esac
+	fi
 
 	openssl_ok=no
 	openssl_why='openssl is not installed'
@@ -241,6 +285,19 @@ main() {
 			;;
 		*) openssl_why="OpenSSL 3.0 or later is required, this is: $ov" ;;
 		esac
+	fi
+	if [ "$goos" = darwin ]; then
+		# What macOS lacks, in one line (ADR-0008 §6.9): Lem's terminals need
+		# tmux, and /usr/bin/openssl is LibreSSL, which cannot verify the
+		# release (no BLAKE2b, no Ed25519 pkeyutl -rawin), so the verifier is
+		# minisign unless an OpenSSL 3 or later is first on PATH.
+		missing=''
+		command -v tmux >/dev/null 2>&1 || missing='tmux'
+		if [ "$openssl_ok" != yes ] && ! command -v minisign >/dev/null 2>&1; then
+			missing="${missing:+$missing }minisign"
+		fi
+		[ -z "$missing" ] ||
+			die "Lem on macOS needs $missing from Homebrew: brew install $missing (if Homebrew is installed but not on PATH: eval \"\$(/opt/homebrew/bin/brew shellenv)\"); the system openssl is LibreSSL, which cannot verify the release"
 	fi
 	verifier="${LEM_VERIFIER:-}"
 	case "$verifier" in
@@ -428,9 +485,11 @@ main() {
 		die "the manifest is for version $version, not $want_version"
 	fi
 	say "verified release $version ($date), signed by key $key_id_print"
-	tarball="lem_${version}_linux_${goarch}.tar.gz"
+	tarball="lem_${version}_${goos}_${goarch}.tar.gz"
+	no_build="no build for $goarch?"
+	[ "$goos" = linux ] || no_build="release $version has no macOS build"
 	line="$(awk -v n="$tarball" '$1 == "file" && $4 == n && NF == 4 {c++; l = $2 " " $3} END {if (c == 1) print l; else exit 1}' "$m")" ||
-		die "the release has no single $tarball (no build for $goarch?)"
+		die "the release has no single $tarball ($no_build)"
 	want_sha="${line%% *}"
 	want_size="${line#* }"
 	printf '%s' "$want_sha" | grep -Eqx '[0-9a-f]{64}' || die "the manifest's hash for $tarball is malformed"
@@ -441,7 +500,7 @@ main() {
 	say "fetching $tarball"
 	fetch "$tarball" "$want_size"
 	[ "$(size "$stage/$tarball")" = "$want_size" ] || die "$tarball does not have the signed size: refusing it"
-	got_sha="$(sha256sum <"$stage/$tarball" | cut -c1-64)"
+	got_sha="$(sha256 <"$stage/$tarball" | cut -c1-64)"
 	[ "$got_sha" = "$want_sha" ] || die "$tarball does not have the signed SHA-256: refusing it"
 
 	# ---- 4. extract only lem, and hand over ----------------------------------

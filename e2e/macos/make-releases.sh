@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Builds the macOS job's TEST releases, in docker/macos-test-release.
+# Dockerfile only (the release builder's marker is required by package.sh).
+# Each is made by the real pipeline (scripts/release/package.sh) as a
+# lem_testkeys build listing the darwin/arm64 tarball (LEM_TEST_DARWIN=1),
+# whose lem and install.sh pin TEST key A only, signed with real minisign
+# using test key A (internal/release/testdata/minisign). Nothing here is a
+# production key or a real release.
+#
+#   make-releases.sh SRC OUT
+#
+# OUT/v0.1.0/, OUT/v0.2.0/: the manifest, its signature, install.sh and
+# its signature, the tarballs (Linux ones too: the manifest requires them).
+# ---------------------------------------------------------------------------
+
+set -euo pipefail
+SRC="$1"
+OUT="$2"
+KEYS="$SRC/internal/release/testdata/minisign"
+KEY_A="$(sed -n 2p "$KEYS/test-a.pub")"
+EPOCH=1764374400
+DATE=2025-11-29
+export LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$KEY_A" LEM_TEST_DARWIN=1
+W="$(mktemp -d)"
+mkdir -p "$OUT"
+for v in 0.1.0 0.2.0; do
+  d="$OUT/v$v"
+  mkdir "$d"
+  bash "$SRC/scripts/release/package.sh" "$SRC" "$d" "$v" \
+    "$(printf '%040x' "$(printf '%s' "$v" | cksum | cut -d' ' -f1)")" "$DATE" "$EPOCH" >"$W/$v.log" 2>&1 ||
+    { cat "$W/$v.log" >&2; exit 1; }
+  rm -f "$d/SHA256SUMS" "$d/lem-$v-src.tar.gz"
+  grep -q " lem_${v}_darwin_arm64.tar.gz\$" "$d/lem-release.txt" || { echo "no darwin tarball in v$v's manifest" >&2; exit 1; }
+  minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v1 $v" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
+done
+chmod -R a+rX "$OUT"
+ls -lR "$OUT"

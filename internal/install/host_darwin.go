@@ -19,6 +19,7 @@ package install
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,13 +51,23 @@ func (DarwinHost) SelfCgroup() ([]byte, error) { return nil, nil }
 
 func (DarwinHost) OSRelease() ([]byte, error) { return nil, nil }
 
-// Exe is the path pid was executed as (kern.procargs2). The LaunchAgent
-// names the versioned binary, so no resolution is needed (§6.2). Another
-// user's process gives EINVAL.
+// Exe is the path pid was executed as (kern.procargs2), with symlinks in
+// it resolved now, as /proc/<pid>/exe reads on Linux. launchd reports the
+// path it was given unresolved, so this is the version a job runs only
+// because the LaunchAgent names V/lem itself, never current/lem (§6.2): a
+// link that moved since the exec would otherwise name the new version.
+// Another user's process gives EINVAL.
 func (DarwinHost) Exe(pid int) (string, error) {
 	b, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return "", fmt.Errorf("kern.procargs2 of %d: %w", pid, err)
 	}
-	return parseProcargs2(b)
+	p, err := parseProcargs2(b)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r, nil
+	}
+	return p, nil
 }
