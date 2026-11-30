@@ -10,3 +10,7 @@ ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6  internal/contr
 b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  internal/control/web/vendor/xterm-5.5.0/LICENSE
 bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089  internal/control/web/vendor/addon-fit-0.10.0/lib/addon-fit.js
 e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  internal/control/web/vendor/addon-fit-0.10.0/LICENSE
+f28af62faa9eec1e5482cf6e2a3e06bc865fa2fa6937bd56c14d2be23c9b4c46  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-Regular.woff2
+65d25fc111c40fd6b481d9db860af365730752228dfd8a246e79648d8a01f02a  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-Medium.woff2
+04235f235483213906d69cafb7a87ee197adaffacb081c8a7f809d00f9b353cd  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-SemiBold.woff2
+9e27a72ed30eb49a08678f6a5d6ed98ec7ba5368f541637ee0683ec9134ef966  web/dashboard/src/assets/fonts/instrument-sans/OFL.txt

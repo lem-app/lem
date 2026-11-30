@@ -13,38 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Card, Input, Label, Badge and Alert (new-york style).
+// shadcn/ui's Card, Input, Label, Select, Badge, Alert and Skeleton
+// (new-york style), in Lem's brand tokens (index.css).
 
 import { cva, type VariantProps } from 'class-variance-authority';
+import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 
 export function Card({ className, ...props }: ComponentProps<'section'>) {
   return (
     <section
-      className={cn('rounded-lg border border-neutral-200 bg-white shadow-sm', className)}
-      {...props}
-    />
-  );
-}
-
-export function CardHeader({ className, ...props }: ComponentProps<'div'>) {
-  return <div className={cn('flex flex-col gap-1 p-4', className)} {...props} />;
-}
-
-export function CardTitle({ className, ...props }: ComponentProps<'h2'>) {
-  return <h2 className={cn('text-base font-semibold leading-none', className)} {...props} />;
-}
-
-export function CardContent({ className, ...props }: ComponentProps<'div'>) {
-  return <div className={cn('p-4 pt-0', className)} {...props} />;
-}
-
-export function Input({ className, ...props }: ComponentProps<'input'>) {
-  return (
-    <input
       className={cn(
-        'flex h-9 w-full rounded-md border border-neutral-300 bg-white px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 disabled:opacity-50',
+        'rounded-xl border border-border bg-surface shadow-[0_1px_2px_rgba(12,12,12,0.04)]',
         className,
       )}
       {...props}
@@ -52,22 +33,58 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
   );
 }
 
-export function Label({ className, ...props }: ComponentProps<'label'>) {
-  return <label className={cn('text-sm font-medium leading-none', className)} {...props} />;
+export function CardHeader({ className, ...props }: ComponentProps<'div'>) {
+  return <div className={cn('flex flex-col gap-1 p-5 pb-3', className)} {...props} />;
 }
 
-const badgeVariants = cva('inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium', {
-  variants: {
-    variant: {
-      default: 'border-transparent bg-neutral-900 text-white',
-      success: 'border-transparent bg-green-700 text-white',
-      warning: 'border-transparent bg-amber-600 text-white',
-      outline: 'border-neutral-300 text-neutral-700',
-      destructive: 'border-transparent bg-red-600 text-white',
+export function CardTitle({ className, ...props }: ComponentProps<'h2'>) {
+  return <h2 className={cn('text-base font-semibold leading-tight tracking-tight', className)} {...props} />;
+}
+
+export function CardDescription({ className, ...props }: ComponentProps<'p'>) {
+  return <p className={cn('text-sm text-muted-foreground', className)} {...props} />;
+}
+
+export function CardContent({ className, ...props }: ComponentProps<'div'>) {
+  return <div className={cn('p-5 pt-0', className)} {...props} />;
+}
+
+const field =
+  'w-full rounded-lg border border-input bg-surface px-3 text-sm text-foreground shadow-[inset_0_1px_1px_rgba(12,12,12,0.03)] transition-colors placeholder:text-muted-foreground/70 focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
+
+export function Input({ className, ...props }: ComponentProps<'input'>) {
+  return <input className={cn('flex h-9 py-1', field, className)} {...props} />;
+}
+
+export function Select({ className, ...props }: ComponentProps<'select'>) {
+  return <select className={cn('h-9 cursor-pointer pr-8', field, className)} {...props} />;
+}
+
+export function Label({ className, ...props }: ComponentProps<'label'>) {
+  return (
+    <label
+      className={cn('text-[13px] font-medium leading-none text-secondary-foreground', className)}
+      {...props}
+    />
+  );
+}
+
+const badgeVariants = cva(
+  'inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium',
+  {
+    variants: {
+      variant: {
+        default: 'border-transparent bg-primary text-primary-foreground',
+        success: 'border-green-200 bg-green-50 text-green-800',
+        warning: 'border-amber-200 bg-amber-50 text-amber-800',
+        outline: 'border-input bg-surface text-secondary-foreground',
+        muted: 'border-transparent bg-muted text-secondary-foreground',
+        destructive: 'border-red-200 bg-red-50 text-red-700',
+      },
     },
+    defaultVariants: { variant: 'default' },
   },
-  defaultVariants: { variant: 'default' },
-});
+);
 
 export function Badge({
   className,
@@ -77,22 +94,51 @@ export function Badge({
   return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
+type AlertVariant = 'default' | 'destructive' | 'warning' | 'success';
+
+const alertStyle: Record<AlertVariant, string> = {
+  default: 'border-border bg-subtle text-foreground [&_svg]:text-secondary-foreground',
+  destructive: 'border-red-200 bg-red-50 text-red-900 [&_svg]:text-red-600',
+  warning: 'border-amber-300 bg-amber-50 text-amber-950 [&_svg]:text-amber-600',
+  success: 'border-green-200 bg-green-50 text-green-950 [&_svg]:text-green-700',
+};
+
+const alertIcon: Record<AlertVariant, LucideIcon> = {
+  default: Info,
+  destructive: CircleAlert,
+  warning: TriangleAlert,
+  success: CircleCheck,
+};
+
+/**
+ * A callout. Its role is `alert` when destructive and `status` otherwise,
+ * unless the caller gives one. `icon` replaces the variant's icon; null
+ * shows none.
+ */
 export function Alert({
   className,
   variant = 'default',
+  icon,
+  children,
   ...props
-}: ComponentProps<'div'> & { variant?: 'default' | 'destructive' }) {
+}: ComponentProps<'div'> & { variant?: AlertVariant; icon?: LucideIcon | null }) {
+  const Icon = icon === undefined ? alertIcon[variant] : icon;
   return (
     <div
       role={variant === 'destructive' ? 'alert' : 'status'}
       className={cn(
-        'rounded-lg border p-3 text-sm',
-        variant === 'destructive'
-          ? 'border-red-300 bg-red-50 text-red-900'
-          : 'border-neutral-200 bg-neutral-50',
+        'flex gap-3 rounded-lg border px-3.5 py-3 text-sm leading-relaxed',
+        alertStyle[variant],
         className,
       )}
       {...props}
-    />
+    >
+      {Icon !== null && <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
   );
+}
+
+export function Skeleton({ className, ...props }: ComponentProps<'div'>) {
+  return <div aria-hidden="true" className={cn('animate-pulse rounded-md bg-muted', className)} {...props} />;
 }

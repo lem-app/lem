@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Button (new-york style).
+// shadcn/ui's Button (new-york style), in Lem's brand tokens (index.css).
 
 import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
@@ -21,21 +21,26 @@ import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45 aria-disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-neutral-900 text-neutral-50 hover:bg-neutral-800',
-        destructive: 'bg-red-600 text-white hover:bg-red-700',
-        outline: 'border border-neutral-300 bg-white hover:bg-neutral-100',
-        secondary: 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200',
-        ghost: 'hover:bg-neutral-100',
-        link: 'text-neutral-900 underline-offset-4 hover:underline',
+        default: 'bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover',
+        destructive: 'bg-red-600 text-white shadow-sm hover:bg-red-700',
+        'destructive-outline':
+          'border border-red-200 bg-surface text-red-700 hover:border-red-300 hover:bg-red-50',
+        outline: 'border border-input bg-surface text-foreground hover:bg-subtle',
+        secondary: 'bg-muted text-foreground hover:bg-[#e0ddd5]',
+        ghost: 'text-secondary-foreground hover:bg-muted hover:text-foreground',
+        link: 'text-foreground underline decoration-input underline-offset-4 hover:decoration-foreground',
       },
       size: {
-        default: 'h-9 px-4 py-2',
-        sm: 'h-8 rounded-md px-3 text-xs',
-        lg: 'h-10 rounded-md px-6',
+        default: 'h-9 px-4',
+        sm: 'h-8 px-3 text-[13px]',
+        xs: 'h-7 gap-1.5 rounded-md px-2.5 text-xs [&_svg]:size-3.5',
+        lg: 'h-11 px-6 text-[15px]',
+        icon: 'size-9',
+        'icon-sm': 'size-8',
       },
     },
     defaultVariants: { variant: 'default', size: 'default' },
