@@ -285,7 +285,7 @@ check "darwin: the tarball holds exactly the darwin allowlist, no directory entr
   l="$(tar -tzf "$1/lem_0.1.0_darwin_arm64.tar.gz")" && ! grep -q "/$" <<<"$l" &&
   for n in lem units/gg.lem.agent.plist units/gg.lem.tmux.plist units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go; do grep -qx "$n" <<<"$l" || exit 1; done &&
   ! grep -vE "^(lem|units/(gg\.lem\.agent\.plist|gg\.lem\.tmux\.plist|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$l"' _ "$D1"
-check "darwin: units/ are the source tree'"'"'s plist templates byte for byte (R-13)" bash -c '
+check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
   cmp -s "$d/units/gg.lem.agent.plist" "$2/gg.lem.agent.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
   cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/agent/resources/internal/tmux/units"
