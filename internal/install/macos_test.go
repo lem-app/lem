@@ -17,12 +17,11 @@ package install_test
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
@@ -127,8 +126,16 @@ func TestMacInstallNoEnroll(t *testing.T) {
 
 	// Uninstall: both jobs booted out, the delete set with the plists and the
 	// socket (only as a socket), run/ and the library gone.
-	if err := unix.Mknod(sock, unix.S_IFSOCK|0o600, 0); err != nil {
+	// A socket left behind, as a graceful stop of tmux leaves it (a real
+	// one: macOS refuses mknod of a socket to a non-root user).
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
 		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close()
+	if fi, err := os.Lstat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("no socket left at %s: %v", sock, err)
 	}
 	if err := os.WriteFile(filepath.Join(la, "com.example.other.plist"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -306,7 +313,13 @@ func TestMacPreflight(t *testing.T) {
 		}, install.ErrEnvironment, "launchd"},
 		"launchd's HOME differs": {func(m *installtest.Machine, _ *install.Installer) { m.Sys.Env["HOME"] = "/Users/other" }, install.ErrEnvironment, "HOME"},
 		"home on SMB": {func(m *installtest.Machine, _ *install.Installer) {
-			m.Host.Mounts += "2 0 0:0 / " + m.Home + " rw - smbfs //srv/home rw\n"
+			// The real path (on macOS /tmp is /private/tmp): preflight
+			// resolves symlinks before it looks a path up.
+			real, err := filepath.EvalSymlinks(m.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Host.Mounts += "2 0 0:0 / " + real + " rw - smbfs //srv/home rw\n"
 		}, install.ErrNetworkHome, "smbfs"},
 		"no tmux": {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux, "brew install tmux"},
 		"long socket": {func(m *installtest.Machine, in *install.Installer) {
