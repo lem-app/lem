@@ -148,8 +148,9 @@ rc="$(install_sh 0.1.0 install-1 -- --no-enroll)"
 sed 's/^/    | /' "$OUTD/install-1.log"
 check "install.sh --no-enroll: installed, enrollment pending (exit 3)" test "$rc" = 3
 check "it verified the release with minisign (LEM_VERIFIER=minisign: LibreSSL cannot)" grep -q "verified release 0.1.0" "$OUTD/install-1.log"
-check "lem install said the Background Items note and the lifetime text" \
-  bash -c 'grep -q "Background Items Added" "$1" && grep -q "macOS has no linger" "$1"' _ "$OUTD/install-1.log"
+# (The lifetime text replaces the linger question at the end of an enrolled
+# install, which --no-enroll does not reach, as on Linux.)
+check "lem install said the Background Items note" grep -q "Background Items Added" "$OUTD/install-1.log"
 check "gg.lem.tmux is loaded in gui/$uid (launchctl print exits 0)" test "$(print_rc gg.lem.tmux)" = 0
 tmuxrow="$(row gg.lem.tmux)"
 tpid="${tmuxrow%% *}"
@@ -248,6 +249,7 @@ if [ "$runtime" = yes ]; then
   check "with the runtime half: install.sh exits 0, the agent is healthy" test "$rc" = 0
   check "the agent runs V/lem (launchctl list PID, ps)" bash -c 'p="$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.agent\" {print \$1}")"; [ "$p" != - ] && ps -o comm= -p "$p" | grep -qx "$1"' _ "$LIB/0.1.0/lem"
   check "the agent wrote its own log, LEM_LOG_FILE" test -s "$HOME/.local/state/lem/agent.log"
+  check "and lem install said the macOS lifetime text in place of the linger question" grep -q "macOS has no linger" "$OUTD/install-enrolled.log"
 else
   echo "note: the agent runtime half (PR #123) is not in this tree: lem agent run on darwin exits at start, so the health check fails; asserting the cleanup instead"
   check "without the runtime half: install.sh fails on the health check (exit 1)" \
