@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // N3 (review macos-phase2-1): the next re-run removes re-run logs older
@@ -44,7 +46,9 @@ func TestPruneReRunLogs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A symlink with a log's name, to a file elsewhere: neither goes.
+	// A symlink with a log's name, to a file elsewhere: neither goes. The
+	// link itself is old too (Lutimes: Chtimes would follow it), so only
+	// the regular-file check keeps it (review macos-phase2-1, N8).
 	target := filepath.Join(t.TempDir(), "keep")
 	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -55,6 +59,13 @@ func TestPruneReRunLogs(t *testing.T) {
 	link := filepath.Join(dir, "lem-update-1600000000.log")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
+	}
+	tv := unix.NsecToTimeval(old.UnixNano())
+	if err := unix.Lutimes(link, []unix.Timeval{tv, tv}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || now.Sub(fi.ModTime()) <= reRunLogAge {
+		t.Fatalf("the link's own mtime is not old: %v %v", fi, err)
 	}
 	pruneReRunLogs(dir, now)
 	for n, gone := range map[string]bool{

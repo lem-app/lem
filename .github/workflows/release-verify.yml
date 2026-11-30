@@ -12,7 +12,10 @@
 #   - the shipped amd64 binary's `lem version --keys` is exactly that key, and
 #     every tarball's lem pins it (the gate, statically, every arch);
 #   - the shipped install.sh run over the downloaded assets in the installer
-#     image (scripts/installer-test.sh --shipped).
+#     image (scripts/installer-test.sh --shipped);
+#   - on macOS (job macos), once a release lists the darwin tarball: the
+#     shipped install.sh piped from curl on a fresh macos-15 arm64 VM, the
+#     installed lem, lem status, lem update against GitHub, lem uninstall.
 # Read-only: it changes nothing and cannot publish.
 
 name: Release verify
@@ -90,3 +93,91 @@ jobs:
           echo "pinned: $got; lem-release.pub: $want"
           test "$got" = "$want"
           ! "$d/lem" version | grep -q 'TEST BUILD'
+
+  # R-10 on macOS (ADR-0008 P3.4): the release as a Mac user installs it,
+  # `curl -fsSL …/install.sh | sh`, on a fresh macos-15 arm64 VM, then
+  # lem status, lem update --check and --version against GitHub, lem
+  # uninstall (e2e/macos/shipped-test.sh; nothing enrols: no control plane
+  # is reachable). While the darwin gate is closed no release lists the
+  # darwin tarball, and the job says so and stops there (its first step
+  # fails if the tag's tree says darwin is released but the release lists
+  # no darwin tarball). macos-installer.yml runs the same script on every
+  # change against the test releases.
+  macos:
+    name: the release as shipped, on macOS (macos-15 arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - name: Does this release ship macOS? (the darwin gate)
+        id: gate
+        run: |
+          set -eu
+          v="${TAG#v}"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern lem-release.txt --dir "$RUNNER_TEMP/m"
+          listed=no
+          awk -v n="lem_${v}_darwin_arm64.tar.gz" '$1 == "file" && $4 == n {f = 1} END {exit !f}' "$RUNNER_TEMP/m/lem-release.txt" && listed=yes
+          released=no
+          grep -qx 'const DarwinReleased = true' internal/release/cmd/lem-release/main.go internal/release/archive.go 2>/dev/null && released=yes
+          echo "the manifest lists the darwin tarball: $listed; the tag's tree says darwin is released: $released"
+          if [ "$released" = yes ] && [ "$listed" = no ]; then
+            echo "::error::$TAG's tree has DarwinReleased = true, but the release lists no lem_${v}_darwin_arm64.tar.gz"
+            exit 1
+          fi
+          if [ "$listed" = no ]; then
+            echo "::notice::$TAG has no macOS build (the darwin gate is closed): nothing to install on macOS"
+          fi
+          echo "shipped=$listed" >>"$GITHUB_OUTPUT"
+
+      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2); the guard's marker
+        if: steps.gate.outputs.shipped == 'yes'
+        run: |
+          set -eu
+          fail() { echo "::error::$*"; exit 1; }
+          [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ] ||
+            fail "not a GitHub-hosted runner: this job uses sudo and drives launchd"
+          [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || fail "not darwin/arm64: $(uname -s)/$(uname -m)"
+          [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || fail "running under Rosetta"
+          uid="$(id -u)"
+          [ "$(launchctl managername)" = Aqua ] || fail "launchctl managername is not Aqua"
+          [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] || fail "the console user is not $(id -un)"
+          asid="$(launchctl print "gui/$uid" | awk '$1 == "asid" && $2 == "=" { print $3; exit }')"
+          sid="$(sudo -n launchctl procinfo "$$" | awk '$1 == "session" && $2 == "id" && $3 == "=" { print $4; exit }')"
+          [ -n "$asid" ] && [ "$asid" = "$sid" ] || fail "this shell is not in gui/$uid's audit session ($sid vs $asid)"
+          printf 'boot %s\nrun %s\n' "$(sysctl -n kern.bootsessionuuid)" "$GITHUB_RUN_ID" |
+            sudo -n tee /etc/lem-installer-test >/dev/null
+          sudo -n chmod 0644 /etc/lem-installer-test
+
+      - name: tmux and minisign from Homebrew (what the README asks a Mac user for)
+        if: steps.gate.outputs.shipped == 'yes'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install tmux minisign
+
+      - name: curl | sh from GitHub, status, update --check and --version, uninstall (e2e/macos/shipped-test.sh)
+        if: steps.gate.outputs.shipped == 'yes'
+        env:
+          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
+        run: |
+          set -eu
+          want="$(sed -n 1p lem-release.pub | awk '{print $NF}')"
+          bash e2e/macos/shipped-test.sh --install-sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" \
+            --version "${TAG#v}" --keys "$want"
+
+      - name: Upload logs
+        if: always() && steps.gate.outputs.shipped == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-verify-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-out
+          retention-days: 14
+          if-no-files-found: warn

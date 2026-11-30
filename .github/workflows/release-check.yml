@@ -8,7 +8,10 @@
 # artifact. The maintainer's own build must match them (R-08,
 # scripts/release-build.sh --ci-hashes). CI is not in the trust path: it
 # holds no write permission and no OIDC token, signs nothing and publishes
-# no release; it can only fail the comparison.
+# no release; it can only fail the comparison. The hashes cover the
+# darwin/arm64 tarball too: while the darwin gate is closed it is built
+# into unreleased/ and listed in SHA256SUMS only, so R-08 compares it
+# before any release ships it (scripts/release/package.sh).
 
 name: Release check
 

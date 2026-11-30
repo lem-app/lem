@@ -304,36 +304,76 @@ const testKeyA = "RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn"
 // or an install.sh that would accept a Mac.
 var ErrDarwinGate = errors.New("the darwin gate")
 
-// darwinOffLine is install.sh's line that refuses a Mac at once; package.sh
-// turns it into macos_builds=yes only in a release that lists the darwin
-// tarball.
-const darwinOffLine = "\tmacos_builds=no"
+// DarwinReleased is the compiled half of the darwin gate (with
+// DARWIN_IN_RELEASE in scripts/release/package.sh and install.sh's
+// macos_builds line; TestDarwinGateOwnersAgree ties the three): false
+// until the owner's checks on a real Mac (docs/macos/manual-checks.md).
+// While it is false lem-release writes a manifest with a darwin tarball
+// only for a test-key build, and its verify, the gate before publication,
+// refuses any manifest that lists one (review macos-installer-1, N1); once
+// true, verify requires one. It lives in the release tool, not in
+// internal/release, which the agent links: so flipping it changes no byte
+// of the agent binaries (a source change in a linked package changes their
+// Go build ID).
+const DarwinReleased = false
 
-// darwinOff requires that install.sh's only mention of macos_builds= is
-// darwinOffLine: a line that sets it to no is not enough when another one
-// sets it again (review macos-phase2-1, S1). Any other line naming
-// macos_builds= (an assignment, export, ${macos_builds=...}, a comment)
-// fails closed.
-func darwinOff(script []byte) error {
-	var found []string
+// darwinReleased is DarwinReleased. It is a variable only so that the tests
+// exercise both states of the gate before the one reviewed change that
+// flips the constant; nothing else assigns it.
+var darwinReleased = DarwinReleased
+
+// darwinOffLine is install.sh's line that refuses a Mac at once while the
+// gate is closed; package.sh turns it into darwinOnLine only in a test-key
+// release that lists the darwin tarball. Once the gate is open the tree's
+// install.sh holds darwinOnLine itself.
+const (
+	darwinOffLine = "\tmacos_builds=no"
+	darwinOnLine  = "\tmacos_builds=yes"
+	// darwinGuardLine is the one line that reads the variable.
+	darwinGuardLine = "\t\t[ \"$macos_builds\" = yes ] || die \"macOS support is coming; no macOS build in this release\""
+)
+
+// darwinScript requires that every line of install.sh mentioning
+// macos_builds is, verbatim, either the one assignment the gate's state
+// wants (darwinOffLine while closed, darwinOnLine once open) or the one
+// guard line, and that each occurs exactly once. A line that sets the
+// variable in any other way (a second assignment, ${macos_builds=...},
+// macos_builds+=yes, for macos_builds in yes, read, unset, export, a
+// comment) is refused, whether or not it contains "macos_builds=" (review
+// macos-phase2-1, S1 and N7).
+func darwinScript(script []byte, released bool) error {
+	want := darwinOffLine
+	if released {
+		want = darwinOnLine
+	}
+	sets, guards := 0, 0
+	var other []string
 	for _, l := range strings.Split(string(script), "\n") {
-		if strings.Contains(l, "macos_builds=") {
-			found = append(found, l)
+		if !strings.Contains(l, "macos_builds") {
+			continue
+		}
+		switch l {
+		case want:
+			sets++
+		case darwinGuardLine:
+			guards++
+		default:
+			other = append(other, l)
 		}
 	}
-	if len(found) != 1 || found[0] != darwinOffLine {
-		return fmt.Errorf("%w: install.sh must hold exactly one line naming macos_builds=, %q, and holds %q; no release accepts a Mac before ADR-0008 phase 3 (release.DarwinReleased)",
-			ErrDarwinGate, darwinOffLine, found)
+	if sets != 1 || guards != 1 || len(other) != 0 {
+		return fmt.Errorf("%w: install.sh must mention macos_builds on exactly two lines, %q and the guard %q; it has %d and %d of them, and %q besides (lem-release DarwinReleased is %v)",
+			ErrDarwinGate, want, darwinGuardLine, sets, guards, other, released)
 	}
 	return nil
 }
 
-// darwinGate: before ADR-0008 phase 3 (release.DarwinReleased false) a
+// darwinGate: before ADR-0008 phase 3 (lem-release DarwinReleased false) a
 // manifest may list a darwin tarball only for a test-key build, whose lem
 // pins test key A (a static byte check, as checkPins does): the macOS CI
 // job's test releases. A release build's is refused.
 func darwinGate(path string) error {
-	if release.DarwinReleased {
+	if darwinReleased {
 		return nil
 	}
 	f, err := os.Open(path)
@@ -357,7 +397,7 @@ func darwinGate(path string) error {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if !bytes.Contains(bin, []byte(testKeyA)) {
-		return fmt.Errorf("%w: %s is a release build's, and no release lists a darwin tarball before ADR-0008 phase 3 (release.DarwinReleased; only a lem_testkeys build may, for the macOS CI job)",
+		return fmt.Errorf("%w: %s is a release build's, and no release lists a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased; only a lem_testkeys build may, for the macOS CI job)",
 			ErrDarwinGate, filepath.Base(path))
 	}
 	return nil
@@ -467,15 +507,21 @@ func verify(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	// A darwin tarball, when the manifest lists one: none may be published
-	// before ADR-0008 phase 3; after it, it pins the key too.
-	if f, err := rel.TarballFor("darwin", "arm64"); err == nil {
-		if !release.DarwinReleased {
-			return fmt.Errorf("%w: the manifest lists %s, and no release carries a darwin tarball before ADR-0008 phase 3 (release.DarwinReleased)", ErrDarwinGate, f.Name)
-		}
+	// The darwin tarball: none may be published before ADR-0008 phase 3;
+	// once the gate is open every release carries one, and it pins the key
+	// too (a release without it would leave every Mac on its last version,
+	// and lem update there failing).
+	switch f, err := rel.TarballFor("darwin", "arm64"); {
+	case err == nil && !darwinReleased:
+		return fmt.Errorf("%w: the manifest lists %s, and no release carries a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased)", ErrDarwinGate, f.Name)
+	case err == nil:
 		if err := checkPins(filepath.Join(dir, f.Name), "darwin", "arm64", ks); err != nil {
 			return err
 		}
+	case !errors.Is(err, release.ErrNoTarball):
+		return err
+	case darwinReleased:
+		return fmt.Errorf("%w: the manifest lists no darwin/arm64 tarball, and every release carries one once darwin is released (lem-release DarwinReleased)", ErrDarwinGate)
 	}
 	src := fmt.Sprintf("lem-%s-src.tar.gz", v)
 	if _, ok := rel.Manifest.File(src); !ok {
@@ -490,11 +536,10 @@ func verify(args []string, stdout io.Writer) error {
 	}
 	// The install.sh half of the darwin gate has a compiled owner too
 	// (review macos-installer-1, V2): before ADR-0008 phase 3 the published
-	// install.sh refuses a Mac at once, by its one macos_builds=no line.
-	if !release.DarwinReleased {
-		if err := darwinOff(script); err != nil {
-			return err
-		}
+	// install.sh refuses a Mac at once, by its one macos_builds=no line;
+	// after it, its one line says yes.
+	if err := darwinScript(script, darwinReleased); err != nil {
+		return err
 	}
 	ssig, err := os.ReadFile(filepath.Join(dir, release.InstallScriptSignatureName))
 	if err != nil {

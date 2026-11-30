@@ -52,9 +52,9 @@ func signedDirPins(t *testing.T, k *releasetest.Key, pin, amd64Pin, arm64Pin str
 }
 
 // installScript is a minimal install.sh pinning pin, with its
-// macos_builds line set to macos.
+// macos_builds line set to macos and the one guard line that reads it.
 func installScript(pin, macos string) string {
-	return "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n\tmacos_builds=" + macos + "\n}\nmain \"$@\"\n"
+	return "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n\tmacos_builds=" + macos + "\n" + darwinGuardLine + "\n}\nmain \"$@\"\n"
 }
 
 // signedDirScript is signedDirPins with this install.sh.
@@ -105,6 +105,9 @@ func pubFile(t *testing.T, k *releasetest.Key) string {
 // The verification gate (ADR-0005 §5.4): release-publish.sh and the
 // release workflows publish nothing this refuses.
 func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
+	// The Linux release, with the darwin gate closed whatever its compiled
+	// state: TestDarwinGate* test the gate in both states.
+	gateState(t, false)
 	k, other := releasetest.NewKey(), releasetest.NewKey()
 	good := signedDir(t, k, k.Public())
 	var out bytes.Buffer

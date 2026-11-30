@@ -946,7 +946,8 @@ Not covered by the lane: logout and reboot (not possible in a job); TCC prompts 
 pre-grants Full Disk Access to `/bin/bash` and has SIP off [V S1], so it shows nothing about
 users' Macs); the Gatekeeper block of a quarantined binary (not enforced on the runner [V S1]);
 the Local Network prompt and its answer; and what Login Items shows after a logout. Those are a
-manual checklist run once per macOS major version on a real Mac, recorded in `docs/release/`.
+manual checklist run once per macOS major version on a real Mac: `docs/macos/manual-checks.md`,
+its results recorded in `0008-implementation-notes.md`.
 
 ## 10. Risks
 
@@ -1038,6 +1039,13 @@ agent's `revoked` file), is in `0008-implementation-notes.md`, "Phase 2".
 | P3.2 | Native builds of `lem-control`, `fakeoidc`, probe for darwin; a local https release server | M |
 | P3.3 | `macos.yml`: the §9.2 lifecycle, logs uploaded, no `continue-on-error`. Extends P1.9's job, so it is about 2 days smaller than in revision 1. LAN checks, if any, run over SSH to localhost (§6.11) | M → **S-M** |
 | P3.4 | `release-verify.yml` macOS job (R-10 for the darwin tarball) | S |
+
+Phase 3 as built (`feat/macos-phase3`, `0008-implementation-notes.md`, "Phase 3"): P3.1's guard
+in its simplest form (P1.9's) and P3.4 are done, and the release pipeline builds, compares (R-08)
+and verifies the darwin tarball while the gate keeps it out of releases. P3.2 and P3.3 (a control
+plane, IdP and probe on the runner) are not: the owner's checks on a real Mac
+(`docs/macos/manual-checks.md`) connect an agent to `https://app.lem.gg` instead. Opening the gate
+is one change (`feat/macos-release-gate`) that waits for those checks.
 
 Phase total: about 26-37 engineer-days, unchanged in sum. The spike removed the main uncertainty:
 none of its results calls for a different supervisor, installer shape or listener source.

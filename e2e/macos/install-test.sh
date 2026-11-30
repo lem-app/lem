@@ -107,12 +107,18 @@ before="$(snapshot)"
 
 # ---- install.sh's refusals on macOS (nothing is written) ---------------------------------
 echo "==> install.sh refuses what it must"
-# The tree's own install.sh, as every release before ADR-0008 phase 3 ships
-# it (macos_builds=no): one line, before any brew question (N2).
-/bin/sh ./install.sh --no-enroll </dev/null >"$OUTD/r-nomacos.log" 2>&1
-rc=$?
-check "the tree's install.sh on a Mac: refused at once, 'macOS support is coming'" \
-  bash -c '[ "$1" = 1 ] && grep -q "macOS support is coming; no macOS build in this release" "$2" && ! grep -q brew "$2"' _ "$rc" "$OUTD/r-nomacos.log"
+# The tree's own install.sh, as every release ships it while the darwin gate
+# is closed (macos_builds=no): one line, before any brew question (N2). Once
+# the gate is open the tree's line says yes, and the run would install the
+# latest release from GitHub, so it is not run then.
+if grep -qx "$(printf '\tmacos_builds=no')" install.sh; then
+  /bin/sh ./install.sh --no-enroll </dev/null >"$OUTD/r-nomacos.log" 2>&1
+  rc=$?
+  check "the tree's install.sh on a Mac: refused at once, 'macOS support is coming'" \
+    bash -c '[ "$1" = 1 ] && grep -q "macOS support is coming; no macOS build in this release" "$2" && ! grep -q brew "$2"' _ "$rc" "$OUTD/r-nomacos.log"
+else
+  check "the darwin gate is open: the tree's install.sh accepts a Mac (macos_builds=yes)" grep -qx "$(printf '\tmacos_builds=yes')" install.sh
+fi
 check "the test release's install.sh is the one that accepts a Mac (macos_builds=yes)" grep -qx "$(printf "\tmacos_builds=yes")" "$REL/v0.1.0/install.sh"
 # A manifest changed after signing: minisign must refuse it on macOS too.
 mkdir -p "$REL/h-badsig"

@@ -20,6 +20,11 @@
 #   install starting gg.lem.agent next to it, and ADR-0008 phase 2: a
 #   forced-unhealthy lem update rolled back, the update again, lem status,
 #   lem update --rollback, --restart-terminals, lem uninstall.
+# - shipped (macos-15 arm64, a fresh VM): release-verify.yml's macOS steps
+#   (e2e/macos/shipped-test.sh) over the same test releases: install.sh
+#   piped from curl, no quarantine and the ad-hoc signature on what it
+#   installed, lem status, lem update fetching v0.2.0 over HTTPS, --rollback,
+#   lem uninstall. So R-10's macOS job has run before the darwin gate opens.
 #
 # The VM is disposable: the job uses sudo (the marker) and drives launchd as
 # the runner user, which it may only do on a GitHub-hosted runner (checked
@@ -41,6 +46,7 @@ on:
       - 'internal/agent/resources/internal/tmux/units/**'
       - 'scripts/release/**'
       - 'e2e/macos/**'
+      - 'e2e/installer/fixture/**'
       - 'docker/macos-test-release.Dockerfile*'
       - 'go.mod'
       - 'go.sum'
@@ -191,6 +197,93 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  # release-verify.yml's macOS job (R-10 on macOS, ADR-0008 P3.4), run now
+  # against the test releases so that every step of it has run before the
+  # darwin gate opens: a fresh VM, `curl … | sh` of install.sh, lem update
+  # fetching the newer release over HTTPS (Go's TLS, so the test CA is put
+  # in the System keychain of this disposable VM), --rollback, uninstall.
+  shipped:
+    name: curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
+    needs: release
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+        run: |
+          set -eu
+          fail() { echo "::error::$*"; exit 1; }
+          [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ] ||
+            fail "not a GitHub-hosted runner: this job uses sudo, changes the System keychain and drives launchd"
+          [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || fail "not darwin/arm64: $(uname -s)/$(uname -m)"
+          [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || fail "running under Rosetta"
+          uid="$(id -u)"
+          [ "$(launchctl managername)" = Aqua ] || fail "launchctl managername is not Aqua"
+          [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] || fail "the console user is not $(id -un)"
+          asid="$(launchctl print "gui/$uid" | awk '$1 == "asid" && $2 == "=" { print $3; exit }')"
+          sid="$(sudo -n launchctl procinfo "$$" | awk '$1 == "session" && $2 == "id" && $3 == "=" { print $4; exit }')"
+          [ -n "$asid" ] && [ "$asid" = "$sid" ] || fail "this shell is not in gui/$uid's audit session ($sid vs $asid)"
+          printf 'boot %s\nrun %s\n' "$(sysctl -n kern.bootsessionuuid)" "$GITHUB_RUN_ID" |
+            sudo -n tee /etc/lem-installer-test >/dev/null
+          sudo -n chmod 0644 /etc/lem-installer-test
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: tmux and minisign from Homebrew (what the README asks a Mac user for)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install tmux minisign
+
+      - name: Download the test releases
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/releases
+
+      - name: Serve them over HTTPS on 127.0.0.1:8443; trust the test CA (System keychain, this VM only)
+        run: |
+          set -eu
+          # The server built with the releases (no Go on this VM, as on the
+          # owner's Mac); artifacts lose the executable bit.
+          install -m 0755 "$RUNNER_TEMP/releases/fixture-darwin-arm64" "$RUNNER_TEMP/fixture"
+          mkdir -p "$RUNNER_TEMP/tls"
+          "$RUNNER_TEMP/fixture" gen-cert -dir "$RUNNER_TEMP/tls"
+          nohup "$RUNNER_TEMP/fixture" serve -root "$RUNNER_TEMP/releases" -addr 127.0.0.1:8443 \
+            -cert "$RUNNER_TEMP/tls/server.crt" -key "$RUNNER_TEMP/tls/server.key" -http 127.0.0.1:8080 \
+            -log "$RUNNER_TEMP/release-server.log" >"$RUNNER_TEMP/release-server.out" 2>&1 &
+          for _ in $(seq 1 50); do
+            curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt && break
+            sleep 0.2
+          done
+          curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt
+          # lem update fetches with Go, which on darwin asks the system's
+          # trust store (SSL_CERT_FILE does nothing there, ADR-0008 §6.10).
+          sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/tls/ca.crt"
+          security verify-cert -c "$RUNNER_TEMP/tls/server.crt" -p ssl -s 127.0.0.1
+
+      - name: curl | sh of v0.1.0, lem update to v0.2.0 over HTTPS, --rollback, uninstall (e2e/macos/shipped-test.sh)
+        env:
+          CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
+          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
+        run: |
+          set -eu
+          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
+          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
+            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build \
+            --update-mirror https://127.0.0.1:8443/v0.2.0 --update-version 0.2.0
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-shipped-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/macos-out
           retention-days: 14
           if-no-files-found: warn

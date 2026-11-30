@@ -64,14 +64,6 @@ var (
 	requiredFiles = []string{"lem", "units/lem-agent.service", "units/lem-tmux.service", "units/tmux.conf"}
 )
 
-// DarwinReleased is the compiled half of the darwin gate (the other is
-// DARWIN_IN_RELEASE in scripts/release/package.sh): false until ADR-0008
-// phase 3, the macOS lifecycle lane, lands. While it is false lem-release
-// writes a manifest with a darwin tarball only for a test-key build, and
-// its verify, the gate before publication, refuses any manifest that lists
-// one (review macos-installer-1, N1). Phase 3 flips both.
-const DarwinReleased = false
-
 // The darwin tarball's allowlist (ADR-0008 §4.4): the two LaunchAgent
 // templates in place of the two systemd units; the rest, the licence
 // pattern and the tolerated directories are the Linux rules. It is frozen
