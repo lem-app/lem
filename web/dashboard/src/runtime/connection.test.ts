@@ -28,6 +28,7 @@ import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { FrameIn, FrameOut, SignalingOut, TerminalItem } from '@/api/types';
 import {
+  AUTO_FALLBACK_MS,
   CHECK_TIMEOUT_MS,
   LOST_MAX_MS,
   OPEN_JITTER_MS,
@@ -79,7 +80,14 @@ const terminal: TerminalItem = {
   attached: 0,
 };
 
-function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
+function setup(
+  v: OfferVector,
+  {
+    autoFp = true,
+    relay = false,
+    vectorOn = 1,
+  }: { autoFp?: boolean; relay?: boolean; vectorOn?: number } = {},
+) {
   const posted: FrameOut[] = [];
   const host: FrameHostLike = {
     onMessage: null,
@@ -135,10 +143,17 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
       if (refused !== undefined) throw refused;
       n++;
       return {
-        cid: n === 1 ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
+        // vectorOn: which permit gets the vector's cid, so that its offer verifies.
+        cid: n === vectorOn ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
         permit: v.permit,
         host_key: { pub: v.host_key, key_version: v.key_version },
-        ice_servers: [],
+        // relay: the CP handed out a relay, as the hosted service does.
+        ice_servers: relay
+          ? [
+              { urls: ['stun:turn.example:3478'] },
+              { urls: ['turns:turn.example:443?transport=tcp'], username: '1:h', credential: 'c' },
+            ]
+          : [],
       };
     },
     machines: async () => {
@@ -198,8 +213,8 @@ function setup(v: OfferVector, { autoFp = true }: { autoFp?: boolean } = {}) {
   };
 }
 
-async function connected(v: OfferVector) {
-  const s = setup(v);
+async function connected(v: OfferVector, opts: { relay?: boolean; vectorOn?: number } = {}) {
+  const s = setup(v, opts);
   void s.conn.start(document.createElement('div'));
   s.frame({ v: 1, t: 'ready', build: BUILD });
   await flush();
@@ -468,6 +483,118 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(3);
     expect(s.conn.snapshot.status).toBe('connecting');
     vi.restoreAllMocks();
+  });
+});
+
+describe("ResourceConnection: an 'auto' attempt not established falls back to the relay (11)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const lastOpen = (s: { sent: SignalingOut[] }) => {
+    const m = s.sent.filter((x) => x.type === 'connection.open').at(-1);
+    if (m?.type !== 'connection.open') throw new Error('no connection.open');
+    return m.cid;
+  };
+  const offered = (s: { posted: FrameOut[] }) =>
+    s.posted.flatMap((m) => (m.t === 'offer' ? [m.transport] : []));
+  const offer = async (s: Awaited<ReturnType<typeof connected>>) => {
+    const cid = lastOpen(s);
+    s.signal(cid, { type: 'connection.offer', cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+  };
+
+  it('after AUTO_FALLBACK_MS a relay-only attempt replaces it once, spending no reconnect', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true, vectorOn: 2 });
+    const first = lastOpen(s);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 100);
+    expect(s.creates.length, 'not before the time').toBe(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+    expect(s.posted).toContainEqual({ v: 1, t: 'close', cid: first, reason: 'user' });
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'connecting',
+      transport: 'auto',
+      reconnectsLeft: 3,
+      detail: 'No direct path; trying the relay.',
+    });
+    // The frame is told to gather relay candidates only (the offer check's
+    // WebCrypto runs on real time).
+    vi.useRealTimers();
+    await offer(s);
+    expect(offered(s)).toEqual(['relay']);
+    vi.useFakeTimers();
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'relay' });
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'open',
+      path: 'relay',
+      detail: 'No direct path; relayed.',
+    });
+    // Once: the relay-only attempt has no fallback of its own.
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(s.creates.length).toBe(2);
+  });
+
+  it('an attempt its host reports established in time is kept', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true });
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
+    s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+  });
+
+  it('[secure] a frame state never hastens or causes it (O-17)', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true });
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
+    await flush();
+    expect(s.creates.length).toBe(1);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'connecting',
+      detail: 'No direct path yet; the relay is tried next.',
+    });
+    // A frame claiming open does not cancel it either: only the host's word does.
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'direct' });
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+  });
+
+  it('none without a relay, none for relay only, none while signaling is lost', async () => {
+    vi.useFakeTimers();
+    const none = await connected(base);
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(
+      none.creates.map((c) => c.transport),
+      'the CP handed out no relay',
+    ).toEqual(['auto']);
+
+    const relayOnly = await connected(base, { relay: true });
+    void relayOnly.conn.reconnect('relay');
+    await flush();
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(relayOnly.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+
+    const lost = await connected(base, { relay: true });
+    lost.machine.online = false;
+    lost.signalingClosed(1006, true);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    expect(lost.creates.length, 'step 9 reconnects instead').toBe(1);
+  });
+
+  it("after it, a host close reconnects relay-only at once; the user's reconnect tries auto again", async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true });
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    s.signal(lastOpen(s), { type: 'connection.closed', cid: lastOpen(s), reason: 'peer' });
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay']);
+    void s.conn.reconnect();
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay', 'auto']);
   });
 });
 

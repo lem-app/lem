@@ -172,7 +172,18 @@ and each end of a connection allocates once per relay URL it is given, whatever 
 - the host gets STUN only unless the connection is relay-only [V `live/browser.go` `hostICE`]: an
   `auto` connection costs the browser's allocations only, and the browser's relay still reaches a
   host behind any NAT, as TURN permissions are per IP; only a host whose UDP is blocked needs relay
-  only, where it keeps its TURN entries;
+  only, where it keeps its TURN entries. **Field report, v0.1.0 (2026-11-30):** a phone on cellular
+  to a VM behind NAT failed twice on `auto` and connected at once on relay only. Reproduced with the
+  harness's machine c (behind NAT, out of the browser's reach): with its UDP out open, `auto` goes
+  through the browser's relay in 8.1-8.4 s (the host's 8 s relay wait); with its UDP blocked (TCP
+  out only) `auto` cannot connect (connection.error after 30 s), relay only connects within 0.4 s.
+  "The user chooses relay only" is now the dashboard's: an `auto` attempt the host has not reported
+  established within 15 s is replaced once by a relay-only one, spending no reconnect
+  [V `connection.ts`, 11; `nat.spec.ts`, `TestBehindNAT`]. What an `auto` connection costs is
+  unchanged; one that falls back costs what relay only does. The alternative, the host's TURN
+  entries on `auto` too, connects such a host in one attempt but makes every `auto` connection cost
+  relay only's 4-5 allocations (about 3-4 tabs per user at `user-quota` 16, not about 8): an owner
+  decision, not taken;
 - the frame closes its connection on `pagehide` [V `lem-frame.js`]: Chromium deallocates on
   `close()` but not when a page goes away with a connection open, which left 2-10 min of residue at
   every reload or tab close (H2); the host then deallocates at once too, on the DTLS close;

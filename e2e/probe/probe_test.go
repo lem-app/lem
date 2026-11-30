@@ -53,7 +53,7 @@ var (
 	world     struct {
 		alice     *Browser
 		aliceID   string
-		machines  map[string]string // "a", "b" -> machine ID
+		machines  map[string]string // "a", "b", "c" -> machine ID
 		enrollErr string
 	}
 )
@@ -67,10 +67,10 @@ const (
 	sidePort = 8081
 )
 
-// setup signs alice in and enrolls both machines through the real flow,
+// setup signs alice in and enrolls the machines through the real flow,
 // once: machine a interactively (the "yes" typed into lem enroll's
-// terminal after the probe read who approved), machine b unattended
-// (--expect-issuer, --expect-account). The approval is the dashboard's
+// terminal after the probe read who approved), machines b and c (behind
+// its NAT) unattended (--expect-issuer, --expect-account). The approval is the dashboard's
 // lookup and approve, with step-up and the Origin check.
 func setup(t *testing.T) {
 	t.Helper()
@@ -82,14 +82,14 @@ func setup(t *testing.T) {
 		world.alice, world.aliceID = b, me.User.ID
 		// A second probe run on a topology kept up (debugging): the
 		// machines are enrolled already.
-		if ms := b.Machines(); len(ms) == 2 {
+		if ms := b.Machines(); len(ms) == 3 {
 			for _, m := range ms {
 				world.machines[strings.TrimPrefix(m.Alias, "machine-")] = m.MachineID
 			}
 			return
 		}
 		b.StepUp()
-		for _, m := range []struct{ name, alias string }{{"a", "machine-a"}, {"b", "machine-b"}} {
+		for _, m := range []struct{ name, alias string }{{"a", "machine-a"}, {"b", "machine-b"}, {"c", "machine-c"}} {
 			code, fp := top.EnrollCode(t, m.name+"-enroll.log")
 			var lk wire.EnrollmentLookupResponse
 			if st, c := b.API(http.MethodPost, "/v1/enrollments/lookup", &wire.EnrollmentLookupRequest{UserCode: code}, "enrollment.lookup.response", &lk); st != http.StatusOK {
@@ -117,7 +117,7 @@ func setup(t *testing.T) {
 				strings.Contains(s, "Type yes")
 		})
 		top.Answer(t, "a-enroll.answer", "yes")
-		Eventually(t, 2*time.Minute, "both machines enrolled and online", func() bool {
+		Eventually(t, 2*time.Minute, "the machines enrolled and online", func() bool {
 			ms := b.Machines()
 			online := 0
 			for _, m := range ms {
@@ -129,15 +129,17 @@ func setup(t *testing.T) {
 					world.machines["a"] = m.MachineID
 				case "machine-b":
 					world.machines["b"] = m.MachineID
+				case "machine-c":
+					world.machines["c"] = m.MachineID
 				}
 			}
-			return online == 2 && len(world.machines) == 2
+			return online == 3 && len(world.machines) == 3
 		})
 	})
 	if world.enrollErr != "" {
 		t.Fatal(world.enrollErr)
 	}
-	if world.alice == nil || len(world.machines) != 2 {
+	if world.alice == nil || len(world.machines) != 3 {
 		t.Fatal("setup did not complete")
 	}
 }
@@ -167,14 +169,16 @@ func TestSignIn(t *testing.T) {
 func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	setup(t)
 	ms := aliceFor(t).Machines()
-	if len(ms) != 2 {
+	if len(ms) != 3 {
 		t.Fatalf("machines: %+v", ms)
 	}
-	// Machine b enrolled unattended: its log shows the match, never a prompt.
-	if s := top.Log("b-enroll.log"); strings.Contains(s, "Type yes") || !strings.Contains(s, "Enrolled as machine") {
-		t.Fatalf("machine b's enrollment:\n%s", s)
+	// Machines b and c enrolled unattended: their logs show the match, never a prompt.
+	for _, name := range []string{"b", "c"} {
+		if s := top.Log(name + "-enroll.log"); strings.Contains(s, "Type yes") || !strings.Contains(s, "Enrolled as machine") {
+			t.Fatalf("machine %s's enrollment:\n%s", name, s)
+		}
 	}
-	for _, name := range []string{"a", "b"} {
+	for _, name := range []string{"a", "b", "c"} {
 		Eventually(t, time.Minute, "machine "+name+"'s first inventory", func() bool {
 			st, _ := aliceFor(t).Resources(world.machines[name])
 			return st == http.StatusOK

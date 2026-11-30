@@ -49,6 +49,15 @@
  *      too, and fails about RELAY_RETRY_MS later. Never a frame's message.
  *      A permit the retry is refused as rate_limited or unavailable goes
  *      back to waiting, as in 9.
+ *  11. an 'auto' attempt its host has not reported established within
+ *      AUTO_FALLBACK_MS is replaced, once, by a relay-only one, when the
+ *      CP handed out a relay: on 'auto' the host has no relay of its own
+ *      (ADR-0006 §3.6), so a host whose UDP does not reach the relay is
+ *      reached only that way (the v0.1.0 field report: a VM behind NAT).
+ *      It spends no reconnect. Later automatic reconnects (8, 9) of the
+ *      connection go relay-only at once; the user's own reconnect tries
+ *      'auto' again. Only the dashboard's timer and the CP's
+ *      connection.established decide; a frame's state never does.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -141,6 +150,10 @@ interface Attempt {
   /** A relay-only reconnect refused with connection.error is tried once
    * more (10). */
   retry: boolean;
+  /** What this attempt asked for: the user's choice, or relay after 11. */
+  transport: Transport;
+  /** 11: the fallback's timer, until the host reports established. */
+  fallback: ReturnType<typeof setTimeout> | null;
 }
 
 /** 10. A relay-only reconnect refused with connection.error (by its host,
@@ -151,6 +164,13 @@ interface Attempt {
  * are still counted, and then the host's ICE finds no relay pair
  * (ADR-0006 §3.6, H2). */
 export const RELAY_RETRY_MS = 2_000;
+
+/** 11. How long an 'auto' attempt has to be established before the relay
+ * is tried. A path through the browser's relay is nominated by the host
+ * 8 s after its checks start (hostagent relayAcceptanceMinWait): such a
+ * tab opened 8.1-8.4 s after the click in the harness (e2e nat.spec.ts,
+ * TestBehindNAT), which leaves a slow network over 6 s more. */
+export const AUTO_FALLBACK_MS = 15_000;
 
 export class ResourceConnection {
   private readonly d: ConnectionDeps;
@@ -172,6 +192,9 @@ export class ResourceConnection {
     busy: boolean; // a check or a reconnect is in flight
   } | null = null;
   private signalingOpen = true;
+  /** 11: an 'auto' attempt fell back to the relay; automatic reconnects
+   * go relay-only until the user reconnects. */
+  private relayed = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -280,6 +303,7 @@ export class ResourceConnection {
   /** User actions: reconnect, optionally switching transport. */
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
+    this.relayed = false; // the user's own reconnect tries 'auto' again
     await this.connect(true);
   }
 
@@ -294,7 +318,12 @@ export class ResourceConnection {
     }
     this.endAttempt('user', recovery);
     const gen = ++this.generation;
-    this.set({ status: 'connecting', path: null, detail: '' });
+    const fallingBack = this.relayed && this.snap.transport === 'auto';
+    this.set({
+      status: 'connecting',
+      path: null,
+      detail: fallingBack ? 'No direct path; trying the relay.' : '',
+    });
     try {
       // 2. prepare, and the frame's fingerprint, accepted only now.
       const fp = await new Promise<string>((resolve, reject) => {
@@ -311,11 +340,12 @@ export class ResourceConnection {
       });
       if (gen !== this.generation || this.closed) return;
       // 3. The permit, bound to that certificate.
+      const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
       const resp = await this.d.api.createConnection({
         machine_id: this.d.machineId,
         resource: id,
         fp_b: fp,
-        transport: this.snap.transport,
+        transport,
       });
       if (gen !== this.generation || this.closed) return;
       if (recovery) this.stopWaiting();
@@ -329,9 +359,14 @@ export class ResourceConnection {
         iceOut: 0,
         queued: [],
         off: () => {},
-        retry: isReconnect && !retry && this.snap.transport === 'relay',
+        retry: isReconnect && !retry && transport === 'relay',
+        transport,
+        fallback: null,
       };
       this.attempt = a;
+      if (transport === 'auto' && offersRelay(resp)) {
+        a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
+      }
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
       // 4.
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
@@ -395,7 +430,7 @@ export class ResourceConnection {
           cid: a.cid,
           sdp: m.sdp,
           ice_servers: a.resp.ice_servers,
-          transport: this.snap.transport,
+          transport: a.transport,
         });
         for (const c of a.queued) this.d.host.post({ v: 1, t: 'ice', cid: a.cid, candidate: c });
         a.queued = [];
@@ -421,6 +456,8 @@ export class ResourceConnection {
         return;
       }
       case 'connection.established':
+        if (a.fallback !== null) clearTimeout(a.fallback);
+        a.fallback = null;
         return;
       case 'connection.closed': {
         const revoked = m.reason === 'revoked';
@@ -435,6 +472,15 @@ export class ResourceConnection {
         return;
       }
     }
+  }
+
+  /** 11. The 'auto' attempt was not established in time: the relay, once,
+   * spending no reconnect. Not while signaling is lost: 9 reconnects then. */
+  private fallBack(a: Attempt): void {
+    a.fallback = null;
+    if (a !== this.attempt || this.closed || this.lost !== null) return;
+    this.relayed = true;
+    void this.connect(true, false, true);
   }
 
   // 9. Signaling lost.
@@ -601,8 +647,21 @@ export class ResourceConnection {
         const a = this.attempt;
         if (a === null || m.cid !== a.cid) return;
         // Display only: never a reconnect.
-        if (m.s === 'open') this.set({ status: 'open', path: m.path ?? null, detail: '' });
-        else this.set({ status: m.s, path: null, detail: m.s === 'failed' ? 'The connection failed.' : '' });
+        if (m.s === 'open') {
+          this.set({
+            status: 'open',
+            path: m.path ?? null,
+            detail: this.relayed ? 'No direct path; relayed.' : '',
+          });
+        } else if (m.s === 'failed' && a.fallback !== null) {
+          // 11 will try the relay; the frame's word does not hasten it.
+          this.set({
+            status: 'connecting',
+            path: null,
+            detail: 'No direct path yet; the relay is tried next.',
+          });
+        } else
+          this.set({ status: m.s, path: null, detail: m.s === 'failed' ? 'The connection failed.' : '' });
         return;
       }
       default:
@@ -616,6 +675,8 @@ export class ResourceConnection {
     if (!keepWaiting) this.stopWaiting(); // the wait (9) belongs to the attempt
     if (a === null) return;
     this.attempt = null;
+    if (a.fallback !== null) clearTimeout(a.fallback);
+    a.fallback = null;
     a.off();
     this.d.host.post({ v: 1, t: 'close', cid: a.cid, reason });
   }
@@ -629,6 +690,17 @@ export class ResourceConnection {
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });
   }
+}
+
+/** Whether the CP handed out a relay (a turn: or turns: URL with a
+ * credential): without one, relay only cannot work (11). */
+function offersRelay(resp: ConnectionCreateResponse): boolean {
+  return resp.ice_servers.some(
+    (s) =>
+      s.credential !== undefined &&
+      s.credential !== '' &&
+      s.urls.some((u) => u.startsWith('turn:') || u.startsWith('turns:')),
+  );
 }
 
 /** The permit refusals after which a recovery waits and tries again. */

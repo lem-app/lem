@@ -69,6 +69,13 @@ COPY --from=go-build /out/fakeoidc /fakeoidc
 USER 10001:10001
 ENTRYPOINT ["/fakeoidc"]
 
+# --- machine c's home router (config/nat.sh), and its route ----------------------
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS nat
+RUN apk add --no-cache iptables iproute2 >/dev/null
+COPY e2e/config/nat.sh /usr/local/bin/nat.sh
+ENTRYPOINT ["sh", "/usr/local/bin/nat.sh"]
+CMD ["router"]
+
 # --- a machine: the agent, tmux, and the userd stand-in for systemd --user ----
 # One image for the three containers of a machine (tmux, agent, app): the
 # shells tmux starts live in the tmux container, so it has the user's tools.

@@ -77,12 +77,14 @@ run's /24.
 | `dns-agent` | the same for the machines, but `*.lem.test` → `edge-agent` | .3 |
 | `edge` | nginx: TLS for the dashboard origin, the resource origins and the fake issuer; serves the hostile `evil.test` | .10 |
 | `edge-agent` | the same nginx, the agents' only way to the control plane, so their control channel can be cut alone | .9 |
-| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, coturn REST credentials for `turn:` on UDP 3478 and `turns:` on TCP 443, as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
+| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
 | `coturn` | coturn as [`deploy/pins.env`](../deploy/pins.env) pins it (4.19.2), from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)), the run's /24 allowed as a peer, and its log also in the `logs` volume (`coturn.log`) | .12 |
 | `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice`, `bob` and `carol` (not allowed: below) | .14 |
 | `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
 | `a-tmux`, `a-agent`, `a-app` | machine a (below), enrolled **interactively** | .21 |
 | `b-tmux`, `b-agent`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
+| `nat` | machine c's home router ([`config/nat.sh`](config/nat.sh)): masquerades the `lan` network to the topology's, and carries nothing between `lan` and the browsers (.30) or the probe (.31) | .4, and `<lan>`.4 |
+| `c-tmux`, `c-route`, `c-agent`, `c-app` | machine c, a VM behind NAT, enrolled unattended as b, on its own `lan` /24 (private, so coturn refuses it as a peer); `c-route`, one-shot, makes the router its default route | `<lan>`.23 |
 | `playwright` | the browser suite ([`tests/`](tests)): Chromium, Firefox, WebKit | .30 |
 | `probe` | the protocol suite ([`probe/`](probe)) | .31 |
 
@@ -137,7 +139,7 @@ the hosted service does. Once the topology is up and before the first phase,
 at the fake GitHub, so the last entry admits nobody; the `signup` spec checks
 both refusals.
 
-**Containment.** One `internal` network: no route out. No published ports, no
+**Containment.** Two `internal` networks (the topology's, and machine c's `lan` behind its router): no route out. Only the router `nat` and the one-shot `c-route` add a capability, `NET_ADMIN` alone (checked). No published ports, no
 bind mounts, no Docker socket, no `--privileged`, no host networking; the
 machines' agent and app containers join their tmux container's network
 (`container:` mode). `scripts/e2e.sh` checks all of that on the containers
@@ -149,7 +151,8 @@ ran (so every engine, and `revoke`, are covered).
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
 only `restart` of `a-agent`, `b-agent`, `edge-agent` and `control`,
-`stop|start` of `a-agent`, `b-agent` and `control`, and `reenrol b-agent` (machine b's state directory moved aside, as
+`stop|start` of `a-agent`, `b-agent` and `control`, `udp-block c` and `udp-open c` (machine c's
+UDP out, all but DNS, stopped at its router and let through again), and `reenrol b-agent` (machine b's state directory moved aside, as
 the agent's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
@@ -187,6 +190,7 @@ message starts with `SECURE:`.
 | `TestPeerConnectionReachesOnlyItsOwnApp` | ADR-0001 #6 / ADR-0003 §7: with an app's connection, its own app only; terminals, other machines, fork stream types: the uniform `not_found` |
 | `TestSecondAccountGetsUniformNotFound` | bob sees no machine; alice's machine and a nonexistent one get byte-identical 404s for resources, connections and operations |
 | `TestControlChannelCannotBeTakenOver` | ADR-0001 #2: forged `auth.response` for machine a → 4001, a control socket with an Origin header refused; machine a's agent logs no control-session end (no superseded close, no reconnect) during the attempts, stays online and keeps its terminal |
+| `TestBehindNAT` | machine c, behind NAT and out of the probe's reach (`probe_vm_nat_test.go`, after the rest): with its UDP open, `auto` connects through the probe's relay (about 8 s, the host's relay wait); with its UDP blocked (TCP out only), `auto` fails (connection.error after 30 s: the host has no relay of its own on `auto`, ADR-0006 §3.6) and relay only connects at once. The dashboard's fallback (below, `nat`) is what makes `auto` work there |
 | `TestTURNCredentials` | ADR-0001 #3: no credential without an authorised connection; each lives ≤ 600 s; the username is `<expiry>:<h>` with one relay handle for all of the user's connections, not the user ID (ADR-0006 §3.6); connection requests are rate limited |
 | `TestSignOutClosesLiveTerminals` | sign-out: the live terminal closes within seconds, the signaling socket gets 4001, the cookie is dead |
 | `TestZZEgress` | no route out; no out-of-topology DNS lookup by any container of the topology, over the whole lane (its own `egress` phase, last) |
@@ -202,11 +206,12 @@ those listed under *Skips*.
 
 | Spec | What |
 |---|---|
-| `enroll` | both machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
+| `enroll` | the three machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
 | `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted; each relay spec starts with the user holding no relay allocation |
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
 | `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
 | `relay` | ADR-0006 §3.6 (H1/H2), each spec starting with the user holding no relay allocation: a page closed with a relay-only tab gives every allocation back within 5 s (the frame closes its connection on `pagehide`); a control-plane restart with two relay-only tabs: both reconnect over the relay (a refused relay-only reconnect is tried once more); coturn's view printed for the record |
+| `nat` | the v0.1.0 field report (a phone opened a terminal on a VM behind NAT: `auto` failed twice, relay only connected at once), on machine c: with its UDP open an `auto` tab opens over the relay (about 8.4 s); with its UDP blocked too an `auto` tab opens over the relay by itself, through the dashboard's fallback to relay only after 15 s (`connection.ts`, 11), within 25 s; relay only opens at once (control) |
 | `signup` | ADR-0006 R-2: an identity without an allowlist entry (carol at the OIDC fake) and one whose email entry names an address the provider has not verified (bob-gh) each end on the "Not invited yet" page with no session; the allowed users sign in at both providers; a refusal leaves the session the browser already holds as it was |
 | `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |

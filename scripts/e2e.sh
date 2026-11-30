@@ -106,7 +106,9 @@ pick_subnet() {
   return 1
 }
 if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
-export E2E_NET
+# Machine c's network behind its router (compose.yaml, nat): another /24.
+if [ -z "${E2E_LAN:-}" ]; then E2E_LAN="$(pick_subnet "$E2E_NET")" || exit 1; fi
+export E2E_NET E2E_LAN
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # A watcher outside this script's process group and process tree: if the
@@ -143,27 +145,35 @@ cleanup() {
 
 # Containment, checked on what Docker actually created rather than on what
 # compose.yaml says. A machine's agent and app containers join its tmux
-# container's namespaces (network mode container:<id>).
+# container's namespaces (network mode container:<id>). Machine c's router
+# (nat) and its one-shot route (c-route) are the only containers with a
+# capability added, NET_ADMIN alone.
 check_containment() {
-  local net="${E2E_PROJECT}_e2e" bad=0 id name ids
-  if [ "$(docker network inspect --format '{{.Internal}}' "$net")" != "true" ]; then
-    echo "containment: network $net is not internal" >&2
-    bad=1
-  fi
+  local net="${E2E_PROJECT}_e2e" lan="${E2E_PROJECT}_lan" bad=0 id name ids n
+  for n in "$net" "$lan"; do
+    if [ "$(docker network inspect --format '{{.Internal}}' "$n")" != "true" ]; then
+      echo "containment: network $n is not internal" >&2
+      bad=1
+    fi
+  done
   # A failed or empty listing fails the check: it must not pass unchecked.
   ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
     { echo "containment: cannot list the containers of $E2E_PROJECT" >&2; return 1; }
   for id in $ids; do
     name="$(docker inspect --format '{{.Name}}' "$id")"
     docker inspect --format \
-      '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' \
+      '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} caps={{range .HostConfig.CapAdd}}{{.}},{{end}} {{range .Mounts}}{{.Type}} {{end}}' \
       "$id" | {
-      read -r privileged mode ports mounts || true
+      read -r privileged mode ports caps mounts || true
       case "$mode" in
-        "${net}" | none | container:*) ;;
+        "${net}" | "${lan}" | none | container:*) ;;
         *) echo "containment: $name uses network mode $mode" >&2; exit 1 ;;
       esac
       [ "$privileged" = "false" ] || { echo "containment: $name is privileged" >&2; exit 1; }
+      case "$name:$caps" in
+        *:caps= | "/${E2E_PROJECT}-nat-"*:caps=CAP_NET_ADMIN, | "/${E2E_PROJECT}-c-route-"*:caps=CAP_NET_ADMIN,) ;;
+        *) echo "containment: $name adds capabilities: $caps" >&2; exit 1 ;;
+      esac
       [ "$ports" = "0" ] || { echo "containment: $name publishes ports" >&2; exit 1; }
       for m in $mounts; do
         [ "$m" = "volume" ] || { echo "containment: $name has a $m mount" >&2; exit 1; }
@@ -187,6 +197,13 @@ serve_requests() {
         "stop control" | "start control")
           say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+        "udp-block c" | "udp-open c")
+          # Machine c's UDP out (config/nat.sh): blocked, it reaches coturn
+          # over TCP only.
+          say "asked: $action"
+          if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
+            res=ok
+          else res="failed"; fi ;;
         "reenrol b-agent")
           # A removed machine enrols again: its state directory moved aside,
           # as ErrRevoked tells the user, then the agent's container restarts
@@ -244,7 +261,7 @@ check_images() {
 # The full run: images once, then the lanes, each this script again on its
 # own topology, in parallel; a lane's output is $OUT/<lane>.log and $OUT/<lane>/.
 run_lanes() {
-  local l nets=() pids=() names=() net phases i rc=0
+  local l nets=() pids=() names=() net lan phases i rc=0
   build_images
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
   for l in $LANES; do
@@ -256,8 +273,10 @@ run_lanes() {
     esac
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
-    say "lane $l: $phases on $net.0/24"
-    E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_OUT="$OUT/$l" \
+    lan="$(pick_subnet "${nets[@]}")"
+    nets+=("$lan")
+    say "lane $l: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
+    E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$l" \
       E2E_PHASES="$phases" E2E_PROJECTS="$l" E2E_SKIP_BUILD=1 \
       bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$l.log" 2>&1 &
     pids+=("$!")
@@ -277,7 +296,7 @@ if [ -z "${E2E_LANE:-}" ] && [ -z "${E2E_PHASES:-}" ] && [ -z "${E2E_PROJECTS:-}
   exit
 fi
 
-say "project $E2E_PROJECT on $E2E_NET.0/24"
+say "project $E2E_PROJECT on $E2E_NET.0/24 (machine c behind NAT on $E2E_LAN.0/24)"
 if [ -z "${E2E_SKIP_BUILD:-}" ]; then
   build_images
 elif [ -z "${E2E_IMAGES:-}" ]; then
