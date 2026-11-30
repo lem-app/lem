@@ -132,6 +132,20 @@ test('screens: a machine', async ({ page }) => {
   await page.getByRole('button', { name: 'Remove machine' }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await shot(page, '10-machine-remove-confirm');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+
+  // Stopping a terminal and deleting an app ask first; each is cancelled.
+  const terminals = page.getByRole('list', { name: 'Terminals' });
+  await terminals.getByRole('button', { name: 'Stop' }).first().click();
+  await expect(terminals.getByRole('alertdialog')).toBeVisible();
+  await shot(page, '10b-terminal-stop-confirm');
+  await page.keyboard.press('Escape');
+  const apps = page.getByRole('list', { name: 'Apps' });
+  await apps.getByRole('button', { name: 'Delete' }).first().click();
+  await expect(apps.getByRole('alertdialog')).toBeVisible();
+  await shot(page, '10c-app-delete-confirm');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [{ ...MIXED.machines[0], status: 'revoked' }, MIXED.machines[1]] }));
   await page.reload();

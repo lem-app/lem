@@ -233,6 +233,7 @@ for (const transport of ['direct', 'relay'] as const) {
     await page.goto(`${D}/machines/${app.machine}`);
     const row = page.getByRole('list', { name: 'Apps' }).getByRole('listitem').filter({ hasText: app.label });
     await row.getByRole('button', { name: 'Delete' }).click();
+    await row.getByRole('alertdialog').getByRole('button', { name: `Delete ${app.label}` }).click();
     await expect(row).toHaveCount(0, { timeout: 30_000 });
   });
 }

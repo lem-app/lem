@@ -16,6 +16,7 @@
 import {
   AppWindow,
   ArrowLeft,
+  CircleStop,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -24,7 +25,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import {
   appCreate,
@@ -76,6 +77,20 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [appLabel, setAppLabel] = useState('');
   const [appPort, setAppPort] = useState('');
   const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
+  // Stopping a terminal or deleting an app asks first, one at a time; a
+  // cancelled question hands the focus back to the button that asked it.
+  const [asking, setAsking] = useState<string | null>(null);
+  const focusBack = useRef<string | null>(null);
+  const cancelAsk = () => {
+    focusBack.current = asking;
+    setAsking(null);
+  };
+  const askRef = (id: string) => (el: HTMLButtonElement | null) => {
+    if (el !== null && focusBack.current === id) {
+      focusBack.current = null;
+      el.focus();
+    }
+  };
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
 
   const machine =
@@ -280,30 +295,54 @@ export function MachineView({ machineId }: { machineId: string }) {
               <CardContent className="flex flex-col gap-4">
                 <ul className="flex flex-col divide-y divide-border" aria-label="Terminals">
                   {terminals.map((t) => (
-                    <li key={t.ref.id} className="flex items-center gap-3 py-2.5 first:pt-0">
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate font-medium">{t.label}</span>
-                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Dot
-                            tone={TERMINAL_TONE[t.state]}
-                            pulse={t.state === 'starting' || t.state === 'stopping'}
-                          />
-                          <span className="capitalize">{t.state}</span>
+                    <li key={t.ref.id} className="flex flex-col gap-2.5 py-2.5 first:pt-0">
+                      <div className="flex items-center gap-3">
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate font-medium">{t.label}</span>
+                          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Dot
+                              tone={TERMINAL_TONE[t.state]}
+                              pulse={t.state === 'starting' || t.state === 'stopping'}
+                            />
+                            <span className="capitalize">{t.state}</span>
+                          </span>
                         </span>
-                      </span>
-                      <div className="flex shrink-0 gap-1.5">
-                        <Button size="sm" disabled={t.state !== 'running'} onClick={() => openAndShow(t)}>
-                          Open
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy !== null || t.state !== 'running'}
-                          onClick={() => void run('stop', terminalStop(t.ref.id))}
-                        >
-                          Stop
-                        </Button>
+                        <div className="flex shrink-0 gap-1.5">
+                          <Button size="sm" disabled={t.state !== 'running'} onClick={() => openAndShow(t)}>
+                            Open
+                          </Button>
+                          {asking !== t.ref.id && (
+                            <Button
+                              ref={askRef(t.ref.id)}
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy !== null || t.state !== 'running'}
+                              onClick={() => setAsking(t.ref.id)}
+                            >
+                              Stop
+                            </Button>
+                          )}
+                        </div>
                       </div>
+                      {asking === t.ref.id && (
+                        <Confirm
+                          name={`Stop ${t.label}`}
+                          icon={CircleStop}
+                          question={
+                            <>
+                              Stop the terminal <strong>{t.label}</strong>?
+                            </>
+                          }
+                          disabled={busy !== null || t.state !== 'running'}
+                          onConfirm={() => {
+                            setAsking(null);
+                            void run('stop', terminalStop(t.ref.id));
+                          }}
+                          onCancel={cancelAsk}
+                        >
+                          The programs running in it end and its open tabs close. This cannot be undone.
+                        </Confirm>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -342,31 +381,56 @@ export function MachineView({ machineId }: { machineId: string }) {
               <CardContent className="flex flex-col gap-4">
                 <ul className="flex flex-col divide-y divide-border" aria-label="Apps">
                   {apps.map((a) => (
-                    <li key={a.ref.id} className="flex items-center gap-3 py-2.5 first:pt-0">
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate font-medium">{a.label}</span>
-                        <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-                          <code className="font-mono">
-                            {a.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:{a.upstream.port}
-                          </code>
-                          <span aria-hidden="true">·</span>
-                          <Dot tone={a.reachability === 'reachable' ? 'green' : 'amber'} />
-                          <span>{REACHABILITY[a.reachability]}</span>
+                    <li key={a.ref.id} className="flex flex-col gap-2.5 py-2.5 first:pt-0">
+                      <div className="flex items-center gap-3">
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate font-medium">{a.label}</span>
+                          <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                            <code className="font-mono">
+                              {a.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:{a.upstream.port}
+                            </code>
+                            <span aria-hidden="true">·</span>
+                            <Dot tone={a.reachability === 'reachable' ? 'green' : 'amber'} />
+                            <span>{REACHABILITY[a.reachability]}</span>
+                          </span>
                         </span>
-                      </span>
-                      <div className="flex shrink-0 gap-1.5">
-                        <Button size="sm" disabled={!a.published} onClick={() => openAndShow(a)}>
-                          Open
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy !== null}
-                          onClick={() => void run('delete', appDelete(a.ref.id))}
-                        >
-                          Delete
-                        </Button>
+                        <div className="flex shrink-0 gap-1.5">
+                          <Button size="sm" disabled={!a.published} onClick={() => openAndShow(a)}>
+                            Open
+                          </Button>
+                          {asking !== a.ref.id && (
+                            <Button
+                              ref={askRef(a.ref.id)}
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy !== null}
+                              onClick={() => setAsking(a.ref.id)}
+                            >
+                              Delete
+                            </Button>
+                          )}
+                        </div>
                       </div>
+                      {asking === a.ref.id && (
+                        <Confirm
+                          name={`Delete ${a.label}`}
+                          icon={Trash2}
+                          question={
+                            <>
+                              Delete the app <strong>{a.label}</strong>?
+                            </>
+                          }
+                          disabled={busy !== null}
+                          onConfirm={() => {
+                            setAsking(null);
+                            void run('delete', appDelete(a.ref.id));
+                          }}
+                          onCancel={cancelAsk}
+                        >
+                          It is no longer published and its open tabs close. The program on port{' '}
+                          {a.upstream.port} keeps running, and you can publish it again.
+                        </Confirm>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -458,6 +522,54 @@ const REACHABILITY: Record<AppItem['reachability'], string> = {
   unreachable: 'not reachable',
   foreign_listener: 'served by another user',
 };
+
+/**
+ * The "are you sure" for one row, in the style of "Remove machine": it names
+ * the thing and what happens. Cancel has the focus, and Escape cancels.
+ */
+function Confirm({
+  name,
+  icon,
+  question,
+  disabled,
+  onConfirm,
+  onCancel,
+  children,
+}: {
+  name: string;
+  icon: LucideIcon;
+  question: ReactNode;
+  disabled: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Alert
+      variant="destructive"
+      icon={icon}
+      role="alertdialog"
+      aria-label={name}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <p className="font-medium">{question}</p>
+      <p className="mt-1">{children}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="destructive" disabled={disabled} onClick={onConfirm}>
+          {name}
+        </Button>
+        <Button size="sm" variant="outline" autoFocus onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </Alert>
+  );
+}
 
 function SectionHeader({
   icon: Icon,
