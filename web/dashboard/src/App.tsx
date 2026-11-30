@@ -321,15 +321,18 @@ function SignedIn({ lem }: { lem: Lem }) {
                 >
                   {initials(user.name)}
                 </span>
-                <span className="hidden min-w-0 flex-col leading-tight lg:flex">
-                  <span className="truncate text-sm font-medium">{user.name}</span>
+                {/* One text, "Name (email)", shown on two lines; read out on every width. */}
+                <span className="flex min-w-0 flex-col leading-tight max-lg:sr-only">
+                  <span className="truncate text-sm font-medium">
+                    {user.name}
+                    {user.email !== undefined && <span className="sr-only"> (</span>}
+                  </span>
                   {user.email !== undefined && (
-                    <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {user.email}
+                      <span className="sr-only">)</span>
+                    </span>
                   )}
-                </span>
-                <span className="sr-only">
-                  Signed in as {user.name}
-                  {user.email !== undefined ? ` (${user.email})` : ''}
                 </span>
               </div>
               <Button size="sm" variant="ghost" onClick={lem.signOut}>
