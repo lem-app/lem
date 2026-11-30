@@ -42,6 +42,9 @@ import (
 // verifier made, over state.json as its policy state, the resource side's
 // ResourceExists and its Replay hook, and the control channel run.
 func runAgent(stderr io.Writer) int {
+	// On darwin, the agent's own log file first (ADR-0008 §6.2); elsewhere
+	// nothing.
+	defer startAgentLog(stderr)()
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
 	// pion's turns: client trusts the system pool only: the private CA
 	// joins it before anything loads it (ADR-0006 §3.6).
