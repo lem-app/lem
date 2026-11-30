@@ -56,11 +56,30 @@ type peer struct {
 	// pings must not hold an unauthenticated socket open). Only the
 	// reading goroutine touches it.
 	keepalive bool
+	// A close that came before attach, which attach carries out (wmu).
+	closeLater  bool
+	closeCode   int
+	closeReason string
 }
 
 func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer {
-	p := &peer{ws: ws, channel: channel, max: max, out: make(chan []byte, outQueue),
+	p := pendingPeer(channel, max, keepalive)
+	p.attach(ws)
+	return p
+}
+
+// pendingPeer is a peer whose socket is not upgraded yet. It can be
+// registered, sent to (sends queue) and closed before the upgrade answers,
+// so that a socket the other end sees open already hears whatever the hub
+// routed to it; attach gives it the socket.
+func pendingPeer(channel string, max int, keepalive bool) *peer {
+	return &peer{channel: channel, max: max, out: make(chan []byte, outQueue),
 		done: make(chan struct{}), pong: make(chan struct{}, 1), keepalive: keepalive}
+}
+
+// attach starts serving ws, and carries out a close that came before it.
+// It runs once, on the goroutine that then reads p.
+func (p *peer) attach(ws *websocket.Conn) {
 	ws.SetPongHandler(func(string) error {
 		select {
 		case p.pong <- struct{}{}:
@@ -68,8 +87,13 @@ func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer 
 		}
 		return nil
 	})
+	p.wmu.Lock()
+	p.ws = ws
+	if p.closeLater {
+		p.shut(p.closeCode, p.closeReason)
+	}
+	p.wmu.Unlock()
 	go p.writeLoop()
-	return p
 }
 
 func (p *peer) writeLoop() {
@@ -112,27 +136,34 @@ func (p *peer) send(msg any) bool {
 }
 
 // close sends disconnect (control channel only), then the close frame with
-// the same code, and closes the socket. It is idempotent.
+// the same code, and closes the socket. It is idempotent. On a peer not
+// attached yet, attach does it.
 func (p *peer) close(code int, reason string) {
 	p.once.Do(func() {
 		close(p.done)
-		if p.channel == wire.ChanControl {
-			if b, err := wire.Encode(p.channel, &wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
-				p.wmu.Lock()
-				_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
-				_ = p.ws.WriteMessage(websocket.TextMessage, b)
-				p.wmu.Unlock()
-			}
-		}
 		p.wmu.Lock()
-		_ = p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
-		p.wmu.Unlock()
-		// Complete the close handshake: the reader sees the other end's
-		// close frame and calls finish; the timer covers an end that never
-		// answers.
-		_ = p.ws.SetReadDeadline(time.Now().Add(closeWait))
-		time.AfterFunc(closeWait, p.finish)
+		defer p.wmu.Unlock()
+		if p.ws == nil {
+			p.closeLater, p.closeCode, p.closeReason = true, code, reason
+			return
+		}
+		p.shut(code, reason)
 	})
+}
+
+// shut is close's work on the socket; wmu is held.
+func (p *peer) shut(code int, reason string) {
+	if p.channel == wire.ChanControl {
+		if b, err := wire.Encode(p.channel, &wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
+			_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+			_ = p.ws.WriteMessage(websocket.TextMessage, b)
+		}
+	}
+	_ = p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+	// Complete the close handshake: the reader sees the other end's close
+	// frame and calls finish; the timer covers an end that never answers.
+	_ = p.ws.SetReadDeadline(time.Now().Add(closeWait))
+	time.AfterFunc(closeWait, p.finish)
 }
 
 // closeWait bounds how long a close waits for the other end's close frame.

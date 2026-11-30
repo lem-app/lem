@@ -44,36 +44,41 @@ type browserSession struct {
 func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	up := websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: originAllowed}
 	return func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		h.mu.Lock()
-		n := 0
-		for b := range h.browsers {
-			if b.p0.Session.SID == p.Session.SID {
-				n++
-			}
-		}
-		h.mu.Unlock()
-		if n >= SocketsPerSession {
+		// The socket is registered before the upgrade answers: the page
+		// takes an open socket as one that hears what is routed to its
+		// session, and sends its operations then (web/dashboard
+		// api/signaling.ts ready()), so the hub routes to it from the
+		// moment the 101 can reach the page. What is routed meanwhile
+		// queues on the peer.
+		b := &browserSession{p: pendingPeer(wire.ChanSignaling, maxSignalingBytes, true), p0: p,
+			msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
+		switch h.addBrowser(b) {
+		case browserTooMany:
 			httpx.Problem(w, "rate_limited")
 			return
-		}
-		ws, err := up.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		b := &browserSession{p: newPeer(ws, wire.ChanSignaling, maxSignalingBytes, true), p0: p,
-			msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
-		if !h.enter(b.p) {
+		case browserClosing:
+			ws, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			b.p.attach(ws)
 			b.p.close(wire.SignalingReconnect, "control plane restarting")
 			b.p.drain()
 			return
 		}
+		ws, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			h.dropBrowser(b)
+			return
+		}
+		if f := h.afterUpgrade.Load(); f != nil {
+			(*f)()
+		}
+		b.p.attach(ws)
 		defer h.leave(b.p)
-		h.mu.Lock()
-		h.browsers[b] = true
-		h.mu.Unlock()
 		defer h.browserGone(b)
 		ctx := context.WithoutCancel(r.Context())
-		// A sign-out that ran while this socket was being upgraded did not
+		// A sign-out that ran before this socket was registered did not
 		// see it: check again now that SessionRevoked would (review
 		// control-live 1, N5).
 		if _, err := h.db.LiveSessionBySID(ctx, p.Session.SID, h.now()); err != nil {
@@ -98,6 +103,45 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 			}
 		}
 	}
+}
+
+type browserEntry int
+
+const (
+	browserAdded browserEntry = iota
+	browserTooMany
+	browserClosing
+)
+
+// addBrowser registers b, a socket about to be upgraded, unless its session
+// already has SocketsPerSession or the hub is closing (then b is not
+// registered, and the caller upgrades it only to close it).
+func (h *Hub) addBrowser(b *browserSession) browserEntry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for x := range h.browsers {
+		if x.p0.Session.SID == b.p0.Session.SID {
+			n++
+		}
+	}
+	if n >= SocketsPerSession {
+		return browserTooMany
+	}
+	if !h.enterLocked(b.p) {
+		return browserClosing
+	}
+	h.browsers[b] = true
+	return browserAdded
+}
+
+// dropBrowser unregisters b, whose upgrade failed: it has no socket and
+// opened no connection.
+func (h *Hub) dropBrowser(b *browserSession) {
+	h.mu.Lock()
+	delete(h.browsers, b)
+	h.mu.Unlock()
+	h.leave(b.p)
 }
 
 // browserGone forgets a closed socket. Its connections are not extended

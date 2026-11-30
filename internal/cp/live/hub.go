@@ -156,6 +156,9 @@ type Hub struct {
 	// beforeOpSend, if set (tests), runs just before an operation.request
 	// is queued for the agent.
 	beforeOpSend atomic.Pointer[func(*agentSession)]
+	// afterUpgrade, if set (tests), runs once a signaling socket is
+	// upgraded, before its handler serves it.
+	afterUpgrade atomic.Pointer[func()]
 	serving      sync.WaitGroup // the handlers of live, and what they started
 }
 
@@ -268,6 +271,10 @@ func sweepEvery(t Timing) time.Duration {
 func (h *Hub) enter(p *peer) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.enterLocked(p)
+}
+
+func (h *Hub) enterLocked(p *peer) bool {
 	if h.closing {
 		return false
 	}
