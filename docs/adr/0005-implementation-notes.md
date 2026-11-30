@@ -804,3 +804,94 @@ service.
   resume, `--no-enroll`), `TestInstallControlPlaneFlags` (the binary's wiring and the flag
   refusals), `TestEnrollOrigin`, and `lem enroll` without flags, which stops at the consent check
   before any key or request.
+
+## R. One command at a terminal (v0.1.1, after the owner's first install)
+
+The owner's first real install took three commands: `curl … | sh` stopped at enrollment ("not run
+from a terminal"), `lem` was not on the shell's `PATH`, `lem enroll` then said "run lem install
+again", and `lem install` alone answered "needs --from DIR".
+
+- **Where the terminal is opened: in the Go prompt code, not in `install.sh`.** `openConsole`
+  (`cmd/lem/consent_terminal.go`) serves `lem install` and `lem enroll`, so it holds however they are
+  started: through `install.sh`, by hand, by a script. Stdin is used only when stdin and stdout are
+  both terminals; otherwise `/dev/tty` is opened read-write and used for the questions and the
+  answers only if `isatty` holds on it; otherwise nothing is read at all (an EOF reader, so not
+  even stdin). `install.sh` still hands `lem install` `/dev/null` under a pipe, so the script's
+  own text can never reach a question. Doing it in `install.sh` (`lem install … </dev/tty`) would
+  have left `printf yes | lem enroll` and every other caller to the old rule, made the answer
+  source depend on a shell redirection, and given the Go side a stdin it could not tell from a
+  person. The cases: no controlling terminal (CI, a service, `ssh host cmd` without `-t`,
+  `setsid`) → `open` fails (ENXIO) → not interactive; `/dev/tty` not readable and writable → not
+  interactive; something that is not a terminal in its place → refused and closed; `curl | sudo -u
+  x sh` → the terminal is still the person's (sudo's own pty or the original one), which is the
+  intent; a process in the background is stopped by the kernel before it reads (SIGTTOU, from the
+  tcflush that precedes every question), not answered.
+- **Without a terminal**, `lem install` exits **3** (`exitEnrollPending`) with "Lem is installed.
+  One step is left: …" and the one command that finishes it, on a line of its own:
+  `<lib>/current/lem install --from <the same release directory> [--cp …] [--enable-linger]`.
+  Absolute paths (it works pasted into the same shell); install.sh's staging directory stays until
+  that run, which removes it. `install.sh` reports status 3 as "Lem is installed; one step is left,
+  the command printed above", not as a failure. Each line is sanitised separately (an enrollment
+  error may carry control-plane text), so the command keeps its own line.
+- **PATH:** the note moved to the end of a completed install and names the exact
+  `export PATH="…/.local/bin:$PATH"` line (Ubuntu's `~/.profile` adds `~/.local/bin` only at a
+  login after it exists).
+- **`lem enroll`'s last line** works verbatim: on a machine `lem install` set up (its agent unit
+  is present) `systemctl --user enable --now lem-agent.service`; otherwise the `install.sh` line.
+- **Tests.** Go: `TestConsoleSource` (real pseudo-terminals: stdin+stdout terminals, piped stdin
+  with a controlling terminal, none, a regular file as `/dev/tty`, stdout redirected);
+  `TestConsentIsNeverReadFromPipedStdin` (SECURE: "yes" piped, "no" typed on the terminal →
+  rejected; "yes" typed → enrolled, the approver shown on that terminal);
+  `TestConsentNeedsATerminalOrTheExpectFlags` (SECURE: no terminal, or a file as `/dev/tty`, "yes"
+  on stdin → no key, no request); `TestInstallPendingEnrollment` (exit 3, the command on its own
+  line, then run as printed: installed and running); `TestDefaultControlPlane` (the printed
+  command finishes it); `TestAfterEnrollHint`. Lifecycle (`case_onecommand`, against the fixture
+  server acting as control plane, which approves at once and logs the device's decision): (b)
+  `curl | sh` under `setsid` → exit 3, the agent not started, the absolute command printed;
+  SECURE: no terminal and `yes` piped into `lem enroll` → refused before any request; SECURE: a
+  terminal, `yes` piped, `no` typed → rejected; (c) the printed command pasted at a terminal →
+  enrolled, running, staging gone; (a) `curl | sh` on a terminal (`script`) → installed, code and
+  approver shown, accepted, running, in one run.
+- **Planted (Go, restored after each):** answers read from stdin although a terminal was opened
+  → `TestConsentIsNeverReadFromPipedStdin` fails ("SECURE: piped yes answered the consent: exit 0,
+  decisions [accept]"), and `TestConsoleSource`; interactive without a terminal, answers from
+  stdin → `TestConsentNeedsATerminalOrTheExpectFlags` fails ("SECURE: enrollment started without a
+  terminal: exit 0, 1 starts"), with `TestConsoleSource` and
+  `TestEnrollRefusesUnattendedWithoutBothFlags`. The lifecycle rows need systemd and run on GitHub
+  only (`installer.yml`).
+
+**Review one-command-install-1 (fix first): what changed.**
+
+- **B1.** The first GitHub run (46346828996) was red on all three distributions: rows (c) and (a)
+  hung on a second question after `yes`, linger, which the harness never answered. `on_tty` now
+  takes PROMPT ANSWER pairs and answers each when it appears: (c) answers linger `n` and checks
+  "Linger left off"; (a) passes `--enable-linger`, checks that no linger question came and linger
+  is on. The docs say a one-command install may ask about linger after `yes`.
+- **S1.** Every installer question (`termPrompter.Ask`: linger, downgrade, format change) discards
+  typed-ahead input on the terminal first (tcflush, and what `bufio` holds).
+  `TestQuestionsDiscardTypeAhead` (SECURE, a real pty): `y` typed ahead, then `n` at the question →
+  no.
+- **S2.** Exit 3 only for `--no-enroll`, no control plane, and no terminal to confirm on. The
+  approver not accepted here (`enroll.ErrDeclined`, an `ErrDenied`; the installer's
+  `ErrEnrollmentDeclined`) is `ErrEnrollFailed`, exit 1: "Nothing was enrolled: the account that
+  approved this machine's code was not accepted here. If you did not approve the code yourself,
+  someone else saw it: do not try again until you know who." Every other error is
+  `ErrEnrollFailed` with its reason. `TestEnrollmentOutcomes`, `TestInstallDeclinedEnrollment`.
+- **N3.** Stdin and stdout are used directly only when they are the same terminal device
+  (`fstat`, character device, same `st_rdev`); otherwise `/dev/tty`. `TestConsoleSource` case 6.
+- **N4.** The consent question names the origin: "Type yes to give this account control of this
+  machine through https://…: ".
+- **N5.** Ctrl-C (or SIGTERM) while a question waits ends the process with status 130 at once
+  (`console.interruptOn`; the terminal's modes were never changed). `TestInterruptAtAQuestion`.
+- **N6.** SIGTTOU, above.
+- **N7.** Decided: `lem update` and `lem uninstall` keep the old rule and never open `/dev/tty`
+  (`ttyOpenerFor`), so a script's `</dev/null` still means no; neither is run through `curl | sh`,
+  and both have flags for the unattended case (`--yes`, `--allow-downgrade` only with an
+  interactive yes). `TestConsoleSource` case 7.
+- **N1.** When the printed command's staging directory is gone, `lem install` says so and gives
+  the install line again (`stagingGone`). `TestResumeWithTheStagingDirectoryGone`.
+- **Planted (restored after each):** S1's flush removed from `termPrompter.Ask` →
+  `TestQuestionsDiscardTypeAhead` ("SECURE: typed ahead y, then "n" at the question: answered
+  true"); S2's decline mapped to `ErrEnrollPending` → `TestEnrollmentOutcomes` and
+  `TestInstallDeclinedEnrollment` ("exit 3"); N3's `sameTerminal` check removed →
+  `TestConsoleSource` ("two different terminals on stdin and stdout counted as one console").

@@ -25,7 +25,11 @@
 //	    what the health check of a machine that was not connected needs.
 //	lem-installer-fixture serve -root DIR -addr ADDR -cert F -key F -log F
 //	    an HTTPS static file server for install.sh's downloads (the
-//	    container has no route out), logging every request.
+//	    container has no route out), logging every request. It is also the
+//	    harness's control plane for enrollment (https://localhost:8443,
+//	    /v1/enrollments...): every enrollment is approved at once by
+//	    approver@lem-installer-test.invalid, and the device's decision is
+//	    logged as "enroll decision accept|reject".
 //	lem-installer-fixture gen-cert -dir DIR
 //	    a test CA and a certificate for 127.0.0.1 signed by it.
 package main
@@ -37,9 +41,11 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -51,6 +57,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agent/devstate"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func main() {
@@ -158,6 +165,13 @@ func serve(args []string) error {
 					f.Flush()
 				}
 			}
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/enrollments"):
+			enrollCP(w, r, l)
+		case strings.HasPrefix(r.URL.Path, "/v1/"):
+			// The rest of the control plane is not here: an enrolled
+			// agent gets "unavailable" and retries, as it does while
+			// the control plane is down.
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case strings.HasPrefix(r.URL.Path, "/redirect-http/") && *plain != "":
 			// An https→http redirect (S-2), to the same file over plain HTTP.
 			http.Redirect(w, r, "http://"+*plain+strings.TrimPrefix(r.URL.Path, "/redirect-http"), http.StatusFound)
@@ -173,6 +187,69 @@ func serve(args []string) error {
 	}
 	srv := &http.Server{Addr: *addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	return srv.ListenAndServeTLS(*cert, *key)
+}
+
+// harnessCP is the control plane origin the harness enrols to (the
+// certificate names localhost).
+const harnessCP = "https://localhost:8443"
+
+// enrollCP answers the agent's enrollment requests (ADR-0002 §6) as a
+// control plane would once a person approved the code: start, the
+// exchange (approved at once), and the confirm, whose decision it logs.
+func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
+	reply := func(code int, v any) {
+		b, err := wire.Encode(wire.ChanHTTP, v)
+		if err != nil {
+			l.Printf("enroll encode: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write(b)
+	}
+	switch r.URL.Path {
+	case "/v1/enrollments":
+		l.Printf("enroll start")
+		reply(http.StatusCreated, wire.EnrollmentStartResponse{
+			EnrollmentID: "enr_installer_test", DeviceCode: protocol.EncodeBase64URL(make([]byte, 32)),
+			UserCode: "BCDFGHJK", VerificationURI: harnessCP + "/enroll",
+			EnrollChallenge: protocol.EncodeBase64URL(make([]byte, 32)), ExpiresIn: 600, Interval: 1,
+		})
+	case "/v1/enrollments/exchange":
+		reply(http.StatusOK, wire.EnrollmentExchangeResponse{
+			EnrollmentID: "enr_installer_test",
+			Approver:     wire.Approver{Name: "Approver", Email: "approver@lem-installer-test.invalid", EmailVerified: true, Issuer: "https://idp.lem-installer-test.invalid"},
+			Tenant:       wire.Tenant{ID: "t-installer-test", Name: "Installer test"}, OwnerUserID: "u-installer-test",
+		})
+	case "/v1/enrollments/confirm":
+		var req struct {
+			Decision string `json:"decision"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			l.Printf("enroll confirm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		l.Printf("enroll decision %s", req.Decision)
+		if req.Decision != protocol.DecisionAccept {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		anchor, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		reply(http.StatusOK, wire.EnrollmentConfirmResponse{
+			MachineID: "m-installer-test-enrolled", KeyVersion: 1,
+			Owner:           wire.Principal{Iss: harnessCP, Sub: "u-installer-test", Ten: "t-installer-test"},
+			ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
+			PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
+		})
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
 }
 
 func genCert(args []string) error {

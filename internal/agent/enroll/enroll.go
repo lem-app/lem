@@ -52,7 +52,11 @@ var (
 	ErrAlreadyEnrolled = errors.New("enroll: this machine is already enrolled")
 	ErrNeedExpect      = errors.New("enroll: non-interactive enrollment needs both --expect-issuer and --expect-account")
 	ErrDenied          = errors.New("enroll: enrollment denied")
-	ErrRevokedState    = errors.New("enroll: this state directory belongs to a machine its owner removed; move it aside (for example to lem.removed) and run lem enroll again")
+	// ErrDeclined: the approver was not accepted here (the person did not
+	// type yes, or --expect-issuer/--expect-account did not match); the
+	// control plane was told. It is an ErrDenied.
+	ErrDeclined     = fmt.Errorf("%w here: the approving account was not accepted on this machine", ErrDenied)
+	ErrRevokedState = errors.New("enroll: this state directory belongs to a machine its owner removed; move it aside (for example to lem.removed) and run lem enroll again")
 )
 
 // Config is one enrollment.
@@ -179,7 +183,9 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 		if c.Flush != nil {
 			c.Flush()
 		}
-		fmt.Fprint(c.Out, "Type yes to give this account control of this machine: ")
+		// The origin is the one thing here known locally, not asserted by
+		// the control plane: it is in the question itself.
+		fmt.Fprintf(c.Out, "Type yes to give this account control of this machine through %s: ", c.CPOrigin)
 		accept = readYes(c.In)
 	}
 
@@ -207,7 +213,7 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if !accept {
 		// The CP marks the enrollment denied and tells the approver.
 		_ = c.post(ctx, "/v1/enrollments/confirm", confirm, http.StatusNoContent, "", nil)
-		return nil, ErrDenied
+		return nil, ErrDeclined
 	}
 
 	// Sent once: the CP consumes the enrollment atomically, so there is

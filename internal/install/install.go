@@ -55,6 +55,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if !filepath.IsAbs(opt.From) {
 		return refuse(ErrLayout, "the release directory must be an absolute path: "+opt.From, "")
 	}
+	if err := in.stagingGone(opt); err != nil {
+		return err
+	}
 	rel, err := release.ReadDir(in.Keys, opt.From)
 	if err != nil {
 		return err
@@ -148,7 +151,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.in.step("units placed"); err != nil {
 		return err
 	}
-	if err := s.enrollStep(opt.CP, opt.NoEnroll); err != nil {
+	if err := s.enrollStep(opt); err != nil {
 		return err
 	}
 	if err := s.startAgent(v, agentUnitChanged); err != nil {
@@ -159,6 +162,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	s.removeFromDir(opt.From)
 	in.say("Lem %s is installed and running. lem status shows the machine.", v)
+	in.pathNote()
 	return nil
 }
 
@@ -214,9 +218,12 @@ func (s *session) putCA(ca []byte) error {
 // existing enrollment always wins over the default; a different --cp was
 // refused by the preflight); --no-enroll stops here; else run the enroll
 // flow to --cp, or to the default control plane (said first, on one line),
-// or to one typed at a prompt when there is no default. A non-interactive
-// run without consent stops here with the command to resume.
-func (s *session) enrollStep(cp string, noEnroll bool) error {
+// or to one typed at a prompt when there is no default. Without a person
+// at a terminal and without --expect-issuer and --expect-account, or when
+// the enrollment does not complete, it stops here (ErrEnrollPending): Lem
+// is installed, and the one command that finishes it is printed, with
+// absolute paths, so that it works pasted into this same shell.
+func (s *session) enrollStep(opt InstallOptions) error {
 	in := s.in
 	have, err := in.enrolledTo()
 	if err != nil {
@@ -226,45 +233,98 @@ func (s *session) enrollStep(cp string, noEnroll bool) error {
 		in.say("enrolled to %s", have)
 		return nil
 	}
-	cpArg := " --cp " + cp
-	if noEnroll {
-		return refuse(ErrEnrollPending, "installed, but not enrolled (--no-enroll): the agent starts only once this machine is enrolled",
-			"enrol with: lem install --from DIR [--cp https://<control plane>] (without --cp: "+defaultCPHint(in.DefaultCP)+")")
+	cp := opt.CP
+	if opt.NoEnroll {
+		return refuse(ErrEnrollPending, "Lem is installed, not enrolled (--no-enroll); the agent starts once this machine is enrolled.",
+			"To enrol it and start Lem, run in a terminal (without --cp it enrols to "+defaultCPHint(in.DefaultCP)+"):\n\n    "+s.resumeCommand(opt, "")+"\n")
 	}
 	switch {
 	case cp != "":
 		in.say("enrolling this machine to %s", cp)
 	case in.DefaultCP != "":
-		cp, cpArg = in.DefaultCP, ""
+		cp = in.DefaultCP
 		in.say("enrolling this machine to %s, the hosted service (the default: for your own control plane, stop and pass --cp https://<yours>)", cp)
 	case in.Prompt.Interactive():
 		if cp, err = in.Prompt.Ask("Control plane to enrol this machine to (for example https://lem.example): "); err != nil {
 			return err
 		}
 		cp = strings.TrimSpace(cp)
-		cpArg = " --cp " + cp
 	}
 	if cp == "" {
-		cpArg = " --cp https://<control plane>"
+		return refuse(ErrEnrollPending, "Lem is installed, not enrolled: no control plane was given.",
+			"To enrol it and start Lem, run in a terminal:\n\n    "+s.resumeCommand(opt, "https://<control plane>")+"\n")
 	}
-	resume := "resume with: lem install --from DIR" + cpArg + " (from a terminal, or with --expect-issuer and --expect-account)"
-	if cp == "" {
-		return refuse(ErrEnrollPending, "installed, but not enrolled: the agent starts only once this machine is enrolled", resume)
+	explicit := ""
+	if cp != in.DefaultCP {
+		explicit = cp
 	}
+	finish := "To enrol it and start Lem, run this in a terminal:\n\n    " + s.resumeCommand(opt, explicit) +
+		"\n\n  (or add --expect-issuer URL --expect-account EMAIL to approve unattended)"
 	err = in.Enroll.Enroll(s.ctx, cp)
-	if errors.Is(err, ErrEnrollmentNeedsConsent) {
-		return refuse(ErrEnrollPending, "installed, but not enrolled: not run from a terminal, so enrollment needs both --expect-issuer and --expect-account", resume)
-	}
-	if err != nil {
-		return refuse(ErrEnrollPending, "enrollment did not complete: "+err.Error(), resume)
+	switch {
+	case errors.Is(err, ErrEnrollmentNeedsConsent):
+		return refuse(ErrEnrollPending, "Lem is installed. One step is left: enrolling this machine to "+cp+
+			" needs you at a terminal to confirm who approved it, and there is none here.", finish)
+	case errors.Is(err, ErrEnrollmentDeclined):
+		// Not "one step left": someone approved this machine's code, and
+		// the account was refused here.
+		return refuse(ErrEnrollFailed, "Nothing was enrolled: the account that approved this machine's code was not accepted here.",
+			"If you did not approve the code yourself, someone else saw it: do not try again until you know who.\n"+
+				"Lem stays installed. To enrol later (with a new code), run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
+	case err != nil:
+		return refuse(ErrEnrollFailed, "Lem is installed, but enrolling this machine failed: "+err.Error(),
+			"To try again, run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
 	}
 	return s.in.step("enrolled")
+}
+
+// stagingGone: the printed resume command names install.sh's staging
+// directory, which a later lem install or install.sh run removes as a
+// leftover. Then the way on is the install line again (it fetches and
+// verifies the release afresh), not a bare "no such directory".
+func (in *Installer) stagingGone(opt InstallOptions) error {
+	if filepath.Dir(opt.From) != in.Layout.Lib() || !stagingRE.MatchString(filepath.Base(opt.From)) {
+		return nil
+	}
+	if _, err := os.Lstat(opt.From); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	line := "curl -fsSL https://lem.gg/install.sh | sh"
+	if opt.CP != "" {
+		line += " -s -- --cp " + shellQuote(opt.CP)
+	}
+	return refuse(ErrLayout, "the release directory "+opt.From+" is gone: a later lem install or install.sh run removed it",
+		"run the install line again, which fetches and verifies the release afresh:\n\n    "+line+"\n")
+}
+
+// resumeCommand is the one command that finishes this install, verbatim:
+// this version's lem by absolute path (~/.local/bin may not be on PATH
+// yet), the same release directory (install.sh's staging directory stays
+// until then), and the flags that still matter. cp is the explicit --cp to
+// repeat ("" for the default).
+func (s *session) resumeCommand(opt InstallOptions, cp string) string {
+	c := shellQuote(s.in.Layout.CurrentBin()) + " install --from " + shellQuote(opt.From)
+	if cp != "" {
+		c += " --cp " + shellQuote(cp)
+	}
+	if opt.EnableLinger {
+		c += " --enable-linger"
+	}
+	return c
+}
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=@%+-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // defaultCPHint names the default control plane for a hint.
 func defaultCPHint(def string) string {
 	if def == "" {
-		return "none, --cp is required"
+		return "nothing: add --cp https://<control plane>"
 	}
 	return def
 }

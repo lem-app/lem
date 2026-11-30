@@ -274,9 +274,20 @@ func (in *Installer) nameCheck(managerPath string) {
 		in.say("warning: on %s's PATH, `lem` is %s, not Lem's %s. Lem's units use absolute paths, but typing lem runs that one (the Lem editor installs a lem too).",
 			c.who, first, filepath.Join(ours, "lem"))
 	}
-	if !strings.Contains(":"+in.Env["PATH"]+":", ":"+ours+":") {
-		in.say("note: %s is not on your PATH; run Lem as %s, or add it to PATH yourself (the installer never edits shell profiles)", ours, filepath.Join(ours, "lem"))
+}
+
+// pathNote is said last, after an install: when ~/.local/bin is not on the
+// invoking shell's PATH, `lem` is not found in that shell, so it gives the
+// absolute path and the exact line that makes `lem` work there. (Many
+// distributions' ~/.profile add ~/.local/bin at the next login once it
+// exists; the installer never edits shell profiles.)
+func (in *Installer) pathNote() {
+	ours := in.Layout.BinDir()
+	if strings.Contains(":"+in.Env["PATH"]+":", ":"+ours+":") {
+		return
 	}
+	in.say("note: %s is not on this shell's PATH, so `lem` is not found here yet. Run it as %s, or run:\n\n    export PATH=\"%s:$PATH\"\n",
+		ours, filepath.Join(ours, "lem"), ours)
 }
 
 // insideLem reports whether this process runs in lem-tmux.service or
