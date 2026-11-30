@@ -852,3 +852,10 @@ again", and `lem install` alone answered "needs --from DIR".
   terminal, `yes` piped, `no` typed → rejected; (c) the printed command pasted at a terminal →
   enrolled, running, staging gone; (a) `curl | sh` on a terminal (`script`) → installed, code and
   approver shown, accepted, running, in one run.
+- **Planted (Go, restored after each):** answers read from stdin although a terminal was opened
+  → `TestConsentIsNeverReadFromPipedStdin` fails ("SECURE: piped yes answered the consent: exit 0,
+  decisions [accept]"), and `TestConsoleSource`; interactive without a terminal, answers from
+  stdin → `TestConsentNeedsATerminalOrTheExpectFlags` fails ("SECURE: enrollment started without a
+  terminal: exit 0, 1 starts"), with `TestConsoleSource` and
+  `TestEnrollRefusesUnattendedWithoutBothFlags`. The lifecycle rows need systemd and run on GitHub
+  only (`installer.yml`); they have not run yet.
