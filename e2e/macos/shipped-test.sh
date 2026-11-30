@@ -33,7 +33,8 @@
 # release of that version). With --update-mirror, lem update fetches that
 # newer release over HTTPS (Go's TLS, the macOS trust store) and is rolled
 # back; without, lem update --check and lem update --version check the
-# installed release against GitHub. --keys is what `lem version --keys`
+# installed release against GitHub (release-verify), or against --mirror
+# (macos-installer.yml runs that path too). --keys is what `lem version --keys`
 # must print. Nothing enrols (--no-enroll): no control plane is reachable.
 #
 # Steps: install.sh piped from curl -> lem install --no-enroll (exit 3, the
@@ -101,8 +102,11 @@ no_quarantine() { ! xattr -lr "$1" 2>/dev/null | grep -q 'com\.apple\.quarantine
 
 echo "==> macOS $(sw_vers -productVersion), $(uname -m), uid $uid; release $V from $INSTALL_SH${MIRROR:+ (assets: $MIRROR)}"
 echo "    tmux $(command -v tmux), minisign $(command -v minisign), openssl $(command -v openssl): $(openssl version)"
-[ "$(print_rc gg.lem.tmux)" = 113 ] && [ "$(print_rc gg.lem.agent)" = 113 ] && [ ! -e "$LIB" ] && [ ! -e "$STATE" ] ||
-  refuse "Lem is or was installed here: not the fresh VM this needs"
+# Fresh: nothing installed, never enrolled. (A state directory without an
+# enrollment, left by an earlier --no-enroll run of this script, is fine:
+# uninstall keeps it, and nothing here enrols.)
+[ "$(print_rc gg.lem.tmux)" = 113 ] && [ "$(print_rc gg.lem.agent)" = 113 ] && [ ! -e "$LIB" ] && [ ! -e "$STATE/enrollment.json" ] ||
+  refuse "Lem is installed or enrolled here: not the fresh VM this needs"
 
 # ---- curl | sh, as a user runs it -----------------------------------------------------
 echo "==> curl -fsSL $INSTALL_SH | sh -s -- --version v$V --no-enroll"
@@ -159,13 +163,15 @@ if [ -n "$UMIRROR" ]; then
   check "lem update --rollback: exit 0, back to $V" bash -c '
     [ "$1" = 0 ] && grep -q "rolled back from $3 to $2" "$4" && [ "$(readlink "$5/current")" = "$2" ]' _ "$rc" "$V" "$U" "$OUTD/rollback.log" "$LIB"
 else
-  echo "==> lem update --check and lem update --version v$V, against GitHub"
-  lem update --check </dev/null >"$OUTD/update-check.log" 2>&1
+  # Against GitHub (no --mirror), or the --mirror install.sh used: the
+  # same release again.
+  echo "==> lem update --check and lem update --version v$V, against ${MIRROR:-GitHub}"
+  env ${MIRROR:+"LEM_DOWNLOAD_URL=$MIRROR"} "$HOME/.local/bin/lem" update --check </dev/null >"$OUTD/update-check.log" 2>&1
   rc=$?
   show "$OUTD/update-check.log"
   check "lem update --check: exit 0, the latest release fetched and verified, $V installed" bash -c '
     [ "$1" = 0 ] && grep -q "installed: $2\$" "$3"' _ "$rc" "$V" "$OUTD/update-check.log"
-  lem update --version "v$V" </dev/null >"$OUTD/update.log" 2>&1
+  env ${MIRROR:+"LEM_DOWNLOAD_URL=$MIRROR"} "$HOME/.local/bin/lem" update --version "v$V" </dev/null >"$OUTD/update.log" 2>&1
   rc=$?
   show "$OUTD/update.log"
   check "lem update --version v$V: fetched and verified, already installed (exit 0)" bash -c '

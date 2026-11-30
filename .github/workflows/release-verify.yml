@@ -88,7 +88,7 @@ jobs:
           v="${TAG#v}"
           d="$(mktemp -d)"
           tar -xzf "$RUNNER_TEMP/rel/lem_${v}_linux_amd64.tar.gz" -C "$d" lem
-          want="$(sed -n 1p lem-release.pub | awk '{print $NF}')"
+          want="$(printf '%16s' "$(sed -n 1p lem-release.pub | awk '{print $NF}')" | tr ' ' 0)"
           got="$("$d/lem" version --keys)"
           echo "pinned: $got; lem-release.pub: $want"
           test "$got" = "$want"
@@ -107,9 +107,10 @@ jobs:
     name: the release as shipped, on macOS (macos-15 arm64)
     runs-on: macos-15
     timeout-minutes: 20
+    # No token at job level: only the gate step reads the release with gh;
+    # the downloaded install.sh, the installed lem and brew get none.
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,6 +120,8 @@ jobs:
 
       - name: Does this release ship macOS? (the darwin gate)
         id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           v="${TAG#v}"
@@ -169,7 +172,7 @@ jobs:
           LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
         run: |
           set -eu
-          want="$(sed -n 1p lem-release.pub | awk '{print $NF}')"
+          want="$(printf '%16s' "$(sed -n 1p lem-release.pub | awk '{print $NF}')" | tr ' ' 0)"
           bash e2e/macos/shipped-test.sh --install-sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" \
             --version "${TAG#v}" --keys "$want"
 

@@ -47,6 +47,7 @@ on:
       - 'scripts/release/**'
       - 'e2e/macos/**'
       - 'e2e/installer/fixture/**'
+      - '.github/workflows/release-verify.yml'
       - 'docker/macos-test-release.Dockerfile*'
       - 'go.mod'
       - 'go.sum'
@@ -278,6 +279,19 @@ jobs:
           bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
             --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build \
             --update-mirror https://127.0.0.1:8443/v0.2.0 --update-version 0.2.0
+
+      # release-verify's own path (no --update-mirror): lem update --check
+      # and --version of the installed release, here against the mirror in
+      # place of GitHub (review macos-phase3-1, N5).
+      - name: curl | sh of v0.1.0, lem update --check and --version v0.1.0, uninstall (release-verify's path)
+        env:
+          CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
+          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out/no-update
+        run: |
+          set -eu
+          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
+          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
+            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build
 
       - name: Upload logs
         if: always()

@@ -107,11 +107,11 @@ func pubFile(t *testing.T, k *releasetest.Key) string {
 func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	// The Linux release, with the darwin gate closed whatever its compiled
 	// state: TestDarwinGate* test the gate in both states.
-	gateState(t, false)
+	released := false
 	k, other := releasetest.NewKey(), releasetest.NewKey()
 	good := signedDir(t, k, k.Public())
 	var out bytes.Buffer
-	if err := verify([]string{"-pub", pubFile(t, k), "-list", good}, &out); err != nil {
+	if err := verifyGate(released, []string{"-pub", pubFile(t, k), "-list", good}, &out); err != nil {
 		t.Fatalf("a good release: %v", err)
 	}
 	if got := strings.Fields(out.String()); len(got) != 7 || got[4] != release.ManifestName {
@@ -149,14 +149,14 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	for name, c := range cases {
 		d := signedDir(t, k, k.Public())
 		c.mut(d)
-		err := verify([]string{"-pub", pubFile(t, k), d}, &out)
+		err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out)
 		if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
 			t.Errorf("%s: %v (want %v)", name, err, c.want)
 		}
 	}
 	// install.sh pinning another key, or none, though signed by k.
 	for name, pin := range map[string]string{"another key": other.Public(), "no key": ""} {
-		if err := verify([]string{"-pub", pubFile(t, k), signedDir(t, k, pin)}, &out); err == nil {
+		if err := verifyGate(released, []string{"-pub", pubFile(t, k), signedDir(t, k, pin)}, &out); err == nil {
 			t.Errorf("install.sh pinning %s was accepted", name)
 		}
 	}
@@ -168,12 +168,12 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 		"both lem pin test key A (test build)": {testKeyA, testKeyA},
 	} {
 		d := signedDirPins(t, k, k.Public(), pins[0], pins[1])
-		if err := verify([]string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrPins) {
+		if err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrPins) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// Verified with the wrong public key.
-	if err := verify([]string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
+	if err := verifyGate(released, []string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 		t.Errorf("wrong key: %v", err)
 	}
 	// The production set (the key of the ceremony of 2026-11-29): a release
@@ -183,12 +183,12 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 		if len(release.Pinned().IDs()) != 1 {
 			t.Fatalf("a production build pins %v, not the one release key", release.Pinned().IDs())
 		}
-		if err := verify([]string{"-pinned", good}, &out); !errors.Is(err, release.ErrUnknownKey) {
+		if err := verifyGate(released, []string{"-pinned", good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 			t.Errorf("-pinned, a release signed by a throwaway key: %v", err)
 		}
 		unsigned := signedDir(t, k, k.Public())
 		_ = os.Remove(filepath.Join(unsigned, release.SignatureName))
-		if err := verify([]string{"-pinned", unsigned}, &out); err == nil {
+		if err := verifyGate(released, []string{"-pinned", unsigned}, &out); err == nil {
 			t.Error("-pinned accepted an unsigned release")
 		}
 	}
@@ -235,7 +235,7 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 			write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", tgz)
 		}
 		out := filepath.Join(dir, release.ManifestName)
-		return out, manifest([]string{"-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
+		return out, manifestGate(false, []string{"-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
 			"-formats", formats, "-units", units, "-dir", dir, "-o", out,
 			"lem_0.1.0_linux_arm64.tar.gz", "lem_0.1.0_linux_amd64.tar.gz"})
 	}

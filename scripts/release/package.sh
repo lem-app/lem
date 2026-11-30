@@ -207,7 +207,10 @@ fi
 # published one).
 macos_line=$'\tmacos_builds=no'
 [ "$DARWIN_IN_RELEASE" = 1 ] && macos_line=$'\tmacos_builds=yes'
-[ "$(grep -c macos_builds "$OUT/install.sh")" = 2 ] && [ "$(grep -cxF "$macos_line" "$OUT/install.sh")" = 1 ] ||
+# The guard, verbatim as lem-release verify wants it (darwinGuardLine).
+macos_guard=$'\t\t[ "$macos_builds" = yes ] || die "macOS support is coming; no macOS build in this release"'
+[ "$(grep -c macos_builds "$OUT/install.sh")" = 2 ] && [ "$(grep -cxF "$macos_line" "$OUT/install.sh")" = 1 ] &&
+  [ "$(grep -cxF "$macos_guard" "$OUT/install.sh")" = 1 ] ||
   die "install.sh must hold the one line '${macos_line#$'\t'}' (DARWIN_IN_RELEASE=$DARWIN_IN_RELEASE) and the guard that reads it"
 echo "==> lem darwin/arm64${TAGS:+ (tags $TAGS)}"
 dd="$W/agent-darwin-arm64"

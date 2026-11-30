@@ -40,19 +40,61 @@ func darwinTarball(marker string) []byte {
 	})
 }
 
-// gateState sets the gate's compiled state for one test: both states are
-// tested now, so that phase 3's flip of DarwinReleased is one
-// reviewed change whose behaviour already has tests.
-func gateState(t *testing.T, released bool) {
-	t.Helper()
-	was := darwinReleased
-	darwinReleased = released
-	t.Cleanup(func() { darwinReleased = was })
+// The gate's tests call verifyGate and manifestGate with the state they
+// test, both states now, so that the flip of DarwinReleased is one reviewed
+// change whose behaviour already has tests. TestDarwinGateCLI ties the
+// commands as main runs them to the constant.
+
+// TestDarwinGateCLI (review macos-phase3-1, S1): `lem-release verify` and
+// `lem-release manifest`, as main runs them, use DarwinReleased and nothing
+// else. A release with the darwin tarball (and install.sh saying yes)
+// verifies exactly when the constant says released; one without it (and
+// install.sh saying no) exactly when it does not; a release build's darwin
+// tarball goes into a manifest exactly when it says released.
+func TestDarwinGateCLI(t *testing.T) {
+	k := releasetest.NewKey()
+	pin := k.Public()
+	var out bytes.Buffer
+	open := signedDirScript(t, k, pin, pin, installScript(pin, "yes"))
+	withDarwin(t, k, open, pin)
+	closed := signedDirScript(t, k, pin, pin, installScript(pin, "no"))
+	if err := run([]string{"verify", "-pub", pubFile(t, k), open}, &out); (err == nil) != DarwinReleased {
+		t.Errorf("lem-release verify of a release with the darwin tarball: %v, DarwinReleased %v", err, DarwinReleased)
+	}
+	if err := run([]string{"verify", "-pub", pubFile(t, k), closed}, &out); (err == nil) == DarwinReleased {
+		t.Errorf("lem-release verify of a release without the darwin tarball: %v, DarwinReleased %v", err, DarwinReleased)
+	}
+	units := t.TempDir()
+	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
+	for n, b := range map[string]string{"lem-agent.service": lt.Agent, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
+		"gg.lem.agent.plist": dt.Agent, "gg.lem.tmux.plist": dt.Tmux} {
+		write(t, units, n, []byte(b))
+	}
+	formats := filepath.Join(t.TempDir(), "formats")
+	write(t, filepath.Dir(formats), "formats", []byte("format enrollment 1\n"))
+	dir := t.TempDir()
+	for _, arch := range []string{"amd64", "arm64"} {
+		write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", agentTarball(arch, pin))
+	}
+	write(t, dir, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(pin))
+	err := run([]string{"manifest", "-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
+		"-formats", formats, "-units", units, "-dir", dir, "-o", filepath.Join(dir, release.ManifestName),
+		"lem_0.1.0_linux_arm64.tar.gz", "lem_0.1.0_linux_amd64.tar.gz", "lem_0.1.0_darwin_arm64.tar.gz"}, &out)
+	if (err == nil) != DarwinReleased {
+		t.Errorf("lem-release manifest with a release build's darwin tarball: %v, DarwinReleased %v", err, DarwinReleased)
+	}
 }
 
 // withDarwin adds a darwin tarball whose lem pins pin to the signed
 // release in d, and signs the manifest again with k.
 func withDarwin(t *testing.T, k *releasetest.Key, d, pin string) {
+	t.Helper()
+	withFile(t, k, d, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(pin))
+}
+
+// withFile adds the file name (body) to the signed release in d, listed in
+// its manifest, and signs the manifest again with k.
+func withFile(t *testing.T, k *releasetest.Key, d, name string, body []byte) {
 	t.Helper()
 	v, _ := release.ParseVersion("0.1.0")
 	b, err := os.ReadFile(filepath.Join(d, release.ManifestName))
@@ -63,8 +105,8 @@ func withDarwin(t *testing.T, k *releasetest.Key, d, pin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, d, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(pin))
-	f, err := hashFile(filepath.Join(d, "lem_0.1.0_darwin_arm64.tar.gz"))
+	write(t, d, name, body)
+	f, err := hashFile(filepath.Join(d, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,13 +119,45 @@ func withDarwin(t *testing.T, k *releasetest.Key, d, pin string) {
 	write(t, d, release.SignatureName, k.Sign(b, release.ManifestComment(v)))
 }
 
+// N1 (review macos-phase3-1): verify refuses a manifest listing any file
+// outside a release's closed set, in both gate states, though it is signed
+// and hashed; the control-plane tarball is the one optional member.
+func TestVerifyClosedSet(t *testing.T) {
+	for _, released := range []bool{false, true} {
+		k := releasetest.NewKey()
+		pin := k.Public()
+		macos := map[bool]string{false: "no", true: "yes"}[released]
+		dir := func() string {
+			d := signedDirScript(t, k, pin, pin, installScript(pin, macos))
+			if released {
+				withDarwin(t, k, d, pin)
+			}
+			return d
+		}
+		var out bytes.Buffer
+		d := dir()
+		withFile(t, k, d, "lem-control_0.1.0_linux_amd64.tar.gz", []byte("control plane"))
+		if err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out); err != nil {
+			t.Fatalf("released=%v: with the control-plane tarball: %v", released, err)
+		}
+		for _, name := range []string{"lem_0.1.0_darwin_arm64.tgz", "lem_0.2.0_darwin_arm64.tar.gz", "lem_0.1.0_linux_riscv64.tar.gz",
+			"lem-control_0.1.0_linux_arm64.tar.gz", "lem-0.2.0-src.tar.gz", "notes.txt"} {
+			d := dir()
+			withFile(t, k, d, name, []byte("extra"))
+			if err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrUnexpectedFile) {
+				t.Errorf("released=%v: a manifest also listing %s: %v", released, name, err)
+			}
+		}
+	}
+}
+
 // The compiled half of the darwin gate, closed (review macos-installer-1,
 // N1): lem-release manifest lists a darwin tarball only from a test-key
 // build (its lem pins test key A), and lem-release verify, the gate before
 // publication, refuses any manifest that lists one, though correctly signed
 // and hashed.
 func TestDarwinGate(t *testing.T) {
-	gateState(t, false)
+	released := false
 	units := t.TempDir()
 	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
 	for n, b := range map[string]string{"lem-agent.service": lt.Agent, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
@@ -98,7 +172,7 @@ func TestDarwinGate(t *testing.T) {
 			write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", agentTarball(arch, "k"))
 		}
 		write(t, dir, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(darwinPin))
-		return manifest([]string{"-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
+		return manifestGate(released, []string{"-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
 			"-formats", formats, "-units", units, "-dir", dir, "-o", filepath.Join(dir, release.ManifestName),
 			"lem_0.1.0_linux_arm64.tar.gz", "lem_0.1.0_linux_amd64.tar.gz", "lem_0.1.0_darwin_arm64.tar.gz"})
 	}
@@ -113,11 +187,11 @@ func TestDarwinGate(t *testing.T) {
 	k := releasetest.NewKey()
 	d := signedDir(t, k, k.Public())
 	var out bytes.Buffer
-	if err := verify([]string{"-pub", pubFile(t, k), d}, &out); err != nil {
+	if err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out); err != nil {
 		t.Fatalf("the release without it: %v", err)
 	}
 	withDarwin(t, k, d, k.Public())
-	if err := verify([]string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrDarwinGate) {
+	if err := verifyGate(released, []string{"-pub", pubFile(t, k), d}, &out); !errors.Is(err, ErrDarwinGate) {
 		t.Fatalf("verify of a manifest listing a darwin tarball: %v", err)
 	}
 }
@@ -128,7 +202,7 @@ func TestDarwinGate(t *testing.T) {
 // darwin lem that does not pin the key, and with an install.sh that still
 // says no.
 func TestDarwinGateOpen(t *testing.T) {
-	gateState(t, true)
+	released := true
 	k := releasetest.NewKey()
 	pin := k.Public()
 	var out bytes.Buffer
@@ -139,7 +213,7 @@ func TestDarwinGateOpen(t *testing.T) {
 		}
 		return d
 	}
-	if err := verify([]string{"-pub", pubFile(t, k), "-list", mk("yes", true, pin)}, &out); err != nil {
+	if err := verifyGate(released, []string{"-pub", pubFile(t, k), "-list", mk("yes", true, pin)}, &out); err != nil {
 		t.Fatalf("a release with the darwin tarball and macos_builds=yes: %v", err)
 	}
 	if !slices.Contains(strings.Fields(out.String()), "lem_0.1.0_darwin_arm64.tar.gz") {
@@ -155,7 +229,7 @@ func TestDarwinGateOpen(t *testing.T) {
 		"install.sh still says no":           {mk("no", true, pin), ErrDarwinGate},
 		"install.sh says no, and no tarball": {mk("no", false, ""), ErrDarwinGate},
 	} {
-		if err := verify([]string{"-pub", pubFile(t, k), c.dir}, &out); !errors.Is(err, c.want) {
+		if err := verifyGate(released, []string{"-pub", pubFile(t, k), c.dir}, &out); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
@@ -168,7 +242,6 @@ func TestDarwinGateOpen(t *testing.T) {
 // form, though it is correctly signed and pins the right key.
 func TestDarwinGateInstallScript(t *testing.T) {
 	for _, released := range []bool{false, true} {
-		gateState(t, released)
 		want, other := "no", "yes"
 		if released {
 			want, other = "yes", "no"
@@ -186,7 +259,7 @@ func TestDarwinGateInstallScript(t *testing.T) {
 			return d
 		}
 		var out bytes.Buffer
-		if err := verify([]string{"-pub", pubFile(t, k), dir(good)}, &out); err != nil {
+		if err := verifyGate(released, []string{"-pub", pubFile(t, k), dir(good)}, &out); err != nil {
 			t.Fatalf("released=%v, macos_builds=%s: %v", released, want, err)
 		}
 		set := "\tmacos_builds=" + want + "\n"
@@ -210,7 +283,7 @@ func TestDarwinGateInstallScript(t *testing.T) {
 			"then export": after("\texport macos_builds"),
 			"a comment":   after("\t# macos_builds is " + other),
 		} {
-			err := verify([]string{"-pub", pubFile(t, k), dir(script)}, &out)
+			err := verifyGate(released, []string{"-pub", pubFile(t, k), dir(script)}, &out)
 			if !errors.Is(err, ErrDarwinGate) || !strings.Contains(err.Error(), "install.sh must mention macos_builds") {
 				t.Errorf("released=%v: verify of an install.sh with %s: %v", released, name, err)
 			}

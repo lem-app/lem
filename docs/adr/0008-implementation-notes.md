@@ -236,7 +236,7 @@ the agent's Go build ID and so both Linux binaries; it now lives in `lem-release
 |---|---|
 | R-08 covers darwin | `package.sh` writes the darwin tarball, while the gate is closed, to `OUT/unreleased/` and lists it in `SHA256SUMS` (now every file under `OUT`, by `find`), never in the manifest. `release-build.sh` (the maintainer) and `release-check.yml` (CI) build the same `docker/release.Dockerfile`, so `release_compare` compares the darwin bytes strictly, as any agent asset; `release-publish.sh` uploads only what the manifest lists, so `unreleased/` is never published. `release-test.sh`: a build whose only change is a darwin-only Go file is an R-08 mismatch on the darwin tarball and on nothing else |
 | The three owners | `DARWIN_IN_RELEASE` (package.sh), `DarwinReleased` (now in `internal/release/cmd/lem-release`, moved from `internal/release`), and the tree's `install.sh` line `\tmacos_builds=no`/`yes`. `TestDarwinGateOwnersAgree` ties all three. `package.sh` refuses a tree whose `install.sh` disagrees with `DARWIN_IN_RELEASE` (or mentions `macos_builds` on a third line); only a test-key build with `LEM_TEST_DARWIN=1` while the gate is closed turns `no` into `yes` in its own copy |
-| `verify`, both states | `darwinReleased` (a variable equal to the constant, so the tests set it) drives `verify`: closed, a listed darwin tarball is refused (as before); open, **every** release must list one, its `lem` must pin the key and not test key A, and `install.sh` must say `yes`. `TestDarwinGateOpen` tests the open state now, before the flip |
+| `verify`, both states | `verifyGate(released, …)` and `manifestGate` take the state as a parameter; the command line (`run`) passes the constant, and only it (`TestDarwinGateCLI`). The tests call both states directly: closed, a listed darwin tarball is refused (as before); open, **every** release must list one, its `lem` must pin the key and not test key A, and `install.sh` must say `yes`. `TestDarwinGateOpen` tests the open state now, before the flip |
 | N7 | `darwinScript`: every line mentioning `macos_builds` (not only `macos_builds=`) must be, verbatim, the one assignment the state wants or the one guard line `[ "$macos_builds" = yes ] \|\| die …`, each exactly once |
 | N8 | `TestPruneReRunLogs` ages the symlink itself with `unix.Lutimes`, and checks it is old, so only the regular-file check keeps it |
 | P3.4, R-10 on macOS | `release-verify.yml` job `macos` (macos-15 arm64): if the published manifest lists the darwin tarball, `e2e/macos/shipped-test.sh` installs it with `curl -fsSL …/install.sh \| sh -s -- --version vX --no-enroll` from GitHub, checks the installed `lem` (version, `--keys` is `lem-release.pub`'s ID, no test build, no `com.apple.quarantine`, the linker's ad-hoc signature, `codesign --verify --strict`), `gg.lem.tmux` running and no agent plist, `lem status`, `lem update --check` and `lem update --version vX` against GitHub (production key, Go's TLS), and `lem uninstall --yes`. Not listed: a notice, and the job ends there; listed nowhere while the tag's tree says `DarwinReleased = true`: the job fails |
@@ -292,3 +292,38 @@ Each plant in a fresh copy of the tree in the go-test image, `--network none`:
 | `install.sh` flipped alone; `DarwinReleased` flipped alone | caught, `TestDarwinGateOwnersAgree` |
 | `package.sh`: the unreleased darwin tarball kept out of `OUT` and `SHA256SUMS` (the old behaviour) | caught by `release-test.sh`'s darwin-only R-08 check: the comparison then names the source tarball and the manifest, never the darwin tarball |
 | `package.sh` without the `install.sh` agreement check | caught: a tree whose `install.sh` says `yes` with `DARWIN_IN_RELEASE=0` builds |
+
+## After review macos-phase3-1
+
+- **S1:** no variable any more. `verifyGate(released, …)` and `manifestGate(released, …)` take the
+  gate's state; `run` (what `main` calls) passes `DarwinReleased` and is the only caller outside
+  tests. `TestDarwinGateCLI` runs `lem-release verify` and `manifest` through `run` and requires
+  each outcome to follow the constant. Planting `run` passing `true` fails it.
+- **S2, S3:** `docs/macos/manual-checks.md` runs in a throwaway standard account (`lemcheck`),
+  created in step 0 and deleted with its home in step 15, with a bail-out section; it warns that
+  the test build trusts test key A, whose secret is public. Step 1 pins the commit, finds the run
+  by `headSha` and downloads by run ID and name pattern; no `mkdir -p` over an existing directory;
+  Full Disk Access (system-wide) is revoked explicitly; the end is a residue listing that must be
+  empty.
+- **N1:** `verify` refuses a manifest listing any file outside the closed set (install.sh, the
+  source tarball, the two Linux tarballs, the optional control-plane tarball, the darwin tarball
+  exactly when released): `TestVerifyClosedSet`, both states.
+- **N2:** `package.sh` compares the guard line verbatim too (`release-test.sh`: a guard ending in
+  `|| true` is refused).
+- **N3:** `darwinScript`'s comment says it is a tripwire, not a proof.
+- **N4:** release-verify's macOS job holds `GH_TOKEN` in the gate step only.
+- **N5:** `macos-installer.yml`'s `shipped` job also runs `shipped-test.sh` without
+  `--update-mirror` (release-verify's path, against the mirror); its path filter includes
+  `release-verify.yml`. `shipped-test.sh` now treats "never enrolled" as fresh (a state directory
+  without `enrollment.json` may remain from the first run).
+- **N7:** both release-verify steps pad the key ID to 16 digits, as `release-publish.sh` does.
+- **N9:** stale comments naming `release.DarwinReleased` fixed.
+
+Planted (each in a fresh copy, go-test or release-test image, `--network none`):
+
+| Plant | Result |
+|---|---|
+| `run` passes `true` to `verifyGate`, the constant still false | caught, `TestDarwinGateCLI` (both releases judged by the open rules) |
+| `run` passes `true` to `manifestGate` | caught, `TestDarwinGateCLI` (a release build's darwin tarball listed) |
+| `closedSet` not called | caught, `TestVerifyClosedSet` (every extra name accepted) |
+| `package.sh` without the verbatim guard comparison | a tree whose guard ends in `\|\| true` builds; with the comparison it is refused (`release-test.sh`) |

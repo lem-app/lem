@@ -59,17 +59,8 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	var err error
-	switch os.Args[1] {
-	case "licenses":
-		err = licenses(os.Args[2:])
-	case "manifest":
-		err = manifest(os.Args[2:])
-	case "verify":
-		err = verify(os.Args[2:], os.Stdout)
-	case "key-id":
-		err = keyID(os.Args[2:])
-	default:
+	err := run(os.Args[1:], os.Stdout)
+	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -77,6 +68,25 @@ func main() {
 		fmt.Fprintf(os.Stderr, "lem-release %s: %v\n", os.Args[1], err)
 		os.Exit(1)
 	}
+}
+
+var errUsage = errors.New("usage")
+
+// run is the command line: the subcommand and its arguments. The darwin
+// gate's state is DarwinReleased, passed here and nowhere else (review
+// macos-phase3-1, S1: TestDarwinGateCLI ties it).
+func run(args []string, stdout io.Writer) error {
+	switch args[0] {
+	case "licenses":
+		return licenses(args[1:])
+	case "manifest":
+		return manifestGate(DarwinReleased, args[1:])
+	case "verify":
+		return verifyGate(DarwinReleased, args[1:], stdout)
+	case "key-id":
+		return keyID(args[1:])
+	}
+	return errUsage
 }
 
 const usage = `usage:
@@ -180,7 +190,7 @@ var (
 	darwinTarballRE = regexp.MustCompile(`^lem_(.+)_darwin_arm64\.tar\.gz$`)
 )
 
-func manifest(args []string) error {
+func manifestGate(released bool, args []string) error {
 	fs := flag.NewFlagSet("manifest", flag.ContinueOnError)
 	version := fs.String("version", "", "X.Y.Z")
 	commit := fs.String("commit", "", "the 40-hex commit")
@@ -247,7 +257,7 @@ func manifest(args []string) error {
 			if err := checkTarball(filepath.Join(*dir, n), "darwin", "arm64", *units); err != nil {
 				return err
 			}
-			if err := darwinGate(filepath.Join(*dir, n)); err != nil {
+			if err := darwinGate(filepath.Join(*dir, n), released); err != nil {
 				return err
 			}
 		}
@@ -317,11 +327,6 @@ var ErrDarwinGate = errors.New("the darwin gate")
 // Go build ID).
 const DarwinReleased = false
 
-// darwinReleased is DarwinReleased. It is a variable only so that the tests
-// exercise both states of the gate before the one reviewed change that
-// flips the constant; nothing else assigns it.
-var darwinReleased = DarwinReleased
-
 // darwinOffLine is install.sh's line that refuses a Mac at once while the
 // gate is closed; package.sh turns it into darwinOnLine only in a test-key
 // release that lists the darwin tarball. Once the gate is open the tree's
@@ -340,7 +345,11 @@ const (
 // variable in any other way (a second assignment, ${macos_builds=...},
 // macos_builds+=yes, for macos_builds in yes, read, unset, export, a
 // comment) is refused, whether or not it contains "macos_builds=" (review
-// macos-phase2-1, S1 and N7).
+// macos-phase2-1, S1 and N7). It is a tripwire against accidents, not a
+// proof: a script can still neutralise the guard without naming the
+// variable (redefining die, editing the Darwin branch, eval of a spliced
+// name). Against that, the release key's signature over install.sh is the
+// control (review macos-phase3-1, N3).
 func darwinScript(script []byte, released bool) error {
 	want := darwinOffLine
 	if released {
@@ -372,8 +381,8 @@ func darwinScript(script []byte, released bool) error {
 // manifest may list a darwin tarball only for a test-key build, whose lem
 // pins test key A (a static byte check, as checkPins does): the macOS CI
 // job's test releases. A release build's is refused.
-func darwinGate(path string) error {
-	if darwinReleased {
+func darwinGate(path string, released bool) error {
+	if released {
 		return nil
 	}
 	f, err := os.Open(path)
@@ -399,6 +408,35 @@ func darwinGate(path string) error {
 	if !bytes.Contains(bin, []byte(testKeyA)) {
 		return fmt.Errorf("%w: %s is a release build's, and no release lists a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased; only a lem_testkeys build may, for the macOS CI job)",
 			ErrDarwinGate, filepath.Base(path))
+	}
+	return nil
+}
+
+// ErrUnexpectedFile: the manifest lists a file outside a release's closed
+// set.
+var ErrUnexpectedFile = errors.New("the manifest lists a file a release does not have")
+
+// closedSet refuses a manifest listing any file but a release's (review
+// macos-phase3-1, N1): install.sh, the source tarball, the two Linux agent
+// tarballs, the control-plane tarball (optional), and the darwin tarball
+// exactly when the gate is open. So what a release may publish is the
+// gate's property, not only package.sh's.
+func closedSet(m *release.Manifest, released bool) error {
+	v := m.Version.String()
+	allowed := map[string]bool{
+		release.InstallScriptName:                  true,
+		"lem-" + v + "-src.tar.gz":                 true,
+		"lem_" + v + "_linux_amd64.tar.gz":         true,
+		"lem_" + v + "_linux_arm64.tar.gz":         true,
+		"lem-control_" + v + "_linux_amd64.tar.gz": true,
+	}
+	if released {
+		allowed["lem_"+v+"_darwin_arm64.tar.gz"] = true
+	}
+	for _, f := range m.Files {
+		if !allowed[f.Name] {
+			return fmt.Errorf("%w: %s (version %s, darwin released %v)", ErrUnexpectedFile, f.Name, v, released)
+		}
 	}
 	return nil
 }
@@ -454,7 +492,7 @@ func readPub(path string) (string, error) {
 	return lines[1], nil
 }
 
-func verify(args []string, stdout io.Writer) error {
+func verifyGate(released bool, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	pinned := fs.Bool("pinned", false, "verify with the production key set compiled into this build (keys_production.go; lem-release.pub is its public file)")
 	pub := fs.String("pub", "", "verify with this minisign public key file (tests, a throwaway key)")
@@ -512,7 +550,7 @@ func verify(args []string, stdout io.Writer) error {
 	// too (a release without it would leave every Mac on its last version,
 	// and lem update there failing).
 	switch f, err := rel.TarballFor("darwin", "arm64"); {
-	case err == nil && !darwinReleased:
+	case err == nil && !released:
 		return fmt.Errorf("%w: the manifest lists %s, and no release carries a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased)", ErrDarwinGate, f.Name)
 	case err == nil:
 		if err := checkPins(filepath.Join(dir, f.Name), "darwin", "arm64", ks); err != nil {
@@ -520,7 +558,7 @@ func verify(args []string, stdout io.Writer) error {
 		}
 	case !errors.Is(err, release.ErrNoTarball):
 		return err
-	case darwinReleased:
+	case released:
 		return fmt.Errorf("%w: the manifest lists no darwin/arm64 tarball, and every release carries one once darwin is released (lem-release DarwinReleased)", ErrDarwinGate)
 	}
 	src := fmt.Sprintf("lem-%s-src.tar.gz", v)
@@ -530,6 +568,9 @@ func verify(args []string, stdout io.Writer) error {
 	if _, ok := rel.Manifest.File(release.InstallScriptName); !ok {
 		return errors.New("the manifest lists no install.sh")
 	}
+	if err := closedSet(rel.Manifest, released); err != nil {
+		return err
+	}
 	script, err := os.ReadFile(filepath.Join(dir, release.InstallScriptName))
 	if err != nil {
 		return err
@@ -538,7 +579,7 @@ func verify(args []string, stdout io.Writer) error {
 	// (review macos-installer-1, V2): before ADR-0008 phase 3 the published
 	// install.sh refuses a Mac at once, by its one macos_builds=no line;
 	// after it, its one line says yes.
-	if err := darwinScript(script, darwinReleased); err != nil {
+	if err := darwinScript(script, released); err != nil {
 		return err
 	}
 	ssig, err := os.ReadFile(filepath.Join(dir, release.InstallScriptSignatureName))

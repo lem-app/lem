@@ -310,6 +310,10 @@ refuses "darwin gate: package.sh refuses a tree whose install.sh disagrees with 
 refuses "darwin gate: package.sh refuses an install.sh with another line mentioning macos_builds" "install.sh must hold the one line" bash -c '
   rm -rf "$1" && cp -a "$2" "$1" && sed -i "s/^\(\tmacos_builds=.*\)\$/\1\n\tmacos_builds+=yes/" "$1/install.sh" &&
   mkdir -p "$1.out" && bash "$1/scripts/release/package.sh" "$1" "$1.out" 0.1.0 "$3" 2025-11-29 1' _ "$T/thirdline" "$SRC" "$COMMIT"
+refuses "darwin gate: package.sh refuses an install.sh whose guard line is not verbatim" "install.sh must hold the one line" bash -c '
+  rm -rf "$1" && cp -a "$2" "$1" && sed -i "s/\[ \"\$macos_builds\" = yes \] || die/[ \"\$macos_builds\" = yes ] || true/" "$1/install.sh" &&
+  grep -q "macos_builds\" = yes ] || true" "$1/install.sh" &&
+  mkdir -p "$1.out" && bash "$1/scripts/release/package.sh" "$1" "$1.out" 0.1.0 "$3" 2025-11-29 1' _ "$T/guard" "$SRC" "$COMMIT"
 refuses "darwin gate: LEM_TEST_DARWIN=1 is refused for a release build" "for test-key builds only" bash -c '
   mkdir -p "$1/outD" && LEM_TEST_DARWIN=1 bash "$2/scripts/release/package.sh" "$2" "$1/outD" 0.1.0 "$3" 2025-11-29 1' _ "$T" "$SRC" "$COMMIT"
 tkd() { # DIR: a test-key build listing the darwin tarball
@@ -349,7 +353,7 @@ check "darwin: the Linux tarballs of that build are the same with or without LEM
   cmp -s "$1/lem_0.1.0_linux_amd64.tar.gz" "$2/lem_0.1.0_linux_amd64.tar.gz" && cmp -s "$1/lem_0.1.0_linux_arm64.tar.gz" "$2/lem_0.1.0_linux_arm64.tar.gz"' _ "$D1" "$T/outTK"
 
 # ---- the flip, rehearsed (while the gate is closed) ------------------------------------
-# Shipping Macs is one reviewed change: DARWIN_IN_RELEASE=1, release.
+# Shipping Macs is one reviewed change: DARWIN_IN_RELEASE=1, lem-release's
 # DarwinReleased = true and install.sh's macos_builds=yes, together. Here
 # the ceremony tree (the throwaway key) with exactly those three lines
 # changed is built, signed and verified by the flipped tree's own lem-
