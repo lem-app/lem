@@ -7,7 +7,7 @@
 # - release (ubuntu): the TEST releases v0.1.0 and v0.2.0 through the real
 #   pipeline (scripts/release/package.sh, docker/macos-test-release.
 #   Dockerfile): lem_testkeys builds listing the darwin/arm64 tarball,
-#   signed by test key A. A release build never lists it (DARWIN_IN_RELEASE=0).
+#   signed by test key A. A release build lists it too since the darwin gate opened (DARWIN_IN_RELEASE=1).
 # - macos (macos-15 arm64): checks the image property the lane rests on
 #   (the job's shell is in the console user's gui/<uid> session, ADR-0008
 #   §9.2), writes the guard's boot-bound marker, runs the installer's

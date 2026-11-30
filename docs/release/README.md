@@ -196,6 +196,11 @@ finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and e
 yourself, someone else saw it") and any other enrollment error exit 1 with the reason. `--no-enroll` installs without enrolling. If `~/.local/bin` is not on the shell's
 `PATH` yet, the last line says so and gives the `export PATH=…` line.
 
+On a Mac (Apple silicon, macOS 15 or later) the same command installs Lem after
+`brew install tmux minisign`; it runs as two LaunchAgents while the user is logged in (ADR-0008,
+the README's "macOS" section). Every release carries `lem_X.Y.Z_darwin_arm64.tar.gz`, and the
+publication gate refuses one without it.
+
 The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at
 `https://lem.gg/lem-release.pub` with the one in the GitHub README, check
@@ -205,7 +210,9 @@ Without OpenSSL 3 (Q9), `install.sh` verifies with `minisign` when it is install
 (`LEM_VERIFIER=minisign`). By hand, with no script at all: download `lem-release.txt`, its
 `.minisig` and `lem_X.Y.Z_linux_<arch>.tar.gz` into one directory,
 `minisign -Vm lem-release.txt -P <key>`, compare the tarball's `sha256sum` with its `file` line,
-`tar -xzf lem_X.Y.Z_linux_<arch>.tar.gz lem`, and run `./lem install --from .`.
+`tar -xzf lem_X.Y.Z_linux_<arch>.tar.gz lem`, and run `./lem install --from .`. On a Mac, a
+tarball downloaded in a browser is quarantined and its `lem` is blocked: after the checks above,
+`xattr -d com.apple.quarantine lem`.
 
 ## 4. lem.gg
 

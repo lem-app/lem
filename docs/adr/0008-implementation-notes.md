@@ -327,3 +327,17 @@ Planted (each in a fresh copy, go-test or release-test image, `--network none`):
 | `run` passes `true` to `manifestGate` | caught, `TestDarwinGateCLI` (a release build's darwin tarball listed) |
 | `closedSet` not called | caught, `TestVerifyClosedSet` (every extra name accepted) |
 | `package.sh` without the verbatim guard comparison | a tree whose guard ends in `\|\| true` builds; with the comparison it is refused (`release-test.sh`) |
+
+# The gate opened
+
+Branch `feat/macos-release-gate`: the three owners flipped together (`DARWIN_IN_RELEASE=1`,
+`DarwinReleased = true`, `install.sh`'s `macos_builds=yes`), the README's macOS section, the
+runbook, ADR-0008's status and ADR-0005 §10's macOS row. Nothing else changes: every check this
+needed ran in phase 3 (the rehearsal in `release-test.sh`, `TestDarwinGateOpen`), and Linux bytes
+are untouched.
+
+## Owner's checks on a real Mac
+
+**To be filled in before this merges:** the date, the Mac and macOS version, the run ID and
+commit of `docs/macos/manual-checks.md` step 1, and per step "as expected" or what differed, with
+the dialogs' wording (Background Items Added, Gatekeeper, Files and Folders, Local Network).

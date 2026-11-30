@@ -186,9 +186,9 @@ names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_li
 # ---- 5b. the darwin/arm64 tarball (ADR-0008 §4.4) ------------------------------------
 # Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
 # signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
-# stays reproducible. THE GATE: no release lists it until the owner's checks
-# on a real Mac are done (docs/macos/manual-checks.md), because its
-# allowlist and placeholders freeze at the first release that does. Three
+# stays reproducible. THE GATE, open since the owner's checks on a real Mac
+# (docs/macos/manual-checks.md): its allowlist and placeholders froze at the
+# first release that listed it, and every release lists it now. Three
 # owners flip together in one reviewed change (TestDarwinGateOwnersAgree):
 # DARWIN_IN_RELEASE here, lem-release's DarwinReleased, and install.sh's one
 # macos_builds line. 0 builds the tarball and keeps it out of the release:
@@ -196,7 +196,7 @@ names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_li
 # compares it with CI's build too, but not in the manifest, so that nothing
 # publishes it. 1 ships it. A test-key build (lem_testkeys) may list it with
 # LEM_TEST_DARWIN=1, for the macOS CI jobs; a release build never may.
-DARWIN_IN_RELEASE=0
+DARWIN_IN_RELEASE=1
 darwin_listed="$DARWIN_IN_RELEASE"
 if [ -n "${LEM_TEST_DARWIN:-}" ]; then
   [ "$LEM_TEST_DARWIN" = 1 ] && [ -n "$TAGS" ] || die "LEM_TEST_DARWIN=1 is for test-key builds only"

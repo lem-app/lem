@@ -107,11 +107,12 @@ main() {
 
 	releases='https://github.com/lem-app/lem/releases'
 
-	# Whether this install.sh's release has a macOS build (ADR-0008): no
-	# until phase 3. scripts/release/package.sh sets yes in a release that
-	# lists the darwin tarball (DARWIN_IN_RELEASE, or a test-key build for
-	# the macOS CI job), so a Mac is told at once rather than after brew.
-	macos_builds=no
+	# Whether this install.sh's release has a macOS build (ADR-0008): yes
+	# since the darwin gate opened. It is one of the gate's three owners
+	# (with DARWIN_IN_RELEASE in scripts/release/package.sh and lem-release's
+	# DarwinReleased; lem-release verify checks this line), and while it
+	# said no a Mac was told at once rather than after brew.
+	macos_builds=yes
 
 	say() { printf 'lem install.sh: %s\n' "$*" >&2; }
 	die() {
