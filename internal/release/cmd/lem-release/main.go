@@ -175,7 +175,10 @@ func hashFile(path string) (release.File, error) {
 	return out, nil
 }
 
-var tarballRE = regexp.MustCompile(`^lem_(.+)_linux_(amd64|arm64)\.tar\.gz$`)
+var (
+	tarballRE       = regexp.MustCompile(`^lem_(.+)_linux_(amd64|arm64)\.tar\.gz$`)
+	darwinTarballRE = regexp.MustCompile(`^lem_(.+)_darwin_arm64\.tar\.gz$`)
+)
 
 func manifest(args []string) error {
 	fs := flag.NewFlagSet("manifest", flag.ContinueOnError)
@@ -229,10 +232,21 @@ func manifest(args []string) error {
 			if t[1] != v.String() {
 				return fmt.Errorf("%s is not version %s's tarball", n, v)
 			}
-			if err := checkTarball(filepath.Join(*dir, n), t[2], *units); err != nil {
+			if err := checkTarball(filepath.Join(*dir, n), "linux", t[2], *units); err != nil {
 				return err
 			}
 			arches[t[2]] = true
+		}
+		// A darwin tarball (ADR-0008 §4.4) is checked the same way; it is
+		// never required. Only a test-key build lists one before ADR-0008
+		// phase 3 (scripts/release/package.sh, DARWIN_IN_RELEASE).
+		if t := darwinTarballRE.FindStringSubmatch(n); t != nil {
+			if t[1] != v.String() {
+				return fmt.Errorf("%s is not version %s's tarball", n, v)
+			}
+			if err := checkTarball(filepath.Join(*dir, n), "darwin", "arm64", *units); err != nil {
+				return err
+			}
 		}
 	}
 	if !arches["amd64"] || !arches["arm64"] {
@@ -247,13 +261,13 @@ func manifest(args []string) error {
 
 // checkTarball is the installer's archive check, before anything is
 // signed, plus R-13: the tarball's units/ are the source tree's templates.
-func checkTarball(path, arch, units string) error {
+func checkTarball(path, goos, arch, units string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	a, err := release.OpenArchive(f, arch)
+	a, err := release.OpenArchiveFor(f, goos, arch)
 	if err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
@@ -290,13 +304,13 @@ var ErrPins = errors.New("a shipped lem does not pin exactly the release key")
 // and refuses unless its lem holds every key of ks as the string literal a
 // build pins, and does not hold test key A's (review installer-release-1,
 // S-6). Static: nothing is run, so every architecture is checked.
-func checkPins(path, arch string, ks release.KeySet) error {
+func checkPins(path, goos, arch string, ks release.KeySet) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	a, err := release.OpenArchive(f, arch)
+	a, err := release.OpenArchiveFor(f, goos, arch)
 	if err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
@@ -383,7 +397,13 @@ func verify(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := checkPins(filepath.Join(dir, f.Name), arch, ks); err != nil {
+		if err := checkPins(filepath.Join(dir, f.Name), "linux", arch, ks); err != nil {
+			return err
+		}
+	}
+	// A darwin tarball, when the manifest lists one, pins the key too.
+	if f, err := rel.TarballFor("darwin", "arm64"); err == nil {
+		if err := checkPins(filepath.Join(dir, f.Name), "darwin", "arm64", ks); err != nil {
 			return err
 		}
 	}

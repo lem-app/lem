@@ -19,6 +19,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,6 +42,9 @@ func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	}
 	if err := in.Layout.check(); err != nil {
 		return nil, err
+	}
+	if in.Layout.darwin() {
+		return in.preflightDarwin(ctx, cp)
 	}
 	state, err := in.Systemd.IsSystemRunning(ctx)
 	if err != nil || state == "" || state == "offline" || state == "unknown" {
@@ -66,17 +70,82 @@ func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 		return nil, err
 	}
 	in.nameCheck(menv["PATH"])
+	if err := in.checkControlPlane(cp); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// checkControlPlane refuses enrolling to cp a machine enrolled elsewhere.
+func (in *Installer) checkControlPlane(cp string) error {
 	if cp != "" {
 		have, err := in.enrolledTo()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if have != "" && have != cp {
-			return nil, refuse(ErrOtherControlPlane, fmt.Sprintf("this machine is enrolled to %s, not %s", have, cp),
+			return refuse(ErrOtherControlPlane, fmt.Sprintf("this machine is enrolled to %s, not %s", have, cp),
 				"to change control plane: stop the agent, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
 		}
 	}
+	return nil
+}
+
+// noGUILogin is ADR-0008 §6.3's rule, said where it refuses.
+const noGUILogin = "Lem on macOS runs as LaunchAgents in your GUI login session (gui/<uid>), and this user has none: " +
+	"it runs while you are logged in to this Mac (a locked screen is fine), and not after a logout or a reboot until you log in again"
+
+// preflightDarwin is preflight on macOS (ADR-0008 §6.7 step 1): the
+// gui/<uid> domain exists (the user is logged in to the GUI, whatever
+// session this shell is); launchd's HOME and XDG view agrees with this
+// shell's; local file systems (getfsstat); tmux 3.2 or later; the socket
+// path fits sun_path; the name check; the control plane.
+func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, error) {
+	state, err := in.Systemd.IsSystemRunning(ctx)
+	if err != nil || state != launchdRunning {
+		why := "launchctl print gui/<uid> failed"
+		if err != nil {
+			why += ": " + err.Error()
+		}
+		return nil, refuse(ErrNoUserManager, "no GUI login session for this user ("+why+")",
+			noGUILogin+". Log in to this Mac at its screen (or turn on automatic login, ADR-0008 §6.3), then rerun; over SSH it works while you are also logged in at the screen")
+	}
+	menv, err := in.Systemd.Environment(ctx)
+	if err != nil {
+		return nil, refuse(ErrNoUserManager, "reading launchd's environment failed: "+err.Error(), "")
+	}
+	if err := compareEnvDarwin(LayoutFrom(in.Env), LayoutFrom(menv)); err != nil {
+		return nil, err
+	}
+	if err := in.checkLocalFS(); err != nil {
+		return nil, err
+	}
+	if n := len(in.Layout.TmuxSock()); n > maxSockPath {
+		return nil, refuse(ErrLayout, fmt.Sprintf("the terminal server's socket %s is %d bytes, more than macOS allows (%d)", in.Layout.TmuxSock(), n, maxSockPath),
+			"Lem needs a shorter home directory path on macOS")
+	}
+	f := &facts{}
+	if f.tmux, err = in.findTmux(ctx); err != nil {
+		return nil, err
+	}
+	in.nameCheck(menv["PATH"])
+	if err := in.checkControlPlane(cp); err != nil {
+		return nil, err
+	}
 	return f, nil
+}
+
+// compareEnvDarwin is compareEnv against what launchd gives a LaunchAgent:
+// HOME from the account and no XDG variable unless launchctl setenv set
+// one, so a shell that sets XDG_STATE_HOME or XDG_CONFIG_HOME is refused.
+func compareEnvDarwin(shell, launchd Layout) error {
+	err := compareEnv(shell, launchd)
+	var r *Refusal
+	if !errors.As(err, &r) {
+		return err
+	}
+	return refuse(ErrEnvironment, strings.Replace(r.What, "the systemd user manager", "launchd (what a LaunchAgent gets)", 1),
+		"on macOS Lem uses the XDG defaults under your home: unset XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME and XDG_CACHE_HOME for Lem (in your shell profile), and rerun")
 }
 
 func isSocket(p string) bool {
@@ -122,7 +191,11 @@ func (in *Installer) checkLocalFS() error {
 	mounts := parseMountinfo(mi)
 	for _, p := range []string{in.Layout.Home, in.Layout.Lib(), in.Layout.BinDir(), in.Layout.ConfigHome, in.Layout.UnitDir(), in.Layout.ConfDir(), in.Layout.StateDir()} {
 		real := existingReal(p)
-		if fs := fsTypeOf(mounts, real); networkFS.MatchString(fs) {
+		network := networkFS
+		if in.Layout.darwin() {
+			network = darwinNetworkFS
+		}
+		if fs := fsTypeOf(mounts, real); network.MatchString(fs) {
 			return refuse(ErrNetworkHome, fmt.Sprintf("%s is on a network file system (%s); hosts sharing it would share one machine identity and one installation", p, fs),
 				"Lem supports only a local home directory for now (ADR-0005 Q11)")
 		}
@@ -236,6 +309,9 @@ func (in *Installer) findTmux(ctx context.Context) (string, error) {
 
 // packageHint is the distribution's command to install pkg.
 func (in *Installer) packageHint(pkg string) string {
+	if in.Layout.darwin() {
+		return "install it with Homebrew: brew install " + pkg + " (then rerun; Homebrew's bin directory must be on your PATH)"
+	}
 	osr, _ := in.Host.OSRelease()
 	ids := ""
 	for _, l := range strings.Split(string(osr), "\n") {
@@ -266,7 +342,11 @@ func (in *Installer) packageHint(pkg string) string {
 // lem gets whichever comes first (§6.3, Q12).
 func (in *Installer) nameCheck(managerPath string) {
 	ours := in.Layout.BinDir()
-	for _, c := range []struct{ who, path string }{{"your shell", in.Env["PATH"]}, {"the user manager", managerPath}} {
+	manager := "the user manager"
+	if in.Layout.darwin() {
+		manager = "launchd"
+	}
+	for _, c := range []struct{ who, path string }{{"your shell", in.Env["PATH"]}, {manager, managerPath}} {
 		first := lookPath("lem", c.path)
 		if first == "" || filepath.Dir(first) == ours {
 			continue
@@ -290,9 +370,22 @@ func (in *Installer) pathNote() {
 		ours, filepath.Join(ours, "lem"), ours)
 }
 
+// insideLemDarwin: a shell in a Lem terminal is a pane of the Lem tmux
+// server, and tmux sets TMUX to "<socket>,<server pid>,<session>" in every
+// pane. Process ancestry (ADR-0008 §6.1) is phase 2, with the detached
+// re-run it serves; until then this only lets uninstall refuse to run
+// where it would end its own terminal half-way.
+func (in *Installer) insideLemDarwin() bool {
+	sock, _, ok := strings.Cut(in.Env["TMUX"], ",")
+	return ok && filepath.Clean(sock) == in.Layout.TmuxSock()
+}
+
 // insideLem reports whether this process runs in lem-tmux.service or
 // lem-agent.service (a command typed in a Lem terminal), §6.7.
 func (in *Installer) insideLem() bool {
+	if in.Layout.darwin() {
+		return in.insideLemDarwin()
+	}
 	b, err := in.Host.SelfCgroup()
 	if err != nil {
 		return false

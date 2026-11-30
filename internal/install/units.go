@@ -39,7 +39,7 @@ func (s *session) templates(v string) (map[string][]byte, error) {
 	}
 	defer ud.close()
 	out := map[string][]byte{}
-	for _, n := range templateNames {
+	for _, n := range s.in.Layout.templateNames() {
 		b, ok, err := ud.readFile(n, 1<<20)
 		if err != nil {
 			return nil, err
@@ -65,6 +65,73 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 	return out, nil
 }
 
+// renderUnits renders version v's templates for this machine: on Linux
+// with lem at lemBin; on macOS the plists (ADR-0008 §6.2), whose agent
+// always runs V/lem itself (launchd reports the path it was given, so the
+// health check needs the version in it), with the socket, tmux.conf and
+// the agent's log at their fixed places.
+func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (map[string][]byte, error) {
+	l := s.in.Layout
+	if !l.darwin() {
+		return renderAll(tmpls, lemBin, tmux)
+	}
+	vals := plistValues{
+		LemBin: filepath.Join(s.lib.path, v, "lem"), TmuxBin: tmux,
+		TmuxSock: l.TmuxSock(), TmuxConf: filepath.Join(l.ConfDir(), tmuxConf), AgentLog: l.AgentLog(),
+	}
+	out := map[string][]byte{}
+	for _, n := range darwinTemplateNames {
+		b, err := renderPlist(n, tmpls[n], vals)
+		if err != nil {
+			return nil, err
+		}
+		out[n] = b
+	}
+	return out, nil
+}
+
+// verifyPlists is verifyUnits on macOS: the rendered plists under their
+// real names in the scratch directory, plutil -lint on both (through
+// Systemd.Verify), then the Go check of each (checkPlist).
+func (s *session) verifyPlists(st *staging, v, tmux string) error {
+	tmpls, err := s.templates(v)
+	if err != nil {
+		return err
+	}
+	r, err := s.renderUnits(tmpls, v, "", tmux)
+	if err != nil {
+		return err
+	}
+	if err := st.d.mkdir("render"); err != nil {
+		return err
+	}
+	rd, err := st.d.sub("render")
+	if err != nil {
+		return err
+	}
+	defer rd.close()
+	var paths []string
+	for _, n := range []string{plistTmux, plistAgent} {
+		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
+			return err
+		}
+		paths = append(paths, rd.join(n))
+	}
+	verr := s.in.Systemd.Verify(s.ctx, "", paths)
+	if verr == nil {
+		for _, n := range []string{plistTmux, plistAgent} {
+			if verr = checkPlist(n, r[n]); verr != nil {
+				break
+			}
+		}
+	}
+	if verr != nil {
+		return refuse(ErrVerify, fmt.Sprintf("version %s's LaunchAgents do not verify: %v", v, verr),
+			"nothing was changed; stay on the installed version and report it")
+	}
+	return nil
+}
+
 // verifyUnits renders version v's units into a scratch directory under
 // their real names and runs systemd-analyze --user verify on both together
 // (§8.6), before anything is switched; a refusal changes nothing. The
@@ -72,6 +139,9 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 // current/lem, which does not point at V yet: verify checks that the
 // executable exists.
 func (s *session) verifyUnits(st *staging, v, tmux string) error {
+	if s.in.Layout.darwin() {
+		return s.verifyPlists(st, v, tmux)
+	}
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return err
@@ -148,11 +218,13 @@ func removeVerifyRuntime(rd *dir) error {
 // placed says which of the three files changed on disk.
 type placed map[string]bool
 
-func (p placed) any() bool { return p[unitAgent] || p[unitTmux] || p[tmuxConf] }
+func (p placed) any() bool {
+	return p[unitAgent] || p[unitTmux] || p[tmuxConf] || p[plistAgent] || p[plistTmux]
+}
 
-// terminalsPending: a changed lem-tmux.service or tmux.conf is placed but
-// the running server is left alone (§8.5).
-func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] }
+// terminalsPending: a changed lem-tmux.service (gg.lem.tmux.plist) or
+// tmux.conf is placed but the running server is left alone (§8.5).
+func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] || p[plistTmux] }
 
 // placeUnits renders version v's templates for this machine (current/lem,
 // the resolved tmux) and puts them in place: the two units in
@@ -165,14 +237,14 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	if err != nil {
 		return nil, err
 	}
-	r, err := renderAll(tmpls, s.in.Layout.CurrentBin(), tmux)
+	r, err := s.renderUnits(tmpls, v, s.in.Layout.CurrentBin(), tmux)
 	if err != nil {
 		return nil, err
 	}
 	alsoOurs := map[string]bool{}
 	if otherVersion != "" && otherVersion != v {
 		if ot, err := s.templates(otherVersion); err == nil {
-			if or, err := renderAll(ot, s.in.Layout.CurrentBin(), tmux); err == nil {
+			if or, err := s.renderUnits(ot, otherVersion, s.in.Layout.CurrentBin(), tmux); err == nil {
 				for _, b := range or {
 					alsoOurs[sum(b)] = true
 				}
@@ -194,7 +266,7 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	}
 	defer confDir.close()
 	out := placed{}
-	for _, n := range templateNames {
+	for _, n := range s.in.Layout.templateNames() {
 		d := unitDir
 		if n == tmuxConf {
 			d = confDir

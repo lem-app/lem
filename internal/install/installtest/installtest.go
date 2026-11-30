@@ -184,15 +184,20 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 	return nil
 }
 
+// isAgent: the agent's unit, or on a darwin layout its LaunchAgent plist.
+// (The fake keeps systemd semantics for both; launchd's own are tested
+// against canned launchctl output, ADR-0008 phase 2 adds a launchd fake.)
+func isAgent(name string) bool { return name == "lem-agent.service" || name == "gg.lem.agent.plist" }
+
 func (s *Systemd) stop(name string) {
 	u := s.u(name)
-	if name == "lem-agent.service" && s.OnStop != nil && u.active != "inactive" {
+	if isAgent(name) && s.OnStop != nil && u.active != "inactive" {
 		s.OnStop(u.version)
 	}
-	if u.active == "active" && name == "lem-agent.service" && !s.KillHard {
+	if u.active == "active" && isAgent(name) && !s.KillHard {
 		s.m.WriteStatus(u.pid, "stopped", s.m.Clock.Now())
 	}
-	if name == "lem-agent.service" {
+	if isAgent(name) {
 		s.KillHard = false
 	}
 	if u.pid != 0 {
@@ -209,7 +214,7 @@ func (s *Systemd) start(name string) error {
 	}
 	s.nextPID++
 	u.pid, u.start, u.active, u.code, u.exit = 1000+s.nextPID, s.m.Clock.Now(), "active", 0, 0
-	if name != "lem-agent.service" {
+	if !isAgent(name) {
 		return nil
 	}
 	cur, err := os.Readlink(filepath.Join(s.m.L.Lib(), "current"))
@@ -291,14 +296,17 @@ func (s *Systemd) Verify(_ context.Context, runtimeDir string, paths []string) e
 	defer s.mu.Unlock()
 	s.call("verify")
 	s.VerifyRuntimeDirs = append(s.VerifyRuntimeDirs, runtimeDir)
-	if err := os.MkdirAll(filepath.Join(runtimeDir, "systemd"), 0o755); err != nil {
-		return err
-	}
-	sock := filepath.Join(runtimeDir, "systemd", "private")
-	_ = os.Remove(sock)
-	// A socket inode (mknod, so the path may be longer than a sockaddr's).
-	if err := unix.Mknod(sock, unix.S_IFSOCK|0o755, 0); err != nil {
-		return err
+	// A darwin layout verifies with plutil, without a runtime directory.
+	if runtimeDir != "" {
+		if err := os.MkdirAll(filepath.Join(runtimeDir, "systemd"), 0o755); err != nil {
+			return err
+		}
+		sock := filepath.Join(runtimeDir, "systemd", "private")
+		_ = os.Remove(sock)
+		// A socket inode (mknod, so the path may be longer than a sockaddr's).
+		if err := unix.Mknod(sock, unix.S_IFSOCK|0o755, 0); err != nil {
+			return err
+		}
 	}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)

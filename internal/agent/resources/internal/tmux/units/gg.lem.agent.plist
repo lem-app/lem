@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+Copyright (c) 2025 Lem
+
+The LaunchAgent for the Lem host agent on macOS (ADR-0008 §6.2), the
+counterpart of lem-agent.service. A template: the installer renders the
+absolute paths of the versioned lem binary (V/lem, never current/lem: the
+health check reads the running path, which launchd does not resolve),
+tmux, its socket and the agent's log file, each the whole text of a string
+element (frozen at the first darwin release).
+
+The agent reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
+else of launchd's: it opens the log itself (launchd never rotates
+StandardErrorPath). No ordering against gg.lem.tmux: the agent tolerates
+an absent tmux server and never starts one. launchd has no
+RestartPreventExitStatus: a revoked agent (exit 3) is respawned at most
+once per ThrottleInterval and exits again before any network I/O.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>gg.lem.agent</string>
+  <key>ProgramArguments</key>
+  <array><string>@LEM_BIN@</string><string>agent</string><string>run</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>
+    <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>
+    <key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Standard</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>

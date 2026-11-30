@@ -48,7 +48,7 @@ func (s *session) health(v string, needConnected bool) error {
 	lastPID, lastRestarts := -1, -1
 	reason := "lem-agent.service did not start"
 	for {
-		u, err := in.Systemd.Show(s.ctx, unitAgent)
+		u, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
 		now := in.Clock.Now()
 		switch {
 		case err != nil:

@@ -64,11 +64,41 @@ var (
 	requiredFiles = []string{"lem", "units/lem-agent.service", "units/lem-tmux.service", "units/tmux.conf"}
 )
 
+// The darwin tarball's allowlist (ADR-0008 §4.4): the two LaunchAgent
+// templates in place of the two systemd units; the rest, the licence
+// pattern and the tolerated directories are the Linux rules. It is frozen
+// at the first release that lists a darwin tarball (none does before
+// ADR-0008 phase 3), as the Linux set is frozen at v0.1.0.
+var (
+	allowedDarwinFiles = map[string]bool{
+		"lem":                      true,
+		"units/gg.lem.agent.plist": true,
+		"units/gg.lem.tmux.plist":  true,
+		"units/tmux.conf":          true,
+		"LICENSE":                  true,
+		"THIRD_PARTY_NOTICES.md":   true,
+		"SOURCE":                   true,
+	}
+	requiredDarwinFiles = []string{"lem", "units/gg.lem.agent.plist", "units/gg.lem.tmux.plist", "units/tmux.conf"}
+)
+
 // Allowed reports whether name is on the archive allowlist. The
 // uninstaller uses the same rule to compute what it may delete inside a
 // version directory.
 func Allowed(name string) bool {
 	return allowedFiles[name] || licenseFileRE.MatchString(name)
+}
+
+// AllowedFor is Allowed for a GOOS: linux is Allowed, darwin the darwin
+// set; any other GOOS has no allowlist.
+func AllowedFor(goos, name string) bool {
+	switch goos {
+	case "linux":
+		return Allowed(name)
+	case "darwin":
+		return allowedDarwinFiles[name] || licenseFileRE.MatchString(name)
+	}
+	return false
 }
 
 // Entry is one allowlisted regular file.
@@ -82,6 +112,7 @@ type Entry struct {
 // Archive is a checked tarball: its entries in archive order.
 type Archive struct {
 	f       *os.File
+	goos    string
 	arch    string
 	Entries []Entry
 }
@@ -97,7 +128,17 @@ func archiveErr(format string, args ...any) error {
 // at most 128 MiB in all, the required files present, and lem an ELF
 // executable for arch.
 func OpenArchive(f *os.File, arch string) (*Archive, error) {
-	a := &Archive{f: f, arch: arch}
+	return OpenArchiveFor(f, "linux", arch)
+}
+
+// OpenArchiveFor is OpenArchive for a GOOS: linux is OpenArchive; darwin
+// checks the darwin allowlist and requires lem to be a 64-bit Mach-O
+// executable for arm64 (ADR-0008 §4.4).
+func OpenArchiveFor(f *os.File, goos, arch string) (*Archive, error) {
+	if goos != "linux" && goos != "darwin" {
+		return nil, archiveErr("no allowlist for %s", goos)
+	}
+	a := &Archive{f: f, goos: goos, arch: arch}
 	if err := a.walk(nil); err != nil {
 		return nil, err
 	}
@@ -142,7 +183,7 @@ func (a *Archive) walk(fn func(Entry, io.Reader) error) error {
 			}
 			return archiveErr("%v", err)
 		}
-		if err := checkHeader(h); err != nil {
+		if err := checkHeader(a.goos, h); err != nil {
 			return err
 		}
 		if h.Typeflag == tar.TypeDir {
@@ -163,7 +204,11 @@ func (a *Archive) walk(fn func(Entry, io.Reader) error) error {
 		hr := &hashingReader{r: tr, h: sha256.New()}
 		if fn == nil {
 			if h.Name == "lem" {
-				if err := checkELF(hr, a.arch); err != nil {
+				check := checkELF
+				if a.goos == "darwin" {
+					check = checkMachO
+				}
+				if err := check(hr, a.arch); err != nil {
 					return err
 				}
 			}
@@ -197,7 +242,11 @@ func (a *Archive) walk(fn func(Entry, io.Reader) error) error {
 		}
 		return nil
 	}
-	for _, name := range requiredFiles {
+	required := requiredFiles
+	if a.goos == "darwin" {
+		required = requiredDarwinFiles
+	}
+	for _, name := range required {
 		if !seen[name] {
 			return archiveErr("no %s", name)
 		}
@@ -206,11 +255,11 @@ func (a *Archive) walk(fn func(Entry, io.Reader) error) error {
 }
 
 // checkHeader is the per-entry allowlist.
-func checkHeader(h *tar.Header) error {
+func checkHeader(goos string, h *tar.Header) error {
 	name := h.Name
 	switch h.Typeflag {
 	case tar.TypeReg:
-		if !Allowed(name) {
+		if !AllowedFor(goos, name) {
 			return archiveErr("%q is not on the allowlist", name)
 		}
 	case tar.TypeDir:
@@ -249,6 +298,26 @@ func checkELF(r io.Reader, arch string) error {
 	want := map[string]uint16{"amd64": 62, "arm64": 183}[arch]
 	if got := binary.LittleEndian.Uint16(hdr[18:20]); want == 0 || got != want {
 		return archiveErr("lem is built for another architecture (ELF machine %d), not %s", got, arch)
+	}
+	return nil
+}
+
+// checkMachO reads the Mach-O header of a darwin lem: MH_MAGIC_64
+// (little-endian), CPU_TYPE_ARM64 and MH_EXECUTE. darwin is arm64 only.
+func checkMachO(r io.Reader, arch string) error {
+	var hdr [16]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return archiveErr("lem is not a Mach-O executable")
+	}
+	if binary.LittleEndian.Uint32(hdr[0:4]) != 0xfeedfacf {
+		return archiveErr("lem is not a 64-bit little-endian Mach-O executable")
+	}
+	const cpuTypeARM64 = 0x0100000c
+	if got := binary.LittleEndian.Uint32(hdr[4:8]); arch != "arm64" || got != cpuTypeARM64 {
+		return archiveErr("lem is built for another architecture (Mach-O CPU type %#x), not darwin/%s", got, arch)
+	}
+	if binary.LittleEndian.Uint32(hdr[12:16]) != 2 {
+		return archiveErr("lem is not a Mach-O executable (MH_EXECUTE)")
 	}
 	return nil
 }
