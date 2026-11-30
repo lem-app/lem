@@ -311,6 +311,9 @@ func TestLingerConsent(t *testing.T) {
 	if m.Sys.LingerOn {
 		t.Fatal("linger enabled after no")
 	}
+	if !slices.Contains(m.Prompt.Asked, install.LingerQuestion) || !strings.Contains(m.Lines(), "loginctl enable-linger (or lem install --enable-linger)") {
+		t.Fatalf("the linger question was not asked, or no way to enable it later: %v\n%s", m.Prompt.Asked, m.Lines())
+	}
 	m.Prompt.Answers = []bool{true}
 	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
 		t.Fatal(err)
@@ -326,6 +329,24 @@ func TestLingerConsent(t *testing.T) {
 		t.Fatal("linger disabled without --disable-linger or a yes")
 	}
 
+	// The question's default is yes: Enter on a terminal enables linger;
+	// without a terminal nothing is assumed (I-05).
+	m5 := installtest.NewMachine(t)
+	m5.Prompt.Tty = true
+	if err := m5.Installer().Install(ctx, install.InstallOptions{From: m5.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if !m5.Sys.LingerOn || !record(t, m5).Linger {
+		t.Fatal("Enter at the linger question did not enable it")
+	}
+	m6 := installtest.NewMachine(t)
+	if err := m6.Installer().Install(ctx, install.InstallOptions{From: m6.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if m6.Sys.LingerOn {
+		t.Fatal("SECURE: linger enabled without a terminal or --enable-linger")
+	}
+
 	m2 := installtest.NewMachine(t)
 	m2.Sys.LingerErr = errors.New("Access denied")
 	if err := m2.Installer().Install(ctx, install.InstallOptions{From: m2.Release(spec("0.1.0")), CP: cp, EnableLinger: true}); err != nil {
@@ -336,8 +357,12 @@ func TestLingerConsent(t *testing.T) {
 	}
 
 	m3 := installtest.NewMachine(t)
+	m3.Prompt.Tty, m3.Prompt.Answers = true, []bool{false}
 	if err := m3.Installer().Install(ctx, install.InstallOptions{From: m3.Release(spec("0.1.0")), CP: cp, EnableLinger: true}); err != nil {
 		t.Fatal(err)
+	}
+	if slices.Contains(m3.Prompt.Asked, install.LingerQuestion) || !m3.Sys.LingerOn {
+		t.Fatalf("--enable-linger at a terminal: asked anyway, or linger off: %v", m3.Prompt.Asked)
 	}
 	if err := m3.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true, DisableLinger: true}); err != nil || m3.Sys.LingerOn {
 		t.Fatalf("--disable-linger: %v", err)
