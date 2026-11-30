@@ -47,12 +47,21 @@ func (s *session) health(v string, needConnected bool) error {
 	var stableSince time.Time
 	lastPID, lastRestarts := -1, -1
 	reason := in.Layout.agentUnit() + " did not start"
+	darwin := in.Layout.darwin()
 	for {
 		u, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
 		now := in.Clock.Now()
 		switch {
+		case err != nil && darwin:
+			reason = "launchctl list failed: " + err.Error()
 		case err != nil:
 			reason = "systemctl --user show failed: " + err.Error()
+		case darwin && u.MainPID <= 0 && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked && in.revokedOnDisk():
+			// launchd (ADR-0008 §6.7): a row without a PID and last status 3,
+			// which KeepAlive keeps respawning. Status 3 alone could be a
+			// crash-looping release; the agent's own record says revoked.
+			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")

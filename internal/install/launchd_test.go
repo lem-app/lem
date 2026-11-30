@@ -340,7 +340,7 @@ func TestLaunchdRest(t *testing.T) {
 	if err := l.SetLinger(ctx, true); !errors.Is(err, ErrNotOnMacOS) {
 		t.Fatalf("SetLinger: %v", err)
 	}
-	if err := l.RunTransient(ctx, "x", []string{"/bin/true"}); !errors.Is(err, ErrNotOnMacOS) {
+	if err := l.RunTransient(ctx, "x", []string{"/bin/true"}); !errors.Is(err, errNoTransient) {
 		t.Fatalf("RunTransient: %v", err)
 	}
 	if l.DaemonReload(ctx) != nil || l.ResetFailed(ctx, "gg.lem.agent.plist") != nil {

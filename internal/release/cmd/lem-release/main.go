@@ -300,8 +300,14 @@ func checkTarball(path, goos, arch, units string) error {
 // literal against the key file.
 const testKeyA = "RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn"
 
-// ErrDarwinGate: a darwin tarball where none may be before ADR-0008 phase 3.
+// ErrDarwinGate: a darwin tarball where none may be before ADR-0008 phase 3,
+// or an install.sh that would accept a Mac.
 var ErrDarwinGate = errors.New("the darwin gate")
+
+// darwinOffLine is install.sh's line that refuses a Mac at once; package.sh
+// turns it into macos_builds=yes only in a release that lists the darwin
+// tarball.
+const darwinOffLine = "\tmacos_builds=no"
 
 // darwinGate: before ADR-0008 phase 3 (release.DarwinReleased false) a
 // manifest may list a darwin tarball only for a test-key build, whose lem
@@ -462,6 +468,12 @@ func verify(args []string, stdout io.Writer) error {
 	script, err := os.ReadFile(filepath.Join(dir, release.InstallScriptName))
 	if err != nil {
 		return err
+	}
+	// The install.sh half of the darwin gate has a compiled owner too
+	// (review macos-installer-1, V2): before ADR-0008 phase 3 the published
+	// install.sh refuses a Mac at once, by its one macos_builds=no line.
+	if !release.DarwinReleased && !slices.Contains(strings.Split(string(script), "\n"), darwinOffLine) {
+		return fmt.Errorf("%w: install.sh has no line %q, and no release accepts a Mac before ADR-0008 phase 3 (release.DarwinReleased)", ErrDarwinGate, darwinOffLine)
 	}
 	ssig, err := os.ReadFile(filepath.Join(dir, release.InstallScriptSignatureName))
 	if err != nil {

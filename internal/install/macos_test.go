@@ -28,11 +28,12 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The macOS flows of ADR-0008 phase 1, over the fakes, in the Linux lane:
-// the darwin layout and names, the plists rendered with V/lem, run/, the
-// delete set, and every refusal of what phase 1 does not do. launchd's own
-// semantics are TestLaunchd* (canned launchctl output); launchd itself
-// runs only on the macOS job.
+// The macOS flows of ADR-0008, over the fakes, in the Linux lane: the
+// darwin layout and names, the plists rendered with V/lem, run/, the delete
+// set, linger's refusals; phase 2's flows are in macos_update_test.go. The
+// fake user manager has launchd's semantics (installtest Launchd, P2.5);
+// launchd's own command mapping is TestLaunchd* (canned launchctl output);
+// launchd itself runs only on the macOS job.
 
 func macMachine(t *testing.T) (*installtest.Machine, *install.Installer) {
 	t.Helper()
@@ -41,6 +42,7 @@ func macMachine(t *testing.T) (*installtest.Machine, *install.Installer) {
 	t.Setenv("TMPDIR", "/tmp")
 	m := installtest.NewMachine(t)
 	m.L.OS = "darwin"
+	m.Sys.Launchd = true
 	// launchd's view: HOME and PATH, no XDG (the shell has none either).
 	delete(m.Env, "XDG_RUNTIME_DIR")
 	m.Sys.Env = map[string]string{"HOME": m.Home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
@@ -232,10 +234,8 @@ func TestMacInstallEnrolled(t *testing.T) {
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), CP: cp}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
-	// The fake reports every unit "loaded", so the darwin path boots the
-	// loaded-but-not-running job out and in again (launchd keeps the plist
-	// of its bootstrap); on a fresh Mac it is not loaded, and bootstrapped.
-	if !(m.Sys.Contains("enable --now gg.lem.agent.plist") || m.Sys.Contains("restart gg.lem.agent.plist")) || m.Sys.PID("gg.lem.agent.plist") == 0 {
+	// On a fresh Mac the job is not loaded, and is bootstrapped.
+	if !m.Sys.Contains("enable --now gg.lem.agent.plist") || m.Sys.PID("gg.lem.agent.plist") == 0 {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
 	if !strings.Contains(m.Lines(), "macOS has no linger") || m.Sys.Contains("linger") {
@@ -312,8 +312,9 @@ func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	}
 }
 
-// N4: on macOS the "restart pending" note names no lem update command,
-// which macOS refuses in phase 1.
+// N4, then phase 2: on macOS the "restart pending" note says the change
+// takes effect at the next login, or now with lem update
+// --restart-terminals; nothing is restarted.
 func TestMacTerminalsPendingNote(t *testing.T) {
 	m, in := macMachine(t)
 	from := macRelease(m, "0.2.0")
@@ -331,12 +332,15 @@ func TestMacTerminalsPendingNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := m.Lines()
-	if !strings.Contains(out, "terminal server restart pending") || strings.Contains(out, "lem update") || !strings.Contains(out, "launchctl bootout gui/") {
+	if !strings.Contains(out, "terminal server restart pending") || !strings.Contains(out, "next login") || !strings.Contains(out, "lem update --restart-terminals") {
 		t.Fatalf("note:\n%s", out)
+	}
+	if m.Sys.Contains("restart gg.lem.tmux.plist") || m.Sys.Contains("stop gg.lem.tmux.plist") {
+		t.Fatalf("the terminal server was restarted: %v", m.Sys.Calls)
 	}
 }
 
-// What phase 1 does not do refuses, and changes nothing.
+// What macOS does not have, linger, is refused and changes nothing.
 func TestMacRefusals(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true, EnableLinger: true}); !errors.Is(err, install.ErrNotOnMacOS) {
@@ -350,39 +354,22 @@ func TestMacRefusals(t *testing.T) {
 	}
 	before := m.Snapshot()
 	calls := len(m.Sys.Calls)
-	for name, err := range map[string]error{
-		"install over another version": in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.3.0"), NoEnroll: true}),
-		"update":                       in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}),
-		"update --check":               in.Update(ctx, install.UpdateOptions{Check: true}),
-		"rollback":                     in.Update(ctx, install.UpdateOptions{Rollback: true}),
-		"uninstall --disable-linger":   in.Uninstall(ctx, install.UninstallOptions{Yes: true, DisableLinger: true}),
-	} {
-		if !errors.Is(err, install.ErrNotOnMacOS) {
-			t.Errorf("%s: %v", name, err)
-		}
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true, DisableLinger: true}); !errors.Is(err, install.ErrNotOnMacOS) {
+		t.Errorf("uninstall --disable-linger: %v", err)
 	}
-	// From a Lem terminal (tmux sets TMUX to the Lem socket in every pane).
-	in.Env["TMUX"] = filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0"
-	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); !errors.Is(err, install.ErrNotOnMacOS) || !strings.Contains(err.Error(), "outside Lem") {
-		t.Errorf("uninstall inside Lem: %v", err)
-	}
-	// The user's own tmux is not Lem's.
-	in.Env["TMUX"] = "/private/tmp/tmux-501/default,99,0"
-	delete(m.Env, "TMUX")
 	after := m.Snapshot()
 	for k, v := range before {
-		if !strings.HasPrefix(k, ".local/lib/lem/.staging") && k != ".local/lib/lem/install.json" && after[k] != v {
+		if after[k] != v {
 			t.Errorf("a refusal changed %s", k)
 		}
 	}
-	for _, c := range m.Sys.Calls[calls:] {
-		if !strings.HasPrefix(c, "verify") {
-			t.Errorf("a refusal ran %q", c)
-		}
+	if len(m.Sys.Calls) != calls {
+		t.Errorf("a refusal ran %v", m.Sys.Calls[calls:])
 	}
+	// The user's own tmux is not Lem's.
 	in.Env["TMUX"] = "/private/tmp/tmux-501/default,99,0"
-	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
-		t.Fatalf("uninstall from the user's own tmux: %v", err)
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil || len(m.Sys.Transient) != 0 {
+		t.Fatalf("uninstall from the user's own tmux: %v %v", err, m.Sys.Transient)
 	}
 }
 

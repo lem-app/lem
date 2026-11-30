@@ -35,5 +35,9 @@ func newSupervisor(r install.Runner, _ install.Layout) install.Systemd {
 
 func newHost() install.Host { return install.ProcHost{} }
 
+// platformStatus: lem status adds nothing here (macOS adds its launchd
+// lines).
+func platformStatus(install.Layout) []string { return nil }
+
 // darwinStartHint is macOS's only (afterEnrollHint has Linux's).
 func darwinStartHint(install.Layout) (string, bool) { return "", false }

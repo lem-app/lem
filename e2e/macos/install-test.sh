@@ -15,10 +15,14 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# ADR-0008 P1.9's install step, on a GitHub-hosted macOS VM ONLY
-# (.github/workflows/macos-installer.yml): install.sh and lem install for
-# real, as the runner user, into the runner's gui/<uid> domain, with TEST
-# releases (test key A) served over HTTPS on 127.0.0.1, then lem uninstall.
+# ADR-0008 P1.9's install step and phase 2's lifecycle, on a GitHub-hosted
+# macOS VM ONLY (.github/workflows/macos-installer.yml): install.sh and lem
+# install for real, as the runner user, into the runner's gui/<uid> domain,
+# with TEST releases (test key A) served over HTTPS on 127.0.0.1; an update
+# of a machine not enrolled; lem uninstall typed in a Lem terminal (the
+# detached re-run); then, enrolled, a forced-unhealthy lem update that rolls
+# back, the update again, lem status, lem update --rollback and
+# --restart-terminals; lem uninstall.
 # It runs installers and changes launchd state, so it refuses anywhere but a
 # disposable GitHub VM (the simplest form of ADR-0008 §9.2's guard): the
 # runner is GitHub-hosted, the job's first step wrote a root-owned marker
@@ -167,29 +171,39 @@ check "a session on the Lem server runs a login shell (tmux -N, as the agent doe
 check "~/.local/bin/lem is the test build of 0.1.0" bash -c '"$1" version | grep -q "^lem 0.1.0" && "$1" version | grep -q "TEST BUILD"' _ "$HOME/.local/bin/lem"
 
 
-# ---- a repair run, and what phase 1 refuses ---------------------------------------------------
+# ---- a repair run, and an update of a machine not enrolled ------------------------------------
 echo "==> install.sh again: a repair, nothing restarted"
 rc="$(install_sh 0.1.0 install-2 -- --no-enroll)"
 check "a second install.sh --no-enroll: exit 3 again" test "$rc" = 3
 check "the tmux server was left alone (same PID: EnableNow on a loaded job does nothing)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+echo "==> install.sh of 0.2.0 over 0.1.0, not enrolled: an update (ADR-0008 phase 2)"
 rc="$(install_sh 0.2.0 install-v2 -- --no-enroll)"
-check "install.sh of another version: refused, updating is not on macOS yet" \
-  bash -c '[ "$1" = 1 ] && grep -q "not on macOS yet" "$2"' _ "$rc" "$OUTD/install-v2.log"
-"$HOME/.local/bin/lem" update --rollback >"$OUTD/rollback.log" 2>&1
-check "lem update --rollback: refused (not on macOS yet)" bash -c '[ "$1" = 1 ] && grep -q "not on macOS yet" "$2"' _ "$?" "$OUTD/rollback.log"
-tmux -N -S "$SOCK" new-session -d -s inside "$HOME/.local/bin/lem uninstall --yes >$OUTD/inside.log 2>&1; echo \$? >$OUTD/inside.rc; sleep 30"
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$OUTD/inside.rc" ] && break; sleep 1; done
-check "lem uninstall typed in a Lem terminal: refused (the detached re-run is phase 2), tmux still loaded" bash -c '
-  [ "$(cat "$1")" = 1 ] && grep -q "outside Lem" "$2" && [ "$3" = 0 ]' _ "$OUTD/inside.rc" "$OUTD/inside.log" "$(print_rc gg.lem.tmux)"
-tmux -N -S "$SOCK" kill-session -t inside 2>/dev/null
+sed 's/^/    | /' "$OUTD/install-v2.log"
+check "install.sh of another version: updated, enrollment still pending (exit 3)" \
+  bash -c '[ "$1" = 3 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2" && [ "$(readlink "$3/current")" = 0.2.0 ]' _ "$rc" "$OUTD/install-v2.log" "$LIB"
+check "an update of a machine not enrolled places no agent plist and loads no agent job" \
+  bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
+check "the tmux server was not restarted by the update (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
-# ---- uninstall, then install and uninstall again at once ----------------------------------------
-echo "==> lem uninstall --yes"
-"$HOME/.local/bin/lem" uninstall --yes >"$OUTD/uninstall-1.log" 2>&1
-rc=$?
-sed 's/^/    | /' "$OUTD/uninstall-1.log"
-check "lem uninstall --yes: exit 0" test "$rc" = 0
-check "both jobs are gone the moment it returns (bootout is waited for: print exits 113)" \
+# ---- uninstall typed in a Lem terminal: it continues detached --------------------------------------
+# TMUX unset in the pane: "inside Lem" is the process ancestry reaching the
+# gg.lem.tmux job's PID (review macos-installer-1, N5). The pane's lem
+# re-runs the uninstall in its own session (setsid), which outlives the
+# bootout of gg.lem.tmux that ends the pane, and finishes the job.
+echo "==> lem uninstall --yes typed in a Lem terminal (TMUX unset): the detached re-run"
+tmux -N -S "$SOCK" new-session -d -s inside "env -u TMUX $HOME/.local/bin/lem uninstall --yes >$OUTD/inside.log 2>&1; sleep 30"
+for _ in $(seq 1 60); do
+  [ "$(print_rc gg.lem.tmux)" = 113 ] && [ ! -e "$LIB" ] && break
+  sleep 1
+done
+sed 's/^/    | /' "$OUTD/inside.log"
+relog="$(sed -n 's/^  tail -f //p' "$OUTD/inside.log" | head -n 1)"
+[ -n "$relog" ] && [ -f "$relog" ] && cp "$relog" "$OUTD/inside-rerun.log" && sed 's/^/    re-run | /' "$relog"
+check "the pane's lem said it continues detached, with its log in ~/Library/Logs" \
+  bash -c 'grep -q "continues outside it, detached" "$1" && case "$2" in "$3"/Library/Logs/lem-uninstall-*.log) true ;; *) false ;; esac' _ "$OUTD/inside.log" "$relog" "$HOME"
+check "the detached re-run finished the uninstall after its own terminal ended" \
+  bash -c '[ -f "$1" ] && grep -q "Lem is uninstalled" "$1"' _ "$relog"
+check "both jobs are gone (bootout waited for: print exits 113)" \
   bash -c '[ "$1" = 113 ] && [ "$2" = 113 ]' _ "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.agent)"
 check "no tmux server process left" bash -c '! kill -0 "$1" 2>/dev/null' _ "$tpid"
 # The agent's state directory is the agent's, and uninstall keeps it (ADR-0005
@@ -257,6 +271,73 @@ else
   check "and the agent's LaunchAgent is taken back: no plist, no job, nothing for the next login (S2)" \
     bash -c '[ ! -e "$1" ] && [ "$2" = 113 ] && [ "$3" = 0 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)" "$(print_rc gg.lem.tmux)"
 fi
+
+# ---- lem update, rollback, status (ADR-0008 phase 2) ------------------------------------------
+# On the enrolled machine with both jobs running: an update whose agent
+# never stays up is rolled back by the health check; the update again,
+# healthy; lem status; lem update --rollback; --restart-terminals. The
+# terminal server keeps its PID through all of it but the last.
+agent_pid() { launchctl list | awk -F '\t' '$3 == "gg.lem.agent" {print $1}'; }
+agent_exe() { local p; p="$(agent_pid)"; [ -n "$p" ] && [ "$p" != - ] && ps -o comm= -p "$p"; }
+plist_prog() { plutil -extract ProgramArguments.0 raw "$LA/gg.lem.agent.plist" 2>/dev/null; }
+if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
+  tpid="$(row gg.lem.tmux | cut -d' ' -f1)"
+  echo "==> lem update to 0.2.0 with its agent killed whenever it appears: rolled back"
+  # launchd's crash loop, forced: every 0.2.0 agent is SIGKILLed at once, so
+  # the job never keeps a PID for the health check's 20 s.
+  ( while :; do pkill -9 -f "$LIB/0.2.0/lem agent run" >/dev/null 2>&1; sleep 0.3; done ) &
+  killer=$!
+  "$HOME/.local/bin/lem" update --from "$REL/v0.2.0" </dev/null >"$OUTD/update-unhealthy.log" 2>&1
+  rc=$?
+  kill "$killer" 2>/dev/null
+  wait "$killer" 2>/dev/null
+  sed 's/^/    | /' "$OUTD/update-unhealthy.log"
+  check "the unhealthy update failed (exit 1) and rolled back to 0.1.0" \
+    bash -c '[ "$1" = 1 ] && grep -q "is not healthy" "$2" && grep -q "rolled back to 0.1.0" "$2"' _ "$rc" "$OUTD/update-unhealthy.log"
+  check "current is 0.1.0 again, 0.2.0 kept for diagnosis" bash -c '[ "$(readlink "$1/current")" = 0.1.0 ] && [ -x "$1/0.2.0/lem" ]' _ "$LIB"
+  check "the agent plist names 0.1.0/lem again, and launchd runs it" \
+    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ]' _ "$(plist_prog)" "$(agent_exe)" "$LIB/0.1.0/lem"
+  check "the tmux server was not restarted by the update or the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+
+  echo "==> lem update to 0.2.0 again, healthy"
+  "$HOME/.local/bin/lem" update --from "$REL/v0.2.0" </dev/null >"$OUTD/update.log" 2>&1
+  rc=$?
+  sed 's/^/    | /' "$OUTD/update.log"
+  check "lem update: exit 0, updated from 0.1.0 to 0.2.0" bash -c '[ "$1" = 0 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2"' _ "$rc" "$OUTD/update.log"
+  check "the agent plist was re-rendered to 0.2.0/lem, and launchd runs that" \
+    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ] && plutil -lint "$4" >/dev/null' _ "$(plist_prog)" "$(agent_exe)" "$LIB/0.2.0/lem" "$LA/gg.lem.agent.plist"
+  check "the tmux server was not restarted (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+
+  echo "==> lem status"
+  "$HOME/.local/bin/lem" status >"$OUTD/status.log" 2>&1
+  sed 's/^/    | /' "$OUTD/status.log"
+  check "lem status: the installation, both launchd rows with their PIDs, the lifetime line, the agent log" bash -c '
+    grep -q "installation: $2 (version 0.2.0, previous 0.1.0)" "$1" && grep -q "gg.lem.agent: running, pid $3\$" "$1" &&
+    grep -q "gg.lem.tmux: running, pid $4\$" "$1" && grep -q "macOS has no linger" "$1" && grep -q "agent log: $5\$" "$1"' _ \
+    "$OUTD/status.log" "$LIB" "$(agent_pid)" "$tpid" "$HOME/.local/state/lem/agent.log"
+
+  echo "==> lem update --rollback"
+  "$HOME/.local/bin/lem" update --rollback </dev/null >"$OUTD/rollback.log" 2>&1
+  rc=$?
+  sed 's/^/    | /' "$OUTD/rollback.log"
+  check "lem update --rollback: exit 0, 0.1.0 current, its plist, launchd runs it" \
+    bash -c '[ "$1" = 0 ] && grep -q "rolled back from 0.2.0 to 0.1.0" "$2" && [ "$(readlink "$3/current")" = 0.1.0 ] && [ "$4" = "$6" ] && [ "$5" = "$6" ]' _ \
+    "$rc" "$OUTD/rollback.log" "$LIB" "$(plist_prog)" "$(agent_exe)" "$LIB/0.1.0/lem"
+  check "the tmux server was not restarted by the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+
+  echo "==> lem update --restart-terminals (the installed version): only now is gg.lem.tmux restarted"
+  "$HOME/.local/bin/lem" update --from "$REL/v0.1.0" --restart-terminals </dev/null >"$OUTD/restart-terminals.log" 2>&1
+  rc=$?
+  sed 's/^/    | /' "$OUTD/restart-terminals.log"
+  ntpid="$(row gg.lem.tmux | cut -d' ' -f1)"
+  check "--restart-terminals: exit 0, gg.lem.tmux runs again under a new PID ($tpid -> $ntpid)" \
+    bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null && [ "$2" != "$3" ] && ! kill -0 "$3" 2>/dev/null' _ "$rc" "$ntpid" "$tpid"
+  check "a session on the restarted server" bash -c '
+    tmux -N -S "$1" new-session -d -s lemprobe2 && tmux -N -S "$1" kill-session -t lemprobe2' _ "$SOCK"
+else
+  bad "lem update on macOS: no healthy enrolled agent to update (runtime $runtime)"
+fi
+
 "$HOME/.local/bin/lem" uninstall --yes >"$OUTD/uninstall-3.log" 2>&1
 check "lem uninstall --yes after the enrolled run: exit 0, both jobs gone, the state directory kept" \
   bash -c '[ "$1" = 0 ] && [ "$2" = 113 ] && [ "$3" = 113 ] && [ ! -e "$4" ] && [ -f "$5" ]' _ \

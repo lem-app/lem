@@ -102,3 +102,53 @@ func TestDarwinGate(t *testing.T) {
 		t.Fatalf("verify of a manifest listing a darwin tarball: %v", err)
 	}
 }
+
+// V2 (review macos-installer-1): the install.sh half of the gate has a
+// compiled owner as well. Before ADR-0008 phase 3, lem-release verify
+// refuses a release whose install.sh lacks the macos_builds=no line that
+// stops a Mac at once (one that says yes, or none), though it is correctly
+// signed and pins the right key.
+func TestDarwinGateInstallScript(t *testing.T) {
+	if release.DarwinReleased {
+		t.Skip("ADR-0008 phase 3: install.sh accepts a Mac")
+	}
+	k := releasetest.NewKey()
+	pin := k.Public()
+	var out bytes.Buffer
+	if err := verify([]string{"-pub", pubFile(t, k), signedDirScript(t, k, pin, pin, installScript(pin, "no"))}, &out); err != nil {
+		t.Fatalf("macos_builds=no: %v", err)
+	}
+	for name, script := range map[string]string{
+		"macos_builds=yes": installScript(pin, "yes"),
+		"no such line":     "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n}\nmain \"$@\"\n",
+		"not indented":     strings.Replace(installScript(pin, "no"), "\tmacos_builds=no", "macos_builds=no", 1),
+	} {
+		err := verify([]string{"-pub", pubFile(t, k), signedDirScript(t, k, pin, pin, script)}, &out)
+		if !errors.Is(err, ErrDarwinGate) {
+			t.Errorf("verify of an install.sh with %s: %v", name, err)
+		}
+	}
+}
+
+// V3 (review macos-installer-1): the gate's two owners, package.sh's
+// DARWIN_IN_RELEASE and the compiled release.DarwinReleased, agree, so
+// that phase 3 flips both in one reviewed change and neither alone.
+func TestDarwinGateOwnersAgree(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "scripts", "release", "package.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "DARWIN_IN_RELEASE=") {
+			got = append(got, l)
+		}
+	}
+	want := "DARWIN_IN_RELEASE=0"
+	if release.DarwinReleased {
+		want = "DARWIN_IN_RELEASE=1"
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("package.sh sets %q; release.DarwinReleased is %v, so it must set exactly %q", got, release.DarwinReleased, want)
+	}
+}

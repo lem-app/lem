@@ -387,7 +387,10 @@ func (l *launchd) SetLinger(context.Context, bool) error {
 	return fmt.Errorf("launchd: linger: %w (Lem runs while you are logged in, ADR-0008 §6.3)", ErrNotOnMacOS)
 }
 
-// RunTransient is ADR-0008 phase 2 (a detached re-run with setsid).
-func (l *launchd) RunTransient(context.Context, string, []string) error {
-	return fmt.Errorf("launchd: a re-run outside the terminal server: %w yet (ADR-0008 phase 2)", ErrNotOnMacOS)
-}
+// errNoTransient: launchd has no transient job. The re-run outside the
+// terminal server is a process of its own session (setsid) with its output
+// in a log file (ADR-0008 §6.1), which cmd/lem's darwin supervisor starts:
+// nothing below main executes a command.
+var errNoTransient = errors.New("launchd: no transient jobs; the detached re-run is cmd/lem's")
+
+func (l *launchd) RunTransient(context.Context, string, []string) error { return errNoTransient }

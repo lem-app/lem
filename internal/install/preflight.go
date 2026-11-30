@@ -370,21 +370,12 @@ func (in *Installer) pathNote() {
 		ours, filepath.Join(ours, "lem"), ours)
 }
 
-// insideLemDarwin: a shell in a Lem terminal is a pane of the Lem tmux
-// server, and tmux sets TMUX to "<socket>,<server pid>,<session>" in every
-// pane. Process ancestry (ADR-0008 §6.1) is phase 2, with the detached
-// re-run it serves; until then this only lets uninstall refuse to run
-// where it would end its own terminal half-way.
-func (in *Installer) insideLemDarwin() bool {
-	sock, _, ok := strings.Cut(in.Env["TMUX"], ",")
-	return ok && filepath.Clean(sock) == in.Layout.TmuxSock()
-}
-
 // insideLem reports whether this process runs in lem-tmux.service or
-// lem-agent.service (a command typed in a Lem terminal), §6.7.
-func (in *Installer) insideLem() bool {
+// lem-agent.service (a command typed in a Lem terminal), §6.7; on macOS
+// insideLemDarwin (macos.go).
+func (in *Installer) insideLem(ctx context.Context) bool {
 	if in.Layout.darwin() {
-		return in.insideLemDarwin()
+		return in.insideLemDarwin(ctx)
 	}
 	b, err := in.Host.SelfCgroup()
 	if err != nil {

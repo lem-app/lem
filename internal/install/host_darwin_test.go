@@ -16,9 +16,12 @@
 package install
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -71,4 +74,42 @@ func TestDarwinHostExe(t *testing.T) {
 		t.Fatal("Exe(1) read another user's process")
 	}
 	t.Logf("procargs2: self %s; a child via a symlink resolved to /bin/sleep; PID 1 refused", got)
+}
+
+// Ancestry (ADR-0008 §6.1, P2.3), live: this process's parent first, and
+// Detached true only for a process that called setsid (a child of this test
+// binary, run once with Setsid and once without).
+func TestDarwinHostAncestry(t *testing.T) {
+	if os.Getenv("LEM_TEST_ANCESTRY_CHILD") == "1" {
+		pids, err := DarwinHost{}.Ancestors()
+		fmt.Printf("detached=%v parent=%v err=%v\n", DarwinHost{}.Detached(), len(pids) > 0 && pids[0] == os.Getppid(), err)
+		return
+	}
+	pids, err := DarwinHost{}.Ancestors()
+	if err != nil || len(pids) == 0 || pids[0] != os.Getppid() {
+		t.Fatalf("Ancestors() = %v %v; parent %d", pids, err, os.Getppid())
+	}
+	for _, p := range pids {
+		if p <= 1 {
+			t.Fatalf("Ancestors() includes %d: %v", p, pids)
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setsid := range []bool{true, false} {
+		cmd := exec.Command(self, "-test.run=^TestDarwinHostAncestry$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "LEM_TEST_ANCESTRY_CHILD=1")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: setsid}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("child (setsid %v): %v\n%s", setsid, err, out)
+		}
+		want := fmt.Sprintf("detached=%v parent=true err=<nil>", setsid)
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("child (setsid %v): want %q in:\n%s", setsid, want, out)
+		}
+	}
+	t.Logf("kern.proc: %d ancestors; a setsid child is detached, a plain child is not", len(pids))
 }

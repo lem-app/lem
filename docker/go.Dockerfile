@@ -61,6 +61,10 @@ COPY --chown=lem:lem docs/protocol ./docs/protocol
 # install.sh, whose pinned key a test compares with the binary's
 # (internal/release, TestInstallScriptPinsTheProductionKey).
 COPY --chown=lem:lem install.sh ./install.sh
+# package.sh, whose DARWIN_IN_RELEASE switch a test ties to the compiled
+# release.DarwinReleased (internal/release/cmd/lem-release,
+# TestDarwinGateOwnersAgree).
+COPY --chown=lem:lem scripts/release/package.sh ./scripts/release/package.sh
 # lem-release.pub, the release key's public file, which the binary must pin
 # alone, and README.md, which must show the same key (internal/release,
 # TestProductionBuildPinsNoTestKey).

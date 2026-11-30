@@ -16,9 +16,11 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -45,13 +47,9 @@ func (s *session) makeRunDir() error {
 	return nil
 }
 
-// What macOS phase 1 (ADR-0008 §11) does and does not do, in one place:
-// lem install (fresh or a repair of the installed version) and a plain
-// lem uninstall work; updating, rolling back, the detached re-run from a
-// Lem terminal and linger do not, and refuse with these texts.
-
-// ErrNotOnMacOS is the refusal of what is not on macOS yet (ADR-0008
-// phase 2), or never (linger).
+// ErrNotOnMacOS is the refusal of what macOS does not have: linger
+// (ADR-0008 §6.3). Since phase 2, update, rollback and the detached re-run
+// from a Lem terminal work on macOS as on Linux.
 var ErrNotOnMacOS = errors.New("not on macOS")
 
 // darwinLifetime replaces the linger question on macOS (ADR-0008 §6.3).
@@ -59,27 +57,76 @@ const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a
 	"  A Mac that must come back by itself after a reboot needs automatic login for this user (System Settings > Users & Groups; macOS disables it while FileVault is on), and must not sleep.\n" +
 	"  Reading ~/Documents, ~/Desktop or ~/Downloads from a Lem terminal may need Full Disk Access for tmux (System Settings > Privacy & Security), again after brew upgrade tmux; LAN-direct connections may wait for the Local Network question."
 
-// errUpdateNotOnMacOS refuses lem install over another installed version,
-// which is an update.
-func errUpdateNotOnMacOS(cur, v string) error {
-	return refuse(ErrNotOnMacOS, fmt.Sprintf("version %s is installed, and updating it to %s is not on macOS yet (ADR-0008 phase 2)", cur, v),
-		darwinReinstall)
-}
-
-// darwinReinstall is the way to a new version on macOS until then.
-const darwinReinstall = "to move to another version: lem uninstall --yes (the state directory, and so the enrollment, is kept), then run install.sh again"
-
 // darwinTerminalsPending is the "terminal server restart pending" note on
-// macOS, where lem update --restart-terminals is phase 2 (review
-// macos-installer-1, N4): the changed plist or tmux.conf takes effect at
-// the next login, or at once by booting the job out and in.
+// macOS: a changed gg.lem.tmux.plist or tmux.conf is placed and not loaded
+// (ADR-0008 §6.7); launchd reads it at the next login, or at once with lem
+// update --restart-terminals, which boots gg.lem.tmux out and in.
 func (in *Installer) darwinTerminalsPending() string {
-	return fmt.Sprintf("terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal), from a terminal outside Lem run:\n"+
-		"    launchctl bootout gui/%d/gg.lem.tmux; launchctl bootstrap gui/%d %s",
-		in.EUID, in.EUID, filepath.Join(in.Layout.UnitDir(), plistTmux))
+	return "terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal): lem update --restart-terminals"
 }
 
-// errNotOnMacOSYet refuses a command of phase 2.
-func errNotOnMacOSYet(what string) error {
-	return refuse(ErrNotOnMacOS, what+" is not on macOS yet (ADR-0008 phase 2)", darwinReinstall)
+// Ancestry is what the macOS Host adds for "inside Lem" (ADR-0008 §6.1,
+// P2.3), read only through kern.proc. The installer asks for it with a type
+// assertion, so the Linux Host and its fakes are unchanged.
+type Ancestry interface {
+	// Ancestors are this process's ancestors' PIDs, its parent first, up
+	// to and not including launchd (PID 1).
+	Ancestors() ([]int, error)
+	// Detached reports a process that leads its own session and has no
+	// controlling terminal: the setsid re-run of reRun, which neither a
+	// pane's SIGHUP nor launchd's bootout of gg.lem.tmux reaches.
+	Detached() bool
+}
+
+// insideLemDarwin: this process is a command typed in a Lem terminal, or
+// run by the agent, so that booting gg.lem.tmux or gg.lem.agent out would
+// end it half-way. That is so when tmux's TMUX names the Lem socket, or
+// when an ancestor is either job's PID (the launchctl list row): TMUX can
+// be unset or rewritten, ancestry cannot (review macos-installer-1, N5).
+// The detached re-run is outside by construction, though its parent may
+// still be alive in the pane for a moment. When the jobs or the ancestry
+// cannot be read, the answer is "inside": the re-run outside is safe from
+// anywhere, the stop of one's own terminal is not.
+func (in *Installer) insideLemDarwin(ctx context.Context) bool {
+	a, ok := in.Host.(Ancestry)
+	if ok && a.Detached() {
+		return false
+	}
+	if sock, _, found := strings.Cut(in.Env["TMUX"], ","); found && filepath.Clean(sock) == in.Layout.TmuxSock() {
+		return true
+	}
+	if !ok {
+		return false
+	}
+	jobs := map[int]bool{}
+	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.agentUnit()} {
+		st, err := in.Systemd.Show(ctx, u)
+		if err != nil {
+			return true
+		}
+		if st.MainPID > 1 {
+			jobs[st.MainPID] = true
+		}
+	}
+	if len(jobs) == 0 {
+		return false
+	}
+	pids, err := a.Ancestors()
+	if err != nil {
+		return true
+	}
+	for _, p := range pids {
+		if jobs[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// ReRunLog is where the detached re-run of a command typed in a Lem
+// terminal writes its output on macOS (there is no journal): the user's
+// ~/Library/Logs, which nothing of Lem's removes, so the log of an
+// uninstall outlives it.
+func (l Layout) ReRunLog(name string) string {
+	return filepath.Join(l.Home, "Library", "Logs", name+".log")
 }

@@ -50,16 +50,10 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	if err := in.Layout.check(); err != nil {
 		return err
 	}
-	inside := in.insideLem()
-	if in.Layout.darwin() {
-		if opt.DisableLinger {
-			return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
-		}
-		if inside {
-			return refuse(ErrNotOnMacOS, "you are typing in a Lem terminal, and continuing outside it is not on macOS yet (ADR-0008 phase 2): stopping the terminal server would end this uninstall half-way",
-				"run lem uninstall from a terminal outside Lem (Terminal.app, or ssh)")
-		}
+	if in.Layout.darwin() && opt.DisableLinger {
+		return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
 	}
+	inside := in.insideLem(ctx)
 	warning := "This stops and disables lem-agent.service and lem-tmux.service. Stopping lem-tmux.service ends every terminal."
 	if in.Layout.darwin() {
 		warning = "This boots out the LaunchAgents gg.lem.agent and gg.lem.tmux. Stopping gg.lem.tmux ends every terminal."
@@ -344,6 +338,17 @@ func (in *Installer) reRun(ctx context.Context, warning string, args []string) e
 		}
 	}
 	unit := fmt.Sprintf("lem-%s-%d", args[0], in.Clock.Now().Unix())
+	if in.Layout.darwin() {
+		// macOS (ADR-0008 §6.1): no transient unit; the command is re-run
+		// in its own session (setsid), its output to a log file. launchd
+		// kills only the stopped job's process group, so it survives.
+		log := in.Layout.ReRunLog(unit)
+		if err := in.Systemd.RunTransient(ctx, unit, append([]string{in.Self}, args...)); err != nil {
+			return fmt.Errorf("install: the re-run outside this terminal: %w", err)
+		}
+		in.say("You are in a Lem terminal, so this continues outside it, detached from this terminal. Its output goes to %s; follow it with:\n  tail -f %s", log, shellQuote(log))
+		return nil
+	}
 	if err := in.Systemd.RunTransient(ctx, unit, append([]string{in.Self}, args...)); err != nil {
 		return fmt.Errorf("install: systemd-run --user: %w", err)
 	}

@@ -273,6 +273,11 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 		// starts at the next login (review macos-installer-1, S2), where on
 		// Linux the agent unit is placed but enabled only then.
 		names = []string{plistTmux, tmuxConf}
+		if s.agentPlistPlaced() {
+			// Once placed it is re-rendered with the rest: it names V/lem,
+			// so an update or a rollback changes it (ADR-0008 §6.7).
+			names = []string{plistTmux, plistAgent, tmuxConf}
+		}
 	}
 	for _, n := range names {
 		d := unitDir
