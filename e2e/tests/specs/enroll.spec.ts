@@ -16,8 +16,9 @@
 // Both machines enrol through the real flow, approved on the dashboard's
 // enrollment page: machine a interactively (its lem enroll prompts on a
 // terminal; the harness types the person's yes after the probe-like check
-// of who approved), machine b unattended (--expect-issuer and
-// --expect-account match the approver). Every later spec uses them.
+// of who approved), machines b and c unattended (--expect-issuer and
+// --expect-account match the approver; c is behind its NAT). Every later
+// spec uses them.
 
 import { appendFileSync, closeSync, constants, openSync, writeSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
@@ -32,9 +33,9 @@ function enrollCode(m: MachineName): { code: string; fingerprint: string; host: 
   return { code, fingerprint, host };
 }
 
-test('both machines enrol: approved on the dashboard showing name and key fingerprint, then online', async ({ page }) => {
+test('the machines enrol: approved on the dashboard showing name and key fingerprint, then online', async ({ page }) => {
   await signIn(page);
-  for (const m of ['a', 'b'] as const) {
+  for (const m of ['a', 'b', 'c'] as const) {
     const { code, fingerprint, host } = enrollCode(m);
     await page.goto(`${D}/enroll`);
     await page.getByLabel('Code').fill(code);
@@ -56,15 +57,17 @@ test('both machines enrol: approved on the dashboard showing name and key finger
   const fd = openSync('/logs/a-enroll.answer', constants.O_WRONLY);
   writeSync(fd, 'yes\n');
   closeSync(fd);
-  await expect.poll(() => log('b-enroll.log'), { timeout: 60_000 }).toContain('Enrolled as machine');
-  expect(log('b-enroll.log'), 'machine b prompts nobody').not.toContain('Type yes');
+  for (const m of ['b', 'c'] as const) {
+    await expect.poll(() => log(`${m}-enroll.log`), { timeout: 60_000 }).toContain('Enrolled as machine');
+    expect(log(`${m}-enroll.log`), `machine ${m} prompts nobody`).not.toContain('Type yes');
+  }
   await expect
     .poll(async () => (await machines(page)).filter((x) => x.online && x.status === 'active').map((x) => x.alias).sort(), { timeout: 120_000 })
-    .toEqual([MACHINES.a, MACHINES.b]);
+    .toEqual([MACHINES.a, MACHINES.b, MACHINES.c]);
   // The machine list on the dashboard.
   await page.goto(D);
   const list = page.getByRole('list', { name: 'Machines' });
-  for (const m of [MACHINES.a, MACHINES.b]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
+  for (const m of [MACHINES.a, MACHINES.b, MACHINES.c]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
   appendFileSync('/logs/enrolled', `${Date.now()}\n`);
   // This session approves again in the revoke phase, by then past the
   // 10-minute re-authentication window (ADR-0007 §3.3).
