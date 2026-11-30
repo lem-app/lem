@@ -46,7 +46,12 @@
 # imported upstream code, has not been made race-clean and is not run with
 # -race here.
 #
-#   scripts/go-test.sh              # go build, go vet, node --test, go test -race (protocol, cp, agent), go test
+# The agent, the installer and the release code are also built, vetted and
+# linked as test binaries for darwin/arm64 (ADR-0008 P1.7), so Linux-only
+# code cannot creep back in; their darwin tests run natively on the macOS
+# job (.github/workflows/macos.yml).
+#
+#   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, agent), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -99,6 +104,15 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
+    echo "==> darwin/arm64 (ADR-0008 P1.7): go build, go vet, go test -c"
+    GOOS=darwin GOARCH=arm64 go build ./...
+    darwin="./cmd/lem/... ./internal/agent/... ./internal/install/... ./internal/release/..."
+    GOOS=darwin GOARCH=arm64 go vet $darwin
+    tc="$(mktemp -d)"; n=0
+    for p in $(GOOS=darwin GOARCH=arm64 go list -f "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}" $darwin); do
+      GOOS=darwin GOARCH=arm64 go test -c -o "$tc/t.test" "$p"; n=$((n + 1))
+    done
+    rm -rf "$tc"; echo "darwin/arm64 test binaries linked: $n packages"
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
