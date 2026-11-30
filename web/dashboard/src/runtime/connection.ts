@@ -18,7 +18,8 @@
  * ADR-0003 §5). The dashboard decides; the frame only executes:
  *
  *   1. frame ready (build checked; reloaded once on a mismatch), then init
- *   2. prepare; the frame's fp is accepted only while awaited
+ *   2. prepare; the frame's fp is accepted only while awaited, and one
+ *      prepare is in flight at a time (a connect meanwhile takes its fp)
  *   3. POST /v1/connections {machine, resource, fp_b, transport} -> permit
  *   4. signaling connection.open {cid}
  *   5. connection.offer: verifyOffer (fp_H by the strict grammar, HP over
@@ -180,6 +181,9 @@ export class ResourceConnection {
   private reloaded = false;
   private readyWaiter: ((build: string) => void) | null = null;
   private fpWaiter: ((fp: string) => void) | null = null;
+  /** The prepare in flight, if any (2). */
+  private prepared: Promise<string> | null = null;
+  private initPosted = false;
   private attempt: Attempt | null = null;
   private generation = 0;
   private closed = false;
@@ -284,7 +288,35 @@ export class ResourceConnection {
       return;
     }
     this.d.host.post(this.initMessage());
+    this.initPosted = true;
     await this.connect(false);
+  }
+
+  /** 2. The frame's fp, from one prepare at a time. The frame makes a new
+   * certificate per prepare and reports the fp of its latest only, and an
+   * fp does not say which prepare it answers: a prepare sent while another's
+   * fp was on its way got that fp, a certificate the frame no longer held,
+   * and the answer then failed step 6 (e2e nat.spec.ts, "Relay only"
+   * clicked as the tab opened). So a connect while a prepare is in flight
+   * takes that prepare's fp: no permit has named its certificate yet. */
+  private prepare(): Promise<string> {
+    if (this.prepared !== null) return this.prepared;
+    const p = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.fpWaiter = null;
+        this.prepared = null;
+        reject(new Error('the frame made no certificate'));
+      }, FP_TIMEOUT_MS);
+      this.fpWaiter = (v) => {
+        clearTimeout(timer);
+        this.fpWaiter = null;
+        this.prepared = null;
+        resolve(v);
+      };
+      this.d.host.post({ v: 1, t: 'prepare' });
+    });
+    this.prepared = p;
+    return p;
   }
 
   private waitReady(): Promise<string> {
@@ -310,7 +342,9 @@ export class ResourceConnection {
   /** recovery: the reconnect of step 9, which keeps the wait until the
    * permit is issued. */
   private async connect(isReconnect: boolean, recovery = false, retry = false): Promise<void> {
-    if (this.closed) return;
+    // Before init the frame drops a prepare: start() connects then, with
+    // the transport the user chose meanwhile, spending nothing.
+    if (this.closed || !this.initPosted) return;
     const id = this.d.resource.ref.id;
     if (isReconnect && !retry && !this.d.limiter.take(id)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
@@ -326,18 +360,7 @@ export class ResourceConnection {
     });
     try {
       // 2. prepare, and the frame's fingerprint, accepted only now.
-      const fp = await new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.fpWaiter = null;
-          reject(new Error('the frame made no certificate'));
-        }, FP_TIMEOUT_MS);
-        this.fpWaiter = (v) => {
-          clearTimeout(timer);
-          this.fpWaiter = null;
-          resolve(v);
-        };
-        this.d.host.post({ v: 1, t: 'prepare' });
-      });
+      const fp = await this.prepare();
       if (gen !== this.generation || this.closed) return;
       // 3. The permit, bound to that certificate.
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
@@ -671,7 +694,8 @@ export class ResourceConnection {
 
   private endAttempt(reason: 'user' | 'host' | 'revoked' | 'signout' | 'error', keepWaiting = false): void {
     const a = this.attempt;
-    this.fpWaiter = null;
+    // A prepare in flight stays awaited (2): its fp goes to the next
+    // connect, or, by the generation, to nobody.
     if (!keepWaiting) this.stopWaiting(); // the wait (9) belongs to the attempt
     if (a === null) return;
     this.attempt = null;
