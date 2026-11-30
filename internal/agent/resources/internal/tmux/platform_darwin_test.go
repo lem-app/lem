@@ -107,10 +107,26 @@ func TestDarwinDefaultSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(run, "tmux.sock")
-	t.Setenv("LEM_TMUX_SOCK", sock)
-	if s := DefaultSocket(); s != sock {
-		t.Fatalf("LEM_TMUX_SOCK in the user's own 0700 run/: %q", s)
+	// The path is used resolved (N-V3): t.TempDir is under /var, a symlink
+	// to /private/var.
+	real, err := filepath.EvalSymlinks(run)
+	if err != nil {
+		t.Fatal(err)
 	}
+	want := filepath.Join(real, "tmux.sock")
+	t.Setenv("LEM_TMUX_SOCK", sock)
+	if s := DefaultSocket(); s != want {
+		t.Fatalf("LEM_TMUX_SOCK in the user's own 0700 run/: %q, want %q", s, want)
+	}
+	link := filepath.Join(filepath.Dir(run), "link")
+	if err := os.Symlink(run, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEM_TMUX_SOCK", filepath.Join(link, "tmux.sock"))
+	if s := DefaultSocket(); s != want {
+		t.Fatalf("through a symlink: %q, want the resolved %q", s, want)
+	}
+	t.Logf("LEM_TMUX_SOCK %s used as %s", filepath.Join(link, "tmux.sock"), want)
 	// SECURE (N5): a shared directory is refused: /tmp is a symlink to
 	// /private/tmp, which is world-writable.
 	for _, p := range []string{"/tmp/tmux.sock", "/private/tmp/tmux.sock", "/Users/Shared/tmux.sock"} {

@@ -1227,9 +1227,10 @@ One line per task. The evidence is the output quoted. Both versions agreed unles
 
 Branch `feat/macos-agent-runtime`, PR #123 against `refactor/platform`. The installer half
 (P1.4-P1.6, P1.8) is separate work; nothing under `internal/install`, the plist templates,
-`install.sh` or `scripts/release/` changed here. Linux behaviour is unchanged, except for review 1's
-N1 tightening of `FindListener` (below): the moved Linux code is byte-identical, every Linux
-default is the previous one, and `scripts/go-test.sh` and `scripts/e2e.sh` pass.
+`install.sh` or `scripts/release/` changed here. Linux behaviour is unchanged with one exception,
+`FindListener` now seeing an `::ffff:0.0.0.0` listener (N1 and V1, below). The moved Linux code is
+byte-identical, every Linux default is the previous one, and `scripts/go-test.sh` and
+`scripts/e2e.sh` pass.
 
 **Where the code is.** Parsers in untagged files, tested in the Linux lanes; the syscall or exec
 edge in `_darwin.go`, with a `!darwin` file holding the previous Linux code:
@@ -1301,14 +1302,32 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
   `/bin/zsh`, logged. 10 s bound the whole lookup. So a directory problem costs the user's shell,
   not the agent. The macOS job's second user is named `Lem: foreign listener`, and the live test
   reads its 11-field line.
-- **N1.** For an IPv4 dial, a listener of another uid at either wildcard level (0.0.0.0, or
-  `[::]`, `::ffff:127.0.0.1` or `::ffff:0.0.0.0` in tcp6) makes the result ambiguous, whichever
-  level won. The table's order among wildcard sockets is not XNU's (an AF_INET6 socket on
-  `::ffff:0.0.0.0` is a tcp row at level 2, but in XNU it competes with `[::]`), and a port shared
-  across uids is never a legitimate app. `::ffff:0.0.0.0` is now a level-3 address, on Linux too,
-  where it had been invisible to `FindListener`. **These are the only Linux-visible changes:**
-  both only refuse more, and only for a port held by two uids or by an IPv4-mapped wildcard
-  listener.
+- **N1, as corrected by V1 (the verification).** On a **darwin** table (`Tables.Darwin`, set by
+  `ParsePcblist`), a listener of another uid makes the result ambiguous for an IPv4 dial, whichever
+  level won. This counts only a listener at either wildcard level (0.0.0.0, or a tcp6 `[::]`,
+  `::ffff:127.0.0.1` or `::ffff:0.0.0.0`) that serves IPv4. XNU's order among wildcard sockets is
+  not the table's: an AF_INET6 socket on `::ffff:0.0.0.0` is a tcp row at level 2, but competes
+  with `[::]` in XNU. Another user can also join a wildcard port with `SO_REUSEPORT`.
+  - "Serves IPv4" is `Socket.V6Only == false`. Darwin sets `V6Only` from `inp_vflag` 0x2
+    (without 0x1), and a v6-only row is also out of level 3, which it never serves. The review's
+    first instruction applied the rule to every row on every platform. V1 showed why that was
+    wrong: anyone may bind a v6-only `[::]:P` beside an IPv4 listener, on Linux and on darwin, and
+    the rule then turned the user's app into `foreign_listener`, a local DoS.
+  - **On Linux the cross-level rule does not run.** `/proc/net/tcp6` cannot show `IPV6_V6ONLY`,
+    Linux's listener lookup already follows the levels (exact IPv4, then AF_INET, then AF_INET6
+    wildcards), and a reuseport group is one uid. So the rule would close no bypass there, and
+    would be only that lever.
+  - **Linux decisions:** every decision is the previous one but one, and that one is a correction.
+    `::ffff:0.0.0.0` in tcp6 is now a level-3 address, because Linux delivers IPv4 to an AF_INET6
+    socket bound there. Before, `FindListener` did not see such a listener. Now the user's own one
+    passes where it was `not_listening`, another uid's is refused where it went unseen, and a
+    `none` pin with one present is refused. No other Linux table changes any decision: the
+    restored cases (`exact`, `wildcard v4`) and `TestLinuxV6OnlyBesideIPv4AppIsAllowed` pin it.
+  - Tests:
+    - A darwin fixture with a dual-stack (0x3) `[::]` of another uid beside 0.0.0.0 is refused.
+    - The same item made v6-only (0x2) is allowed.
+    - The live job shows that XNU lets `lemforeign` bind a v6-only `[::]:P` beside this user's
+      `0.0.0.0:P`. The row reads `V6Only`, and the dial reaches this user's listener.
 - **N2.** The live SECURE tests include the darwin-only shape: `lemforeign` joins this user's
   `SO_REUSEPORT` wildcard listener (`0.0.0.0`, and `[::]` dialled as v4 and as v6), which XNU
   permits between two wildcard binds. The kernel lists both PCBs, and the dial is refused.
@@ -1323,6 +1342,11 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
 - **N5.** On darwin `LEM_TMUX_SOCK` is used only if its parent directory is a real directory owned
   by the agent's uid and not group- or other-writable (`tmux/sockdir.go`). Otherwise terminals
   are unavailable, rather than attached to a tmux server another user put there.
+  - **N-V3.** The parent's symlinks are resolved once, when the socket path is read, and the
+    resolved path is both what is checked and what is used. So no symlink in an ancestor can be
+    re-pointed after the check.
+  - **N-V2** (`lem update` and `lem uninstall` are non-interactive on darwin) is installer
+    territory.
 - **N6** (the job triggers only on `refactor/platform`) stays as it is, until the trunk moves to `main`.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set

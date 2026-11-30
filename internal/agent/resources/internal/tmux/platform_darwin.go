@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -45,13 +46,25 @@ func supervisorRunning() error { return nil }
 // LEM_TMUX_SOCK (~/.local/lib/lem/run/tmux.sock): there is no
 // XDG_RUNTIME_DIR on macOS. It is "" (terminals unavailable) when the
 // variable is unset, or when the path fails checkSocketDir: its directory
-// is not this user's own, or is writable by others.
+// is not this user's own, or is writable by others. The directory's
+// symlinks are resolved once, here, and the resolved path is the one
+// checked and used, so no symlink in an ancestor can be re-pointed later
+// (review macos-runtime-1 N-V3).
 func DefaultSocket() string {
 	s := os.Getenv("LEM_TMUX_SOCK")
 	if s == "" {
 		return ""
 	}
-	if err := checkSocketDir(s, os.Geteuid()); err != nil {
+	if !filepath.IsAbs(s) || filepath.Clean(s) != s {
+		log.Printf("tmux: LEM_TMUX_SOCK refused: %q is not a clean absolute path", s)
+		return ""
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(s))
+	if err == nil {
+		s = filepath.Join(dir, filepath.Base(s))
+		err = checkSocketDir(s, os.Geteuid())
+	}
+	if err != nil {
 		log.Printf("tmux: LEM_TMUX_SOCK refused: %v", err)
 		return ""
 	}
