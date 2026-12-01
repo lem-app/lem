@@ -38,10 +38,13 @@ import (
 const (
 	secret = "meter-test-secret-0123456789abcdef"
 	cliPW  = "meter-test-cli-password"
-	realm  = "lem.test"
-	alice  = "aaaaaaaaaaaaaaaa"
-	bob    = "bbbbbbbbbbbbbbbb"
-	ts     = "2026-11-30T13:50:51.776+0000 "
+	// relayIP is coturn's own relay address; peerIP a machine elsewhere.
+	relayIP = "172.30.62.12"
+	peerIP  = "198.51.100.7"
+	realm   = "lem.test"
+	alice   = "aaaaaaaaaaaaaaaa"
+	bob     = "bbbbbbbbbbbbbbbb"
+	ts      = "2026-11-30T13:50:51.776+0000 "
 )
 
 func info(msg string) string { return ts + "INFO " + msg }
@@ -88,11 +91,16 @@ func TestGoldenLines(t *testing.T) {
 			want = Usage
 		case strings.Contains(line, " INFO closed (2nd stage), "):
 			want = Closed
+		case strings.Contains(line, " INFO peer ") && strings.Contains(line, " lifetime updated: "):
+			want = Perm
 		}
 		if ok != (want != 0) || l.Kind != want {
 			t.Errorf("golden line parsed as %d (%v), want %d: %s", l.Kind, ok, want, line)
 		}
 		counts[l.Kind]++
+		if l.Kind == Perm && l.Addr != "172.30.62.12" {
+			t.Errorf("permission address %q", l.Addr)
+		}
 		if l.Kind == Usage && l.Session == "097000000000000001" {
 			bytes097 += l.Bytes
 		}
@@ -100,7 +108,7 @@ func TestGoldenLines(t *testing.T) {
 			t.Errorf("TLS allocation handle %q", l.Handle)
 		}
 	}
-	if counts[Banner] != 1 || counts[Alloc] != 5 || counts[Usage] != 10 || counts[Closed] != 5 {
+	if counts[Banner] != 1 || counts[Alloc] != 5 || counts[Usage] != 10 || counts[Closed] != 5 || counts[Perm] != 12 {
 		t.Fatalf("golden counts %v", counts)
 	}
 	if bytes097 != 928+5960+5468+304 {
@@ -296,7 +304,7 @@ func newRig(t *testing.T) *rig {
 // container does.
 func (r *rig) start() {
 	m, err := New(Config{LogPath: r.log, StatePath: filepath.Join(r.dir, "state.json"),
-		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret),
+		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret), RelayIPs: []string{relayIP},
 		CLIAddr: r.cli.ln.Addr().String(), CLIPassword: cliPW, Now: func() time.Time { return r.now }})
 	if err != nil {
 		r.t.Fatal(err)
@@ -340,8 +348,10 @@ func TestMeterCounts(t *testing.T) {
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
-	// alice: client 100 + 200, peer side sb 400 (its rb 300 is not hers to pay).
-	if got[alice] != 700 || got[bob] != 10 || unmapped != 0 {
+	// alice: the client side's sb 200 and the peer side's sb 400; never
+	// the client side's rb (requests, or what reached a peer: its sb) nor
+	// the peer side's rb (strangers' UDP among it). bob: sb 5.
+	if got[alice] != 600 || got[bob] != 5 || unmapped != 0 {
 		t.Fatalf("counted %v, unmapped %d", got, unmapped)
 	}
 	r.cp.mu.Lock()
@@ -409,7 +419,7 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	// not ended again.
 	r.write(use("001000000000000001", u(alice), 10, 10), closed("001000000000000001", u(alice)))
 	r.step(10 * time.Second)
-	if c, _ := r.cp.counted(); c[alice] != 20 {
+	if c, _ := r.cp.counted(); c[alice] != 10 {
 		t.Fatalf("the final usage: %v", c)
 	}
 	for _, s := range r.cli.got()[2:] {
@@ -432,7 +442,7 @@ func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 	r.cp.mu.Unlock()
 	for i := 0; i < 5; i++ {
 		r.step(relay.Interval)
-		r.write(use("002000000000000001", u(bob), 1, 0))
+		r.write(use("002000000000000001", u(bob), 0, 1))
 	}
 	if len(r.cli.got()) != 0 || r.status() != "ok" {
 		t.Fatalf("within 60 s: cs %v, status %q", r.cli.got(), r.status())
@@ -450,7 +460,7 @@ func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 	r.cp.mu.Unlock()
 	r.step(relay.Interval)
 	r.step(relay.Interval)
-	if c, _ := r.cp.counted(); c[alice] != 100 || c[bob] != 5 {
+	if c, _ := r.cp.counted(); c[alice] != 50 || c[bob] != 5 {
 		t.Fatalf("after the outage: %v", c)
 	}
 	if r.status() != "ok" {
@@ -462,20 +472,20 @@ func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 // lost, its unacknowledged report sent first, the map kept.
 func TestMeterResumes(t *testing.T) {
 	r := newRig(t)
-	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
 	r.step(relay.Interval) // seq 1, acknowledged
 	r.cp.mu.Lock()
 	r.cp.down = true
 	r.cp.mu.Unlock()
-	r.write(use("001000000000000001", u(alice), 10, 0))
+	r.write(use("001000000000000001", u(alice), 0, 10))
 	r.step(relay.Interval) // seq 2 cut, not acknowledged
-	r.write(use("001000000000000001", u(alice), 100, 0))
+	r.write(use("001000000000000001", u(alice), 0, 100))
 	r.meter.read() // read but not cut: lost with the process, read again
 	r.start()
 	r.cp.mu.Lock()
 	r.cp.down = false
 	r.cp.mu.Unlock()
-	r.write(use("001000000000000001", u(alice), 1000, 0))
+	r.write(use("001000000000000001", u(alice), 0, 1000))
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	if c, unmapped := r.cp.counted(); c[alice] != 1111 || unmapped != 0 {
@@ -488,18 +498,18 @@ func TestMeterResumes(t *testing.T) {
 // finds the old file under <path>.1.
 func TestMeterRotation(t *testing.T) {
 	r := newRig(t)
-	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
 	r.step(relay.Interval)
-	r.write(use("001000000000000001", u(alice), 10, 0))
+	r.write(use("001000000000000001", u(alice), 0, 10))
 	if err := os.Rename(r.log, r.log+".1"); err != nil {
 		t.Fatal(err)
 	}
 	// coturn writes to the renamed file until it reopens.
 	f, _ := os.OpenFile(r.log+".1", os.O_APPEND|os.O_WRONLY, 0o600)
-	fmt.Fprintln(f, use("001000000000000001", u(alice), 100, 0))
+	fmt.Fprintln(f, use("001000000000000001", u(alice), 0, 100))
 	f.Close()
 	r.start() // restarted between the rename and coturn's reopen
-	r.write(use("001000000000000001", u(alice), 1000, 0))
+	r.write(use("001000000000000001", u(alice), 0, 1000))
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	if c, unmapped := r.cp.counted(); c[alice] != 1111 || unmapped != 0 {
@@ -532,7 +542,7 @@ func TestCLICancel(t *testing.T) {
 func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 	r := newRig(t)
 	r.write(banner,
-		use("005000000000000001", "", 60_000_000, 0),
+		use("005000000000000001", "", 0, 60_000_000),
 		peerUse("005000000000000001", "", 0, 0),
 		use("006000000000000001", u(alice), 30_000_000, 30_000_000))
 	r.step(relay.Interval)
@@ -619,12 +629,12 @@ func TestMeterMissingLogWarns(t *testing.T) {
 // relay-allowance-1 S-4).
 func TestMeterRotationLateLine(t *testing.T) {
 	r := newRig(t)
-	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 0))
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
 	r.step(relay.Interval)
 	if err := os.Rename(r.log, r.log+".1"); err != nil {
 		t.Fatal(err)
 	}
-	r.write(use("001000000000000001", u(alice), 1000, 0)) // the new file
+	r.write(use("001000000000000001", u(alice), 0, 1000)) // the new file
 	// coturn's last line to the old file lands between the tailer's end of
 	// file and its look at the name.
 	late := false
@@ -634,7 +644,7 @@ func TestMeterRotationLateLine(t *testing.T) {
 		}
 		late = true
 		f, _ := os.OpenFile(r.log+".1", os.O_APPEND|os.O_WRONLY, 0o600)
-		fmt.Fprintln(f, use("001000000000000001", u(alice), 10, 0))
+		fmt.Fprintln(f, use("001000000000000001", u(alice), 0, 10))
 		f.Close()
 	}
 	r.step(relay.Interval)
@@ -672,8 +682,8 @@ func TestMeterPeerSprayNotCharged(t *testing.T) {
 		use("001000000000000001", u(alice), 5, 7))              // what alice's own client moved
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
-	if got[alice] != 12 || unmapped != 0 {
-		t.Fatalf("SECURE: an unpermitted peer flood was charged: alice %d (want 12), unmapped %d (want 0)", got[alice], unmapped)
+	if got[alice] != 7 || unmapped != 0 {
+		t.Fatalf("SECURE: an unpermitted peer flood was charged: alice %d (want 7), unmapped %d (want 0)", got[alice], unmapped)
 	}
 }
 
@@ -729,8 +739,8 @@ func TestMeterDropsRefusedReport(t *testing.T) {
 	r.step(relay.Interval)
 	r.write(use("001000000000000001", u(alice), 10, 10))
 	r.step(relay.Interval)
-	if c, _ := r.cp.counted(); c[alice] != 20 {
-		t.Fatalf("after a dropped report: %v, want 20 (the refused report's 2 lost)", c)
+	if c, _ := r.cp.counted(); c[alice] != 10 {
+		t.Fatalf("after a dropped report: %v, want 10 (the refused report's 1 lost)", c)
 	}
 	if !strings.HasPrefix(r.status(), "warn a report the control plane refused") {
 		t.Fatalf("status %q", r.status())
@@ -739,5 +749,74 @@ func TestMeterDropsRefusedReport(t *testing.T) {
 	r.step(relay.Interval)
 	if r.status() != "ok" {
 		t.Fatalf("an hour later: status %q", r.status())
+	}
+}
+
+func perm(session, addr string) string {
+	return info(fmt.Sprintf("peer %s lifetime updated: 300 (session %s)", addr, session))
+}
+
+// A relayed transfer of 1 MB charges 1 MB, once, in each topology (owner,
+// 2026-11-30: the allowance measures the user's own data, each delivered
+// byte once). The client side's figures carry coturn's framing on top of
+// the payload in real logs; the peer side's are payload only.
+func TestMeterChargesEachByteOnce(t *testing.T) {
+	const mb = 1_000_000
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		// Sender and receiver both on relay (relay only, both ends): the
+		// byte leaves the sender's allocation to the receiver's, which
+		// is a peer at this server's own relay address, and reaches the
+		// receiver's client. Charged once, as the sender's peer-side sb.
+		{"both ends relayed", []string{
+			alloc("001000000000000001", alice), perm("001000000000000001", relayIP),
+			alloc("002000000000000001", alice), perm("002000000000000001", relayIP),
+			use("001000000000000001", u(alice), mb+40_000, 2_000), // the sender's client: payload and framing in
+			peerUse("001000000000000001", u(alice), 0, mb),        // out to the receiver's allocation
+			peerUse("002000000000000001", u(alice), mb, 0),        // in from the sender's allocation
+			use("002000000000000001", u(alice), 0, mb),            // to the receiver's client
+		}},
+		// Only the sender on relay (an auto connection, the browser
+		// uploading to a machine reached direct).
+		{"only the sender relayed", []string{
+			alloc("001000000000000001", alice), perm("001000000000000001", peerIP),
+			use("001000000000000001", u(alice), mb+40_000, 0),
+			peerUse("001000000000000001", u(alice), 0, mb),
+		}},
+		// Only the receiver on relay (the browser downloading from a
+		// machine that sends direct to its relay address).
+		{"only the receiver relayed", []string{
+			alloc("002000000000000001", alice), perm("002000000000000001", peerIP),
+			peerUse("002000000000000001", u(alice), mb, 0),
+			use("002000000000000001", u(alice), 0, mb),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.write(append([]string{banner}, tc.lines...)...)
+			r.step(relay.Interval)
+			if c, unmapped := r.cp.counted(); c[alice] != mb || unmapped != 0 {
+				t.Fatalf("a 1 MB transfer charged %d bytes (unmapped %d), want exactly %d", c[alice], unmapped, mb)
+			}
+		})
+	}
+}
+
+// SECURE: a session may skip the client-side charge only while every peer
+// it permits is this server itself; one permission elsewhere, before or
+// after, and what reaches its client is charged (so no user can make an
+// outside download look like an internal one). No permission yet counts as
+// elsewhere.
+func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
+	r := newRig(t)
+	r.write(banner,
+		alloc("001000000000000001", alice), perm("001000000000000001", relayIP), perm("001000000000000001", peerIP),
+		perm("001000000000000001", relayIP), use("001000000000000001", u(alice), 0, 1000),
+		alloc("002000000000000001", alice), use("002000000000000001", u(alice), 0, 100))
+	r.step(relay.Interval)
+	if c, _ := r.cp.counted(); c[alice] != 1100 {
+		t.Fatalf("SECURE: a session that permits a peer elsewhere, or none yet, charged %d of 1100", c[alice])
 	}
 }

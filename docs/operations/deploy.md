@@ -219,18 +219,18 @@ open tab reconnects once, without a click, if it is over within a lease (ADR-000
 
 ### The relay allowance (ADR-0006 Appendix C)
 
-With `LEM_TURN_ALLOWANCE` set (the hosted service: **`20GB`**, on **both** instances; `lem.env.example`
+With `LEM_TURN_ALLOWANCE` set (the hosted service: **`7GB`**, on **both** instances; `lem.env.example`
 leaves it empty, for self-hosters), each user may
-relay that many bytes per UTC month: what each end's client sends and receives through the relay,
-and what the relay sends on for it (a relayed 1 GB download counts about 3 GB). UDP that strangers
-send at the relay ports is charged to no one. The TURN
+relay that many bytes per UTC month: the user's own data, each byte the relay delivers counted
+once, whether one end or both are relayed (a relayed 1 GB download counts about 1 GB). UDP that
+strangers send at the relay ports is charged to no one. The TURN
 instance runs the relay meter (`meter`, the lem-control image, `lem-control relay-meter`) beside
 coturn: it reads coturn's log, reports each user's bytes to the CP every 10 s over HTTPS
 (`/v1/relay/report`, signed with K_m, a key derived from the TURN secret, passed by nginx from
 `LEM_TURN_REPORT_FROM` only), and ends a user's relayed sessions over coturn's CLI once the CP says
 the user is over. Over the allowance a user's connections are direct only; the dashboard says
 "Direct only: relay allowance used up" and when it resets. Usage: the dashboard's machine list
-shows "Relay this month: 3.2 of 20 GB, resets 1 December".
+shows "Relay this month: 3.2 of 7 GB, resets 1 December".
 
 **Fail closed.** The CP refuses relay to everyone (connections go direct only; "relay is
 unavailable right now") when no report has arrived for 60 s, or when over 50 MB of relayed usage
@@ -266,7 +266,7 @@ new connections are direct only; coturn's restart in step 3 makes every relayed 
    allow: on the TURN instance, `curl -4 -sS https://checkip.amazonaws.com` must print the value
    you will set as `LEM_TURN_REPORT_FROM`.
 
-2. CP instance: in `/etc/lem/lem.env` set `LEM_TURN_ALLOWANCE=20GB` and `LEM_TURN_REPORT_FROM=` the
+2. CP instance: in `/etc/lem/lem.env` set `LEM_TURN_ALLOWANCE=7GB` and `LEM_TURN_REPORT_FROM=` the
    TURN instance's static IPv4; update the bundle to the release, then `sudo
    /opt/lem/deploy/bin/lem-up` (it renders `control.json` with the allowance and `ttl: 1m`,
    restarts `control`, and recreates `nginx` with the report path). Check:
@@ -278,7 +278,7 @@ new connections are direct only; coturn's restart in step 3 makes every relayed 
 
 3. TURN instance: load the same lem-control image as the CP's (`docker load`, the tar's SHA-256
    checked as in [`upgrade.md`](upgrade.md)); in `/etc/lem/lem.env` set `LEM_CONTROL_IMAGE=` to the
-   id `docker load` printed **on this instance**, and `LEM_TURN_ALLOWANCE=20GB`. Derive the meter's
+   id `docker load` printed **on this instance**, and `LEM_TURN_ALLOWANCE=7GB`. Derive the meter's
    report key from this instance's own TURN secret file (the secret never leaves the host, and is
    never on a command line):
 

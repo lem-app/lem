@@ -232,7 +232,7 @@ instance seeds its file from the console figure. `NetworkOut` alarms and Budgets
 
 | [E] | Stage 1 | Stage 2 (Appendix C) |
 |---|---|---|
-| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 11 minutes. A stranger's UDP at the relay ports is charged to no one (§17 R8.18) |
+| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 7 GB in about 6 minutes. A stranger's UDP at the relay ports is charged to no one (§17 R8.18) |
 | Relay denied to everyone | 10 users' apps together, or 1 app through the stop | 10 users' apps together (`total-quota`); the meter failing (fail closed, §17); a TURN host or meter compromise. Not a stranger: unauthenticated TCP/TLS traffic feeds no trigger (§17 R8.16). Not one user: the relay-only-mint signal only alerts (R8.3) |
 | The stop fails | ~$155 a day per hostile user (20 MB/s out), ~$465 for three, ~$1,550 a day for ten, until the alarms are acted on | $0 while the meter works; else as stage 1 |
 
@@ -746,7 +746,7 @@ does. A CP change without a wire change; no help across a CP restart.
 
 **Before sign-up opens beyond the allowlist:** PLAN's per-prefix share of the handshake cap;
 per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier; *built
-2026-11-30, branch `feat/relay-allowance`: §17's notes R8.1-R8.19, the deviations among them*); relay cost for
+2026-11-30, branch `feat/relay-allowance`: §17's notes R8.1-R8.20, the deviations among them*); relay cost for
 unverified accounts (§3.6); audit and session retention;
 off-account backups; the clone-alert banner; Google, if it was not chosen; a readiness endpoint; the
 AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if §5.3 calls for it.
@@ -1300,9 +1300,10 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
 `provision.sh`), the harness (`e2e/compose.yaml` `meter`, the `allowance` lane) and
 `docs/operations/deploy.md` ("The relay allowance").
 
-- **R8.1. The value.** `turn.allowance` in `control.json` (`"20GB"`, `"50MB"` or bytes; absent or
+- **R8.1. The value.** `turn.allowance` in `control.json` (`"7GB"`, `"50MB"` or bytes; absent or
   empty: unlimited, no meter, no route), filled from `LEM_TURN_ALLOWANCE` in `lem.env` on both
-  instances (the TURN instance reads it to run the meter). Hosted: 20 GB (10^9 bytes, as Lightsail
+  instances (the TURN instance reads it to run the meter). Hosted: **7 GB** (owner, 2026-11-30, with
+  each delivered byte charged once, R8.20; it was 20 GB counted in and out at both ends) (10^9 bytes, as Lightsail
   counts). `relay.Ledger.Decide` reads it for every user; a per-user value waits for a plan field
   (C.1). Under an allowance `turn.ttl` above 2m is refused at start; the bundle now renders `1m`
   for every deployment, metered or not: expiry is checked once per session (H3), so a short TTL
@@ -1350,8 +1351,8 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   meter whose state file is lost starts a new boot from the current file's start and charges its
   contents again: over-charging, never under; the state lives in `/var/lib/lem/meter`.
 - **R8.7. The clamp.** A user's charge in one report is at most R × max(time since the previous
-  counted report, the span the report says it covers, F), R = 16 × 3 × `max-bps` = 30 MB/s (three
-  charged directions per allocation, R8.18). The
+  counted report, the span the report says it covers, F), R = 16 × 2 × `max-bps` = 20 MB/s (two
+  charged directions per allocation, R8.20). The
   signed report carries `span_ms` (since the meter's previous cut, capped by the meter at 10 minutes,
   the most the CP accepts, R8.19): the report
   cut after a CP outage covers the outage but arrives one step after the queued one, so the
@@ -1377,7 +1378,7 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   allowance used up." (or "Direct only: the relay is unavailable right now."), and does not fall
   back to the relay (§3.6, step 11, needs one). A relay-only request is refused `relay_exhausted`
   (403) or `unavailable` (503, which the dashboard waits out as an outage). The machine list shows
-  "Relay this month: 3.2 of 20 GB, resets 1 December", or the warning "Direct only: relay allowance
+  "Relay this month: 3.2 of 7 GB, resets 1 December", or the warning "Direct only: relay allowance
   used up. It resets 1 December."; `GET /v1/relay/usage` answers `not_found` without an allowance,
   and the line is not shown.
 - **R8.12. Deployment.** `meter` (profile `meter`) runs the CP's image as coturn's uid in the host's
@@ -1446,10 +1447,9 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   allocation, the client side's received and sent bytes (what the user's own client sends, and
   what coturn sends it: relayed data only from permitted peers, `:4884`) and the peer side's sent
   bytes (what coturn relays out for the client, after the permission check, `:3375`, `:4660`),
-  never the peer side's received bytes. A relayed byte through both ends' allocations is charged 3
-  times, not C's 4 ("in and out at both ends"): a 1 GB relayed download counts about 3 GB, and the
-  overshoot figures scale by 3/4 with R = 30 MB/s. The unmapped trigger counts the same peer-side
-  sent bytes, so the spray cannot trip it either.
+  never the peer side's received bytes. (That first fix charged a byte relayed through both ends
+  3 times; R8.20 supersedes it with each delivered byte once.) The unmapped trigger counts only the
+  peer side's sent bytes, so the spray cannot trip it either.
 - **R8.19. The meter cannot be wedged by a refused report (review relay-allowance-2 B-4).** The
   meter caps a report's span at `MaxSpan`, which the CP refuses past: after a CP outage longer than
   10 minutes the catch-up report was refused, re-sent unchanged and refused for good, every later
@@ -1457,6 +1457,29 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   as such (400, 413) is dropped, not re-sent: its usage is lost (under-charged), and the meter's
   status warns for an hour. 401, 403, 404 and 5xx are the deployment's to fix and the same report
   is sent again.
+- **R8.20. Each delivered byte charged once (owner, 2026-11-30).** The allowance measures the
+  user's own data. Per allocation the meter charges (1) the peer side's sent bytes, what coturn
+  relays out to a permitted peer for the client, payload only; and (2) the client side's sent
+  bytes, what coturn delivers to the client from permitted peers, unless every peer the session
+  permits is coturn's own relay address (`-relay-ips`, its public and private IP): then the bytes
+  came from another allocation on this server and were charged on their way out, as (1). It never
+  charges the peer side's received bytes (R8.18) nor the client side's received bytes (what the
+  client sends to a peer is (1); what it sends to coturn itself relays nothing). The session's
+  permitted peers come from coturn's `peer <address> lifetime updated` lines, logged for every
+  permission before data from that peer can reach the client (`ns_turn_server.c:1034`, from
+  CreatePermission `:3409` and ChannelBind `:1056`). A session is internal only while every
+  permission it has had is the relay address; one elsewhere, ever, and it is external for good; no
+  permission yet counts as external. So a 1 MB transfer charges 1 MB when both ends are relayed
+  (the sender's peer-side sb), when only the sender is (its peer-side sb), and when only the
+  receiver is (its client-side sb). **Exactness:** (1) is payload exactly; (2) also counts coturn's
+  framing to the client (a 4-byte ChannelData header, padded to 4 on TCP and TLS, or a ~36-byte
+  Data indication) and its answers to the client's requests, so when only the receiver is relayed
+  the charge is the payload plus about 0.3 % (channels, 1,200-byte packets) to 3 % (indications).
+  coturn's counters give no payload-only figure for that direction except the peer side's
+  received bytes, which strangers can inflate (R8.18). A mis-set `-relay-ips` over-charges (both
+  ends counted), never under-charges. An allocation's two charged directions make R = 20 MB/s.
+  The unmapped trigger counts (1) only. Tests: `TestMeterChargesEachByteOnce` (each topology,
+  1 MB exactly), `SECURE:` `TestMeterInternalOnlyWhenEveryPeerIs`.
 
 ---
 
@@ -1497,7 +1520,7 @@ packets counted (`:3815-3827`, `:5149-5152`); usernames without spaces
 (`ns_turn_utils.c:1106-1127`); `cs <session>` (`turn_admin_server.c:590-594`). Golden lines are the
 contract (the format changed after 4.6.2).
 
-1. **Config and mint.** `turn.allowance` (absent: unlimited, no meter; hosted: 20 GB) is what
+1. **Config and mint.** `turn.allowance` (absent: unlimited, no meter; hosted: 7 GB, §17 R8.1) is what
    `relay.Allowance(user)` returns until a plan field does. With it, `turn.ttl` ≤ 2m (hosted: 1m),
    as Lem never restarts ICE [V] (H10). Tables `relay_handles(handle, user_id)` (written at mint),
    `relay_usage(user_id, month, bytes)` and `relay_meter(coturn_boot, seq, seen_at)`.
@@ -1525,12 +1548,11 @@ contract (the format changed after 4.6.2).
    warning listener closed) on: no report for 60 s (`seen_at` persisted; one interval of grace after
    a CP start); ≥ 5 mints in 5 minutes with `allocs` = 0; `unmapped` over 50 MB in 5 minutes.
 
-**Numbers.** 20 GB per user per month, charged on each allocation's client side both ways and its
-peer side outward (as built: §17 R8.18; the peer side's inbound is not charged). With R = 16 × 3 ×
-`max-bps` = 30 MB/s (§17 R8.7), the overshoot O ≤ (F + TTL) × R + 16 × 4,095 × P is 2.1 + 0.1 ≈
-2.2 GB at P = 1,500 B and 2.1 + 4.3 ≈ 6.4 GB at 64 KB [A]; a legitimate user is cut within F, under
-0.3 GB over. N × 26.4 GB fits under the stop for N ≤ 34, as the TURN bundle's 1 TB does not pool
-[W28]. The user sees "Relay this month: 3.2 of 20 GB,
+**Numbers.** 7 GB per user per month (owner, 2026-11-30), each byte the relay delivers charged
+once (as built: §17 R8.20). With R = 16 × 2 × `max-bps` = 20 MB/s (§17 R8.7), the overshoot
+O ≤ (F + TTL) × R + 16 × 4,095 × P is 1.4 + 0.1 ≈ 1.5 GB at P = 1,500 B and 1.4 + 4.3 ≈ 5.7 GB at
+64 KB [A]; a legitimate user is cut within F, under 0.2 GB over. N × 12.7 GB fits under the stop for
+N ≤ 70, as the TURN bundle's 1 TB does not pool [W28]. The user sees "Relay this month: 3.2 of 7 GB,
 resets 1 December" (`GET /v1/relay/usage`), then "Direct only: relay allowance used up". Cloudflare
 and Twilio meter per user without a cap; DERP caps rate [W30].
 

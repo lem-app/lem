@@ -47,6 +47,11 @@ const (
 	Usage
 	// Closed: "closed (2nd stage)", after the session's final usage.
 	Closed
+	// Perm: "peer <address> lifetime updated", logged at every permission
+	// a session installs or refreshes, by CreatePermission or ChannelBind
+	// (ns_turn_server.c:1034, from :3409 and :1056), before any data from
+	// that peer can reach the client.
+	Perm
 )
 
 // Line is one counted line.
@@ -58,6 +63,7 @@ type Line struct {
 	Bytes    int64  // Usage only: rb + sb
 	RB, SB   int64  // Usage only: received and sent bytes
 	Peer     bool   // Usage only: a "peer usage" line
+	Addr     string // Perm only: the permitted peer address, as coturn prints it
 }
 
 // maxLine: coturn renders a record into 1,024 bytes, newline included
@@ -69,7 +75,7 @@ const prefix = `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4} INFO `
 
 // Parser parses lines for one realm.
 type Parser struct {
-	banner, alloc, usage, closed *regexp.Regexp
+	banner, alloc, usage, closed, perm *regexp.Regexp
 }
 
 // NewParser returns a parser for coturn's configured realm.
@@ -82,6 +88,7 @@ func NewParser(realm string) *Parser {
 		usage: regexp.MustCompile(prefix + `(peer )?usage: realm=<` + r + `>, username=<([^ ]*)>, ` +
 			`rp=\d+, rb=(\d{1,15}), sp=\d+, sb=(\d{1,15}) \(session (\d{18})\)$`),
 		closed: regexp.MustCompile(prefix + `closed \(2nd stage\), user <([^ ]*)> realm <` + r + `> .* \(session (\d{18})\)$`),
+		perm:   regexp.MustCompile(prefix + `peer ([0-9a-fA-F.:\[\]]{2,64}) lifetime updated: \d+ \(session (\d{18})\)$`),
 	}
 }
 
@@ -101,6 +108,9 @@ func (p *Parser) Parse(s string) (Line, bool) {
 	}
 	if g := p.closed.FindStringSubmatch(s); g != nil {
 		return Line{Kind: Closed, Username: g[1], Session: g[2]}, true
+	}
+	if g := p.perm.FindStringSubmatch(s); g != nil {
+		return Line{Kind: Perm, Addr: g[1], Session: g[2]}, true
 	}
 	if p.banner.MatchString(s) {
 		return Line{Kind: Banner}, true

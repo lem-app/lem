@@ -118,6 +118,11 @@ services:
       - https://${LEM_APP_HOST:?}/v1/relay/report
       - -realm
       - ${LEM_TURN_HOST:?}
+      # coturn's own relay addresses: a peer there is another allocation
+      # here, whose bytes were charged on their way out (each delivered
+      # byte once, ADR-0006 §17 R8.20).
+      - -relay-ips
+      - ${LEM_TURN_PUBLIC_IP:?},${LEM_TURN_PRIVATE_IP:?}
       - -key-file
       - /run/secrets/turn-meter-key
       - -cli-password-file

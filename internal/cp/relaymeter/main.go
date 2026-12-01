@@ -40,6 +40,8 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	fs.StringVar(&cfg.ReportURL, "report-url", "", "https://<app host>/v1/relay/report")
 	fs.StringVar(&cfg.Realm, "realm", "", "coturn's realm")
 	fs.StringVar(&cfg.CLIAddr, "cli", "127.0.0.1:5766", "coturn's CLI address")
+	var relayIPs string
+	fs.StringVar(&relayIPs, "relay-ips", "", "coturn's own relay addresses, comma-separated (its public and private IP)")
 	fs.StringVar(&keyFile, "key-file", "/run/secrets/turn-meter-key", "the report key K_m, hex (lem-control relay-meter-key)")
 	fs.StringVar(&cliFile, "cli-password-file", "/run/secrets/turn-cli-password", "coturn's cli-password")
 	if err := fs.Parse(args); err != nil {
@@ -63,6 +65,11 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	cfg.Key = key
+	for _, ip := range strings.Split(relayIPs, ",") {
+		if ip = strings.TrimSpace(ip); ip != "" {
+			cfg.RelayIPs = append(cfg.RelayIPs, ip)
+		}
+	}
 	if !strings.HasPrefix(cfg.ReportURL, "https://") {
 		fmt.Fprintln(stderr, "relay-meter: -report-url must be an https:// URL")
 		return 2

@@ -62,8 +62,13 @@ type Config struct {
 	// CLIPassword is coturn's cli-password (its own secret file, ADR-0006
 	// §6, which only coturn and the meter read).
 	CLIPassword string
-	HTTP        *http.Client
-	Now         func() time.Time
+	// RelayIPs are coturn's own relay addresses (its public and private
+	// relay IP): a peer at one of them is another allocation on this
+	// server. Empty: no peer is, and a byte relayed between two
+	// allocations is charged twice (over, never under).
+	RelayIPs []string
+	HTTP     *http.Client
+	Now      func() time.Time
 	// Poll is how often the log is read (and new over sessions ended);
 	// Interval how often a report is cut. Zero means 1 s and relay.Interval.
 	Poll, Interval time.Duration
@@ -79,6 +84,7 @@ type state struct {
 	Boot     string            `json:"boot"`
 	Seq      int64             `json:"seq"`
 	Sessions map[string]string `json:"sessions"` // session → username
+	Peers    map[string]int    `json:"peers"`    // session → peersInternal or peersExternal
 	Queue    []string          `json:"queue"`    // bodies cut, not yet acknowledged, in order
 	Over     []string          `json:"over"`     // handles over their allowance, as last answered
 }
@@ -95,7 +101,9 @@ type Meter struct {
 	boot     string            // the coturn process being read
 	seq      int64             // its last cut report
 	sessions map[string]string // session → username, as read so far
-	bucket   map[string]int64  // handle → bytes since the last cut
+	peers    map[string]int    // session → what its permissions reach
+	relayIPs map[string]bool
+	bucket   map[string]int64 // handle → bytes since the last cut
 	allocs   int64
 	unmapped int64
 	over     map[string]bool
@@ -148,6 +156,14 @@ func New(cfg Config) (*Meter, error) {
 	}
 	m.boot, m.seq = m.saved.Boot, m.saved.Seq
 	m.sessions = copyMap(m.saved.Sessions)
+	m.peers = map[string]int{}
+	for k, v := range m.saved.Peers {
+		m.peers[k] = v
+	}
+	m.relayIPs = map[string]bool{}
+	for _, ip := range cfg.RelayIPs {
+		m.relayIPs[ip] = true
+	}
 	m.bucket = map[string]int64{}
 	for _, h := range m.saved.Over {
 		m.over[h] = true
@@ -172,6 +188,13 @@ func copyMap(in map[string]string) map[string]string {
 	}
 	return out
 }
+
+// What a session's permissions reach: none yet (0, charged as external),
+// only this server's own relay addresses, or something else.
+const (
+	peersInternal = 1
+	peersExternal = 2
+)
 
 // handleOf is the handle in a username <expiry>:<handle>.
 func handleOf(username string) string {
@@ -235,24 +258,46 @@ func (m *Meter) read() error {
 				}
 			}
 			m.boot, m.seq = newBoot(), 0
-			m.sessions = map[string]string{}
-			m.saved.Boot, m.saved.Seq, m.saved.Sessions, m.saved.Offset = m.boot, 0, map[string]string{}, end
+			m.sessions, m.peers = map[string]string{}, map[string]int{}
+			m.saved.Boot, m.saved.Seq, m.saved.Sessions, m.saved.Peers, m.saved.Offset = m.boot, 0, map[string]string{}, map[string]int{}, end
 		case Alloc:
 			m.sessions[l.Session] = l.Username
 			m.allocs++
+		case Perm:
+			if _, ok := m.sessions[l.Session]; !ok {
+				break // only mapped sessions are charged
+			}
+			// Once a session may hear from a peer outside this server, it
+			// stays external: never back to internal, so a delta is never
+			// under-charged.
+			if m.relayIPs[l.Addr] {
+				if m.peers[l.Session] == 0 {
+					m.peers[l.Session] = peersInternal
+				}
+			} else {
+				m.peers[l.Session] = peersExternal
+			}
 		case Usage:
-			// What a line may charge: the client side's bytes both ways,
-			// which only the user's own client moves, and the peer side's
-			// sent bytes (sb), which coturn sends only for the client, to
-			// a permitted peer. Never the peer side's received bytes (rb):
-			// coturn counts a datagram arriving at the relay port before it
-			// checks the permission (ns_turn_server.c:5546 before :5560),
-			// so anyone spraying UDP at the relay ports would bill whoever
-			// holds them (review relay-allowance-2 S-8). What a permitted
-			// peer sends reaches the client, and is charged there, as sb.
-			n := l.RB + l.SB
-			if l.Peer {
-				n = l.SB
+			// Each delivered byte is charged once (owner, 2026-11-30):
+			//   - the peer side's sent bytes (sb): what coturn relays out to
+			//     a permitted peer for the client, payload only (ns_turn_
+			//     server.c:3375, :4660). A byte leaving through the relay.
+			//   - the client side's sent bytes (sb), unless every peer the
+			//     session permits is this server itself: what coturn
+			//     delivers to the client, from permitted peers only (:4884),
+			//     framing and STUN answers included. A byte arriving through
+			//     the relay from outside. From another allocation here, it
+			//     was charged already as that one's peer-side sb.
+			// Never the peer side's received bytes: coturn counts a datagram
+			// at the relay port before it checks the permission (:5546
+			// before :5560), so strangers' UDP would bill whoever holds the
+			// port (review relay-allowance-2 S-8). Never the client side's
+			// received bytes: what the client sends to a peer is charged
+			// as the peer side's sb, and what it sends to coturn itself
+			// (requests) relays nothing.
+			n := l.SB
+			if !l.Peer && m.peers[l.Session] == peersInternal {
+				n = 0
 			}
 			switch u, ok := m.sessions[l.Session]; {
 			case ok && u == l.Username:
@@ -271,6 +316,7 @@ func (m *Meter) read() error {
 		case Closed:
 			if u, ok := m.sessions[l.Session]; ok && u == l.Username {
 				delete(m.sessions, l.Session)
+				delete(m.peers, l.Session)
 				delete(m.cancels, l.Session)
 			}
 		}
@@ -325,6 +371,10 @@ func (m *Meter) cut(ino uint64, off int64) error {
 	m.allocs, m.unmapped = 0, 0
 	m.saved.Inode, m.saved.Offset, m.saved.Boot, m.saved.Seq = ino, off, m.boot, m.seq
 	m.saved.Sessions = copyMap(m.sessions)
+	m.saved.Peers = map[string]int{}
+	for k, v := range m.peers {
+		m.saved.Peers[k] = v
+	}
 	m.saved.Queue = append(m.saved.Queue, string(body))
 	return m.save()
 }
