@@ -1,9 +1,8 @@
-# macOS owner's checks, run of 2026-12-01: results so far and where we are
+# macOS owner's checks, run of 2026-12-01
 
-A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac. Steps 0 to 14 are done
-(9 to 14 run with Claude Code inside `lemcheck`, see the end); **step 15, the owner's cleanup, is
-not**. This file is the hand-off: the results, the deviations from the checklist, the state the
-Mac is in now, and what is left. Once step 15 is done its results go into
+A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac, **complete**: steps 0 to 15
+(9 to 14 run with Claude Code inside `lemcheck`, see the end). This file holds the full results,
+the deviations from the checklist and the follow-ups. The summary is in
 `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac").
 
 ## The run
@@ -16,26 +15,16 @@ Mac is in now, and what is left. Once step 15 is done its results go into
 | Throwaway account | `lemcheck`, uid 502, standard (not admin) |
 | Other device | a phone, **on mobile data throughout**: every terminal and app connection was relay-only, so LAN-direct was never exercised |
 
-## Where we are now (state of the Mac)
+## State of the Mac after the run
 
-- `lemcheck` exists. **Lem is uninstalled** (step 13): no jobs, no plists, no `~/.local/lib/lem`,
-  no `~/.local/bin/lem`; Login Items no longer lists `lem` or `tmux`. Only the state directory
-  `~/.local/state/lem` is left (by design), holding a `revoked` file. The machine is **removed** in
-  the dashboard (step 12). So the test build and its public test key A are no longer installed.
-- **`/Users/Shared/lem-check-report.tgz`** holds the report (step 14): `report/` with 00 to 13,
-  `09-btm.txt`, `12-sigquit-stacks.txt`, the uninstall log, `server.log` and `notes.txt`. The step 13
-  Login Items screenshot was taken but not saved into it (the owner saw both entries gone).
-- `/Users/Shared/lem-check-kit/` holds the kit and the owner's files (`01-kit.txt`, `04-btm.txt`,
-  `07-localnet.txt`, `08-localnet.txt`, `09-btm.txt`, screenshots).
-- **`/etc/lem-installer-test` exists** (root-owned, created by hand in step 2, see deviation D1). It
-  must be removed in step 15: `sudo rm /etc/lem-installer-test`.
-- In `lemcheck`: Terminal is off under Developer Tools (step 5); `tmux` has Desktop, Documents and
-  Downloads allowed; `lem` is on under Local Network. All per-user, all go with the account. Nothing
-  was added to Full Disk Access.
-- `lemcheck` also has a clone of the repository (`~/lem`, worktree `~/lem-gate`) and Claude Code;
-  they go with the account.
+- `lemcheck` is deleted with its home folder (after D12); the machine is removed in the dashboard;
+  `/etc/lem-installer-test` and `/Users/Shared/lem-check-*` are gone. Nothing of Lem is in the
+  owner's account, and BTM holds no `gg.lem` entry.
+- Kept on the owner's machine, not committed: `~/lem-check-report.tgz` (the report, steps 00 to 13,
+  `12-sigquit-stacks.txt`, the uninstall log, `server.log`, `notes.txt`) and `~/lem-check-extras/`
+  (screenshots 03 to 08, the BTM dumps 04, 09 and 15, the nehelper logs 07 and 08).
 
-## Results, steps 0 to 14
+## Results, steps 0 to 15
 
 | Step | Result |
 |---|---|
@@ -54,6 +43,7 @@ Mac is in now, and what is left. Once step 15 is done its results go into
 | 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the agent **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (Q4: see F9) |
 | 13 | as expected, with D10: `Lem is uninstalled.`; no jobs, plists, `~/.local/lib/lem`, `~/.local/bin/lem`; state kept; Lem's tmux server gone; Login Items no longer lists `lem` or `tmux`, at once (no new login) |
 | 14 | report packed: `/Users/Shared/lem-check-report.tgz` (652 KB) |
+| 15 | as expected, with D12: `id lemcheck` → no such user; no Lem files, LaunchAgents or logs in the owner's account; **BTM `gg.lem` count 0** (macOS did not keep the deleted user's background items, §6.7); `/etc/lem-installer-test` removed. `sysadminctl -deleteUser` left part of the home folder behind (D12). Full Disk Access had nothing of Lem's; the dashboard check was not reported |
 
 ## Findings (for ADR-0008)
 
@@ -152,17 +142,21 @@ Mac is in now, and what is left. Once step 15 is done its results go into
 - **D11 (step 12).** Not in the checklist: `kill -QUIT` on the hung agent, to get its stacks and to
   let launchd show the respawn behaviour the step expects.
 
-## What is left: step 15 (owner, admin account)
+- **D12 (step 15).** `sudo sysadminctl -deleteUser lemcheck` logged "Removing lemcheck's home" but
+  left `/Users/lemcheck` with most of its content (owned by the bare uid 502); `sudo rm -rf` then
+  left `Desktop`, `Documents` and `Library`, which root cannot enter without Full Disk Access. It
+  went once Terminal had Full Disk Access (granted, used, revoked). Fix: step 15 should say so, and
+  end with `ls -d /Users/lemcheck`. Also: long blocks pasted into a narrow Terminal wrapped and
+  split commands; keep step 15's lines short, one command per line.
 
-Log `lemcheck` out, then from the admin account run the checklist's step 15 as written, plus:
+## Follow-ups
 
-- `sudo rm /etc/lem-installer-test` (D1), and add `/etc/lem-installer-test` to the residue check.
-- Note the BTM count in the residue check: whether macOS keeps the deleted user's `gg.lem` entries
-  (§6.7).
-
-Then move these results, with step 15's, into `docs/adr/0008-implementation-notes.md`, and turn
-F7 and F8 into issues: F8 blocks the revoked-agent behaviour ADR-0008 relies on; F7 decides how
-the Login Items toggle is handled (N4).
+- Turn F7 and F8 into issues: F8 blocks the revoked-agent behaviour ADR-0008 relies on; F7 decides
+  how the Login Items toggle is handled (N4). F1 to F6, F9 and F10 are smaller.
+- Fix `manual-checks.md` with D1 to D12.
+- Not covered by this run: LAN-direct connections (the phone was on mobile data), the "Don't
+  Allow" path of the Files and Folders dialogs (answered Allow), and whether F8 also hangs an
+  update with an attached terminal.
 
 ### How steps 9 to 14 were run
 

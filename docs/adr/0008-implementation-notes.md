@@ -338,10 +338,36 @@ are untouched.
 
 ## Owner's checks on a real Mac
 
-**To be filled in before this merges:** the date, the Mac and macOS version, the run ID and
-commit of `docs/macos/manual-checks.md` step 1, and per step "as expected" or what differed, with
-the dialogs' wording (Background Items Added, Gatekeeper, Files and Folders, Local Network).
+Run of 2026-12-01: an Apple M3 Max on macOS 26.3.1 (25D771280a), SIP and FileVault on; commit
+`refactor/platform` `6ca14591a011bfffb6569b06704579ced7316570`, `macos-installer.yml` run
+46599556407; a throwaway standard account `lemcheck`; the other device a phone on mobile data, so
+every connection was relay-only. All steps 0 to 15 ran. Full results, dialogs' wording, deviations
+and evidence: [`docs/macos/owner-checks-2026-12-01.md`](../macos/owner-checks-2026-12-01.md).
 
-**In progress:** the run of 2026-12-01 (M3 Max, macOS 26.3.1, `refactor/platform` `6ca1459`, run
-46599556407) has steps 0 to 8 done, with six findings (F1 to F6) and eight checklist fixes (D1 to
-D8). Results, the Mac's state and how to carry on: `docs/macos/owner-checks-2026-12-01.md`.
+**As expected:** the `curl | sh` install, verification and enrollment (3); BTM entries and Login
+Items (4, without the `visible` flag); a terminal and an app from another device (6, 7); update and
+rollback, tmux kept (8); logout and login (10); reboot with FileVault, down until the user logs in,
+new boot session and socket (11); the detached uninstall typed in a Lem terminal, Login Items
+emptied at once (13); no residue, and BTM keeps no entry for the deleted user (15).
+
+**Dialogs:** "App Background Activity — “lem” can run in the background" (not "Background Items
+Added"), at install and again at every update and rollback; Gatekeeper "“lem” Not Opened" from
+Finder only; "“tmux” would like to access files in your Desktop folder" (and Downloads); Local
+Network asked once, at install, shown as "lem" and keyed on the code-signing identifier `a.out`.
+
+**Findings:**
+
+- **F8 (blocker):** a revoked agent with an attached terminal never exits: shutdown waits on the
+  `tmux attach` child, which waits for its tty output to drain.
+- **F7:** turning `lem` off in Login Items is invisible to `launchctl print-disabled`, and the next
+  `lem update` starts the agent again while System Settings shows it off (N4's assumption fails).
+- **F1:** a quarantined ad-hoc `lem` run from a shell is not assessed by Gatekeeper on macOS 26;
+  only a Finder launch is blocked (P1.10, §3.3).
+- **F2, F3:** the notification's wording changed, and it repeats on every update and rollback,
+  likely because the agent's path is versioned.
+- **F4:** Local Network is asked at install (Q9: users see "lem").
+- **F5, F6, F9, F10:** a silent update health check; a resume message naming the wrong direction;
+  a revoked agent respawning every 30 s with 2 log lines (Q4); `lem status` printing a stale PID.
+
+The checklist needs twelve fixes (D1 to D12), the first a blocker: the release server needs
+`/etc/lem-installer-test`. **Recommendation (the owner decides): keep the gate closed until F8 is fixed and F7 decided.**
