@@ -43,10 +43,10 @@ production releases, which this build refuses. Therefore:
 | 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` | §6.5, P1.10 |
 | 7 | an app from another device; no second Local Network question | §6.11, Q9, P1.10 |
 | 8 | update and rollback in a real login session; whether the Local Network question returns | §6.7, §6.11 |
-| 9 | Login Items: what it lists; a job turned off there shows in `launchctl print-disabled`; the error `lem` gives then | §6.11, phase 2 N4 |
+| 9 | Login Items: what it lists; how a job turned off there shows (BTM's Disposition, not `launchctl print-disabled`); what `lem update` does then (F7) | §6.11, phase 2 N4 |
 | 10 | logout and login: both jobs come back, terminals do not | §6.3, P1.10 |
 | 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
-| 12 | a revoked agent under launchd (Q4: how noisy is the respawn) | §6.7, Q4 |
+| 12 | a revoked agent with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
 | 13 | `lem uninstall` typed in a Lem terminal (the detached re-run); what Login Items keeps after it | §6.7, phase 2 |
 
 ## How to run it
@@ -443,10 +443,22 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/09-off.txt
 ```
 
-**Expect** (what phase 2 assumed and could not observe): `print-disabled` lists
-`"gg.lem.agent" => disabled`; whether the running agent was stopped by the toggle (note it); the
-update fails its start, says the job is turned off in Login Items and how to turn it on, and rolls
-back to 0.1.0. Record the exact words.
+The toggle shows in BTM, not in `print-disabled` (run of 2026-12-01). While `lem` is off, in
+**your own (admin) account**, record its entry:
+
+```zsh
+setopt interactivecomments
+sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.agent' > ~/lem-check-09-btm-off.txt
+grep -i disposition ~/lem-check-09-btm-off.txt
+```
+
+**Expect** (what phase 2 assumed): whether the running agent was stopped by the toggle (note it);
+BTM's Disposition for `gg.lem.agent` reads `disallowed`; the update fails its start, says the job
+is turned off in Login Items and how to turn it on, and rolls back to 0.1.0. Record the exact
+words. **Known (F7, open):** on 2026-12-01 the update *succeeded* (0.1.0 → 0.2.0) and started the
+agent while Login Items still showed `lem` off; if it does again, record it, and the next block
+takes the Mac back to 0.1.0. Note whether macOS showed a notification at the update (App
+Background Activity), yes or no.
 
 Turn `lem` back **on** in Login Items, then:
 
@@ -457,12 +469,20 @@ L=~/.local/bin/lem
 {
   launchctl print-disabled "gui/$(id -u)" | grep gg.lem
   launchctl list | grep gg.lem
-  $L update --from ~/lem-check/releases/v0.2.0; echo "update: exit $?"
+  # Back to 0.1.0 for step 10: a rollback if the update while off succeeded (F7),
+  # else the update to 0.2.0 that must succeed now, then the rollback.
+  if $L status | grep -q '(version 0.2.0'; then
+    $L update --rollback; echo "rollback: exit $?"
+  else
+    $L update --from ~/lem-check/releases/v0.2.0; echo "update: exit $?"
+    $L update --rollback; echo "rollback: exit $?"
+  fi
   $L status
 } 2>&1 | tee ~/lem-check/report/09-on.txt
 ```
 
-**Expect:** `=> enabled` (or no line); the update to 0.2.0 now succeeds and the agent is connected.
+**Expect:** `=> enabled` (or no line); each update or rollback exits 0, the Mac is on 0.1.0, and
+the agent is connected. Note whether macOS showed a notification at each, yes or no.
 If `gg.lem.agent` is not loaded and the update fails, run
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/gg.lem.agent.plist` and note that it was
 needed.
@@ -523,8 +543,10 @@ start, no error about the socket. In the browser, **Create terminal** works.
 
 ## 12. [lemcheck] A revoked agent under launchd
 
-On the other device, open this Mac and **Remove machine** (this revokes it). Then on the Mac, for
-about two minutes:
+On the other device, open this Mac, **Create terminal** and keep it open and attached (a revoked
+agent with an attached terminal is the case that hung on 2026-12-01, F8). Then, in the dashboard,
+**Remove machine** (this revokes it). The terminal on the other device ends at once. Then on the
+Mac, for about two minutes:
 
 ```zsh
 setopt interactivecomments
@@ -538,19 +560,58 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/12-revoked.txt
 ```
 
-**Expect:** `gg.lem.agent` without a PID and last status `3`, respawned by launchd about every
-30 seconds (ADR-0008 §12 Q4: is that noise acceptable?); `lem status` shows `gg.lem.agent:
-loaded, not running (last exit status 3)` and `REMOVED by its owner`; the state directory holds a
-`revoked` file. Note anything macOS showed (a notification, a crash report dialog).
+**Expect:** within seconds of the removal the agent exits with status 3 and boots its own job out
+(ADR-0008 §12 Q4, F9): from the first `launchctl list` on, **no** `gg.lem.agent` row (no respawn
+every 30 s), while `gg.lem.tmux` keeps running; the log ends with `this machine was removed by its
+owner` and `gg.lem.agent booted out`, with nothing after; `lem status` shows `gg.lem.agent: not
+loaded`, `agent: not running (pid N was the last run's)` and `REMOVED by its owner`; the state
+directory holds a `revoked` file. Note anything macOS showed (a notification, a crash report
+dialog).
+
+If `launchctl list` still shows `gg.lem.agent` **with a PID** a minute after the removal, the agent
+is hung in its shutdown (F8 again). Take its goroutine stacks before anything else, then let
+launchd go on:
+
+```zsh
+setopt interactivecomments
+pid=$(launchctl list | awk '$3 == "gg.lem.agent" { print $1 }'); echo "pid $pid"
+ps -ax -o pid,ppid,stat,command | awk -v p="$pid" '$1 == p || $2 == p'
+kill -QUIT "$pid"; sleep 2
+tail -n 600 ~/.local/state/lem/agent.log > ~/lem-check/report/12-sigquit-stacks.txt
+```
+
+Then enrol the Mac again, as the re-enrol instruction says (the removed machine's agent stopped
+itself; `lem enroll` must start it again, while a job turned off in Login Items would stay off).
+Approve the code on the other device as in step 3:
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH
+L=~/.local/bin/lem
+{
+  ls -l ~/.local/lib/lem/agent-stopped-itself
+  mv ~/.local/state/lem ~/.local/state/lem.removed
+  $L enroll; echo "enroll: exit $?"
+  sleep 15; launchctl list | grep gg.lem; $L status
+  ls -l ~/.local/lib/lem/agent-stopped-itself
+} 2>&1 | tee ~/lem-check/report/12-reenrol.txt
+```
+
+**Expect:** the marker is listed before the enrolment and gone after it; `lem enroll` ends with
+`Started the agent (gg.lem.agent): it had stopped itself when this machine was removed.`; the job
+runs with a PID, `lem status` shows the agent connected, and the Mac shows online in the
+dashboard (a new machine), with nothing else typed.
 
 ## 13. [lemcheck] Uninstall typed in a Lem terminal
 
-Open a pane of Lem's own terminal server from Terminal.app, and type the uninstall there, as a user
-would in a browser terminal:
+The agent runs again, enrolled anew in step 12, and Lem's terminal server still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
+would in a browser terminal. The pane's output also goes to a file: the pane and the whole server
+are gone before anything could read them afterwards (on 2026-12-01 the pane was driven with
+`tmux send-keys` and its text was lost, D10).
 
 ```zsh
 export PATH=/opt/homebrew/bin:$PATH
-tmux -S ~/.local/lib/lem/run/tmux.sock new-session -s check
+tmux -S ~/.local/lib/lem/run/tmux.sock new-session -s check \; pipe-pane -o 'cat >> ~/lem-check/report/13-pane.txt'
 ```
 
 In that pane:
@@ -560,7 +621,8 @@ In that pane:
 ```
 
 **Expect:** it says the uninstall continues outside this terminal, detached, and prints a
-`tail -f ~/Library/Logs/lem-uninstall-….log` line; then the pane (and the tmux client) ends.
+`tail -f ~/Library/Logs/lem-uninstall-….log` line; then the pane (and the tmux client) ends. The
+same text is in `~/lem-check/report/13-pane.txt`.
 Back in Terminal.app:
 
 ```zsh
@@ -596,12 +658,27 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
    Access**. If `tmux` (or `lem`, `bash`, `zsh`) was added during these checks, select it and
    remove it with **−**. (Files and Folders and Local Network answers were `lemcheck`'s own.)
 2. Delete the account and its home folder (deleting it also removes its Login Items, logs,
-   LaunchAgents and privacy answers):
+   LaunchAgents and privacy answers). Paste one line at a time: long blocks pasted into a narrow
+   Terminal wrap and split commands.
 
    ```zsh
    setopt interactivecomments
    sudo sysadminctl -deleteUser lemcheck
+   ls -d /Users/lemcheck
    ```
+
+   On 2026-12-01 `sysadminctl` said it removed the home folder and left most of it (D12). If `ls`
+   still lists `/Users/lemcheck`, root cannot enter its `Desktop`, `Documents` and `Library`
+   without Full Disk Access: in **System Settings > Privacy & Security > Full Disk Access**, turn
+   on **Terminal** (add it with **+** if it is not listed), quit and reopen Terminal, then:
+
+   ```zsh
+   sudo rm -rf /Users/lemcheck
+   ls -d /Users/lemcheck
+   ```
+
+   `ls` must say "No such file or directory". Then turn Terminal's Full Disk Access **off** again
+   (or remove it with **−**) if it was not on before.
 
 3. Copy the report out (lemcheck owns it and /Users/Shared is sticky, so removing it needs sudo) and remove the kit:
 
@@ -623,18 +700,24 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
    ```zsh
    setopt interactivecomments
    id lemcheck
-   ls -d /Users/lemcheck /Users/Shared/lem-check-kit /Users/Shared/lem-check-report.tgz /etc/lem-installer-test
-   ls -d ~/.local/lib/lem ~/.local/bin/lem ~/.local/state/lem ~/.config/lem
-   ls ~/Library/LaunchAgents ~/Library/Logs 2>/dev/null | grep -c -e '^gg\.lem\.' -e '^lem-'
+   ls -d /Users/lemcheck
+   ls -d /Users/Shared/lem-check-kit
+   ls -d /Users/Shared/lem-check-report.tgz
+   ls -d /etc/lem-installer-test
+   ls -d ~/.local/lib/lem ~/.local/bin/lem
+   ls -d ~/.local/state/lem ~/.config/lem
+   ls ~/Library/LaunchAgents | grep -c '^gg\.lem\.'
+   ls ~/Library/Logs | grep -c '^lem-'
    sudo sfltool dumpbtm | grep -c 'gg\.lem'
    ```
 
-   The third and fourth lines check that nothing of Lem reached **your** account. If the BTM count is not 0,
+   The `~` lines check that nothing of Lem reached **your** account. If the BTM count is not 0,
    macOS kept the deleted user's background items: note the count and send the `grep -B4 -A14`
    lines; that is a finding for ADR-0008 §6.7, not something to fix by `sfltool resetbtm` (which
    resets every app's items, for every user).
 
-6. In the dashboard, the removed machine stays listed as removed.
+6. In the dashboard, the removed machine stays listed as removed. **Remove machine** on the one
+   enrolled again in step 12 too (uninstall does not revoke it).
 
 ## Bail-out
 
@@ -657,14 +740,15 @@ else. Skip the parts that do not apply.
 
 ## What to send back
 
-`~/lem-check-report.tgz` and any screenshots, plus a few lines on:
+`~/lem-check-report.tgz`, `~/lem-check-09-btm-off.txt` (step 9) and any screenshots, plus a few
+lines on:
 
 1. the commit and run of step 1 (`report/01-kit.txt`);
 2. the text of each dialog and notification: App Background Activity (3, 8), Gatekeeper (5),
    Files and Folders (6), Local Network (3, 7, 8): which name each gave, and whether 8 asked again;
 3. per step, "as expected" or what differed; and the residue check's output (15).
 
-Then `rm ~/lem-check-report.tgz`.
+Then `rm ~/lem-check-report.tgz ~/lem-check-09-btm-off.txt`.
 
 The findings go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac"), and
 each [A] they settle in ADR-0008 becomes a verified mark. The gate opens only after that.

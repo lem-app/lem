@@ -346,6 +346,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		// Start limits apply to manual starts too: an old agent that hit
 		// its limit would make the restart onto the fix fail (S-2).
 		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		s.agentStarting()
 		if err := in.Systemd.Restart(s.ctx, agentUnit); err != nil {
 			return s.rollback(f, "restarting "+agentUnit+" failed: "+err.Error(), false)
 		}
@@ -476,6 +477,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		var startErr error
 		if !in.Layout.darwin() || s.agentPlistPlaced() {
 			_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+			s.agentStarting()
 			startErr = in.Systemd.Start(s.ctx, agentUnit)
 		}
 		what := s.rec.Result + " (" + reasonOf(err) + ")"
@@ -514,6 +516,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	var herr error
 	if !in.Layout.darwin() || s.agentPlistPlaced() {
 		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		s.agentStarting()
 		if err := in.Systemd.Start(s.ctx, agentUnit); err != nil {
 			return err
 		}

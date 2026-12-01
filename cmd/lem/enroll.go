@@ -81,8 +81,32 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "%s\n", afterEnrollHint(layoutFrom(environment())))
+	sayTo(stdout, "%s\n", afterEnroll(layoutFrom(environment())))
 	return 0
+}
+
+// startAgentJob starts the agent's job (macOS: bootstraps its placed
+// plist). Tests replace it.
+var startAgentJob = func(l install.Layout) error {
+	return newSupervisor(execRunner{}, l).Start(context.Background(), install.AgentLabel+".plist")
+}
+
+// afterEnroll is what lem enroll does and says once enrolled. On macOS a
+// job the revoked agent booted out itself (install.StoppedItself) is
+// started again, as KeepAlive's respawn picked up a new enrollment before
+// F9; a job the user turned off in Login Items (plist placed, not loaded,
+// no marker) is left alone. Otherwise it prints what to run next.
+func afterEnroll(l install.Layout) string {
+	plist := filepath.Join(l.UnitDir(), install.AgentLabel+".plist")
+	if fi, err := os.Stat(plist); err == nil && fi.Mode().IsRegular() && install.StoppedItself(l) {
+		_ = install.ClearStoppedItself(l)
+		if err := startAgentJob(l); err != nil {
+			_ = install.MarkStoppedItself(l) // lem install or update starts it
+			return fmt.Sprintf("Starting the agent failed (%v). Start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
+		}
+		return "Started the agent (" + install.AgentLabel + "): it had stopped itself when this machine was removed."
+	}
+	return afterEnrollHint(l)
 }
 
 // afterEnrollHint is what to run next, verbatim: on a machine lem install

@@ -107,6 +107,8 @@ type Manager struct {
 	trans   map[string]*http.Transport          // app id -> transport
 	gone    map[string]bool                     // stopped terminals and deleted apps: no new stream
 	closed  bool
+	// closeWait bounds Close's wait for the attachments' releases.
+	closeWait time.Duration
 
 	jMu       sync.Mutex
 	seenOpens map[string]bool // permit|resource whose app.open admission is journalled
@@ -133,6 +135,10 @@ type hooks struct {
 	afterAdmitApp    func()                // between admission and registration of an app stream
 	release          func()                // at the start of an attachment's release
 }
+
+// closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
+// takes at most to kill an attach client.
+const closeWait = 10 * time.Second
 
 var errKilled = errors.New("resources: killed (test hook)")
 
@@ -185,6 +191,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,
 		origins:   cfg.Origins,
+		closeWait: closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
@@ -521,7 +528,17 @@ func (m *Manager) Close() {
 		go func() { defer wg.Done(); f() }()
 	}
 	wg.Wait()
-	m.attWG.Wait()
+	// Bounded (owner's checks 2026-12-01, F8): an attach client that cannot
+	// be reaped must not keep a revoked agent from exiting. Every stream is
+	// closed and every client killed by now, and update refuses a release's
+	// write once closed is set.
+	released := make(chan struct{})
+	go func() { m.attWG.Wait(); close(released) }()
+	select {
+	case <-released:
+	case <-time.After(m.closeWait):
+		log.Printf("resources: closing without the release of every terminal attachment after %v", m.closeWait)
+	}
 	if m.cfg.Journal != nil {
 		m.cfg.Journal.Close()
 	}
