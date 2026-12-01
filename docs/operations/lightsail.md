@@ -21,8 +21,8 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
     It sees every Lightsail charge, the transfer overage included, whatever the tags say, and so
     also the account's other Lightsail use. **Owner decision, 2026-11-29:** the account's other
     project runs one Lightsail instance in us-west-2, so `lem-lightsail` is $45 and counts both
-    (Lem's $12 of instances plus that one and some overage); the tag budget stays $30. Step 1's
-    check still runs, and anything beyond that one known instance stops it;
+    (Lem's $14 of instances, $12 before the TURN instance moved to `micro_3_0` on 2026-12-01,
+    plus that one and some overage); the tag budget stays $30. Step 1's check still runs, and anything beyond that one known instance stops it;
   - **the guard: Cost Anomaly Detection** on the account's AWS-services monitor, mailing a daily
     summary (free). It catches spend that escapes both budgets, after its 10 days of history, up to
     24 hours after the usage. It does not analyse Route 53;
@@ -58,13 +58,13 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 | 3 | Lightsail contact method | email | us-west-2 | one per region, shared with any other Lightsail use there | 0 |
 | 4 | Lightsail key pair | `lem-owner` | us-west-2 | the owner's RSA public key, imported; tagged | 0 |
 | 5 | Lightsail instance (CP) | `lem-cp` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; blueprint `ubuntu_24_04`; IPv4 only; tagged | 7.00 |
-| 6 | Lightsail instance (TURN) | `lem-turn` | us-west-2a | bundle `nano_3_0`: 512 MB RAM, 2 vCPU, 20 GB SSD, 1 TB transfer; IPv4 only; tagged | 5.00 |
+| 6 | Lightsail instance (TURN) | `lem-turn-2` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; IPv4 only; tagged (see below: why not `nano_3_0`, and why the `-2`) | 7.00 |
 | 7 | Static IPv4 | `lem-cp-ip` → `lem-cp` | us-west-2 | attached (static IPs take no tags) | 0 (attached) |
-| 8 | Static IPv4 | `lem-turn-ip` → `lem-turn` | us-west-2 | attached | 0 (attached) |
+| 8 | Static IPv4 | `lem-turn-ip` → `lem-turn-2` | us-west-2 | attached | 0 (attached) |
 | 9 | Lightsail metric alarm | `lem-cp-network-out` | us-west-2 | `NetworkOut` ≥ 1 GB per 5 min, 2 of 3 periods → email | 0 |
-| 10 | Lightsail metric alarm | `lem-turn-network-out` | us-west-2 | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
+| 10 | Lightsail metric alarm | `lem-turn-2-network-out` | us-west-2 | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
 | 11 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from the owner's /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
-| 12 | Instance firewall (IPv4) | `lem-turn` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
+| 12 | Instance firewall (IPv4) | `lem-turn-2` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
 | 13 | Instance metadata options | both | — | IMDSv2 required, hop limit 1 (containers cannot reach it) | 0 |
 | 14 | Automatic snapshots | `lem-cp` | — | daily at 09:00 UTC, the 7 newest kept (Lightsail's rule); deleted with the instance | 1-2 |
 | 15 | Weekly manual snapshot | `lem-cp-weekly-<date>` | us-west-2 | a copy of the newest automatic snapshot every Sunday, the 4 newest kept ([`backup-restore.md`](backup-restore.md)) | 0.50-1 |
@@ -75,8 +75,20 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 | 20 | Route 53 health check | `lem-turn-tls` | global | TCP `turn.lem.gg:443`, every 30 s, 3 failures; tagged | 0.50-0.75 |
 | 21 | Route 53 health check | `lem-turn-warning` | global | TCP `<TURN static IP>:9201`, every 30 s, 3 failures; tagged | 0.50-0.75 |
 | 22 | CloudWatch alarms | `lem-app-https`, `lem-turn-tls`, `lem-turn-warning` | us-east-1 | `AWS/Route53 HealthCheckStatus` Minimum < 1 for 2 of 2 minutes → `lem-alerts`; tagged | 0.30 |
-| — | The 900 GB transfer stop | on `lem-turn` | — | not an AWS resource: the TURN host's self-check (`LEM_BYTE_STOP_GB=900`, `deploy/bin/lem-selfcheck`) | 0 |
-| | **Total** | | | plus the zone's own $0.50, which already exists | **≈ 16.50-19.30** |
+| — | The 1800 GB transfer stop | on `lem-turn-2` | — | not an AWS resource: the TURN host's self-check (`LEM_BYTE_STOP_GB=1800` in its `lem.env`: `micro_3_0` includes 2 TB a month; `lem.env.example`'s 900 is for a 1 TB instance; `deploy/bin/lem-selfcheck`) | 0 |
+| | **Total** | | | plus the zone's own $0.50, which already exists | **≈ 18.50-21.30** |
+
+**The TURN instance is `lem-turn-2`, a `micro_3_0`** (owner decision, 2026-12-01). The first TURN
+instance, `lem-turn` on `nano_3_0` (512 MB, of which 412 MB usable, no swap), ran out of memory
+during apt jobs (alarms 2026-11-30 and 2026-12-01), so it was rebuilt on the 1 GB bundle as
+[`backup-restore.md`](backup-restore.md) "Rebuilding the TURN instance" does it: a new instance
+under a new name, `lem-turn-ip` moved to it, the old one and its `lem-turn-network-out` alarm
+deleted. The `-2` is only that new name; the static IP, the DNS name `turn.lem.gg`, the compose
+project `lem-turn` and its containers (`lem-turn-coturn-1`, ...) and the health checks
+`lem-turn-tls` and `lem-turn-warning` kept theirs. It costs $2 more than ADR-0006 §3's $5 plan
+(the "$7 plan if 512 MB is short" that row foresaw), and its 2 TB of transfer doubles the byte
+stop to 1800 GB. A fresh deployment can create it as `lem-turn-2` directly (step 2), or as any
+other name, if every command below that names it is changed with it.
 
 HTTPS is a Route 53 "optional feature" (+$1.00 for an AWS endpoint, +$2.00 otherwise, on the
 $0.50/$0.75 base: https://aws.amazon.com/route53/pricing/). Whether a Lightsail static IP counts as
@@ -129,7 +141,8 @@ Check the bundles (prices and sizes change rarely, but check):
 aws lightsail get-bundles --query "bundles[?bundleId=='micro_3_0' || bundleId=='nano_3_0'].[bundleId,price,ramSizeInGb,diskSizeInGb,transferPerMonthInGb]" --output table
 ```
 
-Expected: `micro_3_0` 7.0, 1.0, 40, 2048; `nano_3_0` 5.0, 0.5, 20, 1024. If an id differs, pick
+Expected: `micro_3_0` 7.0, 1.0, 40, 2048 (both instances); `nano_3_0` 5.0, 0.5, 20, 1024 (the first
+TURN instance's, too small: see above). If an id differs, pick
 the bundle with exactly those figures (IPv4 included, not an `_ipv6_` bundle).
 
 ## 1. Cost guards and contacts
@@ -158,7 +171,7 @@ aws ce get-dimension-values --dimension SERVICE --search-string Lightsail \
 
 **The known case** (owner decision, 2026-11-29): the account's other project runs one Lightsail
 instance in us-west-2. The budget below therefore counts it too and is set to $45: Lem's two
-instances ($12), that instance, and room for overage. **Anything else** (another instance, another
+instances ($14), that instance, and room for overage. **Anything else** (another instance, another
 region, a database, a bucket, spend the known instance does not explain): stop and report it to the
 owner. Do not guess whose it is or create the budget; the owner decides. On a macOS workstation,
 `date -d` is GNU's: use `gdate` or type the two dates.
@@ -237,10 +250,9 @@ aws lightsail import-key-pair --key-pair-name lem-owner --public-key-base64 file
 aws lightsail get-key-pair --key-pair-name lem-owner --query 'keyPair.fingerprint'
 
 # once each (check: aws lightsail get-instances --query 'instances[].name')
-for i in cp turn; do
-  bundle=micro_3_0; [ "$i" = turn ] && bundle=nano_3_0
-  aws lightsail create-instances --instance-names "lem-$i" --availability-zone us-west-2a \
-    --blueprint-id ubuntu_24_04 --bundle-id "$bundle" --key-pair-name lem-owner \
+for name in lem-cp lem-turn-2; do       # both micro_3_0 (the TURN instance: see "The resources at a glance")
+  aws lightsail create-instances --instance-names "$name" --availability-zone us-west-2a \
+    --blueprint-id ubuntu_24_04 --bundle-id micro_3_0 --key-pair-name lem-owner \
     --ip-address-type ipv4 --tags key=project,value=lem
 done
 aws lightsail get-instances --query 'instances[].[name,state.name,bundleId,ipAddressType]' --output table
@@ -281,10 +293,12 @@ report of Lem's tagged share; the guards are step 1's.
 ## 3. Static IPs, instance metadata, transfer alarms
 
 ```sh
-for i in cp turn; do
-  aws lightsail allocate-static-ip --static-ip-name "lem-$i-ip"                                    # once
-  aws lightsail attach-static-ip --static-ip-name "lem-$i-ip" --instance-name "lem-$i"             # re-runnable
-  aws lightsail update-instance-metadata-options --instance-name "lem-$i" \
+# static IP, then its instance (the TURN instance's name differs: lem-turn-2)
+for pair in lem-cp-ip:lem-cp lem-turn-ip:lem-turn-2; do
+  ip=${pair%%:*} name=${pair#*:}
+  aws lightsail allocate-static-ip --static-ip-name "$ip"                                          # once
+  aws lightsail attach-static-ip --static-ip-name "$ip" --instance-name "$name"                    # re-runnable
+  aws lightsail update-instance-metadata-options --instance-name "$name" \
     --http-tokens required --http-endpoint enabled --http-put-response-hop-limit 1                 # re-runnable
 done
 CP_IP=$(aws lightsail get-static-ip --static-ip-name lem-cp-ip --query staticIp.ipAddress --output text)
@@ -298,7 +312,7 @@ alarm() { # instance threshold-bytes (put-alarm is re-runnable: it replaces the 
     --contact-protocols Email --notification-triggers ALARM OK --notification-enabled
 }
 alarm lem-cp 1000000000
-alarm lem-turn 3000000000
+alarm lem-turn-2 3000000000
 ```
 
 The transfer alarms go up as soon as the instances exist: traffic, and cost, can start before DNS.
@@ -317,7 +331,7 @@ aws lightsail put-instance-public-ports --instance-name lem-cp --port-infos '[
   {"fromPort":80,"toPort":80,"protocol":"tcp","cidrs":["0.0.0.0/0"]},
   {"fromPort":443,"toPort":443,"protocol":"tcp","cidrs":["0.0.0.0/0"]}]'
 
-aws lightsail put-instance-public-ports --instance-name lem-turn --port-infos '[
+aws lightsail put-instance-public-ports --instance-name lem-turn-2 --port-infos '[
   {"fromPort":22,"toPort":22,"protocol":"tcp","cidrs":["'"$OWNER_IP"'/32"],"cidrListAliases":["lightsail-connect"]},
   {"fromPort":80,"toPort":80,"protocol":"tcp","cidrs":["0.0.0.0/0"]},
   {"fromPort":443,"toPort":443,"protocol":"tcp","cidrs":["0.0.0.0/0"]},
@@ -325,7 +339,7 @@ aws lightsail put-instance-public-ports --instance-name lem-turn --port-infos '[
   {"fromPort":49160,"toPort":49999,"protocol":"udp","cidrs":["0.0.0.0/0"]},
   {"fromPort":9201,"toPort":9201,"protocol":"tcp","cidrs":["0.0.0.0/0"]}]'
 
-for i in cp turn; do aws lightsail get-instance-port-states --instance-name "lem-$i" --output table; done
+for name in lem-cp lem-turn-2; do aws lightsail get-instance-port-states --instance-name "$name" --output table; done
 ```
 
 What each port is: CP 80 redirects `app.lem.gg` to HTTPS and answers nothing else; CP 443 is nginx
