@@ -198,6 +198,12 @@ export async function runOperation(
  * resource must be listed; a deleted app gone; a stopped terminal no
  * longer running. Resolves true once it does, false after `tries` reads
  * without it: the caller must then not present the list as current.
+ *
+ * A terminal still "starting" or "stopping" is not the result yet: the
+ * agent writes that state ahead of tmux and the final one after it, and a
+ * snapshot its debounce timer sends in between lists the row half-done.
+ * The list the caller then shows would keep that state, as nothing reads
+ * it again (the e2e createTerminal stall, PR #131's chromium lane).
  */
 export async function awaitInventory(
   api: Pick<Api, 'resources'>,
@@ -211,12 +217,13 @@ export async function awaitInventory(
   for (let i = 0; i < tries; i++) {
     try {
       const r = (await api.resources(machineId)).resources.find((x) => x.ref.id === id);
+      const settling = r !== undefined && 'state' in r && (r.state === 'starting' || r.state === 'stopping');
       const done =
         doc.kind === 'app.delete'
           ? r === undefined
           : doc.kind === 'terminal.stop'
-            ? r === undefined || ('state' in r && r.state !== 'running')
-            : r !== undefined;
+            ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
+            : r !== undefined && !settling;
       if (done) return true;
     } catch {
       // Not reported yet, or a blip: read again.

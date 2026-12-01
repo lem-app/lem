@@ -23,6 +23,7 @@ import {
   listenerApproval,
   runOperation,
   terminalCreate,
+  terminalStop,
 } from './operations';
 import type { OperationResult, Signaling } from './signaling';
 import type { OperationDoc } from './types';
@@ -368,6 +369,45 @@ describe('awaitInventory', () => {
       ),
     ).toBe(true);
     expect(a.reads()).toBe(3);
+  });
+
+  // The agent writes a new terminal as "starting" before tmux and as
+  // "running" after; a snapshot sent in between (its debounce timer fired
+  // then) lists the row half-done. Seen in PR #131's chromium lane: the CP
+  // served the row as "starting", the list stopped being read, and the row
+  // never said "running". Likewise "stopping" before "stopped".
+  it('a terminal listed mid-operation ("starting", "stopping"): waits for its final state', async () => {
+    const views = (states: string[]) => {
+      let n = 0;
+      return {
+        reads: () => n,
+        resources: async () =>
+          ({
+            ...list([]),
+            resources: [
+              {
+                ref: { kind: 'terminal', id: trm },
+                label: 'x',
+                state: states[Math.min(n++, states.length - 1)],
+              },
+            ],
+          }) as never,
+      };
+    };
+    const created = views(['starting', 'starting', 'running']);
+    expect(
+      await awaitInventory(
+        created,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        { kind: 'terminal', id: trm },
+        { delayMs: 1 },
+      ),
+    ).toBe(true);
+    expect(created.reads(), 'a "starting" row is not the created terminal yet').toBe(3);
+    const stopped = views(['running', 'stopping', 'stopped']);
+    expect(await awaitInventory(stopped, 'm_1', terminalStop(trm), undefined, { delayMs: 1 })).toBe(true);
+    expect(stopped.reads(), 'a "stopping" row is not the stopped terminal yet').toBe(3);
   });
 
   it('a deleted app: waits until it is gone, and gives up after its tries', async () => {
