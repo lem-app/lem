@@ -328,6 +328,8 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
+      # 1: O-18's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
+      E2E_FULL: ${E2E_FULL:-}
       # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
     # Read-write: the enrolment FIFO and the harness requests are there.
@@ -348,6 +350,8 @@ services:
     image: lem-e2e/probe:${E2E_TAG:?}
     profiles: [ "run" ]
     environment:
+      # 1: TestApp relays 100 MB each way; else 10 MB (e2e/README.md).
+      E2E_FULL: ${E2E_FULL:-}
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
       # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
       LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}

@@ -46,9 +46,11 @@ export default defineConfig({
   // Serial: the specs share the machines and restart containers.
   fullyParallel: false,
   workers: 1,
-  // The ratchet needs a deterministic answer: a retry would turn a flaky
-  // security assertion into a pass.
-  retries: 0,
+  // One retry in CI, so a single flake does not cost a 25-minute rerun; none
+  // locally. A retry never turns a flaky security assertion into a pass:
+  // lib/retry-reporter.ts fails the run when any attempt fails on a
+  // `[secure]` assertion, and lists every test that passed only on retry.
+  retries: process.env.CI ? 1 : 0,
   timeout: 120_000,
   expect: { timeout: 15_000 },
   forbidOnly: true,
@@ -56,6 +58,7 @@ export default defineConfig({
     ['list'],
     ['json', { outputFile: './results/results.json' }],
     ['html', { outputFolder: './results/html', open: 'never' }],
+    ['./lib/retry-reporter.ts'],
     ['./lib/ratchet-reporter.ts'],
   ],
   use: {

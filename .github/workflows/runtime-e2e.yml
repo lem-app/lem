@@ -5,9 +5,16 @@
 # the dashboard against a fake control plane and a fake host, in Docker,
 # driven by Playwright. Runs scripts/runtime-e2e.sh, the same command
 # contributors run locally; images are built with network access, the run
-# has none. Every spec on every engine (RT_ALL_ENGINES=1); the mutation
-# evidence runs nightly (runtime-mutations.yml). Scoped to the reorientation
-# trunk, like e2e.yml.
+# has none. Every spec on every engine (RT_ALL_ENGINES=1), one engine per
+# job: the suite is serial (workers: 1, the fakes' shared logs), so three
+# runners in parallel take about a third of one runner's 11 minutes, each
+# with its own 1-minute image build. The mutation evidence runs nightly (runtime-mutations.yml). Scoped to the reorientation
+# trunk, like e2e.yml. Pull requests run it when they touch its build context
+# (web/tests-runtime/images/Dockerfile.dockerignore: the module's internal/,
+# the dashboard, the suite) or its scripts; pushes to the trunk always do.
+# Why a path filter is safe: ci.yml. Under CI a failed test is retried once;
+# a [secure] failure is never forgiven, and a test that passed only on retry
+# is listed in the job summary (web/tests-runtime/tests/lib/retry-reporter.ts).
 
 name: Runtime E2E
 
@@ -16,6 +23,16 @@ on:
     branches: [refactor/platform]
   pull_request:
     branches: [refactor/platform]
+    paths:
+      - go.mod
+      - go.sum
+      - internal/**
+      - web/dashboard/**
+      - web/tests-runtime/**
+      - scripts/runtime-e2e.sh
+      - scripts/lib/**
+      - .github/workflows/runtime-e2e.yml
+      - "!**/*.md"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -26,10 +43,14 @@ permissions:
 
 jobs:
   runtime-e2e:
-    name: runtime-e2e
+    name: runtime-e2e (${{ matrix.engine }})
     runs-on: ubuntu-24.04
-    # About 10 minutes for every spec on three engines, plus the builds.
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    # About 4 minutes for every spec on one engine, plus the build.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,13 +59,28 @@ jobs:
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_ALL_ENGINES: "1"
-        run: ./scripts/runtime-e2e.sh
+        run: ./scripts/runtime-e2e.sh --project=${{ matrix.engine }}
+
+      # Tests that passed only on their retry (or a [secure] failure that was
+      # retried), from the suite's results/retried.txt.
+      - name: Retried tests to the job summary
+        if: always()
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+        run: |
+          f="$RT_OUT/playwright/retried.txt"
+          if [ -s "$f" ]; then
+            { echo "### Runtime E2E (${{ matrix.engine }}): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=retried test (${{ matrix.engine }})::$l"; done <"$f"
+          else
+            echo "no test needed a retry"
+          fi
 
       - name: Upload logs and Playwright traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runtime-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: runtime-e2e-${{ matrix.engine }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rt-out
           retention-days: 14
           if-no-files-found: warn

@@ -10,7 +10,7 @@
 # runtime-suite run, take far longer than a merge gate should, and what
 # they check is that the specs can fail, which changes only when a spec or
 # its control does. The per-PR runtime-e2e job runs the specs themselves on
-# every engine. No path filter, for the reason in ci.yml. A schedule runs
+# every engine. Not run on pull requests, so no path filter. A schedule runs
 # the workflow file on the default branch, so until this file reaches it,
 # run it with workflow_dispatch on the reorientation trunk.
 

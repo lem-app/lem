@@ -8,11 +8,16 @@
 # dashboard, the runtime suite and the end-to-end harness have their own
 # workflows (go.yml, dashboard.yml, runtime-e2e.yml, e2e.yml).
 #
-# Deliberately NO path filtering: every job runs on every PR. Workflow-level
-# `paths`/`paths-ignore` filters interact badly with required status checks --
-# a docs-only PR would leave the required checks permanently "Expected" and
-# block merge. Running every job on a docs PR costs a few CI minutes;
-# an unmergeable PR costs a contributor.
+# This workflow runs on every PR and push: it is the only check a docs-only
+# PR gets. The other workflows filter their `pull_request` runs by path (each
+# lists what its suite reads, its own file included); pushes to the trunk
+# always run everything. That is safe because no branch has required status
+# checks (the ruleset only blocks deletion and non-fast-forward pushes), so a
+# workflow skipped by its filter cannot leave a PR waiting on an "Expected"
+# check. If required checks are ever added, an always-running aggregator job
+# must come with them (one job that runs on every PR and passes when the
+# filtered workflows either passed or were not triggered) and be the only
+# one required.
 #
 # No `continue-on-error` anywhere: a red gate must be red.
 

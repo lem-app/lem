@@ -422,7 +422,8 @@ func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
 
 // The test app published by port, direct and relayed: cookie login that
 // survives a reload (a new connection), WebSocket echo, SSE past 60 s,
-// 100 MB up and down byte-exact. Then the app is deleted.
+// 100 MB up and down byte-exact (10 MB relayed unless E2E_FULL=1). Then the
+// app is deleted.
 func TestApp(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -513,11 +514,16 @@ func testSSE(t *testing.T, c *Conn, app string) {
 	r.st.c.SendRaw(0, 1, mustJSON(map[string]any{"type": "stream_reset", "stream_id": r.st.ID, "code": "cancel", "message": "done"}))
 }
 
+// testBulk sends 100 MB each way; through the relay (about 0.5 MB/s) 10 MB
+// unless E2E_FULL=1 (pushes to the trunk), the same byte-exact checks.
 func testBulk(t *testing.T, c *Conn, app, origin string) {
 	t.Helper()
-	const mb = 100
-	n := int64(mb << 20)
 	path, _ := c.Path()
+	mb := 100
+	if path == "relay" && os.Getenv("E2E_FULL") != "1" {
+		mb = 10
+	}
+	n := int64(mb << 20)
 	// ADR-0006 H4, recorded: one connection's throughput each way.
 	rate := func(what string, start time.Time) {
 		d := time.Since(start)
@@ -540,7 +546,7 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 	}
 	rate("up", start)
 	start = time.Now()
-	dr, err := c.HTTP(app, "GET", "/download?mb=100&seed=9", nil, nil, 0)
+	dr, err := c.HTTP(app, "GET", fmt.Sprintf("/download?mb=%d&seed=9", mb), nil, nil, 0)
 	if err != nil || dr.Status != 200 {
 		t.Fatalf("download: %v %+v", err, dr)
 	}
@@ -552,7 +558,7 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 	rate("down", start)
 	_, _ = io.Copy(want, NewGenReader(9, n))
 	if hex.EncodeToString(h.Sum(nil)) != hex.EncodeToString(want.Sum(nil)) {
-		t.Fatal("the 100 MB download is not byte-exact")
+		t.Fatalf("the %d MB download is not byte-exact", mb)
 	}
 }
 

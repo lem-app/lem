@@ -14,8 +14,12 @@
 #   guards (R-09, R-11), the tarballs as built (R-13), the verification gate
 #   and release-publish.sh with a throwaway key and a fake gh.
 #
-# Scoped to the reorientation trunk, like go.yml. No path filtering, for the
-# reason given in ci.yml. No `continue-on-error`: a red gate must be red.
+# Scoped to the reorientation trunk, like go.yml. Pull requests run it when
+# they touch the build contexts of docker/installer-test.Dockerfile and
+# docker/release-test.Dockerfile (the module, scripts/, install.sh, the
+# notices the tarballs ship, e2e/installer/) or the Dockerfiles; pushes to
+# the trunk always do. Why a path filter is safe: ci.yml. No
+# `continue-on-error`: a red gate must be red.
 
 name: Installer
 
@@ -24,6 +28,21 @@ on:
     branches: [refactor/platform]
   pull_request:
     branches: [refactor/platform]
+    paths:
+      - go.mod
+      - go.sum
+      - cmd/**
+      - internal/**
+      - install.sh
+      - lem-release.pub
+      - LICENSE
+      - scripts/**
+      - docker/**
+      - e2e/installer/**
+      - .github/workflows/installer.yml
+      - "!**/*.md"
+      # Shipped in every tarball (scripts/release/package.sh).
+      - THIRD_PARTY_NOTICES.md
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
