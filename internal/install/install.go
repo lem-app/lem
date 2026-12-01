@@ -171,7 +171,10 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	if in.Layout.darwin() && cur == "" {
-		in.say("macOS may now say \"Background Items Added\": Lem's LaunchAgents appear in System Settings > General > Login Items as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem.")
+		// macOS 26 titles the notification "App Background Activity",
+		// macOS 15 "Background Items Added" (ADR-0008 §6.11; owner's
+		// checks 2026-12-01, F2): the text names both.
+		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgents appear in System Settings > General > Login Items & Extensions as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem; lem update and lem install leave \"lem\" off.")
 	}
 	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
 		if tmuxPlistFresh {
@@ -188,13 +191,19 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.enrollStep(opt); err != nil {
 		return err
 	}
-	if err := s.startAgent(v, f.tmux, agentUnitChanged); err != nil {
+	off, err := s.startAgent(v, f.tmux, agentUnitChanged)
+	if err != nil {
 		return err
 	}
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
 		return err
 	}
 	s.removeFromDir(opt.From)
+	if off {
+		in.say("Lem %s is installed, and off in Login Items. lem status shows the machine.", v)
+		in.pathNote()
+		return nil
+	}
 	in.say("Lem %s is installed and running. lem status shows the machine.", v)
 	in.pathNote()
 	return nil
@@ -370,17 +379,31 @@ func defaultCPHint(def string) string {
 // agent does not start or become healthy boots it out and takes the plist
 // back, so that nothing respawns from the next login. "Fresh" is a plist
 // this run placed where there was none: also the enrolled run after a
-// --no-enroll one.
-func (s *session) startAgent(v, tmux string, unitChanged bool) error {
+// --no-enroll one. An agent whose plist was there and whose job is not
+// loaded is off in Login Items (agentOff, F7): its plist is brought up to
+// date and it is left off, which off reports.
+func (s *session) startAgent(v, tmux string, unitChanged bool) (off bool, err error) {
 	if !s.in.Layout.darwin() {
-		return s.startAgentUnit(v, unitChanged)
+		return false, s.startAgentUnit(v, unitChanged)
 	}
 	_, statErr := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistAgent))
 	fresh := statErr != nil
+	if !fresh {
+		u, err := s.in.Systemd.Show(s.ctx, plistAgent)
+		if err != nil {
+			return false, err
+		}
+		off = s.agentOff(u)
+	}
 	changed, err := s.placeAgentPlist(v, tmux)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if off {
+		s.darwinAgentOff(v)
+		return true, nil
+	}
+	s.agentStarting()
 	err = s.startAgentUnit(v, unitChanged || changed)
 	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
 		if serr := s.in.Systemd.Stop(s.ctx, plistAgent); serr != nil {
@@ -389,7 +412,7 @@ func (s *session) startAgent(v, tmux string, unitChanged bool) error {
 		s.unplace(plistAgent)
 		s.in.say("the agent's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")
 	}
-	return err
+	return false, err
 }
 
 func (s *session) startAgentUnit(v string, unitChanged bool) error {
@@ -538,7 +561,7 @@ func (s *session) resume(f *facts) error {
 		return nil
 	}
 	in := s.in
-	in.say("an earlier %s from %s to %s was interrupted (%s); finishing it first", p.Op, p.From, p.To, p.Step)
+	in.say("an earlier %s was interrupted (%s); finishing it first", p.what(), p.Step)
 	if p.Op == "rollback" {
 		return s.rollback(f, p.Reason, p.Manual)
 	}

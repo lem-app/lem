@@ -27,6 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/turn"
@@ -75,9 +76,25 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	if req.Transport == string(protocol.TransportRelay) && !h.turn.RelayAvailable() {
-		httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
-		return
+	// The relay allowance (ADR-0006 Appendix C.7): over it, or while the
+	// meter fails closed, the connection gets STUN only and says why; a
+	// relay-only one is refused, before any permit is minted.
+	relayState := relay.OK
+	if h.turn.RelayAvailable() {
+		if relayState, err = h.relay.Decide(ctx, p.User.ID); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
+	if req.Transport == string(protocol.TransportRelay) {
+		switch {
+		case !h.turn.RelayAvailable() || relayState == relay.Unavailable:
+			httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
+			return
+		case relayState == relay.Exhausted:
+			httpx.Problem(w, "relay_exhausted")
+			return
+		}
 	}
 	fp, err := protocol.DecodeBase64URL(req.FPB)
 	if err != nil || len(fp) != 32 {
@@ -96,14 +113,27 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Internal(w, r, err)
 		return
 	}
-	ice, err := h.turn.ICEServers(p.User.ID, req.MachineID)
-	if errors.Is(err, turn.ErrLimited) {
-		httpx.Problem(w, "rate_limited")
-		return
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
+	ice, note := h.turn.STUN(), ""
+	switch relayState {
+	case relay.Exhausted:
+		note = "exhausted"
+	case relay.Unavailable:
+		note = "unavailable"
+	default:
+		ice, err = h.turn.ICEServers(p.User.ID, req.MachineID)
+		if errors.Is(err, turn.ErrLimited) {
+			httpx.Problem(w, "rate_limited")
+			return
+		}
+		if err == nil && h.turn.RelayAvailable() {
+			// The handle is recorded before the credential leaves: a
+			// credential whose usage could not be charged is never handed out.
+			err = h.relay.Minted(ctx, p.User.ID, req.Transport == string(protocol.TransportRelay))
+		}
+		if err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
 	}
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
@@ -116,7 +146,7 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		return
 	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
-		CID: issued.CID, Permit: issued.Permit, ICEServers: ice,
+		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note,
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
 	})
 }

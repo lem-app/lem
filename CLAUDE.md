@@ -129,8 +129,10 @@ automatically. Moving a pin is its own reviewed change.
 - [ ] License headers on new files, and none on imported or vendored ones
 - [ ] Patch-ledger entry for every changed imported file
 - [ ] Tests for new code; a failing-without-it test for every security control
-- [ ] `scripts/go-test.sh` and the dashboard checks pass. Also run `scripts/runtime-e2e.sh` and
-      `scripts/e2e.sh` when the runtime, agent or control plane changed
+- [ ] Run locally only what the change touches: `scripts/go-test.sh` for Go, the dashboard checks
+      for `web/dashboard`, `scripts/runtime-e2e.sh` for the runtime, and the relevant e2e lane
+      (`E2E_LANES=chromium scripts/e2e.sh`, say) when the agent, runtime or control plane changed.
+      The PR's CI runs the full gate on every lane. Don't rerun all four lanes locally first.
 - [ ] Nothing left running; no images outside the per-checkout tags
 
 ---

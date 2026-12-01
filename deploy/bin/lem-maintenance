@@ -21,6 +21,11 @@
 # Q7). Unattended upgrades never reboot by themselves. A CP reboot makes
 # every open tab reconnect once (§9.2); the stack comes back by its restart
 # policies and lem-stack.service.
+#
+# On a TURN instance with the relay meter it first rotates coturn's log
+# (ADR-0006 Appendix C.2): the previous week's file goes, the current one
+# is renamed turn.log.1, and coturn, sent SIGHUP, opens a new turn.log. The
+# meter drains the renamed file before it moves to the new one.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh
@@ -30,6 +35,10 @@ lem_load
 if ! lem_gate_open; then
   lem_say "maintenance: the restore gate is absent (a restore in progress): no reboot"
   exit 0
+fi
+if lem_meter_on; then
+  done_="$(lem_rotate_coturn_log)"
+  [ -z "$done_" ] || lem_say "maintenance: $done_"
 fi
 if [ -f /var/run/reboot-required ]; then
   lem_say "maintenance: rebooting for $(tr '\n' ' ' </var/run/reboot-required.pkgs 2>/dev/null || echo 'an update')"

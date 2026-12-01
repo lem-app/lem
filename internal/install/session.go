@@ -88,6 +88,8 @@ type session struct {
 	lib  *dir
 	lock *os.File
 	rec  *record
+	// offSaid: this run has said that the agent is off in Login Items.
+	offSaid bool
 }
 
 // open takes the lock and loads install.json. With create, the library

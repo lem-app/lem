@@ -136,9 +136,37 @@ func (m *Minter) ICEServers(userID, machineID string) ([]wire.ICEServer, error) 
 	return append(out, wire.ICEServer{URLs: relay, Username: user, Credential: Credential(m.cfg.Secret, user)}), nil
 }
 
-// handleLabel keeps the handle's key apart from every other use of the
-// TURN secret (stage 2 derives its report key from "lem relay meter v1").
-const handleLabel = "lem relay handle v1"
+// STUN returns the STUN entries alone: what a connection gets when its
+// user may not relay (ADR-0006 Appendix C.7), with no credential minted.
+func (m *Minter) STUN() []wire.ICEServer {
+	var stun []string
+	for _, u := range m.cfg.URLs {
+		if strings.HasPrefix(u, "stun:") {
+			stun = append(stun, u)
+		}
+	}
+	if len(stun) == 0 {
+		return []wire.ICEServer{}
+	}
+	return []wire.ICEServer{{URLs: stun}}
+}
+
+// The labels keep each key derived from the TURN secret apart from every
+// other use of it (ADR-0006 §3.6, Appendix C).
+const (
+	handleLabel = "lem relay handle v1"
+	meterLabel  = "lem relay meter v1"
+)
+
+func derive(secret, label string) []byte {
+	k := hmac.New(sha256.New, []byte(secret))
+	k.Write([]byte(label))
+	return k.Sum(nil)
+}
+
+// MeterKey is K_m, the key the relay meter signs its usage reports with
+// (ADR-0006 Appendix C.5): HMAC-SHA256(secret, "lem relay meter v1").
+func MeterKey(secret string) []byte { return derive(secret, meterLabel) }
 
 // HandleLen is a relay handle's length: 16 base32 characters, 80 bits.
 const HandleLen = 16
@@ -149,9 +177,7 @@ var handleEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").With
 // 16 characters of lower-case base32 of HMAC-SHA256(K, userID), with
 // K = HMAC-SHA256(secret, "lem relay handle v1").
 func Handle(secret, userID string) string {
-	k := hmac.New(sha256.New, []byte(secret))
-	k.Write([]byte(handleLabel))
-	mac := hmac.New(sha256.New, k.Sum(nil))
+	mac := hmac.New(sha256.New, derive(secret, handleLabel))
 	mac.Write([]byte(userID))
 	return handleEncoding.EncodeToString(mac.Sum(nil))[:HandleLen]
 }

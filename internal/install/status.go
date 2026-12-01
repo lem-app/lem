@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -49,7 +50,7 @@ func Report(l Layout, h Host, agentPID int) []string {
 			lines = append(lines, "  install.json is unreadable")
 		default:
 			if r.Pending != nil {
-				lines = append(lines, fmt.Sprintf("  an %s from %s to %s was interrupted; lem update --from DIR or lem install finishes it", r.Pending.Op, r.Pending.From, r.Pending.To))
+				lines = append(lines, fmt.Sprintf("  interrupted: the %s; lem update --from DIR or lem install finishes it", r.Pending.what()))
 			}
 			if r.Result != "" {
 				lines = append(lines, "  "+r.Result)
@@ -78,6 +79,8 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 		switch {
 		case err != nil:
 			lines = append(lines, fmt.Sprintf("  %s: unknown (%v)", label, err))
+		case st.LoadState != "loaded" && plistPlaced(l, u) && !(u == plistAgent && StoppedItself(l)):
+			lines = append(lines, fmt.Sprintf("  %s: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)", label))
 		case st.LoadState != "loaded":
 			lines = append(lines, fmt.Sprintf("  %s: not loaded", label))
 		case st.MainPID > 0:
@@ -91,4 +94,11 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	return append(lines,
 		"  Lem runs while you are logged in to this Mac (macOS has no linger)",
 		"  agent log: "+l.AgentLog())
+}
+
+// plistPlaced: u's plist is in ~/Library/LaunchAgents. Placed and not
+// loaded is a job turned off in Login Items (ADR-0008 §6.11, F7).
+func plistPlaced(l Layout, u string) bool {
+	_, err := os.Lstat(filepath.Join(l.UnitDir(), u))
+	return err == nil
 }

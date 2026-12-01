@@ -20,7 +20,10 @@
 #
 # A warning: the certificate expires within LEM_CERT_WARN_DAYS, the root
 # file system is fuller than LEM_DISK_WARN_PCT, or the clock is not
-# synchronised (permit times are CP time). A warning is a signal, never an
+# synchronised (permit times are CP time); on a TURN instance with a relay
+# allowance, also the relay meter's own warning, or a status file older
+# than 2 minutes (the meter is down: the CP fails closed, ADR-0006
+# Appendix C.7). A warning is a signal, never an
 # outage:
 #   CP:   nginx answers 503 on /healthz (the Route 53 HTTPS check's alarm);
 #   TURN: the warning listener is stopped (the Route 53 TCP check's alarm).
@@ -128,6 +131,19 @@ warnings() {
       w+=("net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn cannot bind 443 (deploy/host/provision.sh sets 443)")
     fi
   fi
+  if lem_meter_on; then
+    local st="$LEM_METER_DIR/status" age
+    if [ ! -f "$st" ]; then
+      w+=("relay meter: no status file ($st): the meter is not running")
+    else
+      age=$(($(date +%s) - $(stat -c %Y "$st")))
+      if [ "$age" -gt 120 ]; then
+        w+=("relay meter: status ${age} s old: the meter is stuck or down")
+      elif [ "$(head -c 3 "$st")" != ok ]; then
+        w+=("relay meter: $(head -c 200 "$st" | tr -d '\n')")
+      fi
+    fi
+  fi
   local IFS=';'
   echo "${w[*]}"
 }
@@ -164,6 +180,11 @@ case "${1:-check}" in
     fi
     lem_turn_addresses
     if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
+    # coturn's verbose log, bounded by size between the weekly rotations.
+    if lem_meter_on; then
+      done_="$(lem_rotate_coturn_log "$LEM_COTURN_LOG_MAX_MB")"
+      [ -z "$done_" ] || lem_say "selfcheck: $done_"
+    fi
     reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"

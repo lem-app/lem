@@ -97,8 +97,11 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if !m.Sys.Contains("verify") || len(m.Sys.VerifyRuntimeDirs) != 1 || m.Sys.VerifyRuntimeDirs[0] != "" {
 		t.Fatalf("verify: %v %v", m.Sys.Calls, m.Sys.VerifyRuntimeDirs)
 	}
-	if !strings.Contains(m.Lines(), "Background Items Added") {
-		t.Errorf("no Background Items note:\n%s", m.Lines())
+	// macOS 26's wording and macOS 15's, and the pane's name (F2).
+	for _, want := range []string{"App Background Activity", "Background Items Added", "Login Items & Extensions"} {
+		if !strings.Contains(m.Lines(), want) {
+			t.Errorf("the background-activity note does not say %q:\n%s", want, m.Lines())
+		}
 	}
 
 	// A repair run: the loaded tmux job is left alone (EnableNow, which on

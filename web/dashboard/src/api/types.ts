@@ -154,6 +154,17 @@ export interface ConnectionCreateResponse {
   permit: string;
   host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
+  /** Why ice_servers holds no relay (ADR-0006 Appendix C.7): the user's
+   * monthly allowance is used up, or the relay meter is not reporting. */
+  relay?: 'exhausted' | 'unavailable';
+}
+
+/** GET /v1/relay/usage: this UTC month's relayed bytes (ADR-0006 App. C). */
+export interface RelayUsageResponse {
+  used: number;
+  allowance: number;
+  /** Unix ms: the next UTC month's start. */
+  resets_at: number;
 }
 
 export interface OperationCreateRequest {
@@ -196,6 +207,7 @@ export type ProblemCode =
   | 'rate_limited'
   | 'internal'
   | 'unavailable'
+  | 'relay_exhausted'
   | 'authorization_pending'
   | 'slow_down'
   | 'expired_token'
@@ -217,6 +229,7 @@ export interface HttpBodies {
   'operation.create.response': OperationCreateResponse;
   'enrollment.lookup.response': EnrollmentLookupResponse;
   'session.list.response': SessionListResponse;
+  'relay.usage.response': RelayUsageResponse;
   problem: Problem;
 }
 

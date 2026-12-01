@@ -59,6 +59,12 @@
  *      connection go relay-only at once; the user's own reconnect tries
  *      'auto' again. Only the dashboard's timer and the CP's
  *      connection.established decide; a frame's state never does.
+ *  12. the relay allowance (ADR-0006 Appendix C.7): when the CP hands out
+ *      no relay because the user's monthly allowance is used up, or the
+ *      relay meter is not reporting, the permit says so (relay) and the
+ *      connection is direct only, which its detail says (RELAY_NOTE); a
+ *      relay-only one is refused (relay_exhausted, or unavailable, which
+ *      waits as in 9). Without a relay, 11 does not fall back.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -172,6 +178,17 @@ export const RELAY_RETRY_MS = 2_000;
  * tab opened 8.1-8.4 s after the click in the harness (e2e nat.spec.ts,
  * TestBehindNAT), which leaves a slow network over 6 s more. */
 export const AUTO_FALLBACK_MS = 15_000;
+
+/** 12. What a connection says when the CP handed out no relay. */
+export const RELAY_NOTE = {
+  exhausted: 'Direct only: relay allowance used up.',
+  unavailable: 'Direct only: the relay is unavailable right now.',
+} as const;
+
+/** 12. The note for an attempt's permit, or ''. */
+function relayNote(a: Attempt): string {
+  return a.resp.relay === undefined ? '' : RELAY_NOTE[a.resp.relay];
+}
 
 export class ResourceConnection {
   private readonly d: ConnectionDeps;
@@ -387,6 +404,7 @@ export class ResourceConnection {
         fallback: null,
       };
       this.attempt = a;
+      if (relayNote(a) !== '') this.set({ detail: relayNote(a) });
       if (transport === 'auto' && offersRelay(resp)) {
         a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
       }
@@ -412,6 +430,10 @@ export class ResourceConnection {
         return;
       }
       this.stopWaiting();
+      if (e instanceof ProblemError && e.problem.code === 'relay_exhausted') {
+        this.set({ status: 'failed', detail: RELAY_NOTE.exhausted });
+        return;
+      }
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'Connection failed.' });
     }
   }
@@ -674,7 +696,7 @@ export class ResourceConnection {
           this.set({
             status: 'open',
             path: m.path ?? null,
-            detail: this.relayed ? 'No direct path; relayed.' : '',
+            detail: this.relayed ? 'No direct path; relayed.' : relayNote(a),
           });
         } else if (m.s === 'failed' && a.fallback !== null) {
           // 11 will try the relay; the frame's word does not hasten it.
@@ -684,7 +706,11 @@ export class ResourceConnection {
             detail: 'No direct path yet; the relay is tried next.',
           });
         } else
-          this.set({ status: m.s, path: null, detail: m.s === 'failed' ? 'The connection failed.' : '' });
+          this.set({
+            status: m.s,
+            path: null,
+            detail: m.s === 'failed' ? `The connection failed. ${relayNote(a)}`.trim() : relayNote(a),
+          });
         return;
       }
       default:

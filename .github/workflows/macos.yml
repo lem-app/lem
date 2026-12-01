@@ -43,6 +43,7 @@ on:
       - '**/*_darwin_test.go'
       - 'cmd/lem/**'
       - 'internal/agent/resources/**'
+      - 'internal/agent/streamtype/**'
       - 'internal/install/**'
       - 'internal/release/**'
       - 'go.mod'
@@ -121,6 +122,10 @@ jobs:
           go version
           # The listener table and the guard: the whole package.
           go test -count=1 -v ./internal/agent/resources/internal/loopback/
+          # A terminal attachment's shutdown (owner's checks F8): macOS drains a
+          # session leader's tty at its exit, which Linux does not.
+          go test -count=1 -v ./internal/agent/resources/internal/attach/
+          go test -count=1 -v -run 'PTY' ./internal/agent/streamtype/
           # The other darwin readers.
           go test -count=1 -v -run 'Darwin|SECURE|MasterPasswd|LookupAccountBSD|BootSession|AgentLog' \
             ./internal/agent/resources/internal/tmux/ ./internal/agent/resources/ ./cmd/lem/

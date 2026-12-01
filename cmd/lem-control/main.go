@@ -27,6 +27,8 @@
 //
 // `lem-control admin <command>` runs one of the operator's commands on
 // this host instead (sign-up allowlist, restore steps; internal/cp/admin).
+// `lem-control relay-meter` is the relay meter, run beside coturn on the
+// TURN host when a relay allowance is set (internal/cp/relaymeter).
 package main
 
 import (
@@ -44,6 +46,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/admin"
 	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/relaymeter"
 	"github.com/lem-app/lem/internal/cp/server"
 )
 
@@ -57,6 +60,17 @@ func main() {
 	// the same configuration and database (internal/cp/admin, ADR-0006 R-2).
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		code := admin.Main(ctx, os.Args[2:], os.LookupEnv, os.ReadFile, os.Stdout, os.Stderr, nil)
+		stop()
+		os.Exit(code)
+	}
+	// `lem-control relay-meter …`: the relay meter, beside coturn on the
+	// TURN host (internal/cp/relaymeter, ADR-0006 Appendix C).
+	if len(os.Args) > 1 && os.Args[1] == "relay-meter-key" {
+		stop()
+		os.Exit(relaymeter.KeyMain(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "relay-meter" {
+		code := relaymeter.Main(ctx, os.Args[2:], os.Stderr)
 		stop()
 		os.Exit(code)
 	}

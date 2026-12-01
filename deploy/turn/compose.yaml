@@ -23,6 +23,16 @@
 # ADR-0006 §3.3 names, is dropped. It
 # mounts only its own secret, its own certificate and key, and its
 # configuration, read-only; never lego's account or the Docker socket.
+#
+# The relay meter (ADR-0006 Appendix C), when LEM_TURN_ALLOWANCE is set
+# (profile meter, started by deploy/bin/lem-up): `lem-control relay-meter`
+# from the CP's image, in the host's network namespace with coturn, the one
+# place coturn's CLI (127.0.0.1:5766) is reachable; only coturn and the
+# meter share it (lego and the warning listener are on bridges). It runs as
+# coturn's uid, reads coturn's log read-only, and holds two files, read-only:
+# the report key K_m (derived from the TURN secret on the workstation:
+# `lem-control relay-meter-key`; never the secret itself, which would let it
+# mint relay credentials) and the CLI password.
 
 name: lem-turn
 
@@ -65,6 +75,9 @@ services:
       LEM_TURN_TOTAL_QUOTA: ${LEM_TURN_TOTAL_QUOTA:-160}
       LEM_TURN_DENIED_PEERS: ${LEM_TURN_DENIED_PEERS:-}
       LEM_TURN_ALLOWED_PEERS: ${LEM_TURN_ALLOWED_PEERS:-}
+      # 1 with a relay allowance: coturn logs verbosely to its log file and
+      # opens its CLI for the meter (coturn-entrypoint.sh).
+      LEM_TURN_METER: ${LEM_TURN_ALLOWANCE:+1}
     volumes:
       # The bundle's deploy/turn (the entrypoint) and deploy/coturn (the
       # template).
@@ -74,6 +87,9 @@ services:
       - { type: bind, source: /etc/lem/secrets/turn, target: /run/secrets, read_only: true }
       # lego's certificates (turn.crt, turn.key: 0600, uid 64534).
       - { type: bind, source: /var/lib/lem/lego/certificates, target: /etc/coturn/tls, read_only: true }
+      # coturn's log file, with the relay meter (lem-up makes the
+      # directory, uid 64534, 0750; lem-maintenance rotates the file).
+      - { type: bind, source: "${LEM_COTURN_LOG_DIR:-/var/log/lem-coturn}", target: /var/log/coturn, bind: { create_host_path: true } }
       - *gate
     tmpfs:
       # The rendered configuration (it holds the secret): 0600 in here.
@@ -82,6 +98,48 @@ services:
     stop_grace_period: 15s
     mem_limit: 256m
     pids_limit: 256
+
+  meter:
+    <<: *hardening
+    image: ${LEM_CONTROL_IMAGE:-the-relay-meter-needs-LEM_CONTROL_IMAGE}
+    profiles: [meter]
+    user: "64534:64534"
+    network_mode: host
+    command:
+      - lem-control
+      - relay-meter
+      - -log
+      - /var/log/coturn/turn.log
+      - -state
+      - /var/lib/lem-meter/state.json
+      - -status
+      - /var/lib/lem-meter/status
+      - -report-url
+      - https://${LEM_APP_HOST:?}/v1/relay/report
+      - -realm
+      - ${LEM_TURN_HOST:?}
+      # coturn's own relay addresses, as its entrypoint wrote them: a peer
+      # there is another allocation here, whose bytes were charged on their
+      # way out (each delivered byte once, ADR-0006 §17 R8.20).
+      - -relay-ips-file
+      - /var/log/coturn/relay-ips
+      - -key-file
+      - /run/secrets/turn-meter-key
+      - -cli-password-file
+      - /run/secrets/turn-cli-password
+    volumes:
+      - { type: bind, source: "${LEM_COTURN_LOG_DIR:-/var/log/lem-coturn}", target: /var/log/coturn, read_only: true }
+      - { type: bind, source: "${LEM_METER_DIR:-/var/lib/lem/meter}", target: /var/lib/lem-meter }
+      - { type: bind, source: /etc/lem/secrets/turn/turn-meter-key, target: /run/secrets/turn-meter-key, read_only: true }
+      - { type: bind, source: /etc/lem/secrets/turn/turn-cli-password, target: /run/secrets/turn-cli-password, read_only: true }
+      - *gate
+    tmpfs:
+      - /tmp:uid=64534,gid=64534,mode=0700,size=1m
+    # It ends what it must within its last interval; a SIGTERM persists
+    # nothing new (its state is written at every report).
+    stop_grace_period: 5s
+    mem_limit: 64m
+    pids_limit: 64
 
   # The Route 53 TCP check's target. lem-selfcheck stops it while a warning
   # holds, and starts it again when the warning clears.

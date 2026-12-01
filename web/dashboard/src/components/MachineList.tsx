@@ -17,6 +17,7 @@ import { ChevronRight, Plus, RefreshCw, Server, ServerOff } from 'lucide-react';
 import type { MachineSummary } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
 import { CommandBox, Dot, Eyebrow, MacNote, PageHeader } from '@/components/brand';
+import { RelayUsage } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
@@ -152,6 +153,7 @@ export function MachineList() {
           </Button>
         </Alert>
       )}
+      <RelayUsage />
       {empty && <AddFirstMachine />}
       {list.state === 'ok' && list.value.machines.length > 0 && (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Machines">

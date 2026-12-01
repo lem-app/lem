@@ -1,0 +1,391 @@
+2026-11-30T13:50:21.818+0000 INFO Black listing: ff00::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+2026-11-30T13:50:21.818+0000 INFO White listing: 172.30.62.0-172.30.62.255
+2026-11-30T13:50:21.818+0000 INFO System cpu num is 128
+2026-11-30T13:50:21.818+0000 INFO System enable num is 128
+2026-11-30T13:50:21.818+0000 INFO Configured cpu num is 128
+2026-11-30T13:50:21.818+0000 INFO Coturn Version Coturn-4.19.2 'Gorst'
+2026-11-30T13:50:21.818+0000 INFO Max number of open files/sockets allowed for this process: 524288
+2026-11-30T13:50:21.818+0000 INFO Due to the open files/sockets limitation, max supported number of TURN Sessions possible is: 262000 (approximately)
+2026-11-30T13:50:21.818+0000 INFO ==== Show him the instruments, Practical Frost: ====
+2026-11-30T13:50:21.818+0000 INFO OpenSSL compile-time version: OpenSSL 3.5.7 9 Jun 2026 (0x30500070)
+2026-11-30T13:50:21.818+0000 INFO TLS 1.2 supported
+2026-11-30T13:50:21.818+0000 INFO TLS 1.3 supported
+2026-11-30T13:50:21.818+0000 INFO DTLS 1.2 supported
+2026-11-30T13:50:21.818+0000 INFO TURN/STUN ALPN supported
+2026-11-30T13:50:21.818+0000 INFO Third-party authorization (oAuth) supported
+2026-11-30T13:50:21.818+0000 INFO GCM (AEAD) supported
+2026-11-30T13:50:21.818+0000 INFO SQLite supported, default database location is /var/lib/coturn/turndb
+2026-11-30T13:50:21.818+0000 INFO Redis supported
+2026-11-30T13:50:21.818+0000 INFO PostgreSQL supported
+2026-11-30T13:50:21.818+0000 INFO MySQL supported
+2026-11-30T13:50:21.818+0000 INFO MongoDB supported
+2026-11-30T13:50:21.818+0000 INFO Net Engine: UDP thread per CPU core
+2026-11-30T13:50:21.818+0000 INFO Domain name: 
+2026-11-30T13:50:21.818+0000 INFO Default realm: lem.test
+2026-11-30T13:50:21.818+0000 INFO CONFIG: --no-tcp-relay: TCP relay endpoints are not allowed.
+2026-11-30T13:50:21.818+0000 INFO Certificate file found: /certs/server.fullchain.crt
+2026-11-30T13:50:21.818+0000 INFO Private key file found: /certs/server.key
+2026-11-30T13:50:21.821+0000 INFO TLS cipher suite: ALL:!COMPLEMENTOFDEFAULT:!eNULL:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256
+2026-11-30T13:50:21.821+0000 INFO DTLS listeners are not started; use --dtls to start them
+2026-11-30T13:50:21.821+0000 WARNING Cannot create pid file: /var/run/turnserver.pid
+2026-11-30T13:50:21.823+0000 INFO pid file created: /var/tmp/turnserver.pid
+2026-11-30T13:50:21.823+0000 INFO IO method: epoll (with changelist)
+2026-11-30T13:50:21.823+0000 INFO RFC5780 disabled! /NAT behavior discovery/
+2026-11-30T13:50:21.823+0000 INFO Wait for relay ports initialization...
+2026-11-30T13:50:21.823+0000 INFO   relay 172.30.62.12 initialization...
+2026-11-30T13:50:21.850+0000 INFO   relay 172.30.62.12 initialization done
+2026-11-30T13:50:21.850+0000 INFO Relay ports initialization done
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.851+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.867+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.867+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.871+0000 INFO Total relay threads: 128
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.880+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.891+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.907+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:3478
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.908+0000 INFO IPv4. TLS/TCP listener opened on : 172.30.62.12:443
+2026-11-30T13:50:21.909+0000 INFO IPv4. UDP listener opened on: 172.30.62.12:3478
+2026-11-30T13:50:21.911+0000 INFO Total auth threads: 2
+2026-11-30T13:50:21.912+0000 INFO prometheus collector disabled, not started
+2026-11-30T13:50:51.767+0000 INFO IPv4. tcp or tls connected to: 172.30.62.21:43984
+2026-11-30T13:50:51.767+0000 INFO stateless-nonce: listener fast-path challenge active
+2026-11-30T13:50:51.768+0000 INFO IPv4. Local relay addr: 172.30.62.12:49336
+2026-11-30T13:50:51.768+0000 INFO allocation new, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=600 (session 047000000000000001)
+2026-11-30T13:50:51.768+0000 DEBUG Global turn allocation count incremented, now 1
+2026-11-30T13:50:51.768+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet ALLOCATE processed, success (session 047000000000000001)
+2026-11-30T13:50:51.775+0000 INFO realm <lem.test> user <>: incoming packet message processed, error 401: Unauthorized (session 097000000000000001)
+2026-11-30T13:50:51.775+0000 INFO IPv4. Local relay addr: 172.30.62.12:49500
+2026-11-30T13:50:51.776+0000 INFO allocation new, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=600, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 097000000000000001)
+2026-11-30T13:50:51.776+0000 DEBUG Global turn allocation count incremented, now 2
+2026-11-30T13:50:51.776+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet ALLOCATE processed, success (session 097000000000000001)
+2026-11-30T13:50:51.844+0000 INFO IPv4. Local relay addr: 172.30.62.12:49733
+2026-11-30T13:50:51.844+0000 INFO allocation new, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=600 (session 034000000000000001)
+2026-11-30T13:50:51.844+0000 DEBUG Global turn allocation count incremented, now 3
+2026-11-30T13:50:51.844+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet ALLOCATE processed, success (session 034000000000000001)
+2026-11-30T13:50:51.844+0000 INFO IPv4. tcp or tls connected to: 172.30.62.30:58198
+2026-11-30T13:50:51.844+0000 INFO IPv4. tcp or tls connected to: 172.30.62.30:58200
+2026-11-30T13:50:51.845+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 034000000000000001)
+2026-11-30T13:50:51.845+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 034000000000000001)
+2026-11-30T13:50:51.845+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 034000000000000001)
+2026-11-30T13:50:51.845+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 034000000000000001)
+2026-11-30T13:50:51.848+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 047000000000000001)
+2026-11-30T13:50:51.848+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 047000000000000001)
+2026-11-30T13:50:51.848+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 097000000000000001)
+2026-11-30T13:50:51.848+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 097000000000000001)
+2026-11-30T13:50:51.848+0000 INFO peer 172.30.62.12 lifetime updated: 600 (session 047000000000000001)
+2026-11-30T13:50:51.848+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CHANNEL_BIND processed, success (session 047000000000000001)
+2026-11-30T13:50:51.849+0000 INFO peer 172.30.62.12 lifetime updated: 600 (session 097000000000000001)
+2026-11-30T13:50:51.849+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CHANNEL_BIND processed, success (session 097000000000000001)
+2026-11-30T13:50:51.856+0000 INFO realm <lem.test> user <>: incoming packet message processed, error 401: Unauthorized (session 057000000000000001)
+2026-11-30T13:50:51.857+0000 INFO realm <lem.test> user <>: incoming packet message processed, error 401: Unauthorized (session 121000000000000001)
+2026-11-30T13:50:51.858+0000 INFO IPv4. Local relay addr: 172.30.62.12:49320
+2026-11-30T13:50:51.858+0000 INFO IPv4. Local relay addr: 172.30.62.12:49505
+2026-11-30T13:50:51.858+0000 INFO allocation new, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=600, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 121000000000000001)
+2026-11-30T13:50:51.858+0000 INFO allocation new, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=600, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 057000000000000001)
+2026-11-30T13:50:51.858+0000 DEBUG Global turn allocation count incremented, now 4
+2026-11-30T13:50:51.858+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet ALLOCATE processed, success (session 121000000000000001)
+2026-11-30T13:50:51.858+0000 DEBUG Global turn allocation count incremented, now 5
+2026-11-30T13:50:51.858+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet ALLOCATE processed, success (session 057000000000000001)
+2026-11-30T13:50:51.858+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 121000000000000001)
+2026-11-30T13:50:51.858+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 121000000000000001)
+2026-11-30T13:50:51.859+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 121000000000000001)
+2026-11-30T13:50:51.859+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 121000000000000001)
+2026-11-30T13:50:51.859+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 057000000000000001)
+2026-11-30T13:50:51.859+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 057000000000000001)
+2026-11-30T13:50:51.859+0000 INFO peer 172.30.62.12 lifetime updated: 300 (session 057000000000000001)
+2026-11-30T13:50:51.859+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CREATE_PERMISSION processed, success (session 057000000000000001)
+2026-11-30T13:50:51.902+0000 INFO peer 172.30.62.12 lifetime updated: 600 (session 034000000000000001)
+2026-11-30T13:50:51.902+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CHANNEL_BIND processed, success (session 034000000000000001)
+2026-11-30T13:50:52.090+0000 INFO peer 172.30.62.12 lifetime updated: 600 (session 034000000000000001)
+2026-11-30T13:50:52.090+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet CHANNEL_BIND processed, success (session 034000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation refreshed, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=0 (session 034000000000000001)
+2026-11-30T13:50:52.623+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet REFRESH processed, success (session 034000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation refreshed, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=0, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation refreshed, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=0 (session 047000000000000001)
+2026-11-30T13:50:52.623+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet REFRESH processed, success (session 047000000000000001)
+2026-11-30T13:50:52.623+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet REFRESH processed, success (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation refreshed, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=0, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet REFRESH processed, success (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation refreshed, realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, lifetime=0, cipher=TLS_AES_256_GCM_SHA384, method=TLSv1.3 (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO realm <lem.test> user <1796047251:lj2emmxzo6q2qah7>: incoming packet REFRESH processed, success (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 ERROR socket error: Broken pipe 172.30.62.30:58198 (TLS/TCP socket, session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=5, rb=532, sp=5, sb=332 (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO peer usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=0, rb=0, sp=0, sb=0 (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO closed (2nd stage), user <1796047251:lj2emmxzo6q2qah7> realm <lem.test> origin <>, local 172.30.62.12:443, remote 172.30.62.30:58198, reason: TLS/TCP socket buffer operation error (callback) (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO socket closed remotely: 172.30.62.21:43984 (TLS/TCP socket, session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=9, rb=928, sp=31, sb=5960 (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO peer usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=26, rb=5468, sp=4, sb=304 (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 ERROR socket error: Broken pipe 172.30.62.30:58200 (TLS/TCP socket, session 057000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation delete: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7> (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO closed (2nd stage), user <1796047251:lj2emmxzo6q2qah7> realm <lem.test> origin <>, local 172.30.62.12:443, remote 172.30.62.21:43984, reason: TLS/TCP connection closed by client (callback) (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=5, rb=532, sp=5, sb=332 (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 INFO peer usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=0, rb=0, sp=0, sb=0 (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 DEBUG Global turn allocation count decremented, now 4
+2026-11-30T13:50:52.623+0000 INFO peer 172.30.62.12 deleted (session 121000000000000001)
+2026-11-30T13:50:52.623+0000 INFO socket event: SSL shutdown received, socket to be closed: Broken pipe (local 172.30.62.12:443, remote 172.30.62.21:43984) (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO closed (2nd stage), user <1796047251:lj2emmxzo6q2qah7> realm <lem.test> origin <>, local 172.30.62.12:443, remote 172.30.62.30:58200, reason: TLS/TCP socket buffer operation error (callback) (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation delete: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7> (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 DEBUG Global turn allocation count decremented, now 3
+2026-11-30T13:50:52.623+0000 INFO peer 172.30.62.12 deleted (session 097000000000000001)
+2026-11-30T13:50:52.623+0000 INFO allocation delete: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7> (session 057000000000000001)
+2026-11-30T13:50:52.623+0000 DEBUG Global turn allocation count decremented, now 2
+2026-11-30T13:50:52.623+0000 INFO peer 172.30.62.12 deleted (session 057000000000000001)
+2026-11-30T13:50:53.624+0000 INFO usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=159, rb=18050, sp=206, sb=20116 (session 034000000000000001)
+2026-11-30T13:50:53.624+0000 INFO peer usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=200, rb=17482, sp=153, sb=16874 (session 034000000000000001)
+2026-11-30T13:50:53.624+0000 INFO usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=200, rb=19116, sp=130, sb=11490 (session 047000000000000001)
+2026-11-30T13:50:53.624+0000 INFO peer usage: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7>, rp=127, rb=10838, sp=196, sb=17970 (session 047000000000000001)
+2026-11-30T13:50:53.624+0000 INFO closed (2nd stage), user <1796047251:lj2emmxzo6q2qah7> realm <lem.test> origin <>, local 172.30.62.12:3478, remote 172.30.62.30:46139, reason: allocation timeout (session 034000000000000001)
+2026-11-30T13:50:53.624+0000 INFO allocation delete: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7> (session 034000000000000001)
+2026-11-30T13:50:53.624+0000 DEBUG Global turn allocation count decremented, now 1
+2026-11-30T13:50:53.624+0000 INFO peer 172.30.62.12 deleted (session 034000000000000001)
+2026-11-30T13:50:53.624+0000 INFO closed (2nd stage), user <1796047251:lj2emmxzo6q2qah7> realm <lem.test> origin <>, local 172.30.62.12:3478, remote 172.30.62.21:56096, reason: allocation timeout (session 047000000000000001)
+2026-11-30T13:50:53.624+0000 INFO allocation delete: realm=<lem.test>, username=<1796047251:lj2emmxzo6q2qah7> (session 047000000000000001)
+2026-11-30T13:50:53.624+0000 DEBUG Global turn allocation count decremented, now 0

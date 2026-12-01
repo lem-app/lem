@@ -26,9 +26,14 @@
 #   cert, pkey               lego's turn.crt and turn.key
 #   denied-peer-ip,          one line per range in LEM_TURN_DENIED_PEERS and
 #   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS
-# Every other line is the template's. The result, which holds the secret,
-# is written to /tmp (a tmpfs), mode 0600. The secret never appears in a
-# command line or the environment.
+# Every other line is the template's. With LEM_TURN_METER=1 (a relay
+# allowance, ADR-0006 Appendix C) it also sets what the relay meter needs:
+#   verbose                  the allocation and usage lines the meter reads
+#   log-file                 /var/log/coturn/turn.log instead of stdout
+#   cli, cli-password        coturn's telnet CLI on 127.0.0.1:5766, the
+#                            password from /run/secrets/turn-cli-password
+# The result, which holds the secrets, is written to /tmp (a tmpfs), mode
+# 0600. No secret ever appears in a command line or the environment.
 set -eu
 
 fail() {
@@ -83,6 +88,19 @@ esac
 ext="$LEM_TURN_PUBLIC_IP"
 [ "$LEM_TURN_PUBLIC_IP" = "$LEM_TURN_PRIVATE_IP" ] || ext="$LEM_TURN_PUBLIC_IP/$LEM_TURN_PRIVATE_IP"
 
+meter="${LEM_TURN_METER:-}"
+cli=""
+if [ "$meter" = 1 ]; then
+  cli_file=/run/secrets/turn-cli-password
+  [ -r "$cli_file" ] || fail "$cli_file is missing or unreadable (0600, uid 64534): the relay meter needs it"
+  cli="$(cat "$cli_file")"
+  case "$cli" in
+    *[!A-Za-z0-9_-]*) fail "$cli_file holds characters other than base64url" ;;
+  esac
+  [ "${#cli}" -ge 32 ] || fail "$cli_file is shorter than 32 characters"
+  [ -d /var/log/coturn ] && [ -w /var/log/coturn ] || fail "/var/log/coturn is not a writable directory (deploy/bin/lem-up makes it)"
+fi
+
 template="${1:?usage: coturn-entrypoint.sh <turnserver.conf template>}"
 out=/tmp/turnserver.conf
 umask 077
@@ -97,9 +115,13 @@ while IFS= read -r line || [ -n "$line" ]; do
     "total-quota="*) line="total-quota=$total" ;;
     "cert="*) line="cert=/etc/coturn/tls/turn.crt" ;;
     "pkey="*) line="pkey=/etc/coturn/tls/turn.key" ;;
+    "log-file=stdout") [ "$meter" = 1 ] && line="log-file=/var/log/coturn/turn.log" ;;
   esac
   printf '%s\n' "$line" >>"$out"
 done <"$template"
+if [ "$meter" = 1 ]; then
+  printf 'verbose\ncli\ncli-password=%s\n' "$cli" >>"$out"
+fi
 for r in ${LEM_TURN_DENIED_PEERS:-}; do
   range "$r" || fail "LEM_TURN_DENIED_PEERS: $r is not a first-last range"
   printf 'denied-peer-ip=%s\n' "$r" >>"$out"
@@ -115,8 +137,19 @@ for want in "listening-ip=$LEM_TURN_PRIVATE_IP" "relay-ip=$LEM_TURN_PRIVATE_IP" 
   grep -qxF "$want" "$out" || fail "the template has no line for ${want%%=*}"
 done
 [ "$(grep -c '^static-auth-secret=' "$out")" = 1 ] || fail "the template must have exactly one static-auth-secret line"
+if [ "$meter" = 1 ]; then
+  grep -qxF "log-file=/var/log/coturn/turn.log" "$out" || fail "the template has no log-file=stdout line for the meter's log file"
+elif grep -q '^cli' "$out"; then
+  fail "the template opens coturn's CLI without a relay meter"
+fi
 ! grep -q 'CHANGE-ME' "$out" || fail "a CHANGE-ME placeholder is left"
 for f in /etc/coturn/tls/turn.crt /etc/coturn/tls/turn.key; do
   [ -r "$f" ] || fail "$f is missing: run deploy/bin/lem-renew first"
 done
+if [ "$meter" = 1 ]; then
+  # The relay meter's list of this server's relay addresses: exactly the
+  # relay-ip and external-ip just written (ADR-0006 §17 R8.20).
+  printf '%s\n%s\n' "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >/var/log/coturn/relay-ips.new
+  mv /var/log/coturn/relay-ips.new /var/log/coturn/relay-ips
+fi
 exec turnserver -c "$out"

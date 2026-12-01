@@ -33,6 +33,7 @@ import {
   LOST_MAX_MS,
   OPEN_JITTER_MS,
   RECHECK_MS,
+  RELAY_NOTE,
   RELAY_RETRY_MS,
   ResourceConnection,
 } from './connection';
@@ -86,7 +87,8 @@ function setup(
     autoFp = true,
     relay = false,
     vectorOn = 1,
-  }: { autoFp?: boolean; relay?: boolean; vectorOn?: number } = {},
+    note,
+  }: { autoFp?: boolean; relay?: boolean; vectorOn?: number; note?: 'exhausted' | 'unavailable' } = {},
 ) {
   const posted: FrameOut[] = [];
   const host: FrameHostLike = {
@@ -154,6 +156,8 @@ function setup(
               { urls: ['turns:turn.example:443?transport=tcp'], username: '1:h', credential: 'c' },
             ]
           : [],
+        // note: the CP handed out no relay, and says why (12).
+        ...(note !== undefined ? { relay: note } : {}),
       };
     },
     machines: async () => {
@@ -213,7 +217,10 @@ function setup(
   };
 }
 
-async function connected(v: OfferVector, opts: { relay?: boolean; vectorOn?: number } = {}) {
+async function connected(
+  v: OfferVector,
+  opts: { relay?: boolean; vectorOn?: number; note?: 'exhausted' | 'unavailable' } = {},
+) {
   const s = setup(v, opts);
   void s.conn.start(document.createElement('div'));
   s.frame({ v: 1, t: 'ready', build: BUILD });
@@ -651,6 +658,53 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     void s.conn.reconnect();
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay', 'auto']);
+  });
+});
+
+describe('ResourceConnection: the relay allowance (12)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('over the allowance: direct only, said while connecting and once open, and no fallback to the relay', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { note: 'exhausted' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: RELAY_NOTE.exhausted });
+    const cid = s.sent.filter((x) => x.type === 'connection.open').at(-1);
+    if (cid?.type !== 'connection.open') throw new Error('no connection.open');
+    s.frame({ v: 1, t: 'state', cid: cid.cid, s: 'open', path: 'direct' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'direct', detail: RELAY_NOTE.exhausted });
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+    s.frame({ v: 1, t: 'state', cid: cid.cid, s: 'failed' });
+    expect(s.conn.snapshot.detail).toBe(`The connection failed. ${RELAY_NOTE.exhausted}`);
+  });
+
+  it('the meter not reporting: direct only, said so', async () => {
+    const s = await connected(base, { note: 'unavailable' });
+    expect(s.conn.snapshot.detail).toBe(RELAY_NOTE.unavailable);
+  });
+
+  it('relay only refused relay_exhausted: failed, saying so, and not tried again', async () => {
+    const s = await connected(base);
+    vi.useFakeTimers();
+    s.refuseCreate.push(
+      new ProblemError({
+        type: 'about:blank',
+        title: 'Relay allowance used up',
+        status: 403,
+        code: 'relay_exhausted',
+      }),
+    );
+    void s.conn.reconnect('relay');
+    await flush();
+    await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'failed',
+      transport: 'relay',
+      detail: RELAY_NOTE.exhausted,
+    });
   });
 });
 

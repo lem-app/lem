@@ -39,6 +39,9 @@ const exitRevoked = 3
 // (revoked) is reported as such, not as unhealthy: it is not rolled back.
 func (s *session) health(v string, needConnected bool) error {
 	in := s.in
+	// Silence here read as a hang, and a Control-C then turned a good
+	// update into a rollback (owner's checks 2026-12-01, F5).
+	in.say("checking that version %s is healthy (up to %d s); do not interrupt", v, int(healthTimeout/time.Second))
 	want := filepath.Join(s.lib.path, v)
 	if real, err := filepath.EvalSymlinks(want); err == nil {
 		want = real
@@ -60,6 +63,12 @@ func (s *session) health(v string, needConnected bool) error {
 			// launchd (ADR-0008 §6.7): a row without a PID and last status 3,
 			// which KeepAlive keeps respawning. Status 3 alone could be a
 			// crash-looping release; the agent's own record says revoked.
+			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
+			// The revoked agent booted its own job out (F9): the row is gone
+			// before the loop may have seen "- 3". The job was bootstrapped
+			// for this check, so only the agent removed it.
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:

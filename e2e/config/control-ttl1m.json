@@ -13,7 +13,8 @@
   "turn": {
     "urls": ["stun:turn.test:3478", "turn:turn.test:3478?transport=udp", "turns:turn.test:443?transport=tcp"],
     "secret": "e2e-turn-secret-not-a-real-one-0123456789",
-    "ttl": "1m"
+    "ttl": "1m",
+    "allowance": "20GB"
   },
   "issuers": [
     {

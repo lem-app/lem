@@ -291,7 +291,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
-	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected}
+	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected, AgentOff: s.agentOff(agent)}
 	if err := s.save(); err != nil {
 		return err
 	}
@@ -339,13 +339,17 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		// On macOS a placed agent plist is the enabled agent (it is placed
 		// only once the machine is enrolled, S2), and placeUnits has just
 		// re-rendered it to name p.To's lem. launchd's "restart" is a
-		// bootout, waited for, then a bootstrap that reads it.
+		// bootout, waited for, then a bootstrap that reads it. An agent
+		// turned off in Login Items (p.AgentOff, read before this run
+		// touched the job) is left off, with the plist updated (F7).
 		enabled = s.agentPlistPlaced()
 	}
-	if enabled {
+	off := enabled && p.AgentOff
+	if enabled && !off {
 		// Start limits apply to manual starts too: an old agent that hit
 		// its limit would make the restart onto the fix fail (S-2).
 		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		s.agentStarting()
 		if err := in.Systemd.Restart(s.ctx, agentUnit); err != nil {
 			return s.rollback(f, "restarting "+agentUnit+" failed: "+err.Error(), false)
 		}
@@ -380,6 +384,11 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		return err
 	}
 	in.say("updated from %s to %s", p.From, p.To)
+	if off {
+		// Off in Login Items (F7): the user's choice stands. The plist
+		// names p.To's lem, which is what runs once it is turned on.
+		s.darwinAgentOff(p.To)
+	}
 	if pl.terminalsPending() {
 		return s.restartTerminals(restartTerminals)
 	}
@@ -451,7 +460,10 @@ func reasonOf(err error) string {
 // waited for; (2) the floor; (3) mark V failed, switch current back; (4)
 // re-render the previous version's plist, which names its own lem; (5)
 // bootstrap and health-check. With no agent plist placed (never enrolled)
-// there is no agent to start, as there was none to restart.
+// there is no agent to start, as there was none to restart; nor with the
+// agent off in Login Items when the operation began (pending.AgentOff, F7).
+// Only a --rollback can be both off and here: a failed update rolls back
+// only an agent it started.
 func (s *session) rollback(f *facts, reason string, manual bool) error {
 	in := s.in
 	p := s.rec.Pending
@@ -474,8 +486,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			return err
 		}
 		var startErr error
-		if !in.Layout.darwin() || s.agentPlistPlaced() {
+		if (!in.Layout.darwin() || s.agentPlistPlaced()) && !p.AgentOff {
 			_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+			s.agentStarting()
 			startErr = in.Systemd.Start(s.ctx, agentUnit)
 		}
 		what := s.rec.Result + " (" + reasonOf(err) + ")"
@@ -512,8 +525,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		return err
 	}
 	var herr error
-	if !in.Layout.darwin() || s.agentPlistPlaced() {
+	if (!in.Layout.darwin() || s.agentPlistPlaced()) && !p.AgentOff {
 		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
+		s.agentStarting()
 		if err := in.Systemd.Start(s.ctx, agentUnit); err != nil {
 			return err
 		}
@@ -537,6 +551,11 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		s.rec.Result = ""
 		if err := s.save(); err != nil {
 			return err
+		}
+		if p.AgentOff {
+			in.say("rolled back from %s to %s", failed, target)
+			s.darwinAgentOff(target)
+			return nil
 		}
 		in.say("rolled back from %s to %s, which is running", failed, target)
 		return nil
@@ -610,7 +629,7 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.rec.Pending = &pending{Op: "rollback", From: prev, To: cur, Step: stepSwitched, OldConnected: in.connected(agent), Manual: true}
+	s.rec.Pending = &pending{Op: "rollback", From: prev, To: cur, Step: stepSwitched, OldConnected: in.connected(agent), Manual: true, AgentOff: s.agentOff(agent)}
 	if err := s.save(); err != nil {
 		return err
 	}

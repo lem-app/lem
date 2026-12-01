@@ -18,6 +18,7 @@ package main
 import (
 	"bytes"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,12 +173,21 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 		t.Fatalf("%d %q", code, out)
 	}
 	_ = d.SaveStatus(devstate.Status{PID: os.Getpid(), Control: devstate.ControlConnected, Connections: 2})
-	if _, out, _ := lem(t, "status"); !strings.Contains(out, "control channel: connected") || !strings.Contains(out, "connections:     2") {
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "control channel: connected") || !strings.Contains(out, "connections:     2") ||
+		!strings.Contains(out, fmt.Sprintf("agent: pid %d\n", os.Getpid())) {
 		t.Fatalf("%q", out)
 	}
 	_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: devstate.ControlConnected})
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "not running") {
 		t.Fatalf("a dead pid shown as connected: %q", out)
+	}
+	// F10: a dead PID is not shown as the agent's, stopped or revoked too.
+	for _, c := range []string{devstate.ControlConnected, devstate.ControlStopped, devstate.ControlRevoked} {
+		_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: c})
+		_, out, _ := lem(t, "status")
+		if strings.Contains(out, fmt.Sprintf("agent: pid %d", 1<<30)) || !strings.Contains(out, fmt.Sprintf("agent: not running (pid %d was the last run's)", 1<<30)) {
+			t.Fatalf("%s: a dead pid shown as the agent's: %q", c, out)
+		}
 	}
 }
 

@@ -69,5 +69,7 @@ COPY web/tests-runtime/tests ./
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 RUN pnpm exec tsc --noEmit -p .
+# The retry guard (lib/retry-reporter.ts) is tested on every build: meta/run.sh.
+RUN sh meta/run.sh
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]

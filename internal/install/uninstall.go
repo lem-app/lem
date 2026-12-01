@@ -233,6 +233,12 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
+	// The agent's own marker (F9): it wrote it, so it has no recorded hash.
+	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
+		if err := s.lib.unlink(stoppedName); err != nil {
+			return kept, err
+		}
+	}
 	// Recorded directories, deepest first, only if empty. A directory
 	// inside the library is reached from the library's descriptor one
 	// component at a time without following a symlink (a hostile record

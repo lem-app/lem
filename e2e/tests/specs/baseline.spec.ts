@@ -21,11 +21,13 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, relayIdle, resourceFrame, signIn, sseUntil,
-  tab, typeIn, type Res,
+  D, FULL, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, relayIdle, resourceFrame, signIn,
+  sseUntil, tab, typeIn, type Res,
 } from '../lib/lem.ts';
 
-const MB = 100;
+// 100 MB each way; through the relay (about 0.5 MB/s) 10 MB unless
+// E2E_FULL=1, the same byte-exact checks either way.
+const mbOver = (transport: 'direct' | 'relay') => (transport === 'relay' && !FULL ? 10 : 100);
 const SEED = 0x1e2e;
 
 test('signed out, then signed in: both machines listed online', async ({ page }) => {
@@ -183,10 +185,11 @@ test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
 });
 
 for (const transport of ['direct', 'relay'] as const) {
-  test(`the test app (${transport}): ${MB} MB upload and download, byte-exact, then the app is deleted`, async ({ page }) => {
-    // Over the relay the coturn template's max-bps (10 Mbit/s per session,
-    // docs/operations/coturn.md) makes 100 MB take about 80 s each way.
-    test.setTimeout(transport === 'relay' ? 600_000 : 240_000);
+  test(`the test app (${transport}): bulk upload and download, byte-exact, then the app is deleted`, async ({ page }) => {
+    const MB = mbOver(transport);
+    // Over the relay 100 MB takes about 200 s each way in the harness
+    // (coturn's max-bps, docs/operations/coturn.md, and the runner's CPU).
+    test.setTimeout(MB === 100 && transport === 'relay' ? 600_000 : 240_000);
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
     if (transport === 'relay') await relayIdle(page);

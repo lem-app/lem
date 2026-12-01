@@ -55,7 +55,7 @@ func bundleOnly(t *testing.T) {
 }
 
 // bundleHost is the dashboard's host name; bundleLabel a resource origin's.
-func bundleHost() string { u, _ := url.Parse(top.CP); return u.Hostname() }
+func bundleHost() string  { u, _ := url.Parse(top.CP); return u.Hostname() }
 func bundleLabel() string { return "aaaaaaaaaaaaaaaaaaaaa." + top.Suffix }
 
 // client is a TLS client trusting the run's CA, over HTTP/1.1 or HTTP/2,
@@ -203,6 +203,23 @@ func TestBundleHeaders(t *testing.T) {
 		if resp, err := plain.Do(req); err == nil {
 			resp.Body.Close()
 			t.Fatalf("SECURE: port 80 answered a host other than the dashboard's: %d", resp.StatusCode)
+		}
+	})
+	// The relay meter's report path, from anywhere but the TURN address
+	// (LEM_TURN_REPORT_FROM): nginx's own 403, before the CP sees a byte
+	// (ADR-0006 Appendix C.5; review relay-allowance-1 S-6). Without the
+	// restriction the CP answers (here, with no allowance, its not_found).
+	t.Run("relay-report-turn-only", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, top.CP+"/v1/relay/report", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || strings.Contains(string(body), `"code"`) {
+			t.Fatalf("SECURE: the relay report path from the probe's address: %d %.200s, want nginx's 403", resp.StatusCode, body)
 		}
 	})
 	// A request whose query the access log must not show (the bundle test
@@ -398,6 +415,9 @@ func TestBundleTerminator(t *testing.T) {
 
 // TestBundleTerminatorIdle: a WebSocket through the terminator stays open
 // past 90 s of silence (agents' control channels and signaling sockets).
+// A read is pending throughout, so a terminator that closes the socket
+// earlier (nginx's default proxy_read_timeout, 60 s) fails the test when it
+// does, not at 95 s.
 func TestBundleTerminatorIdle(t *testing.T) {
 	echoOnly(t)
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
@@ -406,14 +426,31 @@ func TestBundleTerminatorIdle(t *testing.T) {
 		t.Fatalf("WebSocket upgrade through the terminator: %v (%v)", err, resp)
 	}
 	defer ws.Close()
-	time.Sleep(95 * time.Second)
+	type read struct {
+		msg []byte
+		err error
+	}
+	got := make(chan read, 1)
+	go func() {
+		_, msg, err := ws.ReadMessage()
+		got <- read{msg, err}
+	}()
+	start := time.Now()
+	select {
+	case r := <-got:
+		t.Fatalf("SECURE: a WebSocket idle for %s was closed by the terminator: %v %q", time.Since(start).Round(time.Second), r.err, r.msg)
+	case <-time.After(95 * time.Second):
+	}
 	if err := ws.WriteMessage(websocket.TextMessage, []byte("still-there")); err != nil {
 		t.Fatalf("SECURE: a WebSocket idle for 95 s was closed (write): %v", err)
 	}
-	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	_, msg, err := ws.ReadMessage()
-	if err != nil || string(msg) != "still-there" {
-		t.Fatalf("SECURE: a WebSocket idle for 95 s was closed by the terminator: %v %q", err, msg)
+	select {
+	case r := <-got:
+		if r.err != nil || string(r.msg) != "still-there" {
+			t.Fatalf("SECURE: a WebSocket idle for 95 s was closed by the terminator: %v %q", r.err, r.msg)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SECURE: a WebSocket idle for 95 s answered nothing within 10 s")
 	}
 }
 

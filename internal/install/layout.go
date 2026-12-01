@@ -91,7 +91,7 @@ const (
 	// labels are the names without .plist), the tmux socket's directory
 	// inside the library, and the socket. Frozen at the first darwin
 	// release, like the systemd unit names.
-	plistAgent = "gg.lem.agent.plist"
+	plistAgent = AgentLabel + ".plist"
 	plistTmux  = "gg.lem.tmux.plist"
 	runDir     = "run"
 	tmuxSock   = "tmux.sock"

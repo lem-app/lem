@@ -85,6 +85,29 @@ fresh_restore() {
       for f in certificates.replaced/"$1".*; do case "$f" in */"$1".crt) ;; *) mv -f "$f" certificates/ ;; esac; done
       mv -f "certificates.replaced/$1.crt" certificates/; rmdir certificates.replaced 2>/dev/null; fi; true'
 }
+# lego_gone: no lego `run` container of this project is left. `compose run`
+# returns on a signal while its container is still up (it ends and is
+# removed about a second later), so the trap waits for it before touching
+# lego's data directory: the restore never runs beside the interrupted
+# lego (in the bundle test, whose lego has a fixed address, it could not
+# even start: "Address already in use"). By labels, not lem_compose, so
+# that it works when compose itself fails. The flock means any such
+# container is this run's.
+lego_gone() {
+  local ids i
+  for i in $(seq 1 60); do
+    ids="$(docker ps -aq --filter "label=com.docker.compose.project=$LEM_PROJECT" \
+      --filter "label=com.docker.compose.service=lego" --filter "label=com.docker.compose.oneoff=True")" || return 1
+    [ -n "$ids" ] || return 0
+    # It had the signal too: a stop waits for it (SIGKILL after 10 s);
+    # --rm's auto-removal then follows.
+    if [ "$i" = 1 ]; then docker stop $ids >/dev/null 2>&1; fi
+    sleep 0.5
+  done
+  docker rm -f $ids >/dev/null 2>&1
+  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$LEM_PROJECT" \
+    --filter "label=com.docker.compose.service=lego" --filter "label=com.docker.compose.oneoff=True")" ]
+}
 fresh_done=""
 had_cert="" # a certificate was in place when --fresh began
 fresh_on_exit() {
@@ -96,6 +119,7 @@ fresh_on_exit() {
   { [ -n "$fresh" ] && [ -z "$fresh_done" ]; } || return 0
   trap - EXIT
   [ "$code" != 0 ] || code=1
+  lego_gone || lem_say "renew: lego's container from this run is still there; restoring anyway"
   fresh_restore # the trap's restore
   if cert_ok; then
     lem_say "renew: --fresh did not complete; the previous certificate is back in place, nothing reloaded"

@@ -48,3 +48,6 @@ working
 *.test
 coverage.out
 *.coverprofile
+
+# The relay meter's golden coturn lines are test data (ADR-0006 R8.9).
+!internal/cp/relaymeter/testdata/*.log

@@ -1,3 +1,5 @@
-# Build context for docker/harness-test.Dockerfile: the scripts only.
+# Build context for docker/harness-test.Dockerfile: the scripts, and the
+# deploy host scripts (lem_rotate_coturn_log).
 *
 !scripts/
+!deploy/bin/

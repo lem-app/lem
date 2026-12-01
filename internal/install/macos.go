@@ -65,6 +65,35 @@ func (in *Installer) darwinTerminalsPending() string {
 	return "terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal): lem update --restart-terminals"
 }
 
+// agentOff reports, on macOS, an agent the user turned off in System
+// Settings > General > Login Items & Extensions (ADR-0008 §6.11, N4): its
+// plist is in ~/Library/LaunchAgents, and the job is not loaded in the gui
+// domain (u is its launchctl list row). The toggle unloads the job and
+// marks its Background Task Management entry disallowed, and nothing that
+// launchctl print-disabled shows; reading BTM needs an administrator
+// (sfltool), so the plist and the row are what decide (owner's checks
+// 2026-12-01, F7). A crashed or revoked agent stays loaded (KeepAlive
+// respawns it); a fresh install, or a machine never enrolled, has no agent
+// plist; gg.lem.tmux is not looked at. What it cannot tell apart is a job
+// booted out some other way (launchctl bootout by hand, or a lem install
+// killed between its bootout and its bootstrap): that reads as off too, and
+// the message says what to do then. An agent that booted its own job out
+// (revoked, F9) left its marker (StoppedItself): that is not off, and the
+// job is started (which clears the marker, after this was read).
+func (s *session) agentOff(u UnitStatus) bool {
+	return s.in.Layout.darwin() && u.LoadState != "loaded" && s.agentPlistPlaced() && !StoppedItself(s.in.Layout)
+}
+
+// darwinAgentOff says that the agent was left off, once per run.
+func (s *session) darwinAgentOff(v string) {
+	if s.offSaid {
+		return
+	}
+	s.offSaid = true
+	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the agent was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
+		"  If \"lem\" is already on there, the job was stopped another way (launchctl bootout): log out and in again, or turn \"lem\" off and on.", v)
+}
+
 // Ancestry is what the macOS Host adds for "inside Lem" (ADR-0008 §6.1,
 // P2.3), read only through kern.proc. The installer asks for it with a type
 // assertion, so the Linux Host and its fakes are unchanged.

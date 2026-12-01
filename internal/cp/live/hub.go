@@ -38,6 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -122,6 +123,7 @@ type Options struct {
 	Authz  authz.Authorizer
 	Signer signing.Service
 	TURN   *turn.Minter
+	Relay  *relay.Ledger    // the relay allowance; nil = unlimited
 	Now    func() time.Time // wall clock for the database; nil = time.Now
 	Timing *Timing          // nil = DefaultTiming
 }
@@ -133,6 +135,7 @@ type Hub struct {
 	az     authz.Authorizer
 	signer signing.Service
 	turn   *turn.Minter
+	relay  *relay.Ledger
 	now    func() time.Time
 	t      Timing
 
@@ -205,7 +208,7 @@ func New(o Options) *Hub {
 		now = time.Now
 	}
 	return &Hub{
-		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, now: now, t: t,
+		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
@@ -230,6 +233,12 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("GET /v1/machines", h.listMachines)
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
+	// The relay allowance (ADR-0006 Appendix C): the meter's reports, and
+	// the user's usage. Without an allowance neither exists (not_found).
+	if h.relay.Enabled() {
+		r.HandleAgent("POST /v1/relay/report", h.relay.Report)
+		r.HandleCookie("GET /v1/relay/usage", h.relay.Usage)
+	}
 }
 
 func ulidNow() string { return token.ULID(time.Now()) }

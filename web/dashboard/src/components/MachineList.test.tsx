@@ -24,7 +24,7 @@ const INSTALL = 'curl -fsSL https://get.lem.test/install.sh | sh';
 function renderWith(installCommand: string | null) {
   const lem = {
     cfg: { installCommand },
-    api: { machines: async () => ({ machines: [] }) } as unknown as Api,
+    api: { machines: async () => ({ machines: [] }), relayUsage: async () => null } as unknown as Api,
   } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>

@@ -17,6 +17,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 RUN useradd --uid 10001 --create-home --home-dir /home/t t \
  && install -d -o 10001 -g 10001 /work /work/repo /work/repo/.git
 COPY --chown=10001:10001 scripts /work/repo/scripts
+# lem_rotate_coturn_log (deploy/bin/lem-common.sh): the coturn log's size bound.
+COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 USER 10001:10001
 ENV HOME=/home/t LEM_HARNESS_TEST_CONTAINER=1
 WORKDIR /work/repo

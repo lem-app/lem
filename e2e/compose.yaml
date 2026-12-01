@@ -49,6 +49,8 @@ x-image: &image
 # (config/control*.json) and the probe's, which mints another user's
 # credential to show that one user's full quota leaves the next alone.
 x-turn-secret: &turn-secret e2e-turn-secret-not-a-real-one-0123456789
+# coturn's cli-password, which only the relay meter uses (ADR-0006 §6).
+x-cli-password: &cli-password e2e-coturn-cli-password-not-a-real-one
 
 x-common: &common
   dns: [ "${E2E_NET}.2" ]
@@ -141,13 +143,42 @@ services:
     <<: *common
     build: { <<: *image, target: coturn }
     image: lem-e2e/coturn:${E2E_TAG:?}
-    environment: { <<: *net, TURN_SECRET: *turn-secret }
+    environment: { <<: *net, TURN_SECRET: *turn-secret, TURN_CLI_PASSWORD: *cli-password }
     # turns: on 443, as in production, bound by coturn's non-root user.
     sysctls: { net.ipv4.ip_unprivileged_port_start: 443 }
     # logs: coturn's log file, which the probe and the specs read.
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
+
+  # The relay meter (ADR-0006 Appendix C): the control image's
+  # `lem-control relay-meter`, in coturn's network namespace as on the TURN
+  # host, reading coturn's log from the logs volume (read only), reporting
+  # to the control plane through the edge, which passes the report path
+  # from coturn's address only, and ending sessions over coturn's CLI on
+  # their shared loopback. It derives its report key from the TURN secret
+  # into a file of its own container (the deployment's operator does that on
+  # the workstation), and never keeps the secret.
+  meter:
+    image: lem-e2e/control:${E2E_TAG:?}
+    init: true
+    security_opt: [ "no-new-privileges:true" ]
+    network_mode: service:coturn
+    environment: { TURN_SECRET: *turn-secret, TURN_CLI_PASSWORD: *cli-password, SSL_CERT_FILE: /certs/ca.crt }
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077 &&
+        printf %s "$$TURN_SECRET" | lem-control relay-meter-key >/var/lib/lem-control/turn-meter-key &&
+        printf %s "$$TURN_CLI_PASSWORD" >/var/lib/lem-control/turn-cli-password &&
+        unset TURN_SECRET TURN_CLI_PASSWORD &&
+        exec lem-control relay-meter -log /logs/coturn.log
+        -state /var/lib/lem-control/meter-state.json -status /var/lib/lem-control/meter-status
+        -report-url https://app.lem.test/v1/relay/report -realm lem.test -relay-ips-file /logs/relay-ips
+        -key-file /var/lib/lem-control/turn-meter-key -cli-password-file /var/lib/lem-control/turn-cli-password
+    volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
+    depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 
   idp:
     <<: *common
@@ -297,6 +328,8 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
+      # 1: O-18's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
+      E2E_FULL: ${E2E_FULL:-}
       # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
     # Read-write: the enrolment FIFO and the harness requests are there.
@@ -306,6 +339,7 @@ services:
       b-agent: { condition: service_started }
       c-agent: { condition: service_started }
       coturn: { condition: service_started }
+      meter: { condition: service_started }
       idp: { condition: service_started }
       github: { condition: service_started }
     networks: { e2e: { ipv4_address: "${E2E_NET}.30" } }
@@ -316,6 +350,8 @@ services:
     image: lem-e2e/probe:${E2E_TAG:?}
     profiles: [ "run" ]
     environment:
+      # 1: TestApp relays 100 MB each way; else 10 MB (e2e/README.md).
+      E2E_FULL: ${E2E_FULL:-}
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
       # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
       LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}
@@ -336,6 +372,7 @@ services:
       b-app: { condition: service_started }
       c-app: { condition: service_started }
       coturn: { condition: service_started }
+      meter: { condition: service_started }
       idp: { condition: service_started }
       github: { condition: service_started }
     networks: { e2e: { ipv4_address: "${E2E_NET}.31" } }

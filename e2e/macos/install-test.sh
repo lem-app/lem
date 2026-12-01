@@ -160,7 +160,7 @@ check "install.sh --no-enroll: installed, enrollment pending (exit 3)" test "$rc
 check "it verified the release with minisign (LEM_VERIFIER=minisign: LibreSSL cannot)" grep -q "verified release 0.1.0" "$OUTD/install-1.log"
 # (The lifetime text replaces the linger question at the end of an enrolled
 # install, which --no-enroll does not reach, as on Linux.)
-check "lem install said the Background Items note" grep -q "Background Items Added" "$OUTD/install-1.log"
+check "lem install said the background-activity note" grep -q "App Background Activity" "$OUTD/install-1.log"
 check "gg.lem.tmux is loaded in gui/$uid (launchctl print exits 0)" test "$(print_rc gg.lem.tmux)" = 0
 tmuxrow="$(row gg.lem.tmux)"
 tpid="${tmuxrow%% *}"
@@ -330,6 +330,35 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
     bash -c '[ "$1" = 0 ] && grep -q "rolled back from 0.2.0 to 0.1.0" "$2" && [ "$(readlink "$3/current")" = 0.1.0 ] && [ "$4" = "$6" ] && [ "$5" = "$6" ]' _ \
     "$rc" "$OUTD/rollback.log" "$LIB" "$(plist_prog)" "$(agent_exe)" "$LIB/0.1.0/lem"
   check "the tmux server was not restarted by the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+
+  # F7 (owner's checks 2026-12-01): "lem" turned off in Login Items is the
+  # job unloaded with its plist in place; the runner has no GUI to toggle,
+  # so the job is booted out by hand. lem update and --rollback switch the
+  # version and re-render the plist, but leave the agent off and say so.
+  echo "==> the agent off (booted out, as Login Items does): lem update, then --rollback, leave it off"
+  launchctl bootout "gui/$uid/gg.lem.agent" >/dev/null 2>&1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(print_rc gg.lem.agent)" = 113 ] && break; sleep 1; done
+  "$HOME/.local/bin/lem" update --from "$REL/v0.2.0" </dev/null >"$OUTD/update-off.log" 2>&1
+  rc=$?
+  sed 's/^/    | /' "$OUTD/update-off.log"
+  check "lem update while off: exit 0, 0.2.0 current and in the plist, the agent not loaded, no health check, the message" \
+    bash -c '[ "$1" = 0 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2" && grep -q "Lem is turned off in System Settings > General > Login Items & Extensions" "$2" &&
+      ! grep -q "checking that version" "$2" && [ "$(readlink "$3/current")" = 0.2.0 ] && [ "$4" = "$3/0.2.0/lem" ] && [ "$5" = 113 ]' _ \
+    "$rc" "$OUTD/update-off.log" "$LIB" "$(plist_prog)" "$(print_rc gg.lem.agent)"
+  "$HOME/.local/bin/lem" status >"$OUTD/status-off.log" 2>&1
+  check "lem status while off: off in Login Items" grep -q "gg.lem.agent: not loaded: off in Login Items" "$OUTD/status-off.log"
+  "$HOME/.local/bin/lem" update --rollback </dev/null >"$OUTD/rollback-off.log" 2>&1
+  rc=$?
+  sed 's/^/    | /' "$OUTD/rollback-off.log"
+  check "lem update --rollback while off: exit 0, 0.1.0 current and in the plist, the agent still not loaded" \
+    bash -c '[ "$1" = 0 ] && grep -q "rolled back from 0.2.0 to 0.1.0" "$2" && grep -q "Login Items & Extensions" "$2" &&
+      [ "$(readlink "$3/current")" = 0.1.0 ] && [ "$4" = "$3/0.1.0/lem" ] && [ "$5" = 113 ]' _ \
+    "$rc" "$OUTD/rollback-off.log" "$LIB" "$(plist_prog)" "$(print_rc gg.lem.agent)"
+  # Turned back on: launchd loads the plist, which names 0.1.0.
+  launchctl bootstrap "gui/$uid" "$LA/gg.lem.agent.plist"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(agent_exe)" ] && break; sleep 1; done
+  check "turned on again: launchd runs 0.1.0/lem" test "$(agent_exe)" = "$LIB/0.1.0/lem"
+  check "the tmux server was not restarted while the agent was off (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
   echo "==> lem update --restart-terminals (the installed version): only now is gg.lem.tmux restarted"
   "$HOME/.local/bin/lem" update --from "$REL/v0.1.0" --restart-terminals </dev/null >"$OUTD/restart-terminals.log" 2>&1
