@@ -113,6 +113,8 @@ unset s
    an `/etc/docker/daemon.json` exists that differs from the bundle's (merge its four settings by
    hand, or `LEM_FORCE_DAEMON_JSON=1`). Otherwise it installs Docker from Docker's repository (key
    fingerprint checked), writes `daemon.json`, configures unattended upgrades without reboots,
+   stops and masks `fwupd` and `multipathd` and purges `update-notifier-common` (each can run the
+   swapless 512 MB TURN host out of memory; never fails on their absence),
    installs the nftables table (never through Ubuntu's `nftables.service`, whose
    `/etc/nftables.conf` flushes the whole ruleset, Docker's included: do not enable it), makes the
    directories (above), records this instance's id and opens the restore gate (first run only),
