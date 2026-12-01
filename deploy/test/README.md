@@ -71,7 +71,10 @@ the source-built fallback image serves; backup and restore (below).
 **Plants.** For every security-relevant setting the test plants the defect in a container (a
 changed copy of the file, a compose override, a changed copy of a host script), sees that one check
 fail, restores it and sees it pass; the table is printed at the end and written to
-`deploy/test/out/plants.txt`. `BUNDLE_SKIP_PLANTS=1` runs the checks alone.
+`deploy/test/out/plants.txt`. `BUNDLE_SKIP_PLANTS=1` runs the checks alone. One check is not
+run before its plant: the 95-second idle WebSocket, whose restore puts back the same nginx
+files the run before would see (it runs planted, failing when nginx closes the socket, and
+restored).
 
 **Backup and restore.** A snapshot of the running CP's data (lem-control frozen; the database, its
 WAL, the permit key: what a Lightsail snapshot holds) and a `lem-backup` tar; after them a session
@@ -80,7 +83,8 @@ from the tar (`lem-restore --from`, self-hosted), and each time: the old session
 accounts and machine a are back with their ids, machine b stays removed, a terminal opens on
 machine a (its agent has seen epochs above the snapshot's), carol is still refused, the permit key
 is new, `lem-admin check` says `ok`. With each of `lem-restore`'s steps left out in turn, the
-matching check fails.
+matching check fails, and passes again after a full `lem-restore`; after those restores only that
+step's check runs (the permit key's from the CP's log, without the probe).
 
 ## What only a real instance can show
 
@@ -111,11 +115,18 @@ The test has no systemd, no bind mount, no AWS and no real CA. So these are chec
 ## Running it
 
 ```sh
-scripts/bundle-test.sh                       # about 20 minutes with warm caches
+scripts/bundle-test.sh                       # everything, in one run
+BUNDLE_PART=1 scripts/bundle-test.sh         # the common start, then one half (1 or 2)
 BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh  # the checks only
 BUNDLE_KEEP=1 scripts/bundle-test.sh         # leave the projects up on exit, to debug
 scripts/e2e-clean.sh --mine --yes            # what a kept or killed run left
 ```
+
+CI (`bundle.yml`) runs `BUNDLE_PART=1` and `BUNDLE_PART=2` as two jobs at once. Each builds the
+images and brings up the world and both stacks, then runs its half: 1 the release image, nginx,
+the terminator, container hardening, secrets, sign-up, Route 53 and coturn; 2 the self-check, the
+byte stop, renewal, CAA, the restore gate, the failure signal, and backup and restore. The two
+halves together run exactly what one `scripts/bundle-test.sh` runs.
 
 Images: `lem-e2e/b<name>:dev-<checkout id>`, built with Lem's builder (`scripts/lib/build.sh`);
 the pinned images are pulled. Output: `deploy/test/out` (`$BUNDLE_OUT`).
