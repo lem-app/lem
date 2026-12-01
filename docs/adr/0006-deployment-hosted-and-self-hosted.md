@@ -1525,10 +1525,12 @@ contract (the format changed after 4.6.2).
    warning listener closed) on: no report for 60 s (`seen_at` persisted; one interval of grace after
    a CP start); ≥ 5 mints in 5 minutes with `allocs` = 0; `unmapped` over 50 MB in 5 minutes.
 
-**Numbers.** 20 GB per user per month, in and out at both ends. With R = 16 × 4 × `max-bps` = 40
-MB/s, the overshoot O ≤ (F + TTL) × R + 16 × 4,095 × P is 2.8 + 0.1 ≈ 2.9 GB at P = 1,500 B and
-2.8 + 4.3 ≈ 7.1 GB at 64 KB [A]; a legitimate user is cut within F, under 0.4 GB over. N × 27.1 GB
-fits under the stop for N ≤ 33, as the TURN bundle's 1 TB does not pool [W28]. The user sees "Relay this month: 3.2 of 20 GB,
+**Numbers.** 20 GB per user per month, charged on each allocation's client side both ways and its
+peer side outward (as built: §17 R8.18; the peer side's inbound is not charged). With R = 16 × 3 ×
+`max-bps` = 30 MB/s (§17 R8.7), the overshoot O ≤ (F + TTL) × R + 16 × 4,095 × P is 2.1 + 0.1 ≈
+2.2 GB at P = 1,500 B and 2.1 + 4.3 ≈ 6.4 GB at 64 KB [A]; a legitimate user is cut within F, under
+0.3 GB over. N × 26.4 GB fits under the stop for N ≤ 34, as the TURN bundle's 1 TB does not pool
+[W28]. The user sees "Relay this month: 3.2 of 20 GB,
 resets 1 December" (`GET /v1/relay/usage`), then "Direct only: relay allowance used up". Cloudflare
 and Twilio meter per user without a cap; DERP caps rate [W30].
 
