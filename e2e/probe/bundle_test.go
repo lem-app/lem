@@ -55,7 +55,7 @@ func bundleOnly(t *testing.T) {
 }
 
 // bundleHost is the dashboard's host name; bundleLabel a resource origin's.
-func bundleHost() string { u, _ := url.Parse(top.CP); return u.Hostname() }
+func bundleHost() string  { u, _ := url.Parse(top.CP); return u.Hostname() }
 func bundleLabel() string { return "aaaaaaaaaaaaaaaaaaaaa." + top.Suffix }
 
 // client is a TLS client trusting the run's CA, over HTTP/1.1 or HTTP/2,
@@ -415,6 +415,9 @@ func TestBundleTerminator(t *testing.T) {
 
 // TestBundleTerminatorIdle: a WebSocket through the terminator stays open
 // past 90 s of silence (agents' control channels and signaling sockets).
+// A read is pending throughout, so a terminator that closes the socket
+// earlier (nginx's default proxy_read_timeout, 60 s) fails the test when it
+// does, not at 95 s.
 func TestBundleTerminatorIdle(t *testing.T) {
 	echoOnly(t)
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
@@ -423,14 +426,31 @@ func TestBundleTerminatorIdle(t *testing.T) {
 		t.Fatalf("WebSocket upgrade through the terminator: %v (%v)", err, resp)
 	}
 	defer ws.Close()
-	time.Sleep(95 * time.Second)
+	type read struct {
+		msg []byte
+		err error
+	}
+	got := make(chan read, 1)
+	go func() {
+		_, msg, err := ws.ReadMessage()
+		got <- read{msg, err}
+	}()
+	start := time.Now()
+	select {
+	case r := <-got:
+		t.Fatalf("SECURE: a WebSocket idle for %s was closed by the terminator: %v %q", time.Since(start).Round(time.Second), r.err, r.msg)
+	case <-time.After(95 * time.Second):
+	}
 	if err := ws.WriteMessage(websocket.TextMessage, []byte("still-there")); err != nil {
 		t.Fatalf("SECURE: a WebSocket idle for 95 s was closed (write): %v", err)
 	}
-	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	_, msg, err := ws.ReadMessage()
-	if err != nil || string(msg) != "still-there" {
-		t.Fatalf("SECURE: a WebSocket idle for 95 s was closed by the terminator: %v %q", err, msg)
+	select {
+	case r := <-got:
+		if r.err != nil || string(r.msg) != "still-there" {
+			t.Fatalf("SECURE: a WebSocket idle for 95 s was closed by the terminator: %v %q", r.err, r.msg)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SECURE: a WebSocket idle for 95 s answered nothing within 10 s")
 	}
 }
 

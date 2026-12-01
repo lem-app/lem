@@ -53,9 +53,27 @@
 #
 #   scripts/bundle-test.sh
 #   BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh   # the checks without the plants
+#   BUNDLE_PART=1 scripts/bundle-test.sh          # one half (CI runs 1 and 2 at once)
+#
+# BUNDLE_PART: "all" (the default) runs everything. 1 or 2 runs the common
+# start (images, the world, certificates, both stacks, containment,
+# hardening, secrets, the main probe run) and then one half of what
+# follows: 1 the release image, nginx, the terminator, container hardening,
+# secrets, sign-up, Route 53 and coturn; 2 the self-check, the byte stop,
+# renewal, CAA, the restore gate, the failure signal, backup and restore.
+# Neither half needs anything the other does (each section starts from a
+# known state), so 1 and 2 together run every check and plant "all" runs.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
+
+PART="${BUNDLE_PART:-all}"
+case "$PART" in
+  all | 1 | 2) ;;
+  *) echo "bundle: BUNDLE_PART is all, 1 or 2, not '$PART'" >&2; exit 2 ;;
+esac
+# part N: this run includes half N.
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -608,10 +626,13 @@ say "lem-admin allow (the owner, before anyone signs in)"
 for u in alice@lem.test bob@lem.test; do cp_x deploy/bin/lem-admin allow idp "$u" >>"$OUT/admin.log"; done
 
 # ---- the probe ------------------------------------------------------------------------------------
-# serve_requests answers the probe's harness requests (e2e/probe Ask).
+# serve_requests answers the probe's harness requests (e2e/probe Ask) until
+# the probe exits. It waits on the container a second at a time, so a probe
+# run that ends at once is seen at once (most take a fraction of a second).
 serve_requests() {
   local req id action res
   while [ "$(docker inspect --format '{{.State.Running}}' "$WORLD-run" 2>/dev/null)" = true ]; do
+    timeout 1 docker wait "$WORLD-run" >/dev/null 2>&1 && break
     for req in $("${WORLDC[@]}" exec -T fakeaws sh -c 'cd /logs/ctl 2>/dev/null && ls *.req 2>/dev/null' || true); do
       id="${req%.req}"
       action="$("${WORLDC[@]}" exec -T fakeaws cat "/logs/ctl/$req" | tr -d '\r\n')"
@@ -621,7 +642,6 @@ serve_requests() {
       esac
       "${WORLDC[@]}" exec -T fakeaws sh -c 'echo "$1" >"/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"
     done
-    sleep 1
   done
 }
 # probe NAME [ENV=value...] -- TEST-ARGS: one probe run; its log in
@@ -701,9 +721,13 @@ r53_lookup() { [ "$(r53 lego GET '/2013-04-01/hostedzonesbyname?dnsname=lem.test
 # ---- plants: each control's check must fail with its defect, and pass again -----------------------
 # plant CONTROL CHECK-NAME DEFECT PLANT-FN RESTORE-FN CHECK-FN
 # CHECK-FN succeeds when the control holds.
+# PLANT_NO_BEFORE=1: no run before the plant, for a slow check whose restore
+# puts back exactly the state it started from (the restored run is then the
+# same check of the same configuration); with BUNDLE_SKIP_PLANTS it runs.
 plant() {
   local control="$1" check="$2" defect="$3" plantf="$4" restoref="$5" checkf="$6" before after during
-  if "$checkf" >>"$OUT/plants.log" 2>&1; then before=pass; else before=FAIL; fi
+  if [ -n "${PLANT_NO_BEFORE:-}" ] && [ -z "${BUNDLE_SKIP_PLANTS:-}" ]; then before="not run"
+  elif "$checkf" >>"$OUT/plants.log" 2>&1; then before=pass; else before=FAIL; fi
   if [ -n "${BUNDLE_SKIP_PLANTS:-}" ]; then
     row "$control" "$check" "(plants skipped)" "$before"
     [ "$before" = pass ] || fail "$control: $check"
@@ -715,7 +739,7 @@ plant() {
   "$restoref" >>"$OUT/plants.log" 2>&1 || fail "$control: restoring failed"
   if "$checkf" >>"$OUT/plants.log" 2>&1; then after=pass; else after=FAIL; fi
   local verdict="before $before, planted $during, restored $after"
-  if [ "$before" = pass ] && [ "$during" = FAIL ] && [ "$after" = pass ]; then
+  if { [ "$before" = pass ] || [ "$before" = "not run" ]; } && [ "$during" = FAIL ] && [ "$after" = pass ]; then
     row "$control" "$check" "$defect" "ok ($verdict)"
   else
     fail "$control: $check: $verdict"
@@ -775,6 +799,17 @@ c_log() {
 }
 c_limit() { check_probe limit '^TestBundleRateLimit$' 'TestBundleRateLimit'; }
 
+# A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
+bin_plant() { # script pattern
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  # The line replaced by a no-op, so the script still parses.
+  sed -i "s/^\\( *\\).*$2.*\$/\\1:/" "$STAGE/plant/bin/$1"
+  if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
+}
+
+# ==== half 1 (BUNDLE_PART=1): the release image, nginx, the terminator, hardening, secrets,
+# sign-up, Route 53, coturn ===========================================================================
+if part 1; then
 say "plants: the host scripts"
 plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
 
@@ -916,7 +951,10 @@ plant "X-Real-IP overwritten" "TestBundleTerminator/x-real-ip" "proxy_set_header
 plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_set_header Cookie \"\" removed" p_cookie nginx_restore c_cookie
 plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie,big-headers" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
 plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
-plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
+# 95 s idle per run, so it runs twice, not three times: planted (it fails as
+# soon as nginx closes the socket, at 60 s) and restored (nginx_restore seeds
+# deploy/nginx again, the configuration the run before the plant would see).
+PLANT_NO_BEFORE=1 plant "WebSocket idle > 90 s" "TestBundleTerminatorIdle (95 s)" "proxy_read_timeout 60s" p_timeout nginx_restore c_idle
 p_connlimit() { nginx_plant '/limit_conn lem_h1 64;/d' templates/lem.conf.template; }
 c_connlimit() { check_probe connlimit '^TestBundleConnLimit$' TestBundleConnLimit BUNDLE_ECHO=1 LEM_E2E_ECHO=1; }
 plant "64 HTTP/1.1 connections per address" "TestBundleConnLimit (80 WebSockets)" "limit_conn lem_h1 removed" p_connlimit nginx_restore c_connlimit
@@ -1056,13 +1094,6 @@ p_turns443() {
 }
 r_turns443() { "${TURNC[@]}" up --detach --no-deps coturn >/dev/null 2>&1; sleep 3; }
 plant "turns: on 443, no capability" "TLS on :443; NoNewPrivs 1, CapEff 0, CapBnd NET_BIND_SERVICE" "the host's port floor 1024 (no provision sysctl)" p_turns443 r_turns443 c_turns443
-# A planted copy of deploy/bin: SCRIPT with the lines matching PATTERN deleted.
-bin_plant() { # script pattern
-  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
-  # The line replaced by a no-op, so the script still parses.
-  sed -i "s/^\\( *\\).*$2.*\$/\\1:/" "$STAGE/plant/bin/$1"
-  if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
-}
 # lem-up refuses to start coturn on a host whose floor is above 443.
 FLOORUP=deploy/bin/lem-up
 c_floor() {
@@ -1077,8 +1108,13 @@ p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' &
 r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
 
+fi # half 1
+
+# ==== half 2 (BUNDLE_PART=2): the self-check, the byte stop, renewal, CAA, the restore gate, the
+# failure signal, backup and restore ==================================================================
+if part 2; then
+
 # ---- the self-check, the warning signals and the byte stop ------------------------------------------------
-# (bin_plant, a planted copy of deploy/bin, is defined before the coturn plants.)
 SELFCHECK=deploy/bin/lem-selfcheck
 warn_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 0; cp_x "$SELFCHECK"; }
 clear_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 100; cp_x deploy/bin/lem-selfcheck; }
@@ -1217,6 +1253,10 @@ else fail "lem-renew --fresh (renew-fresh.log)"; row "renewal: --fresh issues an
 lego_sh() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1"' _ "$1"; }
 cert_present() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' 2>/dev/null | grep -q 'BEGIN CERTIFICATE'; }
 CA_GOOD=https://pebble.lem.test:14000/dir
+# A CA lego cannot use: pebble answers 404 for this path at once. (A closed
+# port would do too, but lego retries a refused connection five times over
+# about 30 s, on each of the six runs that need it to fail.)
+CA_FAIL=https://pebble.lem.test:14000/lem-no-directory
 # still_served SERIAL: the certificate in place, and nginx serves SERIAL after a restart.
 still_served() {
   cert_present || { echo "no certificate in certificates/"; return 1; }
@@ -1239,7 +1279,7 @@ c_fresh_fail() {
   a="$(serial "$N.20" app.lem.test)"
   [ -n "$a" ] || return 1
   # lego cannot reach the CA: it fails.
-  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14009/dir
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_FAIL"
   if cp_x "$RENEW" --fresh; then echo "lem-renew --fresh exited 0 though lego failed"; rc=1; fi
   setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
   still_served "$a" || rc=1
@@ -1255,7 +1295,7 @@ c_fresh_leftover() {
   a="$(serial "$N.20" app.lem.test)"
   [ -n "$a" ] || return 1
   lego_sh 'cd /data && mkdir -p -m 0700 certificates.replaced && mv -f certificates/cp.* certificates.replaced/' || return 1
-  setenv "$STAGE/cp.env" LEM_ACME_SERVER https://pebble.lem.test:14009/dir
+  setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_FAIL"
   if cp_x "$RENEW" --fresh; then echo "lem-renew --fresh exited 0 though lego failed"; rc=1; fi
   setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
   still_served "$a" || rc=1
@@ -1599,7 +1639,8 @@ restore() {
 restored_check() { # NAME SUBTEST: one of TestBundleRestored's subtests
   [ "$(verdict "restored-$1" "TestBundleRestored/$2")" = pass ]
 }
-run_restored() { probe "restored-$1" -- -test.run '^TestBundleRestored$' >/dev/null 2>&1 || true; }
+# run_restored NAME [SUBTEST]: TestBundleRestored, whole or one subtest.
+run_restored() { probe "restored-$1" -- -test.run "^TestBundleRestored\$${2:+/^$2\$}" >/dev/null 2>&1 || true; }
 
 say "restore (hosted: from the snapshot)"
 RESTORE_NAME=hosted
@@ -1627,22 +1668,29 @@ else fail "the self-host restore (restore.log)"; fi
 
 # The restore's steps, each planted out: the hosted restore again, with a
 # copy of lem-restore lacking the step, must fail that step's check; the
-# real one passes it again.
+# real one passes it again. After these restores only that step's subtest
+# runs (the whole of TestBundleRestored ran after each restore above), and
+# no probe for the permit key, which the CP's log shows.
 rp_name=""
-rplant() { # NAME pattern-or-empty
+rplant() { # NAME SUBTEST pattern-or-empty
   RESTORE_NAME="plant-$1"
   local script=deploy/bin/lem-restore args=(--revoke-machine "$MACHINE_B")
-  if [ "$1" = revoke-machine ]; then args=(); elif [ -n "$2" ]; then bin_plant lem-restore "$2" && script="$STAGE/plant/bin/lem-restore"; fi
-  restore hosted "$script" "${args[@]+"${args[@]}"}" >>"$OUT/restore.log" 2>&1 && run_restored "plant-$1"
+  if [ "$1" = revoke-machine ]; then args=(); elif [ -n "$3" ]; then bin_plant lem-restore "$3" && script="$STAGE/plant/bin/lem-restore"; fi
+  restore hosted "$script" "${args[@]+"${args[@]}"}" >>"$OUT/restore.log" 2>&1 || return 0
+  [ "$2" = kid ] || run_restored "plant-$1" "$2"
 }
-rrestore() { RESTORE_NAME="again-$1"; restore hosted deploy/bin/lem-restore --revoke-machine "$MACHINE_B" >>"$OUT/restore.log" 2>&1 && run_restored "again-$1"; }
+rrestore() { # NAME SUBTEST
+  RESTORE_NAME="again-$1"
+  restore hosted deploy/bin/lem-restore --revoke-machine "$MACHINE_B" >>"$OUT/restore.log" 2>&1 || return 0
+  [ "$2" = kid ] || run_restored "again-$1" "$2"
+}
 restore_plant() { # control check-subtest name pattern
   local during after
   if [ -n "${BUNDLE_SKIP_PLANTS:-}" ]; then return; fi
-  rplant "$3" "$4"
+  rplant "$3" "$2" "$4"
   if [ "$2" = kid ]; then [ -n "$KID_RESTORED" ] && [ "$KID_RESTORED" != "$KID_SNAP" ] && during=pass || during=FAIL
   else restored_check "plant-$3" "$2" && during=pass || during=FAIL; fi
-  rrestore "$3"
+  rrestore "$3" "$2"
   if [ "$2" = kid ]; then [ -n "$KID_RESTORED" ] && [ "$KID_RESTORED" != "$KID_SNAP" ] && after=pass || after=FAIL
   else restored_check "again-$3" "$2" && after=pass || after=FAIL; fi
   if [ "$during" = FAIL ] && [ "$after" = pass ]; then row "$1" "TestBundleRestored/$2" "lem-restore without $3" "ok (planted $during, restored $after)"
@@ -1653,6 +1701,8 @@ restore_plant "restore: every session revoked" sessions revoke-sessions 'admin r
 restore_plant "restore: epochs raised by 1000" epochs raise-epochs 'admin raise-epochs --by 1000'
 restore_plant "restore: known removals re-applied" removed-machine revoke-machine ''
 restore_plant "restore: a fresh permit key" kid new-permit-key 'admin new-permit-key'
+
+fi # half 2
 
 say "done"
 [ "$rc" = 0 ] && say "bundle test: every check passed" || say "bundle test: FAILED (see $RESULTS and $OUT)"
