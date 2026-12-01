@@ -1,7 +1,9 @@
 # ADR-0008: The agent on macOS (launchd)
 
-- **Status:** Proposed, revision 2: the phase 1 spike (P1.1) has run, and §14 records it. Nothing
-  here is accepted. §12 lists the owner's decisions.
+- **Status:** Accepted, with the darwin release gate opened (branch `feat/macos-release-gate`)
+  after the owner's checks on a real Mac (`docs/macos/manual-checks.md`, results in
+  `0008-implementation-notes.md`). Macs ship from the first release that includes this change.
+  Revision 2's spike is §14; §12 lists the owner's decisions; P3.2 and P3.3 remain open (§11).
 - **Date:** 2026-11-29 (revision 2: 2026-11-30)
 - **Deciders:** project owner
 - **Number:** the brief asked for `0007-macos-agent.md`. ADR-0007 is already taken by

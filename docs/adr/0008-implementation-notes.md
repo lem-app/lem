@@ -331,11 +331,19 @@ Planted (each in a fresh copy, go-test or release-test image, `--network none`):
 | `closedSet` not called | caught, `TestVerifyClosedSet` (every extra name accepted) |
 | `package.sh` without the verbatim guard comparison | a tree whose guard ends in `\|\| true` builds; with the comparison it is refused (`release-test.sh`) |
 
+# The gate opened
+
+Branch `feat/macos-release-gate`: the three owners flipped together (`DARWIN_IN_RELEASE=1`,
+`DarwinReleased = true`, `install.sh`'s `macos_builds=yes`), the README's macOS section, the
+runbook, ADR-0008's status and ADR-0005 §10's macOS row. Nothing else changes: every check this
+needed ran in phase 3 (the rehearsal in `release-test.sh`, `TestDarwinGateOpen`), and Linux bytes
+are untouched.
+
 # Owner's checks on a real Mac
 
 First run of `docs/macos/manual-checks.md`, 2026-12-01: Apple M3 Max, macOS 26.3.1, SIP and
-FileVault on, a standard account. Steps 0 to 8 so far; the full results follow when the run is
-complete. Fixed from it: F2 (the installer names "App Background Activity", and macOS 15's
+FileVault on, a standard account. All steps 0 to 15 ran (summary: "The full run" below).
+Fixed from it: F2 (the installer names "App Background Activity", and macOS 15's
 "Background Items Added"), F5 (`lem update` says when the health check starts and not to interrupt
 it), F6 (an interrupted rollback is named in the direction it was going), and the checklist's
 deviations D1 to D8.
@@ -460,3 +468,39 @@ found F7 to F10. F7 (the Login Items toggle undone by `lem update`) is fixed abo
   and ends by enrolling again (`lem enroll` starts the job that stopped itself); step 13's pane is typed by hand and logged with `pipe-pane`; step 15 checks
   `/Users/lemcheck` after `sysadminctl -deleteUser` and says how to remove it, one short command
   per line.
+
+## The full run (steps 0 to 15)
+
+Run of 2026-12-01: an Apple M3 Max on macOS 26.3.1 (25D771280a), SIP and FileVault on; commit
+`refactor/platform` `6ca14591a011bfffb6569b06704579ced7316570`, `macos-installer.yml` run
+46599556407; a throwaway standard account `lemcheck`; the other device a phone on mobile data, so
+every connection was relay-only. All steps 0 to 15 ran. Full results, dialogs' wording, deviations
+and evidence: [`docs/macos/owner-checks-2026-12-01.md`](../macos/owner-checks-2026-12-01.md).
+
+**As expected:** the `curl | sh` install, verification and enrollment (3); BTM entries and Login
+Items (4, without the `visible` flag); a terminal and an app from another device (6, 7); update and
+rollback, tmux kept (8); logout and login (10); reboot with FileVault, down until the user logs in,
+new boot session and socket (11); the detached uninstall typed in a Lem terminal, Login Items
+emptied at once (13); no residue, and BTM keeps no entry for the deleted user (15).
+
+**Dialogs:** "App Background Activity — “lem” can run in the background" (not "Background Items
+Added"), at install and again at every update and rollback; Gatekeeper "“lem” Not Opened" from
+Finder only; "“tmux” would like to access files in your Desktop folder" (and Downloads); Local
+Network asked once, at install, shown as "lem" and keyed on the code-signing identifier `a.out`.
+
+**Findings:**
+
+- **F8 (blocker):** a revoked agent with an attached terminal never exits: shutdown waits on the
+  `tmux attach` child, which waits for its tty output to drain.
+- **F7:** turning `lem` off in Login Items is invisible to `launchctl print-disabled`, and the next
+  `lem update` starts the agent again while System Settings shows it off (N4's assumption fails).
+- **F1:** a quarantined ad-hoc `lem` run from a shell is not assessed by Gatekeeper on macOS 26;
+  only a Finder launch is blocked (P1.10, §3.3).
+- **F2, F3:** the notification's wording changed, and it repeats on every update and rollback,
+  likely because the agent's path is versioned.
+- **F4:** Local Network is asked at install (Q9: users see "lem").
+- **F5, F6, F9, F10:** a silent update health check; a resume message naming the wrong direction;
+  a revoked agent respawning every 30 s with 2 log lines (Q4); `lem status` printing a stale PID.
+
+The checklist needs twelve fixes (D1 to D12), the first a blocker: the release server needs
+`/etc/lem-installer-test`. All twelve are applied. F8 is fixed (#143) and F7 decided and fixed (#144: Lem off in Login Items stays off), so the gate opens.

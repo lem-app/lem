@@ -316,16 +316,16 @@ var ErrDarwinGate = errors.New("the darwin gate")
 
 // DarwinReleased is the compiled half of the darwin gate (with
 // DARWIN_IN_RELEASE in scripts/release/package.sh and install.sh's
-// macos_builds line; TestDarwinGateOwnersAgree ties the three): false
-// until the owner's checks on a real Mac (docs/macos/manual-checks.md).
-// While it is false lem-release writes a manifest with a darwin tarball
+// macos_builds line; TestDarwinGateOwnersAgree ties the three): true since
+// the owner's checks on a real Mac (docs/macos/manual-checks.md). While it
+// was false lem-release writes a manifest with a darwin tarball
 // only for a test-key build, and its verify, the gate before publication,
 // refuses any manifest that lists one (review macos-installer-1, N1); once
 // true, verify requires one. It lives in the release tool, not in
 // internal/release, which the agent links: so flipping it changes no byte
 // of the agent binaries (a source change in a linked package changes their
 // Go build ID).
-const DarwinReleased = false
+const DarwinReleased = true
 
 // darwinOffLine is install.sh's line that refuses a Mac at once while the
 // gate is closed; package.sh turns it into darwinOnLine only in a test-key

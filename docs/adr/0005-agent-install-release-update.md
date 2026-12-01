@@ -517,7 +517,7 @@ upgraded first (§4.2).
 | Linux amd64, arm64, with a user manager, tmux ≥ 3.2 and OpenSSL ≥ 3.0 | **Yes** | E.g. Debian 12+, Ubuntu 22.04+, RHEL-family 9+, current Fedora [A]. Excludes RHEL 8, Debian 11, Ubuntu 20.04 (Q9) |
 | WSL2 with systemd enabled | Best effort | systemd is the default only for current Ubuntu from `wsl --install` [W 11]. systemd services do not keep a WSL instance alive and an idle instance stops after `instanceIdleTimeout` (15 s; −1 disables) [W 11, W 12]: the installer explains the Windows-side setting and never edits it. Linger does not change that |
 | No user manager (most containers, WSL without systemd) | No | Refused at preflight (ADR-0004 T35) |
-| macOS | No | launchd agents, a runtime directory, an ADR-0004 amendment (its tmux provider requires `systemd --user`), notarization (Q5) |
+| macOS | Yes: Apple silicon, macOS 15 or later, with a GUI login | Two LaunchAgents in `gui/<uid>` (ADR-0008); no notarization: ADR-0008 §3 supersedes Q5's premise |
 | Native Windows | No | No tmux |
 
 **Advisories (Q10):** GitHub Security Advisories on `lem-app/lem` plus release notes; a fix release

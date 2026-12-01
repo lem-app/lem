@@ -47,11 +47,43 @@ plane, coturn, a fake OIDC provider and two agent machines on an isolated Docker
 - No sharing: every resource is visible to its owner only. Also not built: workspaces,
   Compose/OCI app installs, a CLI or local API beyond `lem enroll`, `lem agent run`, `lem status`
   and `lem version`.
-- Not tested on Safari, iOS or real devices, and the agent has not been tested on any OS other
-  than Linux containers. The peer-binding protocol has had no external review.
+- The agent runs on Linux and on Apple-silicon Macs (macOS 15 or later; see [macOS](#macos)).
+  Not tested on Safari or iOS. The peer-binding protocol has had no external review.
 
 The full list of open items is in
 [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md#status-after-the-alpha-slice-2026-11-28).
+
+## macOS
+
+Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta),
+installed per user like on Linux ([ADR-0008](./docs/adr/0008-macos-agent.md)). Install the two
+prerequisites with [Homebrew](https://brew.sh), then the same command:
+
+```sh
+brew install tmux minisign
+curl -fsSL https://lem.gg/install.sh | sh
+```
+
+What is different on a Mac:
+
+- **Lem runs while you are logged in.** Its two LaunchAgents (`gg.lem.tmux`, `gg.lem.agent`) live
+  in your login session: a locked screen or fast user switching keeps them running, logging out
+  stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
+  stay reachable after a reboot needs automatic login, which needs FileVault off.
+- **Background Items Added:** macOS lists the two agents under System Settings > General > Login
+  Items as `tmux` and `lem`. Turning them off there stops Lem.
+- **Local Network:** the first connection from a device on your LAN may make macOS ask whether
+  Lem may use the local network; until you allow it, such connections go over the Internet
+  instead. macOS may ask again after an update.
+- **Files and Folders:** reading `~/Documents`, `~/Desktop` or `~/Downloads` from a Lem terminal
+  may need Full Disk Access for `tmux` (System Settings > Privacy & Security), again after
+  `brew upgrade tmux`.
+- **The binary is signed ad hoc, not by an Apple developer.** `curl | sh` and `lem update` mark
+  nothing as downloaded, so Gatekeeper does not get involved. A tarball downloaded in a browser is
+  marked, and its `lem` is blocked; clear the mark with `xattr -d com.apple.quarantine lem` after
+  checking the release's signature.
+- An app in an Apple `container` is published like any local app if its port is published on
+  loopback: `container run -p 127.0.0.1:8080:80 …`.
 
 ## Layout
 

@@ -16,7 +16,7 @@
 import { ChevronRight, Plus, RefreshCw, Server, ServerOff } from 'lucide-react';
 import type { MachineSummary } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
-import { CommandBox, Dot, Eyebrow, PageHeader } from '@/components/brand';
+import { CommandBox, Dot, Eyebrow, MacNote, PageHeader } from '@/components/brand';
 import { RelayUsage } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
@@ -68,7 +68,7 @@ function AddFirstMachine() {
           <h2 className="text-2xl font-semibold tracking-tight">Add your first machine</h2>
           <p className="text-sm leading-relaxed text-secondary-foreground">
             Lem reaches your machines through a small agent that runs on each one. Install it on a Linux
-            machine, approve it here, and its terminals and apps open in this browser.
+            machine or a Mac, approve it here, and its terminals and apps open in this browser.
           </p>
         </div>
         <div className="flex flex-col gap-5">
@@ -80,6 +80,7 @@ function AddFirstMachine() {
                   <>
                     <p className="text-sm font-medium">On the machine, run this in a terminal</p>
                     <CommandBox command={cfg.installCommand} />
+                    <MacNote />
                   </>
                 ) : (
                   <p className="text-sm font-medium">On the machine, install the Lem agent</p>
