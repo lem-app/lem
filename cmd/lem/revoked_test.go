@@ -151,7 +151,8 @@ func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	startErr = errors.New("bootstrap failed")
-	if out := afterEnroll(l); started != 1 || !install.StoppedItself(l) || !strings.Contains(out, "launchctl bootstrap") {
+	if out := afterEnroll(l); started != 1 || !install.StoppedItself(l) || !strings.Contains(out, "launchctl bootstrap") ||
+		!strings.Contains(out, "turned off in System Settings > General > Login Items & Extensions") {
 		t.Fatalf("started %d, marker %v: %q", started, install.StoppedItself(l), out)
 	}
 	// Stopped itself: started, marker cleared.

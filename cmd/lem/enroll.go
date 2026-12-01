@@ -102,7 +102,7 @@ func afterEnroll(l install.Layout) string {
 		_ = install.ClearStoppedItself(l)
 		if err := startAgentJob(l); err != nil {
 			_ = install.MarkStoppedItself(l) // lem install or update starts it
-			return fmt.Sprintf("Starting the agent failed (%v). Start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
+			return fmt.Sprintf("Starting the agent failed (%v). Lem may be turned off in System Settings > General > Login Items & Extensions: turn \"lem\" on there. Otherwise start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
 		}
 		return "Started the agent (" + install.AgentLabel + "): it had stopped itself when this machine was removed."
 	}

@@ -43,7 +43,7 @@ production releases, which this build refuses. Therefore:
 | 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` | §6.5, P1.10 |
 | 7 | an app from another device; no second Local Network question | §6.11, Q9, P1.10 |
 | 8 | update and rollback in a real login session; whether the Local Network question returns | §6.7, §6.11 |
-| 9 | Login Items: what it lists; how a job turned off there shows (BTM's Disposition, not `launchctl print-disabled`); what `lem update` does then (F7) | §6.11, phase 2 N4 |
+| 9 | Login Items: turning `lem` off there stops the agent, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it; how the toggle shows (BTM's Disposition, not `launchctl print-disabled`) | §6.11, phase 2 N4 |
 | 10 | logout and login: both jobs come back, terminals do not | §6.3, P1.10 |
 | 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
 | 12 | a revoked agent with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
@@ -452,13 +452,14 @@ sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.agent' > ~/lem-check-09-btm-off.t
 grep -i disposition ~/lem-check-09-btm-off.txt
 ```
 
-**Expect** (what phase 2 assumed): whether the running agent was stopped by the toggle (note it);
-BTM's Disposition for `gg.lem.agent` reads `disallowed`; the update fails its start, says the job
-is turned off in Login Items and how to turn it on, and rolls back to 0.1.0. Record the exact
-words. **Known (F7, open):** on 2026-12-01 the update *succeeded* (0.1.0 → 0.2.0) and started the
-agent while Login Items still showed `lem` off; if it does again, record it, and the next block
-takes the Mac back to 0.1.0. Note whether macOS showed a notification at the update (App
-Background Activity), yes or no.
+**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the agent (no `gg.lem.agent` row in
+`launchctl list`; `gg.lem.tmux` still running); `print-disabled` has no `gg.lem` line (the toggle
+shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.agent` says
+`disallowed`). `lem status` says `gg.lem.agent: not loaded: off in Login Items`. The update
+**succeeds** (exit 0, "updated from 0.1.0 to 0.2.0"), does **not** start the agent or run a health
+check, and says "Lem is turned off in System Settings > General > Login Items & Extensions … starts
+when you turn "lem" back on there". After it: still no `gg.lem.agent` row, and Login Items still
+shows `lem` off. Note any notification. Record the exact words.
 
 Turn `lem` back **on** in Login Items, then:
 
@@ -469,23 +470,16 @@ L=~/.local/bin/lem
 {
   launchctl print-disabled "gui/$(id -u)" | grep gg.lem
   launchctl list | grep gg.lem
-  # Back to 0.1.0 for step 10: a rollback if the update while off succeeded (F7),
-  # else the update to 0.2.0 that must succeed now, then the rollback.
-  if $L status | grep -q '(version 0.2.0'; then
-    $L update --rollback; echo "rollback: exit $?"
-  else
-    $L update --from ~/lem-check/releases/v0.2.0; echo "update: exit $?"
-    $L update --rollback; echo "rollback: exit $?"
-  fi
+  $L status
+  $L update --rollback; echo "rollback: exit $?"
   $L status
 } 2>&1 | tee ~/lem-check/report/09-on.txt
 ```
 
-**Expect:** `=> enabled` (or no line); each update or rollback exits 0, the Mac is on 0.1.0, and
-the agent is connected. Note whether macOS showed a notification at each, yes or no.
-If `gg.lem.agent` is not loaded and the update fails, run
-`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/gg.lem.agent.plist` and note that it was
-needed.
+**Expect:** turning it on started the agent on 0.2.0 (a `gg.lem.agent` row with a PID; `lem
+status` shows version 0.2.0, connected); note whether a notification came. The rollback to 0.1.0
+(for step 10) starts and health-checks the agent as in step 8. If turning it on did not load
+`gg.lem.agent`, note it, and log out and in before the rollback.
 
 ## 10. [lemcheck] Log out and in
 
