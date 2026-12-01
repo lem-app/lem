@@ -22,7 +22,7 @@
 //
 // The 10 minutes run with E2E_FULL=1 (pushes to the trunk). Otherwise the
 // stream runs 90 s: past the 60 s idle timeouts of the paths it crosses, and
-// past the 2 GB download beside it (about 40 s direct), so the same
+// past the 2 GB download beside it (about 70 s direct), so the same
 // assertions hold over both at once, only shorter.
 
 import { test, expect } from '../lib/fixtures.ts';
