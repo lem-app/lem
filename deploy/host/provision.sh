@@ -30,15 +30,17 @@
 #      keeps the containers), json-file log rotation, no-new-privileges;
 #   3. configures unattended security upgrades (Ubuntu's and Docker's),
 #      never rebooting by themselves;
-#   4. installs Lem's nftables table (no new inbound from private ranges on
+#   4. stops and masks fwupd and multipathd and purges update-notifier-common
+#      (each ran the 512 MB TURN host out of memory, or could);
+#   5. installs Lem's nftables table (no new inbound from private ranges on
 #      the external interface; no container reaches instance metadata);
-#   5. makes the directories, owned by the uid of the one container that
+#   6. makes the directories, owned by the uid of the one container that
 #      reads each (/etc/lem/secrets/<reader>, /var/lib/lem/<service>) and
 #      the restore gate /etc/lem/enabled;
-#   6. installs and enables the systemd units: the firewall, the stack at
+#   7. installs and enables the systemd units: the firewall, the stack at
 #      boot, lego twice a day, the self-check every 5 minutes, the weekly
 #      maintenance window at LEM_MAINTENANCE_CALENDAR;
-#   7. lists what is still missing (secrets, certificate, image), and
+#   8. lists what is still missing (secrets, certificate, image), and
 #      starts nothing until it is all there.
 # No swap: ADR-0006 asks for none, and every container has a memory limit.
 # One host sysctl, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
@@ -169,6 +171,26 @@ systemctl enable --now docker >/dev/null
 step "unattended upgrades (no automatic reboot)"
 install_file "$BUNDLE/deploy/host/52lem-unattended-upgrades" /etc/apt/apt.conf.d/52lem-unattended-upgrades 0644 || true
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
+
+step "memory trim (fwupd, multipathd, update-notifier-common)"
+# No swap (ADR-0006), and the TURN host has 412 MB: fwupd (125 MB, 2026-11-30)
+# and update-notifier-common's apt hook, apt-check (about 100 MB, 2026-12-01),
+# each ran it out of memory, and the self-check timed out. A cloud instance
+# needs none of them. snapd and amazon-ssm-agent stay (console access). An
+# absent unit is masked all the same (a later install cannot start it), an
+# absent package is skipped, and nothing here fails provisioning.
+for u in fwupd-refresh.timer multipathd.socket fwupd-refresh.service fwupd.service multipathd.service; do
+  [ "$(systemctl is-enabled "$u" 2>/dev/null)" = masked ] && continue
+  systemctl disable --now "$u" >/dev/null 2>&1 || true
+  if systemctl mask "$u" >/dev/null 2>&1; then changed "masked $u"; fi
+done
+if dpkg-query -W -f='${Status}' update-notifier-common 2>/dev/null | grep -q 'install ok installed'; then
+  if apt-get purge -y -qq update-notifier-common >/dev/null 2>&1; then
+    changed "purged update-notifier-common"
+  else
+    echo "    warning: could not purge update-notifier-common (apt busy?); run this again" >&2
+  fi
+fi
 
 step "host firewall (nftables table inet lem_host)"
 ext_if="$(ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
