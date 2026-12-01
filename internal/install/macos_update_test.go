@@ -17,6 +17,7 @@ package install_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -339,12 +340,14 @@ func TestMacTmuxTakeBack(t *testing.T) {
 
 // The agent's take-back (S2) likewise: a plist that was there before this
 // run (an enrolled machine's) is not removed when the agent is unhealthy.
+// The job stays loaded, exiting 1 between KeepAlive's respawns: booted out
+// with its plist in place it would be off in Login Items (F7), not started.
 func TestMacAgentTakeBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
-	if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} })
+	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
 		t.Fatal(err)
 	}
-	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} })
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
@@ -483,6 +486,196 @@ func TestMacStatus(t *testing.T) {
 	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: not loaded") || !strings.Contains(lines, "gg.lem.tmux: not loaded") {
 		t.Errorf("status after uninstall:\n%s", lines)
 	}
+}
+
+// loginItemsOff turns "lem" off in Login Items, as macOS does it: the job
+// is booted out, the plist stays, and nothing shows in print-disabled
+// (owner's checks 2026-12-01, F7). The calls so far are forgotten.
+func loginItemsOff(t *testing.T, m *installtest.Machine) {
+	t.Helper()
+	if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+		t.Fatal(err)
+	}
+	m.Sys.Calls = nil
+	m.Out.Reset()
+}
+
+// agentLeftOff: nothing bootstrapped, kickstarted or restarted the agent
+// job, nothing health-checked it, and the run said so, once, and how to
+// turn it on.
+func agentLeftOff(t *testing.T, m *installtest.Machine, what string) {
+	t.Helper()
+	for _, c := range []string{"restart " + agentPlist, "start " + agentPlist, "enable --now " + agentPlist} {
+		if m.Sys.Contains(c) {
+			t.Fatalf("%s: the agent turned off in Login Items was started (%q): %v\n%s", what, c, m.Sys.Calls, m.Lines())
+		}
+	}
+	if st, _ := m.Sys.Show(ctx, agentPlist); st.LoadState == "loaded" || m.Sys.Running() != "" {
+		t.Fatalf("%s: the agent job is loaded again (%+v)", what, st)
+	}
+	out := m.Lines()
+	if !strings.Contains(out, "Lem is turned off in System Settings > General > Login Items & Extensions") ||
+		!strings.Contains(out, `turn "lem" back on there`) || strings.Contains(out, "checking that version") {
+		t.Fatalf("%s: output:\n%s", what, out)
+	}
+	if n := strings.Count(out, "Lem is turned off in System Settings"); n != 1 {
+		t.Fatalf("%s: said %d times:\n%s", what, n, out)
+	}
+}
+
+// F7 (owner's checks 2026-12-01; ADR-0008 §6.11, N4): with "lem" turned off
+// in Login Items (its plist in place, its job not loaded), lem update,
+// --rollback, and lem install over another version or the installed one
+// install and switch the version, re-render the plist to name it, and leave
+// the agent off: no bootstrap, no health check, no rollback, exit 0, and a
+// plain message. Turned on again, the plist's version runs, and the next
+// update restarts it as before. Without the control, the update bootstraps
+// the plist and the agent runs while System Settings shows it off.
+func TestMacLoginItemsOff(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	tmuxPID := m.Sys.PID(tmuxPlist)
+	loginItemsOff(t, m)
+
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+		t.Fatalf("update while off: %v\n%s", err, m.Lines())
+	}
+	agentLeftOff(t, m, "update")
+	if link(t, lib(m, "current")) != "0.3.0" || link(t, lib(m, "previous")) != "0.2.0" || plistProgram(t, m) != lib(m, "0.3.0/lem") {
+		t.Fatalf("current %s previous %s plist %s", link(t, lib(m, "current")), link(t, lib(m, "previous")), plistProgram(t, m))
+	}
+	if !strings.Contains(m.Lines(), "updated from 0.2.0 to 0.3.0") {
+		t.Fatalf("output:\n%s", m.Lines())
+	}
+	if r := record(t, m); r.Pending != nil || r.Result != "" || r.Versions["0.3.0"].Failed {
+		t.Fatalf("record %+v", r)
+	}
+	status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
+	if !strings.Contains(status, "gg.lem.agent: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)") ||
+		!strings.Contains(status, "gg.lem.tmux: running") {
+		t.Fatalf("lem status:\n%s", status)
+	}
+
+	loginItemsOff(t, m)
+	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("--rollback while off: %v\n%s", err, m.Lines())
+	}
+	agentLeftOff(t, m, "--rollback")
+	if link(t, lib(m, "current")) != "0.2.0" || plistProgram(t, m) != lib(m, "0.2.0/lem") || !strings.Contains(m.Lines(), "rolled back from 0.3.0 to 0.2.0") {
+		t.Fatalf("current %s plist %s\n%s", link(t, lib(m, "current")), plistProgram(t, m), m.Lines())
+	}
+
+	// lem install over another version (an update, then the install's own
+	// start of the agent), and a repair of the installed one.
+	for _, v := range []string{"0.4.0", "0.4.0"} {
+		loginItemsOff(t, m)
+		if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, v)}); err != nil {
+			t.Fatalf("install %s while off: %v\n%s", v, err, m.Lines())
+		}
+		agentLeftOff(t, m, "install "+v)
+		if link(t, lib(m, "current")) != v || plistProgram(t, m) != lib(m, v+"/lem") ||
+			!strings.Contains(m.Lines(), "Lem "+v+" is installed, and off in Login Items") || strings.Contains(m.Lines(), "installed and running") {
+			t.Fatalf("install %s: current %s plist %s\n%s", v, link(t, lib(m, "current")), plistProgram(t, m), m.Lines())
+		}
+	}
+	tmuxUntouched(t, m, tmuxPID)
+
+	// Turned back on (macOS bootstraps the plist): the version it names runs,
+	// and an update restarts it as before.
+	if err := m.Sys.Start(ctx, agentPlist); err != nil || m.Sys.Running() != "0.4.0" {
+		t.Fatalf("turned on: %v, running %q", err, m.Sys.Running())
+	}
+	m.Out.Reset()
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.5.0")}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Sys.Running() != "0.5.0" || strings.Contains(m.Lines(), "Login Items") {
+		t.Fatalf("an agent turned on was not updated as before: running %q\n%s", m.Sys.Running(), m.Lines())
+	}
+}
+
+// F7's false positives. "Off" is read when the operation begins and kept in
+// the pending record: an update killed after this run booted the agent out
+// (the first half of launchd's restart) finishes by starting it, and so does
+// a --rollback killed after its bootout; an off update killed midway stays
+// off when finished. A crash-looping agent is still loaded (KeepAlive), so
+// it is not off: the update restarts it.
+func TestMacLoginItemsOffFalsePositives(t *testing.T) {
+	killAt := func(in *install.Installer, at string) {
+		install.SetHook(in, func(step string) error {
+			if step == at {
+				return fmt.Errorf("killed after %q", step)
+			}
+			return nil
+		})
+	}
+	t.Run("update", func(t *testing.T) {
+		m, in := macInstalled(t, "0.2.0")
+		killAt(in, "placed")
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err == nil {
+			t.Fatal("not killed")
+		}
+		if err := m.Sys.Stop(ctx, agentPlist); err != nil { // the restart's bootout, then the kill
+			t.Fatal(err)
+		}
+		install.SetHook(in, nil)
+		m.Out.Reset()
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if m.Sys.Running() != "0.3.0" || strings.Contains(m.Lines(), "Login Items") {
+			t.Fatalf("the resumed update did not start the agent it had booted out: running %q\n%s", m.Sys.Running(), m.Lines())
+		}
+	})
+	t.Run("rollback", func(t *testing.T) {
+		m, in := macInstalled(t, "0.2.0")
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+			t.Fatal(err)
+		}
+		killAt(in, "stopped")
+		if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err == nil {
+			t.Fatal("not killed")
+		}
+		install.SetHook(in, nil)
+		m.Out.Reset()
+		// The resume runs first; the --rollback after it then finds no
+		// previous version, which is not what is tested.
+		_ = in.Update(ctx, install.UpdateOptions{Rollback: true})
+		if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" || strings.Contains(m.Lines(), "turned off in System Settings") {
+			t.Fatalf("the resumed rollback did not start the agent: current %s running %q\n%s", link(t, lib(m, "current")), m.Sys.Running(), m.Lines())
+		}
+	})
+	t.Run("offresume", func(t *testing.T) {
+		m, in := macInstalled(t, "0.2.0")
+		loginItemsOff(t, m)
+		killAt(in, "placed")
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err == nil {
+			t.Fatal("not killed")
+		}
+		install.SetHook(in, nil)
+		m.Sys.Calls = nil
+		m.Out.Reset()
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		agentLeftOff(t, m, "resumed")
+		if link(t, lib(m, "current")) != "0.3.0" {
+			t.Fatal("not switched")
+		}
+	})
+	t.Run("crashloop", func(t *testing.T) {
+		m, in := macInstalled(t, "0.2.0")
+		m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+		if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+			t.Fatal(err)
+		}
+		m.Out.Reset()
+		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if m.Sys.Running() != "0.3.0" || strings.Contains(m.Lines(), "Login Items") {
+			t.Fatalf("running %q\n%s", m.Sys.Running(), m.Lines())
+		}
+	})
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

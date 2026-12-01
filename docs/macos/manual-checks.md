@@ -43,7 +43,7 @@ production releases, which this build refuses. Therefore:
 | 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` | §6.5, P1.10 |
 | 7 | an app from another device; no second Local Network question | §6.11, Q9, P1.10 |
 | 8 | update and rollback in a real login session; whether the Local Network question returns | §6.7, §6.11 |
-| 9 | Login Items: what it lists; a job turned off there shows in `launchctl print-disabled`; the error `lem` gives then | §6.11, phase 2 N4 |
+| 9 | Login Items: turning `lem` off there stops the agent, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it | §6.11, phase 2 N4 |
 | 10 | logout and login: both jobs come back, terminals do not | §6.3, P1.10 |
 | 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
 | 12 | a revoked agent under launchd (Q4: how noisy is the respawn) | §6.7, Q4 |
@@ -443,10 +443,14 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/09-off.txt
 ```
 
-**Expect** (what phase 2 assumed and could not observe): `print-disabled` lists
-`"gg.lem.agent" => disabled`; whether the running agent was stopped by the toggle (note it); the
-update fails its start, says the job is turned off in Login Items and how to turn it on, and rolls
-back to 0.1.0. Record the exact words.
+**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the agent (no `gg.lem.agent` row in
+`launchctl list`; `gg.lem.tmux` still running); `print-disabled` has no `gg.lem` line (the toggle
+shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.agent` says
+`disallowed`). `lem status` says `gg.lem.agent: not loaded: off in Login Items`. The update
+**succeeds** (exit 0, "updated from 0.1.0 to 0.2.0"), does **not** start the agent or run a health
+check, and says "Lem is turned off in System Settings > General > Login Items & Extensions … starts
+when you turn "lem" back on there". After it: still no `gg.lem.agent` row, and Login Items still
+shows `lem` off. Note any notification. Record the exact words.
 
 Turn `lem` back **on** in Login Items, then:
 
@@ -457,15 +461,16 @@ L=~/.local/bin/lem
 {
   launchctl print-disabled "gui/$(id -u)" | grep gg.lem
   launchctl list | grep gg.lem
-  $L update --from ~/lem-check/releases/v0.2.0; echo "update: exit $?"
+  $L status
+  $L update --rollback; echo "rollback: exit $?"
   $L status
 } 2>&1 | tee ~/lem-check/report/09-on.txt
 ```
 
-**Expect:** `=> enabled` (or no line); the update to 0.2.0 now succeeds and the agent is connected.
-If `gg.lem.agent` is not loaded and the update fails, run
-`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/gg.lem.agent.plist` and note that it was
-needed.
+**Expect:** turning it on started the agent on 0.2.0 (a `gg.lem.agent` row with a PID; `lem
+status` shows version 0.2.0, connected); note whether a notification came. The rollback to 0.1.0
+(for step 10) starts and health-checks the agent as in step 8. If turning it on did not load
+`gg.lem.agent`, note it, and log out and in before the rollback.
 
 ## 10. [lemcheck] Log out and in
 

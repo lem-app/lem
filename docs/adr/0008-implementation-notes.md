@@ -208,7 +208,10 @@ plist and in `ps`); `lem status` shows both rows with their PIDs; `lem update --
   in Login Items and how to turn it on, and so does the update's rollback reason
   (`TestLaunchdBootstrapSaysDisabled`). Not verified on a Mac: that turning "lem" off in Login Items
   shows in `print-disabled`, and the exit status of such a bootstrap. Both go on P1.10's manual
-  checklist. Any other answer adds nothing to the error.
+  checklist. Any other answer adds nothing to the error. **Superseded by the owner's checks (F7):**
+  the toggle shows nothing in `print-disabled`, and the bootstrap succeeds. The print-disabled
+  reading stays (it costs nothing, and `launchctl disable` does show there); the Login Items case is
+  now detected before any bootstrap, see F7 under "Owner's checks on a real Mac".
 - **N5:** `TestDarwinGateOwnersAgree` binds every assignment of `DARWIN_IN_RELEASE`, indented,
   `export`ed or `readonly`. It stays a consistency check: the gate is `verify`'s refusal of a darwin
   tarball.
@@ -355,3 +358,33 @@ deviations D1 to D8.
   prompt`: the permission is keyed on the code-signing identifier `a.out` (the linker's default for
   an ad-hoc binary) and shown to the user as **"lem"**, which answers Q9. It survived
   0.1.0 → 0.2.0 → 0.1.0 without being asked again.
+- **F7, Login Items "off" (§6.11, N4). Fixed: the user's choice is respected.** The toggle unloads
+  `gg.lem.agent` and marks its BTM entry `disallowed`; `launchctl print-disabled` shows nothing, and
+  `lem update` used to bootstrap the plist again, so the agent ran while Settings showed it off.
+  Now "off" is the agent's plist in `~/Library/LaunchAgents` with its job not loaded in the gui
+  domain (`launchctl list` has no row): no administrator, no `sfltool`. Then `lem update`,
+  `lem update --rollback` and `lem install` over an install (another version or a repair) install
+  and switch the version and re-render the plist to name it, but neither bootstrap nor
+  health-check the agent and do not roll back; they exit 0 and say: Lem is turned off in System
+  Settings > General > Login Items & Extensions, the version is in place and starts when "lem" is
+  turned back on there (and, if it already shows on, log out and in, or toggle it off and on).
+  `lem status` prints `gg.lem.agent: not loaded: off in Login Items (…)` for a placed, unloaded
+  plist (the same for `gg.lem.tmux`). "Off" is read when an update or `--rollback` begins, before
+  the run boots anything out, and kept in the pending record (`agent_off`), so a resumed run decides
+  as the first did. Cases:
+  - a crashed agent: launchd keeps it loaded (KeepAlive), so it is not off and is restarted;
+  - a revoked agent: loaded and respawned today, so not off; once it boots itself out (F9, PR #143)
+    its own marker tells it apart (one more condition in `agentOff`);
+  - a fresh install, or a machine never enrolled: no agent plist, so not off;
+  - an update killed between its bootout and bootstrap, or a `--rollback` killed after its bootout:
+    "off" was recorded false before, so the resume starts the agent;
+  - `lem install` killed between placing the agent plist and bootstrapping it (the first enrolled
+    run), or between the bootout and bootstrap of its own restart, or a `launchctl bootout` by
+    hand: indistinguishable without BTM, read as off; the message says what to do (log out and in,
+    or toggle "lem" off and on);
+  - `gg.lem.tmux` is not looked at: `lem update` restarts it only with `--restart-terminals`.
+    `lem install`'s `EnableNow` of a tmux job turned off in Login Items still bootstraps it (not
+    covered by the owner's decision).
+  Tests: `TestMacLoginItemsOff` (update, `--rollback`, install over another version and a repair,
+  `lem status`, turned on again), `TestMacLoginItemsOffFalsePositives`; the macOS installer test
+  boots the agent job out before an update and a `--rollback` and checks it stays not loaded.
