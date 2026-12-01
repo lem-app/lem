@@ -209,6 +209,30 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 	if !errors.Is(err, install.ErrUnhealthy) || link(t, lib(m2, "current")) != "0.2.0" {
 		t.Fatalf("status 3 without the agent's record was taken as revoked: %v", err)
 	}
+
+	// F9: the revoked agent boots its own job out, so the check may find no
+	// row at all. With the agent's record that is revoked too, at once.
+	m3, in3 := macInstalled(t, "0.2.0")
+	m3.Sys.Behave = behave(func(v string) installtest.Agent {
+		if v == "0.3.0" {
+			return installtest.Agent{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
+				if err := os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked by the control plane (4010)\n"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}}
+		}
+		return installtest.Agent{Connects: true}
+	})
+	start := m3.Clock.Now()
+	if err := in3.Update(ctx, install.UpdateOptions{From: macRelease(m3, "0.3.0")}); !errors.Is(err, install.ErrRevoked) {
+		t.Fatalf("revoked, job booted out: %v\n%s", err, m3.Lines())
+	}
+	if link(t, lib(m3, "current")) != "0.3.0" {
+		t.Fatal("a revocation was rolled back")
+	}
+	if d := m3.Clock.Now().Sub(start); d >= 30*time.Second {
+		t.Fatalf("the revoked agent's missing row was waited on for %v", d)
+	}
 }
 
 // P2.1 (review macos-phase2-1, S2): launchd has no restart counter, so a
@@ -678,4 +702,89 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	})
 }
 
+// F7 with F9: a job the revoked agent booted out itself has the same
+// launchd state as one turned off in Login Items (plist placed, not
+// loaded), plus its marker. That is not off: update, --rollback and
+// install start the job (clearing the marker only after "off" was read)
+// and say nothing of Login Items; lem status does not call it off. A
+// check read after the installer's clear would leave every one off.
+func TestMacStoppedItselfIsNotOff(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	stoppedItself := func() {
+		t.Helper()
+		if err := install.MarkStoppedItself(m.L); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+			t.Fatal(err)
+		}
+		m.Sys.Calls = nil
+		m.Out.Reset()
+	}
+	started := func(what, v string) {
+		t.Helper()
+		if m.Sys.Running() != v || install.StoppedItself(m.L) || strings.Contains(m.Lines(), "Login Items") {
+			t.Fatalf("%s: running %q, marker %v, calls %v\n%s", what, m.Sys.Running(), install.StoppedItself(m.L), m.Sys.Calls, m.Lines())
+		}
+	}
+	stoppedItself()
+	if status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); strings.Contains(status, "off in Login Items") || !strings.Contains(status, "gg.lem.agent: not loaded") {
+		t.Fatalf("lem status:\n%s", status)
+	}
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+		t.Fatalf("update: %v\n%s", err, m.Lines())
+	}
+	started("update", "0.3.0")
+	stoppedItself()
+	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("--rollback: %v\n%s", err, m.Lines())
+	}
+	started("--rollback", "0.2.0")
+	stoppedItself()
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); err != nil {
+		t.Fatalf("install (repair): %v\n%s", err, m.Lines())
+	}
+	started("install", "0.2.0")
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// F9/F7: the "Lem stopped itself" marker. The installer clears it before it
+// starts the agent's job (update, and rollback), a revoked agent that
+// boots out again writes it again, and uninstall removes it with Lib.
+func TestMacStoppedItselfMarker(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	if err := install.MarkStoppedItself(m.L); err != nil {
+		t.Fatal(err)
+	}
+	if !install.StoppedItself(m.L) {
+		t.Fatal("marker not seen")
+	}
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
+		t.Fatalf("update: %v\n%s", err, m.Lines())
+	}
+	if install.StoppedItself(m.L) {
+		t.Fatal("the update started the agent and kept the marker")
+	}
+	// A revoked agent writes it again after the installer cleared it.
+	m.Sys.Behave = behave(func(v string) installtest.Agent {
+		return installtest.Agent{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
+			_ = os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked\n"), 0o600)
+			if err := install.MarkStoppedItself(m.L); err != nil {
+				t.Error(err)
+			}
+		}}
+	})
+	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.4.0")}); !errors.Is(err, install.ErrRevoked) {
+		t.Fatalf("revoked: %v", err)
+	}
+	if !install.StoppedItself(m.L) {
+		t.Fatal("the revoked agent's marker was cleared after it wrote it")
+	}
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(m.L.Lib()); err == nil {
+		t.Fatalf("uninstall kept %s (the marker)", m.L.Lib())
+	}
+}

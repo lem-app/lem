@@ -79,7 +79,7 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 		switch {
 		case err != nil:
 			lines = append(lines, fmt.Sprintf("  %s: unknown (%v)", label, err))
-		case st.LoadState != "loaded" && plistPlaced(l, u):
+		case st.LoadState != "loaded" && plistPlaced(l, u) && !(u == plistAgent && StoppedItself(l)):
 			lines = append(lines, fmt.Sprintf("  %s: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)", label))
 		case st.LoadState != "loaded":
 			lines = append(lines, fmt.Sprintf("  %s: not loaded", label))

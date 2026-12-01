@@ -18,7 +18,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -89,4 +91,82 @@ func TestDarwinSpawnDetached(t *testing.T) {
 		t.Fatalf("RunTransient in a test binary: %v", err)
 	}
 	t.Logf("detached: %s", strings.ReplaceAll(strings.TrimSpace(out), "\n", "; "))
+}
+
+// TestDarwinBootOutHelper is the launchd job of
+// TestDarwinRevokedJobBootsItselfOut: it records its run and launchd's
+// label for it, then does what lem agent run does when revoked.
+func TestDarwinBootOutHelper(t *testing.T) {
+	runs := os.Getenv("LEM_TEST_BOOTOUT_RUNS")
+	if runs == "" {
+		t.Skip("helper process")
+	}
+	label := os.Getenv("XPC_SERVICE_NAME")
+	if f, err := os.OpenFile(runs, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintln(f, label)
+		_ = f.Close()
+	}
+	bootOutJob(label, os.Stderr)
+	os.Exit(exitRevoked)
+}
+
+// F9 (owner's checks 2026-12-01), live on the macOS job: a KeepAlive job
+// that exits 3 after bootOutJob runs once and is not respawned, and
+// launchd gives it its label in XPC_SERVICE_NAME (what stopRevokedJob
+// checks). Without the bootout, launchd respawns it every ThrottleInterval.
+func TestDarwinRevokedJobBootsItselfOut(t *testing.T) {
+	if os.Getenv("LEM_TEST_REQUIRE_LIVE") != "1" {
+		t.Skip("live launchd: the macOS job")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	label := fmt.Sprintf("gg.lem.test.bootout.%d", os.Getpid())
+	runs := filepath.Join(dir, "runs")
+	plist := filepath.Join(dir, label+".plist")
+	body := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>` + label + `</string>
+  <key>ProgramArguments</key>
+  <array><string>` + exe + `</string><string>-test.run=^TestDarwinBootOutHelper$</string><string>-test.count=1</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>LEM_TEST_BOOTOUT_RUNS</key><string>` + runs + `</string></dict>
+  <key>StandardErrorPath</key><string>` + filepath.Join(dir, "job.log") + `</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>2</integer>
+</dict>
+</plist>
+`
+	if err := os.WriteFile(plist, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+	t.Cleanup(func() { _ = exec.Command("/bin/launchctl", "bootout", target).Run() })
+	if out, err := exec.Command("/bin/launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plist).CombinedOutput(); err != nil {
+		t.Fatalf("bootstrap: %v %s", err, out)
+	}
+	loaded := func() bool { return exec.Command("/bin/launchctl", "print", target).Run() == nil }
+	deadline := time.Now().Add(15 * time.Second)
+	for loaded() && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+	}
+	logged, _ := os.ReadFile(filepath.Join(dir, "job.log"))
+	if loaded() {
+		got, _ := os.ReadFile(runs)
+		t.Fatalf("the job is still loaded 15 s on; runs %q, log %q", got, logged)
+	}
+	time.Sleep(6 * time.Second) // three ThrottleIntervals: a respawn would show
+	got, _ := os.ReadFile(runs)
+	if string(got) != label+"\n" {
+		t.Fatalf("runs %q, want one run labelled %s (log %q)", got, label, logged)
+	}
+	if loaded() {
+		t.Fatal("the job was loaded again")
+	}
+	t.Logf("one run, then booted out; its log: %q", strings.TrimSpace(string(logged)))
 }

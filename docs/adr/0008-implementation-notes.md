@@ -362,7 +362,7 @@ deviations D1 to D8.
   `gg.lem.agent` and marks its BTM entry `disallowed`; `launchctl print-disabled` shows nothing, and
   `lem update` used to bootstrap the plist again, so the agent ran while Settings showed it off.
   Now "off" is the agent's plist in `~/Library/LaunchAgents` with its job not loaded in the gui
-  domain (`launchctl list` has no row): no administrator, no `sfltool`. Then `lem update`,
+  domain (`launchctl list` has no row) and no "Lem stopped itself" marker (below): no administrator, no `sfltool`. Then `lem update`,
   `lem update --rollback` and `lem install` over an install (another version or a repair) install
   and switch the version and re-render the plist to name it, but neither bootstrap nor
   health-check the agent and do not roll back; they exit 0 and say: Lem is turned off in System
@@ -373,8 +373,9 @@ deviations D1 to D8.
   the run boots anything out, and kept in the pending record (`agent_off`), so a resumed run decides
   as the first did. Cases:
   - a crashed agent: launchd keeps it loaded (KeepAlive), so it is not off and is restarted;
-  - a revoked agent: loaded and respawned today, so not off; once it boots itself out (F9, PR #143)
-    its own marker tells it apart (one more condition in `agentOff`);
+  - a revoked agent that booted its own job out (F9): its marker (`install.StoppedItself`) says
+    so, and that is not off: update, rollback and install start the job (and clear the marker
+    first, after "off" was read); `TestMacStoppedItselfIsNotOff`;
   - a fresh install, or a machine never enrolled: no agent plist, so not off;
   - an update killed between its bootout and bootstrap, or a `--rollback` killed after its bootout:
     "off" was recorded false before, so the resume starts the agent;
@@ -388,3 +389,74 @@ deviations D1 to D8.
   Tests: `TestMacLoginItemsOff` (update, `--rollback`, install over another version and a repair,
   `lem status`, turned on again), `TestMacLoginItemsOffFalsePositives`; the macOS installer test
   boots the agent job out before an update and a `--rollback` and checks it stays not loaded.
+
+## Steps 9 to 15: F8, F9, F10 fixed; checklist D9 to D12
+
+The run's steps 9 to 15 (`docs/macos/owner-checks-2026-12-01.md` on `feat/macos-release-gate`)
+found F7 to F10. F7 (the Login Items toggle undone by `lem update`) is fixed above.
+
+- **F8, a revoked agent with an attached terminal never exited (blocker).** Shutdown waited in
+  `resources.(*Manager).Close` for the attachment's release, which runs only once `wait4` on the
+  `tmux attach` child returns. `OnReset` had cancelled the output pump, so nothing read the PTY
+  master; the killed child was a session leader with output queued for its terminal, and macOS
+  drains that before an exit completes; the master is closed only after the exit. Fixed in three
+  places, each with a test that fails without it:
+  - the fork's `ShellHandler` drains the master itself from `OnReset` and `Close` on
+    (`drainTerminal`, ledger entry in `docs/fork/UPSTREAM.md`). It reads, not closes: while a
+    blocking read is in progress Go's `os.File.Close` does not take effect, and on macOS the PTY
+    master is a blocking descriptor. The drain stops at its first read after the child is reaped
+    (and at the master's EOF or error), so it cannot keep reading for a descendant that still
+    writes to the terminal; a descendant that holds the slave and stays silent holds it in that
+    read, as it held the cancelled pump before. `TestCloseLetsAClientWithPendingOutputExit`
+    (attach): a client that writes 1 MiB on SIGHUP then exits 7. Without the drain it is killed
+    after the 2 s grace on Linux; on macOS the killed client would not finish exiting (the F8
+    shape). With it, it exits 7 at once, on both.
+  - `Manager.Close` waits at most 10 s for the releases (`closeWait`); a release that never comes
+    is logged and the agent exits. `TestCloseDoesNotWaitForeverForARelease` checks that the release
+    was reached and that Close returned only after the bound.
+  - `attach.Stream.Close` closes the stream to its user **first**, then signals the client. Before,
+    any `Write` during the handler's grace (up to 3 s) still reached the terminal. Now a `Write`
+    or `Resize` that *starts* after `Close` has started is refused
+    (`TestSECURENoInputOnceCloseHasStarted`). One that passed the check just before may still
+    complete, even late if it was blocked on a full PTY input queue. From the network only a frame
+    already in dispatch can do that: revocation closes the lease and the SWSP session (which stops
+    all dispatch) before the agent shuts down. Every shutdown (revocation, SIGTERM from
+    `lem update` or launchd, `terminal.stop`, a lease end, a browser FIN) takes this same
+    `Stream.Close` path. After an end from the agent's side, the browser's FIN usually carries an
+    empty trailer (the stream closes before the client's exit is known); nothing reads it there.
+  The attach tests run on the macOS job too (`macos.yml`).
+- **F9, revoked-agent respawn noise (§12 Q4).** Decided: on exit status 3, an agent launchd
+  started as `gg.lem.agent` (its `XPC_SERVICE_NAME`, compared with `install.AgentLabel`, from which
+  the installer's plist name is derived) boots its own job out: `stopRevokedJob` (`cmd/lem/agent.go`)
+  calls `selfBootout` (macOS: `launchctl bootout gui/<uid>/gg.lem.agent`, SIGTERM ignored so the
+  status stays 3; bootout is asynchronous, so the agent does not wait on its own removal; nil
+  elsewhere). Only with the agent's `revoked` record on disk (N4): without it the health check
+  could not tell the exit from a crash, and launchd's respawning stays the safe default. The
+  alternative, logging only once while launchd goes on respawning, still wakes the Mac every 30 s
+  forever and needs a "logged already" record. With bootout the job stays down until the next
+  login (one run, three log lines, the bootout again), `lem enroll`, `lem install` or `lem update`.
+  That matches Linux, where `RestartPreventExitStatus=3 4` leaves the unit stopped until the next
+  boot or login. The health check takes "no row, and the agent's `revoked` file" as revoked too,
+  since the row may be gone before the loop sees `- 3` (`TestMacRevokedDuringUpdate`).
+  `TestDarwinRevokedJobBootsItselfOut` runs a KeepAlive job of the test binary on the macOS job:
+  one run, then not loaded, not respawned. `TestRevokedAgentBootsItsJobOutOnlyUnderItsLabel` runs
+  `lem agent run` with the bootout replaced: once on exit 3 under the label, never otherwise.
+- **"Lem stopped itself" (F9 with F7).** A self-bootout leaves the plist placed and the job not
+  loaded, which is also what turning Lem off in Login Items leaves (F7: then `lem update` installs
+  but does not start the agent). Before the bootout the agent writes `~/.local/lib/lem/agent-stopped-itself`
+  (`install.MarkStoppedItself`; no bootout if that fails). It is in the library, not the state
+  directory, because re-enrolment moves the state directory aside, and every command has the
+  layout that names it; uninstall removes it. `install.StoppedItself(layout)` is the test: marker
+  present means start the job, no marker with the plist placed and the job not loaded is the
+  user's "off". `lem enroll` on macOS starts a job that stopped itself and clears the marker (before
+  F9 KeepAlive's respawn picked up the new enrollment); the installer clears it before it starts
+  the job (install, update, rollback), and a still-revoked agent writes it again.
+  `TestAfterEnrollStartsOnlyAJobThatStoppedItself`, `TestMacStoppedItselfMarker`.
+- **F10, `lem status` showed a dead agent's PID.** `agent: not running (pid N was the last run's)`
+  whenever the PID is not alive, whatever the last control state.
+- **D9 to D12** are applied to `manual-checks.md`: step 9 records BTM's Disposition (admin
+  account) and ends on 0.1.0 whichever way the update while off went; step 12 has a terminal
+  attached at the removal, expects the bootout, says how to take the stacks if the agent hangs,
+  and ends by enrolling again (`lem enroll` starts the job that stopped itself); step 13's pane is typed by hand and logged with `pipe-pane`; step 15 checks
+  `/Users/lemcheck` after `sysadminctl -deleteUser` and says how to remove it, one short command
+  per line.

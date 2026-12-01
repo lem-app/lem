@@ -65,6 +65,12 @@ func (s *session) health(v string, needConnected bool) error {
 			// crash-looping release; the agent's own record says revoked.
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
+			// The revoked agent booted its own job out (F9): the row is gone
+			// before the loop may have seen "- 3". The job was bootstrapped
+			// for this check, so only the agent removed it.
+			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")

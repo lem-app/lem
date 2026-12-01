@@ -77,11 +77,11 @@ func (in *Installer) darwinTerminalsPending() string {
 // plist; gg.lem.tmux is not looked at. What it cannot tell apart is a job
 // booted out some other way (launchctl bootout by hand, or a lem install
 // killed between its bootout and its bootstrap): that reads as off too, and
-// the message says what to do then. An agent that boots itself out (a
-// revoked one, PR #143) is to be told apart by its own marker, one more
-// condition here.
+// the message says what to do then. An agent that booted its own job out
+// (revoked, F9) left its marker (StoppedItself): that is not off, and the
+// job is started (which clears the marker, after this was read).
 func (s *session) agentOff(u UnitStatus) bool {
-	return s.in.Layout.darwin() && u.LoadState != "loaded" && s.agentPlistPlaced()
+	return s.in.Layout.darwin() && u.LoadState != "loaded" && s.agentPlistPlaced() && !StoppedItself(s.in.Layout)
 }
 
 // darwinAgentOff says that the agent was left off, once per run.

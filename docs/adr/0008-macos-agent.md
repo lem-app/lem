@@ -765,7 +765,8 @@ is unaffected.
   the toggle is [P13]. **Measured on macOS 26 (owner's checks 2026-12-01, F7):** the toggle unloads
   the job and marks its BTM entry `disallowed`, and `launchctl print-disabled` shows nothing; a
   `bootstrap` of the plist still succeeds and runs the agent while Settings shows it off. Lem
-  respects the toggle: "plist in `~/Library/LaunchAgents`, job not loaded" is "off in Login Items",
+  respects the toggle: "plist in `~/Library/LaunchAgents`, job not loaded, and no marker of a revoked agent that booted
+  itself out (F9)" is "off in Login Items",
   and `lem update`, `--rollback`, a resumed operation and `lem install` over an install switch the
   version and re-render the plist but neither start nor health-check the agent, and say how to turn
   it back on (implementation notes, F7). Items are attributed by team ID or bundle ID, and `lem` has neither.

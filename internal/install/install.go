@@ -403,6 +403,7 @@ func (s *session) startAgent(v, tmux string, unitChanged bool) (off bool, err er
 		s.darwinAgentOff(v)
 		return true, nil
 	}
+	s.agentStarting()
 	err = s.startAgentUnit(v, unitChanged || changed)
 	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
 		if serr := s.in.Systemd.Stop(s.ctx, plistAgent); serr != nil {

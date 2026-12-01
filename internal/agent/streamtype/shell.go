@@ -423,6 +423,48 @@ type shellSession struct {
 	pipes  []*os.File
 	output *shellOutput // drain output before FIN and terminal close
 	done   chan struct{}
+
+	// terminal is the PTY master again, for drainTerminal (Lem, F8): read
+	// only from there, never written, and not taken by takePTY.
+	terminal  io.Reader
+	drainOnce sync.Once
+}
+
+// drainTerminal reads the PTY master to nowhere until it ends (Lem: owner's
+// checks 2026-12-01, F8). Once output is no longer delivered (OnReset has
+// cancelled the pump, Close ends the connection) nothing reads the master,
+// and a child with output still queued for its terminal cannot finish
+// exiting: on macOS the kernel waits, in exit, for a session leader's
+// terminal output to drain, so wait4 never returns, and waitAndFinish, which
+// closes the master only after it does, never runs. The SIGKILL of Close does
+// not help, as the child is already exiting. A drain reads what the pump no
+// longer does. It ends at the master's EOF or error (EIO once finishPTY
+// closes the slave, an error once the master is closed), and at its first
+// read after the child was reaped: the exit it serves is over then, and a
+// read left in progress would keep finishPTY's close of the master from
+// taking effect while something else (a descendant) still writes to the
+// terminal. A descendant that keeps the slave open and stays silent still
+// holds the drain in that read, as it held the pump before. Pipe mode needs
+// none: a pipe has no exit-time drain.
+func (s *shellSession) drainTerminal() {
+	if s.terminal == nil {
+		return
+	}
+	s.drainOnce.Do(func() {
+		go func() {
+			buf := make([]byte, 32<<10)
+			for {
+				if _, err := s.terminal.Read(buf); err != nil {
+					return
+				}
+				select {
+				case <-s.done:
+					return
+				default:
+				}
+			}
+		}()
+	})
 }
 
 func (s *shellSession) wait() error {
@@ -498,6 +540,7 @@ func (h *ShellHandler) Close() {
 	}
 	h.mu.Unlock()
 	for _, sess := range sessions {
+		sess.drainTerminal() // Lem, F8: the child can finish exiting
 		if sess.process != nil {
 			_ = terminateShellProcess(sess.process)
 		}
@@ -698,6 +741,7 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 		sess.ptyCmd = ptyCmd
 		sess.process = ptyCmd.Process
 		sess.ptyFile = terminal
+		sess.terminal = terminal
 		stdout = terminal
 	} else {
 		// Pipe mode: separate stdin/stdout/stderr. Use this for
@@ -923,6 +967,7 @@ func (h *ShellHandler) OnReset(s Stream, _, _ string) {
 		return
 	}
 	sess.output.cancel()
+	sess.drainTerminal() // Lem, F8: nothing else reads the master now
 	if sess.process != nil {
 		_ = terminateShellProcess(sess.process)
 	}
