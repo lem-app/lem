@@ -341,3 +341,7 @@ are untouched.
 **To be filled in before this merges:** the date, the Mac and macOS version, the run ID and
 commit of `docs/macos/manual-checks.md` step 1, and per step "as expected" or what differed, with
 the dialogs' wording (Background Items Added, Gatekeeper, Files and Folders, Local Network).
+
+**In progress:** the run of 2026-12-01 (M3 Max, macOS 26.3.1, `refactor/platform` `6ca1459`, run
+46599556407) has steps 0 to 8 done, with six findings (F1 to F6) and eight checklist fixes (D1 to
+D8). Results, the Mac's state and how to carry on: `docs/macos/owner-checks-2026-12-01.md`.
