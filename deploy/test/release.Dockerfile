@@ -13,7 +13,12 @@
 # release ships lem-control for amd64 only; on a build host of another
 # architecture (an arm64 workstation) the control-plane tarball is built
 # for that host instead (package.sh's section 6, edited in the copy it
-# builds from), so the test's CP can run it. On amd64 (CI) nothing changes.
+# builds from), so the test's CP can run it, and the ceremony tree's
+# lem-release admits that tarball in a release's closed set (closedSet's
+# one lem-control line, edited before the tree is committed, since
+# Dockerfile.release builds the verifier from the tree; otherwise verify
+# refuses the release: "the manifest lists a file a release does not
+# have"). On amd64 (CI) nothing changes.
 #
 # Exported with --output type=local (no image is kept):
 #   src/        the ceremony tree, a git repository at the release's commit
@@ -61,6 +66,11 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     bash scripts/release/pin-key.sh tree . "$key"; \
     grep -qF "\"$key\"" internal/release/keys_production.go; \
     grep -qF "release_key='$key'" install.sh; \
+    host="$(go env GOHOSTARCH)"; \
+    if [ "$host" != amd64 ]; then \
+      sed -i 's/^\(\t*"lem-control_" + v + "_linux_\)amd64\(\.tar\.gz": *true,\)$/\1'"$host"'\2/' internal/release/cmd/lem-release/main.go; \
+      [ "$(grep -c '"lem-control_" + v + "_linux_'"$host"'\.tar\.gz": *true,$' internal/release/cmd/lem-release/main.go)" = 1 ]; \
+    fi; \
     git init -q -b main . && printf '/vendor/\n' >>.git/info/exclude; \
     git add -A; \
     GIT_AUTHOR_DATE=2025-11-29T00:00:00Z GIT_COMMITTER_DATE=2025-11-29T00:00:00Z \
@@ -69,7 +79,6 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     commit="$(git rev-parse HEAD)"; epoch="$(git log -1 --format=%ct)"; \
     mkdir /w/pkg; git archive --format=tar HEAD | tar -x -C /w/pkg; \
     (cd /w/pkg && go mod vendor); \
-    host="$(go env GOHOSTARCH)"; \
     if [ "$host" != amd64 ]; then \
       sed -i '/^# ---- 6\. the control plane/,/^# ---- 7\./ s/amd64/'"$host"'/g' /w/pkg/scripts/release/package.sh; \
       grep -q "lem-control_\${V}_linux_$host.tar.gz" /w/pkg/scripts/release/package.sh; \
