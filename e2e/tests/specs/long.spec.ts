@@ -19,15 +19,22 @@
 // the row's own (10 minutes, 2 GB), over the direct path (the relay's
 // max-bps would make 2 GB take half an hour; the relay's transfers are the
 // baseline's).
+//
+// The 10 minutes run with E2E_FULL=1 (pushes to the trunk). Otherwise the
+// stream runs 90 s: past the 60 s idle timeouts of the paths it crosses, and
+// past the 2 GB download beside it (about 40 s direct), so the same
+// assertions hold over both at once, only shorter.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { contentFrame, download, machineId, open, publishApp, signIn, sseUntil, tab } from '../lib/lem.ts';
+import { FULL, contentFrame, download, machineId, open, publishApp, signIn, sseUntil, tab } from '../lib/lem.ts';
 
 const SEED = 0x0181;
+const TICKS = FULL ? 600 : 90;
 
-test('O-18: a 10-minute SSE stream and a 2 GB download, at once, through the real agent', async ({ page, browserName }) => {
+test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, at once, through the real agent', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'O-18 is a Chromium and Firefox row (ADR-0003 §11.1)');
   test.setTimeout(20 * 60_000);
+  test.info().annotations.push({ type: 'O-18 stream', description: `${TICKS} s${FULL ? '' : ' (short run: E2E_FULL=1 for 600 s)'}` });
   await signIn(page);
   const app = await publishApp(page, await machineId(page, 'b'));
   await open(page, app);
@@ -35,7 +42,7 @@ test('O-18: a 10-minute SSE stream and a 2 GB download, at once, through the rea
   const f = await contentFrame(page, app);
   const t0 = Date.now();
   const [sse, down] = await Promise.all([
-    sseUntil(f, 600),
+    sseUntil(f, TICKS),
     (async () => {
       const r = await download(f, 2048, SEED);
       console.log(`O-18: 2 GB in ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -44,7 +51,7 @@ test('O-18: a 10-minute SSE stream and a 2 GB download, at once, through the rea
   ]);
   expect(down.bytes).toBe(2048 * 1024 * 1024);
   expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
-  expect(sse).toBe('tick 600');
+  expect(sse).toBe(`tick ${TICKS}`);
   // The connection is still the one it was, and still serves.
   await expect(tab(page, app)).toHaveAttribute('data-status', 'open');
   expect(await f.evaluate(async () => (await fetch('/whoami?after-o18')).status)).toBe(200);

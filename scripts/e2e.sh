@@ -52,6 +52,11 @@
 #   E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'
 # E2E_CONTROL_CONFIG=control-ttl1m.json runs the control plane with 1-minute
 # TURN credentials (the TURN expiry measurement).
+# E2E_FULL=1 is the full run (e2e.yml on pushes to the trunk): O-18's
+# 10-minute stream and 100 MB through the relay, where the default (pull
+# requests, local runs) streams 90 s and relays 10 MB. Same assertions either
+# way (e2e/README.md, "Short and full runs"). Under CI the browser suites
+# retry a failed test once (e2e/tests/playwright.config.ts).
 #
 # Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
 # overrides), this checkout's alone, so checkouts running at once never run
@@ -265,6 +270,7 @@ check_images() {
 # own topology, in parallel; a lane's output is $OUT/<lane>.log and $OUT/<lane>/.
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
+  say "mode: $([ "${E2E_FULL:-}" = 1 ] && echo 'full (E2E_FULL=1)' || echo 'short (E2E_FULL=1 for the full soak and transfers)')"
   build_images
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
   for l in $LANES; do
@@ -290,7 +296,7 @@ run_lanes() {
   done
   for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then say "lane ${names[$i]}: ok"; else say "lane ${names[$i]}: FAILED"; rc=1; fi
-    grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
+    grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)|^(RETRIED|SECURE FLAKE):' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
   done
   say "wall clock: $((SECONDS - started)) s"
   lem_checkout_footprint
@@ -359,7 +365,7 @@ phase() {
   code="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
   docker logs "$RUNNER" >"$OUT/$name.log" 2>&1
   docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || true
-  grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)' "$OUT/$name.log" | tail -80 || true
+  grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)|^(RETRIED|SECURE FLAKE):' "$OUT/$name.log" | tail -80 || true
   say "phase $name: exit $code"
   [ "$code" = "0" ] || rc=1
 }

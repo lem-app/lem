@@ -12,7 +12,11 @@
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
 # Scoped to the reorientation trunk, refactor/platform, which is where the
-# Go module lives. No path filtering, for the reason given in ci.yml.
+# Go module lives. Pull requests run it when they touch what it reads (the
+# build context of docker/go.Dockerfile: the module, docs/protocol/ and
+# README.md, which tests compare against the code; the scripts and
+# deploy/bin/ for the harness tests); pushes to the trunk always do. Why a
+# path filter is safe here: ci.yml.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -23,6 +27,23 @@ on:
     branches: [refactor/platform]
   pull_request:
     branches: [refactor/platform]
+    paths:
+      - go.mod
+      - go.sum
+      - cmd/**
+      - internal/**
+      - protocol/**
+      - install.sh
+      - lem-release.pub
+      - scripts/**
+      - deploy/bin/**
+      - docker/go.Dockerfile*
+      - docker/harness-test.Dockerfile*
+      - .github/workflows/go.yml
+      # Markdown is not code, except what the tests read.
+      - "!**/*.md"
+      - README.md
+      - docs/protocol/**
 
 # Same policy as ci.yml: cancel superseded runs, never on the trunk itself.
 concurrency:

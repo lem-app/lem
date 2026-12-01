@@ -38,7 +38,9 @@ export default class RatchetReporter implements Reporter {
   private readonly known: Map<string, KnownFailing> = loadKnownFailing();
   private readonly problems: string[] = [];
   private readonly expectedFailures: string[] = [];
-  private readonly unexpected: string[] = [];
+  // Failed attempts of unlisted tests; at the end only those whose final
+  // outcome is a failure count (CI retries once: lib/retry-reporter.ts).
+  private readonly unexpected: TestCase[] = [];
 
   printsToStdio(): boolean {
     return true;
@@ -65,7 +67,7 @@ export default class RatchetReporter implements Reporter {
     const entry = this.known.get(key);
     const failed = result.status === 'failed' || result.status === 'timedOut' || result.status === 'interrupted';
     if (entry === undefined) {
-      if (failed) this.unexpected.push(key);
+      if (failed && !this.unexpected.includes(test)) this.unexpected.push(test);
       return;
     }
     if (result.status === 'passed') {
@@ -90,15 +92,16 @@ export default class RatchetReporter implements Reporter {
   }
 
   async onEnd(result: FullResult): Promise<{ status?: FullResult['status'] } | undefined> {
+    const unexpected = this.unexpected.filter((t) => t.outcome() === 'unexpected').map(keyOf);
     const out: string[] = ['', `── known-failing ratchet (${KNOWN_FAILING_PATH}) ──`];
     out.push(`expected failures (listed, failed on a ${SECURE} assertion): ${this.expectedFailures.length}`);
     for (const f of this.expectedFailures) out.push(`  ✓ ${f}`);
-    if (this.unexpected.length > 0) {
-      out.push(`UNLISTED FAILURES: ${this.unexpected.length} -- a test that is not in ${LIST} failed:`);
-      for (const k of this.unexpected) out.push(`  ✗ ${k}`);
+    if (unexpected.length > 0) {
+      out.push(`UNLISTED FAILURES: ${unexpected.length} -- a test that is not in ${LIST} failed:`);
+      for (const k of unexpected) out.push(`  ✗ ${k}`);
     }
     for (const p of this.problems) out.push(`  ✗ ${p}`);
-    const ok = this.problems.length === 0 && this.unexpected.length === 0 && result.status === 'passed';
+    const ok = this.problems.length === 0 && unexpected.length === 0 && result.status === 'passed';
     out.push(ok ? 'RATCHET OK: exactly the listed tests failed.' : 'RATCHET FAILED.');
     process.stdout.write(out.join('\n') + '\n');
     if (this.problems.length > 0) return { status: 'failed' };

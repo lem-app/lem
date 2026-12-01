@@ -32,6 +32,13 @@ export const MACHINES = { a: 'machine-a', b: 'machine-b', c: 'machine-c' } as co
 export const ENROLL_SESSION = '/logs/alice-enroll-session.json';
 export type MachineName = keyof typeof MACHINES;
 
+/** The full run (E2E_FULL=1: pushes to the trunk and workflow_dispatch in
+ * e2e.yml): O-18's 10-minute stream and 100 MB through the relay. Otherwise
+ * (pull requests, scripts/e2e.sh by default) the same assertions over a
+ * shorter stream and 10 MB relayed. Only durations and sizes depend on it,
+ * never which assertions run (e2e/README.md, "Short and full runs"). */
+export const FULL = process.env.E2E_FULL === '1';
+
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export const uniq = (p: string) => `${p}-${randomBytes(3).toString('hex')}`;
 

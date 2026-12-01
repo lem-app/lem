@@ -36,6 +36,11 @@ what it serves (runtime files, the unminified dashboard bundle, or a CSP). An ed
 nothing stops the fake CP at startup, so a mutation run never silently tests nothing. Each entry
 names the spec that must fail with it.
 
+**Retries.** With `CI` set, and no `RT_MUTATE`, a failed test is retried once; locally, never. Any
+attempt that fails on a `[secure]` assertion fails the run whatever its retry does, and a test that
+passed only on retry is listed (`RETRIED:` lines, `out/playwright/retried.txt`, the job summary):
+`tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs".
+
 **Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
 every established connection.

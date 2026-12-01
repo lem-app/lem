@@ -5,7 +5,8 @@ real control plane and agents, built from this checkout, on a self-contained
 Docker network, with machines enrolled through the real flow.
 
 ```bash
-scripts/e2e.sh                                          # everything (four lanes); non-zero on any failure
+scripts/e2e.sh                                          # everything (five lanes, short run); non-zero on any failure
+E2E_FULL=1 scripts/e2e.sh                               # the full run, as on pushes to the trunk
 E2E_LANES="chromium probe" scripts/e2e.sh               # some lanes
 E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # one topology: some phases, one browser
 PW_ARGS="-g O-12" E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # PW_ARGS: browsers phase only
@@ -50,6 +51,7 @@ and never deleted by the scripts; remove it when you no longer need it.
 | `firefox` | `enroll`, `browsers` (Firefox), `egress` |
 | `webkit` | `enroll`, `browsers` (WebKit), `egress` |
 | `probe` | `probe` (it enrols the machines itself, through the API), `egress` |
+| `allowance` | `probe` (the relay allowance's suite, `TestRelayAllowance*`, against a 50 MB allowance), `egress` |
 
 **Teardown.** Each topology is torn down by its project's compose label
 (compose's own `down` by project name, then whatever still carries the
@@ -63,6 +65,33 @@ after the harness).
 Setting `E2E_PHASES` or `E2E_PROJECTS` runs one topology instead (default
 phases `enroll browsers probe revoke egress`). CI runs the same script
 (`.github/workflows/e2e.yml`) and uploads `e2e/out/` when it fails.
+
+### Short and full runs
+
+Two tests are long only for their durations and sizes: O-18's 10-minute SSE
+stream (`long`) and the test app's 100 MB each way through the relay
+(`baseline`, and the probe's `TestApp`), which at the harness relay's
+~0.5 MB/s takes about 7 minutes per lane. **`E2E_FULL=1`** runs them at
+those sizes; without it, the default, O-18's stream runs 90 s (past the
+60 s idle timeouts it crosses, beside the same 2 GB download) and 10 MB go
+through the relay each way (direct transfers stay 100 MB). The assertions
+are the same in both: only durations and sizes depend on `E2E_FULL`, never
+which tests or assertions run, and nothing tagged `SECURE:` or `[secure]` is
+skipped in either.
+
+CI runs the short run on pull requests and the full run on every push to
+the trunk and on `workflow_dispatch` (`.github/workflows/e2e.yml`), so a
+regression only the soak finds is caught on the trunk, before a release.
+
+**Retries.** With `CI` set (GitHub Actions sets it), the Playwright suites,
+this one and `web/tests-runtime`, retry a failed test once, so one flake does
+not cost a 25-minute rerun; locally there are no retries. A retry never turns
+a security assertion into a pass: if any attempt fails on a `[secure]`
+assertion the run fails, whatever the retry does
+([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)). A test that
+passed only on its retry is listed at the end of the phase's output (`RETRIED:`
+lines, also in each lane's summary), in `results/retried.txt`, and in the
+job summary with a warning annotation: a flake to look at, not to ignore.
 
 ## Topology
 
@@ -184,7 +213,7 @@ message starts with `SECURE:`.
 | `TestTerminals` | a terminal on each machine, direct and with relay forced (the selected candidate pair checked in each mode): input round trip, resize reaches the PTY, close and reattach to the same shell |
 | `TestTerminalSurvivesAgentRestart` | the agent's container restarts; the browser reconnects to the same shell (same PID) |
 | `TestControlChannelBlipKeepsTheTerminal` | `edge-agent` restarts (the agents' control channel drops and comes back); the live terminal connection carries on |
-| `TestApp` | the test app published by port, direct and relayed: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB upload and download byte-exact; then deleted |
+| `TestApp` | the test app published by port, direct and relayed: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB upload and download byte-exact (relayed: 10 MB unless `E2E_FULL=1`); then deleted |
 | `TestForeignOriginIsRefusedByTheAgent` | a POST and a WebSocket upgrade with a foreign Origin (another site, `null`, another app's origin) are refused by the agent and never reach the app; the app's own origin reaches it rewritten to `http://127.0.0.1:8080` |
 | `TestProxyTargetCannotBeChosen` | ADR-0001 #4: machine a's second loopback listener (8081) answers when published (precondition), but under an app published on 8080 no path naming it (`/127.0.0.1:8081/…`, `/http://…`, `//…`, `localhost`, `[::1]`, `upstream.test`, …) and no `Host`/`X-Forwarded-*`/`Forwarded` header reaches it: `/whoami` always reports port 8080 and Host `127.0.0.1:8080`; a SYN for another app gets `not_found` |
 | `TestPeerConnectionReachesOnlyItsOwnApp` | ADR-0001 #6 / ADR-0003 §7: with an app's connection, its own app only; terminals, other machines, fork stream types: the uniform `not_found` |
@@ -207,14 +236,14 @@ those listed under *Skips*.
 | Spec | What |
 |---|---|
 | `enroll` | the three machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
-| `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (the relay timeout sized for coturn's `max-bps`), then deleted; each relay spec starts with the user holding no relay allocation |
+| `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (relay-only: 10 MB unless `E2E_FULL=1`; the relay timeout sized for coturn's `max-bps`), then deleted; each relay spec starts with the user holding no relay allocation |
 | `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
 | `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
 | `relay` | ADR-0006 §3.6 (H1/H2), each spec starting with the user holding no relay allocation: a page closed with a relay-only tab gives every allocation back within 5 s (the frame closes its connection on `pagehide`); a control-plane restart with two relay-only tabs: both reconnect over the relay (a refused relay-only reconnect is tried once more); coturn's view printed for the record |
 | `nat` | the v0.1.0 field report (a phone opened a terminal on a VM behind NAT: `auto` failed twice, relay only connected at once), on machine c: with its UDP open an `auto` tab opens over the relay (about 8.4 s); with its UDP blocked too an `auto` tab opens over the relay by itself, through the dashboard's fallback to relay only after 15 s (`connection.ts`, 11), within 25 s; relay only opens at once (control) |
 | `signup` | ADR-0006 R-2: an identity without an allowlist entry (carol at the OIDC fake) and one whose email entry names an address the provider has not verified (bob-gh) each end on the "Not invited yet" page with no session; the allowed users sign in at both providers; a refusal leaves the session the browser already holds as it was |
 | `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
-| `long` | O-18: a 10-minute SSE stream and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
+| `long` | O-18: a 10-minute SSE stream (90 s unless `E2E_FULL=1`) and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
 | `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
