@@ -85,25 +85,45 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
 1. The image is loaded on the instance (above: the tar's SHA-256 checked first) and the id
    `docker load` printed there recorded.
-2. A snapshot: `aws lightsail create-instance-snapshot --instance-name lem-cp --instance-snapshot-name lem-cp-pre-v0.1.1`;
-   wait until `get-instance-snapshot` says `available`.
-3. On the CP instance, bring the bundle to the same tag if it changed (`git archive … | tar`, as in
-   [`deploy.md`](deploy.md) "Provisioning"; keep `/etc/lem` as it is), set
-   `LEM_CONTROL_IMAGE=sha256:…` in `/etc/lem/lem.env`, and `sudo /opt/lem/deploy/bin/lem-up`.
-   Compose recreates `control` only. Its `stop_grace_period` (30 s) lets `Hub.Close` send 4000 to
-   every socket and the HTTP server drain (ADR-0006 §9.2). Every open tab reconnects once, without
-   a click; terminals keep working meanwhile.
+2. A snapshot, named for the release with hyphens (`lem-cp-pre-v0-1-3` for v0.1.3, as every
+   upgrade so far):
+   `aws lightsail create-instance-snapshot --instance-name lem-cp --instance-snapshot-name lem-cp-pre-v0-1-3 --tags key=project,value=lem`;
+   wait until `get-instance-snapshot` says `available` (about a minute and a half on 2026-12-01).
+3. On the CP instance, keep a copy of the variables file (`sudo cp -p /etc/lem/lem.env
+   /etc/lem/lem.env.pre-v0.1.3`), bring the bundle to the same tag if it changed (`git archive … |
+   tar`, as in [`deploy.md`](deploy.md) "Provisioning"; keep `/etc/lem` as it is; check `git diff
+   --diff-filter=D --name-only vOLD vNEW` first: extracting over `/opt/lem` removes no file a
+   release deleted), set `LEM_CONTROL_IMAGE=sha256:…` in `/etc/lem/lem.env`, and `sudo
+   /opt/lem/deploy/bin/lem-up`. Compare the new `deploy/lem.env.example` with the old one: a new
+   variable is absent from a `lem.env` made earlier, and takes its default there.
+   Compose recreates `control`, and `nginx` when its configuration changed (v0.1.3 did both;
+   `lem-up` then restarts `control` once more, to read the rendered `control.json`). Its
+   `stop_grace_period` (30 s) lets `Hub.Close` send 4000 to every socket and the HTTP server
+   drain (ADR-0006 §9.2). Every open tab reconnects once, without a click; terminals keep working
+   meanwhile.
 4. Check: `curl https://app.lem.gg/healthz`, `docker logs --since 5m lem-cp-control-1` (no error;
    the `control core ready` line shows the same `kid` as before: an upgrade never changes the key),
    a sign-in and a terminal.
+5. **The TURN instance**, right after: bring its bundle to the same tag (as in step 3, with its own
+   `lem.env.pre-…` copy), and with a relay allowance (deploy.md "The relay allowance": the meter
+   runs the lem-control image) load the same tar there (the SHA-256 checked first), set its
+   `LEM_CONTROL_IMAGE` to the id `docker load` printed **there**, and `sudo
+   /opt/lem/deploy/host/provision.sh` (it lists anything missing), then `sudo
+   /opt/lem/deploy/bin/lem-up`. Compose recreates `meter`, and `coturn` only if its configuration
+   changed (every relayed tab then reconnects once). While the meter restarts the CP gets no report
+   for a few seconds, far under the 60 s after which it fails closed. Check as deploy.md "The relay
+   allowance" step 3 does. Do both hosts in one window.
 
 The CP upgrades first; agents may lag one release (ADR-0005 §4.2).
 
 ## Rolling back
 
 - **Before any migration ran** (the new release has no new migration, or step 4 failed before it
-  started serving): set `LEM_CONTROL_IMAGE` back to the previous id and `lem-up`. The previous
-  image is still loaded (`docker image ls --no-trunc`).
+  started serving): set `LEM_CONTROL_IMAGE` back to the previous id and `lem-up` (or put back
+  `/etc/lem/lem.env.pre-<version>`), on the TURN instance too if step 5 ran. The previous image is
+  still loaded: `docker image ls -a --no-trunc` (a loaded image has no tag, so a plain `docker
+  image ls` leaves it out), or `docker image inspect <id>`. Every release's image stays loaded
+  (about 190 MB each) until removed by hand (`docker image rm <id>`, never a prune).
 - **After a new migration ran**: an older binary refuses a newer database (ADR-0002 L22), by
   design. Roll back by restoring the pre-upgrade snapshot from step 2, exactly as
   [`backup-restore.md`](backup-restore.md) restores (the restore flag, `lem-restore` naming the

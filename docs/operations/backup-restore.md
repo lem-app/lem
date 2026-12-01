@@ -200,24 +200,55 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
 
 ## Rebuilding the TURN instance
 
-1. Create and provision `lem-turn` as in [`lightsail.md`](lightsail.md) steps 2-5 (a new instance,
-   attach `lem-turn-ip`), and copy the TURN secret in ([`deploy.md`](deploy.md) "Secrets").
+The TURN instance holds no user data, so it is rebuilt, not restored (ADR-0006 §9.1). The new
+instance takes a **new name** (Lightsail names are unique, and the old instance should run until
+the new one does): the first rebuild, 2026-12-01, replaced `lem-turn` with `lem-turn-2`; a next one
+would be `lem-turn-3`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
+`lem-turn-ip` (and so `TURN_IP`, the A record `turn.lem.gg`, the `lem-turn-warning` health check's
+address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose project `lem-turn`.
+
+1. Create `NEW` and its alarm `NEW-network-out`, firewall and metadata options as in
+   [`lightsail.md`](lightsail.md) steps 2-4 (with `NEW` in place of the instance name; step 3's
+   static IP stays on `OLD` for now), and provision it as in step 5, over its own temporary public
+   address (`NEW_IP` below). When `OLD` still answers, copy its configuration and state host to
+   host rather than making them again: `/etc/lem/lem.env`, `/etc/lem/secrets/turn/` (the TURN secret, and with a relay
+   allowance `turn-cli-password` and `turn-meter-key`), `/var/lib/lem/lego/` (the ACME accounts and
+   the certificate), `/var/lib/lem/selfcheck/` (this month's byte count) and, with a relay allowance,
+   `/var/lib/lem/meter/` and `/var/log/lem-coturn/` (the meter's place in coturn's log: without them
+   it charges the current log again, [`deploy.md`](deploy.md) "The meter's state"), each with its
+   owner and mode kept (`sudo tar -C / -cpf - <paths> | ssh … 'sudo tar -C / -xpf -'`). With a relay
+   allowance, also `docker load` the lem-control image on `NEW` and set its `LEM_CONTROL_IMAGE` to
+   the id printed there ([`upgrade.md`](upgrade.md)). When `OLD` is gone, make each again:
+   [`deploy.md`](deploy.md) "Secrets" (the TURN secret, the same value as the CP's) and "The relay
+   allowance" steps 1 and 3.
 2. **Before any `lem-renew` or `lem-acme-account`**, put the ACME accounts back, so that CAA's
-   `accounturi` still matches:
+   `accounturi` still matches (already done if step 1 copied `/var/lib/lem/lego/`):
 
    ```sh
    age -d -i ~/.age/lem.key "lego-accounts-$TURN_IP.tar.age" |
-     ssh ubuntu@"$TURN_IP" 'sudo tar -C /var/lib/lem/lego -xf - && sudo chown -R 64534:64534 /var/lib/lem/lego/accounts'
+     ssh ubuntu@"$NEW_IP" 'sudo tar -C /var/lib/lem/lego -xf - && sudo chown -R 64534:64534 /var/lib/lem/lego/accounts'
    ```
 
    Without that copy, the rebuild has new accounts and Let's Encrypt refuses `turn.lem.gg` until
    CAA names them: run `lem-acme-account` (staging and production), then replace the CAA record set
    at `turn.lem.gg` with the new values (`lem-acme-account --route53-batch`, with `UPSERT` in place
    of `CREATE` for that one name: the record set is Lem's own).
-3. `sudo /opt/lem/deploy/bin/lem-renew`, then `lem-up`.
-4. **Seed the byte count**: Lightsail's count for the month does not reset with the instance.
-   Lightsail console → `lem-turn` → Metrics, "Network in" plus "Network out" for this month, then
-   `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
+3. Move the address: on `OLD`, `sudo docker compose -p lem-turn --profile meter stop`; then
+   `aws lightsail attach-static-ip --static-ip-name lem-turn-ip --instance-name NEW` (it detaches it
+   from `OLD`). `NEW`'s SSH host key now answers at `TURN_IP`: replace the old one in
+   `known_hosts` (`ssh-keygen -R "$TURN_IP"`, then check the new key's fingerprint against the
+   Lightsail console's browser SSH). On `NEW`: `curl -4 -sS https://checkip.amazonaws.com` prints
+   `TURN_IP`, then `sudo /opt/lem/deploy/bin/lem-renew` (if the certificate was not copied) and
+   `sudo /opt/lem/deploy/bin/lem-up`. Check as in [`deploy.md`](deploy.md) "First start" (the TURN
+   part) and, with a relay allowance, "The relay allowance" step 3's checks.
+4. **Seed the byte count** if step 1 could not copy `/var/lib/lem/selfcheck/`: the new instance
+   starts at zero, but the month's transfer already happened. Lightsail console → `OLD` → Metrics,
+   "Network in" plus "Network out" for this month, then `sudo /opt/lem/deploy/bin/lem-selfcheck seed
+   <GB>` on `NEW`.
+5. `OLD`: stop it at once (a stopped Lightsail instance still bills), and once `NEW` has run a day
+   cleanly, delete it and its alarm (`aws lightsail delete-instance --instance-name OLD`,
+   `aws lightsail delete-alarm --alarm-name OLD-network-out`). Then change `OLD` to `NEW` everywhere
+   the runbooks name the instance ([`lightsail.md`](lightsail.md), this page, [`deploy.md`](deploy.md)).
 
 ## The drill (step 10, then quarterly)
 
