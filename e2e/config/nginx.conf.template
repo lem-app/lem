@@ -21,6 +21,17 @@ server {
     client_max_body_size 1m;
     large_client_header_buffers 8 64k;
 
+    # The relay meter's reports (ADR-0006 Appendix C.5): from the TURN
+    # address only (the meter shares coturn's network namespace), as the
+    # deployment's nginx allows them.
+    location = /v1/relay/report {
+        allow ${NET}.12;
+        deny  all;
+        proxy_pass         http://${NET}.11:8082;
+        proxy_set_header Host      $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
     location / {
         proxy_pass         http://${NET}.11:8082;
         proxy_http_version 1.1;

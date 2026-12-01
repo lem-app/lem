@@ -249,15 +249,19 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	open := func(transport string) (relayed, error) { return openWith(transport, false) }
 	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-mint"))
+	// Polls use credentials of alice's handle minted here: under the relay
+	// allowance the CP's TTL is 1 minute (ADR-0006 Appendix C.1), shorter
+	// than the polls.
+	poll := func() relayCred { return selfMinted(t, cred.Server, handleOf(t, cred.User), 10*time.Minute) }
 	// Precondition: alice holds nothing (an earlier run's leftovers expire).
-	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation", func() bool { return free(t, cred) == userQuota })
+	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation", func() bool { return free(t, poll()) == userQuota })
 
 	first, err := open("relay")
 	if err != nil {
 		t.Fatalf("the first relay-only connection: %v", err)
 	}
 	echo(t, first.term, "first")
-	per := userQuota - free(t, cred)
+	per := userQuota - free(t, poll())
 	urls := 0
 	for _, s := range first.c.Created.ICEServers {
 		for _, u := range s.URLs {
@@ -278,7 +282,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	path, _ := auto.c.Path()
 	echo(t, auto.term, "auto")
 	time.Sleep(5 * time.Second)
-	held := userQuota - per - free(t, cred)
+	held := userQuota - per - free(t, poll())
 	t.Logf("MEASURE H1: an auto connection on the %s path holds %d allocations (the browser end's; the host gets STUN only)", path, held)
 	if held != urls {
 		t.Fatalf("an auto connection holds %d allocations, want the browser end's %d: the host allocated relays it does not need", held, urls)
@@ -286,7 +290,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	auto.c.Close()
 	start := time.Now()
 	Eventually(t, refreshLifetime+time.Minute, "the closed connection's allocations to be given back", func() bool {
-		return free(t, cred) == userQuota-per
+		return free(t, poll()) == userQuota-per
 	})
 	t.Logf("MEASURE H2: an auto connection closed by its browser end gave back its %d allocations within %s (each poll takes ~2 s)",
 		held, time.Since(start).Round(time.Second))
@@ -303,12 +307,12 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		t.Fatalf("the forced connection's path is %q", p)
 	}
 	echo(t, forced.term, "forced")
-	if held := userQuota - per - free(t, cred); held != urls {
+	if held := userQuota - per - free(t, poll()); held != urls {
 		t.Fatalf("the forced auto connection holds %d allocations, want the browser end's %d", held, urls)
 	}
 	forced.c.Close()
 	Eventually(t, time.Minute, "the forced connection's allocations to be given back", func() bool {
-		return free(t, cred) == userQuota-per
+		return free(t, poll()) == userQuota-per
 	})
 
 	// Fill the quota with relay-only connections; the one that does not fit fails.
@@ -377,7 +381,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	conns = nil
 	start = time.Now()
-	Eventually(t, refreshLifetime+time.Minute, "alice's allocations to be given back", func() bool { return free(t, cred) == userQuota })
+	Eventually(t, refreshLifetime+time.Minute, "alice's allocations to be given back", func() bool { return free(t, poll()) == userQuota })
 	t.Logf("MEASURE H2: closed relay-only connections gave back their allocations within %s", time.Since(start).Round(time.Second))
 	// ... and the relay works for her again.
 	again, err := open("relay")
@@ -398,7 +402,10 @@ func TestRelayEgressPerUser(t *testing.T) {
 	b := aliceFor(t)
 	sig := b.Signal()
 	m := world.machines["a"]
-	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "egress-mint"))
+	minted := mintCred(t, b, m, tempTerminal(t, sig, m, "egress-mint"))
+	// Alice's handle, on a credential that outlives the wait below (the
+	// CP's TTL is 1 minute under the relay allowance).
+	cred := selfMinted(t, minted.Server, handleOf(t, minted.User), 20*time.Minute)
 	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation", func() bool { return free(t, cred) == userQuota })
 
 	// The peer: a plain UDP socket of the probe's own (the run's /24 is an

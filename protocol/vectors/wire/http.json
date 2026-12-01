@@ -493,6 +493,50 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "connection.create.response-relay-exhausted",
+      "name": "connection.create.response",
+      "json": "{\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"permit\":\"eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.bxDkHxrZdkdHxwY4-0tr4p1bay5tMZJnUdn1EO6Y4I7b0U2N-KydgorZQTQ9ADWITn9QUS-ggCWzSd1RqBWA3lfNqkdUFw_iz87hJsv8PGcURCd4OojEZu06a60NNjlZfIszeMpWtwcM3pQPi7NpgM3kEnvfJ4rFA0FVWAUh6ahOSznGRKZJ1BQm98hrPG1_IyjLsVVzp_NzdsXaXrQVZMBjFlLVGminMC3c9Q_mXOlIraNq3SPUWtGV9qGC7gwsev5me2G0B-aQVJOvC9yjL4yeTCgLQfyn6WNB3O__iLIlB_l-KYg4hZNfw2E1_PNWKfF1niVwvV_aEcCfa-UYYRf7us66in-382M0BmG3GTR-STy_0wD8bQIrURZqy_-VLxDvaLNoExy1C5VF.Ey-uRcMA7hui2iYwf5hTRgOONv5LOu1HC2a-uIB9SIeUE_FAUbIdJgmtv7Pt1QgHEqoQ8l3A5lPxMZZiVEBXUQ\",\"host_key\":{\"pub\":\"WGrO3cmgcYqUgN3aAk3LsDwuZ8MiW0H7sDLBos-5nyU\",\"key_version\":1},\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]}],\"relay\":\"exhausted\"}",
+      "ok": true
+    },
+    {
+      "id": "relay.usage.response-ok",
+      "name": "relay.usage.response",
+      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000}",
+      "ok": true
+    },
+    {
+      "id": "relay.usage.response-unknown-member",
+      "name": "relay.usage.response",
+      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "relay.usage.response-missing-used",
+      "name": "relay.usage.response",
+      "json": "{\"allowance\":20000000000,\"resets_at\":1796083200000}",
+      "ok": false
+    },
+    {
+      "id": "relay.usage.response-missing-allowance",
+      "name": "relay.usage.response",
+      "json": "{\"used\":3200000000,\"resets_at\":1796083200000}",
+      "ok": false
+    },
+    {
+      "id": "relay.usage.response-missing-resets_at",
+      "name": "relay.usage.response",
+      "json": "{\"used\":3200000000,\"allowance\":20000000000}",
+      "ok": false
+    },
+    {
+      "id": "relay.usage.response-case-folded-duplicate",
+      "name": "relay.usage.response",
+      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"Resets_at\":1796083200000}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "operation.create.request-ok",
       "name": "operation.create.request",
       "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"request\":\"eyJrZXkiOiJvcGtleS0xIiwia2luZCI6InRlcm1pbmFsLmNyZWF0ZSIsInRhcmdldCI6eyJraW5kIjoibWFjaGluZSIsImlkIjoibV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQyJ9LCJhcmdzIjp7ImxhYmVsIjoiYnVpbGQiLCJjb2xzIjo4MCwicm93cyI6MjR9fQ\"}",
@@ -798,6 +842,12 @@
       "id": "problem-not-reported",
       "name": "problem",
       "json": "{\"type\":\"about:blank\",\"title\":\"Not reported yet\",\"status\":409,\"code\":\"not_reported\"}",
+      "ok": true
+    },
+    {
+      "id": "problem-relay-exhausted",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Relay allowance used up\",\"status\":403,\"code\":\"relay_exhausted\"}",
       "ok": true
     },
     {

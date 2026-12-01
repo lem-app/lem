@@ -871,6 +871,9 @@ plant "CP response headers unchanged" "TestBundleHeaders/cp-headers-unchanged" "
 plant "port 80: the app host only" "TestBundleHeaders/redirect-app-only" "default port-80 server redirects too" p_redirect nginx_restore c_redirect
 plant "access log without query" "nginx log after ?code=LEMQUERYMARK" "log_format path \$request_uri" p_log nginx_restore c_log
 plant "limit_req on static paths" "TestBundleRateLimit" "limit_req lines removed" p_limit nginx_restore c_limit
+p_relayreport() { nginx_plant '/allow ${LEM_TURN_REPORT_FROM};/d; /^        deny all;$/d' templates/lem.conf.template; }
+c_relayreport() { check_probe relayreport '^TestBundleHeaders$' 'TestBundleHeaders/relay-report-turn-only'; }
+plant "relay reports from TURN only" "TestBundleHeaders/relay-report-turn-only" "allow/deny on /v1/relay/report removed" p_relayreport nginx_restore c_relayreport
 p_hdrto() { nginx_plant '/client_header_timeout 10s;/d' templates/lem.conf.template; }
 c_hdrto() { check_probe hdrto '^TestBundleHeaderTimeout$' TestBundleHeaderTimeout; }
 plant "slow headers cut at 10 s" "TestBundleHeaderTimeout" "client_header_timeout removed (60 s)" p_hdrto nginx_restore c_hdrto

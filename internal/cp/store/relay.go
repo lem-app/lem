@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"sort"
+	"time"
+)
+
+// The relay allowance's tables (ADR-0006 Appendix C, migration 7).
+
+// PutRelayHandle records that handle is userID's. A handle already
+// recorded keeps its user: handles are HMACs of user IDs, so two users
+// share one only by an 80-bit collision.
+func (d *DB) PutRelayHandle(ctx context.Context, handle, userID string) error {
+	_, err := d.db.ExecContext(ctx, `INSERT INTO relay_handles (handle, user_id) VALUES (?, ?)
+		ON CONFLICT (handle) DO NOTHING`, handle, userID)
+	return err
+}
+
+// RelayUsage is userID's relayed bytes in month ('YYYY-MM').
+func (d *DB) RelayUsage(ctx context.Context, userID, month string) (int64, error) {
+	var n int64
+	err := d.db.QueryRowContext(ctx, `SELECT bytes FROM relay_usage WHERE user_id = ? AND month = ?`,
+		userID, month).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// RelayMeterSeen is when the last counted report arrived; zero if none has.
+func (d *DB) RelayMeterSeen(ctx context.Context) (time.Time, error) {
+	var at sql.NullInt64
+	if err := d.db.QueryRowContext(ctx, `SELECT max(seen_at) FROM relay_meter`).Scan(&at); err != nil {
+		return time.Time{}, err
+	}
+	if !at.Valid {
+		return time.Time{}, nil
+	}
+	return fromUnix(at.Int64), nil
+}
+
+// RelayReport is one meter report, its signature already checked.
+type RelayReport struct {
+	Boot  string           // coturn_boot
+	Seq   int64            // >= 1
+	Usage map[string]int64 // handle → bytes since the previous report
+	Span  time.Duration    // the time the report covers, as the meter says
+}
+
+// RelayApplied is what counting a report did.
+type RelayApplied struct {
+	// Duplicate: (Boot, Seq) was counted before, or Seq is behind its
+	// stream; nothing was counted now.
+	Duplicate bool
+	// Charged is the bytes added per user, after the clamp.
+	Charged map[string]int64
+	// Clamped is the bytes per user the clamp refused.
+	Clamped map[string]int64
+	// Unknown is the bytes of handles no mint recorded, charged to no one.
+	Unknown int64
+	// Over lists every handle of every user at or over the allowance in
+	// the month, sorted.
+	Over []string
+}
+
+// ApplyRelayReport counts a report once, in the UTC month of now: each
+// handle's bytes go to its user, at most rate × the longest of the time
+// since the previous counted report, the span the report covers, and
+// minElapsed, per user; the rest is refused (ADR-0006 Appendix C.5). It answers with the handles of the users at or over
+// allowance, duplicate or not.
+func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Time, rate int64,
+	minElapsed time.Duration, allowance int64) (RelayApplied, error) {
+	out := RelayApplied{Charged: map[string]int64{}, Clamped: map[string]int64{}}
+	month := Month(now)
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var last sql.NullInt64
+		switch err := tx.QueryRowContext(ctx, `SELECT seq FROM relay_meter WHERE coturn_boot = ?`, rep.Boot).Scan(&last); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		}
+		if last.Valid && rep.Seq <= last.Int64 {
+			out.Duplicate = true
+		} else {
+			var prev sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT max(seen_at) FROM relay_meter`).Scan(&prev); err != nil {
+				return err
+			}
+			elapsed := max(minElapsed, rep.Span)
+			if prev.Valid {
+				elapsed = max(elapsed, now.Sub(fromUnix(prev.Int64)))
+			}
+			limit := int64(elapsed.Seconds() * float64(rate))
+			if _, err := tx.ExecContext(ctx, `INSERT INTO relay_meter (coturn_boot, seq, seen_at) VALUES (?, ?, ?)
+				ON CONFLICT (coturn_boot) DO UPDATE SET seq = excluded.seq, seen_at = excluded.seen_at`,
+				rep.Boot, rep.Seq, unix(now)); err != nil {
+				return err
+			}
+			perUser := map[string]int64{}
+			for h, n := range rep.Usage {
+				if n <= 0 {
+					continue
+				}
+				var uid string
+				switch err := tx.QueryRowContext(ctx, `SELECT user_id FROM relay_handles WHERE handle = ?`, h).Scan(&uid); {
+				case errors.Is(err, sql.ErrNoRows):
+					out.Unknown += n
+					continue
+				case err != nil:
+					return err
+				}
+				perUser[uid] += n
+			}
+			for uid, n := range perUser {
+				if n > limit {
+					out.Clamped[uid] = n - limit
+					n = limit
+				}
+				if n <= 0 {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, `INSERT INTO relay_usage (user_id, month, bytes) VALUES (?, ?, ?)
+					ON CONFLICT (user_id, month) DO UPDATE SET bytes = bytes + excluded.bytes`, uid, month, n); err != nil {
+					return err
+				}
+				out.Charged[uid] = n
+			}
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT h.handle FROM relay_handles h
+			JOIN relay_usage u ON u.user_id = h.user_id WHERE u.month = ? AND u.bytes >= ?`, month, allowance)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				return err
+			}
+			out.Over = append(out.Over, h)
+		}
+		return rows.Err()
+	})
+	sort.Strings(out.Over)
+	return out, err
+}
+
+// Month is the UTC month of t, as relay_usage keys it.
+func Month(t time.Time) string { return t.UTC().Format("2006-01") }

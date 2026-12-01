@@ -57,7 +57,7 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
-COPY e2e/config/control.json e2e/config/control-ttl1m.json /etc/lem-control/
+COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
 ENV LEM_CONFIG=/etc/lem-control/control.json SSL_CERT_FILE=/certs/ca.crt

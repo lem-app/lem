@@ -242,6 +242,31 @@ ALTER TABLE audit_events ADD COLUMN allowlist_id TEXT;
 -- by type.
 CREATE INDEX audit_events_type ON audit_events (type, id);
 `},
+	{7, "the relay allowance: handles, monthly usage, meter reports", `
+-- ADR-0006 Appendix C (R-8). relay_handles maps a relay handle, the
+-- pseudonym in a TURN username, back to its user; written at every mint, so
+-- the meter's reports, which know handles only, are charged to users.
+CREATE TABLE relay_handles (
+	handle  TEXT PRIMARY KEY CHECK (length(handle) = 16),
+	user_id TEXT NOT NULL REFERENCES users (id)
+) STRICT;
+CREATE INDEX relay_handles_user ON relay_handles (user_id);
+-- Relayed bytes per user per UTC month ('YYYY-MM'), in and out at both ends.
+CREATE TABLE relay_usage (
+	user_id TEXT NOT NULL REFERENCES users (id),
+	month   TEXT NOT NULL CHECK (length(month) = 7),
+	bytes   INTEGER NOT NULL CHECK (bytes >= 0),
+	PRIMARY KEY (user_id, month)
+) STRICT;
+-- The meter's report streams: one per coturn process (coturn_boot), with
+-- the last report counted (seq) and when it arrived. A (coturn_boot, seq)
+-- is counted once; seen_at is the meter's liveness, kept across restarts.
+CREATE TABLE relay_meter (
+	coturn_boot TEXT PRIMARY KEY CHECK (length(coturn_boot) = 32),
+	seq         INTEGER NOT NULL CHECK (seq >= 1),
+	seen_at     INTEGER NOT NULL
+) STRICT;
+`},
 }
 
 func checksum(m migration) []byte {

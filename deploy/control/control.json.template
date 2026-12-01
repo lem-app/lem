@@ -17,7 +17,8 @@
       "turns:@LEM_TURN_HOST@:443?transport=tcp"
     ],
     "secret_file": "/run/secrets/turn-secret",
-    "ttl": "10m"
+    "ttl": "1m",
+    "allowance": "@LEM_TURN_ALLOWANCE@"
   },
   "issuers": [
 @LEM_ISSUERS@

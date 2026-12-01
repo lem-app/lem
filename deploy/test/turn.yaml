@@ -16,6 +16,7 @@ volumes:
   coturn-template: {}
   nginx-conf: {}
   turn-secrets: {}
+  coturn-log: {}
   lego-data: {}
   gate: {}
   certs: { external: true, name: "${BUNDLE_WORLD:?}_certs" }
@@ -42,6 +43,8 @@ services:
       - { type: volume, source: turn-secrets, target: /run/secrets, read_only: true }
       - { type: volume, source: lego-data, target: /etc/coturn/tls, read_only: true, volume: { subpath: certificates } }
       - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
+      # The relay meter's log directory (unused here: the test sets no allowance).
+      - { type: volume, source: coturn-log, target: /var/log/coturn }
 
   warn:
     <<: *dns

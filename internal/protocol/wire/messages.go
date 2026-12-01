@@ -449,6 +449,15 @@ type ConnectionCreateResponse struct {
 	Permit     string      `json:"permit"`
 	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
+	// Relay says why ice_servers has no relay: "exhausted" (the user's
+	// allowance is used up) or "unavailable" (the meter fails closed).
+	Relay string `json:"relay,omitempty"`
+}
+
+type RelayUsageResponse struct {
+	Used      int64 `json:"used"`
+	Allowance int64 `json:"allowance"`
+	ResetsAt  int64 `json:"resets_at"`
 }
 
 type OperationCreateRequest struct {
