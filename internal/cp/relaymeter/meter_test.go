@@ -280,13 +280,14 @@ func (f *fakeCLI) got() []string {
 }
 
 type rig struct {
-	t     *testing.T
-	dir   string
-	log   string
-	cp    *fakeCP
-	cli   *fakeCLI
-	now   time.Time
-	meter *Meter
+	ipsFile string
+	t       *testing.T
+	dir     string
+	log     string
+	cp      *fakeCP
+	cli     *fakeCLI
+	now     time.Time
+	meter   *Meter
 }
 
 func newRig(t *testing.T) *rig {
@@ -294,6 +295,11 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, dir: dir, log: filepath.Join(dir, "turn.log"), cp: newFakeCP(t), cli: newFakeCLI(t),
 		now: time.Unix(1_800_000_000, 0)}
 	if err := os.WriteFile(r.log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// As coturn's entrypoint writes it: its relay-ip and external-ip.
+	r.ipsFile = filepath.Join(dir, "relay-ips")
+	if err := os.WriteFile(r.ipsFile, []byte(relayIP+"\nnot-an-address\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.start()
@@ -304,7 +310,7 @@ func newRig(t *testing.T) *rig {
 // container does.
 func (r *rig) start() {
 	m, err := New(Config{LogPath: r.log, StatePath: filepath.Join(r.dir, "state.json"),
-		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret), RelayIPs: []string{relayIP},
+		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret), RelayIPsFile: r.ipsFile,
 		CLIAddr: r.cli.ln.Addr().String(), CLIPassword: cliPW, Now: func() time.Time { return r.now }})
 	if err != nil {
 		r.t.Fatal(err)
@@ -818,5 +824,25 @@ func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
 	r.step(relay.Interval)
 	if c, _ := r.cp.counted(); c[alice] != 1100 {
 		t.Fatalf("SECURE: a session that permits a peer elsewhere, or none yet, charged %d of 1100", c[alice])
+	}
+}
+
+// SECURE (review relay-allowance-4 N-a): the meter takes coturn's relay
+// addresses only from the file coturn's entrypoint writes. Without it, no
+// session is internal: a byte between two allocations here is charged
+// twice, never not at all.
+func TestMeterRelayIPsFromCoturnOnly(t *testing.T) {
+	r := newRig(t)
+	if err := os.Remove(r.ipsFile); err != nil {
+		t.Fatal(err)
+	}
+	r.write(banner,
+		alloc("001000000000000001", alice), perm("001000000000000001", relayIP),
+		alloc("002000000000000001", alice), perm("002000000000000001", relayIP),
+		peerUse("001000000000000001", u(alice), 0, 1000),
+		use("002000000000000001", u(alice), 0, 1000))
+	r.step(relay.Interval)
+	if c, _ := r.cp.counted(); c[alice] != 2000 {
+		t.Fatalf("SECURE: with no address from coturn, a byte between two allocations charged %d of 2000", c[alice])
 	}
 }

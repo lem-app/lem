@@ -146,4 +146,10 @@ fi
 for f in /etc/coturn/tls/turn.crt /etc/coturn/tls/turn.key; do
   [ -r "$f" ] || fail "$f is missing: run deploy/bin/lem-renew first"
 done
+if [ "$meter" = 1 ]; then
+  # The relay meter's list of this server's relay addresses: exactly the
+  # relay-ip and external-ip just written (ADR-0006 §17 R8.20).
+  printf '%s\n%s\n' "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >/var/log/coturn/relay-ips.new
+  mv /var/log/coturn/relay-ips.new /var/log/coturn/relay-ips
+fi
 exec turnserver -c "$out"

@@ -36,6 +36,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,13 +63,17 @@ type Config struct {
 	// CLIPassword is coturn's cli-password (its own secret file, ADR-0006
 	// §6, which only coturn and the meter read).
 	CLIPassword string
-	// RelayIPs are coturn's own relay addresses (its public and private
-	// relay IP): a peer at one of them is another allocation on this
-	// server. Empty: no peer is, and a byte relayed between two
-	// allocations is charged twice (over, never under).
-	RelayIPs []string
-	HTTP     *http.Client
-	Now      func() time.Time
+	// RelayIPsFile names the file coturn's entrypoint writes at every
+	// start with the relay-ip and external-ip it gave coturn, one address
+	// a line: a peer there is another allocation on this server. The meter
+	// takes coturn's own word rather than a flag of its own, so the two can
+	// never disagree (review relay-allowance-4 N-a): an address coturn does
+	// not have would let traffic from it go uncharged. Missing or empty: no
+	// peer is internal, and a byte between two allocations here is charged
+	// twice (over, never under). Re-read at every step.
+	RelayIPsFile string
+	HTTP         *http.Client
+	Now          func() time.Time
 	// Poll is how often the log is read (and new over sessions ended);
 	// Interval how often a report is cut. Zero means 1 s and relay.Interval.
 	Poll, Interval time.Duration
@@ -161,9 +166,6 @@ func New(cfg Config) (*Meter, error) {
 		m.peers[k] = v
 	}
 	m.relayIPs = map[string]bool{}
-	for _, ip := range cfg.RelayIPs {
-		m.relayIPs[ip] = true
-	}
 	m.bucket = map[string]int64{}
 	for _, h := range m.saved.Over {
 		m.over[h] = true
@@ -196,6 +198,22 @@ const (
 	peersExternal = 2
 )
 
+// loadRelayIPs reads coturn's relay addresses from the file its
+// entrypoint wrote; lines that are not IP addresses are ignored.
+func (m *Meter) loadRelayIPs() {
+	ips := map[string]bool{}
+	if m.cfg.RelayIPsFile != "" {
+		if b, err := os.ReadFile(m.cfg.RelayIPsFile); err == nil {
+			for _, l := range strings.Split(string(b), "\n") {
+				if ip := net.ParseIP(strings.TrimSpace(l)); ip != nil {
+					ips[ip.String()] = true
+				}
+			}
+		}
+	}
+	m.relayIPs = ips
+}
+
 // handleOf is the handle in a username <expiry>:<handle>.
 func handleOf(username string) string {
 	_, h, _ := strings.Cut(username, ":")
@@ -222,6 +240,7 @@ func (m *Meter) Run(ctx context.Context) error {
 // Step reads what coturn logged, cuts a report when one is due, sends the
 // queue, ends what must be ended and writes the status.
 func (m *Meter) Step(ctx context.Context) error {
+	m.loadRelayIPs()
 	var err error
 	if rerr := m.read(); rerr != nil {
 		err = rerr

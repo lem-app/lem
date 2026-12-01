@@ -175,7 +175,7 @@ services:
         unset TURN_SECRET TURN_CLI_PASSWORD &&
         exec lem-control relay-meter -log /logs/coturn.log
         -state /var/lib/lem-control/meter-state.json -status /var/lib/lem-control/meter-status
-        -report-url https://app.lem.test/v1/relay/report -realm lem.test -relay-ips ${E2E_NET}.12
+        -report-url https://app.lem.test/v1/relay/report -realm lem.test -relay-ips-file /logs/relay-ips
         -key-file /var/lib/lem-control/turn-meter-key -cli-password-file /var/lib/lem-control/turn-cli-password
     volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }

@@ -43,4 +43,7 @@ printf 'cli\ncli-password=%s\n' "$TURN_CLI_PASSWORD" >>/tmp/turnserver.conf
 grep -q "^listening-ip=${IP}$" /tmp/turnserver.conf
 grep -q "^allowed-peer-ip=" /tmp/turnserver.conf
 grep -q "^log-file=/logs/coturn.log$" /tmp/turnserver.conf
+# The relay meter's list of this server's relay addresses, as the
+# deployment's entrypoint writes it (relay-ip and external-ip).
+printf '%s\n' "$IP" >/logs/relay-ips
 exec turnserver -c /tmp/turnserver.conf --verbose

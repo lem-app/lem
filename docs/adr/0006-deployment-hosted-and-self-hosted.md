@@ -1461,7 +1461,7 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   user's own data. Per allocation the meter charges (1) the peer side's sent bytes, what coturn
   relays out to a permitted peer for the client, payload only; and (2) the client side's sent
   bytes, what coturn delivers to the client from permitted peers, unless every peer the session
-  permits is coturn's own relay address (`-relay-ips`, its public and private IP): then the bytes
+  permits is coturn's own relay address (its relay-ip and external-ip): then the bytes
   came from another allocation on this server and were charged on their way out, as (1). It never
   charges the peer side's received bytes (R8.18) nor the client side's received bytes (what the
   client sends to a peer is (1); what it sends to coturn itself relays nothing). The session's
@@ -1476,10 +1476,25 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   Data indication) and its answers to the client's requests, so when only the receiver is relayed
   the charge is the payload plus about 0.3 % (channels, 1,200-byte packets) to 3 % (indications).
   coturn's counters give no payload-only figure for that direction except the peer side's
-  received bytes, which strangers can inflate (R8.18). A mis-set `-relay-ips` over-charges (both
-  ends counted), never under-charges. An allocation's two charged directions make R = 20 MB/s.
-  The unmapped trigger counts (1) only. Tests: `TestMeterChargesEachByteOnce` (each topology,
-  1 MB exactly), `SECURE:` `TestMeterInternalOnlyWhenEveryPeerIs`.
+  received bytes, which strangers can inflate (R8.18). **The relay addresses come from coturn
+  itself** (review relay-allowance-4 N-a): coturn's entrypoint writes the relay-ip and external-ip
+  it gives coturn to `relay-ips` beside the log, at every start, and the meter reads that file at
+  every step (`-relay-ips-file`). A flag of the meter's own could name an address coturn does not
+  have, and traffic from it would go uncharged; now the two cannot disagree. A missing file makes
+  no session internal: both ends charged, over, never under. An allocation's two charged
+  directions make R = 20 MB/s. The unmapped trigger counts (1) only. Tests:
+  `TestMeterChargesEachByteOnce` (each topology, 1 MB exactly), `SECURE:`
+  `TestMeterInternalOnlyWhenEveryPeerIs`, `SECURE:` `TestMeterRelayIPsFromCoturnOnly`.
+  **Residuals.** (a) An `auto` connection relayed at both ends (both browser and machine behind
+  NATs that need the relay, before the 15 s fallback) is probably charged twice: the browser
+  installs a permission for each remote candidate it checks, the machine's public server-reflexive
+  address among them, which makes the receiving session external, so the byte is charged as the
+  sender's peer-side sb and again as the receiver's client-side sb. Read from how browsers gather
+  and check candidates (review relay-allowance-4 N-c), not measured; an over-charge, never an
+  under-charge, but it shortens how far 7 GB goes for such users. Relay-only connections are not
+  affected: both ends offer relay candidates only. (b) An internal session's client-side sb also
+  carries coturn's own small answers from its listener (STUN replies), uncharged; they carry no
+  content a client chooses and relay nothing (N-b).
 
 ---
 
