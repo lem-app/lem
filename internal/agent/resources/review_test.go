@@ -634,3 +634,24 @@ func TestCloseWaitsForReleases(t *testing.T) {
 		t.Fatal("a write in flight after Close")
 	}
 }
+
+// F8 (owner's checks 2026-12-01): Close's wait for the releases is
+// bounded. An attach client that is never reaped (on macOS one hung in its
+// exit) must not keep a revoked agent from exiting.
+func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) }) // before newEnv's cleanup (LIFO)
+	e.m.hooks.release = func() { <-never }
+	e.m.closeWait = 500 * time.Millisecond
+	e.attach(id)
+	tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Clients(t, "lem-"+id) == 1 })
+	done := make(chan struct{})
+	go func() { e.m.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second): // ShellHandler.Close's 3 s, then closeWait
+		t.Fatal("Close is still waiting for a release that never comes")
+	}
+}

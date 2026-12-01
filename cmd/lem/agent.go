@@ -219,10 +219,17 @@ func runStatus(stdout, stderr io.Writer) int {
 		return 1
 	}
 	control := st.Control
-	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !alive(st.PID) {
+	running := alive(st.PID)
+	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !running {
 		control = "not running (last state " + st.Control + ")"
 	}
-	sayTo(stdout, "agent: pid %d\n  control channel: %s\n  connections:     %d\n", st.PID, control, st.Connections)
+	// status.json keeps the last agent's PID after it is gone (unloaded,
+	// stopped, revoked): say so rather than show it as the agent (F10).
+	agentLine := fmt.Sprintf("pid %d", st.PID)
+	if !running {
+		agentLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)
+	}
+	sayTo(stdout, "agent: %s\n  control channel: %s\n  connections:     %d\n", agentLine, control, st.Connections)
 	if st.LastError != "" {
 		sayTo(stdout, "  last error:      %s\n", st.LastError)
 	}

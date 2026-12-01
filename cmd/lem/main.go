@@ -78,7 +78,11 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		return runEnroll(args[1:], stdin, stdout, stderr)
 	case "agent":
 		if len(args) == 2 && args[1] == "run" {
-			return runAgent(stderr)
+			code := runAgent(stderr)
+			if code == exitRevoked {
+				stopRevokedJob(stderr) // launchd: no respawn every 30 s (F9)
+			}
+			return code
 		}
 	case "status":
 		if len(args) == 1 {

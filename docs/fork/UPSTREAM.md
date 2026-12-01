@@ -363,6 +363,18 @@ one-command install that follows it.
 No other imported file changes; the one-command install (`cmd/lem/consent_terminal.go`, new)
 changes none.
 
+### `fix(agent): a revoked agent with an attached terminal exits (owner's checks F8, F9)`
+
+Reason: on the owner's Mac (2026-12-01, F8) a revoked agent with an attached terminal never
+exited: after `OnReset` cancelled the output pump nothing read the PTY master, macOS's exit of
+the `tmux attach` child waited for its terminal output to drain, and `waitAndFinish` closes the
+master only after that exit. F9: on revocation the agent boots its own launchd job out.
+
+| Files | Change |
+|---|---|
+| `internal/agent/streamtype/shell.go` | `shellSession` keeps the PTY master as `terminal`; `drainTerminal` reads it to nowhere, once, until it ends. `OnReset` and `Close` call it before they signal the process. Pipe mode is unchanged. |
+| `cmd/lem/main.go` | `agent run`: when `runAgent` returns `exitRevoked`, `stopRevokedJob` runs (launchd bootout of `gg.lem.agent` on macOS, nothing elsewhere). |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

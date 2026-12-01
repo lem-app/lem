@@ -53,6 +53,9 @@ type Agent struct {
 	Silent     bool // writes no status.json at all
 	CrashLoop  bool // never stays up
 	ExitStatus int  // exits at once with this status (3: revoked)
+	// BootsOut (Launchd only, with ExitStatus): the agent boots its own
+	// job out as it exits, as a revoked agent does (F9): no row is left.
+	BootsOut bool
 	// OnStart runs when it starts, with the state directory and its pid
 	// (to migrate files, or plant a status).
 	OnStart func(state string, pid int)
@@ -310,6 +313,9 @@ func (s *Systemd) start(name string) error {
 		}
 		delete(s.m.Host.Exes, u.pid)
 		u.active, u.pid, u.code, u.exit = "activating", 0, 1, st
+		if b.BootsOut {
+			u.enabled, u.active = false, "inactive"
+		}
 	case b.ExitStatus != 0:
 		delete(s.m.Host.Exes, u.pid)
 		u.active, u.pid, u.code, u.exit = "failed", 0, 1, b.ExitStatus

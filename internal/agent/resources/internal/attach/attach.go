@@ -27,8 +27,12 @@
 //
 // Close is the only way the attachment ends from this side, and it is what
 // a FIN, a reset, a lease end or revocation, and terminal.stop all map to:
-// OnReset (SIGHUP to the attach client; in the fork a FIN alone leaves it
-// running) followed by Close (terminate, then kill after a grace period).
+// the stream is closed to its user first (no Write reaches the terminal and
+// no Read returns its output from then on), then OnReset (SIGHUP to the
+// attach client; in the fork a FIN alone leaves it running) and Close
+// (terminate, then kill after a grace period). From OnReset on, the
+// handler drains the PTY master itself, so the attach client can finish
+// exiting while nobody reads it (owner's checks 2026-12-01, F8).
 package attach
 
 import (
@@ -111,6 +115,9 @@ func (st *Stream) Write(p []byte) (int, error) {
 
 // Resize sets this attachment's PTY size.
 func (st *Stream) Resize(cols, rows uint16) {
+	if st.s.isClosed() {
+		return
+	}
 	frame := make([]byte, 5)
 	frame[0] = tagResize
 	binary.LittleEndian.PutUint16(frame[1:3], cols)
@@ -118,13 +125,17 @@ func (st *Stream) Resize(cols, rows uint16) {
 	_ = st.h.OnDAT(st.s, frame)
 }
 
-// Close ends the attachment: OnReset (SIGHUP to the attach client), then
-// the handler's Close. Safe to call more than once and concurrently.
+// Close ends the attachment: the stream is closed to its user first, then
+// OnReset (SIGHUP to the attach client) and the handler's Close, which can
+// take its grace period (up to 3 s). Closing the stream first is what keeps
+// a revoked or ended attachment from being typed into during that grace
+// period: a Write that starts after Close has started is refused (F8). Safe
+// to call more than once and concurrently.
 func (st *Stream) Close() error {
 	st.closeOnce.Do(func() {
+		st.s.close()
 		st.h.OnReset(st.s, "closed", "")
 		st.h.Close()
-		st.s.close()
 	})
 	return nil
 }

@@ -355,3 +355,54 @@ deviations D1 to D8.
   prompt`: the permission is keyed on the code-signing identifier `a.out` (the linker's default for
   an ad-hoc binary) and shown to the user as **"lem"**, which answers Q9. It survived
   0.1.0 → 0.2.0 → 0.1.0 without being asked again.
+
+## Steps 9 to 15: F8, F9, F10 fixed; checklist D9 to D12
+
+The run's steps 9 to 15 (`docs/macos/owner-checks-2026-12-01.md` on `feat/macos-release-gate`)
+found F7 to F10. F7 (the Login Items toggle undone by `lem update`) waits on an owner decision and
+is not touched here.
+
+- **F8, a revoked agent with an attached terminal never exited (blocker).** Shutdown waited in
+  `resources.(*Manager).Close` for the attachment's release, which runs only once `wait4` on the
+  `tmux attach` child returns. `OnReset` had cancelled the output pump, so nothing read the PTY
+  master; the killed child was a session leader with output queued for its terminal, and macOS
+  drains that before an exit completes; the master is closed only after the exit. Fixed in three
+  places, each with a test that fails without it:
+  - the fork's `ShellHandler` drains the master itself from `OnReset` and `Close` on
+    (`drainTerminal`, ledger entry in `docs/fork/UPSTREAM.md`). Reading, not closing: a blocking
+    read holds Go's `os.File`, so a `Close` does not take effect while the pump is still in a read.
+    `TestCloseLetsAClientWithPendingOutputExit` (attach): a client that writes 1 MiB on SIGHUP then
+    exits 7. Without the drain it is killed after the 2 s grace on Linux and is never reaped on
+    macOS; with it, it exits 7 at once.
+  - `Manager.Close` waits at most 10 s for the releases (`closeWait`); a release that never comes
+    is logged and the agent exits. `TestCloseDoesNotWaitForeverForARelease`.
+  - `attach.Stream.Close` closes the stream to its user **first**, then signals the client. Before,
+    a `Write` during the handler's grace (up to 3 s) still reached the terminal.
+    `TestSECURENoInputOnceCloseHasStarted`. From the network this was reachable only by a frame
+    already being dispatched: revocation closes the lease and the SWSP session (which stops all
+    dispatch) before the agent shuts down. Every shutdown (revocation, SIGTERM from `lem update`
+    or launchd, `terminal.stop`, a lease end, a browser FIN) takes this same `Stream.Close` path.
+  The attach tests run on the macOS job too (`macos.yml`).
+- **F9, revoked-agent respawn noise (§12 Q4).** Decided: on exit status 3, an agent launchd
+  started as `gg.lem.agent` (its `XPC_SERVICE_NAME`) runs `launchctl bootout gui/<uid>/gg.lem.agent`
+  itself (`stopRevokedJob`, `cmd/lem/supervisor_darwin.go`), with SIGTERM ignored so its status
+  stays 3. bootout is asynchronous, so the agent does not wait on its own removal. The alternative,
+  logging only once while launchd goes on respawning, still wakes the Mac every 30 s forever and
+  needs a "logged already" record somewhere. With bootout the job stays down until the next login,
+  when launchd loads the plist again, the agent runs once (two log lines and the bootout line),
+  and boots itself out again: bounded per login, and correct across logout and login with no state
+  of its own. That is Linux's behaviour: `RestartPreventExitStatus=3 4` in `lem-agent.service`
+  leaves the unit stopped until the next boot or login, when it runs once again. `lem install` or
+  `lem update` bootstraps the job again as before. The health check takes "no row, and the
+  agent's own `revoked` file" as revoked too, since the row may be gone before the loop sees
+  `- 3` (`TestMacRevokedDuringUpdate`, a fake agent that boots out).
+  `TestDarwinRevokedJobBootsItselfOut` runs a KeepAlive job of the test binary on the macOS job:
+  one run, then not loaded, not respawned.
+- **F10, `lem status` showed a dead agent's PID.** `agent: not running (pid N was the last run's)`
+  whenever the PID is not alive, whatever the last control state.
+- **D9 to D12** are applied to `manual-checks.md`: step 9 records BTM's Disposition (admin
+  account) and ends on 0.1.0 whichever way the update while off went; step 12 has a terminal
+  attached at the removal, expects the bootout, and says how to take the stacks if the agent
+  hangs; step 13's pane is typed by hand and logged with `pipe-pane`; step 15 checks
+  `/Users/lemcheck` after `sysadminctl -deleteUser` and says how to remove it, one short command
+  per line.
