@@ -72,6 +72,21 @@ type pending struct {
 	Manual       bool   `json:"manual,omitempty"` // a --rollback, not a failed update
 }
 
+// what names the interrupted operation in the direction it was going. A
+// rollback keeps the update's From and To and goes back to From: "a
+// rollback from From to To" named the wrong direction (owner's checks
+// 2026-12-01, F6).
+func (p *pending) what() string {
+	switch {
+	case p.Op != "rollback":
+		return fmt.Sprintf("update from %s to %s", p.From, p.To)
+	case p.Manual:
+		return fmt.Sprintf("rollback from %s to %s", p.To, p.From)
+	default:
+		return fmt.Sprintf("rollback to %s after the update from %s to %s", p.From, p.From, p.To)
+	}
+}
+
 const (
 	stepSwitching = "switching" // nothing switched yet
 	stepSwitched  = "switched"  // current names To; units may be placed

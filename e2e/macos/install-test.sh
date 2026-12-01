@@ -160,7 +160,7 @@ check "install.sh --no-enroll: installed, enrollment pending (exit 3)" test "$rc
 check "it verified the release with minisign (LEM_VERIFIER=minisign: LibreSSL cannot)" grep -q "verified release 0.1.0" "$OUTD/install-1.log"
 # (The lifetime text replaces the linger question at the end of an enrolled
 # install, which --no-enroll does not reach, as on Linux.)
-check "lem install said the Background Items note" grep -q "Background Items Added" "$OUTD/install-1.log"
+check "lem install said the background-activity note" grep -q "App Background Activity" "$OUTD/install-1.log"
 check "gg.lem.tmux is loaded in gui/$uid (launchctl print exits 0)" test "$(print_rc gg.lem.tmux)" = 0
 tmuxrow="$(row gg.lem.tmux)"
 tpid="${tmuxrow%% *}"
