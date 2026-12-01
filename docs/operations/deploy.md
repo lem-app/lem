@@ -84,7 +84,7 @@ repository. Make each one on your workstation and pipe it straight into place:
 | Google OAuth client secret | CP `/etc/lem/secrets/control/google-client-secret` (10001) | Google Cloud console, the OAuth client of `LEM_GOOGLE_CLIENT_ID` | add a second secret, switch, restart `control`, delete the old |
 | GitHub App client secret | CP `/etc/lem/secrets/control/github-client-secret` (10001) | GitHub App settings, "Generate a new client secret" | as Google's |
 | coturn CLI password (relay allowance only) | TURN `/etc/lem/secrets/turn/turn-cli-password` (64534): read by coturn's entrypoint and the meter only | `openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '=\n'` (base64url, 43 characters) | with the TURN secret: install the new file, then restart **both** `coturn` and `meter` (one without the other leaves the meter unable to end sessions; its status then warns) |
-| Relay meter report key (relay allowance only) | TURN `/etc/lem/secrets/turn/turn-meter-key` (64534): K_m in hex, derived from the TURN secret; the meter holds this, never the secret | `printf %s "$s" \| docker run --rm -i --network none $LEM_CONTROL_IMAGE lem-control relay-meter-key` on the workstation | with the TURN secret: derive it again, install it, restart `meter` |
+| Relay meter report key (relay allowance only) | TURN `/etc/lem/secrets/turn/turn-meter-key` (64534): K_m in hex, derived from the TURN secret; the meter holds this, never the secret | on the TURN instance, from its own `turn-secret` (step 3 of "The relay allowance"): `lem-control relay-meter-key` | with the TURN secret: derive it again, install it, restart `meter` |
 | Route 53 key (lego) | CP `/etc/lem/secrets/lego/aws-credentials` (64101), `[default]` profile | [`lightsail.md`](lightsail.md) step 6 | every 90 days |
 | Permit-signing key | CP `/var/lib/lem/control/permit-signing.key` | made by lem-control at its first start | only on withdrawal: `lem-admin new-permit-key` with the server stopped (ADR-0002 L21) |
 | ACME account keys | `/var/lib/lem/lego/accounts/` | made by lego; copied off the host, `age`-encrypted to the owner's key, right after registration ([`lightsail.md`](lightsail.md) step 8): a rebuilt TURN instance needs them back, or CAA refuses it | rarely; update CAA to match |
@@ -221,7 +221,9 @@ open tab reconnects once, without a click, if it is over within a lease (ADR-000
 
 With `LEM_TURN_ALLOWANCE` set (the hosted service: **`20GB`**, on **both** instances; `lem.env.example`
 leaves it empty, for self-hosters), each user may
-relay that many bytes per UTC month, in and out at both ends of a relayed connection. The TURN
+relay that many bytes per UTC month: what each end's client sends and receives through the relay,
+and what the relay sends on for it (a relayed 1 GB download counts about 3 GB). UDP that strangers
+send at the relay ports is charged to no one. The TURN
 instance runs the relay meter (`meter`, the lem-control image, `lem-control relay-meter`) beside
 coturn: it reads coturn's log, reports each user's bytes to the CP every 10 s over HTTPS
 (`/v1/relay/report`, signed with K_m, a key derived from the TURN secret, passed by nginx from
@@ -252,17 +254,12 @@ is off for everyone.
 **Turning it on** (both instances, back to back: between steps 2 and 3 the CP fails closed, so
 new connections are direct only; coturn's restart in step 3 makes every relayed tab reconnect once):
 
-1. On the workstation, make the CLI password and the meter's report key, and copy both to the
-   TURN instance only. The key is derived from the TURN secret (the same value as the CP's
-   `turn-secret`), with the release's lem-control image, loaded on the workstation:
+1. On the workstation, make the CLI password and copy it to the TURN instance only:
 
    ```sh
    p=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
    printf %s "$p" | ssh ubuntu@TURN_IP 'sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-cli-password'
    unset p
-   # s: the TURN secret, as in "Secrets" (never written to disk here)
-   printf %s "$s" | docker run --rm -i --network none "$LEM_CONTROL_IMAGE" lem-control relay-meter-key |
-     ssh ubuntu@TURN_IP 'sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-meter-key'
    ```
 
    Then check that the TURN instance's outbound address is its static IP, the one nginx will
@@ -281,9 +278,19 @@ new connections are direct only; coturn's restart in step 3 makes every relayed 
 
 3. TURN instance: load the same lem-control image as the CP's (`docker load`, the tar's SHA-256
    checked as in [`upgrade.md`](upgrade.md)); in `/etc/lem/lem.env` set `LEM_CONTROL_IMAGE=` to the
-   id `docker load` printed **on this instance**, and `LEM_TURN_ALLOWANCE=20GB`. Update the bundle
-   to the release (`/opt/lem`), then `sudo /opt/lem/deploy/host/provision.sh` (it lists anything
-   missing) and `sudo /opt/lem/deploy/bin/lem-up`: coturn restarts with its log in
+   id `docker load` printed **on this instance**, and `LEM_TURN_ALLOWANCE=20GB`. Derive the meter's
+   report key from this instance's own TURN secret file (the secret never leaves the host, and is
+   never on a command line):
+
+   ```sh
+   img=$(sudo sed -n 's/^LEM_CONTROL_IMAGE=//p' /etc/lem/lem.env)
+   sudo cat /etc/lem/secrets/turn/turn-secret |
+     sudo docker run --rm -i --network none "$img" lem-control relay-meter-key |
+     sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-meter-key
+   ```
+
+   Update the bundle to the release (`/opt/lem`), then `sudo /opt/lem/deploy/host/provision.sh`
+   (it lists anything missing) and `sudo /opt/lem/deploy/bin/lem-up`: coturn restarts with its log in
    `/var/log/lem-coturn` and its CLI on loopback, and `meter` starts. Check:
 
    ```sh
@@ -323,8 +330,8 @@ After a suspected leak, or with the coturn CLI password (relay allowance). It en
 quotas anyway.
 
 1. Make the new secret and install it on both hosts, as in "Secrets" above (the same value), and,
-   with a relay allowance, derive the meter's `turn-meter-key` from it again and install it (step 1
-   of "The relay allowance").
+   with a relay allowance, derive the meter's `turn-meter-key` from it again on the TURN instance
+   (step 3 of "The relay allowance").
 2. TURN instance: `sudo docker compose -p lem-turn restart coturn` (the entrypoint reads the file
    at every start), and with a relay allowance `sudo docker compose -p lem-turn --profile meter
    restart meter` (its report key derives from the secret; a new CLI password needs both coturn

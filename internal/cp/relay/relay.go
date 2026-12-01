@@ -55,10 +55,12 @@ const (
 	MinMints = 5
 	// UnmappedLimit is the unmapped bytes in Window that fail closed.
 	UnmappedLimit = 50_000_000
-	// Rate is R, the most one user can relay per second: user-quota 16 ×
-	// 4 sockets × max-bps 625,000 B/s (deploy/coturn/turnserver.conf). A
-	// report charges a user at most R × the time since the previous one.
-	Rate = 16 * 4 * 625_000
+	// Rate is R, the most one user can be charged per second: user-quota
+	// 16 × the 3 charged directions of an allocation (client in, client
+	// out, out to the peer; not in from the peer, review relay-allowance-2
+	// S-8) × max-bps 625,000 B/s (deploy/coturn/turnserver.conf). A
+	// report charges a user at most R × the time it covers.
+	Rate = 16 * 3 * 625_000
 	// mintSettle: a mint this recent may not have allocated yet, so the
 	// allocation trigger counts only older ones.
 	mintSettle = 3 * Interval

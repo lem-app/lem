@@ -56,6 +56,7 @@ type Line struct {
 	Username string // Alloc: <expiry>:<handle>; Usage and Closed: as logged
 	Handle   string // Alloc only
 	Bytes    int64  // Usage only: rb + sb
+	RB, SB   int64  // Usage only: received and sent bytes
 	Peer     bool   // Usage only: a "peer usage" line
 }
 
@@ -96,7 +97,7 @@ func (p *Parser) Parse(s string) (Line, bool) {
 	if g := p.usage.FindStringSubmatch(s); g != nil {
 		rb, _ := strconv.ParseInt(g[3], 10, 64)
 		sb, _ := strconv.ParseInt(g[4], 10, 64)
-		return Line{Kind: Usage, Peer: g[1] != "", Username: g[2], Bytes: rb + sb, Session: g[5]}, true
+		return Line{Kind: Usage, Peer: g[1] != "", Username: g[2], Bytes: rb + sb, RB: rb, SB: sb, Session: g[5]}, true
 	}
 	if g := p.closed.FindStringSubmatch(s); g != nil {
 		return Line{Kind: Closed, Username: g[1], Session: g[2]}, true

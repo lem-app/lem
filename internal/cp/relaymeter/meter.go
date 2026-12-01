@@ -106,6 +106,7 @@ type Meter struct {
 	started  time.Time
 	cliErr   error     // the last failed login or cs; nil once one works
 	cliCheck time.Time // the last login probe
+	dropped  time.Time // the last report dropped as malformed
 }
 
 // New returns a meter, resumed from its state file if there is one.
@@ -240,14 +241,28 @@ func (m *Meter) read() error {
 			m.sessions[l.Session] = l.Username
 			m.allocs++
 		case Usage:
+			// What a line may charge: the client side's bytes both ways,
+			// which only the user's own client moves, and the peer side's
+			// sent bytes (sb), which coturn sends only for the client, to
+			// a permitted peer. Never the peer side's received bytes (rb):
+			// coturn counts a datagram arriving at the relay port before it
+			// checks the permission (ns_turn_server.c:5546 before :5560),
+			// so anyone spraying UDP at the relay ports would bill whoever
+			// holds them (review relay-allowance-2 S-8). What a permitted
+			// peer sends reaches the client, and is charged there, as sb.
+			n := l.RB + l.SB
+			if l.Peer {
+				n = l.SB
+			}
 			switch u, ok := m.sessions[l.Session]; {
 			case ok && u == l.Username:
-				m.bucket[handleOf(u)] += l.Bytes
+				m.bucket[handleOf(u)] += n
 			case l.Peer:
-				// Relayed bytes of a session the meter cannot attribute:
-				// only an allocation has a relay endpoint, so a meter blind
-				// to allocations shows here (Appendix C.7's unmapped).
-				m.unmapped += l.Bytes
+				// Bytes relayed to peers for a session the meter cannot
+				// attribute: only an authenticated allocation, and its
+				// client, make them, so a meter blind to allocations shows
+				// here (Appendix C.7's unmapped), and no stranger can.
+				m.unmapped += n
 			default:
 				// Client bytes of an unmapped session: any TCP or TLS
 				// client makes them without an account. Never a trigger
@@ -280,7 +295,11 @@ func (m *Meter) cut(ino uint64, off int64) error {
 	if from.Before(m.started) {
 		from = m.started
 	}
-	span := now.Sub(from).Milliseconds()
+	// At most MaxSpan, which the CP refuses past: after a longer outage
+	// the catch-up report would otherwise be refused, and re-sent, for good
+	// (review relay-allowance-2 B-4). Past StaleAfter of an outage the
+	// meter has ended every session anyway.
+	span := min(now.Sub(from), relay.MaxSpan).Milliseconds()
 	m.lastCut = now
 	m.seq++
 	rep := relay.Report{CoturnBoot: m.boot, Seq: m.seq, SpanMS: max(span, 0), Allocs: m.allocs, Unmapped: m.unmapped, Usage: []relay.Use{}}
@@ -314,6 +333,22 @@ func (m *Meter) cut(ino uint64, off int64) error {
 func (m *Meter) send(ctx context.Context) {
 	for len(m.saved.Queue) > 0 {
 		ans, err := m.post(ctx, []byte(m.saved.Queue[0]))
+		var refused *refusal
+		if errors.As(err, &refused) && refused.permanent() {
+			// The CP refuses this body as such (400, 413): sending the
+			// same bytes again cannot work, and would leave every later
+			// report behind it, relay failed closed for everyone. Drop
+			// it, keep going, and warn for an hour: its usage is lost
+			// (under-charged, never over).
+			slog.Error("relaymeter: a report the control plane refuses as malformed was dropped", "err", err)
+			m.saved.Queue = m.saved.Queue[1:]
+			m.dropped = m.cfg.Now()
+			if err := m.save(); err != nil {
+				slog.Error("relaymeter: save", "err", err)
+				return
+			}
+			continue
+		}
 		if err != nil {
 			slog.Warn("relaymeter: report not acknowledged", "err", err)
 			return
@@ -356,13 +391,29 @@ func (m *Meter) post(ctx context.Context, body []byte) (relay.Answer, error) {
 		return relay.Answer{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return relay.Answer{}, fmt.Errorf("status %d: %.200s", resp.StatusCode, b)
+		return relay.Answer{}, &refusal{status: resp.StatusCode, body: string(b)}
 	}
 	var ans relay.Answer
 	if err := json.Unmarshal(b, &ans); err != nil {
 		return relay.Answer{}, err
 	}
 	return ans, nil
+}
+
+// refusal is a report the CP answered with an error status.
+type refusal struct {
+	status int
+	body   string
+}
+
+func (r *refusal) Error() string { return fmt.Sprintf("status %d: %.200s", r.status, r.body) }
+
+// permanent: the CP refused the body itself, which re-sending cannot
+// change. 401 (another key), 403 (nginx's address rule), 404 (no
+// allowance yet) and 5xx are the deployment's to fix, and the same report
+// will pass then.
+func (r *refusal) permanent() bool {
+	return r.status == http.StatusBadRequest || r.status == http.StatusRequestEntityTooLarge
 }
 
 // enforce ends the sessions of over users, and every mapped session once
@@ -433,6 +484,8 @@ func (m *Meter) status() {
 		s = "warn no acknowledged report for 60 s\n"
 	case m.tail.missing:
 		s = "warn coturn's log file " + m.cfg.LogPath + " is missing: nothing is metered\n"
+	case !m.dropped.IsZero() && m.cfg.Now().Sub(m.dropped) < time.Hour:
+		s = "warn a report the control plane refused as malformed was dropped (its usage is lost)\n"
 	case m.cliErr != nil:
 		s = "warn coturn cli: " + strings.ReplaceAll(m.cliErr.Error(), "\n", " ") + "\n"
 	case m.warn != "":

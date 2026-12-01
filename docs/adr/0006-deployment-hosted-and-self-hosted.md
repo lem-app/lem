@@ -232,7 +232,7 @@ instance seeds its file from the console figure. `NetworkOut` alarms and Budgets
 
 | [E] | Stage 1 | Stage 2 (Appendix C) |
 |---|---|---|
-| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 8 minutes |
+| One user's hostile app | Holds its user's 16 allocations; can use the server's month | Burns its own user's 20 GB in about 11 minutes. A stranger's UDP at the relay ports is charged to no one (§17 R8.18) |
 | Relay denied to everyone | 10 users' apps together, or 1 app through the stop | 10 users' apps together (`total-quota`); the meter failing (fail closed, §17); a TURN host or meter compromise. Not a stranger: unauthenticated TCP/TLS traffic feeds no trigger (§17 R8.16). Not one user: the relay-only-mint signal only alerts (R8.3) |
 | The stop fails | ~$155 a day per hostile user (20 MB/s out), ~$465 for three, ~$1,550 a day for ten, until the alarms are acted on | $0 while the meter works; else as stage 1 |
 
@@ -746,7 +746,7 @@ does. A CP change without a wire change; no help across a CP restart.
 
 **Before sign-up opens beyond the allowlist:** PLAN's per-prefix share of the handshake cap;
 per-tenant caps; **R-8**, stage 2 of §3.6 (Appendix C; also before any paid tier; *built
-2026-11-30, branch `feat/relay-allowance`: §17's notes R8.1-R8.17, the deviations among them*); relay cost for
+2026-11-30, branch `feat/relay-allowance`: §17's notes R8.1-R8.19, the deviations among them*); relay cost for
 unverified accounts (§3.6); audit and session retention;
 off-account backups; the clone-alert banner; Google, if it was not chosen; a readiness endpoint; the
 AGPL source link and `lem-control version` (ADR-0005 §11); the suffix move, if §5.3 calls for it.
@@ -1350,8 +1350,10 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   meter whose state file is lost starts a new boot from the current file's start and charges its
   contents again: over-charging, never under; the state lives in `/var/lib/lem/meter`.
 - **R8.7. The clamp.** A user's charge in one report is at most R × max(time since the previous
-  counted report, the span the report says it covers, F), R = 16 × 4 × `max-bps` = 40 MB/s. The
-  signed report carries `span_ms` (since the meter's previous cut, at most 10 minutes): the report
+  counted report, the span the report says it covers, F), R = 16 × 3 × `max-bps` = 30 MB/s (three
+  charged directions per allocation, R8.18). The
+  signed report carries `span_ms` (since the meter's previous cut, capped by the meter at 10 minutes,
+  the most the CP accepts, R8.19): the report
   cut after a CP outage covers the outage but arrives one step after the queued one, so the
   arrival spacing alone under-charged it (review relay-allowance-1 S-2); the excess is logged at Warn and not
   counted. Whether coturn's `rb` counts packets `max-bps` drops is not measured (H8): if it does, a
@@ -1437,6 +1439,24 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
   one, so a line coturn writes between the meter's last read and its look at the name is not lost.
   The deployed nginx restriction has its own bundle check and plant
   (`TestBundleHeaders/relay-report-turn-only`, S-6).
+- **R8.18. What is charged (review relay-allowance-2 S-8).** coturn counts a datagram that reaches
+  a relay port as the allocation's peer-side received bytes before it checks the permission
+  (`ns_turn_server.c:5546`, the check at `:5560`), so anyone spraying UDP at 49160-49999 would bill
+  whoever holds the port, and could burn a user's allowance. A user is therefore charged, per
+  allocation, the client side's received and sent bytes (what the user's own client sends, and
+  what coturn sends it: relayed data only from permitted peers, `:4884`) and the peer side's sent
+  bytes (what coturn relays out for the client, after the permission check, `:3375`, `:4660`),
+  never the peer side's received bytes. A relayed byte through both ends' allocations is charged 3
+  times, not C's 4 ("in and out at both ends"): a 1 GB relayed download counts about 3 GB, and the
+  overshoot figures scale by 3/4 with R = 30 MB/s. The unmapped trigger counts the same peer-side
+  sent bytes, so the spray cannot trip it either.
+- **R8.19. The meter cannot be wedged by a refused report (review relay-allowance-2 B-4).** The
+  meter caps a report's span at `MaxSpan`, which the CP refuses past: after a CP outage longer than
+  10 minutes the catch-up report was refused, re-sent unchanged and refused for good, every later
+  report stuck behind it, relay failed closed for everyone. More generally a report the CP refuses
+  as such (400, 413) is dropped, not re-sent: its usage is lost (under-charged), and the meter's
+  status warns for an hour. 401, 403, 404 and 5xx are the deployment's to fix and the same report
+  is sent again.
 
 ---
 

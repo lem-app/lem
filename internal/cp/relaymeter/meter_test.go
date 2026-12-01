@@ -145,6 +145,8 @@ type fakeCP struct {
 	reports []relay.Report
 	over    []string
 	down    bool
+	reject  int // refuse the next this many reports with 400, as malformed
+	refused int
 	srv     *httptest.Server
 }
 
@@ -165,8 +167,14 @@ func newFakeCP(t *testing.T) *fakeCP {
 			return
 		}
 		rep, err := relay.ParseReport(body)
-		if err != nil {
-			t.Errorf("a report that does not parse: %v %s", err, body)
+		if err != nil || f.reject > 0 {
+			// As the CP does: the body refused, 400.
+			if f.reject > 0 {
+				f.reject--
+			}
+			f.refused++
+			http.Error(w, "bad_request", http.StatusBadRequest)
+			return
 		}
 		f.reports = append(f.reports, rep)
 		_ = json.NewEncoder(w).Encode(relay.Answer{Over: append([]string{}, f.over...)})
@@ -332,7 +340,8 @@ func TestMeterCounts(t *testing.T) {
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
-	if got[alice] != 1000 || got[bob] != 10 || unmapped != 0 {
+	// alice: client 100 + 200, peer side sb 400 (its rb 300 is not hers to pay).
+	if got[alice] != 700 || got[bob] != 10 || unmapped != 0 {
 		t.Fatalf("counted %v, unmapped %d", got, unmapped)
 	}
 	r.cp.mu.Lock()
@@ -352,12 +361,12 @@ func TestMeterCounts(t *testing.T) {
 func TestMeterUnmapped(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice),
-		peerUse("009000000000000001", u(alice), 1000, 0), // never allocated
-		peerUse("001000000000000001", u(bob), 2000, 0),   // not the session's username
+		peerUse("009000000000000001", u(alice), 0, 1000), // never allocated
+		peerUse("001000000000000001", u(bob), 0, 2000),   // not the session's username
 		banner, // coturn restarted
-		peerUse("001000000000000001", u(alice), 4000, 0), // an old ID, reused
+		peerUse("001000000000000001", u(alice), 0, 4000), // an old ID, reused
 		closed("001000000000000001", u(alice)),           // and closed
-		peerUse("001000000000000001", u(alice), 8000, 0)) // still nobody's
+		peerUse("001000000000000001", u(alice), 0, 8000)) // still nobody's
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
@@ -530,7 +539,7 @@ func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 	if got, unmapped := r.cp.counted(); unmapped != 0 || got[alice] != 0 {
 		t.Fatalf("SECURE: an unauthenticated session's client bytes were reported: unmapped %d, charged %v", unmapped, got)
 	}
-	r.write(peerUse("007000000000000001", u(alice), 51_000_000, 0))
+	r.write(peerUse("007000000000000001", u(alice), 0, 51_000_000))
 	r.step(relay.Interval)
 	if _, unmapped := r.cp.counted(); unmapped != 51_000_000 {
 		t.Fatalf("an unmapped session's relayed bytes: unmapped %d, want 51000000", unmapped)
@@ -646,5 +655,89 @@ func TestKeyMain(t *testing.T) {
 	}
 	if code := KeyMain(strings.NewReader("short"), &out, &errb); code == 0 {
 		t.Fatal("a short secret was taken")
+	}
+}
+
+// SECURE (review relay-allowance-2 S-8): coturn counts a datagram that
+// reaches a relay port before it checks the permission, so a stranger
+// spraying UDP at the relay ports makes peer-side received bytes on any
+// allocation. They are charged to no one: not to the user holding the
+// port, not to the unmapped total that closes relay for everyone. What a
+// permitted peer sends is charged as the client side's sb.
+func TestMeterPeerSprayNotCharged(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice),
+		peerUse("001000000000000001", u(alice), 60_000_000, 0), // the spray, at alice's relay port
+		peerUse("009000000000000001", u(bob), 60_000_000, 0),   // at a port the meter did not map
+		use("001000000000000001", u(alice), 5, 7))              // what alice's own client moved
+	r.step(relay.Interval)
+	got, unmapped := r.cp.counted()
+	if got[alice] != 12 || unmapped != 0 {
+		t.Fatalf("SECURE: an unpermitted peer flood was charged: alice %d (want 12), unmapped %d (want 0)", got[alice], unmapped)
+	}
+}
+
+// SECURE (review relay-allowance-2 B-4): after a control-plane outage of
+// 12 minutes, longer than the span a report may claim, the meter catches
+// up and is acknowledged again: the catch-up report claims MaxSpan, which
+// the CP takes, rather than a span it would refuse for ever.
+func TestMeterLongOutageRecovers(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice))
+	r.step(relay.Interval)
+	r.cp.mu.Lock()
+	r.cp.down = true
+	r.cp.mu.Unlock()
+	for i := 0; i < 72; i++ { // 12 minutes
+		r.step(relay.Interval)
+	}
+	r.write(use("001000000000000001", u(alice), 3, 4))
+	r.cp.mu.Lock()
+	r.cp.down = false
+	r.cp.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		r.step(relay.Interval)
+	}
+	if r.status() != "ok" {
+		t.Fatalf("SECURE: 30 s after a 12-minute outage the meter's status is %q (refused %d reports)", r.status(), r.cp.refused)
+	}
+	r.cp.mu.Lock()
+	defer r.cp.mu.Unlock()
+	if r.cp.refused != 0 {
+		t.Fatalf("SECURE: the CP refused %d reports after the outage", r.cp.refused)
+	}
+	max := int64(0)
+	for _, rep := range r.cp.reports {
+		if rep.SpanMS > max {
+			max = rep.SpanMS
+		}
+	}
+	if max != relay.MaxSpan.Milliseconds() {
+		t.Fatalf("the catch-up report claims %d ms, want MaxSpan %d", max, relay.MaxSpan.Milliseconds())
+	}
+}
+
+// A report the CP refuses as malformed (400) is dropped, not re-sent for
+// ever behind every later one: the next report is acknowledged, and the
+// status warns that usage was lost (review relay-allowance-2 B-4).
+func TestMeterDropsRefusedReport(t *testing.T) {
+	r := newRig(t)
+	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 1))
+	r.cp.mu.Lock()
+	r.cp.reject = 1
+	r.cp.mu.Unlock()
+	r.step(relay.Interval)
+	r.write(use("001000000000000001", u(alice), 10, 10))
+	r.step(relay.Interval)
+	if c, _ := r.cp.counted(); c[alice] != 20 {
+		t.Fatalf("after a dropped report: %v, want 20 (the refused report's 2 lost)", c)
+	}
+	if !strings.HasPrefix(r.status(), "warn a report the control plane refused") {
+		t.Fatalf("status %q", r.status())
+	}
+	r.now = r.now.Add(time.Hour)
+	r.step(relay.Interval)
+	if r.status() != "ok" {
+		t.Fatalf("an hour later: status %q", r.status())
 	}
 }
