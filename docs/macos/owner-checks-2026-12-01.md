@@ -1,9 +1,10 @@
 # macOS owner's checks, run of 2026-12-01: results so far and where we are
 
-A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac, **in progress**. Steps 0 to 8
-are done; 9 to 15 are not. This file is the hand-off: the results, the deviations from the
-checklist, the state the Mac is in now, and how to carry on. When the run is complete its results
-go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac").
+A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac. Steps 0 to 14 are done
+(9 to 14 run with Claude Code inside `lemcheck`, see the end); **step 15, the owner's cleanup, is
+not**. This file is the hand-off: the results, the deviations from the checklist, the state the
+Mac is in now, and what is left. Once step 15 is done its results go into
+`docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac").
 
 ## The run
 
@@ -17,27 +18,24 @@ go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac")
 
 ## Where we are now (state of the Mac)
 
-- `lemcheck` exists and is logged in. Lem **0.1.0** is installed in it (after step 8's rollback),
-  enrolled to `https://app.lem.gg`, both jobs running (`gg.lem.tmux` pid 7946 since step 3), control
-  channel connected. The step 6 terminal and the step 7 app ("Test", loopback port 8000) exist in
-  the dashboard; the app's server is stopped.
-- `~/lem-check/` in `lemcheck` holds the kit copy, `report/` (steps 00 to 08 and `notes.txt`), and
-  the step 5 scratch directories `q`, `q2`, `q3-*`, `q4`, `q5`.
-- `/Users/Shared/lem-check-kit/` holds the kit, `01-kit.txt`, `04-btm.txt`, `07-localnet.txt`,
-  `08-localnet.txt` and the screenshots `03-…` to `08-…` (owner's account wrote them; `lemcheck`
-  copied some into its report in step 5).
+- `lemcheck` exists. **Lem is uninstalled** (step 13): no jobs, no plists, no `~/.local/lib/lem`,
+  no `~/.local/bin/lem`; Login Items no longer lists `lem` or `tmux`. Only the state directory
+  `~/.local/state/lem` is left (by design), holding a `revoked` file. The machine is **removed** in
+  the dashboard (step 12). So the test build and its public test key A are no longer installed.
+- **`/Users/Shared/lem-check-report.tgz`** holds the report (step 14): `report/` with 00 to 13,
+  `09-btm.txt`, `12-sigquit-stacks.txt`, the uninstall log, `server.log` and `notes.txt`. The step 13
+  Login Items screenshot was taken but not saved into it (the owner saw both entries gone).
+- `/Users/Shared/lem-check-kit/` holds the kit and the owner's files (`01-kit.txt`, `04-btm.txt`,
+  `07-localnet.txt`, `08-localnet.txt`, `09-btm.txt`, screenshots).
 - **`/etc/lem-installer-test` exists** (root-owned, created by hand in step 2, see deviation D1). It
   must be removed in step 15: `sudo rm /etc/lem-installer-test`.
-- The release server of tab A is **not running** (Terminal was restarted in step 5). No later step
-  needs it; `~/lem-check/server.log` is kept for step 14.
-- In `lemcheck`, **Terminal is off under Privacy & Security > Developer Tools** (it was on; turned
-  off in step 5). `tmux` has Desktop, Documents and Downloads allowed under Files and Folders;
-  `lem` is on under Local Network. All of that is per-user and goes with the account. Nothing was
-  added to Full Disk Access.
-- The test build trusts test key A, whose secret is public. **Do not leave it installed overnight**:
-  finish, or run the checklist's [bail-out](./manual-checks.md#bail-out).
+- In `lemcheck`: Terminal is off under Developer Tools (step 5); `tmux` has Desktop, Documents and
+  Downloads allowed; `lem` is on under Local Network. All per-user, all go with the account. Nothing
+  was added to Full Disk Access.
+- `lemcheck` also has a clone of the repository (`~/lem`, worktree `~/lem-gate`) and Claude Code;
+  they go with the account.
 
-## Results, steps 0 to 8
+## Results, steps 0 to 14
 
 | Step | Result |
 |---|---|
@@ -50,6 +48,12 @@ go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac")
 | 6 | terminal from the phone runs as `lemcheck`, survives closing and reopening the tab. Dialogs: **"“tmux” would like to access files in your Desktop folder."** and the same for Downloads, answered **Allow** (not Don't Allow as the checklist asks). Documents: no dialog seen, readable. All three readable afterwards (`ls` exit 0; Downloads listed a real file) |
 | 7 | the app shows `lem check …` (relay only). **No Local Network question at publish**: it had been asked at install (F4). Local Network pane lists **"lem"**, on |
 | 8 | after D5: update 0.1.0 → 0.2.0 in 21 s, exit 0; rollback in 22 s, exit 0; `gg.lem.tmux` kept pid 7946 through both; agent reconnected each time; quarantine 0; no new Local Network prompt (nehelper log, 00:20 onwards). **"App Background Activity" shown again for the update and for the rollback** (F3). A first attempt was interrupted (F5, F6) |
+| 9 | **differs: F7.** Turning `lem` off stopped the agent (job unloaded, process gone; `tmux` untouched), but `print-disabled` has **no** `gg.lem` line; BTM says `[enabled, disallowed, not notified]`. `lem update` while off **succeeded** (0.1.0 → 0.2.0, exit 0), started the agent again and left Login Items showing `lem` off. Turned back on: no notification; `lem update --rollback` 0.2.0 → 0.1.0 in 22 s, exit 0 (D9). `lem status` printed a dead agent PID (F10) |
+| 10 | as expected: offline on the phone at once on logout; after login both jobs back with new PIDs, agent connected, clean log; the step 6 terminal's tmux session gone, shown as **"lost"** in the dashboard; no notification at login; Login Items lists both, on. Log noise: `lease.extend … no live lease` ×2 after the restart |
+| 11 | as expected (owner: offline until `lemcheck` logged in, then online): new `kern.bootsessionuuid`, new `run/tmux.sock`, both jobs running, agent connected, clean start; **Create terminal** works (`whoami` → `lemcheck`) |
+| 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the agent **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (Q4: see F9) |
+| 13 | as expected, with D10: `Lem is uninstalled.`; no jobs, plists, `~/.local/lib/lem`, `~/.local/bin/lem`; state kept; Lem's tmux server gone; Login Items no longer lists `lem` or `tmux`, at once (no new login) |
+| 14 | report packed: `/Users/Shared/lem-check-report.tgz` (652 KB) |
 
 ## Findings (for ADR-0008)
 
@@ -70,6 +74,8 @@ go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac")
 - **F3 Re-notification on every update and rollback (§6.7, §6.11).** Each update and each rollback
   shows "App Background Activity" again, presumably because the agent's executable path is
   versioned (`…/lem/<version>/lem`). A stable path (`…/lem/current/lem`) would likely avoid it.
+  (Step 9 did not settle it: no notification was reported when `lem` was turned back on, but
+  whether its update and rollback showed one was not recorded.)
 - **F4 Local Network (§6.11, Q9).** Asked when the agent first started during the install, not at
   the first app. nehelper: `Local network allowed by preference for lem (a.out), but received
   prompt`. The permission is keyed on the code-signing identifier **`a.out`** (the linker's default
@@ -83,6 +89,31 @@ go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac")
 - **F6 Resume message names the wrong direction.** After F5 the next run said `an earlier rollback
   from 0.1.0 to 0.2.0 was interrupted (restarted); finishing it first`: it was an update
   0.1.0 → 0.2.0 being rolled back (`internal/install/install.go`, `resume`).
+- **F7 Login Items "off" is invisible to launchctl, and `lem update` overrides it (§6.11, N4).** The
+  toggle unloads `gg.lem.agent` and marks its BTM entry `disallowed`, but writes nothing that
+  `launchctl print-disabled` shows. Phase 2's assumption (update fails its start, says the job is
+  turned off in Login Items, rolls back) does not hold: `lem update` bootstraps the plist again and
+  the agent runs while System Settings shows it off. The user's choice is silently undone by the
+  next update. Detecting it means reading BTM, or treating "plist present, job not loaded" as off.
+- **F8 A revoked agent with an attached terminal never exits (blocker for "revoked → exit 3").**
+  At revocation a terminal from the phone was attached. The agent logged `removed by its owner` and
+  then hung for 7 minutes in `resources.(*Manager).Close` (`manager.go:524`), which waits for
+  `ShellHandler.waitAndFinish` (`shell.go:959`) → `shellSession.wait` → `wait4` on the
+  `tmux attach` child. That child was stuck exiting (`ps` state `?Es`, not reaped); the agent still
+  held `/dev/ptmx` and the tty. `waitAndFinish` keeps the PTY master open until the child exits (by
+  design); on macOS the child's exit waits for its tty output to drain, which nobody reads any
+  more. So each waits for the other. Fix direction: close (or keep draining) the PTY master on
+  shutdown before waiting, or bound the wait and kill the child. Stack dump:
+  `report/12-sigquit-stacks.txt`. Not checked: whether the same hang happens on any agent
+  shutdown with an attached terminal (e.g. an update), not only on revocation.
+- **F9 Revoked-agent respawn noise (§12 Q4).** Every 30 s, 2 log lines (`tls: system pool…`,
+  `this machine was removed…`) and exit 3: about 5,800 lines a day in `agent.log`, with no bound.
+  No notification or crash dialog. Acceptable short term; consider `RestartPreventExitStatus`-like
+  behaviour (launchd has none) by having the revoked agent `launchctl bootout` itself, or rate-limit
+  the log.
+- **F10 `lem status` reports a dead agent PID (nit).** With the agent unloaded (step 9) or exited
+  (step 12), `lem status` still printed `agent: pid <old>` from `status.json`, next to
+  `gg.lem.agent: not loaded` / `not running`. It should say the PID is stale.
 
 ## Deviations from the checklist, and doc fixes for `manual-checks.md`
 
@@ -109,40 +140,33 @@ go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac")
 - **D7 (step 7).** The Local Network question comes at install (step 3), not at the first app.
 - **D8 (wording).** "Background Items Added" → "App Background Activity"; "Allow in the Background" →
   "App Background Activity"; Disposition without `visible`.
+- **D9 (step 9).** The "off" block's update succeeds (F7), so 0.2.0 is already installed when the
+  "on" block tries to update to 0.2.0. Run instead `lem update --rollback` (to be back on 0.1.0 for
+  step 10), and add `sudo sfltool dumpbtm` (admin account) to the "off" block: BTM, not
+  `print-disabled`, is where the toggle shows. Ask for notifications at the update explicitly.
+- **D10 (step 13).** Typed by Claude Code with `tmux send-keys` into a new session on Lem's
+  socket (no screen). The pane and Lem's whole tmux server were gone before `capture-pane`, so
+  the "continues outside this terminal, detached" text was **not** observed; only the log
+  (`Lem is uninstalled.`). Step 13 ran with the agent revoked and stopped (after step 12), and with
+  an orphaned terminal session left from F8.
+- **D11 (step 12).** Not in the checklist: `kill -QUIT` on the hung agent, to get its stacks and to
+  let launchd show the respawn behaviour the step expects.
 
-## Carrying on
+## What is left: step 15 (owner, admin account)
 
-Remaining, in order: 9, 10, 11, 12, 13, then 14 and 15. Value and cost:
+Log `lemcheck` out, then from the admin account run the checklist's step 15 as written, plus:
 
-| Step | Needs | Value |
-|---|---|---|
-| 9 Login Items off | System Settings in `lemcheck` | medium: the error text phase 2 assumed (N4) |
-| 10 logout and login | logging `lemcheck` out and in | high: Lem comes back by itself, terminals end |
-| 11 reboot, FileVault | restarting the Mac | medium-high, costly; a gate item |
-| 12 revoked agent | **Remove machine** on the other device | medium: Q4, respawn noise |
-| 13 uninstall in a Lem terminal | nothing outside `lemcheck` | high: the detached uninstall in a real session |
-| 14, 15 report and cleanup | 15 needs the **admin** account (sudo) | required |
+- `sudo rm /etc/lem-installer-test` (D1), and add `/etc/lem-installer-test` to the residue check.
+- Note the BTM count in the residue check: whether macOS keeps the deleted user's `gg.lem` entries
+  (§6.7).
 
-Apply D5 (`export PATH=/opt/homebrew/bin:$PATH`) in every block. Record results in
-`~/lem-check/report/` as the checklist says, and update this file.
+Then move these results, with step 15's, into `docs/adr/0008-implementation-notes.md`, and turn
+F7 and F8 into issues: F8 blocks the revoked-agent behaviour ADR-0008 relies on; F7 decides how
+the Login Items toggle is handled (N4).
 
-### Running the rest with Claude Code inside `lemcheck`
+### How steps 9 to 14 were run
 
-Possible for most of it, with these limits:
-
-- **Scope.** The repository's rule is never to run Lem's code on the host. This checklist is the
-  owner's exception for exactly this: run only the kit's test releases, only as the checklist
-  writes them, and nothing else (no builds, no `go`, no `pnpm`).
-- **No sudo.** `lemcheck` is a standard account. `sfltool dumpbtm`, `log show`, removing
-  `/etc/lem-installer-test` and all of step 15 are the owner's, in the admin account.
-- **No screen.** The session cannot see dialogs, notifications or System Settings. The owner
-  toggles Login Items (step 9), answers and screenshots dialogs, and uses the other device
-  (dashboard online/offline, Remove machine in step 12).
-- **It dies with the login session.** Steps 10 (logout) and 11 (reboot) end it; after logging back
-  in, start it again (`claude --continue`) and run the "after" blocks.
-- **Step 13** must be typed in a Lem pane. A session can do it without a screen:
-  `tmux -S ~/.local/lib/lem/run/tmux.sock new-session -d -s check` then
-  `tmux -S ~/.local/lib/lem/run/tmux.sock send-keys -t check '~/.local/bin/lem uninstall --yes' Enter`,
-  then the checklist's check block from Terminal.app.
-- Anything installed into `lemcheck` for this (Claude Code itself, a clone, a `gh` login) goes when
-  the account is deleted in step 15.
+With Claude Code in a terminal of `lemcheck` (a clone of the repository at `~/lem`), within the
+owner's exception: only the kit's test releases and `lem`'s own commands, no builds. The owner
+toggled Login Items, used the phone, ran `sfltool dumpbtm` from the admin account, and restarted
+`claude --continue` after the logout (10) and the reboot (11). Deviations: D9, D10, D11.
