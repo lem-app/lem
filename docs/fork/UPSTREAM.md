@@ -372,8 +372,8 @@ master only after that exit. F9: on revocation the agent boots its own launchd j
 
 | Files | Change |
 |---|---|
-| `internal/agent/streamtype/shell.go` | `shellSession` keeps the PTY master as `terminal`; `drainTerminal` reads it to nowhere, once, until it ends. `OnReset` and `Close` call it before they signal the process. Pipe mode is unchanged. |
-| `cmd/lem/main.go` | `agent run`: when `runAgent` returns `exitRevoked`, `stopRevokedJob` runs (launchd bootout of `gg.lem.agent` on macOS, nothing elsewhere). |
+| `internal/agent/streamtype/shell.go` | `shellSession` keeps the PTY master as `terminal`; `drainTerminal` reads it to nowhere, once, until it ends. `OnReset` and `Close` call it before they signal the process. It stops at its first read after the child is reaped (`done`), so it does not keep reading for a descendant still writing to the terminal; one that holds the slave silently holds it in a read, as it held the cancelled pump before. Pipe mode is unchanged. |
+| `cmd/lem/main.go` | `agent run`: when `runAgent` returns `exitRevoked`, `stopRevokedJob` runs (`cmd/lem/agent.go`: on macOS under launchd as `gg.lem.agent`, with the revoked record on disk, it marks that Lem stopped itself and boots the job out; nothing elsewhere). |
 
 ## Prune candidates (kept for now)
 

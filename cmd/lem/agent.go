@@ -163,6 +163,45 @@ func runAgent(stderr io.Writer) int {
 // its owner, so a supervisor can be told not to restart it.
 const exitRevoked = 3
 
+// stopRevokedJob runs after lem agent run decided on exit status 3
+// (owner's checks 2026-12-01, F9; ADR-0008 §12 Q4). launchd has no
+// RestartPreventExitStatus: KeepAlive respawned a revoked agent every 30 s,
+// each run logging, without end. Started by launchd as gg.lem.agent (its
+// XPC_SERVICE_NAME), the agent boots its own job out (selfBootout), after
+// recording in Lib that it stopped itself, so that lem enroll, install and
+// update start it again while a job the user turned off in Login Items
+// stays off (install.StoppedItself). It does so only with the revoked
+// record on disk: without it the health check could not tell a revocation
+// from a crash, and launchd's respawning is the safe default. Run by hand,
+// or under systemd (selfBootout nil, RestartPreventExitStatus=3), it does
+// nothing.
+func stopRevokedJob(stderr io.Writer) {
+	if selfBootout == nil || os.Getenv("XPC_SERVICE_NAME") != install.AgentLabel {
+		return
+	}
+	keep := func(why string, err error) {
+		sayTo(stderr, "lem: %s is not booted out, launchd keeps restarting it: %s: %v\n", install.AgentLabel, why, err)
+	}
+	dir, err := openState()
+	if err != nil {
+		keep("the state directory", err)
+		return
+	}
+	if revoked, err := dir.Revoked(); err != nil || !revoked {
+		keep("no revoked record on disk", err)
+		return
+	}
+	l := layoutFrom(environment())
+	if err := install.MarkStoppedItself(l); err != nil {
+		keep("recording that it stopped itself", err)
+		return
+	}
+	if err := selfBootout(install.AgentLabel, stderr); err != nil {
+		_ = install.ClearStoppedItself(l) // still loaded
+		keep("bootout", err)
+	}
+}
+
 // exitNewerState is lem agent run's status when a newer agent wrote
 // enrollment.json (ADR-0005 §8.3); the unit does not restart it.
 const exitNewerState = 4

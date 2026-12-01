@@ -438,9 +438,14 @@ type shellSession struct {
 // terminal output to drain, so wait4 never returns, and waitAndFinish, which
 // closes the master only after it does, never runs. The SIGKILL of Close does
 // not help, as the child is already exiting. A drain reads what the pump no
-// longer does; it ends with the master (EIO once finishPTY closes the slave,
-// or an error once the master is closed). Pipe mode needs none: a pipe has
-// no exit-time drain.
+// longer does. It ends at the master's EOF or error (EIO once finishPTY
+// closes the slave, an error once the master is closed), and at its first
+// read after the child was reaped: the exit it serves is over then, and a
+// read left in progress would keep finishPTY's close of the master from
+// taking effect while something else (a descendant) still writes to the
+// terminal. A descendant that keeps the slave open and stays silent still
+// holds the drain in that read, as it held the pump before. Pipe mode needs
+// none: a pipe has no exit-time drain.
 func (s *shellSession) drainTerminal() {
 	if s.terminal == nil {
 		return
@@ -451,6 +456,11 @@ func (s *shellSession) drainTerminal() {
 			for {
 				if _, err := s.terminal.Read(buf); err != nil {
 					return
+				}
+				select {
+				case <-s.done:
+					return
+				default:
 				}
 			}
 		}()

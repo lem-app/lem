@@ -40,9 +40,9 @@ func newHost() install.Host { return install.ProcHost{} }
 // lines).
 func platformStatus(install.Layout) []string { return nil }
 
-// stopRevokedJob: systemd needs nothing, the agent unit has
-// RestartPreventExitStatus=3.
-func stopRevokedJob(io.Writer) {}
+// selfBootout is nil: systemd needs nothing, the agent unit has
+// RestartPreventExitStatus=3 (stopRevokedJob).
+var selfBootout func(label string, stderr io.Writer) error
 
 // darwinStartHint is macOS's only (afterEnrollHint has Linux's).
 func darwinStartHint(install.Layout) (string, bool) { return "", false }

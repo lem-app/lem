@@ -114,42 +114,29 @@ func platformStatus(l install.Layout) []string {
 // darwinStartHint is how to start the agent of a machine lem install set up,
 // after lem enroll.
 func darwinStartHint(l install.Layout) (string, bool) {
-	p := filepath.Join(l.UnitDir(), "gg.lem.agent.plist")
+	p := filepath.Join(l.UnitDir(), install.AgentLabel+".plist")
 	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
 	return fmt.Sprintf("Start the agent: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
 }
 
-// agentJob is the agent's launchd label; launchd puts a job's label in its
-// XPC_SERVICE_NAME.
-const agentJob = "gg.lem.agent"
-
-// stopRevokedJob runs after lem agent run decided on exit status 3
-// (revoked). launchd has no RestartPreventExitStatus: KeepAlive respawned a
-// revoked agent every 30 s, each run logging, without end (owner's checks
-// 2026-12-01, F9; ADR-0008 §12 Q4). Started by launchd as gg.lem.agent, the
-// agent boots its own job out, so it stays stopped until the next login
-// (when it runs once and does this again) or lem install / update. That is
-// Linux's behaviour: a unit RestartPreventExitStatus stopped runs once again
-// at the next boot. Run by hand, it does nothing.
-func stopRevokedJob(stderr io.Writer) {
-	if os.Getenv("XPC_SERVICE_NAME") == agentJob {
-		bootOutJob(agentJob, stderr)
-	}
-}
+// selfBootout is stopRevokedJob's bootout on macOS (owner's checks
+// 2026-12-01, F9; ADR-0008 §12 Q4): launchd has no
+// RestartPreventExitStatus, so a revoked agent boots its own job out.
+var selfBootout = bootOutJob
 
 // bootOutJob asks launchd to boot this process's own job out. bootout is
 // asynchronous: launchd sends the job SIGTERM, which is ignored so that the
 // exit status stays the one the caller is about to return.
-func bootOutJob(label string, stderr io.Writer) {
+func bootOutJob(label string, stderr io.Writer) error {
 	signal.Ignore(syscall.SIGTERM)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
 	if out, err := exec.CommandContext(ctx, "/bin/launchctl", "bootout", target).CombinedOutput(); err != nil {
-		sayTo(stderr, "lem: launchctl bootout %s: %v %s\n", target, err, strings.TrimSpace(string(out)))
-		return
+		return fmt.Errorf("launchctl bootout %s: %w %s", target, err, strings.TrimSpace(string(out)))
 	}
-	sayTo(stderr, "lem: %s booted out: it stays stopped until the next login or lem install\n", label)
+	sayTo(stderr, "lem: %s booted out: it stays stopped until lem enroll, lem install, lem update or the next login\n", label)
+	return nil
 }

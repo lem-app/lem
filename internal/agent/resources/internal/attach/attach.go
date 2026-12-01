@@ -27,8 +27,8 @@
 //
 // Close is the only way the attachment ends from this side, and it is what
 // a FIN, a reset, a lease end or revocation, and terminal.stop all map to:
-// the stream is closed to its user first (no Write reaches the terminal and
-// no Read returns its output from then on), then OnReset (SIGHUP to the
+// the stream is closed to its user first (a Write that starts from then on
+// is refused, and Read returns no more output), then OnReset (SIGHUP to the
 // attach client; in the fork a FIN alone leaves it running) and Close
 // (terminate, then kill after a grace period). From OnReset on, the
 // handler drains the PTY master itself, so the attach client can finish
@@ -129,8 +129,11 @@ func (st *Stream) Resize(cols, rows uint16) {
 // OnReset (SIGHUP to the attach client) and the handler's Close, which can
 // take its grace period (up to 3 s). Closing the stream first is what keeps
 // a revoked or ended attachment from being typed into during that grace
-// period: a Write that starts after Close has started is refused (F8). Safe
-// to call more than once and concurrently.
+// period (F8): a Write or Resize that starts after Close has started is
+// refused. One that had passed the check before may still complete, also
+// late: a write blocked on a full PTY input queue goes through if the
+// client reads its input before it exits. Safe to call more than once and concurrently; a second
+// call returns once the first has finished.
 func (st *Stream) Close() error {
 	st.closeOnce.Do(func() {
 		st.s.close()
@@ -140,11 +143,14 @@ func (st *Stream) Close() error {
 	return nil
 }
 
-// Done is closed when the attach client has exited or Close was called.
+// Done is closed when the attach client has exited, or when Close has
+// started (the client may still be exiting then).
 func (st *Stream) Done() <-chan struct{} { return st.s.done }
 
-// Exit returns the attach client's exit trailer once Done is closed: the
-// fork's FIN payload, {"exit_code":N[,"signal":S]}.
+// Exit returns the attach client's exit trailer, the fork's FIN payload
+// {"exit_code":N[,"signal":S]}, once the client has exited by itself. After
+// an end from this side (Close) it is usually empty when Done closes: the
+// stream is closed before the client's exit is known.
 func (st *Stream) Exit() []byte { return st.s.finPayload() }
 
 // memStream is the in-memory streamtype.Stream behind a Stream.

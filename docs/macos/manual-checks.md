@@ -580,10 +580,31 @@ kill -QUIT "$pid"; sleep 2
 tail -n 600 ~/.local/state/lem/agent.log > ~/lem-check/report/12-sigquit-stacks.txt
 ```
 
+Then enrol the Mac again, as the re-enrol instruction says (the removed machine's agent stopped
+itself; `lem enroll` must start it again, while a job turned off in Login Items would stay off).
+Approve the code on the other device as in step 3:
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH
+L=~/.local/bin/lem
+{
+  ls -l ~/.local/lib/lem/agent-stopped-itself
+  mv ~/.local/state/lem ~/.local/state/lem.removed
+  $L enroll; echo "enroll: exit $?"
+  sleep 15; launchctl list | grep gg.lem; $L status
+  ls -l ~/.local/lib/lem/agent-stopped-itself
+} 2>&1 | tee ~/lem-check/report/12-reenrol.txt
+```
+
+**Expect:** the marker is listed before the enrolment and gone after it; `lem enroll` ends with
+`Started the agent (gg.lem.agent): it had stopped itself when this machine was removed.`; the job
+runs with a PID, `lem status` shows the agent connected, and the Mac shows online in the
+dashboard (a new machine), with nothing else typed.
+
 ## 13. [lemcheck] Uninstall typed in a Lem terminal
 
-The agent is revoked and stopped since step 12; that is expected here, and Lem's terminal server
-still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
+The agent runs again, enrolled anew in step 12, and Lem's terminal server still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
 would in a browser terminal. The pane's output also goes to a file: the pane and the whole server
 are gone before anything could read them afterwards (on 2026-12-01 the pane was driven with
 `tmux send-keys` and its text was lost, D10).
@@ -695,7 +716,8 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
    lines; that is a finding for ADR-0008 §6.7, not something to fix by `sfltool resetbtm` (which
    resets every app's items, for every user).
 
-6. In the dashboard, the removed machine stays listed as removed.
+6. In the dashboard, the removed machine stays listed as removed. **Remove machine** on the one
+   enrolled again in step 12 too (uninstall does not revoke it).
 
 ## Bail-out
 

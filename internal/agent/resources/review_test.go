@@ -641,17 +641,28 @@ func TestCloseWaitsForReleases(t *testing.T) {
 func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	never := make(chan struct{})
+	never, entered := make(chan struct{}), make(chan time.Time, 1)
 	t.Cleanup(func() { close(never) }) // before newEnv's cleanup (LIFO)
-	e.m.hooks.release = func() { <-never }
+	e.m.hooks.release = func() { entered <- time.Now(); <-never }
 	e.m.closeWait = 500 * time.Millisecond
 	e.attach(id)
 	tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Clients(t, "lem-"+id) == 1 })
-	done := make(chan struct{})
-	go func() { e.m.Close(); close(done) }()
+	done := make(chan time.Time, 1)
+	go func() { e.m.Close(); done <- time.Now() }()
+	var returned time.Time
 	select {
-	case <-done:
+	case returned = <-done:
 	case <-time.After(8 * time.Second): // ShellHandler.Close's 3 s, then closeWait
 		t.Fatal("Close is still waiting for a release that never comes")
+	}
+	// The release was reached and blocked, and the bound is what let Close
+	// return: not before closeWait after the release began.
+	select {
+	case began := <-entered:
+		if d := returned.Sub(began); d < e.m.closeWait-50*time.Millisecond {
+			t.Fatalf("Close returned %v after the release began, before the %v bound", d, e.m.closeWait)
+		}
+	default:
+		t.Fatal("the release hook was never entered: the bound was not exercised")
 	}
 }

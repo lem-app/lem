@@ -384,6 +384,7 @@ func (s *session) startAgent(v, tmux string, unitChanged bool) error {
 	if err != nil {
 		return err
 	}
+	s.agentStarting()
 	err = s.startAgentUnit(v, unitChanged || changed)
 	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
 		if serr := s.in.Systemd.Stop(s.ctx, plistAgent); serr != nil {
