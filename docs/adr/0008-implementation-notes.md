@@ -327,3 +327,31 @@ Planted (each in a fresh copy, go-test or release-test image, `--network none`):
 | `run` passes `true` to `manifestGate` | caught, `TestDarwinGateCLI` (a release build's darwin tarball listed) |
 | `closedSet` not called | caught, `TestVerifyClosedSet` (every extra name accepted) |
 | `package.sh` without the verbatim guard comparison | a tree whose guard ends in `\|\| true` builds; with the comparison it is refused (`release-test.sh`) |
+
+# Owner's checks on a real Mac
+
+First run of `docs/macos/manual-checks.md`, 2026-12-01: Apple M3 Max, macOS 26.3.1, SIP and
+FileVault on, a standard account. Steps 0 to 8 so far; the full results follow when the run is
+complete. Fixed from it: F2 (the installer names "App Background Activity", and macOS 15's
+"Background Items Added"), F5 (`lem update` says when the health check starts and not to interrupt
+it), F6 (an interrupted rollback is named in the direction it was going), and the checklist's
+deviations D1 to D8.
+
+- **F1, Gatekeeper (§3.3, P1.10).** A quarantined ad-hoc `lem` executed from zsh is **not**
+  assessed on macOS 26.3.1: it runs, exit 0, with a hand-written `0083` mark, with a copy re-signed
+  for a fresh cdhash, and with a real Safari download, all with Terminal off in Developer Tools and
+  Terminal relaunched. The same file double-clicked in Finder **is** blocked ("“lem” Not Opened.
+  Apple could not verify “lem” is free of malware …"). So `xattr -d` matters for Finder launches
+  only. Terminal was on in Developer Tools in a new standard account; with it on, nothing Terminal
+  starts is assessed.
+- **F3, re-notification on every update and rollback (§6.7, §6.11). Known issue, fix deferred.**
+  Each update and each rollback shows "App Background Activity" again, presumably because the
+  agent plist's executable path is versioned (`…/lem/<version>/lem`); BTM on the macOS 15 runners
+  kept one entry across such a change, so the alert, not the entry, is what repeats. A stable path
+  (`…/lem/current/lem`) would likely avoid it, but changes what launchd runs mid-swap and what the
+  health check compares; not before the gate.
+- **F4, Local Network (§6.11, Q9).** Asked when the agent first started during the install, not at
+  the first app. nehelper logs `Local network allowed by preference for lem (a.out), but received
+  prompt`: the permission is keyed on the code-signing identifier `a.out` (the linker's default for
+  an ad-hoc binary) and shown to the user as **"lem"**, which answers Q9. It survived
+  0.1.0 → 0.2.0 → 0.1.0 without being asked again.

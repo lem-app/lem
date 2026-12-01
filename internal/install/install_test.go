@@ -870,6 +870,80 @@ func TestManualRollback(t *testing.T) {
 	}
 }
 
+// F6 (owner's checks 2026-12-01): a rollback interrupted and finished by
+// the next run is named in the direction it was going. A failed update's
+// rollback once read "an earlier rollback from 0.1.0 to 0.2.0".
+func TestResumedRollbackNamesItsDirection(t *testing.T) {
+	killAt := func(in *install.Installer, at string) {
+		install.SetHook(in, func(step string) error {
+			if step == at {
+				return fmt.Errorf("killed after %q", step)
+			}
+			return nil
+		})
+	}
+	// A failed update 0.1.0 -> 0.2.0, killed during its rollback.
+	m := installed(t, "0.1.0")
+	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+	from := m.Release(spec("0.2.0"))
+	in := m.Installer()
+	killAt(in, "stopped")
+	if err := in.Update(ctx, install.UpdateOptions{From: from}); err == nil || !strings.Contains(err.Error(), "killed after") {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	status := strings.Join(install.Report(m.L, m.Host, 0), "\n")
+	if want := "interrupted: the rollback to 0.1.0 after the update from 0.1.0 to 0.2.0"; !strings.Contains(status, want) {
+		t.Errorf("lem status does not say %q:\n%s", want, status)
+	}
+	_ = m.Installer().Update(ctx, install.UpdateOptions{From: from})
+	if want := "an earlier rollback to 0.1.0 after the update from 0.1.0 to 0.2.0 was interrupted"; !strings.Contains(m.Lines(), want) {
+		t.Errorf("the resume does not say %q:\n%s", want, m.Lines())
+	}
+	if strings.Contains(m.Lines(), "rollback from 0.1.0 to 0.2.0") {
+		t.Errorf("the resume names the wrong direction:\n%s", m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.1.0" || m.Sys.Running() != "0.1.0" {
+		t.Fatal("not rolled back")
+	}
+
+	// A --rollback from 0.2.0 to 0.1.0, killed: the same direction.
+	m2 := installed(t, "0.1.0")
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	in = m2.Installer()
+	killAt(in, "stopped")
+	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err == nil || !strings.Contains(err.Error(), "killed after") {
+		t.Fatalf("got %v\n%s", err, m2.Lines())
+	}
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil && !errors.Is(err, install.ErrNoRollbackTarget) {
+		t.Fatalf("the next run: %v\n%s", err, m2.Lines())
+	}
+	if want := "an earlier rollback from 0.2.0 to 0.1.0 was interrupted"; !strings.Contains(m2.Lines(), want) {
+		t.Errorf("the resume does not say %q:\n%s", want, m2.Lines())
+	}
+	if link(t, lib(m2, "current")) != "0.1.0" {
+		t.Fatal("the --rollback was not finished")
+	}
+}
+
+// F5 (owner's checks 2026-12-01): the health check says it has started,
+// how long it may take and not to interrupt it, before it waits.
+func TestUpdateSaysTheHealthCheckStarted(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	out := m.Lines()
+	i := strings.Index(out, "checking that version 0.2.0 is healthy (up to 60 s); do not interrupt")
+	if i < 0 {
+		t.Fatalf("no health-check line:\n%s", out)
+	}
+	if j := strings.Index(out, "updated from 0.1.0 to 0.2.0"); j < i {
+		t.Fatalf("the health-check line is not before the result:\n%s", out)
+	}
+}
+
 // I-02: the installer killed after any step converges on the next run,
 // current always names a complete version, and no unrecorded file is left.
 func TestInterruptedRunsConverge(t *testing.T) {

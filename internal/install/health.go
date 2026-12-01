@@ -39,6 +39,9 @@ const exitRevoked = 3
 // (revoked) is reported as such, not as unhealthy: it is not rolled back.
 func (s *session) health(v string, needConnected bool) error {
 	in := s.in
+	// Silence here read as a hang, and a Control-C then turned a good
+	// update into a rollback (owner's checks 2026-12-01, F5).
+	in.say("checking that version %s is healthy (up to %d s); do not interrupt", v, int(healthTimeout/time.Second))
 	want := filepath.Join(s.lib.path, v)
 	if real, err := filepath.EvalSymlinks(want); err == nil {
 		want = real

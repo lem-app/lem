@@ -171,7 +171,10 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	if in.Layout.darwin() && cur == "" {
-		in.say("macOS may now say \"Background Items Added\": Lem's LaunchAgents appear in System Settings > General > Login Items as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem.")
+		// macOS 26 titles the notification "App Background Activity",
+		// macOS 15 "Background Items Added" (ADR-0008 §6.11; owner's
+		// checks 2026-12-01, F2): the text names both.
+		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgents appear in System Settings > General > Login Items & Extensions as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem.")
 	}
 	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
 		if tmuxPlistFresh {
@@ -538,7 +541,7 @@ func (s *session) resume(f *facts) error {
 		return nil
 	}
 	in := s.in
-	in.say("an earlier %s from %s to %s was interrupted (%s); finishing it first", p.Op, p.From, p.To, p.Step)
+	in.say("an earlier %s was interrupted (%s); finishing it first", p.what(), p.Step)
 	if p.Op == "rollback" {
 		return s.rollback(f, p.Reason, p.Manual)
 	}
