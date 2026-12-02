@@ -1,8 +1,17 @@
-# Lem
+<p align="center">
+  <a href="https://lem.gg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/lem-white.svg">
+      <img src="./docs/assets/lem-black.svg" alt="Lem" width="200">
+    </picture>
+  </a>
+</p>
 
-**The terminals and apps on your own machines, in any browser.**
+<p align="center"><strong>The terminals and apps on your own machines, in any browser.</strong></p>
 
-[lem.gg](https://lem.gg) · [Dashboard](https://app.lem.gg) · [Releases](https://github.com/lem-app/lem/releases) · [Discord](https://discord.gg/xY4XXKJDZZ)
+<p align="center">
+  <a href="https://lem.gg">lem.gg</a> · <a href="https://app.lem.gg">Dashboard</a> · <a href="https://github.com/lem-app/lem/releases">Releases</a> · <a href="https://discord.gg/xY4XXKJDZZ">Discord</a>
+</p>
 
 > **Alpha.** Lem is public and moving fast. Tell us what you find in
 > [issues](https://github.com/lem-app/lem/issues) or on Discord.
