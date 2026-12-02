@@ -42,10 +42,15 @@ export interface FullscreenDoc {
   removeEventListener(type: 'fullscreenchange', fn: () => void): void;
 }
 
-/** navigator.keyboard where it has lock(), else null (Firefox, Safari, Chrome on Android). */
+/**
+ * navigator.keyboard where it has lock(), else null (Firefox, Safari, Chrome
+ * on Android). Some browsers define navigator.keyboard as null rather than
+ * leaving it out (Brave does), so both are checked: this runs as the
+ * workspace mounts, and a throw there blanks the dashboard.
+ */
 export function keyboardLockOf(nav: Navigator): KeyboardLock | null {
-  const k = (nav as Navigator & { keyboard?: Partial<KeyboardLock> }).keyboard;
-  return k !== undefined && typeof k.lock === 'function' && typeof k.unlock === 'function'
+  const k = (nav as Navigator & { keyboard?: Partial<KeyboardLock> | null }).keyboard;
+  return k != null && typeof k.lock === 'function' && typeof k.unlock === 'function'
     ? (k as KeyboardLock)
     : null;
 }
