@@ -1368,7 +1368,7 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
     re-pointed after the check.
   - **N-V2** (`lem update` and `lem uninstall` are non-interactive on darwin) is installer
     territory.
-- **N6** (the job triggers only on `refactor/platform`) stays as it is, until the trunk moves to `main`.
+- **N6** (the job triggers only on `refactor/platform`) stays as it is, until the trunk moves to `main`. Done 2026-12-01: the trunk is `main`.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
 `LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2

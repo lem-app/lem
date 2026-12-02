@@ -34,9 +34,9 @@ name: E2E
 
 on:
   push:
-    branches: [refactor/platform]
+    branches: [main]
   pull_request:
-    branches: [refactor/platform]
+    branches: [main]
     paths:
       - go.mod
       - go.sum
@@ -55,7 +55,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

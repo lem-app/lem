@@ -11,7 +11,7 @@
 # container on an `--internal` Docker network, so nothing under test can
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
-# Scoped to the reorientation trunk, refactor/platform, which is where the
+# Scoped to the trunk, main, which is where the
 # Go module lives. Pull requests run it when they touch what it reads (the
 # build context of docker/go.Dockerfile: the module, docs/protocol/ and
 # README.md, which tests compare against the code; the scripts and
@@ -24,9 +24,9 @@ name: Go
 
 on:
   push:
-    branches: [refactor/platform]
+    branches: [main]
   pull_request:
-    branches: [refactor/platform]
+    branches: [main]
     paths:
       - go.mod
       - go.sum
@@ -48,7 +48,7 @@ on:
 # Same policy as ci.yml: cancel superseded runs, never on the trunk itself.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
