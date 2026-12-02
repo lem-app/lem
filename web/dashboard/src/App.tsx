@@ -30,7 +30,6 @@ import {
   Plus,
   RotateCw,
   Server,
-  ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -104,17 +103,21 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // App data that is still pending clearing is retried while this page is open,
 // and the user is told it is there (ADR-0003 §9.4). One button per configured
 // provider (ADR-0007 §3.1); each account is that provider's (iss, sub), never
-// linked to another by email.
-function SignedOut({
+// linked to another by email. On the hosted service (site, spliced by the
+// control plane) the logo links to the landing site and the page names its
+// Terms and Privacy Policy; a self-hosted control plane shows neither.
+export function SignedOut({
   retryLogout,
   retryClears,
   notice,
   providers,
+  site,
 }: {
   retryLogout: () => Promise<LogoutOutcome>;
   retryClears: (onPending: (n: number) => void) => ClearingLoop;
   notice?: string;
   providers: Provider[];
+  site: string | null;
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
@@ -140,7 +143,13 @@ function SignedOut({
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="flex w-full max-w-[400px] flex-col gap-6">
-        <LemLogo className="h-7 self-center" />
+        {site !== null ? (
+          <a href={site} aria-label="Lem home" className="self-center rounded-sm">
+            <LemLogo className="h-7" aria-hidden="true" />
+          </a>
+        ) : (
+          <LemLogo className="h-7 self-center" />
+        )}
         <Card>
           <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
             <CardTitle className="text-xl">
@@ -187,16 +196,25 @@ function SignedOut({
             })}
           </CardContent>
         </Card>
-        <p className="flex items-start justify-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
-          <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            Your account&apos;s security is your provider&apos;s: turn on two-step verification there.
-          </span>
-        </p>
+        {site !== null && (
+          <p className="text-center text-xs leading-relaxed text-muted-foreground">
+            By signing in, you agree to the{' '}
+            <a href={`${site}/terms/`} className={legalLink}>
+              Terms
+            </a>{' '}
+            and{' '}
+            <a href={`${site}/privacy/`} className={legalLink}>
+              Privacy Policy
+            </a>
+            .
+          </p>
+        )}
       </div>
     </div>
   );
 }
+
+const legalLink = 'underline underline-offset-4 hover:text-foreground';
 
 /** What is still pending from an earlier sign-out, as callouts. */
 function SignedOutNotices({ notice, pending, left }: { notice?: string; pending: boolean; left: number }) {
@@ -531,6 +549,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         retryClears={retryClears}
         notice={boot.notice}
         providers={cfg.providers}
+        site={cfg.site}
       />
     );
   if (boot.state === 'error')
@@ -550,7 +569,14 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     );
   const ws = workspace.current;
   if (ws === null)
-    return <SignedOut retryLogout={retryLogout} retryClears={retryClears} providers={cfg.providers} />;
+    return (
+      <SignedOut
+        retryLogout={retryLogout}
+        retryClears={retryClears}
+        providers={cfg.providers}
+        site={cfg.site}
+      />
+    );
   return (
     <SignedIn
       lem={{

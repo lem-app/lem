@@ -134,8 +134,9 @@ public sign-up if people without either ask (Q2). If built, an email account is
 
 ### 3.4 What Lem does itself
 
-The account's security is **delegated to the provider's own MFA**, an accepted position stated on
-the sign-in page ("Turn on two-step verification at Google or GitHub"). What Lem controls:
+The account's security is **delegated to the provider's own MFA**, an accepted position. (The
+sign-in page stated it until 2026-12, as "turn on two-step verification there"; the hosted
+service's sign-in page now names its Terms and Privacy Policy instead.) What Lem controls:
 
 - **The human check at enrollment** (ADR-0002 §6): the agent shows the approver, issuer and
   tenant and needs a local `yes`; the approval page shows hints, key fingerprint and start network.
@@ -186,7 +187,7 @@ pending sessions, no setup codes and no operator handover.
 - **Store:** one migration: `sessions.created_network` and `sessions.last_auth_at` (the callback
   time). R-2's allowlist table gains the provider and the bound `(iss, sub)`.
 - **Serve:** the provider list spliced into `index.html`.
-- **Dashboard:** provider buttons and the two-step hint; a Sessions list with "Sign out
+- **Dashboard:** provider buttons (the two-step hint, since removed); a Sessions list with "Sign out
   everywhere"; the added/re-keyed banner. `MachineView` drops its step-up.
 - **Harness:** a fake GitHub beside `e2e/fakeoidc`; specs sign in through both fakes.
 

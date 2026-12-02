@@ -27,7 +27,8 @@
 // them from location. The dashboard's index.html gets the same values (its
 // meta tags), so that D and the frames agree on the build,
 // __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1), and
-// __LEM_INSTALL__, the command that adds a machine (InstallCommand).
+// __LEM_INSTALL__, the command that adds a machine (InstallCommand), and
+// __LEM_SITE__, the landing site on the hosted service only (Site).
 package serve
 
 import (
@@ -169,7 +170,8 @@ func (s *Server) replacer() *strings.Replacer {
 	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
 		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port,
 		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
-		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)))
+		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
+		"__LEM_SITE__", Site(s.o.PublicOrigin))
 }
 
 // InstallScriptURL is where Lem's signed bootstrap is published (install.sh's
@@ -179,6 +181,22 @@ const InstallScriptURL = "https://lem.gg/install.sh"
 // HostedOrigin is the control plane the installer enrols a machine to when
 // it is given no --cp (the agent's enroll.DefaultCPOrigin).
 const HostedOrigin = "https://app.lem.gg"
+
+// HostedSite is the hosted service's landing site, whose Terms and Privacy
+// Policy apply to signing in to HostedOrigin.
+const HostedSite = "https://lem.gg"
+
+// Site is the landing site the sign-in page links to (its logo, the Terms
+// and the Privacy Policy): HostedSite on the hosted service, and none on a
+// self-hosted control plane, where lem.gg's terms do not apply. It is
+// spliced into index.html (__LEM_SITE__), so the dashboard build names no
+// origin but its own.
+func Site(publicOrigin string) string {
+	if publicOrigin == HostedOrigin {
+		return HostedSite
+	}
+	return ""
+}
 
 // InstallCommand is the command the dashboard shows for adding a machine to
 // this control plane: the bootstrap, with --cp unless this is the hosted

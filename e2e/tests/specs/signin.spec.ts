@@ -21,11 +21,21 @@
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import { D, PROVIDERS, machines, me, sessionCookie, signIn } from '../lib/lem.ts';
 
-test('the sign-in page offers each provider, with the two-step hint', async ({ page }) => {
+// The harness's control plane is self-hosted (app.lem.test, not the hosted
+// service): the page names no lem.gg Terms and its logo links nowhere. The
+// hosted case is covered by serve_test.go (TestSiteSpliced) and the
+// dashboard's SignedOut.test.tsx.
+test('the sign-in page offers each provider, and links off-site to nothing when self-hosted', async ({ page }) => {
   await page.goto(D);
   await expect(page.getByRole('link', { name: PROVIDERS.idp })).toHaveAttribute('href', '/auth/login?issuer=idp&return_to=%2F');
   await expect(page.getByRole('link', { name: PROVIDERS.github })).toHaveAttribute('href', '/auth/login?issuer=github&return_to=%2F');
-  await expect(page.getByText('turn on two-step verification')).toBeVisible();
+  await expect(page.locator('meta[name="lem-site"]')).toHaveAttribute('content', '');
+  await expect(page.getByRole('img', { name: 'Lem' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Lem home' })).toHaveCount(0);
+  await expect(page.getByText('By signing in, you agree')).toHaveCount(0);
+  await expect(page.getByText('two-step verification')).toHaveCount(0);
+  const hrefs = await page.getByRole('link').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+  expect(hrefs.every((h) => h?.startsWith('/auth/login?')), `links ${hrefs.join(' ')}`).toBe(true);
 });
 
 test('sign-in with GitHub is its own account, not linked to the same email at the OIDC issuer', async ({ browser }) => {

@@ -18,6 +18,7 @@ package serve_test
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,6 +150,30 @@ func TestInstallCommandSpliced(t *testing.T) {
 	}
 	if serve.HostedOrigin != enroll.DefaultCPOrigin {
 		t.Fatalf("HostedOrigin %q is not the installer's default %q", serve.HostedOrigin, enroll.DefaultCPOrigin)
+	}
+}
+
+// The landing site is spliced into index.html on the hosted service only:
+// a self-hosted control plane links to no lem.gg page (its terms do not
+// apply there), and the dashboard build names no origin but its own.
+func TestSiteSpliced(t *testing.T) {
+	rt, dash := t.TempDir(), t.TempDir()
+	write(t, rt, map[string]string{"lem-config.js": "//"})
+	write(t, dash, map[string]string{"index.html": `<meta name="lem-site" content="__LEM_SITE__">`})
+	h := cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
+	g := get(t, h, cptest.Host, "/", document)
+	if want := `<meta name="lem-site" content="">`; g.status != http.StatusOK || g.body != want {
+		t.Fatalf("self-hosted: index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+	}
+
+	s, err := serve.New(serve.Options{PublicOrigin: serve.HostedOrigin, Suffix: "u.lem.gg", DashboardDir: dash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.Dashboard(w, httptest.NewRequest(http.MethodGet, serve.HostedOrigin+"/", nil))
+	if want := `<meta name="lem-site" content="https://lem.gg">`; w.Code != http.StatusOK || w.Body.String() != want {
+		t.Fatalf("hosted: index.html %d\n%s\nwant\n%s", w.Code, w.Body.String(), want)
 	}
 }
 
