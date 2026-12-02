@@ -128,7 +128,12 @@ export function SessionsPage() {
           </ul>
         </Card>
       )}
-      {list.state === 'ok' && <MachineChanges changes={list.value.machine_changes ?? []} />}
+      {list.state === 'ok' && (
+        <MachineChanges
+          changes={list.value.machine_changes ?? []}
+          more={list.value.machine_changes_more === true}
+        />
+      )}
     </div>
   );
 }

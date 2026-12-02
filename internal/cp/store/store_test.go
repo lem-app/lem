@@ -269,7 +269,7 @@ func TestMigration4ExistingSessions(t *testing.T) {
 // (tenant_id, type, at) index, never by scanning its whole audit history.
 func TestMachineNoticesUseTheIndex(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
-	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.MachineNoticesSQL(), "t_1", 0, 20)
+	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.MachineNoticesSQL(), "t_1", 0, 0, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

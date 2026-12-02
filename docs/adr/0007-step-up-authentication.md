@@ -160,8 +160,10 @@ service's sign-in page now names its Terms and Privacy Policy instead.) What Lem
   NETWORK. Not you?", or "N machine changes: …") with **Review** (the sign-ins page) and
   **Dismiss**. Dismissing is an acknowledgement, as GitHub's and Google's new-sign-in alerts are:
   recorded on the CP per user (every device, survives cleared storage), through the newest notice
-  shown and never later than the acknowledgement itself; a machine added or re-keyed afterwards
-  shows again. The sign-ins page keeps the full list for 90 days, dismissed or not.
+  shown (by its audit sequence number, so two machines confirmed in one second stay two) and never
+  past the newest confirmation that exists; a machine added or re-keyed afterwards shows again.
+  Open tabs re-read the notices on focus. The sign-ins page keeps the full list for 90 days,
+  dismissed or not.
 
 ### 3.5 Risk accepted, stated plainly
 
@@ -223,7 +225,7 @@ pending sessions, no setup codes and no operator handover.
 | A-02 | Google and GitHub sign-ins with the same verified email → two users, two tenants (regression guard) | No linking by email |
 | S-01 | `logout-all` → every session of the user revoked and its connections closed within 5 s; another user's untouched | Sign out everywhere |
 | B-01 | An approval and a replacement each raise the banner on another live session of the owner | Notice |
-| B-02 | After the banner is dismissed, a machine added later raises it again; an acknowledgement naming the future hides nothing added after it; another user's acknowledgement hides nothing | Acknowledgement through a time, bounded by now, per user (N17) |
+| B-02 | After the banner is dismissed, a machine added later raises it again, one confirmed in the same second included; an acknowledgement naming a future seq hides nothing added after it; another user's acknowledgement hides nothing | Acknowledgement by audit seq, bounded by the tenant's newest confirmation, per user (N17) |
 
 ### 4.2 Size
 
@@ -377,23 +379,36 @@ Changes after the alpha (2026-12-02):
 
 - **N17. The banner can be dismissed.** A banner that cannot be dismissed sat on every page for
   14 days, above the terminal workspace too, and a permanent warning is soon ignored. It is now
-  one line with **Review** and **Dismiss**. Dismiss sends `POST /v1/notices/ack`
-  (`notice.ack.request`, `{through}`: the `at` of the newest notice shown), a cookie route with a
-  live session and the exact `Origin`, as `logout-all`. The CP stores `min(through, the last whole
-  second before now)` in `users.notices_seen_at` (migration 8), only ever moving it forward, and
-  records `user.notices_acknowledged`. `me.response`'s `notices` are then the 14-day window's
-  confirmations strictly after that time (whole seconds, as the audit stores them), so a machine
-  added or re-keyed after the acknowledgement brings the banner back, and a `through` in the future
-  hides nothing added later. The bound is the second before the acknowledgement so that a machine
-  confirmed in the same second still shows: a notice shown twice is the safe failure. Per user,
-  not per browser: it holds on every device and survives cleared storage.
-  **The record stays:** `session.list.response` gains `machine_changes`, every confirmation in the
-  last 90 days (at most 50), dismissed or not, shown on the sign-ins page with the "Not you?"
-  advice; the machine list is unchanged. **Accepted:** whoever holds the session can dismiss the
-  banner too, so an attacker who adds a machine can hide its banner from the owner. The banner is
-  a prompt, not the record; the sign-ins page and the machine list are, and neither can be
-  dismissed. Tested by B-02 (`TestB02NoticeAck`; in the harness, `revoke.spec.ts` dismisses the
-  banner, reloads, and the re-enrolled machine brings it back).
+  one line with **Review** and **Dismiss**.
+  - **The cursor.** Each notice carries `seq`, the `audit_events.id` of its `machine.enrolled`
+    event (AUTOINCREMENT, so it only grows). Times are whole seconds, so a time could not tell
+    two confirmations in one second apart: dismissing a banner that showed the first would have
+    hidden the second. Dismiss sends `POST /v1/notices/ack` (`notice.ack.request`, `{seq}`: the
+    newest notice shown), a cookie route with a live session and the exact `Origin`, as
+    `logout-all`. In one transaction the CP bounds `seq` by the tenant's newest
+    `machine.enrolled` id at that moment (so a huge `seq` cannot cover confirmations that did not
+    exist yet), stores it in `users.notices_seen_id` (migration 8) only if it moves forward, and
+    records `user.notices_acknowledged`. `me.response`'s `notices` are the 14-day window's
+    confirmations with a greater `seq`: anything added or re-keyed after the acknowledgement, in
+    the same second included, brings the banner back. Per user, not per browser: it holds on
+    every device and survives cleared storage.
+  - **Truncation.** `notices` are at most the newest 20; `notices_more` says there were more, and
+    the banner reads "20+ machine changes: ..., and more". Dismissing acknowledges through the
+    newest returned, which also covers the older ones not returned: the banner said there were
+    more, and the sign-ins page lists them. It never covers anything newer than what was
+    returned. The history is likewise the newest 50, with `machine_changes_more`.
+  - **Other tabs.** The banner re-reads `GET /v1/me` when its tab becomes visible or gains focus,
+    at most every 30 s, so a dismissal in another tab, or a machine added meanwhile, shows without
+    a reload.
+  - **The record stays:** `session.list.response` gains `machine_changes`, every confirmation in
+    the last 90 days (at most 50), dismissed or not, shown on the sign-ins page with the "Not
+    you?" advice; the machine list is unchanged.
+  - **Accepted:** whoever holds the session can dismiss the banner too, so an attacker who adds a
+    machine can hide its banner from the owner. The banner is a prompt, not the record; the
+    sign-ins page and the machine list are, and neither can be dismissed.
+  - Tested by B-02 (`TestB02NoticeAck`, `TestNoticesTruncated`; each `SECURE:` assertion fails
+    with its control removed). In the harness, `revoke.spec.ts` dismisses the banner, reloads,
+    and the re-enrolled machine brings it back.
 
 ---
 

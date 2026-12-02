@@ -738,7 +738,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	if len(email) < 3 {
 		email = ""
 	}
-	notices, err := s.notices(r.Context(), p)
+	notices, more, err := s.notices(r.Context(), p)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
@@ -750,6 +750,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		CPOrigin:    s.cfg.PublicOrigin,
 		SessionID:   SessionDiscriminator(p.Session.SID),
 		Notices:     notices,
+		NoticesMore: more,
 	})
 }
 

@@ -496,17 +496,23 @@ type MeResponse struct {
 	// Notices are the machines added or re-keyed in the last 14 days and
 	// after the user last acknowledged them (ADR-0007 §3.4), newest first.
 	Notices []MachineNotice `json:"notices,omitempty"`
+	// NoticesMore says there were more than the notices returned (the
+	// newest); the banner shows a count with a plus.
+	NoticesMore bool `json:"notices_more,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
-// machine notices through the newest one they were shown.
+// machine notices through the newest one they were shown, by its seq.
 type NoticeAckRequest struct {
-	Through int64 `json:"through"`
+	Seq uint64 `json:"seq"`
 }
 
 // MachineNotice is one banner line: machine X approved (added) or
 // re-keyed at, from the approving browser's network.
 type MachineNotice struct {
+	// Seq orders confirmations exactly (two in one second are two seqs);
+	// the acknowledgement names the newest one shown.
+	Seq       uint64 `json:"seq"`
 	Kind      string `json:"kind"`
 	MachineID string `json:"machine_id"`
 	Alias     string `json:"alias"`
@@ -521,7 +527,8 @@ type SessionListResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
 	// MachineChanges are the machines added or re-keyed in the last 90
 	// days, acknowledged or not, newest first: the banner's history.
-	MachineChanges []MachineNotice `json:"machine_changes,omitempty"`
+	MachineChanges     []MachineNotice `json:"machine_changes,omitempty"`
+	MachineChangesMore bool            `json:"machine_changes_more,omitempty"`
 }
 
 // SessionInfo is one live session, by its sd_ discriminator, never its sid.

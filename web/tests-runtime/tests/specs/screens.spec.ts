@@ -100,8 +100,8 @@ test('screens: machines', async ({ page }) => {
     const res = await r.fetch();
     const me = (await res.json()) as Record<string, unknown>;
     me.notices = [
-      { kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
-      { kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * 24 * 60 * min },
+      { seq: 2, kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
+      { seq: 1, kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * 24 * 60 * min },
     ];
     await jsonBody(r, 200, me);
   });

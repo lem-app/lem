@@ -805,6 +805,7 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 // MachineNotice is a machine added to a tenant, or re-keyed (a
 // replacement), as the audit recorded its confirmation (ADR-0007 §3.4).
 type MachineNotice struct {
+	Seq        int64 // the confirmation's audit event id: the acknowledgement cursor
 	MachineID  string
 	Alias      string // the machine's alias now
 	At         time.Time
@@ -817,22 +818,23 @@ type MachineNotice struct {
 // its type and time there too, so /v1/me never walks a tenant's whole audit
 // history. A confirmation's events share its transaction's time; the
 // approval came before it.
-var machineNoticesSQL = `SELECT c.machine_id, m.alias, c.at,
+var machineNoticesSQL = `SELECT c.id, c.machine_id, m.alias, c.at,
 	EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
 		AND k.type = 'machine.key_replaced' AND k.at = c.at AND k.enrollment_id = c.enrollment_id),
 	coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
 		AND a.type = 'enrollment.approved' AND a.at <= c.at AND a.enrollment_id = c.enrollment_id
 		ORDER BY a.at DESC LIMIT 1), '')
 	FROM audit_events c JOIN machines m ON m.id = c.machine_id
-	WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ?
+	WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ? AND c.id > ?
 	ORDER BY c.at DESC, c.id DESC LIMIT ?`
 
 // MachineNotices returns the tenant's machines confirmed (enrolled or
-// re-keyed) at or after since, newest first, at most limit, each with the
-// address its approval came from. A replacement records machine.enrolled
-// and machine.key_replaced for one enrollment; it is one notice.
-func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, limit int) ([]MachineNotice, error) {
-	rows, err := d.db.QueryContext(ctx, machineNoticesSQL, tenantID, unix(since), limit)
+// re-keyed) at or after since and with an audit id after afterSeq, newest
+// first, at most limit, each with the address its approval came from. A
+// replacement records machine.enrolled and machine.key_replaced for one
+// enrollment; it is one notice.
+func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, afterSeq int64, limit int) ([]MachineNotice, error) {
+	rows, err := d.db.QueryContext(ctx, machineNoticesSQL, tenantID, unix(since), afterSeq, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -841,7 +843,7 @@ func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Tim
 	for rows.Next() {
 		var n MachineNotice
 		var at int64
-		if err := rows.Scan(&n.MachineID, &n.Alias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
+		if err := rows.Scan(&n.Seq, &n.MachineID, &n.Alias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
 			return nil, err
 		}
 		n.At = fromUnix(at)
@@ -850,26 +852,33 @@ func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Tim
 	return out, rows.Err()
 }
 
-// NoticesSeenAt is the time through which the user acknowledged the
-// machine notices (migration 8); the zero Unix time if never.
-func (d *DB) NoticesSeenAt(ctx context.Context, userID string) (time.Time, error) {
-	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT notices_seen_at FROM users WHERE id = ?`, userID).Scan(&at)
+// NoticesSeen is the cursor through which the user acknowledged the
+// machine notices (migration 8): a machine.enrolled audit id, 0 if never.
+func (d *DB) NoticesSeen(ctx context.Context, userID string) (int64, error) {
+	var seq int64
+	err := d.db.QueryRowContext(ctx, `SELECT notices_seen_id FROM users WHERE id = ?`, userID).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, ErrNotFound
+		return 0, ErrNotFound
 	}
-	return fromUnix(at), err
+	return seq, err
 }
 
-// AckNotices records that the user acknowledged the machine notices through
-// through. It only moves forward: a delayed acknowledgement from another tab
-// neither brings back what was acknowledged since nor changes anything. The
-// caller bounds through by now. ev is recorded, in the same transaction,
-// only when the time moved.
-func (d *DB) AckNotices(ctx context.Context, userID string, through, now time.Time, ev audit.Event) error {
+// AckNotices records that the user acknowledged the machine notices of
+// their tenant through seq. seq is bounded by the newest machine.enrolled
+// event the tenant has now, so an acknowledgement never covers a
+// confirmation that did not exist yet, whatever the client sent. It only
+// moves forward: a delayed acknowledgement from another tab changes
+// nothing. ev is recorded, in the same transaction, only when it moved.
+func (d *DB) AckNotices(ctx context.Context, userID, tenantID string, seq int64, now time.Time, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE users SET notices_seen_at = ?
-			WHERE id = ? AND notices_seen_at < ?`, unix(through), userID, unix(through))
+		var newest int64
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM audit_events
+			WHERE tenant_id = ? AND type = 'machine.enrolled'`, tenantID).Scan(&newest); err != nil {
+			return err
+		}
+		seq = min(seq, newest)
+		res, err := tx.ExecContext(ctx, `UPDATE users SET notices_seen_id = ?
+			WHERE id = ? AND notices_seen_id < ?`, seq, userID, seq)
 		if err != nil {
 			return err
 		}

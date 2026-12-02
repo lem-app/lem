@@ -729,7 +729,7 @@
     {
       "id": "me.response-notices",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://github.com\",\"name\":\"ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"notices\":[{\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1795713610000}]}",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://github.com\",\"name\":\"ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"notices\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":1041,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1795713610000}]}",
       "ok": true
     },
     {
@@ -785,24 +785,24 @@
     {
       "id": "session.list.response-machine-changes",
       "name": "session.list.response",
-      "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"machine_changes\":[{\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1793208010000}]}",
+      "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"machine_changes\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":977,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1793208010000}]}",
       "ok": true
     },
     {
       "id": "notice.ack.request-ok",
       "name": "notice.ack.request",
-      "json": "{\"through\":1795800010000}",
+      "json": "{\"seq\":1042}",
       "ok": true
     },
     {
       "id": "notice.ack.request-unknown-member",
       "name": "notice.ack.request",
-      "json": "{\"through\":1795800010000,\"x_unknown\":1}",
+      "json": "{\"seq\":1042,\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
-      "id": "notice.ack.request-missing-through",
+      "id": "notice.ack.request-missing-seq",
       "name": "notice.ack.request",
       "json": "{}",
       "ok": false
@@ -810,7 +810,7 @@
     {
       "id": "notice.ack.request-case-folded-duplicate",
       "name": "notice.ack.request",
-      "json": "{\"through\":1795800010000,\"Through\":1795800010000}",
+      "json": "{\"seq\":1042,\"Seq\":1042}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
@@ -920,9 +920,16 @@
     {
       "id": "notice-address",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"notices\":[{\"kind\":\"added\",\"machine_id\":\"m\",\"alias\":\"x\",\"at\":1,\"network\":\"203.0.113.9 \"}]}",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"notices\":[{\"seq\":1,\"kind\":\"added\",\"machine_id\":\"m\",\"alias\":\"x\",\"at\":1,\"network\":\"203.0.113.9 \"}]}",
       "ok": false,
       "note": "a network, never an address with text"
+    },
+    {
+      "id": "notice-no-seq",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"notices\":[{\"kind\":\"added\",\"machine_id\":\"m\",\"alias\":\"x\",\"at\":1}]}",
+      "ok": false,
+      "note": "a notice carries the seq an acknowledgement names"
     },
     {
       "id": "notice-ack-empty",
@@ -934,9 +941,9 @@
     {
       "id": "notice-ack-machine",
       "name": "notice.ack.request",
-      "json": "{\"through\":1,\"machine_id\":\"m\"}",
+      "json": "{\"seq\":1,\"machine_id\":\"m\"}",
       "ok": false,
-      "note": "notices are acknowledged by time, all of them up to it"
+      "note": "notices are acknowledged by seq, all of them up to it"
     },
     {
       "id": "revoke-with-body",
