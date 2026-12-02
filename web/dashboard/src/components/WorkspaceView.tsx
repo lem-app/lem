@@ -330,10 +330,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   const empty = view.tabs.length === 0;
   return (
     <section
-      className={cn(
-        'flex h-[calc(100dvh-7.25rem)] flex-col gap-2 md:h-[calc(100dvh-5rem)]',
-        visible ? '' : 'hidden',
-      )}
+      className={cn('flex min-h-0 flex-1 flex-col gap-2', visible ? '' : 'hidden')}
       aria-label="Workspace"
     >
       {empty && <EmptyWorkspace />}

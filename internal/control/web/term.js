@@ -30,6 +30,21 @@
  *     from the text (checked in the pinned lib/xterm.js), so a pasted
  *     ESC[201~ would end the bracket early; this file strips it.
  *
+ * Paste and copy. Every paste is the browser's paste event, which this file
+ * takes first (cleanPaste): there is no clipboard-read and no
+ * navigator.clipboard here. xterm 5.5.0 turns Ctrl+V into ^V and cancels the
+ * keydown, so the browser never pasted; off a Mac this file hands Ctrl+V to
+ * the browser instead (as Windows Terminal does; vim's visual block is then
+ * Ctrl+Q). Ctrl+Shift+V, Shift+Insert, Cmd+V on a Mac and the context menu
+ * were the browser's already. Ctrl+C is ^C, except off a Mac while text is
+ * selected: then it copies the selection and clears it, so the next Ctrl+C
+ * interrupts (Windows Terminal's rule). Cmd+C copies on a Mac.
+ *
+ * Size. The grid fills the frame (term.css) and refits whenever the frame's
+ * box changes (a ResizeObserver, so a dashboard layout change counts, not
+ * only a window resize); xterm reports a changed size, and it goes to the
+ * host as a resize. A zero-sized box (a hidden pane) is not a size.
+ *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
  *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)][bytes]
@@ -61,6 +76,19 @@ export function cleanPaste(text) {
     return String(text).replace(/[\x1b\x9b]/g, '');
 }
 
+/**
+ * What a key event is to the clipboard, off a Mac: 'paste' (Ctrl+V) and
+ * 'copy' (Ctrl+C with a selection) are left to the browser, which fires the
+ * paste or copy event; anything else (null) is xterm's. keyCode, as xterm and
+ * the browser's own shortcuts use it, so the layout's V is the V.
+ */
+export function clipboardKey(e, { mac, selection }) {
+    if (mac || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return null;
+    if (e.keyCode === 86) return 'paste';
+    if (e.keyCode === 67 && selection) return 'copy';
+    return null;
+}
+
 function main() {
     if (location.pathname !== '/__bb/term') return;
     /* global Terminal, FitAddon */
@@ -89,8 +117,20 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
-    fit.fit();
+    const refit = () => {
+        if (el.clientWidth > 0 && el.clientHeight > 0) fit.fit();
+    };
+    refit();
     term.write('Connecting…\r\n');
+
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+    term.attachCustomKeyEventHandler((e) => {
+        const k = clipboardKey(e, { mac, selection: term.hasSelection() });
+        if (k === 'copy' && e.type === 'keydown') setTimeout(() => term.clearSelection(), 0);
+        // false: xterm neither handles nor cancels the key, so the browser
+        // pastes or copies, through the listeners below and xterm's own.
+        return k === null;
+    });
 
     // Paste: taken before xterm sees it, ESC removed, then pasted by xterm,
     // which adds the bracket when the shell asked for bracketed paste.
@@ -118,7 +158,12 @@ function main() {
         new DataView(b.buffer).setUint16(2, rows, true);
         send(TAG_RESIZE, b);
     });
-    window.addEventListener('resize', () => fit.fit());
+    let pending = 0;
+    new ResizeObserver(() => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(refit);
+    }).observe(el);
+    document.fonts?.ready.then(refit);
     el.addEventListener('click', () => term.focus());
 
     const frame = new ResourceFrame({

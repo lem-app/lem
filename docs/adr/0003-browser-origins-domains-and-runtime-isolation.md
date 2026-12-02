@@ -563,6 +563,9 @@ in `THIRD_PARTY_NOTICES.md`.
 - `linkHandler` opens only `http:`/`https:` URLs, on click, with `noopener,noreferrer`;
 - no clipboard addon, so OSC 52 does nothing;
 - `windowOptions` all false, so there are no title reports;
+- every paste is the browser's `paste` event, its text without ESC and 8-bit CSI, so no clipboard-read
+  is needed. Off a Mac, Ctrl+V pastes (xterm would send `^V`) and Ctrl+C with a selection copies it,
+  otherwise `^C`;
 - multi-line paste confirmation is LATER.
 
 **CI** fails when any built asset references an external origin.

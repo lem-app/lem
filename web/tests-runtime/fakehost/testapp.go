@@ -171,7 +171,12 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if flags&flagFIN != 0 || len(payload) < 1 {
 		return
 	}
-	if payload[0] != 0 { // resize and signals
+	if payload[0] == 4 && len(payload) == 5 { // resize: cols u16 LE, rows u16 LE
+		logbook.add("resize", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
+			"cols": int(payload[1]) | int(payload[2])<<8, "rows": int(payload[3]) | int(payload[4])<<8})
+		return
+	}
+	if payload[0] != 0 { // signals
 		return
 	}
 	in := payload[1:]

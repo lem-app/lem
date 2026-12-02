@@ -13,10 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 O-13: hostile terminal output, and pasted escapes.
+// ADR-0003 O-13: hostile terminal output, and pasted escapes; the keys that
+// paste and copy; the terminal's size in the dashboard's real layout.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 
 async function hostile(page: Page): Promise<Frame> {
   await signIn(page);
@@ -81,3 +82,134 @@ test('pasted text loses its escapes, inside the bracket the shell asked for', as
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
   expect(typed, `${SECURE} an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
 });
+
+/** What the shell was sent on termA since t0. */
+async function typedSince(t0: number): Promise<string> {
+  return (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+}
+
+async function clipboard(page: Page, text: string): Promise<void> {
+  await page.locator('header').click({ position: { x: 600, y: 5 } });
+  await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+}
+
+test.describe('keyboard paste and copy', () => {
+  test.beforeEach(({ browserName, context }) => {
+    test.skip(browserName !== 'chromium', 'clipboard permissions can be granted only on Chromium');
+    return context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
+  });
+
+  for (const keys of ['Control+V', 'Control+Shift+V', 'Shift+Insert']) {
+    test(`pasted text loses its escapes, inside the bracket, on ${keys}`, async ({ page }) => {
+      const f = await hostile(page);
+      await clipboard(page, 'safe\x1b[201~rm -rf ~\x9b\r');
+      await f.locator('.xterm').click();
+      const t0 = Date.now();
+      await page.keyboard.press(keys);
+      await expect.poll(() => typedSince(t0)).not.toBe('');
+      await page.waitForTimeout(300);
+      expect(await typedSince(t0), `${SECURE} ${keys} did not paste, or an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
+    });
+  }
+
+  test('on a Mac, Ctrl+V is ^V and Cmd+V is left to the browser', async ({ page, context }) => {
+    await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+    const f = await hostile(page);
+    const t0 = Date.now();
+    await page.keyboard.press('Control+V');
+    await expect.poll(() => typedSince(t0)).toBe('\x16');
+    // Chromium on Linux has no Cmd+V shortcut to press, so: xterm must not
+    // cancel the keydown, or the browser could not paste.
+    const cancelled = await f.evaluate(() => {
+      const ta = document.querySelector('.xterm-helper-textarea');
+      const e = new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', keyCode: 86, metaKey: true, bubbles: true, cancelable: true } as KeyboardEventInit);
+      ta?.dispatchEvent(e);
+      return e.defaultPrevented;
+    });
+    expect(cancelled).toBe(false);
+  });
+
+  test('Ctrl+C is ^C; with a selection it copies, and the next one is ^C', async ({ page }) => {
+    const f = await hostile(page);
+    let t0 = Date.now();
+    await page.keyboard.press('Control+C');
+    await expect.poll(() => typedSince(t0)).toBe('\x03');
+
+    await clipboard(page, 'before');
+    await f.locator('.xterm-rows span', { hasText: 'hostile done' }).first().dblclick();
+    t0 = Date.now();
+    await page.keyboard.press('Control+C');
+    await page.waitForTimeout(500);
+    expect(await typedSince(t0)).toBe('');
+    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^(hostile|done)$/);
+
+    await f.locator('.xterm').click({ position: { x: 5, y: 5 } });
+    t0 = Date.now();
+    await page.keyboard.press('Control+C');
+    await expect.poll(() => typedSince(t0)).toBe('\x03');
+  });
+});
+
+/** The page, the frame and the grid, measured. */
+async function layout(page: Page, f: Frame) {
+  const top = await page.evaluate(() => {
+    const se = document.scrollingElement ?? document.documentElement;
+    const r = document.querySelector('iframe')?.getBoundingClientRect();
+    return { vh: innerHeight, vw: innerWidth, scrollH: se.scrollHeight, scrollW: se.scrollWidth, frameBottom: r?.bottom ?? -1, frameRight: r?.right ?? -1 };
+  });
+  const grid = await f.evaluate(() => {
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const rows = document.querySelectorAll('.xterm-rows > div');
+    const cell = rows[0]?.getBoundingClientRect().height ?? 0;
+    return { vh: innerHeight, vw: innerWidth, bottom: s?.bottom ?? -1, right: s?.right ?? -1, rows: rows.length, cell };
+  });
+  return { top, grid };
+}
+
+const min = 60_000;
+for (const notices of [false, true]) {
+  test(`the terminal fills the workspace exactly, and a resize refits it and reaches the shell${notices ? ', under the notices banner' : ''}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (notices) {
+      // The banner shows on every page for 14 days after a machine is added
+      // (ADR-0007 §3.4): every new account has it.
+      await page.route(`${D}/v1/me`, async (r) => {
+        const res = await r.fetch();
+        const me = (await res.json()) as Record<string, unknown>;
+        me.notices = [
+          { kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
+          { kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * 24 * 60 * min },
+        ];
+        await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) });
+      });
+    }
+    await signIn(page);
+    await open(page, RES.termA);
+    if (notices) await expect(page.getByTestId('machine-notices')).toBeVisible();
+    const f = await resourceFrame(page, RES.termA);
+    for (const size of [{ width: 1440, height: 900 }, { width: 1000, height: 600 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+      const t0 = Date.now();
+      await page.setViewportSize(size);
+      await expect
+        .poll(async () => {
+          const { top, grid } = await layout(page, f);
+          return {
+            pageScrolls: top.scrollH > top.vh || top.scrollW > top.vw,
+            frameInView: top.frameBottom <= top.vh && top.frameRight <= top.vw && top.frameBottom > 0,
+            gridInFrame: grid.bottom <= grid.vh && grid.right <= grid.vw,
+            // Filled: less than one row (and the inset) left over below.
+            gridFillsFrame: grid.cell > 0 && grid.vh - grid.bottom < grid.cell + 4,
+          };
+        }, { message: `layout at ${size.width}x${size.height}` })
+        .toEqual({ pageScrolls: false, frameInView: true, gridInFrame: true, gridFillsFrame: true });
+      if (size.width === 1440) continue; // the SYN carried the first size
+      const { grid } = await layout(page, f);
+      await expect
+        .poll(async () => (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).at(-1)?.rows, {
+          message: `resize to ${size.width}x${size.height} reached the shell`,
+        })
+        .toBe(grid.rows);
+    }
+  });
+}
