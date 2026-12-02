@@ -738,7 +738,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	if len(email) < 3 {
 		email = ""
 	}
-	notices, err := s.notices(r.Context(), p.Tenant.ID)
+	notices, err := s.notices(r.Context(), p)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

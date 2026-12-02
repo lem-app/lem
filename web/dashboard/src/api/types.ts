@@ -95,7 +95,10 @@ export interface MeResponse {
   cp_origin: string;
   /** This sign-in session's ID (not the cookie); binds a pending logout. */
   session_id?: string;
-  /** Machines added or re-keyed in the last 14 days, newest first (ADR-0007 §3.4). */
+  /**
+   * Machines added or re-keyed in the last 14 days and since the user last
+   * dismissed the banner, newest first (ADR-0007 §3.4).
+   */
   notices?: MachineNotice[];
 }
 
@@ -111,6 +114,8 @@ export interface MachineNotice {
 export interface SessionListResponse {
   provider: string;
   sessions: SessionInfo[];
+  /** Machines added or re-keyed in the last 90 days, dismissed or not, newest first. */
+  machine_changes?: MachineNotice[];
 }
 
 export interface SessionInfo {

@@ -230,6 +230,9 @@ func (c *Core) routes() {
 		}
 	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
+	// Dismissing the machine-notices banner: a live session and the Origin
+	// rule, as every cookie route that changes state.
+	c.HandleCookie("POST /v1/notices/ack", c.Auth.AckNotices)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)

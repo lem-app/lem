@@ -156,7 +156,12 @@ service's sign-in page now names its Terms and Privacy Policy instead.) What Lem
 - **A notice for every machine added or re-keyed** (new): a banner on every session for 14 days,
   "Machine X approved DATE from NETWORK" or "Machine X re-keyed DATE from NETWORK" (ADR-0002 App.
   B already says the owner is notified on every replacement), plus the machine list. There is no
-  email channel.
+  email channel. *Amended 2026-12-02 (N17):* the banner is one line ("Machine X approved DATE from
+  NETWORK. Not you?", or "N machine changes: …") with **Review** (the sign-ins page) and
+  **Dismiss**. Dismissing is an acknowledgement, as GitHub's and Google's new-sign-in alerts are:
+  recorded on the CP per user (every device, survives cleared storage), through the newest notice
+  shown and never later than the acknowledgement itself; a machine added or re-keyed afterwards
+  shows again. The sign-ins page keeps the full list for 90 days, dismissed or not.
 
 ### 3.5 Risk accepted, stated plainly
 
@@ -218,6 +223,7 @@ pending sessions, no setup codes and no operator handover.
 | A-02 | Google and GitHub sign-ins with the same verified email → two users, two tenants (regression guard) | No linking by email |
 | S-01 | `logout-all` → every session of the user revoked and its connections closed within 5 s; another user's untouched | Sign out everywhere |
 | B-01 | An approval and a replacement each raise the banner on another live session of the owner | Notice |
+| B-02 | After the banner is dismissed, a machine added later raises it again; an acknowledgement naming the future hides nothing added after it; another user's acknowledgement hides nothing | Acknowledgement through a time, bounded by now, per user (N17) |
 
 ### 4.2 Size
 
@@ -330,7 +336,7 @@ Choices made where the text above is silent, and what was checked.
   with the machine's current alias, the confirmation time, and the network of the request that
   approved it (`enrollment.approved`'s client address as a /24 or /48). An approval that was never
   confirmed added nothing and shows nothing. The banner cannot be dismissed (§3.4 does not ask
-  for it). The harness checks an added machine end to end; a replacement only in Go
+  for it). *Superseded by N17: it can.* The harness checks an added machine end to end; a replacement only in Go
   (`TestB01MachineNotices`), since the harness never replaces a machine.
 - **N10. The allowlist binding (§3.1, A-01) is not built.** ADR-0006 R-2, the sign-up allowlist it
   amends, is not on trunk, and this branch does not build R-2. `email_verified_trusted` stays a
@@ -366,6 +372,28 @@ Changes after code review 1 (`sign-in-1.md`):
   14-day window only. Replacing a machine from the dashboard sends `replaces_machine_id` without
   `alias` (the contract takes one or the other; trunk sent both and was refused) and shows the
   name the machine keeps.
+
+Changes after the alpha (2026-12-02):
+
+- **N17. The banner can be dismissed.** A banner that cannot be dismissed sat on every page for
+  14 days, above the terminal workspace too, and a permanent warning is soon ignored. It is now
+  one line with **Review** and **Dismiss**. Dismiss sends `POST /v1/notices/ack`
+  (`notice.ack.request`, `{through}`: the `at` of the newest notice shown), a cookie route with a
+  live session and the exact `Origin`, as `logout-all`. The CP stores `min(through, the last whole
+  second before now)` in `users.notices_seen_at` (migration 8), only ever moving it forward, and
+  records `user.notices_acknowledged`. `me.response`'s `notices` are then the 14-day window's
+  confirmations strictly after that time (whole seconds, as the audit stores them), so a machine
+  added or re-keyed after the acknowledgement brings the banner back, and a `through` in the future
+  hides nothing added later. The bound is the second before the acknowledgement so that a machine
+  confirmed in the same second still shows: a notice shown twice is the safe failure. Per user,
+  not per browser: it holds on every device and survives cleared storage.
+  **The record stays:** `session.list.response` gains `machine_changes`, every confirmation in the
+  last 90 days (at most 50), dismissed or not, shown on the sign-ins page with the "Not you?"
+  advice; the machine list is unchanged. **Accepted:** whoever holds the session can dismiss the
+  banner too, so an attacker who adds a machine can hide its banner from the owner. The banner is
+  a prompt, not the record; the sign-ins page and the machine list are, and neither can be
+  dismissed. Tested by B-02 (`TestB02NoticeAck`; in the harness, `revoke.spec.ts` dismisses the
+  banner, reloads, and the re-enrolled machine brings it back).
 
 ---
 

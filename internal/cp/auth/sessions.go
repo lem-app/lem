@@ -36,6 +36,10 @@ const (
 	// contract's max_items).
 	MaxNotices        = 20
 	MaxSessionsListed = 100
+	// HistoryWindow and MaxHistory bound the sign-ins page's list of
+	// machine changes, which an acknowledgement does not shorten.
+	HistoryWindow = 90 * 24 * time.Hour
+	MaxHistory    = 50
 )
 
 // LogoutAll handles POST /auth/logout-all for a signed-in user (the router
@@ -76,7 +80,13 @@ func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) 
 		httpx.Internal(w, r, err)
 		return
 	}
-	out := wire.SessionListResponse{Provider: s.providerName(p.User.Issuer), Sessions: make([]wire.SessionInfo, 0, len(list))}
+	changes, err := s.machineChanges(r.Context(), p.Tenant.ID, s.now().Add(-HistoryWindow), MaxHistory)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := wire.SessionListResponse{Provider: s.providerName(p.User.Issuer), Sessions: make([]wire.SessionInfo, 0, len(list)),
+		MachineChanges: changes}
 	for _, sess := range list {
 		out.Sessions = append(out.Sessions, wire.SessionInfo{
 			SessionID:  SessionDiscriminator(sess.SID),
@@ -99,10 +109,54 @@ func (s *Service) providerName(issuer string) string {
 	return "Unknown provider"
 }
 
+// AckNotices handles POST /v1/notices/ack (notice.ack.request; the router
+// has checked Origin): the user dismissed the banner, which showed notices
+// up to through. The time recorded is never later than the acknowledgement,
+// so it cannot hide a machine added after it (a far-future through would
+// otherwise silence every later notice), and it only ever moves forward.
+// The history on the sign-ins page is unchanged.
+func (s *Service) AckNotices(w http.ResponseWriter, r *http.Request, p Principal) {
+	v, ok := httpx.Decode(w, r, "notice.ack.request")
+	if !ok {
+		return
+	}
+	// Times are stored in whole seconds: the bound is the last whole second
+	// before this one, so a machine confirmed in this second still shows.
+	now := s.now()
+	through := time.UnixMilli(v.(*wire.NoticeAckRequest).Through)
+	if limit := now.Truncate(time.Second).Add(-time.Second); through.After(limit) {
+		through = limit
+	}
+	ip, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	if err := s.db.AckNotices(r.Context(), p.User.ID, through, now, audit.Event{
+		Type: audit.NoticesAcknowledged, TenantID: p.Tenant.ID, SessionSID: p.Session.SID, ClientIP: ip,
+	}); err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // notices are me.response's banner lines: the tenant's machines added or
-// re-keyed within NoticeWindow, with the network their approval came from.
-func (s *Service) notices(ctx context.Context, tenantID string) ([]wire.MachineNotice, error) {
-	ns, err := s.db.MachineNotices(ctx, tenantID, s.now().Add(-NoticeWindow), MaxNotices)
+// re-keyed within NoticeWindow and after the user last acknowledged them,
+// with the network their approval came from. A notice is shown when its
+// time is after the acknowledged one (both in whole seconds, as stored).
+func (s *Service) notices(ctx context.Context, p Principal) ([]wire.MachineNotice, error) {
+	since := s.now().Add(-NoticeWindow)
+	seen, err := s.db.NoticesSeenAt(ctx, p.User.ID)
+	if err != nil {
+		return nil, err
+	}
+	if after := seen.Add(time.Second); after.After(since) {
+		since = after
+	}
+	return s.machineChanges(ctx, p.Tenant.ID, since, MaxNotices)
+}
+
+// machineChanges are the tenant's machines added or re-keyed at or after
+// since, newest first, at most limit.
+func (s *Service) machineChanges(ctx context.Context, tenantID string, since time.Time, limit int) ([]wire.MachineNotice, error) {
+	ns, err := s.db.MachineNotices(ctx, tenantID, since, limit)
 	if err != nil {
 		return nil, err
 	}

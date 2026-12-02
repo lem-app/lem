@@ -95,7 +95,7 @@ test('screens: machines', async ({ page }) => {
   await shot(page, '05-machines-error', { phone: false });
   await page.unroute(`${D}/v1/machines`);
 
-  // The 14-day banner (ADR-0007 §3.4).
+  // The machine banner (ADR-0007 §3.4), one line.
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
     const me = (await res.json()) as Record<string, unknown>;
@@ -106,7 +106,7 @@ test('screens: machines', async ({ page }) => {
     await jsonBody(r, 200, me);
   });
   await page.reload();
-  await expect(page.getByRole('list', { name: 'Recent machine changes' })).toBeVisible();
+  await expect(page.getByTestId('machine-notices')).toContainText('2 machine changes');
   await shot(page, '06-machines-notices');
   await page.unroute(`${D}/v1/me`);
 

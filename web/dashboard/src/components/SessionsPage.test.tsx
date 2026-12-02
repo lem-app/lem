@@ -17,8 +17,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
-import type { SessionListResponse } from '@/api/types';
-import { MachineNotices, noticeText } from './MachineNotices';
+import type { MachineNotice, SessionListResponse } from '@/api/types';
+import { MachineNotices, noticeSummary, noticeText } from './MachineNotices';
 import { SessionsPage } from './SessionsPage';
 
 const NOW = Date.now();
@@ -94,31 +94,98 @@ describe('recent sign-ins (ADR-0007 §3.4)', () => {
   });
 });
 
-describe('the machine banner (ADR-0007 §3.4, B-01)', () => {
-  it('names each machine added or re-keyed, when, and from which network', () => {
-    const at = Date.UTC(2026, 10, 28, 12, 0);
-    render(
-      <MachineNotices
-        notices={[
-          { kind: 'rekeyed', machine_id: 'm_1', alias: 'build box', at, network: '198.51.100.0/24' },
-          { kind: 'added', machine_id: 'm_2', alias: 'laptop', at },
-        ]}
-      />,
+describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
+  const at = Date.UTC(2026, 10, 28, 12, 0);
+  const REKEYED: MachineNotice = {
+    kind: 'rekeyed',
+    machine_id: 'm_1',
+    alias: 'build box',
+    at,
+    network: '198.51.100.0/24',
+  };
+  const ADDED: MachineNotice = { kind: 'added', machine_id: 'm_2', alias: 'laptop', at: at - 60_000 };
+
+  function banner(notices: MachineNotice[], ackNotices: (through: number) => Promise<void> = async () => {}) {
+    const lem = { api: { ackNotices } as unknown as Api } as unknown as Lem;
+    return render(
+      <LemContext.Provider value={lem}>
+        <MachineNotices notices={notices} />
+      </LemContext.Provider>,
     );
-    const items = within(screen.getByRole('list', { name: 'Recent machine changes' })).getAllByRole(
-      'listitem',
+  }
+
+  it('says, in one line, which machine was added or re-keyed, when, and from which network', () => {
+    expect(noticeText(REKEYED)).toMatch(/^Machine build box re-keyed .* from 198\.51\.100\.0\/24\.$/);
+    expect(noticeText(ADDED)).toMatch(/^Machine laptop approved .*\.$/);
+    expect(noticeText(ADDED)).not.toContain(' from ');
+    banner([REKEYED]);
+    expect(screen.getByTestId('machine-notices').textContent).toContain(noticeText(REKEYED));
+    cleanup();
+    banner([REKEYED, ADDED]);
+    const b = screen.getByTestId('machine-notices');
+    expect(b.textContent).toContain('2 machine changes: build box re-keyed, laptop approved.');
+    expect(within(b).queryByRole('list')).toBeNull();
+    expect(noticeSummary([REKEYED, ADDED, REKEYED, ADDED, ADDED])).toBe(
+      '5 machine changes: build box re-keyed, laptop approved, build box re-keyed, and 2 more.',
     );
-    expect(items.map((i) => i.textContent)).toEqual([
-      noticeText({ kind: 'rekeyed', machine_id: 'm_1', alias: 'build box', at, network: '198.51.100.0/24' }),
-      noticeText({ kind: 'added', machine_id: 'm_2', alias: 'laptop', at }),
-    ]);
-    expect(items[0]?.textContent).toMatch(/^Machine build box re-keyed .* from 198\.51\.100\.0\/24\.$/);
-    expect(items[1]?.textContent).toMatch(/^Machine laptop approved .*\.$/);
-    expect(items[1]?.textContent).not.toContain(' from ');
+  });
+
+  it('dismisses on the CP through the newest notice shown, then hides', async () => {
+    const acked: number[] = [];
+    banner([ADDED, REKEYED], async (through) => {
+      acked.push(through);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByTestId('machine-notices')).toBeNull());
+    expect(acked).toEqual([REKEYED.at]);
+  });
+
+  it('stays when the CP did not record the dismissal', async () => {
+    banner([REKEYED], async () => {
+      throw new Error('500');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('machine-notices').textContent).toContain('Could not dismiss'),
+    );
+  });
+
+  it('Review opens the sign-ins page', () => {
+    history.replaceState(null, '', '/');
+    banner([REKEYED]);
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(location.pathname).toBe('/sessions');
   });
 
   it('is absent when there is nothing to show', () => {
-    render(<MachineNotices notices={[]} />);
+    banner([]);
     expect(screen.queryByTestId('machine-notices')).toBeNull();
+  });
+
+  it('the sign-ins page lists every machine change, dismissed or not', async () => {
+    const lem = {
+      api: { sessions: async () => ({ ...LIST, machine_changes: [REKEYED, ADDED] }) } as unknown as Api,
+    } as unknown as Lem;
+    render(
+      <LemContext.Provider value={lem}>
+        <SessionsPage />
+      </LemContext.Provider>,
+    );
+    const items = within(await screen.findByRole('list', { name: 'Machine changes' })).getAllByRole(
+      'listitem',
+    );
+    expect(items.map((i) => i.textContent)).toEqual([noticeText(REKEYED), noticeText(ADDED)]);
+  });
+
+  it('ackNotices posts notice.ack.request to /v1/notices/ack and expects 204', async () => {
+    const seen: { url: string; init?: RequestInit }[] = [];
+    const api = new HttpApi(async (url, init) => {
+      seen.push({ url, init });
+      return new Response(null, { status: 204 });
+    });
+    await api.ackNotices(at);
+    expect(seen[0]?.url).toBe('/v1/notices/ack');
+    expect(seen[0]?.init?.method).toBe('POST');
+    expect(seen[0]?.init?.body).toBe(JSON.stringify({ through: at }));
   });
 });

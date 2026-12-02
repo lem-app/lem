@@ -68,6 +68,8 @@ const (
 	UserDisabled     Type = "user.disabled"        // `admin disallow`
 	UserEnabled      Type = "user.enabled"         // a disabled user matched by an entry again
 	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
+
+	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed (ADR-0007 §3.4)
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -83,7 +85,7 @@ var known = map[Type]bool{
 	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
-	UserDisabled: true, UserEnabled: true, EpochRaised: true,
+	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,
 }
 
 // Event is one audit record. Every field but Type is optional. IDs are the

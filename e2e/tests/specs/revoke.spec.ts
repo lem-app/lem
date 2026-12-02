@@ -85,6 +85,20 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(log('b-agent.log').slice(agentLog).match(/starting \/usr\/local\/bin\/lem agent run/g) ?? [], `${SECURE} the agent was restarted`).toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
+  // B-02 (ADR-0007 §3.4): the machine banner, dismissed, stays dismissed
+  // across a reload (the CP holds it); the machine added below brings it
+  // back.
+  await mpage.goto(D);
+  const dismissed = mpage.getByTestId('machine-notices');
+  // One line: "N machine changes: …, machine-b approved." (every machine
+  // enrolled in this run).
+  await expect(dismissed).toContainText(`${MACHINES.b} approved`);
+  await dismissed.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(dismissed).toHaveCount(0);
+  await mpage.reload();
+  await expect(mpage.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(dismissed, 'the dismissed banner came back on a reload').toHaveCount(0);
+  expect((await me(mpage)).notices ?? []).toEqual([]);
   // The same host enrols again: its state directory moved aside, a new key,
   // a new approval, a new machine.
   const CODE = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})/;
@@ -139,13 +153,20 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
 
   // B-01 (ADR-0007 §3.4): another live session of the owner, this spec's
   // own, shows the banner for the machine just added, with the network the
-  // approval came from (this lane's /24).
-  const notice = (await me(page)).notices?.find((n) => n.machine_id === now?.machine_id);
+  // approval came from (this lane's /24). B-02: though the banner was
+  // dismissed above, the machine added since brings it back, alone.
+  const notices = (await me(page)).notices ?? [];
+  expect(notices.map((n) => n.machine_id), `${SECURE} the machine added after the banner was dismissed has no notice`).toEqual([now?.machine_id]);
+  const notice = notices[0];
   expect(notice, `${SECURE} no notice for the machine added`).toMatchObject({ kind: 'added', alias: MACHINES.b });
   expect(notice?.network ?? '').toMatch(/^172\.30\.\d+\.0\/24$/);
   await page.goto(D);
-  const banner = page.getByRole('list', { name: 'Recent machine changes' });
-  await expect(banner.getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` }), `${SECURE} the banner does not show the machine added`).toHaveCount(2);
+  const banner = page.getByTestId('machine-notices');
+  await expect(banner, `${SECURE} the banner does not show the machine added after it was dismissed`).toContainText(`Machine ${MACHINES.b} approved`);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
+  // The sign-ins page keeps the history, dismissed or not: both approvals of b.
+  await banner.getByRole('button', { name: 'Review' }).click();
+  await expect(page).toHaveURL(`${D}/sessions`);
+  await expect(page.getByRole('list', { name: 'Machine changes' }).getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` })).toHaveCount(2);
   await staleCtx.close();
 });

@@ -850,6 +850,37 @@ func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Tim
 	return out, rows.Err()
 }
 
+// NoticesSeenAt is the time through which the user acknowledged the
+// machine notices (migration 8); the zero Unix time if never.
+func (d *DB) NoticesSeenAt(ctx context.Context, userID string) (time.Time, error) {
+	var at int64
+	err := d.db.QueryRowContext(ctx, `SELECT notices_seen_at FROM users WHERE id = ?`, userID).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrNotFound
+	}
+	return fromUnix(at), err
+}
+
+// AckNotices records that the user acknowledged the machine notices through
+// through. It only moves forward: a delayed acknowledgement from another tab
+// neither brings back what was acknowledged since nor changes anything. The
+// caller bounds through by now. ev is recorded, in the same transaction,
+// only when the time moved.
+func (d *DB) AckNotices(ctx context.Context, userID string, through, now time.Time, ev audit.Event) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE users SET notices_seen_at = ?
+			WHERE id = ? AND notices_seen_at < ?`, unix(through), userID, unix(through))
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return err
+		}
+		ev.ActorID = userID
+		return insertAudit(ctx, tx, now, ev)
+	})
+}
+
 // KeyEverRecorded reports whether any machine ever held pub.
 func (d *DB) KeyEverRecorded(ctx context.Context, pub []byte) (bool, error) {
 	var n int

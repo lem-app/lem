@@ -123,7 +123,7 @@ func init() {
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
-		{"relay.usage.response", RelayUsageResponse{}},
+		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
 	}
@@ -281,6 +281,7 @@ func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDe
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }

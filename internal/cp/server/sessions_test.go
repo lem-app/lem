@@ -199,3 +199,114 @@ func TestB01MachineNotices(t *testing.T) {
 		t.Fatalf("notices after 14 days: %+v", n)
 	}
 }
+
+// ack dismisses the banner through the given notice time, from b.
+func ack(b *cptest.Browser, through int64) *cptest.Response {
+	return b.Do(http.MethodPost, "/v1/notices/ack", map[string]int64{"through": through})
+}
+
+// B-02 (ADR-0007 §3.4): dismissing the banner is per user, on the server:
+// it holds on every session of the user, a new one included, and needs a
+// live session, the exact Origin and a well-formed body. Only notices up to
+// the acknowledged time go: a machine added afterwards shows again, and an
+// acknowledgement naming the future hides nothing later than itself. The
+// sign-ins page keeps the whole history.
+func TestB02NoticeAck(t *testing.T) {
+	h := cptest.New(t)
+	approver, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	other, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
+	enroll := func() string {
+		t.Helper()
+		approver.StepUp(cptest.Alice.Subject)
+		return cptest.Enroll(t, approver, h.NewAgent("192.0.2.90"), nil).MachineID
+	}
+	first := enroll()
+	n := meOf(t, other).Notices
+	if len(n) != 1 || n[0].MachineID != first {
+		t.Fatalf("notices %+v", n)
+	}
+	h.Clock.Advance(time.Minute)
+
+	for name, hdr := range map[string]http.Header{
+		"no Origin":    {},
+		"app origin":   {"Origin": {cptest.AppOrigin}},
+		"cross-site":   {"Origin": {cptest.Origin}, "Sec-Fetch-Site": {"cross-site"}},
+		"foreign site": {"Origin": {"https://evil.test"}},
+	} {
+		if r := other.DoHeader(http.MethodPost, "/v1/notices/ack", map[string]int64{"through": n[0].At}, hdr); r.Status != http.StatusForbidden {
+			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	for name, body := range map[string]any{"no body": nil, "empty": map[string]string{}, "a machine": map[string]any{"through": n[0].At, "machine_id": first}} {
+		if r := other.Do(http.MethodPost, "/v1/notices/ack", body); r.Status != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	if r := h.NewBrowser().Do(http.MethodPost, "/v1/notices/ack", map[string]int64{"through": n[0].At}); r.Error() != "unauthenticated" {
+		t.Fatalf("signed out: %d %s", r.Status, r.Body)
+	}
+	if n := meOf(t, other).Notices; len(n) != 1 {
+		t.Fatalf("SECURE: a refused acknowledgement hid the notice: %+v", n)
+	}
+
+	// Dismissed from one session: gone from every session of Alice's, a
+	// new one included; still in the history.
+	if r := ack(other, n[0].At); r.Status != http.StatusNoContent {
+		t.Fatalf("ack: %d %s", r.Status, r.Body)
+	}
+	later, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	for name, b := range map[string]*cptest.Browser{"this session": other, "the approver's": approver, "a new one": later} {
+		if n := meOf(t, b).Notices; len(n) != 0 {
+			t.Fatalf("%s still shows the notice: %+v", name, n)
+		}
+	}
+	if l, _ := sessionsOf(t, later); len(l.MachineChanges) != 1 || l.MachineChanges[0].MachineID != first {
+		t.Fatalf("history after dismissing: %+v", l.MachineChanges)
+	}
+	evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.NoticesAcknowledged)
+	if len(evs) != 1 || evs[0].ActorID != other.Principal().User.ID {
+		t.Fatalf("audit %+v", evs)
+	}
+
+	// A machine added after the acknowledgement shows again, alone.
+	h.Clock.Advance(time.Minute)
+	second := enroll()
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != second {
+		t.Fatalf("SECURE: a machine added after the banner was dismissed does not show: %+v", n)
+	}
+	// An older acknowledgement (another tab's, late) changes nothing.
+	if r := ack(other, n[0].At-1000); r.Status != http.StatusNoContent {
+		t.Fatalf("late ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != second {
+		t.Fatalf("a late acknowledgement changed the notices: %+v", n)
+	}
+	if evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.NoticesAcknowledged); len(evs) != 1 {
+		t.Fatalf("a late acknowledgement was recorded: %+v", evs)
+	}
+
+	// An acknowledgement naming the future covers no more than until itself.
+	h.Clock.Advance(time.Minute)
+	if r := ack(other, h.Clock.Now().Add(10*365*24*time.Hour).UnixMilli()); r.Status != http.StatusNoContent {
+		t.Fatalf("future ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 0 {
+		t.Fatalf("notices after acknowledging all: %+v", n)
+	}
+	h.Clock.Advance(time.Minute)
+	third := enroll()
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != third {
+		t.Fatalf("SECURE: an acknowledgement naming the future hid a later machine: %+v", n)
+	}
+	if l, _ := sessionsOf(t, later); len(l.MachineChanges) != 3 {
+		t.Fatalf("history: %+v", l.MachineChanges)
+	}
+	// Per user: Bob's acknowledgement is his own.
+	if r := ack(bob, h.Clock.Now().UnixMilli()); r.Status != http.StatusNoContent {
+		t.Fatalf("bob ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 1 {
+		t.Fatalf("SECURE: another user's acknowledgement hid Alice's notice: %+v", n)
+	}
+}

@@ -473,7 +473,13 @@ func examples() map[string][]example {
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
 			{SessionID: "sd_AAAAAAAAAAAAAAAAAAAA", SignedInAt: now - 3600000, Current: false},
+		}}), ex("machine-changes", wire.SessionListResponse{Provider: "GitHub", Sessions: []wire.SessionInfo{
+			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Current: true},
+		}, MachineChanges: []wire.MachineNotice{
+			{Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
+			{Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 30*86400000},
 		}})},
+		"http/notice.ack.request":      {ex("ok", wire.NoticeAckRequest{Through: now})},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
@@ -599,6 +605,8 @@ func handRejects(channel string) []Case {
 			rj("sessions-with-sid", "session.list.response", `{"provider":"G","sessions":[{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW","signed_in_at":1,"current":true,"sid":"AAAAAAAAAAAAAAAAAAAAAA"}]}`, "the list never carries the sid permits carry"),
 			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),
 			rj("notice-address", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","notices":[{"kind":"added","machine_id":"m","alias":"x","at":1,"network":"203.0.113.9 "}]}`, "a network, never an address with text"),
+			rj("notice-ack-empty", "notice.ack.request", `{}`, "an acknowledgement names the newest notice shown"),
+			rj("notice-ack-machine", "notice.ack.request", `{"through":1,"machine_id":"m"}`, "notices are acknowledged by time, all of them up to it"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),

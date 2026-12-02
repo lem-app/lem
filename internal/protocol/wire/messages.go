@@ -493,9 +493,15 @@ type MeResponse struct {
 	StepUpFresh bool   `json:"step_up_fresh"`
 	CPOrigin    string `json:"cp_origin"`
 	SessionID   string `json:"session_id,omitempty"`
-	// Notices are the machines added or re-keyed in the last 14 days
-	// (ADR-0007 §3.4), newest first.
+	// Notices are the machines added or re-keyed in the last 14 days and
+	// after the user last acknowledged them (ADR-0007 §3.4), newest first.
 	Notices []MachineNotice `json:"notices,omitempty"`
+}
+
+// NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
+// machine notices through the newest one they were shown.
+type NoticeAckRequest struct {
+	Through int64 `json:"through"`
 }
 
 // MachineNotice is one banner line: machine X approved (added) or
@@ -513,6 +519,9 @@ type MachineNotice struct {
 type SessionListResponse struct {
 	Provider string        `json:"provider"`
 	Sessions []SessionInfo `json:"sessions"`
+	// MachineChanges are the machines added or re-keyed in the last 90
+	// days, acknowledged or not, newest first: the banner's history.
+	MachineChanges []MachineNotice `json:"machine_changes,omitempty"`
 }
 
 // SessionInfo is one live session, by its sd_ discriminator, never its sid.

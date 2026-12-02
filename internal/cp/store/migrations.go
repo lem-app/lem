@@ -267,6 +267,13 @@ CREATE TABLE relay_meter (
 	seen_at     INTEGER NOT NULL
 ) STRICT;
 `},
+	{8, "users: machine notices acknowledged", `
+-- ADR-0007 §3.4: the machine-notices banner shows the tenant's machines
+-- added or re-keyed after this time only. The user acknowledges ("Dismiss")
+-- the notices they were shown, through the newest one's time, never later
+-- than the acknowledgement itself; 0 (never) shows every notice.
+ALTER TABLE users ADD COLUMN notices_seen_at INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 func checksum(m migration) []byte {
