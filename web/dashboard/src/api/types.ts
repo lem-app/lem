@@ -95,11 +95,18 @@ export interface MeResponse {
   cp_origin: string;
   /** This sign-in session's ID (not the cookie); binds a pending logout. */
   session_id?: string;
-  /** Machines added or re-keyed in the last 14 days, newest first (ADR-0007 §3.4). */
+  /**
+   * Machines added or re-keyed in the last 14 days and since the user last
+   * dismissed the banner, newest first (ADR-0007 §3.4).
+   */
   notices?: MachineNotice[];
+  /** There were more notices than given (the newest are). */
+  notices_more?: boolean;
 }
 
 export interface MachineNotice {
+  /** Orders confirmations exactly; a dismissal names the newest shown. */
+  seq: number;
   kind: 'added' | 'rekeyed';
   machine_id: string;
   alias: string;
@@ -111,6 +118,10 @@ export interface MachineNotice {
 export interface SessionListResponse {
   provider: string;
   sessions: SessionInfo[];
+  /** Machines added or re-keyed in the last 90 days, dismissed or not, newest first. */
+  machine_changes?: MachineNotice[];
+  /** There were more than given (the newest are). */
+  machine_changes_more?: boolean;
 }
 
 export interface SessionInfo {

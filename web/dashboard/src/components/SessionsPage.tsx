@@ -18,13 +18,16 @@
  * session of this account, by its public ID, with when, from which network
  * and in what it signed in, "this session" marked. There is no per-session
  * sign-out: the list shows what is there, and signing out everywhere ends
- * all of it, this tab included.
+ * all of it, this tab included. Below it, every machine added or re-keyed in
+ * the last 90 days: the machine banner's history, which dismissing the
+ * banner does not shorten.
  */
 
 import { LoaderCircle, LogOut, Monitor, ShieldCheck, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import { PageHeader } from '@/components/brand';
+import { MachineChanges } from '@/components/MachineNotices';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, CardHeader, Skeleton } from '@/components/ui/card';
 import { cn, since } from '@/lib/utils';
@@ -124,6 +127,12 @@ export function SessionsPage() {
             })}
           </ul>
         </Card>
+      )}
+      {list.state === 'ok' && (
+        <MachineChanges
+          changes={list.value.machine_changes ?? []}
+          more={list.value.machine_changes_more === true}
+        />
       )}
     </div>
   );

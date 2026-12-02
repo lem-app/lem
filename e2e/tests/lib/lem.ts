@@ -221,7 +221,7 @@ export interface Me {
   user: { id: string; email?: string };
   tenant: { id: string };
   session_id?: string;
-  notices?: { kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
+  notices?: { seq: number; kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
 
 export async function me(page: Page): Promise<Me> {

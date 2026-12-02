@@ -14,11 +14,11 @@
 // Public License for more details.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
-import type { SessionListResponse } from '@/api/types';
-import { MachineNotices, noticeText } from './MachineNotices';
+import type { MachineNotice, MeResponse, SessionListResponse } from '@/api/types';
+import { MachineNotices, REFRESH_MS, noticeSummary, noticeText } from './MachineNotices';
 import { SessionsPage } from './SessionsPage';
 
 const NOW = Date.now();
@@ -94,31 +94,179 @@ describe('recent sign-ins (ADR-0007 §3.4)', () => {
   });
 });
 
-describe('the machine banner (ADR-0007 §3.4, B-01)', () => {
-  it('names each machine added or re-keyed, when, and from which network', () => {
-    const at = Date.UTC(2026, 10, 28, 12, 0);
-    render(
-      <MachineNotices
-        notices={[
-          { kind: 'rekeyed', machine_id: 'm_1', alias: 'build box', at, network: '198.51.100.0/24' },
-          { kind: 'added', machine_id: 'm_2', alias: 'laptop', at },
-        ]}
-      />,
+describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
+  const at = Date.UTC(2026, 10, 28, 12, 0);
+  const REKEYED: MachineNotice = {
+    seq: 42,
+    kind: 'rekeyed',
+    machine_id: 'm_1',
+    alias: 'build box',
+    at,
+    network: '198.51.100.0/24',
+  };
+  const ADDED: MachineNotice = { seq: 41, kind: 'added', machine_id: 'm_2', alias: 'laptop', at };
+
+  function banner(
+    notices: MachineNotice[],
+    api: { ackNotices?: (seq: number) => Promise<void>; me?: () => Promise<MeResponse | null> } = {},
+    more = false,
+  ) {
+    const lem = { api: { ackNotices: async () => {}, ...api } as unknown as Api } as unknown as Lem;
+    return render(
+      <LemContext.Provider value={lem}>
+        <MachineNotices notices={notices} more={more} />
+      </LemContext.Provider>,
     );
-    const items = within(screen.getByRole('list', { name: 'Recent machine changes' })).getAllByRole(
-      'listitem',
+  }
+
+  it('says, in one line, which machine was added or re-keyed, when, and from which network', () => {
+    expect(noticeText(REKEYED)).toMatch(/^Machine build box re-keyed .* from 198\.51\.100\.0\/24\.$/);
+    expect(noticeText(ADDED)).toMatch(/^Machine laptop approved .*\.$/);
+    expect(noticeText(ADDED)).not.toContain(' from ');
+    banner([REKEYED]);
+    expect(screen.getByTestId('machine-notices').textContent).toContain(noticeText(REKEYED));
+    cleanup();
+    banner([REKEYED, ADDED]);
+    const b = screen.getByTestId('machine-notices');
+    expect(b.textContent).toContain('2 machine changes: build box re-keyed, laptop approved.');
+    expect(within(b).queryByRole('list')).toBeNull();
+    expect(noticeSummary([REKEYED, ADDED, REKEYED, ADDED, ADDED])).toBe(
+      '5 machine changes: build box re-keyed, laptop approved, build box re-keyed, and 2 more.',
     );
-    expect(items.map((i) => i.textContent)).toEqual([
-      noticeText({ kind: 'rekeyed', machine_id: 'm_1', alias: 'build box', at, network: '198.51.100.0/24' }),
-      noticeText({ kind: 'added', machine_id: 'm_2', alias: 'laptop', at }),
-    ]);
-    expect(items[0]?.textContent).toMatch(/^Machine build box re-keyed .* from 198\.51\.100\.0\/24\.$/);
-    expect(items[1]?.textContent).toMatch(/^Machine laptop approved .*\.$/);
-    expect(items[1]?.textContent).not.toContain(' from ');
+  });
+
+  it('says "20+" when the CP gave only the newest', () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ ...ADDED, seq: 100 - i }));
+    banner(twenty, {}, true);
+    expect(screen.getByTestId('machine-notices').textContent).toContain(
+      '20+ machine changes: laptop approved, laptop approved, laptop approved, and more.',
+    );
+    expect(noticeSummary([REKEYED], true)).toBe('1+ machine changes: build box re-keyed, and more.');
+  });
+
+  it('dismisses on the CP through the newest seq shown, then hides', async () => {
+    const acked: number[] = [];
+    banner([ADDED, REKEYED], {
+      ackNotices: async (seq) => {
+        acked.push(seq);
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByTestId('machine-notices')).toBeNull());
+    expect(acked).toEqual([REKEYED.seq]);
+  });
+
+  it('stays when the CP did not record the dismissal', async () => {
+    banner([REKEYED], {
+      ackNotices: async () => {
+        throw new Error('500');
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('machine-notices').textContent).toContain('Could not dismiss'),
+    );
+  });
+
+  it('Review opens the sign-ins page', () => {
+    history.replaceState(null, '', '/');
+    banner([REKEYED]);
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(location.pathname).toBe('/sessions');
   });
 
   it('is absent when there is nothing to show', () => {
-    render(<MachineNotices notices={[]} />);
+    banner([]);
     expect(screen.queryByTestId('machine-notices')).toBeNull();
+  });
+
+  describe('reads the notices again on focus or visibility, at most every 30 s', () => {
+    afterEach(() => vi.useRealTimers());
+    const me = (notices: MachineNotice[]): MeResponse => ({
+      user: { id: 'u', issuer: 'https://id.example', name: 'A' },
+      tenant: { id: 't', name: 'T' },
+      step_up_fresh: true,
+      cp_origin: 'https://app.lem.test',
+      notices,
+    });
+
+    it('a machine added and a dismissal in another tab show without a reload', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(at);
+      let answer = me([REKEYED, ADDED]);
+      const calls: number[] = [];
+      banner([ADDED], {
+        me: async () => {
+          calls.push(Date.now());
+          return answer;
+        },
+      });
+      expect(screen.getByTestId('machine-notices').textContent).toContain(noticeText(ADDED));
+      // Just loaded: focus reads nothing yet.
+      fireEvent.focus(window);
+      expect(calls).toHaveLength(0);
+      vi.setSystemTime(at + REFRESH_MS + 1);
+      fireEvent.focus(window);
+      await waitFor(() =>
+        expect(screen.getByTestId('machine-notices').textContent).toContain('2 machine changes'),
+      );
+      // Throttled: a second focus at once reads nothing.
+      fireEvent.focus(window);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(calls).toHaveLength(1);
+      // Dismissed elsewhere: the next visibility change, 30 s on, hides it.
+      answer = me([]);
+      vi.setSystemTime(at + 2 * REFRESH_MS + 2);
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(screen.queryByTestId('machine-notices')).toBeNull());
+      expect(calls).toHaveLength(2);
+    });
+
+    it('a hidden tab does not read', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(at);
+      const calls: number[] = [];
+      banner([ADDED], {
+        me: async () => {
+          calls.push(1);
+          return null;
+        },
+      });
+      const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      vi.setSystemTime(at + REFRESH_MS + 1);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(calls).toHaveLength(0);
+      hidden.mockRestore();
+    });
+  });
+
+  it('the sign-ins page lists every machine change, dismissed or not', async () => {
+    const lem = {
+      api: {
+        sessions: async () => ({ ...LIST, machine_changes: [REKEYED, ADDED], machine_changes_more: true }),
+      } as unknown as Api,
+    } as unknown as Lem;
+    render(
+      <LemContext.Provider value={lem}>
+        <SessionsPage />
+      </LemContext.Provider>,
+    );
+    const items = within(await screen.findByRole('list', { name: 'Machine changes' })).getAllByRole(
+      'listitem',
+    );
+    expect(items.map((i) => i.textContent)).toEqual([noticeText(REKEYED), noticeText(ADDED)]);
+    expect(screen.getByText('The 2 most recent.')).toBeTruthy();
+  });
+
+  it('ackNotices posts notice.ack.request to /v1/notices/ack and expects 204', async () => {
+    const seen: { url: string; init?: RequestInit }[] = [];
+    const api = new HttpApi(async (url, init) => {
+      seen.push({ url, init });
+      return new Response(null, { status: 204 });
+    });
+    await api.ackNotices(42);
+    expect(seen[0]?.url).toBe('/v1/notices/ack');
+    expect(seen[0]?.init?.method).toBe('POST');
+    expect(seen[0]?.init?.body).toBe(JSON.stringify({ seq: 42 }));
   });
 });

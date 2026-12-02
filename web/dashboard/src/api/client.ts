@@ -61,6 +61,8 @@ export interface Api {
   revokeMachine(machineId: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
+  /** Dismisses the machine notices up to `seq`, the newest one shown (ADR-0007 §3.4). */
+  ackNotices(seq: number): Promise<void>;
   /** This month's relay usage; null when the deployment sets no allowance. */
   relayUsage(): Promise<RelayUsageResponse | null>;
 }
@@ -184,6 +186,17 @@ export class HttpApi implements Api {
   /** Signs out every session of the user, this one included (ADR-0007 §3.4). */
   async logoutAll(): Promise<void> {
     await this.call('POST', '/auth/logout-all', null, 204);
+  }
+
+  /**
+   * Dismisses the machine-notices banner for this user on every device: the
+   * CP hides notices up to `seq` (the newest shown), never later ones.
+   */
+  async ackNotices(seq: number): Promise<void> {
+    await this.call('POST', '/v1/notices/ack', null, 204, {
+      name: 'notice.ack.request',
+      value: { seq },
+    });
   }
 
   /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */

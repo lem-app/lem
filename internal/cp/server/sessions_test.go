@@ -18,6 +18,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -197,5 +198,187 @@ func TestB01MachineNotices(t *testing.T) {
 	later, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	if n := meOf(t, later).Notices; len(n) != 0 {
 		t.Fatalf("notices after 14 days: %+v", n)
+	}
+}
+
+// ack dismisses the banner through the notice with the given seq, from b.
+func ack(b *cptest.Browser, seq uint64) *cptest.Response {
+	return b.Do(http.MethodPost, "/v1/notices/ack", map[string]uint64{"seq": seq})
+}
+
+// enrollAs enrolls a new machine for b's user (a fresh step-up first) and
+// returns its id. The fake clock does not move.
+func enrollAs(t *testing.T, h *cptest.Harness, b *cptest.Browser, sub string) string {
+	t.Helper()
+	b.StepUp(sub)
+	return cptest.Enroll(t, b, h.NewAgent("192.0.2.90"), nil).MachineID
+}
+
+func noticeIDs(n []wire.MachineNotice) []string {
+	out := []string{}
+	for _, x := range n {
+		out = append(out, x.MachineID)
+	}
+	return out
+}
+
+// B-02 (ADR-0007 §3.4): dismissing the banner is per user, on the server:
+// it holds on every session of the user, a new one included, and needs a
+// live session, the exact Origin and a well-formed body. It acknowledges up
+// to the seq of the newest notice shown: a machine confirmed after it shows
+// again, in the same second too; a seq beyond the tenant's newest
+// confirmation covers no more than that; another user's acknowledgement
+// hides nothing of Alice's. The sign-ins page keeps the whole history.
+func TestB02NoticeAck(t *testing.T) {
+	h := cptest.New(t)
+	approver, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	other, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
+	first := enrollAs(t, h, approver, cptest.Alice.Subject)
+	n := meOf(t, other).Notices
+	if len(n) != 1 || n[0].MachineID != first || n[0].Seq == 0 {
+		t.Fatalf("notices %+v", n)
+	}
+	firstSeq := n[0].Seq
+	h.Clock.Advance(time.Minute)
+
+	for name, hdr := range map[string]http.Header{
+		"no Origin":    {},
+		"app origin":   {"Origin": {cptest.AppOrigin}},
+		"cross-site":   {"Origin": {cptest.Origin}, "Sec-Fetch-Site": {"cross-site"}},
+		"foreign site": {"Origin": {"https://evil.test"}},
+	} {
+		if r := other.DoHeader(http.MethodPost, "/v1/notices/ack", map[string]uint64{"seq": firstSeq}, hdr); r.Status != http.StatusForbidden {
+			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	for name, body := range map[string]any{"no body": nil, "empty": map[string]string{}, "a machine": map[string]any{"seq": firstSeq, "machine_id": first}} {
+		if r := other.Do(http.MethodPost, "/v1/notices/ack", body); r.Status != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	if r := ack(h.NewBrowser(), firstSeq); r.Error() != "unauthenticated" {
+		t.Fatalf("signed out: %d %s", r.Status, r.Body)
+	}
+	if n := meOf(t, other).Notices; len(n) != 1 {
+		t.Fatalf("SECURE: a refused acknowledgement hid the notice: %+v", n)
+	}
+
+	// Dismissed from one session: gone from every session of Alice's, a
+	// new one included; still in the history.
+	if r := ack(other, firstSeq); r.Status != http.StatusNoContent {
+		t.Fatalf("ack: %d %s", r.Status, r.Body)
+	}
+	later, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	for name, b := range map[string]*cptest.Browser{"this session": other, "the approver's": approver, "a new one": later} {
+		if n := meOf(t, b).Notices; len(n) != 0 {
+			t.Fatalf("%s still shows the notice: %+v", name, n)
+		}
+	}
+	if l, _ := sessionsOf(t, later); len(l.MachineChanges) != 1 || l.MachineChanges[0].MachineID != first {
+		t.Fatalf("history after dismissing: %+v", l.MachineChanges)
+	}
+	evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.NoticesAcknowledged)
+	if len(evs) != 1 || evs[0].ActorID != other.Principal().User.ID {
+		t.Fatalf("audit %+v", evs)
+	}
+
+	// Two machines confirmed in one second are two notices; dismissing the
+	// banner that showed only the first leaves the second.
+	h.Clock.Advance(time.Minute)
+	second := enrollAs(t, h, approver, cptest.Alice.Subject)
+	n = meOf(t, later).Notices
+	if len(n) != 1 || n[0].MachineID != second {
+		t.Fatalf("SECURE: a machine added after the banner was dismissed does not show: %+v", n)
+	}
+	shown := n[0]
+	third := enrollAs(t, h, approver, cptest.Alice.Subject)
+	// An enrollment moves the fake clock on a few seconds: the third
+	// machine's confirmation is put in the second's second directly.
+	if _, err := h.Core.DB.SQL().Exec(`UPDATE audit_events SET at = ? WHERE type = 'machine.enrolled' AND machine_id = ?`,
+		shown.At/1000, third); err != nil {
+		t.Fatal(err)
+	}
+	n = meOf(t, later).Notices
+	if len(n) != 2 || n[0].MachineID != third || n[0].At != shown.At {
+		t.Fatalf("not the same-second case: %+v", n)
+	}
+	if r := ack(later, shown.Seq); r.Status != http.StatusNoContent {
+		t.Fatalf("ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != third {
+		t.Fatalf("SECURE: a machine confirmed in the same second as the one dismissed is hidden: %+v", n)
+	}
+	// An older acknowledgement (another tab's, late) changes nothing.
+	if r := ack(other, firstSeq); r.Status != http.StatusNoContent {
+		t.Fatalf("late ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != third {
+		t.Fatalf("a late acknowledgement changed the notices: %+v", n)
+	}
+	if evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.NoticesAcknowledged); len(evs) != 2 {
+		t.Fatalf("a late acknowledgement was recorded: %+v", evs)
+	}
+
+	// A seq beyond the tenant's newest confirmation covers no more.
+	if r := ack(other, 1<<53-1); r.Status != http.StatusNoContent {
+		t.Fatalf("huge ack: %d", r.Status)
+	}
+	if n := meOf(t, later).Notices; len(n) != 0 {
+		t.Fatalf("notices after acknowledging all: %+v", n)
+	}
+	h.Clock.Advance(time.Minute)
+	fourth := enrollAs(t, h, approver, cptest.Alice.Subject)
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != fourth {
+		t.Fatalf("SECURE: an acknowledgement naming a future seq hid a later machine: %+v", n)
+	}
+
+	// Per user: Bob acknowledges his own machine, confirmed after Alice's
+	// fourth, through its seq; Alice's notice stays.
+	h.Clock.Advance(time.Minute)
+	bobs := enrollAs(t, h, bob, cptest.Bob.Subject)
+	bn := meOf(t, bob).Notices
+	if len(bn) != 1 || bn[0].MachineID != bobs {
+		t.Fatalf("bob's notices %+v", bn)
+	}
+	if r := ack(bob, bn[0].Seq); r.Status != http.StatusNoContent {
+		t.Fatalf("bob ack: %d", r.Status)
+	}
+	if n := meOf(t, bob).Notices; len(n) != 0 {
+		t.Fatalf("bob's dismissal did not hold: %+v", n)
+	}
+	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != fourth {
+		t.Fatalf("SECURE: another user's acknowledgement hid Alice's notice: %+v", n)
+	}
+	if l, _ := sessionsOf(t, later); len(l.MachineChanges) != 4 || l.MachineChangesMore {
+		t.Fatalf("history: %+v", l.MachineChanges)
+	}
+}
+
+// More notices than the banner carries: the newest MaxNotices, notices_more
+// set; dismissing through the newest clears them all (the banner said
+// "20+"), and the history keeps every one.
+func TestNoticesTruncated(t *testing.T) {
+	h := cptest.New(t)
+	alice, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	var ids []string
+	for i := 0; i <= auth.MaxNotices; i++ {
+		alice.StepUp(cptest.Alice.Subject)
+		ids = append(ids, cptest.Enroll(t, alice, h.NewAgent(fmt.Sprintf("192.0.2.%d", 100+i)), nil).MachineID)
+		h.Clock.Advance(time.Second)
+	}
+	me := meOf(t, alice)
+	if len(me.Notices) != auth.MaxNotices || !me.NoticesMore || me.Notices[0].MachineID != ids[len(ids)-1] ||
+		me.Notices[auth.MaxNotices-1].MachineID != ids[1] {
+		t.Fatalf("truncated notices: more=%v %v", me.NoticesMore, noticeIDs(me.Notices))
+	}
+	if r := ack(alice, me.Notices[0].Seq); r.Status != http.StatusNoContent {
+		t.Fatalf("ack: %d", r.Status)
+	}
+	if me := meOf(t, alice); len(me.Notices) != 0 || me.NoticesMore {
+		t.Fatalf("after dismissing: more=%v %v", me.NoticesMore, noticeIDs(me.Notices))
+	}
+	if l, _ := sessionsOf(t, alice); len(l.MachineChanges) != auth.MaxNotices+1 || l.MachineChangesMore {
+		t.Fatalf("history: %v", noticeIDs(l.MachineChanges))
 	}
 }

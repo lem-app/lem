@@ -388,7 +388,7 @@ function SignedIn({ lem }: { lem: Lem }) {
           )}
         >
           <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
-            <MachineNotices notices={lem.session.notices ?? []} />
+            <MachineNotices notices={lem.session.notices ?? []} more={lem.session.notices_more === true} />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             {route.name === 'machines' && <MachineList />}
