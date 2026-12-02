@@ -63,10 +63,10 @@ them locally first saves you a round trip.
 
 ```bash
 scripts/go-test.sh                 # Go: build, vet, node --test, go test (-race where race-clean)
-id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile --target check -t lem-dashboard:local .)" \
+id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
   && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
 scripts/runtime-e2e.sh             # browser runtime against fakes
-scripts/e2e.sh                     # the merge gate: real control plane and agents, four lanes
+scripts/e2e.sh                     # the merge gate: real control plane and agents, every lane
 scripts/check-license-headers.sh
 ```
 
@@ -74,4 +74,5 @@ scripts/check-license-headers.sh
 
 ## Contribution requirements
 
-- [ ] I agree my contribution is licensed under **AGPL-3.0-or-later**
+- [ ] I have signed the [CLA](../blob/main/CLA.md), or will when the CLA bot asks on this
+      pull request (once per contributor; see [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#contributor-license-agreement))

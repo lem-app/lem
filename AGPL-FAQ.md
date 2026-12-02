@@ -236,40 +236,29 @@ We can offer:
 
 ### If I contribute code, who owns it?
 
-**You do.** You retain copyright to your contributions.
+**You do.** You keep the copyright in your contributions.
 
-However, by signing off on your commits (DCO), you certify that:
-- You have the right to submit the code
-- Your contribution will be licensed under AGPL-3.0-or-later
-- You agree to the Developer Certificate of Origin terms
+Before your first pull request is merged you sign the [Contributor License Agreement](./CLA.md),
+adapted from the Apache Software Foundation's Individual CLA. You sign once, by a comment on the
+pull request. Under it you:
+- grant the maintainer and recipients of Lem a permanent copyright licence to your contribution,
+  including the right to sublicense it, and a licence to any of your patents it needs
+- confirm the contribution is yours to give
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for details.
+See [CONTRIBUTING.md](./CONTRIBUTING.md#contributor-license-agreement) for how to sign.
+
+### Why a CLA and not just a sign-off (DCO)?
+
+Lem is offered under AGPL-3.0-or-later **and** under commercial licences. A sign-off only
+confirms you may contribute under the project's licence, so contributed code could ship only
+under the AGPL. The CLA's right to sublicense is what lets the whole codebase, your code
+included, also be licensed commercially.
 
 ### Can Lem change the license in the future?
 
-**It's very difficult** without permission from all copyright holders.
-
-Since contributors retain their copyright:
-- We would need permission from every contributor to relicense
-- Or we'd have to rewrite all contributed code
-
-**This protects the community** from future "rug pulls" or license changes.
-
-### What's the difference between CLA and DCO?
-
-Lem uses **DCO (Developer Certificate of Origin)**, not CLA:
-
-**DCO (what Lem uses):**
-- Sign off commits with `git commit -s`
-- Lightweight, low friction
-- You keep your copyright
-- Standard in Linux kernel and many OSS projects
-
-**CLA (what Lem does NOT use):**
-- Formal legal agreement
-- Often transfers rights to the company
-- Allows company to relicense without contributor permission
-- More controversial in OSS community
+The CLA lets the maintainer license contributions under other terms, and the commercial licences
+already do. Code that has been released under AGPL-3.0-or-later stays available under it: no
+later licence can take that back from anyone who has a copy.
 
 ---
 

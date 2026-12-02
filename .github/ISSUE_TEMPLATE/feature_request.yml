@@ -14,8 +14,8 @@ body:
         thought of yet.
 
         Worth a look before you write: the
-        [roadmap](https://github.com/lem-app/lem/blob/main/README.md#%EF%B8%8F-roadmap)
-        may already cover this.
+        [plan](https://github.com/lem-app/lem/blob/main/docs/reorientation/PLAN.md)
+        and the README's "Not yet" list may already cover this.
 
   - type: checkboxes
     id: preflight

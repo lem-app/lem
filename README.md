@@ -139,8 +139,10 @@ not, and its disk use.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md). New source files need the SPDX header, and changes to
-imported BitBang files need a patch-ledger entry ([CLAUDE.md](./CLAUDE.md)).
+See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, by a
+comment on their first pull request, so Lem can keep offering commercial licences. New source
+files need the SPDX header, and changes to imported BitBang files need a patch-ledger entry
+([CLAUDE.md](./CLAUDE.md)).
 
 ## License
 
@@ -171,4 +173,5 @@ Check a download with `minisign -Vm install.sh -P RWSBJILnz6UDcj8ZqiBUzX1JgDFI59
 
 ## Security
 
-Please report vulnerabilities by email to **blake@lem.gg**, not in public issues.
+Report vulnerabilities by email to **blake@lem.gg**, not in public issues. Only the latest
+release gets security fixes. See [SECURITY.md](./SECURITY.md) for what to include.

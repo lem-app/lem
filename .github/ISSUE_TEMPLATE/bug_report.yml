@@ -12,7 +12,7 @@ body:
         Thanks for taking the time to file a bug report.
 
         **Please do not report security vulnerabilities here.** Email
-        blake@lem.gg instead — see [CONTRIBUTING.md](https://github.com/lem-app/lem/blob/main/CONTRIBUTING.md#-security-issues).
+        blake@lem.gg instead — see [SECURITY.md](https://github.com/lem-app/lem/blob/main/SECURITY.md).
 
   - type: checkboxes
     id: preflight
@@ -67,7 +67,7 @@ body:
       label: Steps to reproduce
       description: Be as specific as you can — exact commands help enormously.
       placeholder: |
-        1. Enrol a machine with `lem enroll` and start `lem agent run`
+        1. Install Lem on a machine with the installer
         2. Open a terminal on it from the dashboard
         3. Restart the agent
         4. Observe the tab reconnects to a new shell
@@ -83,20 +83,19 @@ body:
     attributes:
       label: Operating system
       options:
-        - macOS (Apple Silicon)
-        - macOS (Intel)
-        - Linux
-        - Windows (WSL2)
-        - Other
+        - Linux (amd64)
+        - Linux (arm64)
+        - macOS 15 or later (Apple silicon)
+        - Other (not supported, but tell us)
     validations:
       required: true
 
   - type: input
     id: version
     attributes:
-      label: Lem version / commit
-      description: Release tag, or `git rev-parse --short HEAD` if running from source.
-      placeholder: "v0.1.0 or 28baea7"
+      label: Lem version
+      description: The output of `lem version`, or `git rev-parse --short HEAD` if you built from source.
+      placeholder: "lem 0.1.3"
     validations:
       required: true
 
@@ -105,9 +104,9 @@ body:
     attributes:
       label: Environment details
       description: |
-        Versions of the relevant tooling. Paste the output of whichever apply:
-        `lem version`, `tmux -V`, `docker --version`, and the browser and its
-        version.
+        The OS version (Linux distribution, or macOS version), the browser and
+        its version for anything in the browser, and whichever apply:
+        `tmux -V`, `docker --version`, self-hosted or app.lem.gg.
       render: shell
     validations:
       required: false
