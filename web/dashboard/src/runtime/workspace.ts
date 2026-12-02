@@ -44,12 +44,23 @@ export interface WorkspaceView {
   panes: [string | null, string | null];
   split: boolean;
   focus: 0 | 1;
+  /** The tab shown full screen, alone and without the dashboard's chrome
+   * (docs/adr/0003-implementation-notes.md §G), or null. In memory only, as
+   * the tabs are: a reload has no tab to show. */
+  full: string | null;
   /** Opens waiting for lem-frames (a sign-out clean-up under way). */
   waiting: number;
 }
 
 export class Workspace {
-  private view: WorkspaceView = { tabs: [], panes: [null, null], split: false, focus: 0, waiting: 0 };
+  private view: WorkspaceView = {
+    tabs: [],
+    panes: [null, null],
+    split: false,
+    focus: 0,
+    full: null,
+    waiting: 0,
+  };
   private readonly opening = new Map<string, Promise<string>>();
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
@@ -172,7 +183,20 @@ export class Workspace {
     const other = this.view.focus === 0 ? 1 : 0;
     if (panes[other] === tabId) panes[other] = panes[this.view.focus] ?? null;
     panes[this.view.focus] = tabId;
-    this.update({ panes });
+    // Full screen follows the tab shown: it never shows a tab not in a pane.
+    this.update({ panes, full: this.view.full === null ? null : tabId });
+  }
+
+  /** Shows a tab full screen; it goes into the focused pane if in none. */
+  maximize(tabId: string): void {
+    if (!this.view.tabs.some((t) => t.id === tabId)) return;
+    if (!this.view.panes.includes(tabId)) this.show(tabId);
+    this.update({ full: tabId });
+  }
+
+  /** Back to the workspace's layout, as it was. */
+  restore(): void {
+    if (this.view.full !== null) this.update({ full: null });
   }
 
   setFocus(focus: 0 | 1): void {
@@ -193,7 +217,7 @@ export class Workspace {
     tab.conn.close(reason);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
     const panes = this.view.panes.map((p) => (p === tabId ? null : p)) as [string | null, string | null];
-    this.update({ tabs, panes });
+    this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full });
     if (tabs.length === 0) this.dropLock();
   }
 

@@ -18,7 +18,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      viewport-fit=cover: the page reaches under the notch and the home
+      indicator, and keeps clear of them with env(safe-area-inset-*) (App,
+      WorkspaceView). interactive-widget=resizes-content: on Chrome for
+      Android a soft keyboard shrinks the layout viewport, so the terminal
+      refits above it (Safari ignores it: lib/viewport.ts).
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <!--
       Spliced by the control plane as it serves this page (ADR-0003 §8.4),
       as it stamps the runtime: the origin suffix, its port (empty for the

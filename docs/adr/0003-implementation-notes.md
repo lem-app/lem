@@ -391,3 +391,104 @@ closes, O-20 and B-1 to B-12 remain open.
   itself is in the origin vectors.
 - **ADR-0002 N-20/N-22** (host side of fingerprint substitution, post-DTLS certificate check) with
   the agent; **B-1 to B-12** and profile X (`*.lemuc.test`) across engines; iOS by hand.
+
+## G. Full screen for terminals and apps (2026-12-02)
+
+The workspace stacked the header (and its second nav row on a phone), the notices banner, the tab
+strip and the pane bar above the terminal: on a 390×844 phone that is about a fifth of the height.
+Full screen gives one pane the whole viewport. Code: `web/dashboard/src/runtime/fullscreen.ts`,
+`Workspace.maximize`/`restore`, `components/WorkspaceView.tsx`, `lib/viewport.ts`; tests:
+`fullscreen.test.ts`, `viewport.test.ts`, `web/tests-runtime/tests/specs/fullscreen.spec.ts`.
+
+**Decisions.**
+
+1. **One control, two layers.** Each pane bar has **Full screen**. It always does the in-page
+   layer: the tab fills the viewport (a fixed element over `100dvh`), with the header, notices, tab
+   strip and pane bar out of the page and out of the tab order. Where `document.fullscreenEnabled`
+   is true it also puts **D's own workspace element** in browser fullscreen. One button, because
+   a user wants "more room", not a choice between two mechanisms; the page layer is also the
+   fallback where element fullscreen does not exist (iPhone Safari).
+2. **The fullscreen element is D's, never a frame.** The frames' `sandbox` and `allow` are
+   unchanged: a frame inside the fullscreen element is shown fullscreen without the `fullscreen`
+   permission (only a frame that calls `requestFullscreen` itself needs it; apps keep theirs, §4).
+3. **No frame-originated trigger, so no keyboard shortcut.** The terminal (or app) has the keys
+   while it is used, inside a cross-origin frame, so D sees no shortcut. Forwarding one would add a
+   frame→D message, a new surface on the channel §5 keeps minimal, and every chord collides with
+   something: F11 is the browser's; Ctrl+Shift+F is search in VS Code-style TUIs and some shells'
+   bindings; Ctrl/Alt+Enter and Escape belong to TUIs. The button, and the exit button, are the
+   controls. `fullscreen.spec.ts` posts messages from app script that a trigger might look like and
+   checks nothing changes. A forwarded chord from the terminal frame only (Lem code, not app script)
+   is the follow-up if users ask, with `[secure]` tests that app frames cannot send it.
+4. **Escape.** In the page layer Escape is never bound: it is the shell's. In browser fullscreen,
+   where Chromium offers Keyboard Lock (`navigator.keyboard.lock(['Escape'])`, desktop Chrome, Edge,
+   Opera), D locks Escape after entering: a press goes to the focused frame (vim keeps working) and
+   holding it leaves fullscreen, the browser's own bubble says so. This is what browser IDEs and
+   remote-desktop clients do. Elsewhere (Firefox, Safari, Chrome on Android) Escape leaves browser
+   fullscreen and a page cannot stop it.
+5. **Leaving browser fullscreen keeps the page layer.** Escape (where not locked), a held Escape or
+   F11 drops the browser layer only; the pane stays full in the page and the exit button ends it.
+   An accidental Escape in vim on Firefox costs the browser's chrome, not the layout and a refit to
+   the small pane. The exit button ends both layers.
+6. **The exit button**: one small outline icon button at the top right, inside the safe area,
+   60% opaque until hovered or focused, over the pane (it covers about two cells of the top row;
+   a reserved strip would cost a row on a phone). It names what it exits ("Exit full screen: shell
+   on alpha").
+7. **State: per workspace, in memory, not in the URL.** `full` is a tab id in the workspace view.
+   It follows the tab shown, ends when that tab closes, on sign-out and when the workspace page is
+   left (another route, Back). It survives a disconnect: the pane's state card (with Try again)
+   shows over the full pane, and the connection is the user's to retry. It is not in the URL: tabs
+   are in memory, so a reloaded `?full=` would have nothing to show. Exit restores the split, panes
+   and focus as they were.
+8. **Refit.** The terminal frame already refits on any change of its box (ResizeObserver) and sends
+   the new size to the host; full screen is only a new box. The spec checks the resize reaches the
+   (fake) shell on entry, rotation and exit.
+9. **Accessibility.** Both buttons have names; the mode change is announced in a polite status
+   region ("shell on alpha, full screen. The exit button is at the top right." / "Full screen
+   ended."). There is no `aria-pressed`: no single toggle stays visible in both states. The keys go
+   back to the pane's frame on entry and exit (`iframe.focus()`; `term.js` focuses xterm when its
+   window gets focus), since the button pressed is gone. The exit button is the first stop in the
+   page's tab order in full screen (reached from the address bar with Tab; xterm keeps Tab for the
+   shell, as before).
+10. **Mobile.**
+    - `viewport-fit=cover` with `env(safe-area-inset-*)` padding (Tailwind arbitrary values) on
+      the page and on the full-screen element, so landscape on a notched phone uses the whole width
+      and nothing sits under the notch or the home indicator.
+    - `interactive-widget=resizes-content`: Chrome on Android shrinks the layout viewport under the
+      soft keyboard, so `100dvh` shrinks and the terminal refits above the keyboard, prompt visible.
+    - Safari on iOS ignores it: its keyboard covers the page. There `lib/viewport.ts` sizes the
+      workspace (and the full-screen element) to the visual viewport while it is smaller than the
+      layout viewport at scale 1 (pinch zoom is not a keyboard). **Not measured on a device**: the
+      harness has no iOS keyboard; check on an iPhone before relying on it.
+    - Orientation change is a resize: covered by the refit (spec rotates 390×844 to 844×390).
+
+**Browser support (element fullscreen / Keyboard Lock / soft-keyboard refit).**
+
+| Browser | Full screen | Escape in browser fullscreen | Keyboard refit |
+|---|---|---|---|
+| Chrome, Edge, Opera desktop | page + browser | locked: press to the terminal, hold to leave | n/a |
+| Firefox desktop | page + browser | leaves browser fullscreen; page layer stays | n/a |
+| Safari macOS | page + browser (16.4+ unprefixed) | leaves browser fullscreen; page layer stays | n/a |
+| Chrome Android | page + browser | no Keyboard Lock; Back or Escape leaves browser layer | `resizes-content` |
+| Safari iPadOS | page + browser (16.4+) | leaves browser fullscreen; page layer stays | visual viewport |
+| Safari iPhone | page only (no element fullscreen) | n/a | visual viewport |
+
+Measured here: Chromium (page and browser layers, Keyboard Lock call, Escape to the shell) in
+`fullscreen.spec.ts`; the page layer is also run with element fullscreen disabled, as on iPhone.
+The rest of the table is from the browsers' documentation (MDN compatibility data), not run.
+
+**Not built, with what each would be.**
+
+- **Extra keys row on phones** (Termius, Blink, JuiceSSH): a strip above the soft keyboard with
+  Esc, Tab, Ctrl (sticky), Alt, arrows, `|`, `~`, `/`, `-`. It belongs in the terminal frame, not D:
+  the frame owns the keys and the grid, so the row needs no new message, and it would call
+  `term.input()` as Shift+Enter does. Sketch: `term.html` gets `<div id="keys">` under
+  `#terminal`, shown on `(pointer: coarse)`; each button `pointerdown` → `preventDefault()` (keep
+  the soft keyboard up) → `term.input(bytes)`; sticky Ctrl turns the next typed letter into its
+  control byte in `attachCustomKeyEventHandler`/`onData`; arrows send `ESC [ A`… or `ESC O A` in
+  application cursor mode (`term.modes.applicationCursorKeysMode`). `#terminal`'s inset shrinks
+  by the row's height so the fit addon gives the shell the rest. Own PR: it changes the terminal's
+  input path, which O-13's tests guard.
+- **PWA (`display: standalone`)**: no manifest yet. An installed iOS web app gets its own cookie
+  jar and storage, a second profile that sign-out cleanup (§9.4) neither sees nor clears, and the
+  sign-in redirect leaves the app's scope. Both need a design first.
+- **Keyboard shortcut**: see decision 3.
