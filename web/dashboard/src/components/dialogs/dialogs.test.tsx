@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { awaitInventory, runOperation } from '@/api/operations';
+import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
+import { list, machine, renderSignedIn } from '@/test-utils';
+import { useDialogs, type DialogRequest } from './controller';
+import { parsePort } from './AppDialog';
+
+// Only the round trip to the machine is replaced; the documents are real.
+vi.mock('@/api/operations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/operations')>()),
+  runOperation: vi.fn(),
+  awaitInventory: vi.fn(async () => true),
+}));
+const ran = vi.mocked(runOperation);
+const awaited = vi.mocked(awaitInventory);
+const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
+
+const ALPHA = machine('m_a', 'alpha');
+const BETA = machine('m_b', 'beta');
+const DOWN = machine('m_d', 'down', { online: false });
+
+const NEW_TERMINAL: TerminalItem = {
+  ref: { kind: 'terminal', id: 't_new' },
+  label: 'build',
+  created_at: 1,
+  updated_at: 1,
+  state: 'running',
+  attached: 0,
+};
+const NEW_APP: AppItem = {
+  ref: { kind: 'app', id: 'a_new' },
+  label: 'Grafana',
+  created_at: 1,
+  updated_at: 1,
+  upstream: { kind: 'loopback', port: 3000, family: 'v4' },
+  published: true,
+  reachability: 'reachable',
+};
+
+function Open({ request }: { request: DialogRequest }) {
+  const { open } = useDialogs();
+  useEffect(() => open(request), [open, request]);
+  return null;
+}
+
+/** The dialog for `request`, over machines whose lists hold `after` once
+ * an operation has run. */
+function setup(request: DialogRequest, machines: MachineSummary[], after: InventoryItem[] = []) {
+  let created = false;
+  ran.mockImplementation(async (_api, _sig, _m, doc) => {
+    created = true;
+    return { ok: true, target: doc.kind === 'app.create' ? NEW_APP.ref : NEW_TERMINAL.ref };
+  });
+  return renderSignedIn(<Open request={request} />, {
+    api: {
+      machines: async () => ({ machines }),
+      resources: async (id: string) => list(id, created && id === 'm_b' ? after : []),
+    },
+  });
+}
+
+beforeEach(() => {
+  ran.mockReset();
+  awaited.mockClear();
+  history.replaceState(null, '', '/machines/m_b');
+});
+afterEach(cleanup);
+
+describe('New terminal', () => {
+  it('creates the terminal on the chosen machine, then opens it in the workbench', async () => {
+    const { workspace, store } = setup({ kind: 'terminal', machineId: 'm_b' }, [ALPHA, BETA], [NEW_TERMINAL]);
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const runOn = (await within(dialog).findByLabelText('Run on')) as HTMLSelectElement;
+    expect(runOn.value).toBe('m_b');
+    expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('shell');
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: ' build ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
+    await waitFor(() => expect(workspace.open).toHaveBeenCalled());
+    expect(docs()).toHaveLength(1);
+    expect(docs()[0]).toMatchObject({
+      kind: 'terminal.create',
+      target: { kind: 'machine', id: 'm_b' },
+      args: { label: 'build' },
+    });
+    expect(ran.mock.calls[0]?.[2]).toBe('m_b');
+    expect(awaited).toHaveBeenCalledWith(expect.anything(), 'm_b', docs()[0], NEW_TERMINAL.ref);
+    expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_TERMINAL);
+    // The shared inventory has it, the dialog is gone, the workbench shows.
+    expect(store.getSnapshot().terminals.map((e) => e.item.ref.id)).toEqual(['t_new']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(location.pathname).toBe('/workbench'));
+  });
+
+  it('shows the error and stays open when the machine refuses', async () => {
+    const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
+    ran.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'busy', message: 'Too many terminals.', retryable: false },
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    expect(((await within(dialog).findByLabelText('Run on')) as HTMLSelectElement).value).toBe('m_a');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
+    expect(await within(dialog).findByText('Too many terminals.')).toBeTruthy();
+    expect(workspace.open).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
+  });
+
+  it('offline machines cannot be chosen; with none online, it says so', async () => {
+    setup({ kind: 'terminal', machineId: 'm_d' }, [DOWN]);
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    expect(await within(dialog).findByText('No machine is online.')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Create terminal' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect a machine' }));
+    expect(location.pathname).toBe('/enroll');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('Connect an app', () => {
+  const fill = async (name: string, port: string) => {
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    await within(dialog).findByLabelText('Run on');
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(within(dialog).getByLabelText('Loopback port'), { target: { value: port } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
+    return dialog;
+  };
+
+  it('connects the app and opens it', async () => {
+    const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [ALPHA, BETA], [NEW_APP]);
+    await fill('Grafana', '3000');
+    await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
+    expect(docs()).toEqual([
+      expect.objectContaining({
+        kind: 'app.create',
+        target: { kind: 'machine', id: 'm_b' },
+        args: { label: 'Grafana', port: 3000 },
+      }),
+    ]);
+  });
+
+  it('refuses a port that is no port, sending nothing', async () => {
+    setup({ kind: 'app' }, [ALPHA]);
+    for (const bad of ['0', '65536', '80a', '-1', '1.5']) {
+      const dialog = await fill('web', bad);
+      expect(within(dialog).getByText('The port must be a number from 1 to 65535.')).toBeTruthy();
+    }
+    expect(docs()).toEqual([]);
+  });
+
+  it("asks first when another user's program serves the port; yes sends a new document naming it", async () => {
+    const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
+    ran.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: 'foreign_listener',
+        message: 'served by another user',
+        retryable: false,
+        listener: { uid: 1001, user: 'bob' },
+      },
+    });
+    const dialog = await fill('Grafana', '3000');
+    const warning = await within(dialog).findByRole('alert');
+    expect(warning.textContent).toContain('Check who serves port 3000');
+    expect(warning.textContent).toContain('another user, UID 1001 (bob)');
+    expect(warning.textContent).toContain('sends your requests, cookies included, to that program');
+    expect(workspace.open).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect anyway' }));
+    await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
+    const [first, second] = docs();
+    expect(first).toMatchObject({ args: { label: 'Grafana', port: 3000 } });
+    expect(first?.kind === 'app.create' && first.args.listener_uid).toBeUndefined();
+    expect(second).toMatchObject({
+      kind: 'app.create',
+      args: { label: 'Grafana', port: 3000, listener_uid: 1001 },
+    });
+    expect(second?.key).not.toBe(first?.key);
+  });
+
+  it('an unidentified listener is approved as "none"; Back sends nothing', async () => {
+    setup({ kind: 'app' }, [ALPHA]);
+    ran.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'foreign_listener', message: 'x', retryable: false, listener: 'none' },
+    });
+    const dialog = await fill('fwd', '8080');
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'no listener the agent can identify',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(docs()).toHaveLength(1);
+  });
+});
+
+describe('Create', () => {
+  it('leads to the terminal and app dialogs, one at a time', async () => {
+    setup({ kind: 'create' }, [ALPHA]);
+    const create = await screen.findByRole('dialog', { name: 'Create' });
+    fireEvent.click(within(create).getByRole('button', { name: /New terminal/ }));
+    expect(screen.queryByRole('dialog', { name: 'Create' })).toBeNull();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
+  });
+
+  it('Connect a machine goes to the enroll page', async () => {
+    setup({ kind: 'create' }, [ALPHA]);
+    const create = await screen.findByRole('dialog', { name: 'Create' });
+    fireEvent.click(within(create).getByRole('button', { name: /Connect a machine/ }));
+    expect(location.pathname).toBe('/enroll');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('⌘K / Ctrl+K', () => {
+  it('opens search', async () => {
+    renderSignedIn(null, { api: { machines: async () => ({ machines: [] }) } });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(await screen.findByRole('dialog', { name: 'Search' })).toBeTruthy();
+  });
+});
+
+describe('parsePort', () => {
+  it('takes 1 to 65535 only', () => {
+    expect(parsePort('1')).toBe(1);
+    expect(parsePort(' 8080 ')).toBe(8080);
+    expect(parsePort('65535')).toBe(65535);
+    expect(parsePort('0')).toBeNull();
+    expect(parsePort('65536')).toBeNull();
+    expect(parsePort('')).toBeNull();
+    expect(parsePort('1e3')).toBeNull();
+  });
+});
