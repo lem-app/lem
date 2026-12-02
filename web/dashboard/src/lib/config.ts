@@ -29,6 +29,10 @@ export interface DashboardConfig {
   /** The command that adds a machine to this control plane, as the CP
    * gives it; null if it gave none. */
   installCommand: string | null;
+  /** The landing site the sign-in page links to (logo, Terms, Privacy
+   * Policy): an https origin on the hosted service, null on a self-hosted
+   * control plane. */
+  site: string | null;
 }
 
 /** A sign-in choice: the issuer's slug (its /auth/login?issuer=) and name. */
@@ -67,6 +71,14 @@ export function parseInstallCommand(raw: string): string | null {
   return raw.length <= 512 && INSTALL_RE.test(raw) ? raw : null;
 }
 
+// An https origin: a DNS name, no port, path, query or credentials.
+const SITE_RE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/** The spliced landing site, or null if it is absent or not an https origin. */
+export function parseSite(raw: string): string | null {
+  return raw.length <= 256 && SITE_RE.test(raw) ? raw : null;
+}
+
 const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 function meta(doc: Document, name: string): string {
@@ -84,5 +96,6 @@ export function readConfig(doc: Document = document, origin: string = location.o
   if (!/^[0-9a-f]{12}$/.test(build)) throw new Error('lem-build is not configured');
   const providers = parseProviders(meta(doc, 'lem-providers'));
   const installCommand = parseInstallCommand(meta(doc, 'lem-install'));
-  return { cpOrigin: origin, originSuffix, originPort, build, providers, installCommand };
+  const site = parseSite(meta(doc, 'lem-site'));
+  return { cpOrigin: origin, originSuffix, originPort, build, providers, installCommand, site };
 }

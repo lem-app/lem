@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signInUrl } from '@/api/client';
-import { parseInstallCommand, parseProviders, readConfig } from './config';
+import { parseInstallCommand, parseProviders, parseSite, readConfig } from './config';
 
 function page(providers: string): Document {
   const doc = document.implementation.createHTMLDocument('t');
@@ -85,5 +85,37 @@ describe('the spliced install command', () => {
       expect(parseInstallCommand(bad), bad).toBeNull();
     }
     expect(readConfig(page('[{"slug":"g","name":"G"}]'), 'https://app.lem.test').installCommand).toBeNull();
+  });
+});
+
+describe('the spliced landing site', () => {
+  it('is an https origin, on the hosted service', () => {
+    expect(parseSite('https://lem.gg')).toBe('https://lem.gg');
+    const doc = page('[{"slug":"g","name":"G"}]');
+    const m = doc.createElement('meta');
+    m.setAttribute('name', 'lem-site');
+    m.setAttribute('content', 'https://lem.gg');
+    doc.head.appendChild(m);
+    expect(readConfig(doc, 'https://app.lem.gg').site).toBe('https://lem.gg');
+  });
+
+  it('is absent when empty (self-hosted), not spliced or not an https origin', () => {
+    for (const bad of [
+      '',
+      '__LEM_SITE__',
+      'http://lem.gg',
+      'https://lem.gg/',
+      'https://lem.gg/terms/',
+      'https://lem.gg:8443',
+      'https://user@lem.gg',
+      'https://lem.gg?x=1',
+      'https://lem.gg#x',
+      'javascript:alert(1)',
+      'https://LEM.GG',
+      'https://lem',
+    ]) {
+      expect(parseSite(bad), bad).toBeNull();
+    }
+    expect(readConfig(page('[{"slug":"g","name":"G"}]'), 'https://app.lem.test').site).toBeNull();
   });
 });
