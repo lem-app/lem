@@ -158,7 +158,7 @@ export function SignedOut({
             <CardDescription>
               {enrolling
                 ? 'Then type the code your machine is showing, to approve it.'
-                : 'The terminals and apps on your own machines, in your browser.'}
+                : 'Your terminals and apps, from any browser.'}
             </CardDescription>
             <CardDescription data-testid="new-account">
               New to Lem? Signing in for the first time creates your account.

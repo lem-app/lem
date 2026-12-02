@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<p align="center"><strong>The terminals and apps on your own machines, in any browser.</strong></p>
+<p align="center"><strong>Your terminals and apps, from any browser.</strong></p>
 
 <p align="center">
   <a href="https://lem.gg">lem.gg</a> · <a href="https://app.lem.gg">Dashboard</a> · <a href="https://github.com/lem-app/lem/releases">Releases</a> · <a href="https://discord.gg/xY4XXKJDZZ">Discord</a>
