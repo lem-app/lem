@@ -83,6 +83,16 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 - **xterm 5.5.0 does not strip ESC from pasted text** in bracketed-paste mode (`lib/xterm.js`:
   `bracketTextForPaste` only wraps). App. B said it does. `term.js` takes the paste event first and
   removes ESC and 8-bit CSI before `term.paste`.
+- **xterm 5.5.0 turns Ctrl+V into `^V` and cancels the keydown**, so on Linux and Windows the
+  browser never pasted (Ctrl+Shift+V, Shift+Insert, Cmd+V and the context menu did). `term.js`
+  leaves Ctrl+V to the browser off a Mac (`attachCustomKeyEventHandler`), and Ctrl+C while text is
+  selected, which copies and clears the selection (Windows Terminal's rule). `terminal.spec.ts`
+  presses each key against the real clipboard on Chromium.
+- **The fit addon sizes the grid to its parent's computed box**, padding included under
+  `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
+  The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner
+  (every new account has one for 14 days) pushed past the viewport; the signed-in page is `h-dvh` on
+  the workspace and the workspace takes what is left. The frame refits on a ResizeObserver.
 - **xterm 5.5.0 implements no title report** (`CSI 21 t` has no case in its handler) and refuses
   non-http OSC 8 links itself unless `allowNonHttpProtocols` is set. `windowOptions` all false and
   `term.js`'s scheme filter are therefore second layers today; the O-13 specs guard an xterm

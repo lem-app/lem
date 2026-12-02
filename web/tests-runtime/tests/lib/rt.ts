@@ -65,7 +65,7 @@ export async function cpState(): Promise<CpState> {
 }
 
 export type HostLine = Record<string, unknown> & { at: number };
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'browser-candidates' | 'host-candidates' | 'rejections'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'browser-candidates' | 'host-candidates' | 'rejections'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
 }

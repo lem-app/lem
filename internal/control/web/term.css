@@ -16,4 +16,7 @@
  */
 
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-#terminal { width: 100%; height: 100%; box-sizing: border-box; padding: 4px; }
+/* The margin is an inset, not padding: the fit addon sizes the grid to this
+   element's computed height and width, which with padding (border-box)
+   include the padding, and the last row ran 4px past the frame. */
+#terminal { position: absolute; inset: 4px; }

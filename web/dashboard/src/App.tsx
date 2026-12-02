@@ -306,7 +306,11 @@ function SignedIn({ lem }: { lem: Lem }) {
   );
   return (
     <LemContext.Provider value={lem}>
-      <div className="flex min-h-dvh flex-col">
+      {/* On the workspace the page is exactly the viewport: the header, the
+          notices and the workspace stack in it, and the workspace takes what
+          is left (min-h-0 down to the frame), so the terminal never runs
+          past the bottom and the page never scrolls. */}
+      <div className={cn('flex flex-col', onWorkspace ? 'h-dvh' : 'min-h-dvh')}>
         <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
           <div className="flex h-14 items-center gap-3 px-3 md:gap-6 md:px-5">
             <a
@@ -358,7 +362,10 @@ function SignedIn({ lem }: { lem: Lem }) {
           </nav>
         </header>
         <main
-          className={cn('flex flex-1 flex-col', onWorkspace ? 'p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-10')}
+          className={cn(
+            'flex flex-1 flex-col',
+            onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-10',
+          )}
         >
           <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl')}>
             <MachineNotices notices={lem.session.notices ?? []} />
