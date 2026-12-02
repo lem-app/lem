@@ -35,9 +35,9 @@ on:
   # re-checking when GitHub ships a new macos-15 image.
   workflow_dispatch:
   push:
-    branches: [refactor/platform]
+    branches: [main]
   pull_request:
-    branches: [refactor/platform]
+    branches: [main]
     paths:
       - '**/*_darwin.go'
       - '**/*_darwin_test.go'
@@ -53,7 +53,7 @@ on:
 # Same policy as go.yml: cancel superseded runs, never on the trunk itself.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

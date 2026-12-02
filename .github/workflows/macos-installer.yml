@@ -35,9 +35,9 @@ name: macOS installer
 on:
   workflow_dispatch:
   push:
-    branches: [refactor/platform]
+    branches: [main]
   pull_request:
-    branches: [refactor/platform]
+    branches: [main]
     paths:
       - 'install.sh'
       - 'cmd/lem/**'
@@ -55,7 +55,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/refactor/platform' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

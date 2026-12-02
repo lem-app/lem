@@ -118,7 +118,7 @@ run ID into a new shared directory.
 
 ```zsh
 setopt interactivecomments
-BRANCH=refactor/platform
+BRANCH=main
 SHA="$(git ls-remote https://github.com/lem-app/lem.git "refs/heads/$BRANCH" | cut -f1)"
 echo "commit under test: $SHA"
 T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -49,7 +49,7 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 9. **Agent defaults:** tmux prefix and copy-mode stay enabled; the installer runs
    `loginctl enable-linger` only after explicit consent; same local user = owner authority
    on the local socket; 30-day retention for the operation journal and ended terminals.
-6. **Branching:** long-lived trunk `refactor/platform`; parallel workstreams in worktrees
+6. **Branching:** long-lived trunk `refactor/platform` (moved to `main` on 2026-12-01); parallel workstreams in worktrees
    merge into it. New code goes in new top-level directories; old components are deleted
    when their replacement passes its gate.
 7. **Old backlog:** PR #53, Dependabot PRs and pre-reorientation issues are parked; close

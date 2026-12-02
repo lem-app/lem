@@ -26,14 +26,14 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, refactor/platform]
+    branches: [main]
 
 # Cancel superseded runs on the same PR/branch. Never cancel main or the
 # reorientation trunk, so the recorded status of every commit there stays
 # trustworthy.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/refactor/platform' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
