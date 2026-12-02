@@ -1,57 +1,55 @@
 # Lem
 
-**Reach the terminals and apps on your own machines from any browser.**
+**The terminals and apps on your own machines, in any browser.**
 
-> **Status: pre-release alpha.** Nothing is released, nothing is deployed, and there is no
-> installer. The code runs today only inside this repository's container test harnesses. Do not
-> point it at anything you care about.
+[lem.gg](https://lem.gg) · [Dashboard](https://app.lem.gg) · [Releases](https://github.com/lem-app/lem/releases) · [Discord](https://discord.gg/xY4XXKJDZZ)
 
-Lem puts one agent on each machine you own. You sign in to a control plane from a browser and
-reach that machine's terminals and apps over WebRTC: a direct connection where the network
-allows it, a TURN relay where it does not. The data plane is a fork of
+> **Alpha.** Lem is public and moving fast. Tell us what you find in
+> [issues](https://github.com/lem-app/lem/issues) or on Discord.
+
+## Quick start
+
+On the Linux or Mac machine you want to reach:
+
+```sh
+curl -fsSL https://lem.gg/install.sh | sh
+```
+
+The installer signs the machine in to your account at [app.lem.gg](https://app.lem.gg) and
+starts it. Then open the dashboard from any browser.
+
+Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or later (see
+[macOS](#macos)). To use your own control plane instead of the hosted one, add
+`-s -- --cp https://your.host` and see [self-hosting](./docs/operations/self-host.md).
+
+## How it works
+
+Lem puts one agent on each machine. You sign in to a control plane from a browser, and it
+introduces your browser to the machine. Terminals and apps then flow over WebRTC: directly,
+peer to peer, where the network allows it, and through a TURN relay that sees only encrypted
+bytes where it does not. The data plane is a fork of
 [BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem
 ([ADR-0001](./docs/adr/0001-transport-fork-bitbang.md)).
 
-## What works (alpha slice)
+- **Persistent terminals** (tmux) that survive a closed tab and an agent restart.
+- **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
+  other ([ADR-0003](./docs/adr/0003-browser-origins-domains-and-runtime-isolation.md)). Cookies,
+  WebSocket, SSE and large transfers work, direct or relayed.
+- **Signed, short-lived permits** for every connection, checked by the agent
+  ([ADR-0002](./docs/adr/0002-identity-enrollment-and-connection-permits.md)), and per-connection
+  TURN credentials. Each account sees only its own machines.
+- **Revoke a machine** from the dashboard at any time.
+- **Signed releases.** Every release and `install.sh` is signed with minisign (see
+  [Release key](#release-key)).
 
-The end-to-end gate (`scripts/e2e.sh`) passes for all of the following, on Chromium, Firefox and
-WebKit (skips are listed in [`e2e/README.md`](./e2e/README.md#skips)). It runs the real control
-plane, coturn, a fake OIDC provider and two agent machines on an isolated Docker network:
+The end-to-end gate (`scripts/e2e.sh`) proves all of this on Chromium, Firefox and WebKit
+against the real control plane, coturn and agents on an isolated Docker network, including
+hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
+machines.
 
-- Sign-in through an OIDC provider (tested against the fake one); sign-out closes live
-  terminals.
-- Enrolling a machine with a device code, approved from the dashboard
-  (`lem enroll`), or unattended when the expected issuer and account are given.
-- Persistent terminals (tmux) that survive a closed browser tab and an agent restart.
-- One published app per machine, on its own browser origin, separate from the dashboard
-  ([ADR-0003](./docs/adr/0003-browser-origins-domains-and-runtime-isolation.md)). Tested with
-  cookies, WebSocket, SSE and 100 MB transfers, both direct and relayed.
-- Connections allowed only by a signed, short-lived permit, checked by the agent
-  ([ADR-0002](./docs/adr/0002-identity-enrollment-and-connection-permits.md)). A second account
-  sees nothing of the first.
-- Short-lived TURN credentials issued per connection.
-- Revoking a machine.
-- Hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
-  machines, and cannot choose the agent's proxy target.
-
-## What is not built
-
-- **Signed releases start with v0.1.0.** What is published is on the
-  [releases page](https://github.com/lem-app/lem/releases); how a release is built, signed and
-  verified is in [`docs/release/README.md`](./docs/release/README.md). Installed with
-  `curl -fsSL https://lem.gg/install.sh | sh`, run at a terminal, a machine is installed, enrolled
-  to the hosted service, `https://app.lem.gg` (you approve the code and type `yes`; it then asks
-  whether to keep Lem running when you're not logged in, linger, where Enter means yes), and started in one run; for your own control plane add `-s -- --cp https://your.host`
-  ([`docs/operations/self-host.md`](./docs/operations/self-host.md)). Without a terminal it stops
-  after installing and prints the one command that finishes it.
-- No sharing: every resource is visible to its owner only. Also not built: workspaces,
-  Compose/OCI app installs, a CLI or local API beyond `lem enroll`, `lem agent run`, `lem status`
-  and `lem version`.
-- The agent runs on Linux and on Apple-silicon Macs (macOS 15 or later; see [macOS](#macos)).
-  Not tested on Safari or iOS. The peer-binding protocol has had no external review.
-
-The full list of open items is in
-[`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md#status-after-the-alpha-slice-2026-11-28).
+**Not yet:** sharing with other people, workspaces, Compose/OCI app installs, and a local API.
+Safari and iOS are untested, and the peer-binding protocol has had no external review. Open
+items are tracked in [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md).
 
 ## macOS
 
@@ -126,7 +124,8 @@ not, and its disk use.
   origins; agent resources and execution)
 - [Wire messages](./docs/protocol/messages.md)
 - [The BitBang fork: upstream pins and patch ledger](./docs/fork/UPSTREAM.md)
-- [Operating coturn](./docs/operations/coturn.md)
+- [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)
+- [Releases: building, signing, verifying](./docs/release/README.md)
 - [End-to-end harness](./e2e/README.md) · [Browser runtime harness](./web/tests-runtime/README.md)
 
 ## Contributing
