@@ -74,5 +74,5 @@ scripts/check-license-headers.sh
 
 ## Contribution requirements
 
-- [ ] I have signed the [CLA](../blob/main/CLA.md), or will when the CLA bot asks on this
+- [ ] I have signed the [CLA](../blob/main/CLA.md), or will when CLA Assistant asks on this
       pull request (once per contributor; see [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#contributor-license-agreement))

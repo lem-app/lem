@@ -48,14 +48,9 @@ code ship under the AGPL and under a commercial licence. You also confirm the wo
 contribute. The agreement is adapted from the Apache Software Foundation's Individual CLA, which
 many projects use.
 
-**How.** When you open your first pull request, the CLA bot comments on it. Reply with this exact
-comment:
-
-```
-I have read the CLA Document and I hereby sign the CLA
-```
-
-The check turns green, and your later pull requests pass without asking again. The bot checks
+**How.** When you open your first pull request, [CLA Assistant](https://cla-assistant.io) comments
+on it with a link. Follow it, sign in with GitHub and accept. The `license/cla` check turns green,
+and your later pull requests pass without asking again. CLA Assistant checks
 every commit author on the pull request, so the commit email must belong to your GitHub account
 (set it in GitHub's email settings or with `git config user.email`). If you contribute on behalf
 of your employer, or your employer owns what you write, check with them first and email
@@ -145,7 +140,7 @@ removes this checkout's containers, networks and images. Never run a global prun
 
 1. Push your branch to your fork and open a pull request against `main`.
 2. Fill in the template: what changed and why, the linked issue, and what you ran to test it.
-3. Sign the CLA if the bot asks.
+3. Sign the CLA if CLA Assistant asks.
 4. CI must pass, and a maintainer reviews it. Expect questions and requested changes.
 
 Keep a pull request to one change. Write commit messages that say what changed in the summary

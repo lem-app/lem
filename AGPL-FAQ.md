@@ -239,8 +239,8 @@ We can offer:
 **You do.** You keep the copyright in your contributions.
 
 Before your first pull request is merged you sign the [Contributor License Agreement](./CLA.md),
-adapted from the Apache Software Foundation's Individual CLA. You sign once, by a comment on the
-pull request. Under it you:
+adapted from the Apache Software Foundation's Individual CLA. You sign once, through the CLA
+Assistant link on your first pull request. Under it you:
 - grant the maintainer and recipients of Lem a permanent copyright licence to your contribution,
   including the right to sublicense it, and a licence to any of your patents it needs
 - confirm the contribution is yours to give

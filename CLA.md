@@ -13,15 +13,10 @@ does not change your rights to use your own Contributions for any other purpose.
 ## How to sign
 
 Open a pull request against [lem-app/lem](https://github.com/lem-app/lem). On your first one,
-the CLA bot asks you to sign. Post this exact comment on the pull request from the GitHub
-account that authored the commits:
-
-> I have read the CLA Document and I hereby sign the CLA
-
-That comment is your signature and is dated by GitHub. The bot records your GitHub username, user
-ID, the pull request number, the comment's ID and its date in a public file in this repository
-(`signatures/cla.json` on the `cla-signatures` branch). You sign once; the agreement covers your
-later Contributions too.
+[CLA Assistant](https://cla-assistant.io) comments with a link to sign. Follow it, sign in with
+the GitHub account that authored the commits, and accept the agreement. CLA Assistant records your
+GitHub username and the date; the version you accept there is this document. You sign once; the
+agreement covers your later Contributions too.
 
 ## Terms
 

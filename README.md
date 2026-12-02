@@ -139,8 +139,8 @@ not, and its disk use.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, by a
-comment on their first pull request, so Lem can keep offering commercial licences. New source
+See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, through
+the CLA Assistant link on their first pull request, so Lem can keep offering commercial licences. New source
 files need the SPDX header, and changes to imported BitBang files need a patch-ledger entry
 ([CLAUDE.md](./CLAUDE.md)).
 
