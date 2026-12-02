@@ -20,12 +20,19 @@
  * The chrome (names, state, path) is drawn here; nothing comes from a frame.
  * A pane's state card is drawn over its frame, in the same grid cell, so the
  * frame never moves for it either.
+ *
+ * Full screen (docs/adr/0003-implementation-notes.md §G): one tab fills the
+ * viewport, with no dashboard chrome but a small exit button, and where the
+ * browser offers element fullscreen the workspace element goes fullscreen
+ * too. Only the dashboard starts or ends it: no frame message can.
  */
 
 import {
   AppWindow,
   Columns2,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   RotateCw,
   Server,
   ShieldAlert,
@@ -35,11 +42,13 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Dot, type Tone } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import type { ConnSnapshot } from '@/runtime/connection';
+import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
+import { useKeyboardViewport } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -161,7 +170,7 @@ const chipTone: Record<Tone, string> = {
   grey: 'border-border bg-subtle text-secondary-foreground',
 };
 
-function PaneBar({ tab }: { tab: Tab }) {
+function PaneBar({ tab, onFull }: { tab: Tab; onFull: () => void }) {
   const s = useConn(tab);
   const Icon = kindIcon(tab);
   const t = tone(s);
@@ -189,6 +198,16 @@ function PaneBar({ tab }: { tab: Tab }) {
         </span>
       )}
       <span className="ml-auto flex shrink-0 gap-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={onFull}
+          aria-label={`Full screen: ${tab.resource.label}`}
+          title="Full screen: this pane fills the screen. Exit with the button at its top right."
+        >
+          <Maximize2 aria-hidden="true" />
+          <span className="max-sm:hidden">Full screen</span>
+        </Button>
         <Button
           size="xs"
           variant="ghost"
@@ -279,7 +298,7 @@ function PaneState({ tab, col }: { tab: Tab; col: 0 | 1 }) {
   );
 }
 
-function FrameSlot({ tab, pane }: { tab: Tab; pane: 0 | 1 | null }) {
+function FrameSlot({ tab, pane, bare }: { tab: Tab; pane: 0 | 1 | null; bare: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -288,7 +307,8 @@ function FrameSlot({ tab, pane }: { tab: Tab; pane: 0 | 1 | null }) {
   return (
     <div
       className={cn(
-        'row-start-2 flex min-h-0 flex-col overflow-hidden rounded-b-xl border border-t-0 border-border bg-surface',
+        'row-start-2 flex min-h-0 flex-col overflow-hidden bg-surface',
+        !bare && 'rounded-b-xl border border-t-0 border-border',
         pane === null ? 'hidden' : pane === 0 ? 'col-start-1' : 'col-start-2',
       )}
       data-testid={`slot-${tab.resource.ref.id}`}
@@ -321,20 +341,104 @@ function EmptyWorkspace() {
   );
 }
 
+/** The button that ends full screen: small, at the top right, over the pane. */
+function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
+  return (
+    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20">
+      <Button
+        size="icon-sm"
+        variant="outline"
+        className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
+        aria-label={`Exit full screen: ${tab.resource.label} on ${tab.machineAlias}`}
+        title="Exit full screen"
+        onClick={onExit}
+        data-testid="exit-full"
+      >
+        <Minimize2 aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
+
 export function WorkspaceView({ visible }: { visible: boolean }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
-  const paneOf = (id: string): 0 | 1 | null =>
-    view.panes[0] === id ? 0 : view.split && view.panes[1] === id ? 1 : null;
+  const section = useRef<HTMLElement>(null);
+  const layer = useMemo(() => new FullscreenLayer(document, keyboardLockOf(navigator)), []);
+  const browserFull = useSyncExternalStore(layer.subscribe, () => layer.active);
+  const kb = useKeyboardViewport();
+  const fullTab = view.full === null ? undefined : view.tabs.find((t) => t.id === view.full);
+  const full = visible && fullTab !== undefined;
+
+  // Full screen ends when the workspace is left (another page, sign-out)
+  // or its tab closes; browser fullscreen ends with it. Leaving browser
+  // fullscreen alone (Escape held, F11) keeps the pane full in the page.
+  useEffect(() => {
+    if (!visible) workspace.restore();
+  }, [visible, workspace]);
+  useEffect(() => {
+    if (!full) void layer.exit();
+  }, [full, layer]);
+
+  // The keys go back to the pane's frame on either change (the button that
+  // was pressed is gone), and a screen reader is told what happened.
+  const [said, setSaid] = useState('');
+  const was = useRef<string | null>(null);
+  useEffect(() => {
+    const before = was.current;
+    was.current = view.full;
+    if (before === view.full) return;
+    const t = view.tabs.find((x) => x.id === (view.full ?? before));
+    if (t !== undefined && t.host.el.isConnected) t.host.el.focus();
+    setSaid(
+      view.full !== null && t !== undefined
+        ? `${t.resource.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
+        : 'Full screen ended.',
+    );
+  }, [view.full, view.tabs]);
+
+  const enter = (tab: Tab) => {
+    // In the click's own task: the browser asks for a user activation.
+    if (section.current !== null) void layer.enter(section.current);
+    workspace.maximize(tab.id);
+  };
+  const exit = () => {
+    workspace.restore();
+    void layer.exit();
+  };
+
+  const paneOf = (id: string): 0 | 1 | null => {
+    if (full) return id === view.full ? 0 : null;
+    return view.panes[0] === id ? 0 : view.split && view.panes[1] === id ? 1 : null;
+  };
   const bars = [view.panes[0], view.split ? view.panes[1] : null] as const;
   const empty = view.tabs.length === 0;
   return (
     <section
-      className={cn('flex min-h-0 flex-1 flex-col gap-2', visible ? '' : 'hidden')}
+      ref={section}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col',
+        full
+          ? cn(
+              'fixed inset-0 z-40 gap-0',
+              'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+              fullTab.resource.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
+            )
+          : 'gap-2',
+        visible ? '' : 'hidden',
+      )}
+      // Safari on iOS: the keyboard covers the page, so full screen ends
+      // where the visible part of the page ends (lib/viewport.ts).
+      style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
       aria-label="Workspace"
+      data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
     >
+      {full && <ExitFull tab={fullTab} onExit={exit} />}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
       {empty && <EmptyWorkspace />}
-      <div className={cn('flex items-center gap-2', empty && 'hidden')}>
+      <div className={cn('flex items-center gap-2', (empty || full) && 'hidden')}>
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
           {view.tabs.map((t) => (
             <TabButton
@@ -359,8 +463,8 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       </div>
       <div
         className={cn(
-          'grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-x-3',
-          view.split ? 'grid-cols-2' : 'grid-cols-1',
+          'grid min-h-0 flex-1 grid-rows-[auto_1fr]',
+          view.split && !full ? 'grid-cols-2 gap-x-3' : 'grid-cols-1',
           empty && 'hidden',
         )}
       >
@@ -373,7 +477,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                 'row-start-1 rounded-t-xl border border-b-0 bg-surface',
                 i === 0 ? 'col-start-1' : 'col-start-2',
                 view.split && view.focus === i ? 'border-foreground/60' : 'border-border',
-                i === 1 && !view.split ? 'hidden' : '',
+                (i === 1 && !view.split) || full ? 'hidden' : '',
               )}
             >
               {view.split && (
@@ -392,7 +496,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                 </button>
               )}
               {tab ? (
-                <PaneBar tab={tab} />
+                <PaneBar tab={tab} onFull={() => enter(tab)} />
               ) : (
                 <p className="px-3 py-2 text-xs text-muted-foreground">Empty pane: choose a tab.</p>
               )}
@@ -400,12 +504,16 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
           );
         })}
         {view.tabs.map((t) => (
-          <FrameSlot key={t.id} tab={t} pane={paneOf(t.id)} />
+          <FrameSlot key={t.id} tab={t} pane={paneOf(t.id)} bare={full} />
         ))}
-        {bars.map((id, i) => {
-          const tab = view.tabs.find((t) => t.id === id);
-          return tab ? <PaneState key={`state-${tab.id}`} tab={tab} col={i === 0 ? 0 : 1} /> : null;
-        })}
+        {full ? (
+          <PaneState key={`state-${fullTab.id}`} tab={fullTab} col={0} />
+        ) : (
+          bars.map((id, i) => {
+            const tab = view.tabs.find((t) => t.id === id);
+            return tab ? <PaneState key={`state-${tab.id}`} tab={tab} col={i === 0 ? 0 : 1} /> : null;
+          })
+        )}
       </div>
     </section>
   );

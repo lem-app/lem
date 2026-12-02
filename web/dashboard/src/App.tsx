@@ -56,6 +56,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { navigate, useRoute } from '@/lib/router';
+import { useKeyboardViewport } from '@/lib/viewport';
 import { cn } from '@/lib/utils';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
@@ -281,6 +282,11 @@ function SignedIn({ lem }: { lem: Lem }) {
   const open = useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.tabs.length);
   const { user } = lem.session;
   const onWorkspace = route.name === 'workspace';
+  // A tab full screen: the header and the notices leave the page (and the
+  // tab order), and the workspace covers the viewport (WorkspaceView).
+  const full =
+    useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.full !== null) && onWorkspace;
+  const kb = useKeyboardViewport();
   const nav = (
     <>
       <NavLink path="/" current={route.name === 'machines' || route.name === 'machine'} icon={Server}>
@@ -309,9 +315,23 @@ function SignedIn({ lem }: { lem: Lem }) {
       {/* On the workspace the page is exactly the viewport: the header, the
           notices and the workspace stack in it, and the workspace takes what
           is left (min-h-0 down to the frame), so the terminal never runs
-          past the bottom and the page never scrolls. */}
-      <div className={cn('flex flex-col', onWorkspace ? 'h-dvh' : 'min-h-dvh')}>
-        <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
+          past the bottom and the page never scrolls. Safari on iOS: the
+          keyboard covers the page, so the workspace ends above it
+          (lib/viewport.ts). The safe-area insets keep it off the notch and
+          the home indicator (index.html: viewport-fit=cover). */}
+      <div
+        className={cn(
+          'flex flex-col pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+          onWorkspace ? 'h-dvh' : 'min-h-dvh',
+        )}
+        style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}
+      >
+        <header
+          className={cn(
+            'sticky top-0 z-30 border-b border-border bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75',
+            full && 'hidden',
+          )}
+        >
           <div className="flex h-14 items-center gap-3 px-3 md:gap-6 md:px-5">
             <a
               href="/"
@@ -367,7 +387,7 @@ function SignedIn({ lem }: { lem: Lem }) {
             onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-10',
           )}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl')}>
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
             <MachineNotices notices={lem.session.notices ?? []} />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
