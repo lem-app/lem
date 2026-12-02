@@ -152,8 +152,10 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 	}
 }
 
-// The fake shell: echo, and on "hostile" the O-13 payload. Every input is
-// logged, so a terminal that answered a title report would show it.
+// The fake shell: echo, on "hostile" the O-13 payload, and on "mouse" mouse
+// tracking on (X10 presses and releases, SGR-encoded), as a TUI such as herdr
+// turns it on. Every input is logged, so a terminal that answered a title
+// report would show it; a mouse report is logged and not echoed.
 func (s *session) termWrite(id uint32, text string) {
 	s.send(id, 0, append([]byte{1}, text...))
 }
@@ -166,6 +168,8 @@ const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\
 	"\x1b[21t" + // CSI 21 t: report the title
 	"\x1b[?2004h" + // bracketed paste on
 	"hostile done\r\n$ "
+
+const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
 func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) {
 	if flags&flagFIN != 0 || len(payload) < 1 {
@@ -181,6 +185,9 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	}
 	in := payload[1:]
 	logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": string(in)})
+	if strings.HasPrefix(string(in), "\x1b[<") || strings.HasPrefix(string(in), "\x1b[M") {
+		return
+	}
 	st.body.Write(in)
 	line := st.body.String()
 	echo := strings.ReplaceAll(string(in), "\r", "\r\n")
@@ -189,6 +196,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		st.body.Reset()
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
+			return
+		}
+		if cmd == "mouse" {
+			s.termWrite(id, echo+mouseOutput)
 			return
 		}
 		s.termWrite(id, echo+"$ ")

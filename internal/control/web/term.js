@@ -48,6 +48,15 @@
  * CSI u Shift+Enter would not do: tmux drops it unless the pane's program
  * asked for extended keys. Ctrl+Enter stays CR (xterm's), Ctrl+J is LF.
  *
+ * Right-click. While the program tracks the mouse (herdr, tmux with mouse
+ * on, vim with mouse=a), xterm 5.5.0 reports the right-button press and
+ * release to it but leaves the contextmenu event alone, so the browser's menu
+ * opened over the program's own. Then this file cancels the contextmenu
+ * event (menuToApp), as VS Code's and Windows Terminal's terminals do. With
+ * no tracking the menu is the browser's (paste and copy with the mouse), and
+ * Shift+right-click always gives it: xterm's override, as Shift also
+ * bypasses mouse reporting (off a Mac xterm sends no report with Shift).
+ *
  * Size. The grid fills the frame (term.css) and refits whenever the frame's
  * box changes (a ResizeObserver, so a dashboard layout change counts, not
  * only a window resize); xterm reports a changed size, and it goes to the
@@ -108,6 +117,15 @@ export function keyBytes(e) {
     if (e.isComposing || e.keyCode !== 13) return null;
     if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) return '\x1b\r';
     return null;
+}
+
+/**
+ * Whether a right-click's contextmenu event is the program's (cancelled, so
+ * the browser shows no menu): only while it tracks the mouse, and never with
+ * Shift. mode is xterm's term.modes.mouseTrackingMode.
+ */
+export function menuToApp(mode, e) {
+    return mode !== 'none' && !e.shiftKey;
 }
 
 function main() {
@@ -173,6 +191,12 @@ function main() {
         e.stopImmediatePropagation();
         term.paste(cleanPaste(text));
     }, true);
+
+    // Right-click: the program's while it tracks the mouse (xterm has sent it
+    // the press already); otherwise, and with Shift, the browser's.
+    el.addEventListener('contextmenu', (e) => {
+        if (menuToApp(term.modes.mouseTrackingMode, e)) e.preventDefault();
+    });
 
     let stream = null;   // { id, swsp }
     const send = (tag, bytes) => {

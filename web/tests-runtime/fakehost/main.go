@@ -23,8 +23,8 @@
 // ready) and serves, per stream:
 //
 //   - http/websocket: a hostile test app in process (testapp.go);
-//   - terminal: a fake shell that echoes, and prints hostile escapes on
-//     "hostile".
+//   - terminal: a fake shell that echoes, prints hostile escapes on
+//     "hostile" and turns mouse tracking on on "mouse".
 //
 // It runs a TURN server too, for relay-only tests. Every SYN, upstream
 // request and terminal input is logged and served on a test API (:8091) so

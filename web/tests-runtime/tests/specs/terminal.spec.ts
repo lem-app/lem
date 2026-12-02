@@ -165,6 +165,68 @@ test('Enter is CR; Shift+Enter and Alt+Enter are ESC CR; Ctrl+Enter is CR', asyn
   }
 });
 
+// Right-click. With mouse tracking on (herdr, tmux with mouse on, vim with
+// mouse=a), xterm 5.5.0 reports the press to the program but leaves the
+// contextmenu event alone, so the browser's menu opened over the program's
+// own. The menu is the program's then; with no tracking, or with Shift
+// (xterm's override: Shift also bypasses mouse reporting), it is the browser's.
+test.describe('right-click', () => {
+  /**
+   * Right-clicks the grid; whether the page cancelled the contextmenu event.
+   * Firefox does not dispatch it to the page on Shift+right-click (its menu
+   * opens regardless), so with Shift no event counts as not cancelled.
+   */
+  async function rightClick(page: Page, f: Frame, shift: boolean): Promise<boolean> {
+    await f.evaluate(() => {
+      const w = window as unknown as { __menus?: boolean[] };
+      if (w.__menus === undefined) {
+        w.__menus = [];
+        // Bubble phase on the window: after every listener in the frame.
+        window.addEventListener('contextmenu', (e) => w.__menus?.push(e.defaultPrevented));
+      }
+      w.__menus.length = 0;
+    });
+    await f.locator('.xterm-screen').click({ button: 'right', modifiers: shift ? ['Shift'] : [], position: { x: 60, y: 30 } });
+    const menus = () => f.evaluate(() => (window as unknown as { __menus: boolean[] }).__menus);
+    if (shift) await page.waitForTimeout(500);
+    else await expect.poll(async () => (await menus()).length).toBe(1);
+    const seen = await menus();
+    expect(seen.length).toBeLessThanOrEqual(1);
+    return seen[0] === true;
+  }
+
+  async function shell(page: Page): Promise<Frame> {
+    await signIn(page);
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await f.locator('.xterm').click();
+    await expect(f.locator('.xterm-rows')).toContainText('$');
+    return f;
+  }
+
+  test('without mouse tracking the menu is the browser\'s, and nothing reaches the shell', async ({ page }) => {
+    const f = await shell(page);
+    const t0 = Date.now();
+    expect(await rightClick(page, f, false), 'contextmenu cancelled with no mouse tracking').toBe(false);
+    await page.waitForTimeout(300);
+    expect(JSON.stringify(await typedSince(t0))).toBe('""');
+  });
+
+  test('with mouse tracking the press goes to the program and the browser menu is cancelled; Shift keeps the menu', async ({ page }) => {
+    const f = await shell(page);
+    await page.keyboard.type('mouse\r');
+    await expect(f.locator('.xterm-rows')).toContainText('mouse on');
+    let t0 = Date.now();
+    expect(await rightClick(page, f, false), 'the browser menu opened over a program tracking the mouse').toBe(true);
+    // SGR (1006): ESC [ < 2 ; col ; row M on the press, m on the release.
+    await expect.poll(() => typedSince(t0)).toMatch(/^\x1b\[<2;\d+;\d+M\x1b\[<2;\d+;\d+m$/);
+
+    t0 = Date.now();
+    expect(await rightClick(page, f, true), 'Shift+right-click did not give the browser menu').toBe(false);
+    expect(JSON.stringify(await typedSince(t0)), 'Shift+right-click reached the program').toBe('""');
+  });
+});
+
 /** The page, the frame and the grid, measured. */
 async function layout(page: Page, f: Frame) {
   const top = await page.evaluate(() => {
