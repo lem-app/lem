@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 1984 832">
+  <!-- Generator: Adobe Illustrator 29.8.1, SVG Export Plug-In . SVG Version: 2.1.1 Build 2)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: #fff;
+      }
+    </style>
+  </defs>
+  <polygon class="st0" points="0 832 512 832 512 320 256 320 256 0 0 0 0 832"/>
+  <polygon class="st0" points="1088 832 1088 576 832 576 832 512 1088 512 1088 320 832 320 832 256 1088 256 1088 0 576 0 576 832 1088 832"/>
+  <polygon class="st0" points="1152 832 1408 832 1408 256 1472 256 1472 832 1664 832 1664 256 1728 256 1728 832 1984 832 1984 0 1152 0 1152 832"/>
+</svg>
