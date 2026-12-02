@@ -21,7 +21,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanPaste, clipboardKey, keyBytes, safeLink } from '../term.js';
+import { cleanPaste, clipboardKey, keyBytes, menuToApp, safeLink } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
@@ -55,6 +55,15 @@ test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xt
     assert.equal(keyBytes({ ...key(13, { shiftKey: true }), isComposing: true }), null);
     assert.equal(keyBytes(key(229, { shiftKey: true })), null);
     assert.equal(keyBytes(key(86, { shiftKey: true })), null);
+});
+
+test('the context menu is the program\'s only while it tracks the mouse, and never with Shift', () => {
+    for (const mode of ['x10', 'vt200', 'drag', 'any']) {
+        assert.equal(menuToApp(mode, { shiftKey: false }), true, mode);
+        assert.equal(menuToApp(mode, { shiftKey: true }), false, mode);
+    }
+    assert.equal(menuToApp('none', { shiftKey: false }), false);
+    assert.equal(menuToApp('none', { shiftKey: true }), false);
 });
 
 test('safeLink opens http and https only', () => {
