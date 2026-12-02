@@ -8,17 +8,13 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/lem-app/lem/blob/main/CONTRIBUTING.md#-security-issues
-    about: Do not open a public issue. Email blake@lem.gg — we respond within 48 hours.
+    url: https://github.com/lem-app/lem/blob/main/SECURITY.md
+    about: Do not open a public issue. Email blake@lem.gg.
 
-  - name: Question or general discussion
-    url: https://github.com/lem-app/lem/discussions
-    about: Setup help, ideas, and anything that is not yet a concrete bug or request.
-
-  - name: Discord
+  - name: Questions and discussion
     url: https://discord.gg/xY4XXKJDZZ
-    about: Chat with the community and the maintainers.
+    about: Setup help, ideas, and anything that is not yet a concrete bug or request.
 
   - name: Contributing guide
     url: https://github.com/lem-app/lem/blob/main/CONTRIBUTING.md
-    about: Dev setup and coding standards.
+    about: Dev setup, coding standards and the CLA.

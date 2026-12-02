@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Repository-wide gate: the SPDX licence header on every source file. (There
-# is no DCO gate: the project has no outside contributors yet. How outside
-# contributions are licensed is decided before the first one is accepted.)
-# The Go module, the
+# Repository-wide gate: the SPDX licence header on every source file. Outside
+# contributions are covered by the CLA, checked by the CLA Assistant app
+# (cla-assistant.io). The Go module, the
 # dashboard, the runtime suite and the end-to-end harness have their own
 # workflows (go.yml, dashboard.yml, runtime-e2e.yml, e2e.yml).
 #
-# This workflow runs on every PR and push: it is the only check a docs-only
-# PR gets. The other workflows filter their `pull_request` runs by path (each
+# This workflow and the CLA Assistant check run on every PR: they are the
+# only checks a docs-only PR gets. The other workflows filter their `pull_request` runs by path (each
 # lists what its suite reads, its own file included); pushes to the trunk
 # always run everything. That is safe because no branch has required status
 # checks (the ruleset only blocks deletion and non-fast-forward pushes), so a
