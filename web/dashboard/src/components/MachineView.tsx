@@ -25,22 +25,15 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import { useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { useLem, useLoad } from '@/app-context';
-import {
-  appCreate,
-  appDelete,
-  awaitInventory,
-  listenerApproval,
-  runOperation,
-  terminalCreate,
-  terminalStop,
-  type ListenerApproval,
-} from '@/api/operations';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useLem } from '@/app-context';
+import { appDelete, awaitInventory, runOperation, terminalStop } from '@/api/operations';
 import type { AppItem, InventoryItem, OperationDoc, TerminalItem } from '@/api/types';
 import { WireError } from '@/api/wire';
-import { Dot, PageHeader, type Tone } from '@/components/brand';
-import { MachineStatus } from '@/components/MachineList';
+import { Dot, PageHeader } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
+import { MachineStatus } from '@/components/MachineRows';
+import { REACHABILITY, TERMINAL_TONE } from '@/components/ResourceCard';
 import { Button } from '@/components/ui/button';
 import {
   Alert,
@@ -50,32 +43,25 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  Input,
-  Label,
   Skeleton,
 } from '@/components/ui/card';
+import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
+import { openInWorkbench } from '@/lib/workbench';
 
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
 
 export function MachineView({ machineId }: { machineId: string }) {
   const { api, signaling, workspace } = useLem();
-  const [machines] = useLoad(() => api.machines(), 'machines');
-  const [res, reload] = useLoad(() => api.resources(machineId), `res:${machineId}`);
+  const inv = useInventory();
+  const dialogs = useDialogs();
+  const res = inv.resources[machineId];
   const [busy, setBusy] = useState<string | null>(null);
   // After an operation: the list is being re-read until it shows the
   // change ('refreshing'), or it never did ('stale'), and says so.
   const [listState, setListState] = useState<'refreshing' | 'stale' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [approval, setApproval] = useState<{
-    label: string;
-    port: number;
-    listener: ListenerApproval;
-  } | null>(null);
-  const [termLabel, setTermLabel] = useState('shell');
-  const [appLabel, setAppLabel] = useState('');
-  const [appPort, setAppPort] = useState('');
   const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
   // Stopping a terminal or deleting an app asks first, one at a time; a
   // cancelled question hands the focus back to the button that asked it.
@@ -93,18 +79,25 @@ export function MachineView({ machineId }: { machineId: string }) {
   };
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
 
-  const machine =
-    machines.state === 'ok' ? machines.value.machines.find((m) => m.machine_id === machineId) : undefined;
+  const machine = inv.machine(machineId);
   const alias = machine?.alias ?? machineId;
-  // An open given up because this sign-in ended meanwhile is no error.
   const openAndShow = (r: InventoryItem) =>
-    void workspace.open(machineId, alias, r).then(
-      () => navigate('/workspace'),
-      (e: unknown) => {
-        if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
-      },
-    );
+    void openInWorkbench(workspace, { machine_id: machineId, alias }, r);
   const revoked = machine?.status === 'revoked';
+  // Not in the list: perhaps enrolled since it was read. It is read once
+  // more before the page says there is no such machine.
+  const [lookedUp, setLookedUp] = useState(false);
+  const listed = inv.machines.state === 'ok';
+  const { reload } = inv;
+  useEffect(() => {
+    if (!listed || machine !== undefined || lookedUp) return;
+    let live = true;
+    void reload().finally(() => live && setLookedUp(true));
+    return () => {
+      live = false;
+    };
+  }, [listed, machine, lookedUp, reload]);
+  const unknown = listed && machine === undefined && lookedUp;
 
   // Removing a machine is final (ADR-0002 §11): the confirmation names it.
   // A live session suffices (ADR-0007 §3.3): containment stays one click away.
@@ -114,7 +107,8 @@ export function MachineView({ machineId }: { machineId: string }) {
     try {
       await api.revokeMachine(machineId);
       setRemoving(null);
-      navigate('/');
+      void inv.reload();
+      navigate('/machines');
     } catch (e) {
       setRemoving(null);
       setError(e instanceof Error ? e.message : 'Failed.');
@@ -130,13 +124,10 @@ export function MachineView({ machineId }: { machineId: string }) {
         setListState('refreshing');
         const fresh = await awaitInventory(api, machineId, doc, out.target);
         setListState(fresh ? null : 'stale');
-        reload();
+        await inv.reloadMachine(machineId);
         return true;
       }
-      const l = doc.kind === 'app.create' ? listenerApproval(out.error) : null;
-      if (l !== null && doc.kind === 'app.create')
-        setApproval({ label: doc.args.label, port: doc.args.port, listener: l });
-      else setError(out.error.message);
+      setError(out.error.message);
       return false;
     } catch (e) {
       setError(
@@ -148,31 +139,9 @@ export function MachineView({ machineId }: { machineId: string }) {
     }
   }
 
-  const createTerminal = (e: FormEvent) => {
-    e.preventDefault();
-    void run('terminal', terminalCreate(machineId, termLabel.trim()));
-  };
-  const publish = (e: FormEvent) => {
-    e.preventDefault();
-    const port = Number(appPort);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setError('The port must be a number from 1 to 65535.');
-      return;
-    }
-    setApproval(null);
-    void run('app', appCreate(machineId, appLabel.trim(), port)).then((ok) => ok && setAppLabel(''));
-  };
-  const approve = () => {
-    if (approval === null) return;
-    const uid = approval.listener === 'none' ? 'none' : approval.listener.uid;
-    const { label, port } = approval;
-    setApproval(null);
-    // A new document with a new key (ADR-0004 §4.2).
-    void run('app', appCreate(machineId, label, port, uid));
-  };
-
-  const terminals = res.state === 'ok' ? res.value.resources.filter(isTerminal) : [];
-  const apps = res.state === 'ok' ? res.value.resources.filter(isApp) : [];
+  const terminals = res?.state === 'ok' ? res.value.resources.filter(isTerminal) : [];
+  const apps = res?.state === 'ok' ? res.value.resources.filter(isApp) : [];
+  const loading = !revoked && !unknown && (res === undefined || res.state === 'loading');
 
   return (
     <div className="flex flex-col gap-6">
@@ -184,11 +153,11 @@ export function MachineView({ machineId }: { machineId: string }) {
       )}
       <div className="flex flex-col gap-3">
         <a
-          href="/"
+          href="/machines"
           className="inline-flex items-center gap-1.5 self-start rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(e) => {
             e.preventDefault();
-            navigate('/');
+            navigate('/machines');
           }}
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
@@ -204,13 +173,13 @@ export function MachineView({ machineId }: { machineId: string }) {
                 size="sm"
                 onClick={() => {
                   setListState(null);
-                  reload();
+                  void inv.reload();
                 }}
               >
                 <RefreshCw aria-hidden="true" />
                 Refresh
               </Button>
-              {!revoked && removing === null && (
+              {!revoked && !unknown && removing === null && (
                 <Button variant="destructive-outline" size="sm" onClick={() => setRemoving('ask')}>
                   <Trash2 aria-hidden="true" />
                   Remove machine
@@ -225,6 +194,7 @@ export function MachineView({ machineId }: { machineId: string }) {
           This machine was removed. Its agent stopped, and it can only come back by enrolling again.
         </Alert>
       )}
+      {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
       {(removing === 'ask' || removing === 'busy') && (
         <Alert variant="destructive" icon={Trash2} role="alertdialog" aria-label={`Remove ${alias}`}>
           <p className="font-medium">
@@ -268,21 +238,26 @@ export function MachineView({ machineId }: { machineId: string }) {
           again.
         </Alert>
       )}
-      {res.state === 'loading' && (
+      {loading && (
         <div className="grid gap-6 lg:grid-cols-2" role="status" aria-label="Loading">
           <Skeleton className="h-56 rounded-xl" />
           <Skeleton className="h-56 rounded-xl" />
         </div>
       )}
-      {res.state === 'error' && (
+      {res?.state === 'error' && (
         <Alert variant="destructive">
           <p>{res.message}</p>
-          <Button size="xs" variant="destructive-outline" className="mt-2" onClick={reload}>
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            className="mt-2"
+            onClick={() => void inv.reloadMachine(machineId)}
+          >
             Try again
           </Button>
         </Alert>
       )}
-      {res.state === 'ok' && (
+      {res?.state === 'ok' && (
         <>
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <Card>
@@ -291,6 +266,16 @@ export function MachineView({ machineId }: { machineId: string }) {
                 title="Terminals"
                 count={terminals.length}
                 hint="Shells on this machine. They keep running when you close the tab."
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => dialogs.open({ kind: 'terminal', machineId })}
+                  >
+                    <Plus aria-hidden="true" />
+                    New terminal
+                  </Button>
+                }
               />
               <CardContent className="flex flex-col gap-4">
                 <ul className="flex flex-col divide-y divide-border" aria-label="Terminals">
@@ -347,28 +332,6 @@ export function MachineView({ machineId }: { machineId: string }) {
                   ))}
                 </ul>
                 {terminals.length === 0 && <p className="text-sm text-muted-foreground">No terminals yet.</p>}
-                <form
-                  className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-subtle p-3"
-                  onSubmit={createTerminal}
-                >
-                  <div className="flex min-w-40 flex-1 flex-col gap-1.5">
-                    <Label htmlFor="term-label">New terminal</Label>
-                    <Input
-                      id="term-label"
-                      value={termLabel}
-                      maxLength={64}
-                      onChange={(e) => setTermLabel(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" variant="outline" disabled={busy !== null || termLabel.trim() === ''}>
-                    {busy === 'terminal' ? (
-                      <LoaderCircle className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Plus aria-hidden="true" />
-                    )}
-                    {busy === 'terminal' ? 'Creating…' : 'Create terminal'}
-                  </Button>
-                </form>
               </CardContent>
             </Card>
             <Card>
@@ -377,6 +340,16 @@ export function MachineView({ machineId }: { machineId: string }) {
                 title="Apps"
                 count={apps.length}
                 hint="Web apps listening on this machine's loopback, each opened on its own isolated origin."
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => dialogs.open({ kind: 'app', machineId })}
+                  >
+                    <Plus aria-hidden="true" />
+                    Connect app
+                  </Button>
+                }
               />
               <CardContent className="flex flex-col gap-4">
                 <ul className="flex flex-col divide-y divide-border" aria-label="Apps">
@@ -434,65 +407,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                     </li>
                   ))}
                 </ul>
-                {apps.length === 0 && <p className="text-sm text-muted-foreground">No apps published yet.</p>}
-                {approval !== null && (
-                  <Alert variant="warning">
-                    <p className="font-medium">Check who serves port {approval.port}</p>
-                    <p className="mt-1">
-                      Port {approval.port} on this machine is served by{' '}
-                      {approval.listener === 'none'
-                        ? 'no listener the agent can identify (for example a Docker port forward)'
-                        : `another user, UID ${approval.listener.uid}${approval.listener.user ? ` (${approval.listener.user})` : ''}`}
-                      . Publishing it sends your requests, cookies included, to that program.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={approve}>
-                        Publish anyway
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => setApproval(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </Alert>
-                )}
-                <form
-                  className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-subtle p-3"
-                  onSubmit={publish}
-                >
-                  <div className="flex min-w-36 flex-1 flex-col gap-1.5">
-                    <Label htmlFor="app-label">App name</Label>
-                    <Input
-                      id="app-label"
-                      value={appLabel}
-                      maxLength={64}
-                      placeholder="e.g. Open WebUI"
-                      onChange={(e) => setAppLabel(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex w-28 flex-col gap-1.5">
-                    <Label htmlFor="app-port">Loopback port</Label>
-                    <Input
-                      id="app-port"
-                      inputMode="numeric"
-                      value={appPort}
-                      placeholder="8080"
-                      className="font-mono"
-                      onChange={(e) => setAppPort(e.target.value)}
-                    />
-                  </div>
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    disabled={busy !== null || appLabel.trim() === '' || appPort === ''}
-                  >
-                    {busy === 'app' ? (
-                      <LoaderCircle className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Plus aria-hidden="true" />
-                    )}
-                    {busy === 'app' ? 'Publishing…' : 'Publish app'}
-                  </Button>
-                </form>
+                {apps.length === 0 && <p className="text-sm text-muted-foreground">No apps connected yet.</p>}
               </CardContent>
             </Card>
           </div>
@@ -506,22 +421,6 @@ export function MachineView({ machineId }: { machineId: string }) {
     </div>
   );
 }
-
-const TERMINAL_TONE: Record<TerminalItem['state'], Tone> = {
-  starting: 'amber',
-  running: 'green',
-  stopping: 'amber',
-  stopped: 'grey',
-  exited: 'grey',
-  lost: 'red',
-  failed: 'red',
-};
-
-const REACHABILITY: Record<AppItem['reachability'], string> = {
-  reachable: 'reachable',
-  unreachable: 'not reachable',
-  foreign_listener: 'served by another user',
-};
 
 /**
  * The "are you sure" for one row, in the style of "Remove machine": it names
@@ -576,11 +475,13 @@ function SectionHeader({
   title,
   count,
   hint,
+  action,
 }: {
   icon: LucideIcon;
   title: string;
   count: number;
   hint: string;
+  action?: ReactNode;
 }) {
   return (
     <CardHeader className="flex-row items-start gap-3">
@@ -590,13 +491,14 @@ function SectionHeader({
       >
         <Icon className="size-4" />
       </span>
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <CardTitle className="flex items-center gap-2">
           {title}
           {count > 0 && <Badge variant="muted">{count}</Badge>}
         </CardTitle>
         <CardDescription className="text-xs">{hint}</CardDescription>
       </div>
+      {action}
     </CardHeader>
   );
 }

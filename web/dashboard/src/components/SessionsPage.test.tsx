@@ -172,7 +172,7 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
     history.replaceState(null, '', '/');
     banner([REKEYED]);
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    expect(location.pathname).toBe('/sessions');
+    expect(location.pathname).toBe('/settings');
   });
 
   it('is absent when there is nothing to show', () => {

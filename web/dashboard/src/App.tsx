@@ -20,44 +20,17 @@
  * every terminal and app is a frame on its own origin.
  */
 
-import {
-  ArrowLeft,
-  KeyRound,
-  LoaderCircle,
-  LogIn,
-  LogOut,
-  PanelsTopLeft,
-  Plus,
-  RotateCw,
-  Server,
-  type LucideIcon,
-} from 'lucide-react';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react';
+import { LoaderCircle, LogIn, RotateCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
-import { LemContext, type Lem } from '@/app-context';
-import { Eyebrow, LemLogo } from '@/components/brand';
-import { EnrollPage } from '@/components/EnrollPage';
-import { MachineList } from '@/components/MachineList';
-import { MachineView } from '@/components/MachineView';
-import { MachineNotices } from '@/components/MachineNotices';
-import { SessionsPage } from '@/components/SessionsPage';
-import { WorkspaceView } from '@/components/WorkspaceView';
+import { LemLogo } from '@/components/brand';
+import { AppShell } from '@/components/shell/AppShell';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
-import { navigate, useRoute } from '@/lib/router';
-import { useKeyboardViewport } from '@/lib/viewport';
-import { cn } from '@/lib/utils';
+import { navigate } from '@/lib/router';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
@@ -235,190 +208,6 @@ function SignedOutNotices({ notice, pending, left }: { notice?: string; pending:
         </Alert>
       )}
     </>
-  );
-}
-
-function NavLink({
-  path,
-  current,
-  icon: Icon,
-  children,
-}: {
-  path: string;
-  current: boolean;
-  icon: LucideIcon;
-  children: ReactNode;
-}) {
-  return (
-    <a
-      href={path}
-      aria-current={current ? 'page' : undefined}
-      className={cn(
-        'relative inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted hover:text-foreground',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        current &&
-          'bg-muted text-foreground after:absolute after:inset-x-3 after:-bottom-[7px] after:h-0.5 after:rounded-full after:bg-brand md:after:-bottom-[11px]',
-      )}
-      onClick={(e) => {
-        e.preventDefault();
-        navigate(path);
-      }}
-    >
-      <Icon className="size-4 shrink-0 max-sm:hidden" aria-hidden="true" />
-      {children}
-    </a>
-  );
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0]?.[0] ?? '?';
-  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
-  return (first + last).toUpperCase();
-}
-
-function SignedIn({ lem }: { lem: Lem }) {
-  const route = useRoute();
-  const open = useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.tabs.length);
-  const { user } = lem.session;
-  const onWorkspace = route.name === 'workspace';
-  // A tab full screen: the header and the notices leave the page (and the
-  // tab order), and the workspace covers the viewport (WorkspaceView).
-  const full =
-    useSyncExternalStore(lem.workspace.subscribe, () => lem.workspace.snapshot.full !== null) && onWorkspace;
-  const kb = useKeyboardViewport();
-  const nav = (
-    <>
-      <NavLink path="/" current={route.name === 'machines' || route.name === 'machine'} icon={Server}>
-        Machines
-      </NavLink>
-      <NavLink path="/workspace" current={onWorkspace} icon={PanelsTopLeft}>
-        Workspace
-        {open > 0 && (
-          <span className="rounded-full bg-foreground px-1.5 text-[11px] leading-4 font-semibold text-background tabular-nums">
-            <span className="sr-only">(</span>
-            {open}
-            <span className="sr-only"> open)</span>
-          </span>
-        )}
-      </NavLink>
-      <NavLink path="/enroll" current={route.name === 'enroll'} icon={Plus}>
-        Add machine
-      </NavLink>
-      <NavLink path="/sessions" current={route.name === 'sessions'} icon={KeyRound}>
-        Sign-ins
-      </NavLink>
-    </>
-  );
-  return (
-    <LemContext.Provider value={lem}>
-      {/* On the workspace the page is exactly the viewport: the header, the
-          notices and the workspace stack in it, and the workspace takes what
-          is left (min-h-0 down to the frame), so the terminal never runs
-          past the bottom and the page never scrolls. Safari on iOS: the
-          keyboard covers the page, so the workspace ends above it
-          (lib/viewport.ts). The safe-area insets keep it off the notch and
-          the home indicator (index.html: viewport-fit=cover). */}
-      <div
-        className={cn(
-          'flex flex-col pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
-          onWorkspace ? 'h-dvh' : 'min-h-dvh',
-        )}
-        style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}
-      >
-        <header
-          className={cn(
-            'sticky top-0 z-30 border-b border-border bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75',
-            full && 'hidden',
-          )}
-        >
-          <div className="flex h-14 items-center gap-3 px-3 md:gap-6 md:px-5">
-            <a
-              href="/"
-              className="flex shrink-0 items-center rounded-md p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/');
-              }}
-            >
-              <LemLogo className="h-[18px]" />
-            </a>
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
-              {nav}
-            </nav>
-            <div className="ml-auto flex min-w-0 items-center gap-2">
-              <div className="flex min-w-0 items-center gap-2.5" title={user.email ?? user.name}>
-                <span
-                  aria-hidden="true"
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground"
-                >
-                  {initials(user.name)}
-                </span>
-                {/* One text, "Name (email)", shown on two lines; read out on every width. */}
-                <span className="flex min-w-0 flex-col leading-tight max-lg:sr-only">
-                  <span className="truncate text-sm font-medium">
-                    {user.name}
-                    {user.email !== undefined && <span className="sr-only"> (</span>}
-                  </span>
-                  {user.email !== undefined && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {user.email}
-                      <span className="sr-only">)</span>
-                    </span>
-                  )}
-                </span>
-              </div>
-              <Button size="sm" variant="ghost" onClick={lem.signOut}>
-                <LogOut aria-hidden="true" />
-                <span className="max-sm:sr-only">Sign out</span>
-              </Button>
-            </div>
-          </div>
-          <nav
-            className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden"
-            aria-label="Main"
-          >
-            {nav}
-          </nav>
-        </header>
-        <main
-          className={cn(
-            'flex flex-1 flex-col',
-            onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-10',
-          )}
-        >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
-            <MachineNotices notices={lem.session.notices ?? []} more={lem.session.notices_more === true} />
-          </div>
-          <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
-            {route.name === 'machines' && <MachineList />}
-            {route.name === 'machine' && <MachineView machineId={route.machineId} />}
-            {route.name === 'enroll' && <EnrollPage />}
-            {route.name === 'sessions' && <SessionsPage />}
-            {route.name === 'not-found' && <NotFound />}
-          </div>
-          <WorkspaceView visible={onWorkspace} />
-        </main>
-      </div>
-    </LemContext.Provider>
-  );
-}
-
-function NotFound() {
-  return (
-    <Card className="mx-auto max-w-md">
-      <CardHeader className="items-center p-8 pb-2 text-center">
-        <Eyebrow>404</Eyebrow>
-        <CardTitle className="text-xl">Nothing here</CardTitle>
-        <CardDescription>This address is not a page of Lem.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex justify-center p-8 pt-4">
-        <Button variant="outline" onClick={() => navigate('/')}>
-          <ArrowLeft aria-hidden="true" />
-          Back to machines
-        </Button>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -605,7 +394,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       />
     );
   return (
-    <SignedIn
+    <AppShell
       lem={{
         cfg,
         api,

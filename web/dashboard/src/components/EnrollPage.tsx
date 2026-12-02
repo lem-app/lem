@@ -447,7 +447,7 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
         </div>
       )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row">
-        <Button variant="outline" onClick={() => navigate('/')}>
+        <Button variant="outline" onClick={() => navigate('/machines')}>
           Back to machines
         </Button>
         {join.name === 'connected' && (

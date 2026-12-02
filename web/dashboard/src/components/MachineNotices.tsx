@@ -125,7 +125,7 @@ export function MachineNotices({ notices, more = false }: { notices: MachineNoti
           {failed && <span className="text-amber-900"> Could not dismiss; try again.</span>}
         </p>
         <div className="flex shrink-0 gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => navigate('/sessions')}>
+          <Button size="xs" variant="outline" onClick={() => navigate('/settings')}>
             Review
           </Button>
           <Button size="xs" variant="ghost" disabled={busy} onClick={dismiss}>

@@ -13,12 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LemContext, type Lem } from '@/app-context';
-import type { Api } from '@/api/client';
 import { runOperation } from '@/api/operations';
 import type { AppItem, OperationDoc, TerminalItem } from '@/api/types';
+import { list, machine, renderSignedIn } from '@/test-utils';
 import { MachineView } from './MachineView';
 
 // Only the round trip to the machine is replaced; the documents are real.
@@ -48,19 +47,12 @@ const APP: AppItem = {
 };
 
 function renderView() {
-  const api = {
-    machines: async () => ({
-      machines: [{ machine_id: 'm_1', alias: 'alpha', status: 'active', online: true, key_version: 1 }],
-    }),
-    resources: async () => ({ resources: [TERMINAL, APP], unknown: [] }),
-  } as unknown as Api;
-  const workspace = { subscribe: () => () => {}, snapshot: { waiting: 0 }, open: async () => {} };
-  const lem = { api, signaling: {}, workspace } as unknown as Lem;
-  return render(
-    <LemContext.Provider value={lem}>
-      <MachineView machineId="m_1" />
-    </LemContext.Provider>,
-  );
+  return renderSignedIn(<MachineView machineId="m_1" />, {
+    api: {
+      machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+      resources: async (id: string) => list(id, [TERMINAL, APP]),
+    },
+  });
 }
 
 const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
@@ -130,6 +122,52 @@ describe('stopping a terminal and deleting an app ask first', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.activeElement).toBe(within(await row('Apps')).getByRole('button', { name: 'Delete' }));
+    expect(docs()).toEqual([]);
+  });
+});
+
+describe('a machine not in the list', () => {
+  it('is looked up once more (just enrolled) before the page says there is none', async () => {
+    let machines = [machine('m_1', 'alpha')];
+    const { store } = renderSignedIn(<MachineView machineId="m_2" />, {
+      api: {
+        machines: async () => {
+          const out = { machines };
+          machines = [machine('m_1', 'alpha'), machine('m_2', 'fresh')];
+          return out;
+        },
+        resources: async (id: string) => list(id, [TERMINAL]),
+      },
+    });
+    expect(await screen.findByRole('heading', { name: 'fresh' })).toBeTruthy();
+    expect(await screen.findByRole('list', { name: 'Terminals' })).toBeTruthy();
+    expect(screen.queryByText('There is no such machine in your account.')).toBeNull();
+    expect(store.getSnapshot().active).toHaveLength(2);
+  });
+
+  it('says so when it is still not there', async () => {
+    renderSignedIn(<MachineView machineId="m_9" />, {
+      api: {
+        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+        resources: async (id: string) => list(id, []),
+      },
+    });
+    expect(await screen.findByText('There is no such machine in your account.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove machine' })).toBeNull();
+  });
+});
+
+describe('creating from the machine page', () => {
+  it('New terminal and Connect app open their dialogs, run on this machine', async () => {
+    renderView();
+    await screen.findByRole('list', { name: 'Terminals' });
+    fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
+    const terminal = screen.getByRole('dialog', { name: 'New terminal' });
+    expect((within(terminal).getByLabelText('Run on') as HTMLSelectElement).value).toBe('m_1');
+    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }));
+    expect(screen.queryByRole('dialog', { name: 'New terminal' })).toBeNull();
+    const app = screen.getByRole('dialog', { name: 'Connect an app' });
+    expect((within(app).getByLabelText('Run on') as HTMLSelectElement).value).toBe('m_1');
     expect(docs()).toEqual([]);
   });
 });

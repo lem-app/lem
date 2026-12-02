@@ -332,7 +332,7 @@ function EmptyWorkspace() {
         <p className="text-sm text-muted-foreground">
           Open a terminal or an app from one of your machines, and it shows here as a tab.
         </p>
-        <Button variant="outline" onClick={() => navigate('/')}>
+        <Button variant="outline" onClick={() => navigate('/machines')}>
           <Server aria-hidden="true" />
           Go to machines
         </Button>
@@ -430,7 +430,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       // Safari on iOS: the keyboard covers the page, so full screen ends
       // where the visible part of the page ends (lib/viewport.ts).
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
-      aria-label="Workspace"
+      aria-label="Workbench"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
     >
       {full && <ExitFull tab={fullTab} onExit={exit} />}

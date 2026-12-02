@@ -13,24 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LemContext, type Lem } from '@/app-context';
-import type { Api } from '@/api/client';
+import type { Lem } from '@/app-context';
+import { list, machine, renderSignedIn } from '@/test-utils';
 import { MachineList } from './MachineList';
 
 const INSTALL = 'curl -fsSL https://get.lem.test/install.sh | sh';
 
 function renderWith(installCommand: string | null) {
-  const lem = {
-    cfg: { installCommand },
-    api: { machines: async () => ({ machines: [] }), relayUsage: async () => null } as unknown as Api,
-  } as unknown as Lem;
-  return render(
-    <LemContext.Provider value={lem}>
-      <MachineList />
-    </LemContext.Provider>,
-  );
+  return renderSignedIn(<MachineList />, {
+    api: { machines: async () => ({ machines: [] }), resources: async () => list('m_1', []) },
+    lem: { cfg: { installCommand } as Lem['cfg'] },
+  });
 }
 
 afterEach(() => {
@@ -60,5 +55,27 @@ describe('no machines yet', () => {
     await screen.findByText('Add your first machine');
     expect(screen.getByText('On the machine, install the Lem agent')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'I have a code' })).toBeTruthy();
+  });
+});
+
+describe('the machine list', () => {
+  it('names each machine and its state; a row leads to its page', async () => {
+    renderSignedIn(<MachineList />, {
+      api: {
+        machines: async () => ({
+          machines: [machine('m_1', 'alpha'), machine('m_2', 'beta', { online: false })],
+        }),
+        resources: async (id: string) => list(id, []),
+      },
+    });
+    const rows = within(await screen.findByRole('list', { name: 'Machines' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('alpha');
+    expect(rows[0]?.textContent).toContain('online');
+    expect(rows[1]?.textContent).toContain('beta');
+    expect(rows[1]?.textContent).toContain('offline');
+    expect(screen.getByRole('button', { name: 'Add machine' })).toBeTruthy();
+    fireEvent.click(within(rows[1] as HTMLElement).getByRole('link'));
+    expect(location.pathname).toBe('/machines/m_2');
   });
 });

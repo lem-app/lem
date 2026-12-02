@@ -20,7 +20,7 @@ import { Alert } from '@/components/ui/card';
 const GB = 1_000_000_000;
 
 /** Bytes as GB with one decimal, or none when whole: "3.2", "20". */
-function gb(n: number): string {
+export function gb(n: number): string {
   const v = Math.floor((n / GB) * 10) / 10;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
