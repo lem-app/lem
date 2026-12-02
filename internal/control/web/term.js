@@ -51,7 +51,9 @@
  * Size. The grid fills the frame (term.css) and refits whenever the frame's
  * box changes (a ResizeObserver, so a dashboard layout change counts, not
  * only a window resize); xterm reports a changed size, and it goes to the
- * host as a resize. A zero-sized box (a hidden pane) is not a size.
+ * host as a resize. A zero-sized box (a hidden pane) is not a size. Full
+ * screen is the dashboard's alone (its own element, not this frame), and
+ * reaches this frame only as a new box size.
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
@@ -197,6 +199,9 @@ function main() {
     }).observe(el);
     document.fonts?.ready.then(refit);
     el.addEventListener('click', () => term.focus());
+    // The dashboard hands the keys back with iframe.focus() as a pane goes
+    // full screen or comes back: they go to the grid, not to the body.
+    window.addEventListener('focus', () => term.focus());
 
     const frame = new ResourceFrame({
         kind: 'terminal',
