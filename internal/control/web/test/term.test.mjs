@@ -21,7 +21,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanPaste, clipboardKey, safeLink } from '../term.js';
+import { cleanPaste, clipboardKey, keyBytes, safeLink } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
@@ -42,6 +42,19 @@ test('Ctrl+C copies only with a selection, off a Mac; otherwise it is ^C', () =>
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: false, selection: false }), null);
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: true, selection: true }), null);
     assert.equal(clipboardKey(key(67), { mac: false, selection: true }), null);
+});
+
+test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xterm', () => {
+    assert.equal(keyBytes(key(13, { shiftKey: true })), '\x1b\r');
+    assert.equal(keyBytes(key(13)), null);
+    assert.equal(keyBytes(key(13, { altKey: true })), null);
+    assert.equal(keyBytes(key(13, { ctrlKey: true })), null);
+    assert.equal(keyBytes(key(13, { metaKey: true })), null);
+    assert.equal(keyBytes(key(13, { shiftKey: true, ctrlKey: true })), null);
+    assert.equal(keyBytes(key(13, { shiftKey: true, altKey: true })), null);
+    assert.equal(keyBytes({ ...key(13, { shiftKey: true }), isComposing: true }), null);
+    assert.equal(keyBytes(key(229, { shiftKey: true })), null);
+    assert.equal(keyBytes(key(86, { shiftKey: true })), null);
 });
 
 test('safeLink opens http and https only', () => {

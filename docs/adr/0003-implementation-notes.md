@@ -88,6 +88,16 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   leaves Ctrl+V to the browser off a Mac (`attachCustomKeyEventHandler`), and Ctrl+C while text is
   selected, which copies and clears the selection (Windows Terminal's rule). `terminal.spec.ts`
   presses each key against the real clipboard on Chromium.
+- **xterm 5.5.0 sends a bare CR for Enter, Shift+Enter and Ctrl+Enter** (`lib/xterm.js`,
+  `evaluateKeyboardEvent` case 13: `altKey ? ESC CR : CR`), so Shift+Enter submitted in Claude Code
+  instead of adding a line. `term.js` sends ESC CR for Shift+Enter (not during an IME composition),
+  the sequence Claude Code's `/terminal-setup` binds in VS Code. Checked against tmux 3.3a with Lem's
+  `tmux.conf`: ESC CR reaches the pane unchanged; a CSI u `ESC[13;2u` (or `ESC[27;2;13~`) reaches it
+  only when the pane's program asked for modifyOtherKeys or `extended-keys` is `always`, and is
+  dropped otherwise, so `tmux.conf` is unchanged. herdr re-encodes keys and needs 0.9.3 or later
+  for an ESC-prefixed Shift+Enter (its #4751). Ctrl+Enter stays CR. xterm's kitty keyboard
+  protocol (`vtExtensions.kittyKeyboard`) is on its 6.1 betas only; tmux does not relay it anyway.
+  `terminal.spec.ts` checks the bytes of each Enter at the fake host.
 - **The fit addon sizes the grid to its parent's computed box**, padding included under
   `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
   The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner
