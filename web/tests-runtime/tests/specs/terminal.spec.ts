@@ -151,6 +151,20 @@ test.describe('keyboard paste and copy', () => {
   });
 });
 
+// xterm 5.5.0 sends a bare CR for Enter, Shift+Enter and Ctrl+Enter alike;
+// Shift+Enter is ESC CR here, as Alt+Enter is in xterm, which tmux passes to
+// the program in the pane (a newline in Claude Code, codex and others).
+test('Enter is CR; Shift+Enter and Alt+Enter are ESC CR; Ctrl+Enter is CR', async ({ page }) => {
+  await hostile(page);
+  for (const [keys, bytes] of [['Enter', '\r'], ['Shift+Enter', '\x1b\r'], ['Alt+Enter', '\x1b\r'], ['Control+Enter', '\r']] as const) {
+    const t0 = Date.now();
+    await page.keyboard.press(keys);
+    await expect.poll(() => typedSince(t0), { message: keys }).not.toBe('');
+    await page.waitForTimeout(300);
+    expect(JSON.stringify(await typedSince(t0)), keys).toBe(JSON.stringify(bytes));
+  }
+});
+
 /** The page, the frame and the grid, measured. */
 async function layout(page: Page, f: Frame) {
   const top = await page.evaluate(() => {

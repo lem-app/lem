@@ -40,6 +40,14 @@
  * selected: then it copies the selection and clears it, so the next Ctrl+C
  * interrupts (Windows Terminal's rule). Cmd+C copies on a Mac.
  *
+ * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
+ * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
+ * Claude Code's /terminal-setup binds Shift+Enter to in VS Code (also
+ * xterm.js), and tmux passes it to the pane as M-Enter whatever its
+ * extended-keys setting: a newline in Claude Code and similar prompts. A
+ * CSI u Shift+Enter would not do: tmux drops it unless the pane's program
+ * asked for extended keys. Ctrl+Enter stays CR (xterm's), Ctrl+J is LF.
+ *
  * Size. The grid fills the frame (term.css) and refits whenever the frame's
  * box changes (a ResizeObserver, so a dashboard layout change counts, not
  * only a window resize); xterm reports a changed size, and it goes to the
@@ -89,6 +97,19 @@ export function clipboardKey(e, { mac, selection }) {
     return null;
 }
 
+/**
+ * What a key sends that xterm 5.5.0 would not, or null for xterm's own.
+ * Shift+Enter is ESC CR, what Alt+Enter already sends: xterm sends a bare CR
+ * for Enter, Shift+Enter and Ctrl+Enter alike (evaluateKeyboardEvent, case
+ * 13: altKey ? ESC CR : CR), so no program could tell them apart. Not during
+ * an IME composition, whose Enter commits the text.
+ */
+export function keyBytes(e) {
+    if (e.isComposing || e.keyCode !== 13) return null;
+    if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) return '\x1b\r';
+    return null;
+}
+
 function main() {
     if (location.pathname !== '/__bb/term') return;
     /* global Terminal, FitAddon */
@@ -125,6 +146,17 @@ function main() {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     term.attachCustomKeyEventHandler((e) => {
+        const bytes = keyBytes(e);
+        if (bytes !== null) {
+            // Sent once, on keydown, as typed input (onData below); the
+            // cancelled keydown fires no keypress and puts no newline in
+            // xterm's textarea.
+            if (e.type === 'keydown') {
+                e.preventDefault();
+                term.input(bytes);
+            }
+            return false;
+        }
         const k = clipboardKey(e, { mac, selection: term.hasSelection() });
         if (k === 'copy' && e.type === 'keydown') setTimeout(() => term.clearSelection(), 0);
         // false: xterm neither handles nor cancels the key, so the browser

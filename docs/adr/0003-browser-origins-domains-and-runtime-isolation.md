@@ -566,6 +566,7 @@ in `THIRD_PARTY_NOTICES.md`.
 - every paste is the browser's `paste` event, its text without ESC and 8-bit CSI, so no clipboard-read
   is needed. Off a Mac, Ctrl+V pastes (xterm would send `^V`) and Ctrl+C with a selection copies it,
   otherwise `^C`;
+- Shift+Enter sends ESC CR, as Alt+Enter does (xterm 5.5.0 sends a bare CR, the same as Enter);
 - multi-line paste confirmation is LATER.
 
 **CI** fails when any built asset references an external origin.
