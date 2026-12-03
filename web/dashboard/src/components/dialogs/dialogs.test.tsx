@@ -18,7 +18,7 @@ import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { awaitInventory, runOperation } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
-import { list, machine, renderSignedIn } from '@/test-utils';
+import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { useDialogs, type DialogRequest } from './controller';
 import { parsePort } from './AppDialog';
 
@@ -60,9 +60,14 @@ function Open({ request }: { request: DialogRequest }) {
   return null;
 }
 
-/** The dialog for `request`, over machines whose lists hold `after` once
- * an operation has run. */
-function setup(request: DialogRequest, machines: MachineSummary[], after: InventoryItem[] = []) {
+/** The dialog for `request`, over machines whose lists hold `before` (by
+ * machine ID), and beta's `after` once an operation has run. */
+function setup(
+  request: DialogRequest,
+  machines: MachineSummary[],
+  after: InventoryItem[] = [],
+  before: Record<string, InventoryItem[]> = {},
+) {
   let created = false;
   ran.mockImplementation(async (_api, _sig, _m, doc) => {
     created = true;
@@ -71,7 +76,7 @@ function setup(request: DialogRequest, machines: MachineSummary[], after: Invent
   return renderSignedIn(<Open request={request} />, {
     api: {
       machines: async () => ({ machines }),
-      resources: async (id: string) => list(id, created && id === 'm_b' ? after : []),
+      resources: async (id: string) => list(id, created && id === 'm_b' ? after : (before[id] ?? [])),
     },
   });
 }
@@ -122,6 +127,73 @@ describe('New terminal', () => {
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
   });
 
+  it('the name starts as the next free "shell" on the machine chosen, and follows it until typed in', async () => {
+    setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [], {
+      m_a: [terminal('t1', 'shell'), terminal('t2', 'Shell 2', { state: 'exited' })],
+      m_b: [terminal('t3', 'build')],
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const name = (await within(dialog).findByLabelText('Name')) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe('shell 3'));
+    const runOn = within(dialog).getByLabelText('Run on');
+    fireEvent.change(runOn, { target: { value: 'm_b' } });
+    expect(name.value).toBe('shell');
+    fireEvent.change(name, { target: { value: 'mine' } });
+    fireEvent.change(runOn, { target: { value: 'm_a' } });
+    expect(name.value).toBe('mine');
+  });
+
+  it('refuses a name another terminal on that machine has, sending nothing; another machine takes it', async () => {
+    const { store } = setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [NEW_TERMINAL], {
+      m_a: [terminal('t1', 'build'), terminal('t2', 'build 2', { state: 'stopped' })],
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const name = (await within(dialog).findByLabelText('Name')) as HTMLInputElement;
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    expect(name.value).toBe('shell');
+    fireEvent.change(name, { target: { value: ' Build ' } });
+    const said = 'This machine already has a terminal named Build. Try Build 3.';
+    expect(await within(dialog).findByText(said)).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(name.getAttribute('aria-describedby')).toBe(within(dialog).getByText(said).id);
+    const button = within(dialog).getByRole('button', { name: 'Create terminal' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    // Enter in the field: refused too.
+    const form = dialog.querySelector('form');
+    if (form === null) throw new Error('no form');
+    fireEvent.submit(form);
+    expect(docs()).toEqual([]);
+    // A stopped terminal keeps its name.
+    fireEvent.change(name, { target: { value: 'build 2' } });
+    expect(
+      within(dialog).getByText('This machine already has a terminal named build 2. Try build 3.'),
+    ).toBeTruthy();
+    // On beta no terminal has it.
+    fireEvent.change(within(dialog).getByLabelText('Run on'), { target: { value: 'm_b' } });
+    expect(within(dialog).queryByText(/already has/)).toBeNull();
+    expect(name.getAttribute('aria-invalid')).toBe('false');
+    fireEvent.click(button);
+    await waitFor(() => expect(docs()).toHaveLength(1));
+    expect(docs()[0]).toMatchObject({ target: { id: 'm_b' }, args: { label: 'build 2' } });
+  });
+
+  it("the machine's list not read yet: nothing is refused", async () => {
+    ran.mockResolvedValue({ ok: true, target: NEW_TERMINAL.ref });
+    renderSignedIn(<Open request={{ kind: 'terminal', machineId: 'm_a' }} />, {
+      api: {
+        machines: async () => ({ machines: [ALPHA] }),
+        // Never answers.
+        resources: () => new Promise(() => {}),
+      },
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const name = (await within(dialog).findByLabelText('Name')) as HTMLInputElement;
+    expect(name.value).toBe('shell');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
+    await waitFor(() => expect(docs()).toHaveLength(1));
+    expect(docs()[0]).toMatchObject({ args: { label: 'shell' } });
+  });
+
   it('offline machines cannot be chosen; with none online, it says so', async () => {
     setup({ kind: 'terminal', machineId: 'm_d' }, [DOWN]);
     const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
@@ -154,6 +226,37 @@ describe('Connect an app', () => {
         args: { label: 'Grafana', port: 3000 },
       }),
     ]);
+  });
+
+  it('refuses a name another app on that machine has, sending nothing; another machine takes it', async () => {
+    const { workspace, store } = setup({ kind: 'app', machineId: 'm_a' }, [ALPHA, BETA], [NEW_APP], {
+      m_a: [app('a1', 'Grafana', 3000), terminal('t1', 'metrics')],
+      m_b: [terminal('t2', 'grafana')],
+    });
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    const dialog = await fill('grafana ', '3000');
+    const said = 'This machine already has an app named grafana. Try grafana 2.';
+    expect(await within(dialog).findByText(said)).toBeTruthy();
+    const name = within(dialog).getByLabelText('Name');
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(
+      (within(dialog).getByRole('button', { name: 'Connect and open' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    const form = dialog.querySelector('form');
+    if (form === null) throw new Error('no form');
+    fireEvent.submit(form);
+    expect(docs()).toEqual([]);
+    // A terminal's name is not an app's.
+    fireEvent.change(name, { target: { value: 'metrics' } });
+    expect(within(dialog).queryByText(/already has/)).toBeNull();
+    // Beta has a terminal named so, and no app: it takes it.
+    fireEvent.change(name, { target: { value: 'Grafana' } });
+    expect(within(dialog).getByText(/already has an app named Grafana/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Run on'), { target: { value: 'm_b' } });
+    expect(within(dialog).queryByText(/already has/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
+    await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
+    expect(docs()).toEqual([expect.objectContaining({ args: { label: 'Grafana', port: 3000 } })]);
   });
 
   it('refuses a port that is no port, sending nothing', async () => {

@@ -104,14 +104,24 @@ One controller (`useDialogs()`), one dialog open at a time, each on native `<dia
 |---|---|---|
 | `create` | top bar Create | choices: `New terminal`, `Connect an app`, `Connect a machine` (goes to `/enroll`) |
 | `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and the terminals and apps that can be opened, by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both, §4): open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first. Nothing to open: "Nothing running to open." ("No terminals or apps yet." when there is nothing at all), apart from "Nothing matches “…”." when only the filter leaves nothing. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
-| `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default `shell`), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace |
-| `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text |
+| `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default the next free `shell` on the machine chosen: `shell`, else `shell 2`, …; it follows the machine until typed in), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace. A name taken on that machine is refused (below) |
+| `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text. A name taken on that machine is refused (below) |
 | `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings |
 | `connection` | a pane's connection chip, the workspace status bar | state, path (direct, relayed, relay only), detail text, `Reconnect (n)`, `Relay only` / `Allow direct`. One sentence: direct or relayed is the route; the connection is end-to-end encrypted and the host's identity is checked either way |
 | `search` | top bar Search, ⌘K / Ctrl+K | a field and a list of every app, terminal and machine; Enter or click opens it |
 | `activity` | top bar Security activity | the newest machine changes and sign-ins, the notice's advice line, link to Settings & security |
 
 With no online machine, `terminal` and `app` say so and offer `Connect a machine`.
+
+**Names, one per machine and kind.** A new terminal takes no name another terminal on the same
+machine has, stopped ones included; a new app none another app on it has (outer spaces and case
+aside). The same name on two machines is fine: the machine is always shown beside it. `terminal`
+and `app` say so under `Name` ("This machine already has a terminal named shell. Try shell 2.",
+the suggestion the next free number) and send nothing until it changes. This is the dashboard's
+courtesy, not a rule of the system (`lib/names.ts`): the agent and the control plane take any valid
+label, with no check and no error code for it, so a duplicate made by another client, or one made
+before, is shown as it is. While the machine's list has not been read, nothing is refused. There
+is no rename.
 The words: "Connect app" replaces "Publish app" everywhere the user reads it.
 
 ## 4. Workspace
@@ -140,9 +150,11 @@ security behaviour unchanged. Changes:
 - **A pane's `+`** opens another tab like the one in the pane, next to it in the strip and in that
   pane (which takes the focus). For an app (`Open <label> in another tab`): a second tab onto the
   same app, with its own frame and connection, like duplicating a browser tab. For a terminal
-  (`New terminal on <alias>`): a new terminal on the same machine (a fresh shell, the terminal
-  dialog's default name `shell`, no dialog), not a second view of the same shell; if it cannot be
-  made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
+  (`New terminal on <alias>`): a new terminal on the same machine (a fresh shell, no dialog), not
+  a second view of the same shell, named after the tab's with the next free number among that
+  machine's terminals, stopped ones included (`shell` makes `shell 2`; `shell 3` makes the lowest
+  free of `shell`, `shell 2`, …; `lib/names.ts`), so it does not read as the tab it came from;
+  if it cannot be made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
   while the inventory says the tab's machine is offline (or before it has said), connected tab or
   not. Opening from the rail, a card, search or `add` still shows the
   resource's tab when it has one: only a pane's `+` makes a second.

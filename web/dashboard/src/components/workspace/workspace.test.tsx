@@ -641,20 +641,37 @@ describe("A pane's +", () => {
     expect(ws.snapshot.tabs).toHaveLength(2);
   });
 
-  it('a terminal: a new terminal on its machine, named as the terminal dialog names it, next to it', async () => {
-    const NEW = term('trm_5', 'shell');
+  it("a terminal: a new terminal on its machine, named after the tab's with the next free number, next to it", async () => {
+    const NEW = term('trm_5', 'shell 2');
     create.mockResolvedValue({ kind: 'created', item: NEW });
-    const { ws } = setup();
+    const { ws, store } = setup();
     const a = await open(ws, SHELL);
     await open(ws, WEB);
     act(() => ws.show(a.id));
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
     await plus('New terminal on alpha');
     await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_5', 'app_1']));
     expect(create).toHaveBeenCalledTimes(1);
     const [machineId, doc] = create.mock.calls[0] ?? [];
     expect(machineId).toBe('m_a');
-    expect(doc).toMatchObject({ kind: 'terminal.create', args: { label: 'shell' } });
+    expect(doc).toMatchObject({ kind: 'terminal.create', args: { label: 'shell 2' } });
     expect(ws.snapshot.panes[0]).toBe(ws.snapshot.tabs[1]?.id);
+  });
+
+  it("the name skips the machine's taken numbers, a stopped terminal's included; other machines' do not count", async () => {
+    const BETA = machine('m_b', 'beta');
+    const THREE = term('trm_3', 'Shell 3');
+    create.mockResolvedValue({ kind: 'created', item: term('trm_6', 'Shell 4') });
+    const { ws, store } = setup(
+      [SHELL, term('trm_4', 'shell 2', 'exited'), THREE, term('trm_7', ' shell 5 ')],
+      () => [ALPHA, BETA],
+      { m_b: [term('trm_b4', 'shell 4')] },
+    );
+    await open(ws, THREE);
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[1]).toMatchObject({ args: { label: 'Shell 4' } });
   });
 
   it('the machine offline (the tab still connected): neither + can be pressed, as no create can', async () => {
