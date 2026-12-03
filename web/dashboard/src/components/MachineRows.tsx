@@ -26,7 +26,7 @@ import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { Badge } from '@/components/ui/card';
-import { agentStanding, agentVersionText } from '@/lib/agent-version';
+import { agentStanding, agentVersionText } from '@/lib/engine-version';
 import { machinePath, navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
 

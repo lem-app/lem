@@ -34,9 +34,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/devstate"
-	"github.com/lem-app/lem/internal/agent/enroll"
-	"github.com/lem-app/lem/internal/agent/resources/state"
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/enroll"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/release"
 )

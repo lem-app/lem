@@ -145,7 +145,7 @@ check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c 
 check "tarball: units/ are the source tree's templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1" -C "$d" units && cmp -s "$d/units/lem-agent.service" "$2/lem-agent.service" &&
   cmp -s "$d/units/lem-tmux.service" "$2/lem-tmux.service" && cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ \
-  "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/agent/resources/internal/tmux/units"
+  "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/engine/resources/internal/tmux/units"
 host="$(go env GOHOSTARCH)"
 mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SOURCE
 check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID (R-11)" bash -c '
@@ -259,7 +259,7 @@ refuses "gate: binaries that pin another key than the signing one, though instal
       install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz ${11} &&
     minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
-  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units" "$PINKEY" \
+  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/engine/resources/internal/tmux/units" "$PINKEY" \
   "$([ "$GATE" = 1 ] && echo lem_0.1.0_darwin_arm64.tar.gz)"
 TK="$SRC/internal/release/testdata/minisign"
 TKEY="$(sed -n 2p "$TK/test-a.pub")"
@@ -336,7 +336,7 @@ check "darwin: the tarball holds exactly the darwin allowlist, no directory entr
 check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
   cmp -s "$d/units/gg.lem.agent.plist" "$2/gg.lem.agent.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
-  cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/agent/resources/internal/tmux/units"
+  cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/engine/resources/internal/tmux/units"
 check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x0100000c), mode 0755" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
   test "$(od -An -v -tx1 -N8 "$d/lem" | tr -d " \n")" = cffaedfe0c000001 &&

@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package resources
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
+	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/state"
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+// lease is what the stream paths read from a lease. The public methods
+// take *protocol.ConnectionLease, which only the verifier can make live
+// (review 1 S9); the tests in this package drive these paths directly.
+type lease interface {
+	Grant() (protocol.Grant, bool)
+	Done() <-chan struct{}
+}
+
+func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resource.Ref, err error) {
+	outcome := "admitted"
+	if err != nil {
+		outcome = string(resource.CodeOf(err))
+	}
+	// Every refusal is journalled; an admitted app open, which is one per
+	// HTTP request, only once per permit and resource (review 1 S5).
+	if err == nil && act == protocol.ActAppOpen {
+		key := g.PermitID + "|" + ref.ID
+		m.jMu.Lock()
+		seen := m.seenOpens[key]
+		if !seen {
+			if len(m.seenOpens) >= 4096 {
+				m.seenOpens = map[string]bool{}
+			}
+			m.seenOpens[key] = true
+		}
+		m.jMu.Unlock()
+		if seen {
+			return
+		}
+	}
+	m.journal(state.Entry{Event: "admission", Principal: resource.PrincipalString(g.Principal), PermitID: g.PermitID,
+		Resource: ref.ID, Action: string(act), Outcome: outcome})
+}
+
+// scrollTimeout bounds one scroll of a terminal's history (one tmux call).
+const scrollTimeout = 2 * time.Second
+
+// OpenTerminalStream admits a "terminal" SYN and attaches to the
+// terminal: ADR-0004 §6.3 steps 1-6, then §4.1.3. l must be the
+// verifier's lease for this connection. cols and rows are the SYN's
+// (2..1000). The stream is closed by the agent when the lease ends or is
+// revoked and when the terminal is stopped; the caller closes it on FIN or
+// reset.
+func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*TerminalStream, error) {
+	return m.openTerminal(ctx, l, ref, mode, cols, rows)
+}
+
+func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*attach.Stream, error) {
+	g, live := l.Grant()
+	r, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	if err == nil && !active(*r) {
+		err = resource.NotFound()
+	}
+	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
+	if err != nil {
+		return nil, err
+	}
+	if mode != provider.AttachControl {
+		return nil, resource.Errorf(resource.ErrUnsupported, "view mode is not supported", string(mode))
+	}
+	if cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
+		return nil, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
+	}
+	// 6. The provider can attach it.
+	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	s, err := attach.Open(cmd, cols, rows, m.acquire(ref.ID))
+	if err != nil {
+		var re *attach.RefusedError
+		if errors.As(err, &re) {
+			return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", re.Msg)
+		}
+		return nil, resource.AsError(err)
+	}
+	if sc, ok := m.terminals.(provider.TerminalScroller); ok {
+		id := ref.ID
+		s.SetScroll(func(lines int) {
+			// A failed scroll changes nothing the user cannot retry with
+			// the next drag; it is not the stream's error.
+			ctx, cancel := context.WithTimeout(context.Background(), scrollTimeout)
+			defer cancel()
+			_ = sc.Scroll(ctx, id, lines)
+		})
+	}
+	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
+	if !ok {
+		_ = s.Close()
+		return nil, resource.NotFound()
+	}
+	go func() {
+		select {
+		case <-l.Done():
+		case <-s.Done():
+		}
+		_ = s.Close()
+		unregister()
+	}()
+	return s, nil
+}
+
+// acquire is the attachment cap (§4.1.3): at most MaxAttachments per
+// terminal. Each change is reflected in the inventory; Close waits for
+// every release.
+func (m *Manager) acquire(id string) func() (func(), string) {
+	return func() (func(), string) {
+		// The closed check and attWG.Add share the lock under which Close
+		// sets closed before it waits, so no Add can race Close's Wait
+		// (review 2 R1).
+		m.strMu.Lock()
+		if m.closed {
+			m.strMu.Unlock()
+			return nil, "agent is closing"
+		}
+		m.attWG.Add(1)
+		m.strMu.Unlock()
+		m.attMu.Lock()
+		if m.attached[id] >= m.cfg.MaxAttachments {
+			m.attMu.Unlock()
+			m.attWG.Done()
+			return nil, "attachment limit reached"
+		}
+		m.attached[id]++
+		m.attMu.Unlock()
+		m.touchAttached(id, true)
+		return func() {
+			defer m.attWG.Done()
+			if m.hooks.release != nil {
+				m.hooks.release()
+			}
+			m.attMu.Lock()
+			if m.attached[id]--; m.attached[id] <= 0 {
+				delete(m.attached, id)
+			}
+			m.attMu.Unlock()
+			m.touchAttached(id, false)
+		}, ""
+	}
+}
+
+// touchAttached records an attach (last_attached_at) or a detach. Both
+// change the inventory's live attachment count, so update bumps
+// inventory_seq for the snapshot.
+func (m *Manager) touchAttached(id string, attaching bool) {
+	now := m.cfg.Now()
+	_ = m.update(func(st *state.State) error {
+		if i := st.Find(id); i >= 0 && st.Resources[i].Terminal != nil && attaching {
+			t := now.UTC()
+			st.Resources[i].Terminal.Status.LastAttachedAt = &t
+		}
+		return nil
+	})
+}
+
+// Attached is the live attachment count of a terminal.
+func (m *Manager) Attached(id string) int {
+	m.attMu.Lock()
+	defer m.attMu.Unlock()
+	return m.attached[id]
+}
+
+// OpenAppStream admits an "http" or "websocket" SYN (a SYN without a type
+// is http) and binds it to the app's fixed upstream: ADR-0004 §6.3 steps
+// 1-6, then §4.2. l must be the verifier's lease for this connection.
+// clientIP, when valid, becomes X-Forwarded-For. The app's own origin for
+// the Origin rule is computed here, from the configuration, the lease's
+// principal and its single resource; nothing in the stream open feeds it.
+// The stream is closed by the agent when the lease ends or is revoked and
+// when the app is deleted.
+func (m *Manager) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, clientIP netip.Addr) (*AppUpstream, error) {
+	return m.openApp(ctx, l, ref, clientIP)
+}
+
+func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, clientIP netip.Addr) (*loopback.Upstream, error) {
+	g, live := l.Grant()
+	r, err := m.admit(g, live, protocol.ActAppOpen, ref, resource.KindApp)
+	m.logAdmission(g, protocol.ActAppOpen, ref, err)
+	if err != nil {
+		return nil, err
+	}
+	// 6. The resolver can resolve it.
+	t, err := m.apps.Resolve(ctx, r.App.Spec.Upstream)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	origin, err := m.currentOrigins().AppOrigin(m.cfg.Owner.Issuer, g.Principal.Subject, m.cfg.MachineID, ref.ID)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	if m.hooks.afterAdmitApp != nil {
+		m.hooks.afterAdmitApp()
+	}
+	guard := loopback.Guard{Target: t.Addr, Pin: r.App.Pin, ProcRoot: m.cfg.ProcRoot}
+	rt, ok := m.transport(ref.ID, guard)
+	if !ok {
+		return nil, resource.NotFound()
+	}
+	u := loopback.NewUpstream(t, guard, rt, clientIP, origin)
+	unregister, ok := m.register(ref.ID, func() { _ = u.Close() })
+	if !ok {
+		_ = u.Close()
+		return nil, resource.NotFound()
+	}
+	go func() {
+		select {
+		case <-l.Done():
+		case <-u.Done():
+		}
+		_ = u.Close()
+		unregister()
+	}()
+	return u, nil
+}
+
+// cpLive reports whether an operation grant is still within NotAfter, in
+// CP time.
+func (m *Manager) cpLive(g protocol.Grant) bool {
+	now, ok := m.cfg.CPNow()
+	return ok && now.Before(g.NotAfter)
+}

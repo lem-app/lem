@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"

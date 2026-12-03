@@ -44,7 +44,7 @@ reset-failed|internal/install/update.go|s/\t\t_ = in\.Systemd\.ResetFailed\(s\.c
 health-always|internal/install/health.go|s/(func \(s \*session\) health\(v string, needConnected bool\) error \{\n)/$1\treturn nil\n/|chain: a crash-looping 0.4.0 is rolled back (I-11)||
 staging-tmp|install.sh|s/\tstage="\$lib\/\.staging-\$rnd"/\tstage="\/tmp\/.lem-staging-\$rnd"/|install.sh installed 0.1.0||
 g1-marker|e2e/installer/entry.sh|s/\n  refuse "no root-owned marker \/etc\/lem-installer-test: this is not the purpose-built image"\n/\n  :\n/|G-1 (lifecycle): no marker||
-nnp|internal/agent/resources/internal/tmux/units/lem-agent.service|s/\nNoNewPrivileges=yes\n/\n/|fresh: the agent runs with NoNewPrivs (S-04)||
+nnp|internal/engine/resources/internal/tmux/units/lem-agent.service|s/\nNoNewPrivileges=yes\n/\n/|fresh: the agent runs with NoNewPrivs (S-04)||
 linger|internal/install/install.go|s/\tyes := flag\n/\tyes := false \&\& flag\n/|linger: enabled with consent, by logind, as the user (I-05)||
 uninstall-stop|internal/install/uninstall.go|s/\t\tif err := in\.Systemd\.DisableNow\(ctx, u\); err != nil \{/\t\tif err := error(nil); err != nil \&\& u != "" {/|uninstall: no lem or Lem tmux process is left||
 verify-runtime|internal/install/units.go|s/verr := s\.in\.Systemd\.Verify\(s\.ctx, rd\.join\(verifyRuntime\), paths\)/verr := s.in.Systemd.Verify(s.ctx, s.in.Layout.RuntimeDir, paths)/|install.sh installed 0.1.0|ubuntu2204|Failed to connect to bus

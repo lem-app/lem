@@ -215,7 +215,7 @@ serve_requests() {
         "reenrol b-agent")
           # A removed machine enrols again: its state directory moved aside,
           # as ErrRevoked tells the user, then the agent's container restarts
-          # and machine-agent.sh runs lem enroll.
+          # and machine-engine.sh runs lem enroll.
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-agent sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-agent >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;

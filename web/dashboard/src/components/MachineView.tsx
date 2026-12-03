@@ -42,7 +42,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
-import { agentStanding, agentVersionText } from '@/lib/agent-version';
+import { agentStanding, agentVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 

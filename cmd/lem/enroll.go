@@ -31,8 +31,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/lem-app/lem/internal/agent/devstate"
-	"github.com/lem-app/lem/internal/agent/enroll"
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"

@@ -88,7 +88,7 @@ RUN apt-get update -qq \
 COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
-COPY e2e/config/machine-agent.sh /usr/local/bin/machine-agent.sh
+COPY e2e/config/machine-engine.sh /usr/local/bin/machine-engine.sh
 USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \

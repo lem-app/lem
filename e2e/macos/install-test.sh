@@ -241,7 +241,7 @@ echo "==> enrolled (the fixture's enrollment), then install.sh: the agent job"
 [ -x "${LEM_FIXTURE:-}" ] || refuse "LEM_FIXTURE is not the installer fixture"
 check "the enrollment fixture wrote an enrollment" "$LEM_FIXTURE" enroll
 runtime=no
-[ -f cmd/lem/agentlog_darwin.go ] && runtime=yes
+[ -f cmd/lem/enginelog_darwin.go ] && runtime=yes
 LEM_VERIFIER=minisign LEM_DOWNLOAD_URL="$URL/v0.1.0" /bin/sh "$REL/v0.1.0/install.sh" </dev/null >"$OUTD/install-enrolled.log" 2>&1 &
 ipid=$!
 both=no

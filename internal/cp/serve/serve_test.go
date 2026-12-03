@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lem-app/lem/internal/agent/enroll"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/serve"
+	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/protocol"
 )
 

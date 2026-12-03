@@ -45,7 +45,7 @@ root `go.mod`/`go.sum` rather than copied.
 |---|---|---|
 | bitbang-cli | `cmd/bitbang/` | `cmd/lem/` |
 | bitbang-cli | `cmd/bitbangbench/` | `cmd/bitbangbench/` |
-| bitbang-cli | `internal/` | `internal/agent/` |
+| bitbang-cli | `internal/` | `internal/engine/` (`internal/agent/` until the rename of 2026-12-03, see UPSTREAM.md) |
 | bitbang-cli | `tests/` | `tests/` |
 | bitbang-cli | `LICENSE` | `third_party/bitbang/LICENSE.bitbang-cli` |
 | bitbang-server | `bitbang-server/cmd/signaling/` | `cmd/lem-control/` |
@@ -56,7 +56,7 @@ root `go.mod`/`go.sum` rather than copied.
 | bitbang-server | `LICENSE` | `third_party/bitbang/LICENSE.bitbang-server` |
 
 Go import paths moved with the files: `github.com/richlegrand/bitbang-cli/internal/…`
-became `github.com/lem-app/lem/internal/agent/…`, and
+became `github.com/lem-app/lem/internal/agent/…`, now `…/internal/engine/…`, and
 `bitbang-server-go/internal/…` became `github.com/lem-app/lem/internal/control/…`.
 
 `internal/control/web/favicon.png`, BitBang's logo (a trademark matter, not

@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lem-app/lem/internal/agent/devstate"
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/install"
 )
 

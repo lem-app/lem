@@ -36,7 +36,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/lem-app/lem/internal/agent/display"
+	"github.com/lem-app/lem/internal/engine/display"
 )
 
 // version and commit are set at build time with

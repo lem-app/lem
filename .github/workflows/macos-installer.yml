@@ -43,7 +43,7 @@ on:
       - 'cmd/lem/**'
       - 'internal/install/**'
       - 'internal/release/**'
-      - 'internal/agent/resources/internal/tmux/units/**'
+      - 'internal/engine/resources/internal/tmux/units/**'
       - 'scripts/release/**'
       - 'e2e/macos/**'
       - 'e2e/installer/fixture/**'

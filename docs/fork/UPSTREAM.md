@@ -388,6 +388,20 @@ release, so `main` hands its build version to the core. `cmd/lem-control/main.go
 
 No other imported file changes.
 
+### `refactor: move internal/agent to internal/engine (Lem Engine rename, part A)`
+
+Reason: the software Lem runs on each machine is renamed Lem Engine (owner decision,
+2026-12-03; the glossary in `docs/reorientation/PLAN.md`). `scripts/fork-upstream.sh` now maps
+bitbang-cli's `internal/X` to `internal/engine/X`, and `third_party/bitbang/imported-paths.txt`
+is regenerated from it. **The entries above name paths as they were when written:** read
+`internal/agent/X` as `internal/engine/X`, and `internal/agent/hostagent` as
+`internal/engine/host`.
+
+| Files | Change |
+|---|---|
+| `internal/engine/session/{access_test,control,flow,flow_test,session,session_test,video}.go`, `internal/engine/streamtype/shell.go`, `cmd/lem/main.go` | Import paths `github.com/lem-app/lem/internal/agent/X` → `github.com/lem-app/lem/internal/engine/X` (`git diff -M` of the commit). Nothing else. |
+| `internal/engine/auth/`, `bytestream/`, `protocol/` and the other `streamtype/` files | Moved with the directory; content unchanged (`status` still reports them `same`). |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

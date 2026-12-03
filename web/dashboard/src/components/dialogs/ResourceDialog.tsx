@@ -41,7 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { newerAgentNeeded } from '@/lib/agent-features';
+import { newerAgentNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
@@ -102,7 +102,7 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
 }
 
 /** A terminal on an agent known to be older than touch scrollback needs
- * (lib/agent-features.ts): what to run. Nothing when it cannot tell. */
+ * (lib/engine-features.ts): what to run. Nothing when it cannot tell. */
 function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
   const need = newerAgentNeeded('touchScrollback', machine.agent_version);
   if (need === null || machine.status === 'revoked') return null;

@@ -222,7 +222,7 @@ services:
     <<: *machine-side
     network_mode: service:a-tmux
     pid: service:a-tmux
-    command: [ "machine-agent.sh" ]
+    command: [ "machine-engine.sh" ]
     environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
     volumes: [ "a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
     depends_on: { a-tmux: { condition: service_started }, edge-agent: { condition: service_started }, control: { condition: service_started } }
@@ -245,7 +245,7 @@ services:
     <<: *machine-side
     network_mode: service:b-tmux
     pid: service:b-tmux
-    command: [ "machine-agent.sh" ]
+    command: [ "machine-engine.sh" ]
     environment:
       MACHINE: b
       ENROLL: unattended
@@ -302,7 +302,7 @@ services:
     <<: *machine-side
     network_mode: service:c-tmux
     pid: service:c-tmux
-    command: [ "machine-agent.sh" ]
+    command: [ "machine-engine.sh" ]
     environment:
       MACHINE: c
       ENROLL: unattended

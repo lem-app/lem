@@ -43,7 +43,7 @@ test('every label vector matches', async () => {
 });
 
 // The agent computes the same strings for the Origin rule
-// (internal/agent/resources TestAppOriginVectors).
+// (internal/engine/resources TestAppOriginVectors).
 test('every full-origin vector matches resourceOrigin', async () => {
     assert.ok(vectors.origins.length >= 4);
     for (const o of vectors.origins) {

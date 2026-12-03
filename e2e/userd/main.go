@@ -17,7 +17,7 @@
 // harness (tests only; e2e/README.md, "Machines"). Containers have no user
 // manager, so this runs one of the agent's two units the way systemd
 // would, from the very templates the installer places
-// (internal/agent/resources/internal/tmux/units, resources.Units):
+// (internal/engine/resources/internal/tmux/units, resources.Units):
 //
 //	lem-e2e-userd lem-tmux.service    the tmux server (one container)
 //	lem-e2e-userd lem-agent.service   the agent (a sibling container)
@@ -48,7 +48,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/engine/resources"
 )
 
 type unit struct {

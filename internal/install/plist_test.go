@@ -24,7 +24,7 @@ import (
 )
 
 // The real templates, as the darwin tarball carries them.
-const templateDir = "../agent/resources/internal/tmux/units"
+const templateDir = "../engine/resources/internal/tmux/units"
 
 func readTemplate(t *testing.T, name string) []byte {
 	t.Helper()
