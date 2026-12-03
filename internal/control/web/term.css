@@ -20,3 +20,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
    element's computed height and width, which with padding (border-box)
    include the padding, and the last row ran 4px past the frame. */
 #terminal { position: absolute; inset: 4px; }
+/* Touch is term.js's: one finger scrolls the terminal, two pinch its font.
+   The page under it neither pans, zooms nor double-tap zooms. */
+#terminal { touch-action: none; }
