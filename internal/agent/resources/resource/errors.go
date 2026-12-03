@@ -37,6 +37,7 @@ const (
 	ErrInterrupted         Code = "interrupted"
 	ErrStateUnavailable    Code = "state_unavailable"
 	ErrTooLarge            Code = "too_large"
+	ErrNameTaken           Code = "name_taken" // another terminal (or app) on the machine has the name
 	ErrInternal            Code = "internal"
 )
 

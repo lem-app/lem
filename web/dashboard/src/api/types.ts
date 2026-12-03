@@ -80,6 +80,7 @@ export interface OpError {
     | 'interrupted'
     | 'state_unavailable'
     | 'too_large'
+    | 'name_taken'
     | 'internal';
   message: string;
   retryable: boolean;
