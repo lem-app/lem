@@ -44,13 +44,13 @@ func resetOf(b *browser, stream uint32) swsp.StreamReset {
 	}
 }
 
-// ADR-0004 §6.5 as the agent wires it (review integration-go-2, J14, F1):
-// the agent-wide app budget spans connections, so two app connections
+// ADR-0004 §6.5 as the engine wires it (review integration-go-2, J14, F1):
+// the engine-wide app budget spans connections, so two app connections
 // together get no more streams than it allows; and a terminal connection is
 // outside it, so a full app budget refuses no terminal stream.
-func TestAgentBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
-	budget := session.NewBudget(3, session.AgentMaxQueuedBytes)
-	h := newHarness(t, harnessOpts{hooks: hooks{agentStreams: budget}})
+func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
+	budget := session.NewBudget(3, session.EngineMaxQueuedBytes)
+	h := newHarness(t, harnessOpts{hooks: hooks{engineStreams: budget}})
 	b1 := h.establish(browserOpts{res: appA})
 	b2 := h.establish(browserOpts{res: appA})
 	stuckPOST(b1, 1)
@@ -62,7 +62,7 @@ func TestAgentBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
 	if r := resetOf(b2, 3); r.Code != "busy" || r.Message != "busy" {
 		t.Fatalf("SECURE: a fourth app stream across two connections: %+v", r)
 	}
-	// The agent's app budget is full; a terminal still opens.
+	// The engine's app budget is full; a terminal still opens.
 	bt := h.establish(browserOpts{res: trmA})
 	if _, reset := bt.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("SECURE: a full app budget refused a terminal: %+v", reset)
@@ -88,12 +88,12 @@ func TestResourceBudgetSpansItsConnections(t *testing.T) {
 	}
 }
 
-// closeConn closes the agent's end of cid, as a lease end or the browser's
+// closeConn closes the engine's end of cid, as a lease end or the browser's
 // close does.
 func closeConn(h *harness, cid string) {
-	h.agent.mu.Lock()
-	hc := h.agent.conns[cid]
-	h.agent.mu.Unlock()
+	h.engine.mu.Lock()
+	hc := h.engine.conns[cid]
+	h.engine.mu.Unlock()
 	if hc == nil {
 		h.t.Fatalf("no connection %s", cid)
 	}
@@ -107,16 +107,16 @@ func TestResourceBudgetGoesWithItsLastConnection(t *testing.T) {
 	b1 := h.establish(browserOpts{res: appA})
 	b2 := h.establish(browserOpts{res: appA})
 	bt := h.establish(browserOpts{res: trmA})
-	if n := h.agent.heldResourceBudgets(); n != 2 {
+	if n := h.engine.heldResourceBudgets(); n != 2 {
 		t.Fatalf("%d resource budgets held for two resources", n)
 	}
 	closeConn(h, b1.cid)
-	if n := h.agent.heldResourceBudgets(); n != 2 {
+	if n := h.engine.heldResourceBudgets(); n != 2 {
 		t.Fatalf("appA's budget went with one of its two connections: %d", n)
 	}
 	closeConn(h, b2.cid)
 	closeConn(h, bt.cid)
-	if n := h.agent.heldResourceBudgets(); n != 0 {
+	if n := h.engine.heldResourceBudgets(); n != 0 {
 		t.Fatalf("%d resource budgets kept after every connection closed", n)
 	}
 }

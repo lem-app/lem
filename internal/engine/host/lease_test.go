@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// barrier returns once the agent has dispatched every control message sent
+// barrier returns once the engine has dispatched every control message sent
 // before it: an operation.request with a junk permit is answered in order.
 func (h *harness) barrier() {
 	h.t.Helper()
@@ -104,7 +104,7 @@ func TestRevocationMidHandshake(t *testing.T) {
 }
 
 // N-27 and ADR-0004 T31: revocation closes a live connection within
-// seconds, and after an agent restart the same permit is still refused
+// seconds, and after an engine restart the same permit is still refused
 // (the revoked list is persisted; the replay cache is not).
 func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
@@ -145,7 +145,7 @@ func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	h.session().close(4000)
 	h.nextSession()
 	// The fake CP hands the session over once hello_ack is written, before
-	// the agent has read it and started serving; what the agent sends
+	// the engine has read it and started serving; what the engine sends
 	// before that is dropped by design (no control session is up). The
 	// barrier is answered from the serving session, so connection.closed
 	// below has a session to go out on.

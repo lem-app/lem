@@ -22,12 +22,12 @@ import (
 	"time"
 )
 
-// PolicyState is the agent's persisted ADR-0004 §6.2 state, read live.
-// The agent persists policy.revoke and hello_ack epochs first and then
+// PolicyState is the engine's persisted ADR-0004 §6.2 state, read live.
+// The engine persists policy.revoke and hello_ack epochs first and then
 // calls PermitVerifier.PolicyChanged.
 //
 // Its methods are called with a lease's lock held, so they must not call
-// back into the verifier, and the agent must not hold a lock they take
+// back into the verifier, and the engine must not hold a lock they take
 // while it calls PolicyChanged.
 type PolicyState interface {
 	PolicyEpochMax() uint64
@@ -40,7 +40,7 @@ type PolicyState interface {
 type ResourceExists func(ref Ref) bool
 
 // OperationReplay reports whether an operation permit is an exact replay
-// of an operation the agent has already finished: the same principal, the
+// of an operation the engine has already finished: the same principal, the
 // same operation key, the same RequestHash and the same target (ADR-0004
 // §3.4: a resend returns the existing operation). It is consulted only for
 // an operation permit whose resource ResourceExists denies, such as the
@@ -49,7 +49,7 @@ type ResourceExists func(ref Ref) bool
 // must not call back into the verifier.
 type OperationReplay func(p Principal, opKey string, reqHash [32]byte, res Ref) bool
 
-// VerifierConfig is what enrollment pinned plus the agent's live state.
+// VerifierConfig is what enrollment pinned plus the engine's live state.
 type VerifierConfig struct {
 	CPOrigin   string    // enrollment.json cp_origin
 	MachineID  string    // enrollment.json machine_id
@@ -129,7 +129,7 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 // (the CP's clock was ahead, or it went back). The prune watermark may then
 // sit in the corrected future and refuse every fresh permit as a replay, so
 // it is lowered to the new CP time; not-yet-pruned cache entries are kept.
-// SetSession returns the regression, or 0; the agent logs it and reports it
+// SetSession returns the regression, or 0; the engine logs it and reports it
 // to the CP (wire agent.notice, code cp_clock_regression). What this trades
 // is stated in ADR-0002 §7.3: a permit used and pruned before the
 // regression can be accepted again until its exp + 30 s in corrected time,
@@ -167,7 +167,7 @@ func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
 func (v *PermitVerifier) Owner() Principal { return v.cfg.Owner }
 
 // CPNow returns current CP time, or false before the first session. The
-// agent prunes its persisted revoked list on this clock (§7.3).
+// engine prunes its persisted revoked list on this clock (§7.3).
 func (v *PermitVerifier) CPNow() (time.Time, bool) {
 	v.mu.Lock()
 	s := v.session
@@ -179,7 +179,7 @@ func (v *PermitVerifier) CPNow() (time.Time, bool) {
 }
 
 // ForConnection implements Verifier. The returned Lease grants nothing
-// until the agent has completed the handshake through VerifyConnection's
+// until the engine has completed the handshake through VerifyConnection's
 // *ConnectionLease (AcceptAnswer, then CheckPeerCertificate), so a router
 // that sees only the Lease cannot skip either step.
 func (v *PermitVerifier) ForConnection(evidence []byte, b ConnBinding) (Lease, error) {
@@ -324,14 +324,14 @@ type OperationRequest struct {
 }
 
 // ForOperationRequest is the operation path ADR-0004 §9 describes, and the
-// one the agent should use: request is the operation request document
+// one the engine should use: request is the operation request document
 // exactly as received. It is hashed with RequestHash, the permit is
 // verified against that hash, and only then is the document parsed:
 // strictly (one JSON object, no member duplicated even under ASCII case
 // folding, at most MaxOperationRequestBytes), with exactly the members key,
 // kind, target and args. The document must agree with the permit: key ==
 // opk, kind == act, and target == res, which is {machine, this machine}
-// for the two *.create kinds. The agent must act only on the returned
+// for the two *.create kinds. The engine must act only on the returned
 // value, never on its own decoding of the bytes.
 func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, OperationRequest, error) {
 	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
@@ -360,7 +360,7 @@ func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, O
 // VerifiedOperation is an operation request that passed
 // ForOperationRequest: the grant, the exact request bytes and the parsed
 // document, bound together. Its fields are unexported, so only the
-// verifier can make one, and a consumer (the agent's resource manager)
+// verifier can make one, and a consumer (the engine's resource manager)
 // can require one instead of trusting a Grant built by its caller. The
 // zero value is not valid.
 type VerifiedOperation struct {
@@ -699,7 +699,7 @@ var closedChan = func() chan struct{} { c := make(chan struct{}); close(c); retu
 func (l *ConnectionLease) Transport() Transport { return l.transport }
 
 // HostProof returns the M_host fields for this connection, built only from
-// verified values. The agent signs HostProof().Encode() with its device key.
+// verified values. The engine signs HostProof().Encode() with its device key.
 func (l *ConnectionLease) HostProof() HostProof {
 	return HostProof{
 		CPOrigin:        l.v.cfg.CPOrigin,

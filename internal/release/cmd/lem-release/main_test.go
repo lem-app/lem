@@ -27,20 +27,20 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// agentTarball is an agent tarball whose lem holds the literal binPin, as
+// engineTarball is an engine tarball whose lem holds the literal binPin, as
 // a build pinning that key does.
-func agentTarball(arch, binPin string) []byte {
+func engineTarball(arch, binPin string) []byte {
 	tmpl := releasetest.DefaultTemplates()
 	return releasetest.Tarball([]releasetest.TarEntry{
 		{Name: "lem", Body: releasetest.ELF(arch, "\x00pinnedKeys\x00"+binPin+"\x00")},
-		{Name: "units/lem-agent.service", Body: []byte(tmpl.Agent)},
+		{Name: "units/lem-agent.service", Body: []byte(tmpl.Engine)},
 		{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
 		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 	})
 }
 
 // signedDir is a complete release directory signed by k, with install.sh
-// pinning pin and both agent binaries pinning pin too.
+// pinning pin and both engine binaries pinning pin too.
 func signedDir(t *testing.T, k *releasetest.Key, pin string) string {
 	return signedDirPins(t, k, pin, pin, pin)
 }
@@ -63,8 +63,8 @@ func signedDirScript(t *testing.T, k *releasetest.Key, amd64Pin, arm64Pin, scrip
 	dir := t.TempDir()
 	v, _ := release.ParseVersion("0.1.0")
 	files := map[string][]byte{
-		"lem_0.1.0_linux_amd64.tar.gz": agentTarball("amd64", amd64Pin),
-		"lem_0.1.0_linux_arm64.tar.gz": agentTarball("arm64", arm64Pin),
+		"lem_0.1.0_linux_amd64.tar.gz": engineTarball("amd64", amd64Pin),
+		"lem_0.1.0_linux_arm64.tar.gz": engineTarball("arm64", arm64Pin),
 		"lem-0.1.0-src.tar.gz":         []byte("source"),
 		"install.sh":                   []byte(script),
 	}
@@ -135,7 +135,7 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			write(t, d, release.SignatureName, k.Sign(b, "lem-release v1 0.0.9"))
 		}, release.ErrTrustedComment},
 		"a tarball changed after signing": {func(d string) {
-			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", agentTarball("arm64", "x"))
+			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", engineTarball("arm64", "x"))
 		}, release.ErrHash},
 		"install.sh changed after signing": {func(d string) {
 			write(t, d, "install.sh", []byte("#!/bin/sh\nexit 0\n"))
@@ -213,12 +213,12 @@ func TestTestKeyALiteral(t *testing.T) {
 func TestManifestChecksTheTarballs(t *testing.T) {
 	units := t.TempDir()
 	tmpl := releasetest.DefaultTemplates()
-	write(t, units, "lem-agent.service", []byte(tmpl.Agent))
+	write(t, units, "lem-agent.service", []byte(tmpl.Engine))
 	write(t, units, "lem-tmux.service", []byte(tmpl.Tmux))
 	write(t, units, "tmux.conf", []byte(tmpl.Conf))
 	formats := filepath.Join(t.TempDir(), "formats")
 	write(t, filepath.Dir(formats), "formats", []byte("format enrollment 1\nformat install 1\nformat state 1\n"))
-	build := func(agent string, arm64Binary []byte) (string, error) {
+	build := func(engine string, arm64Binary []byte) (string, error) {
 		dir := t.TempDir()
 		for _, arch := range []string{"amd64", "arm64"} {
 			bin := releasetest.ELF(arch, "lem")
@@ -227,7 +227,7 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 			}
 			tgz := releasetest.Tarball([]releasetest.TarEntry{
 				{Name: "lem", Body: bin},
-				{Name: "units/lem-agent.service", Body: []byte(agent)},
+				{Name: "units/lem-agent.service", Body: []byte(engine)},
 				{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
 				{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 				{Name: "LICENSE", Body: []byte("x")},
@@ -239,7 +239,7 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 			"-formats", formats, "-units", units, "-dir", dir, "-o", out,
 			"lem_0.1.0_linux_arm64.tar.gz", "lem_0.1.0_linux_amd64.tar.gz"})
 	}
-	out, err := build(tmpl.Agent, nil)
+	out, err := build(tmpl.Engine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,10 +247,10 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 	if m, err := release.ParseManifest(b); err != nil || len(m.Files) != 2 || m.Files[0].Name != "lem_0.1.0_linux_amd64.tar.gz" || len(m.Formats) != 3 {
 		t.Fatalf("manifest %v:\n%s", err, b)
 	}
-	if _, err := build(tmpl.Agent+"# changed\n", nil); err == nil || !strings.Contains(err.Error(), "R-13") {
+	if _, err := build(tmpl.Engine+"# changed\n", nil); err == nil || !strings.Contains(err.Error(), "R-13") {
 		t.Errorf("a unit differing from the template: %v", err)
 	}
-	if _, err := build(tmpl.Agent, releasetest.ELF("amd64", "lem")); !errors.Is(err, release.ErrArchive) {
+	if _, err := build(tmpl.Engine, releasetest.ELF("amd64", "lem")); !errors.Is(err, release.ErrArchive) {
 		t.Errorf("an amd64 binary in the arm64 tarball: %v", err)
 	}
 }

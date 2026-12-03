@@ -21,9 +21,9 @@ import "time"
 const (
 	// ClockTolerance is the ± allowance on permit nbf/exp in CP time.
 	ClockTolerance = 30 * time.Second
-	// SkewDisplayThreshold: the CP shows the owner an agent's skew above this.
+	// SkewDisplayThreshold: the CP shows the owner an engine's skew above this.
 	SkewDisplayThreshold = 60 * time.Second
-	// LeaseDuration is the one lease value, on the agent's monotonic clock.
+	// LeaseDuration is the one lease value, on the engine's monotonic clock.
 	LeaseDuration = 300 * time.Second
 	// LeaseExtendInterval is how often the CP sends lease.extend.
 	LeaseExtendInterval = 120 * time.Second
@@ -48,7 +48,7 @@ const (
 	RevocationRetention = MaxConnPermitLifetime + 2*ClockTolerance
 )
 
-// Clock is the agent's monotonic clock. Now returns a reading whose only
+// Clock is the engine's monotonic clock. Now returns a reading whose only
 // meaning is its difference from other readings; it never reflects a wall
 // clock step. AfterFunc runs f once d has elapsed on the same clock and
 // returns a function that cancels it (reporting whether it did).
@@ -86,6 +86,6 @@ func NewCPTime(serverTime time.Time, monoAtReceipt time.Duration) CPTime {
 // Now returns CP time for the monotonic reading mono.
 func (c CPTime) Now(mono time.Duration) time.Time { return c.server.Add(mono - c.at) }
 
-// Skew is how far the agent's wall clock (agent_time from auth.response)
+// Skew is how far the engine's wall clock (agent_time from auth.response)
 // is ahead of CP time when the CP received it; negative when behind.
-func Skew(agentTime, cpNow time.Time) time.Duration { return agentTime.Sub(cpNow) }
+func Skew(engineTime, cpNow time.Time) time.Duration { return engineTime.Sub(cpNow) }

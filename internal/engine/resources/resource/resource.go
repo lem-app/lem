@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package resource is the ADR-0004 §3 resource model of the host agent:
+// Package resource is the ADR-0004 §3 resource model of the engine:
 // kinds, references, terminal and app specs and states, operations, and
 // the §7 error taxonomy. Kind and Ref are aliases of internal/protocol's,
-// so the type the permit verifier returns is the type the agent routes on.
+// so the type the permit verifier returns is the type the engine routes on.
 package resource
 
 import (
@@ -105,7 +105,7 @@ func (s TerminalState) Ended() bool {
 }
 
 // TerminalStatus is a terminal's observed status. Attached is counted
-// live by the agent and is not persisted.
+// live by the engine and is not persisted.
 type TerminalStatus struct {
 	State          TerminalState `json:"state"`
 	ExitCode       *int          `json:"exit_code,omitempty"`
@@ -117,7 +117,7 @@ type TerminalStatus struct {
 	Local *TerminalLocal `json:"-"`
 }
 
-// TerminalLocal is what the agent records about a terminal's tmux session
+// TerminalLocal is what the engine records about a terminal's tmux session
 // and never sends: the session name, initial pane, server identity and
 // boot ID that the positive-evidence rules (§4.1.2) compare against.
 type TerminalLocal struct {
@@ -191,7 +191,7 @@ const (
 // Finished reports whether the operation has an outcome.
 func (s OpState) Finished() bool { return s == OpSucceeded || s == OpFailed }
 
-// Operation is one mutation (§3.4). RequestHash is the agent's own
+// Operation is one mutation (§3.4). RequestHash is the engine's own
 // RequestHash of the request bytes; it is persisted but never sent.
 type Operation struct {
 	ID          string     `json:"id"`

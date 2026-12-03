@@ -37,7 +37,7 @@ const (
 
 // Errors for the tarball.
 var (
-	// ErrNoTarball: the manifest lists no agent tarball for this
+	// ErrNoTarball: the manifest lists no engine tarball for this
 	// architecture (R-05).
 	ErrNoTarball = errors.New("release: this release has no agent tarball for this machine's architecture")
 	// ErrUnsupportedArch: Lem releases are for linux/amd64 and linux/arm64.
@@ -116,7 +116,7 @@ func readBounded(path string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// TarballName is the Linux agent tarball's name for version v and a
+// TarballName is the Linux engine tarball's name for version v and a
 // GOARCH.
 func TarballName(v Version, arch string) (string, error) {
 	switch arch {
@@ -126,7 +126,7 @@ func TarballName(v Version, arch string) (string, error) {
 	return "", fmt.Errorf("%w (this is %s)", ErrUnsupportedArch, arch)
 }
 
-// TarballNameFor is the agent tarball's name for version v, a GOOS and a
+// TarballNameFor is the engine tarball's name for version v, a GOOS and a
 // GOARCH. linux is TarballName; darwin is arm64 only (ADR-0008 §2, §12 Q2:
 // Apple silicon only).
 func TarballNameFor(v Version, goos, arch string) (string, error) {

@@ -17,13 +17,13 @@ package session
 
 import "sync"
 
-// Lem: what one peer, one resource and an agent's app peers together may
+// Lem: what one peer, one resource and an engine's app peers together may
 // hold at once (ADR-0004 §6.5). Without them one connection could open
 // streams without end, each admitted, each dialling its upstream and each
 // queueing up to a full receive window (1 MiB): hostile script in an app's
 // own origin shares that connection, and could exhaust the host. The
 // resource budget makes that app's tabs exhaust only that app; terminals are
-// outside the agent-wide one, so no app can refuse a terminal anything.
+// outside the engine-wide one, so no app can refuse a terminal anything.
 const (
 	// MaxStreams is the open streams of one session; a SYN beyond it is
 	// reset "busy" before admission, so it costs no provider work.
@@ -38,22 +38,22 @@ const (
 	// session limits are.
 	ResourceMaxStreams     = 2 * MaxStreams
 	ResourceMaxQueuedBytes = MaxQueuedBytes
-	// AgentMaxStreams is the open streams of every app session of one
-	// agent: eight full sessions. Each holds an upstream connection, so
-	// this keeps the agent at half of the usual 1024 descriptors
+	// EngineMaxStreams is the open streams of every app session of one
+	// engine: eight full sessions. Each holds an upstream connection, so
+	// this keeps the engine at half of the usual 1024 descriptors
 	// (RLIMIT_NOFILE's default soft limit), the rest for its control
 	// channel, peers, terminals, tmux and state.
-	AgentMaxStreams = 512
-	// AgentMaxQueuedBytes: while every app session together holds this much
+	EngineMaxStreams = 512
+	// EngineMaxQueuedBytes: while every app session together holds this much
 	// queued, a new app stream is refused.
-	AgentMaxQueuedBytes = 64 << 20
-	// AgentHardQueuedBytes is the ceiling on what every app session holds
+	EngineMaxQueuedBytes = 64 << 20
+	// EngineHardQueuedBytes is the ceiling on what every app session holds
 	// together: a frame of an admitted app stream that would take the total
 	// past it is refused (its stream reset busy), unless the stream holds
 	// less than StreamFloorBytes, which every admitted stream may always
-	// queue. App input is therefore at most AgentHardQueuedBytes plus
-	// AgentMaxStreams floors: 128 MiB + 512 × 64 KiB = 160 MiB.
-	AgentHardQueuedBytes = 128 << 20
+	// queue. App input is therefore at most EngineHardQueuedBytes plus
+	// EngineMaxStreams floors: 128 MiB + 512 × 64 KiB = 160 MiB.
+	EngineHardQueuedBytes = 128 << 20
 	// StreamFloorBytes is two full frames: enough for a request's headers
 	// and a first piece of its body, so an admitted stream is never starved
 	// outright by other apps' input.
@@ -68,13 +68,13 @@ const (
 )
 
 // Budget counts streams and queued bytes against limits: one per session,
-// one per resource (Session.Resource), one for an agent's app sessions
-// (Session.Agent).
+// one per resource (Session.Resource), one for an engine's app sessions
+// (Session.Engine).
 type Budget struct {
 	mu                   sync.Mutex
 	streams, bytes       int
 	maxStreams, maxBytes int
-	// hardBytes, if set, is the agent-wide ceiling on queued bytes that a
+	// hardBytes, if set, is the engine-wide ceiling on queued bytes that a
 	// frame may not pass unless its stream holds under floor.
 	hardBytes, floor int
 }
@@ -84,10 +84,10 @@ func NewBudget(maxStreams, maxBytes int) *Budget {
 	return &Budget{maxStreams: maxStreams, maxBytes: maxBytes}
 }
 
-// NewAgentBudget is the budget an agent's app sessions share.
-func NewAgentBudget() *Budget {
-	b := NewBudget(AgentMaxStreams, AgentMaxQueuedBytes)
-	b.hardBytes, b.floor = AgentHardQueuedBytes, StreamFloorBytes
+// NewEngineBudget is the budget an engine's app sessions share.
+func NewEngineBudget() *Budget {
+	b := NewBudget(EngineMaxStreams, EngineMaxQueuedBytes)
+	b.hardBytes, b.floor = EngineHardQueuedBytes, StreamFloorBytes
 	return b
 }
 
@@ -117,7 +117,7 @@ func (b *Budget) giveStream() {
 }
 
 // admits takes a stream slot if there is one and the budget's bytes are
-// under their limit (the agent-wide check of a new stream).
+// under their limit (the engine-wide check of a new stream).
 func (b *Budget) admits() bool {
 	if b == nil {
 		return true
@@ -133,7 +133,7 @@ func (b *Budget) admits() bool {
 
 // addBytes counts n bytes of a stream that already holds held: always under
 // the budget's floor, else only while the total stays within hardBytes (the
-// agent-wide count; maxBytes gates new streams, not frames).
+// engine-wide count; maxBytes gates new streams, not frames).
 func (b *Budget) addBytes(n, held int) bool {
 	if b == nil || n == 0 {
 		return true
@@ -177,10 +177,10 @@ func (b *Budget) Held() (streams, bytes int) {
 }
 
 // budgets is a stream's three: its session's, its resource's and, for an
-// app, the agent's (nil ones are unlimited). Session and resource limits
-// refuse streams and frames; the agent's refuses new streams over its soft
+// app, the engine's (nil ones are unlimited). Session and resource limits
+// refuse streams and frames; the engine's refuses new streams over its soft
 // limits, and frames only over its hard ceiling and past the stream floor.
-type budgets struct{ session, resource, agent *Budget }
+type budgets struct{ session, resource, engine *Budget }
 
 func (p budgets) takeStream() bool {
 	if !p.session.takeStream() {
@@ -190,7 +190,7 @@ func (p budgets) takeStream() bool {
 		p.session.giveStream()
 		return false
 	}
-	if !p.agent.admits() {
+	if !p.engine.admits() {
 		p.resource.giveStream()
 		p.session.giveStream()
 		return false
@@ -201,7 +201,7 @@ func (p budgets) takeStream() bool {
 func (p budgets) giveStream() {
 	p.session.giveStream()
 	p.resource.giveStream()
-	p.agent.giveStream()
+	p.engine.giveStream()
 }
 
 // takeBytes takes n bytes for a stream already holding held.
@@ -213,7 +213,7 @@ func (p budgets) takeBytes(n, held int) bool {
 		p.session.giveBytes(n)
 		return false
 	}
-	if !p.agent.addBytes(n, held) {
+	if !p.engine.addBytes(n, held) {
 		p.resource.giveBytes(n)
 		p.session.giveBytes(n)
 		return false
@@ -224,5 +224,5 @@ func (p budgets) takeBytes(n, held int) bool {
 func (p budgets) giveBytes(n int) {
 	p.session.giveBytes(n)
 	p.resource.giveBytes(n)
-	p.agent.giveBytes(n)
+	p.engine.giveBytes(n)
 }

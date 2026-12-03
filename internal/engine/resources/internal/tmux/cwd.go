@@ -77,7 +77,7 @@ func ResolveCwd(in string, uid uint32, home string) (string, error) {
 	return resolved, nil
 }
 
-// Account is the agent user's passwd entry: the login shell and home come
+// Account is the engine user's passwd entry: the login shell and home come
 // from here, never from $SHELL or $HOME (§3.2, T11).
 type Account struct {
 	UID   uint32

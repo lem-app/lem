@@ -18,7 +18,7 @@
 // the port and the listener's UID at every dial, and an HTTP round-tripper
 // and WebSocket dialer that can reach nothing else.
 //
-// None of the fork's proxy (internal/agent/streamtype/http.go) is used:
+// None of the fork's proxy (internal/engine/streamtype/http.go) is used:
 // not its probe, its redirect following, its dynamic targets or its
 // framing. The SWSP framing of a request or a WebSocket onto a stream is
 // left to the integration task, which drives Upstream.
@@ -102,7 +102,7 @@ func NewTransport(g Guard) *http.Transport {
 }
 
 // Upstream is one admitted app stream's way to its route's upstream. It
-// is closed by the agent when the stream's lease ends or is revoked and
+// is closed by the engine when the stream's lease ends or is revoked and
 // when the app is deleted; Close cancels in-flight requests and closes
 // WebSocket connections opened through it.
 type Upstream struct {
@@ -110,7 +110,7 @@ type Upstream struct {
 	guard     Guard
 	rt        http.RoundTripper
 	clientIP  netip.Addr
-	appOrigin string // the resource's own app origin, from the agent's configuration
+	appOrigin string // the resource's own app origin, from the engine's configuration
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -121,10 +121,10 @@ type Upstream struct {
 
 // NewUpstream binds a stream to target through guard. rt is the route's
 // shared transport (NewTransport). clientIP, when valid, is stamped as
-// X-Forwarded-For (the fork's XFF rule: set from what the agent knows,
+// X-Forwarded-For (the fork's XFF rule: set from what the engine knows,
 // never from the browser); otherwise X-Forwarded-For is removed.
 // appOrigin is the app resource's own origin, which the caller computes
-// from the agent's configuration and the lease's single resource, never
+// from the engine's configuration and the lease's single resource, never
 // from the stream open (applyOrigin).
 func NewUpstream(t provider.Target, g Guard, rt http.RoundTripper, clientIP netip.Addr, appOrigin string) *Upstream {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -347,7 +347,7 @@ func normHeader(k string) string { return strings.ReplaceAll(strings.ToLower(k),
 // FilterRequestHeaders returns the headers an upstream may receive
 // (ADR-0004 §4.2): no X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
 // hop-by-hop header or header nominated in Connection, no Host. Nothing is
-// added except X-Forwarded-For from clientIP; no agent, dashboard or
+// added except X-Forwarded-For from clientIP; no engine, dashboard or
 // control-plane credential ever is.
 func FilterRequestHeaders(in http.Header, clientIP netip.Addr) http.Header {
 	drop := map[string]bool{"host": true}

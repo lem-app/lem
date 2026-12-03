@@ -711,7 +711,7 @@ describe("A pane's +", () => {
     (create.mock.calls[i]?.[1] as { args: { label: string } } | undefined)?.args.label;
   const keyOf = (i: number): unknown => (create.mock.calls[i]?.[1] as { key?: string } | undefined)?.key;
 
-  it('the agent says the name is taken (another device took it): the list is read again and the next free name tried once, under a new key', async () => {
+  it('the engine says the name is taken (another device took it): the list is read again and the next free name tried once, under a new key', async () => {
     const NEW = term('trm_8', 'shell 3');
     create.mockResolvedValueOnce(taken('shell 2')).mockResolvedValueOnce({ kind: 'created', item: NEW });
     const lists: Record<string, InventoryItem[]> = { m_a: [SHELL] };

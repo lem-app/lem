@@ -15,7 +15,7 @@
 
 package host
 
-// Tests added for agent-transport review 1: the backoff rule (S1), no raw
+// Tests added for engine-transport review 1: the backoff rule (S1), no raw
 // control-plane text in logs or status (S2), controls that had no test
 // (S3), and the nits that changed behaviour.
 
@@ -62,7 +62,7 @@ func noControl(t *testing.T, what, s string) {
 }
 
 // backoffDelays closes n sessions, each after act, and returns the
-// reconnect delay the agent chose after each (before jitter). Asserting on
+// reconnect delay the engine chose after each (before jitter). Asserting on
 // the chosen delays, not on dial timing, keeps the test independent of how
 // long the fsynced status and enrollment writes take under load.
 func backoffDelays(t *testing.T, n int, act func(h *harness, s *cpSession)) []time.Duration {
@@ -71,7 +71,7 @@ func backoffDelays(t *testing.T, n int, act func(h *harness, s *cpSession)) []ti
 	h := newHarness(t, harnessOpts{fakeClock: true, backoffMin: 10 * time.Millisecond, backoffMax: 160 * time.Millisecond,
 		hooks: hooks{onBackoff: func(d time.Duration) { mu.Lock(); delays = append(delays, d); mu.Unlock() }}})
 	for i := 0; i < n; i++ {
-		// The session's snapshot follows the point where the agent starts
+		// The session's snapshot follows the point where the engine starts
 		// timing it, so a clock advance after it counts.
 		h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot")
 		act(h, h.session())
@@ -174,7 +174,7 @@ func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 }
 
 // S3 (A14): disconnect{4010} followed by an ordinary close is still a
-// revocation, and (N1) it is durable: the agent will not start again.
+// revocation, and (N1) it is durable: the engine will not start again.
 func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) {
 		cp.authClose, cp.authDisconnect = 1000, wire.CloseRevoked
@@ -212,7 +212,7 @@ func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 
 // S3 (A12): a revocation persisted after verification still stops the
 // operation. The re-read itself is the resource side's (AdmitOp step 1;
-// internal/agent/resources); here the transport must hand the operation
+// internal/engine/resources); here the transport must hand the operation
 // over only after verification and relay the refusal, with no running
 // state and no key-less success.
 func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {

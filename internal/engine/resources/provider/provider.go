@@ -32,10 +32,10 @@ import (
 type Capability string
 
 const (
-	CapTermPersistent           Capability = "terminal.persistent"
-	CapTermSurvivesAgentRestart Capability = "terminal.survives_agent_restart"
-	CapTermViewOnly             Capability = "terminal.view_only" // false in the alpha (§6.4)
-	CapAppLoopback              Capability = "app.upstream.loopback"
+	CapTermPersistent            Capability = "terminal.persistent"
+	CapTermSurvivesEngineRestart Capability = "terminal.survives_agent_restart"
+	CapTermViewOnly              Capability = "terminal.view_only" // false in the alpha (§6.4)
+	CapAppLoopback               Capability = "app.upstream.loopback"
 )
 
 // Capabilities is a provider's report for hello.capabilities.
@@ -74,7 +74,7 @@ type AttachCommand struct {
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:
-// Observe takes what the agent recorded about each terminal, keyed by ID,
+// Observe takes what the engine recorded about each terminal, keyed by ID,
 // because the positive-evidence rules (boot ID, server PID and start time)
 // compare against it (implementation notes).
 type TerminalProvider interface {

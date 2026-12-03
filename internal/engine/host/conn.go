@@ -70,7 +70,7 @@ var (
 
 // hostConn is one connection from connection.request to its end.
 type hostConn struct {
-	a        *Agent
+	a        *Engine
 	cid      string
 	lease    *protocol.ConnectionLease
 	relay    bool
@@ -98,7 +98,7 @@ type hostConn struct {
 // onConnectionRequest is ADR-0002 §9 on the host, up to the offer. The
 // permit is verified (§8.3) before any PeerConnection exists, so a refused
 // permit gathers no candidate and sends nothing but connection.error.
-func (a *Agent) onConnectionRequest(m *wire.ConnectionRequest) {
+func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	cert, fp, err := newCertificate()
 	if err != nil {
 		a.logf("connection %s: certificate: %v", m.CID, err)
@@ -261,7 +261,7 @@ func (hc *hostConn) watch() {
 // onAnswer is "Host, on the answer" (§9): the lease checks (deadline,
 // fp_B by the strict grammar equal to P.cnf, revocation) run first, and
 // only then SetRemoteDescription.
-func (a *Agent) onAnswer(m *wire.ConnectionAnswer) {
+func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 	hc := a.conn(m.CID)
 	if hc == nil {
 		a.logf("connection.answer for %s: no pending connection", m.CID)
@@ -295,7 +295,7 @@ func (a *Agent) onAnswer(m *wire.ConnectionAnswer) {
 
 // onRemoteICE adds a browser candidate, at most 100 per cid; candidates
 // that arrive before the answer wait for it.
-func (a *Agent) onRemoteICE(m *wire.ConnectionICE) {
+func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	hc := a.conn(m.CID)
 	if hc == nil {
 		return
@@ -428,8 +428,8 @@ func (hc *hostConn) attach() {
 
 // newSession is the SWSP session of an established connection, with its
 // limits (ADR-0004 §6.5): its resource's budget, shared by every connection
-// to that resource, and for an app the agent-wide app budget. A terminal
-// connection is outside the agent-wide budget, so app traffic can never
+// to that resource, and for an app the engine-wide app budget. A terminal
+// connection is outside the engine-wide budget, so app traffic can never
 // refuse a terminal's stream or its input.
 func (hc *hostConn) newSession() *session.Session {
 	s := session.New(hc.dc, auth.New(""), false)
@@ -439,7 +439,7 @@ func (hc *hostConn) newSession() *session.Session {
 		s.Resource = hc.a.resourceBudget(ref.ID)
 		hc.resourceID = ref.ID // released when the connection closes
 		if ref.Kind == protocol.KindApp {
-			s.Agent = hc.a.streams
+			s.Engine = hc.a.streams
 		}
 	}
 	return s
@@ -512,17 +512,17 @@ func (hc *hostConn) close(r closeReason) {
 	}
 }
 
-func (a *Agent) sendConnError(cid string, reason protocol.Reason) {
+func (a *Engine) sendConnError(cid string, reason protocol.Reason) {
 	a.send(&wire.AgentConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: string(reason)})
 }
 
-func (a *Agent) conn(cid string) *hostConn {
+func (a *Engine) conn(cid string) *hostConn {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.conns[cid]
 }
 
-func (a *Agent) closeAll(r closeReason) {
+func (a *Engine) closeAll(r closeReason) {
 	a.mu.Lock()
 	cs := make([]*hostConn, 0, len(a.conns))
 	for _, c := range a.conns {

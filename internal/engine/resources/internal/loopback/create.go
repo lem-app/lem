@@ -43,17 +43,17 @@ type candidate struct {
 // Choose decides app.create's upstream and listener pin (§3.3, §4.2):
 //
 //   - with no addr, the first of 127.0.0.1 and ::1 whose listener is the
-//     agent's UID, else the first that answers a TCP connect, else
+//     engine's UID, else the first that answers a TCP connect, else
 //     127.0.0.1;
-//   - with no listener_uid: an agent-UID listener, or nothing listening,
-//     pins the agent's UID; another UID fails foreign_listener with that
+//   - with no listener_uid: an engine-UID listener, or nothing listening,
+//     pins the engine's UID; another UID fails foreign_listener with that
 //     UID and its user name; a connect that succeeds with no matching row
 //     fails foreign_listener with listener "none";
 //   - listener_uid U pins U if the listener is U or nothing listens;
 //     listener_uid "none" pins none if no row matches.
 //
 // The upstream never changes after this.
-func Choose(ctx context.Context, req CreateRequest, agentUID uint32, procRoot string) (resource.Upstream, resource.ListenerPin, error) {
+func Choose(ctx context.Context, req CreateRequest, engineUID uint32, procRoot string) (resource.Upstream, resource.ListenerPin, error) {
 	if req.Port == 0 {
 		return resource.Upstream{}, resource.ListenerPin{}, resource.Errorf(resource.ErrInvalidArgument, "port must be 1 to 65535", "")
 	}
@@ -78,16 +78,16 @@ func Choose(ctx context.Context, req CreateRequest, agentUID uint32, procRoot st
 	}
 	c := cands[0]
 	if req.Addr == nil {
-		c = pick(cands, agentUID)
+		c = pick(cands, engineUID)
 	}
 	up := resource.Upstream{Kind: resource.UpstreamLoopback, Addr: c.ap}
-	pin, err := decidePin(c, req.ListenerUID, agentUID)
+	pin, err := decidePin(c, req.ListenerUID, engineUID)
 	return up, pin, err
 }
 
-func pick(cs []candidate, agentUID uint32) candidate {
+func pick(cs []candidate, engineUID uint32) candidate {
 	for _, c := range cs {
-		if c.l.Found && !c.l.Ambiguous && c.l.UID == agentUID {
+		if c.l.Found && !c.l.Ambiguous && c.l.UID == engineUID {
 			return c
 		}
 	}
@@ -99,10 +99,10 @@ func pick(cs []candidate, agentUID uint32) candidate {
 	return cs[0]
 }
 
-func decidePin(c candidate, want *wire.ListenerUID, agentUID uint32) (resource.ListenerPin, error) {
+func decidePin(c candidate, want *wire.ListenerUID, engineUID uint32) (resource.ListenerPin, error) {
 	// An approval pins only what was observed now (review 1 S7): "none"
 	// needs a connect that succeeds with no matching row, and another UID
-	// needs a listener of exactly that UID. Naming the agent's own UID is
+	// needs a listener of exactly that UID. Naming the engine's own UID is
 	// the default and needs neither.
 	switch {
 	case want != nil && want.None:
@@ -113,7 +113,7 @@ func decidePin(c candidate, want *wire.ListenerUID, agentUID uint32) (resource.L
 			return resource.ListenerPin{}, notObserved()
 		}
 		return resource.ListenerPin{None: true}, nil
-	case want != nil && want.UID != agentUID:
+	case want != nil && want.UID != engineUID:
 		if c.l.Found && (c.l.Ambiguous || c.l.UID != want.UID) {
 			return resource.ListenerPin{}, foreign(c)
 		}
@@ -126,15 +126,15 @@ func decidePin(c candidate, want *wire.ListenerUID, agentUID uint32) (resource.L
 		return resource.ListenerPin{UID: want.UID}, nil
 	}
 	if c.l.Found {
-		if !c.l.Ambiguous && c.l.UID == agentUID {
-			return resource.ListenerPin{UID: agentUID}, nil
+		if !c.l.Ambiguous && c.l.UID == engineUID {
+			return resource.ListenerPin{UID: engineUID}, nil
 		}
 		return resource.ListenerPin{}, foreign(c)
 	}
 	if c.answers {
 		return resource.ListenerPin{}, foreign(c)
 	}
-	return resource.ListenerPin{UID: agentUID}, nil
+	return resource.ListenerPin{UID: engineUID}, nil
 }
 
 func notObserved() error {

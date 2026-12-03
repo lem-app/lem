@@ -29,9 +29,9 @@ func (h *Hub) LiveSockets() int {
 }
 
 // FailOpSends makes every later operation.request fail to queue, as when
-// the agent's socket is closing.
+// the engine's socket is closing.
 func (h *Hub) FailOpSends() {
-	f := func(a *agentSession) { a.p.close(wire.CloseReauth, "test: closing") }
+	f := func(a *engineSession) { a.p.close(wire.CloseReauth, "test: closing") }
 	h.beforeOpSend.Store(&f)
 }
 

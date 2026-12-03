@@ -64,10 +64,10 @@ func (c *lcClock) Sleep(_ context.Context, d time.Duration) error {
 }
 
 const (
-	lc       = "/bin/launchctl"
-	agentTgt = "gui/501/gg.lem.agent"
-	tmuxTgt  = "gui/501/gg.lem.tmux"
-	unitDir  = "/Users/u/Library/LaunchAgents"
+	lc        = "/bin/launchctl"
+	engineTgt = "gui/501/gg.lem.agent"
+	tmuxTgt   = "gui/501/gg.lem.tmux"
+	unitDir   = "/Users/u/Library/LaunchAgents"
 )
 
 func newLC() (*launchd, *lcRunner, *lcClock) {
@@ -188,14 +188,14 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	ctx := context.Background()
 	l, r, c := newLC()
 	start := c.now
-	r.on(lc+" bootout "+agentTgt, lcResult{code: 0})
-	r.on(lc+" print "+agentTgt, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 113})
+	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
+	r.on(lc+" print "+engineTgt, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 113})
 	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist", lcResult{code: 0})
 	if err := l.Restart(ctx, "gg.lem.agent.plist"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{lc + " bootout " + agentTgt, lc + " print " + agentTgt, lc + " print " + agentTgt, lc + " print " + agentTgt,
-		lc + " print " + agentTgt, lc + " bootstrap gui/501 " + unitDir + "/gg.lem.agent.plist"}
+	want := []string{lc + " bootout " + engineTgt, lc + " print " + engineTgt, lc + " print " + engineTgt, lc + " print " + engineTgt,
+		lc + " print " + engineTgt, lc + " bootstrap gui/501 " + unitDir + "/gg.lem.agent.plist"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls\n%s\nwant\n%s", strings.Join(r.calls, "\n"), strings.Join(want, "\n"))
 	}
@@ -205,7 +205,7 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 
 	// Not loaded: bootout exits 3, and that is done.
 	l, r, _ = newLC()
-	r.on(lc+" bootout "+agentTgt, lcResult{code: 3, errOut: "Boot-out failed: 3: No such process"})
+	r.on(lc+" bootout "+engineTgt, lcResult{code: 3, errOut: "Boot-out failed: 3: No such process"})
 	if err := l.Stop(ctx, "gg.lem.agent.plist"); err != nil || len(r.calls) != 1 {
 		t.Fatalf("not loaded: %v %v", err, r.calls)
 	}
@@ -213,8 +213,8 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	// A job that never goes: an error after the bound, not a hang.
 	l, r, c = newLC()
 	start = c.now
-	r.on(lc+" bootout "+agentTgt, lcResult{code: 0})
-	r.on(lc+" print "+agentTgt, lcResult{code: 0})
+	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
+	r.on(lc+" print "+engineTgt, lcResult{code: 0})
 	if err := l.Stop(ctx, "gg.lem.agent.plist"); err == nil || !strings.Contains(err.Error(), "still loaded") {
 		t.Fatalf("never gone: %v", err)
 	}
@@ -224,13 +224,13 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 
 	// bootout failing otherwise, and print failing during the poll, fail.
 	l, r, _ = newLC()
-	r.on(lc+" bootout "+agentTgt, lcResult{code: 1})
+	r.on(lc+" bootout "+engineTgt, lcResult{code: 1})
 	if err := l.DisableNow(ctx, "gg.lem.agent.plist"); err == nil {
 		t.Fatal("bootout exit 1 accepted")
 	}
 	l, r, _ = newLC()
-	r.on(lc+" bootout "+agentTgt, lcResult{code: 0})
-	r.on(lc+" print "+agentTgt, lcResult{code: 0}, lcResult{code: 64})
+	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
+	r.on(lc+" print "+engineTgt, lcResult{code: 0}, lcResult{code: 64})
 	if err := l.Stop(ctx, "gg.lem.agent.plist"); err == nil {
 		t.Fatal("print exit 64 during the poll accepted")
 	}
@@ -239,13 +239,13 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 func TestLaunchdStart(t *testing.T) {
 	ctx := context.Background()
 	l, r, _ := newLC()
-	r.on(lc+" print "+agentTgt, lcResult{code: 0})
-	r.on(lc+" kickstart "+agentTgt, lcResult{code: 0})
-	if err := l.Start(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" kickstart "+agentTgt) != 1 {
+	r.on(lc+" print "+engineTgt, lcResult{code: 0})
+	r.on(lc+" kickstart "+engineTgt, lcResult{code: 0})
+	if err := l.Start(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" kickstart "+engineTgt) != 1 {
 		t.Fatalf("loaded: %v %v", err, r.calls)
 	}
 	l, r, _ = newLC()
-	r.on(lc+" print "+agentTgt, lcResult{code: 113})
+	r.on(lc+" print "+engineTgt, lcResult{code: 113})
 	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist", lcResult{code: 0})
 	if err := l.Start(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist") != 1 {
 		t.Fatalf("not loaded: %v %v", err, r.calls)
@@ -369,7 +369,7 @@ func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, r, _ := newLC()
-			r.on(lc+" print "+agentTgt, lcResult{code: lcNoService})
+			r.on(lc+" print "+engineTgt, lcResult{code: lcNoService})
 			r.on(boot, lcResult{code: 119, errOut: "Bootstrap failed: 119: Service is disabled"})
 			r.on(lc+" print-disabled gui/501", c.disabled)
 			err := l.EnableNow(ctx, "gg.lem.agent.plist")
@@ -383,7 +383,7 @@ func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 	}
 	// A bootstrap that succeeds never reads print-disabled.
 	l, r, _ := newLC()
-	r.on(lc+" print "+agentTgt, lcResult{code: lcNoService})
+	r.on(lc+" print "+engineTgt, lcResult{code: lcNoService})
 	r.on(boot, lcResult{})
 	if err := l.EnableNow(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" print-disabled gui/501") != 0 {
 		t.Fatalf("%v %v", err, r.calls)

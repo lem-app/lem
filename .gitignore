@@ -37,7 +37,7 @@ out/
 working
 .claude
 
-# Go (the module at the repository root: agent and control plane).
+# Go (the module at the repository root: engine and control plane).
 # `go build` output at the root; anchored so the cmd/<name>/ sources stay
 # tracked.
 /lem

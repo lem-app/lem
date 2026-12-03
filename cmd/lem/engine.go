@@ -35,16 +35,16 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// runAgent is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
+// runEngine is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
 // §11; the resources package doc): the state directory is checked (T36),
 // the identity is loaded, state.json is opened, the resource side is built
 // (restart reconciliation runs here), and only then is the permit
 // verifier made, over state.json as its policy state, the resource side's
 // ResourceExists and its Replay hook, and the control channel run.
-func runAgent(stderr io.Writer) int {
-	// On darwin, the agent's own log file first (ADR-0008 §6.2); elsewhere
+func runEngine(stderr io.Writer) int {
+	// On darwin, the engine's own log file first (ADR-0008 §6.2); elsewhere
 	// nothing.
-	defer startAgentLog(stderr)()
+	defer startEngineLog(stderr)()
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
 	// pion's turns: client trusts the system pool only: the private CA
 	// joins it before anything loads it (ADR-0006 §3.6).
@@ -111,21 +111,21 @@ func runAgent(stderr io.Writer) int {
 
 	// The resource side needs CP time (operation grants expire in it),
 	// which the verifier keeps; the verifier needs the resource side.
-	var agent atomic.Pointer[host.Agent]
+	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
 	m, err := resources.New(ctx, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
 		CPNow: func() (time.Time, bool) {
-			if a := agent.Load(); a != nil {
+			if a := engine.Load(); a != nil {
 				return a.CPNow()
 			}
 			return time.Time{}, false
 		},
 		Store: store, Opened: opened, Journal: journal,
-		AgentUID: uint32(os.Getuid()),
-		TmuxBin:  os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
+		EngineUID: uint32(os.Getuid()),
+		TmuxBin:   os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -134,10 +134,10 @@ func runAgent(stderr io.Writer) int {
 	defer m.Close()
 	a, err := host.New(host.Config{
 		Dir: dir, Key: key, Enrollment: enr,
-		Policy:       store,
-		Resources:    host.FromManager(m),
-		AgentVersion: "lem-" + version,
-		Logger:       logger,
+		Policy:        store,
+		Resources:     host.FromManager(m),
+		EngineVersion: "lem-" + version,
+		Logger:        logger,
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -146,7 +146,7 @@ func runAgent(stderr io.Writer) int {
 		}
 		return 1
 	}
-	agent.Store(a)
+	engine.Store(a)
 	go m.Run(ctx)
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
@@ -165,9 +165,9 @@ const exitRevoked = 3
 
 // stopRevokedJob runs after lem agent run decided on exit status 3
 // (owner's checks 2026-12-01, F9; ADR-0008 §12 Q4). launchd has no
-// RestartPreventExitStatus: KeepAlive respawned a revoked agent every 30 s,
+// RestartPreventExitStatus: KeepAlive respawned a revoked engine every 30 s,
 // each run logging, without end. Started by launchd as gg.lem.agent (its
-// XPC_SERVICE_NAME), the agent boots its own job out (selfBootout), after
+// XPC_SERVICE_NAME), the engine boots its own job out (selfBootout), after
 // recording in Lib that it stopped itself, so that lem enroll, install and
 // update start it again while a job the user turned off in Login Items
 // stays off (install.StoppedItself). It does so only with the revoked
@@ -176,11 +176,11 @@ const exitRevoked = 3
 // or under systemd (selfBootout nil, RestartPreventExitStatus=3), it does
 // nothing.
 func stopRevokedJob(stderr io.Writer) {
-	if selfBootout == nil || os.Getenv("XPC_SERVICE_NAME") != install.AgentLabel {
+	if selfBootout == nil || os.Getenv("XPC_SERVICE_NAME") != install.EngineLabel {
 		return
 	}
 	keep := func(why string, err error) {
-		sayTo(stderr, "lem: %s is not booted out, launchd keeps restarting it: %s: %v\n", install.AgentLabel, why, err)
+		sayTo(stderr, "lem: %s is not booted out, launchd keeps restarting it: %s: %v\n", install.EngineLabel, why, err)
 	}
 	dir, err := openState()
 	if err != nil {
@@ -196,13 +196,13 @@ func stopRevokedJob(stderr io.Writer) {
 		keep("recording that it stopped itself", err)
 		return
 	}
-	if err := selfBootout(install.AgentLabel, stderr); err != nil {
+	if err := selfBootout(install.EngineLabel, stderr); err != nil {
 		_ = install.ClearStoppedItself(l) // still loaded
 		keep("bootout", err)
 	}
 }
 
-// exitNewerState is lem agent run's status when a newer agent wrote
+// exitNewerState is lem agent run's status when a newer engine wrote
 // enrollment.json (ADR-0005 §8.3); the unit does not restart it.
 const exitNewerState = 4
 
@@ -262,13 +262,13 @@ func runStatus(stdout, stderr io.Writer) int {
 	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !running {
 		control = "not running (last state " + st.Control + ")"
 	}
-	// status.json keeps the last agent's PID after it is gone (unloaded,
-	// stopped, revoked): say so rather than show it as the agent (F10).
-	agentLine := fmt.Sprintf("pid %d", st.PID)
+	// status.json keeps the last engine's PID after it is gone (unloaded,
+	// stopped, revoked): say so rather than show it as the engine (F10).
+	engineLine := fmt.Sprintf("pid %d", st.PID)
 	if !running {
-		agentLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)
+		engineLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)
 	}
-	sayTo(stdout, "agent: %s\n  control channel: %s\n  connections:     %d\n", agentLine, control, st.Connections)
+	sayTo(stdout, "agent: %s\n  control channel: %s\n  connections:     %d\n", engineLine, control, st.Connections)
 	if st.LastError != "" {
 		sayTo(stdout, "  last error:      %s\n", st.LastError)
 	}

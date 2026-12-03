@@ -26,7 +26,7 @@ import (
 )
 
 // Runner executes one tmux client command against Lem's server. It is the
-// fork's share.Runner pattern (internal/agent/share/tmux.go), rewritten
+// fork's share.Runner pattern (internal/engine/share/tmux.go), rewritten
 // rather than copied: every command carries -N, the context bounds it, and
 // stdout and stderr both come back so that a reachable server can be told
 // from an unreachable one.
@@ -38,12 +38,12 @@ type Runner interface {
 	Version(ctx context.Context) (string, error)
 }
 
-// ClientArgs is the preamble of every tmux command the agent issues,
+// ClientArgs is the preamble of every tmux command the engine issues,
 // attach clients included:
 //
 //   - -N: never start a server. Without it an absent server would be
-//     started by the agent's own command, read ~/.tmux.conf and live in
-//     the agent's cgroup (ADR-0004 §4.1.1, T9).
+//     started by the engine's own command, read ~/.tmux.conf and live in
+//     the engine's cgroup (ADR-0004 §4.1.1, T9).
 //   - -u: the client assumes UTF-8, so format output is not sanitised by
 //     the locale (the fork's tab bug, docs/fork/UPSTREAM.md).
 //   - -S: Lem's private socket, never the user's default server.
@@ -105,7 +105,7 @@ type ExecRunner struct {
 	Bin     string        // absolute path of tmux
 	Sock    string        // Lem's socket
 	Timeout time.Duration // per command; 0 means 5 s
-	Env     []string      // nil inherits the agent's environment
+	Env     []string      // nil inherits the engine's environment
 }
 
 func (r *ExecRunner) timeout() time.Duration {

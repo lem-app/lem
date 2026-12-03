@@ -76,8 +76,8 @@ COPY e2e/config/nat.sh /usr/local/bin/nat.sh
 ENTRYPOINT ["sh", "/usr/local/bin/nat.sh"]
 CMD ["router"]
 
-# --- a machine: the agent, tmux, and the userd stand-in for systemd --user ----
-# One image for the three containers of a machine (tmux, agent, app): the
+# --- a machine: the engine, tmux, and the userd stand-in for systemd --user ----
+# One image for the three containers of a machine (tmux, engine, app): the
 # shells tmux starts live in the tmux container, so it has the user's tools.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS machine
 RUN apt-get update -qq \
@@ -93,7 +93,7 @@ USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \
     LEM_CA_FILE=/certs/ca.crt LANG=C.UTF-8
-# No SSL_CERT_FILE: the agent puts LEM_CA_FILE into its system pool itself,
+# No SSL_CERT_FILE: the engine puts LEM_CA_FILE into its system pool itself,
 # for pion's turns: client (tlstrust.ExportToSystemPool).
 CMD ["lem", "--help"]
 

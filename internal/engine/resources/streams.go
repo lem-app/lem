@@ -69,7 +69,7 @@ const scrollTimeout = 2 * time.Second
 // OpenTerminalStream admits a "terminal" SYN and attaches to the
 // terminal: ADR-0004 §6.3 steps 1-6, then §4.1.3. l must be the
 // verifier's lease for this connection. cols and rows are the SYN's
-// (2..1000). The stream is closed by the agent when the lease ends or is
+// (2..1000). The stream is closed by the engine when the lease ends or is
 // revoked and when the terminal is stopped; the caller closes it on FIN or
 // reset.
 func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*TerminalStream, error) {
@@ -197,7 +197,7 @@ func (m *Manager) Attached(id string) int {
 // clientIP, when valid, becomes X-Forwarded-For. The app's own origin for
 // the Origin rule is computed here, from the configuration, the lease's
 // principal and its single resource; nothing in the stream open feeds it.
-// The stream is closed by the agent when the lease ends or is revoked and
+// The stream is closed by the engine when the lease ends or is revoked and
 // when the app is deleted.
 func (m *Manager) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, clientIP netip.Addr) (*AppUpstream, error) {
 	return m.openApp(ctx, l, ref, clientIP)

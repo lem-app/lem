@@ -90,7 +90,7 @@ func TestDefaultPathFollowsXDG(t *testing.T) {
 	}
 }
 
-// N-14 (agent half): identity.key 0644 makes the agent refuse to start.
+// N-14 (engine half): identity.key 0644 makes the engine refuse to start.
 func TestKeyRoundTripAndPermissionCheck(t *testing.T) {
 	d := openTemp(t)
 	k, err := GenerateKey()
@@ -298,7 +298,7 @@ func TestStatusRoundTrip(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// ADR-0005 §8.3: status.json is read leniently, so a member another
-	// agent version writes does not make lem status (or the installer's
+	// engine version writes does not make lem status (or the installer's
 	// health check) fail; malformed JSON still does.
 	if err := d.WriteFile(StatusFile, []byte(`{"pid":7,"control":"connected","since":1,"connections":2,"newer":{"x":1}}`)); err != nil {
 		t.Fatal(err)

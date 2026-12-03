@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Build-and-test image for the Go module at the repository root (the agent
+# Build-and-test image for the Go module at the repository root (the engine
 # and control plane forked from BitBang). Used by scripts/go-test.sh, locally
 # and in CI.
 #

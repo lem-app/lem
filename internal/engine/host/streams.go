@@ -74,7 +74,7 @@ const (
 	tagResize byte = 4
 	// tagScroll is Lem's own: [5][lines i16 LE], a touch screen's drag at
 	// a shell prompt (term.js). lines > 0 goes back into the terminal's
-	// history, < 0 forward, 0 back to the live screen (§4.1.3). An agent
+	// history, < 0 forward, 0 back to the live screen (§4.1.3). An engine
 	// without it ignores the tag.
 	tagScroll byte = 5
 )
@@ -330,7 +330,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 }
 
 // hopByHop are the RFC 9110 §7.6.1 connection-specific response headers,
-// which belong to the agent's own HTTP connection to the upstream.
+// which belong to the engine's own HTTP connection to the upstream.
 var hopByHop = map[string]bool{"Connection": true, "Proxy-Connection": true, "Keep-Alive": true,
 	"Proxy-Authenticate": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true}
 
@@ -343,7 +343,7 @@ func (h *httpHandler) roundTrip(s streamtype.Stream, up AppUpstream, req *http.R
 			_ = pr.CloseWithError(err)
 		}
 		if req.Context().Err() != nil {
-			return // reset by the browser or the agent
+			return // reset by the browser or the engine
 		}
 		// The Origin rule's refusal is a 403; anything that means the
 		// upstream could not be reached or is not the approved listener is

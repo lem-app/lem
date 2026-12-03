@@ -67,8 +67,8 @@ func setup(t *testing.T) world {
 	a.Login("idp", cptest.Alice.Subject)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Bob.Subject)
-	am := cptest.Enroll(t, a, h.NewAgent("192.0.2.1"), nil)
-	bm := cptest.Enroll(t, b, h.NewAgent("192.0.2.2"), nil)
+	am := cptest.Enroll(t, a, h.NewEngine("192.0.2.1"), nil)
+	bm := cptest.Enroll(t, b, h.NewEngine("192.0.2.2"), nil)
 	return world{h: h, alice: a.Principal(), bob: b.Principal(), aliceMachine: am.MachineID, bobMachine: bm.MachineID}
 }
 

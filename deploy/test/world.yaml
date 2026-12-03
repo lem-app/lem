@@ -140,7 +140,7 @@ services:
     command: ["lem-e2e-userd", "lem-tmux.service"]
     volumes: ["a-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.41" } }
-  a-agent:
+  a-engine:
     <<: *machine-side
     network_mode: service:a-tmux
     pid: service:a-tmux
@@ -163,7 +163,7 @@ services:
     command: ["lem-e2e-userd", "lem-tmux.service"]
     volumes: ["b-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.42" } }
-  b-agent:
+  b-engine:
     <<: *machine-side
     network_mode: service:b-tmux
     pid: service:b-tmux

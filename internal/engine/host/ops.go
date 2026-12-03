@@ -31,7 +31,7 @@ import (
 // (idempotency keys on their RequestHash) and the strictly decoded
 // document. A refused permit or document gets not_found with no key, and
 // the §8.3 code only in the audit-only reason member.
-func (a *Agent) onOperation(m *wire.OperationRequestMsg) {
+func (a *Engine) onOperation(m *wire.OperationRequestMsg) {
 	refuse := func(err error) {
 		r := wire.OperationResult{RequestID: m.ID, State: "failed", Error: resource.NotFound().Wire(), Reason: string(protocol.ReasonMalformed)}
 		var re *protocol.RejectError

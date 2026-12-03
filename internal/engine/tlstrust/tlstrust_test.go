@@ -134,7 +134,7 @@ func TestConfigCAFile(t *testing.T) {
 	}
 }
 
-// Nothing the agent builds may turn verification off.
+// Nothing the engine builds may turn verification off.
 func TestClientConfigNeverSkipsVerification(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()

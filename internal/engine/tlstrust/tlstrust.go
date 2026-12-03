@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package tlstrust is the agent's one TLS trust decision (ADR-0001 defect
-// 1). Every outbound TLS connection the agent makes, to the signaling
+// Package tlstrust is the engine's one TLS trust decision (ADR-0001 defect
+// 1). Every outbound TLS connection the engine makes, to the signaling
 // server or to a proxied HTTPS/WSS target, verifies the peer's chain and
 // host name against the system trust store plus, when LEM_CA_FILE is set,
 // the CA certificates in that file, or else, when it exists, the ca.pem
@@ -52,7 +52,7 @@ func ClientConfig() (*tls.Config, error) {
 
 // ConfigCAFile is the CA file `lem install --ca-file` places
 // (ADR-0005 §6.4, §12): $XDG_CONFIG_HOME/lem/ca.pem, default
-// ~/.config/lem/ca.pem. When it exists the agent and lem enroll trust it on
+// ~/.config/lem/ca.pem. When it exists the engine and lem enroll trust it on
 // top of the system store; LEM_CA_FILE, when set, wins over it (I-14).
 func ConfigCAFile() string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
@@ -99,7 +99,7 @@ const systemPoolEnv = "SSL_CERT_FILE"
 // roots stay in the pool as long as one of them holds them.
 var systemCertDirs = []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
 
-// ExportToSystemPool puts the agent's extra CA (LEM_CA_FILE, or the ca.pem
+// ExportToSystemPool puts the engine's extra CA (LEM_CA_FILE, or the ca.pem
 // `lem install --ca-file` placed) into this process's system pool, for the
 // TLS clients that take no tls.Config from Lem: pion's turns: client
 // (ADR-0006 §3.6), which verifies coturn against the system pool alone. It

@@ -17,7 +17,7 @@
 // body is the wire contract's (internal/protocol/wire): decoded with
 // wire.Decode, sent through httpx.Reply, errors as wire problems.
 //
-// Agent endpoints (no cookie, so no Origin check):
+// Engine endpoints (no cookie, so no Origin check):
 //
 //	POST /v1/enrollments           enrollment.start: device key fixed here
 //	POST /v1/enrollments/exchange  enrollment.exchange: pending, slow_down, or the approver
@@ -164,19 +164,19 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; ; attempt++ {
 		userCode := newUserCode()
 		err = h.db.CreateEnrollment(r.Context(), store.Enrollment{
-			ID:               id,
-			DeviceCodeHash:   token.HashString(deviceCode),
-			UserCodeHash:     token.HashString(userCode),
-			DevicePub:        pub,
-			EnrollChallenge:  challenge,
-			HintHostname:     req.Hints.Hostname,
-			HintOS:           req.Hints.OS,
-			HintAgentVersion: req.Hints.AgentVersion,
-			StartIP:          ip,
-			StartNet:         netKey,
-			PollInterval:     PollInterval,
-			CreatedAt:        now,
-			ExpiresAt:        now.Add(Lifetime),
+			ID:                id,
+			DeviceCodeHash:    token.HashString(deviceCode),
+			UserCodeHash:      token.HashString(userCode),
+			DevicePub:         pub,
+			EnrollChallenge:   challenge,
+			HintHostname:      req.Hints.Hostname,
+			HintOS:            req.Hints.OS,
+			HintEngineVersion: req.Hints.EngineVersion,
+			StartIP:           ip,
+			StartNet:          netKey,
+			PollInterval:      PollInterval,
+			CreatedAt:         now,
+			ExpiresAt:         now.Add(Lifetime),
 		}, h.limits.MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
 		switch {
 		case err == nil:
@@ -247,7 +247,7 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// RFC 8628 §3.5: polling faster than the interval adds 5 s to it. The
-	// problem body carries no interval; the agent adds the 5 s itself.
+	// problem body carries no interval; the engine adds the 5 s itself.
 	interval := e.PollInterval
 	if e.LastPollAt != nil && now.Sub(*e.LastPollAt) < interval {
 		if err := h.db.RecordPoll(ctx, e.ID, now, interval+SlowDownStep); err != nil {
@@ -306,7 +306,7 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 		}
 	}
 	// No email from the provider: the member is absent (never a
-	// placeholder) and the agent warns and refuses unattended enrollment.
+	// placeholder) and the engine warns and refuses unattended enrollment.
 	email := u.Email
 	if len(email) < 3 {
 		email, verified = "", false
@@ -517,7 +517,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Princip
 	}
 	httpx.Reply(w, r, http.StatusOK, bodyLookupResp, wire.EnrollmentLookupResponse{
 		EnrollmentID:   e.ID,
-		Hints:          wire.Hints{Hostname: e.HintHostname, OS: e.HintOS, AgentVersion: e.HintAgentVersion},
+		Hints:          wire.Hints{Hostname: e.HintHostname, OS: e.HintOS, EngineVersion: e.HintEngineVersion},
 		KeyFingerprint: fp,
 		StartNetwork:   httpx.Network(e.StartIP, 24, 48), // the network, never the address
 		ExpiresAt:      unixMS(e.ExpiresAt),

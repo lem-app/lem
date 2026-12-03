@@ -93,7 +93,7 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       });
     },
   });
-  // A new terminal on the tab's machine, next to it. The agent refuses a name
+  // A new terminal on the tab's machine, next to it. The engine refuses a name
   // the machine's list did not show taken (not read yet, or taken meanwhile
   // from another device) with name_taken: the list is read again and the
   // next free name tried once, under a new key. Refused otherwise (the

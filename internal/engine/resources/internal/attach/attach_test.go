@@ -119,7 +119,7 @@ func readUntil(t *testing.T, s *Stream, want string) {
 
 // F8 (owner's checks 2026-12-01): an attach client that still has output
 // for its terminal when it is told to go must be able to finish, although
-// nobody reads the attachment any more. On macOS a revoked agent with an
+// nobody reads the attachment any more. On macOS a revoked engine with an
 // attached terminal hung for good: the kernel drains a session leader's
 // terminal output before its exit completes, nothing read the PTY master
 // after Close, and the master was closed only after that exit. Without the

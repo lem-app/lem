@@ -64,7 +64,7 @@ export const IDENTITY_SECTIONS = [
     '$comment', 'version', 'roles', 'keys', 'normalization',
     'domain', 'str16', 'base64url', 'origin', 'messages', 'ed25519',
     'sdp_fingerprint', 'human_fingerprint', 'permit_hash', 'x5t_s256', 'offer',
-    // Agent and CP only (key admission, operation request hash): Go.
+    // Engine and CP only (key admission, operation request hash): Go.
     'enrollment_key', 'request_hash',
 ];
 

@@ -32,7 +32,7 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 
 // items is the §9 InventoryItem allowlist, built field by field: nothing
 // outside it (cwd, tmux names, PIDs, pins, addresses beyond the port and
-// family, error detail) can leave the agent. Quarantined rows are not
+// family, error detail) can leave the engine. Quarantined rows are not
 // served.
 func (m *Manager) items(st *state.State) []wire.InventoryItem {
 	out := make([]wire.InventoryItem, 0, len(st.Resources))

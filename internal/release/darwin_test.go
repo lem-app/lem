@@ -113,7 +113,7 @@ func TestDarwinArchive(t *testing.T) {
 		"an unknown plist":      append(darwinBase(), TarEntry{Name: "units/gg.lem.other.plist", Body: []byte("x")}),
 		"an ELF binary":         append([]TarEntry{{Name: "lem", Body: ELF("arm64", "lem")}}, darwinBase()[1:]...),
 		"an x86_64 Mach-O":      append([]TarEntry{{Name: "lem", Body: MachO(0x01000007, "lem")}}, darwinBase()[1:]...),
-		"no agent plist":        {darwinBase()[0], darwinBase()[2], darwinBase()[3]},
+		"no engine plist":       {darwinBase()[0], darwinBase()[2], darwinBase()[3]},
 		"no tmux plist":         {darwinBase()[0], darwinBase()[1], darwinBase()[3]},
 		"a symlink":             append(darwinBase(), TarEntry{Name: "LICENSE", Type: '2', Linkname: "/etc/passwd"}),
 		"a path outside units/": append(darwinBase(), TarEntry{Name: "gg.lem.agent.plist", Body: []byte("x")}),

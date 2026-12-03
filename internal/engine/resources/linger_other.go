@@ -22,7 +22,7 @@ import (
 	"os/user"
 )
 
-// lingerEnabled reports systemd-logind's linger for the agent's user.
+// lingerEnabled reports systemd-logind's linger for the engine's user.
 func lingerEnabled() bool {
 	if u, err := user.Current(); err == nil {
 		if _, err := os.Stat("/var/lib/systemd/linger/" + u.Username); err == nil {

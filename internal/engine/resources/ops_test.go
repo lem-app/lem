@@ -165,7 +165,7 @@ func TestT25PermitBindsKeyAndHash(t *testing.T) {
 	}
 }
 
-// T31: revoke P, restart the agent, present P again within NotAfter:
+// T31: revoke P, restart the engine, present P again within NotAfter:
 // refused. A lower hello_ack epoch does not lower policy_epoch_max.
 func TestT31RevocationSurvivesRestart(t *testing.T) {
 	e := newEnv(t)
@@ -339,8 +339,8 @@ func TestT6TransientIsNotLost(t *testing.T) {
 	}
 }
 
-// T5 (agent part): a new boot ID, or a restarted tmux server, makes
-// running terminals lost; T4 (agent part): an agent restart alone leaves
+// T5 (engine part): a new boot ID, or a restarted tmux server, makes
+// running terminals lost; T4 (engine part): an engine restart alone leaves
 // the shell (same PID) running and attachable.
 func TestT4T5RestartAndLost(t *testing.T) {
 	e := newEnv(t)
@@ -349,7 +349,7 @@ func TestT4T5RestartAndLost(t *testing.T) {
 	e.restart()
 	e.m.Reconcile(context.Background())
 	if r := e.row(id); r.Terminal.Status.State != resource.TermRunning {
-		t.Fatalf("after agent restart: %+v", r.Terminal.Status)
+		t.Fatalf("after engine restart: %+v", r.Terminal.Status)
 	}
 	if got := e.srv.Must(t, "display-message", "-p", "-t", "=lem-"+id+":", "#{pane_pid}"); got != pid {
 		t.Fatalf("shell pid %s, was %s", got, pid)
@@ -374,7 +374,7 @@ func TestT4T5RestartAndLost(t *testing.T) {
 	}
 }
 
-// T35 (agent part): without a user manager, terminal.create is
+// T35 (engine part): without a user manager, terminal.create is
 // unsupported with a reason, no row is left and nothing is spawned.
 func TestT35Unsupported(t *testing.T) {
 	e := newEnv(t)
@@ -398,7 +398,7 @@ func TestT35Unsupported(t *testing.T) {
 	}
 }
 
-// T29 (agent part): a newer-schema state is reported and refuses streams
+// T29 (engine part): a newer-schema state is reported and refuses streams
 // and operations with state_unavailable.
 func TestT29Degraded(t *testing.T) {
 	e := newEnv(t)
@@ -425,7 +425,7 @@ func TestT29Degraded(t *testing.T) {
 	}
 }
 
-// T28 and T38 (agent part): after state loss surviving well-formed
+// T28 and T38 (engine part): after state loss surviving well-formed
 // lem-trm_* sessions are adopted as recovered under a new state_id, with
 // the ID from the name, and are attachable; other names are ignored and
 // nothing is killed. Without state loss orphans are left alone.

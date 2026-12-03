@@ -83,7 +83,7 @@ for (const transport of ['direct', 'relay'] as const) {
 // page's signaling socket is reconnecting goes nowhere. The socket here is
 // closed from the page's side in place of delivering the final result; the
 // dashboard opens a new one, resends the same document under the same key,
-// and the agent answers from its operation log (ADR-0004 §3.4).
+// and the engine answers from its operation log (ADR-0004 §3.4).
 test('a final operation result lost to a signaling reconnect: the page resends and gets it', async ({ page }) => {
   let sockets = 0;
   let dropped = 0;
@@ -117,7 +117,7 @@ test('a final operation result lost to a signaling reconnect: the page resends a
   expect(same, 'the resend created nothing more').toHaveLength(1);
 });
 
-test('the agent restarts: the terminal reattaches to the same shell', async ({ page, browserName }) => {
+test('the engine restarts: the terminal reattaches to the same shell', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'one restart per run is enough; Chromium is the required engine');
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
@@ -126,7 +126,7 @@ test('the agent restarts: the terminal reattaches to the same shell', async ({ p
   const mark = `r${Date.now() % 1000000}`;
   await typeIn(page, f, `export SURVIVOR=${mark}-$$; echo pid-$SURVIVOR\r`, `pid-${mark}-`);
   const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.xterm-rows').innerText())?.[1];
-  await ask('restart a-agent');
+  await ask('restart a-engine');
   await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open', { timeout: 60_000 });
   await expect.poll(async () => { const r = await page.request.get(`${D}/v1/machines`, { headers: await asPage(page) }); return r.ok() && JSON.stringify(await r.json()).includes('"online":true'); }, { timeout: 60_000 }).toBe(true);
   await closeTab(page, t);

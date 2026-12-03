@@ -35,7 +35,7 @@ func enrolled(t *testing.T, opts ...func(*cptest.Setup)) *world {
 	h := cptest.New(t, opts...)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	return &world{h: h, b: b, m: cptest.EnrollMachine(t, b, h.NewAgent("192.0.2.20"))}
+	return &world{h: h, b: b, m: cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.20"))}
 }
 
 func challenge(t *testing.T, w *world) (*cptest.Socket, *wire.AuthChallenge) {
@@ -123,7 +123,7 @@ func TestAuthenticationFailures(t *testing.T) {
 	})
 }
 
-// §7.2 continuity: a mismatch is accepted and alerted; an agent that
+// §7.2 continuity: a mismatch is accepted and alerted; an engine that
 // persisted the token but whose ack was lost reconnects with it and raises
 // nothing (the misfire test); a session that never acks is closed and was
 // never routable.
@@ -163,7 +163,7 @@ func TestContinuity(t *testing.T) {
 	}
 }
 
-// §7.2: two live agents with one key, both answering pings, raise
+// §7.2: two live engines with one key, both answering pings, raise
 // machine.duplicate_session and the older is closed 4009; a half-open old
 // socket raises nothing.
 func TestDuplicateSessions(t *testing.T) {
@@ -308,6 +308,6 @@ func TestSignalingSocketRules(t *testing.T) {
 	sig = w.b.Signal()
 	sig.SendRaw([]byte(`{"v":1,"type":"connection.request","id":"` + cptest.Env().ID + `","cid":"AAAAAAAAAAAAAAAAAAAAAA","permit":"a.b.c","ice_servers":[]}`))
 	if code := sig.CloseCode(wait); code != wire.SignalingProtocol {
-		t.Fatalf("an agent message on signaling: %d", code)
+		t.Fatalf("an engine message on signaling: %d", code)
 	}
 }

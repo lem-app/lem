@@ -160,7 +160,7 @@ func TestT14T15NothingLeaks(t *testing.T) {
 	snap.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	enc(wire.ChanControl, snap)
 	h := e.m.Hello(context.Background())
-	enc(wire.ChanControl, wire.Hello{Envelope: wire.Envelope{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}, AgentVersion: "test", Proto: []int{1},
+	enc(wire.ChanControl, wire.Hello{Envelope: wire.Envelope{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}, EngineVersion: "test", Proto: []int{1},
 		MachineID: machineID, StateID: h.StateID, InventorySeq: h.InventorySeq, Degraded: h.Degraded, Capabilities: h.Capabilities})
 	r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	r.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"

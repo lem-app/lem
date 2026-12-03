@@ -15,7 +15,7 @@
 
 // Removing a machine (ADR-0002 §10, §11), the run's last phase: the owner
 // removes machine b from its page while a terminal on it is open. The
-// terminal closes within seconds, the agent stops with the re-enrol
+// terminal closes within seconds, the engine stops with the re-enrol
 // message and exit status 3, which lem-agent.service does not restart, and
 // the same host enrols again only as a new machine. A second page's terminal
 // on the machine is in a signaling blip when the machine is removed (D-1:
@@ -47,7 +47,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const permits = permitRequests(blip);
   sig.drop();
   await typeIn(blip, f2, 'echo in-blip\r', 'in-blip');
-  const agentLog = log('b-agent.log').length;
+  const engineLog = log('b-engine.log').length;
   // The page opens in a new tab here so the terminal's tab stays open.
   const mpage = await page.context().newPage();
   await mpage.goto(`${D}/machines/${old}`);
@@ -64,7 +64,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
-  // The page in a blip hears nothing from the CP. The agent's exit (4010)
+  // The page in a blip hears nothing from the CP. The engine's exit (4010)
   // ends its connection first, about 300 ms after the removal, so this
   // guards the host, not the dashboard's own check of the machine list
   // (which the vitest [secure] test guards; ADR-0002 notes N.12).
@@ -75,14 +75,14 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   sig.release();
   expect(permits, `${SECURE} a permit was asked for the removed machine`).toEqual([]);
   await blip.close();
-  // The agent stopped for good: 4010, the re-enrol message, exit status 3,
+  // The engine stopped for good: 4010, the re-enrol message, exit status 3,
   // and the unit (lem-e2e-userd running lem-agent.service) did not restart it.
-  await expect.poll(() => log('b-agent.log').slice(agentLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
-  const after = log('b-agent.log').slice(agentLog);
+  await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
+  const after = log('b-engine.log').slice(engineLog);
   expect(after, SECURE).toContain('this machine was removed by its owner');
   expect(after).toContain('not restarting');
   await page.waitForTimeout(3000);
-  expect(log('b-agent.log').slice(agentLog).match(/starting \/usr\/local\/bin\/lem agent run/g) ?? [], `${SECURE} the agent was restarted`).toEqual([]);
+  expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem agent run/g) ?? [], `${SECURE} the engine was restarted`).toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
   // B-02 (ADR-0007 §3.4): the machine banner, dismissed, stays dismissed
@@ -103,7 +103,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // a new approval, a new machine.
   const CODE = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})/;
   const before = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
-  await ask('reenrol b-agent', 180_000);
+  await ask('reenrol b-engine', 180_000);
   // lem enroll rewrites the log: wait for a code that is not the first one.
   await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
   const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';

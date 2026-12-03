@@ -130,20 +130,20 @@ build() { # GOARCH OUTPUT PACKAGE [tags]
 GOARCH="$(go env GOHOSTARCH)" go build -mod=vendor -trimpath -buildvcs=false -o "$W/lem-release" ./internal/release/cmd/lem-release
 TOOL="$W/lem-release"
 
-# ---- 3. the agent binaries --------------------------------------------------
+# ---- 3. the engine binaries --------------------------------------------------
 for arch in amd64 arm64; do
   echo "==> lem linux/$arch${TAGS:+ (tags $TAGS)}"
-  mkdir -p "$W/agent-$arch/units" "$W/agent-$arch/licenses"
-  build "$arch" "$W/agent-$arch/lem" ./cmd/lem "$TAGS"
+  mkdir -p "$W/engine-$arch/units" "$W/engine-$arch/licenses"
+  build "$arch" "$W/engine-$arch/lem" ./cmd/lem "$TAGS"
 done
 host="$(go env GOHOSTARCH)"
-"$W/agent-$host/lem" version --formats >"$W/formats"
-keys="$("$W/agent-$host/lem" version --keys | tr '\n' ' ' | sed 's/ $//')"
+"$W/engine-$host/lem" version --formats >"$W/formats"
+keys="$("$W/engine-$host/lem" version --keys | tr '\n' ' ' | sed 's/ $//')"
 [ -n "$keys" ] || keys=none
 if [ -n "$TAGS" ]; then
-  "$W/agent-$host/lem" version | grep -q 'TEST BUILD' || die "a lem_testkeys build does not say it is one"
+  "$W/engine-$host/lem" version | grep -q 'TEST BUILD' || die "a lem_testkeys build does not say it is one"
 else
-  if "$W/agent-$host/lem" version | grep -q 'TEST BUILD'; then die "a release build calls itself a test build"; fi
+  if "$W/engine-$host/lem" version | grep -q 'TEST BUILD'; then die "a release build calls itself a test build"; fi
 fi
 
 # ---- 4. install.sh pins what the binary pins ---------------------------------
@@ -161,7 +161,7 @@ script_key="$("$TOOL" key-id -installsh "$OUT/install.sh")"
   die "install.sh pins key $script_key, the binary pins $keys: pin the same key in both (docs/release/README.md, the key ceremony)"
 echo "==> release key: $keys"
 
-# ---- 5. licences and the agent tarballs ------------------------------------------
+# ---- 5. licences and the engine tarballs ------------------------------------------
 mods() { # the non-main modules a package of this tree links, for both arches
   for arch in "${@:2}"; do
     GOARCH="$arch" go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps \
@@ -169,14 +169,14 @@ mods() { # the non-main modules a package of this tree links, for both arches
   done | sort -u
 }
 # shellcheck disable=SC2046
-"$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$W/licenses-agent" $(mods ./cmd/lem amd64 arm64)
+"$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$W/licenses-engine" $(mods ./cmd/lem amd64 arm64)
 for arch in amd64 arm64; do
-  d="$W/agent-$arch"
+  d="$W/engine-$arch"
   cp internal/engine/resources/internal/tmux/units/lem-agent.service \
     internal/engine/resources/internal/tmux/units/lem-tmux.service \
     internal/engine/resources/internal/tmux/units/tmux.conf "$d/units/"
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
-  cp "$W"/licenses-agent/* "$d/licenses/"
+  cp "$W"/licenses-engine/* "$d/licenses/"
   printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
   normalize "$d"
   tarball "$OUT/lem_${V}_linux_${arch}.tar.gz" "$d"
@@ -213,7 +213,7 @@ macos_guard=$'\t\t[ "$macos_builds" = yes ] || die "macOS support is coming; no 
   [ "$(grep -cxF "$macos_guard" "$OUT/install.sh")" = 1 ] ||
   die "install.sh must hold the one line '${macos_line#$'\t'}' (DARWIN_IN_RELEASE=$DARWIN_IN_RELEASE) and the guard that reads it"
 echo "==> lem darwin/arm64${TAGS:+ (tags $TAGS)}"
-dd="$W/agent-darwin-arm64"
+dd="$W/engine-darwin-arm64"
 mkdir -p "$dd/units" "$dd/licenses"
 GOOS=darwin GOARCH=arm64 go build -mod=vendor -trimpath -buildvcs=false ${TAGS:+-tags "$TAGS"} -ldflags "$LDFLAGS" -o "$dd/lem" ./cmd/lem
 darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps \

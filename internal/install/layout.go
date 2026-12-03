@@ -77,7 +77,7 @@ func LayoutFrom(env map[string]string) Layout {
 // Fixed names (§6.5). They are the code's, and the uninstaller computes
 // its delete set from them, never from install.json alone.
 const (
-	unitAgent    = "lem-agent.service"
+	unitEngine   = "lem-agent.service"
 	unitTmux     = "lem-tmux.service"
 	tmuxConf     = "tmux.conf"
 	caFile       = "ca.pem"
@@ -91,22 +91,22 @@ const (
 	// labels are the names without .plist), the tmux socket's directory
 	// inside the library, and the socket. Frozen at the first darwin
 	// release, like the systemd unit names.
-	plistAgent = AgentLabel + ".plist"
-	plistTmux  = "gg.lem.tmux.plist"
-	runDir     = "run"
-	tmuxSock   = "tmux.sock"
-	agentLog   = "agent.log"
+	plistEngine = EngineLabel + ".plist"
+	plistTmux   = "gg.lem.tmux.plist"
+	runDir      = "run"
+	tmuxSock    = "tmux.sock"
+	engineLog   = "agent.log"
 	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
 	// macOS, and tmux needs its terminating NUL (ADR-0008 §6.4).
 	maxSockPath = 100
 )
 
-// agentUnit and tmuxUnit are the supervisor's file names for the two jobs.
-func (l Layout) agentUnit() string {
+// engineUnit and tmuxUnit are the supervisor's file names for the two jobs.
+func (l Layout) engineUnit() string {
 	if l.darwin() {
-		return plistAgent
+		return plistEngine
 	}
-	return unitAgent
+	return unitEngine
 }
 
 func (l Layout) tmuxUnit() string {
@@ -125,7 +125,7 @@ func (l Layout) templateNames() []string {
 	return templateNames
 }
 
-var darwinTemplateNames = []string{plistTmux, plistAgent, tmuxConf}
+var darwinTemplateNames = []string{plistTmux, plistEngine, tmuxConf}
 
 // RunDir is ~/.local/lib/lem/run (0700), the tmux socket's directory on
 // macOS, created and recorded by the installer: macOS has no
@@ -135,8 +135,8 @@ func (l Layout) RunDir() string { return filepath.Join(l.Lib(), runDir) }
 // TmuxSock is the tmux socket on macOS, rendered into both plists.
 func (l Layout) TmuxSock() string { return filepath.Join(l.RunDir(), tmuxSock) }
 
-// AgentLog is the agent's own log file on macOS (it rotates it itself).
-func (l Layout) AgentLog() string { return filepath.Join(l.StateDir(), agentLog) }
+// EngineLog is the engine's own log file on macOS (it rotates it itself).
+func (l Layout) EngineLog() string { return filepath.Join(l.StateDir(), engineLog) }
 
 // Lib is ~/.local/lib/lem (0700): version directories, current, previous,
 // install.json, .lock and .staging-*.
@@ -156,7 +156,7 @@ func (l Layout) UnitDir() string {
 // ConfDir is $XDG_CONFIG_HOME/lem (tmux.conf, ca.pem).
 func (l Layout) ConfDir() string { return filepath.Join(l.ConfigHome, "lem") }
 
-// StateDir is $XDG_STATE_HOME/lem, the agent's. The installer reads it
+// StateDir is $XDG_STATE_HOME/lem, the engine's. The installer reads it
 // (status.json, schemas, cp_origin) and never writes there; only
 // uninstall --purge-state renames it.
 func (l Layout) StateDir() string { return filepath.Join(l.StateHome, "lem") }

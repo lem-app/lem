@@ -51,7 +51,7 @@ var (
 
 // templateNames are the three files a release's units/ holds, in the
 // order they are placed.
-var templateNames = []string{unitTmux, unitAgent, tmuxConf}
+var templateNames = []string{unitTmux, unitEngine, tmuxConf}
 
 // renderValues are the absolute paths the placeholders stand for.
 type renderValues struct {

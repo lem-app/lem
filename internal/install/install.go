@@ -31,7 +31,7 @@ import (
 type InstallOptions struct {
 	From               string // the release directory (--from DIR; install.sh passes its staging directory)
 	CP                 string // --cp: the control plane to enrol to (empty: the Installer's DefaultCP)
-	NoEnroll           bool   // --no-enroll: install, but do not enrol (the agent stays stopped)
+	NoEnroll           bool   // --no-enroll: install, but do not enrol (the engine stays stopped)
 	CAFile             string // --ca-file: a private CA, copied to $XDG_CONFIG_HOME/lem/ca.pem
 	EnableLinger       bool   // --enable-linger
 	AcceptFormatChange bool   // --accept-format-change (an install over an older version)
@@ -98,7 +98,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			return err
 		}
 	}
-	agentUnitChanged := false
+	engineUnitChanged := false
 	// macOS: whether this run places gg.lem.tmux.plist where there was none,
 	// so that a failed bootstrap takes back only a plist this run placed
 	// (review macos-installer-1, V1), also on a repair or an update.
@@ -165,7 +165,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 				in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
 			}
 		}
-		agentUnitChanged = p[in.Layout.agentUnit()]
+		engineUnitChanged = p[in.Layout.engineUnit()]
 	}
 	if err := s.binLink(); err != nil {
 		return err
@@ -191,7 +191,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.enrollStep(opt); err != nil {
 		return err
 	}
-	off, err := s.startAgent(v, f.tmux, agentUnitChanged)
+	off, err := s.startEngine(v, f.tmux, engineUnitChanged)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func readCA(path string) ([]byte, error) {
 	return b, nil
 }
 
-// putCA copies --ca-file to $XDG_CONFIG_HOME/lem/ca.pem, which the agent
+// putCA copies --ca-file to $XDG_CONFIG_HOME/lem/ca.pem, which the engine
 // reads when present (LEM_CA_FILE, when set, wins). A ca.pem the installer
 // did not write is not replaced.
 func (s *session) putCA(ca []byte) error {
@@ -372,59 +372,59 @@ func defaultCPHint(def string) string {
 	return def
 }
 
-// startAgent is §6.4 step 7: enable and start the agent (or restart it if
-// its unit changed), then the health check. A running, unchanged agent on
-// this version is left alone. On macOS this is also where the agent's
+// startEngine is §6.4 step 7: enable and start the engine (or restart it if
+// its unit changed), then the health check. A running, unchanged engine on
+// this version is left alone. On macOS this is also where the engine's
 // plist is placed (an enabled LaunchAgent, S2); a fresh install whose
-// agent does not start or become healthy boots it out and takes the plist
+// engine does not start or become healthy boots it out and takes the plist
 // back, so that nothing respawns from the next login. "Fresh" is a plist
 // this run placed where there was none: also the enrolled run after a
-// --no-enroll one. An agent whose plist was there and whose job is not
-// loaded is off in Login Items (agentOff, F7): its plist is brought up to
+// --no-enroll one. An engine whose plist was there and whose job is not
+// loaded is off in Login Items (engineOff, F7): its plist is brought up to
 // date and it is left off, which off reports.
-func (s *session) startAgent(v, tmux string, unitChanged bool) (off bool, err error) {
+func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err error) {
 	if !s.in.Layout.darwin() {
-		return false, s.startAgentUnit(v, unitChanged)
+		return false, s.startEngineUnit(v, unitChanged)
 	}
-	_, statErr := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistAgent))
+	_, statErr := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))
 	fresh := statErr != nil
 	if !fresh {
-		u, err := s.in.Systemd.Show(s.ctx, plistAgent)
+		u, err := s.in.Systemd.Show(s.ctx, plistEngine)
 		if err != nil {
 			return false, err
 		}
-		off = s.agentOff(u)
+		off = s.engineOff(u)
 	}
-	changed, err := s.placeAgentPlist(v, tmux)
+	changed, err := s.placeEnginePlist(v, tmux)
 	if err != nil {
 		return false, err
 	}
 	if off {
-		s.darwinAgentOff(v)
+		s.darwinEngineOff(v)
 		return true, nil
 	}
-	s.agentStarting()
-	err = s.startAgentUnit(v, unitChanged || changed)
+	s.engineStarting()
+	err = s.startEngineUnit(v, unitChanged || changed)
 	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
-		if serr := s.in.Systemd.Stop(s.ctx, plistAgent); serr != nil {
+		if serr := s.in.Systemd.Stop(s.ctx, plistEngine); serr != nil {
 			s.in.say("note: launchctl bootout gg.lem.agent: %v", serr)
 		}
-		s.unplace(plistAgent)
+		s.unplace(plistEngine)
 		s.in.say("the agent's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")
 	}
 	return false, err
 }
 
-func (s *session) startAgentUnit(v string, unitChanged bool) error {
+func (s *session) startEngineUnit(v string, unitChanged bool) error {
 	in := s.in
-	u, err := in.Systemd.Show(s.ctx, s.in.Layout.agentUnit())
+	u, err := in.Systemd.Show(s.ctx, s.in.Layout.engineUnit())
 	if err != nil {
 		return err
 	}
 	if u.ActiveState == "active" && !unitChanged {
 		if exe, err := in.Host.Exe(u.MainPID); err == nil && isUnder(exe, existingReal(filepath.Join(s.lib.path, v))) {
 			if u.UnitFileState != "enabled" {
-				return in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
+				return in.Systemd.EnableNow(s.ctx, s.in.Layout.engineUnit())
 			}
 			return nil
 		}
@@ -433,15 +433,15 @@ func (s *session) startAgentUnit(v string, unitChanged bool) error {
 		// launchd: a loaded job between respawns (ThrottleInterval) keeps
 		// the plist it was bootstrapped with; bootout and bootstrap read
 		// the placed one and start it now.
-		err = in.Systemd.Restart(s.ctx, in.Layout.agentUnit())
+		err = in.Systemd.Restart(s.ctx, in.Layout.engineUnit())
 	} else if u.ActiveState == "active" {
-		err = in.Systemd.Restart(s.ctx, s.in.Layout.agentUnit())
+		err = in.Systemd.Restart(s.ctx, s.in.Layout.engineUnit())
 		if err == nil && u.UnitFileState != "enabled" {
-			err = in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
+			err = in.Systemd.EnableNow(s.ctx, s.in.Layout.engineUnit())
 		}
 	} else {
-		_ = in.Systemd.ResetFailed(s.ctx, s.in.Layout.agentUnit())
-		err = in.Systemd.EnableNow(s.ctx, s.in.Layout.agentUnit())
+		_ = in.Systemd.ResetFailed(s.ctx, s.in.Layout.engineUnit())
+		err = in.Systemd.EnableNow(s.ctx, s.in.Layout.engineUnit())
 	}
 	if err != nil {
 		return err
@@ -553,7 +553,7 @@ func (s *session) removeFromDir(from string) {
 }
 
 // resume finishes an interrupted update or rollback (§6.7): an update that
-// had switched current runs the pending health check (restarting the agent
+// had switched current runs the pending health check (restarting the engine
 // on the new version first); one that had not is dropped.
 func (s *session) resume(f *facts) error {
 	p := s.rec.Pending

@@ -85,33 +85,33 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// startAgentJob starts the agent's job (macOS: bootstraps its placed
+// startEngineJob starts the engine's job (macOS: bootstraps its placed
 // plist). Tests replace it.
-var startAgentJob = func(l install.Layout) error {
-	return newSupervisor(execRunner{}, l).Start(context.Background(), install.AgentLabel+".plist")
+var startEngineJob = func(l install.Layout) error {
+	return newSupervisor(execRunner{}, l).Start(context.Background(), install.EngineLabel+".plist")
 }
 
 // afterEnroll is what lem enroll does and says once enrolled. On macOS a
-// job the revoked agent booted out itself (install.StoppedItself) is
+// job the revoked engine booted out itself (install.StoppedItself) is
 // started again, as KeepAlive's respawn picked up a new enrollment before
 // F9; a job the user turned off in Login Items (plist placed, not loaded,
 // no marker) is left alone. Otherwise it prints what to run next.
 func afterEnroll(l install.Layout) string {
-	plist := filepath.Join(l.UnitDir(), install.AgentLabel+".plist")
+	plist := filepath.Join(l.UnitDir(), install.EngineLabel+".plist")
 	if fi, err := os.Stat(plist); err == nil && fi.Mode().IsRegular() && install.StoppedItself(l) {
 		_ = install.ClearStoppedItself(l)
-		if err := startAgentJob(l); err != nil {
+		if err := startEngineJob(l); err != nil {
 			_ = install.MarkStoppedItself(l) // lem install or update starts it
 			return fmt.Sprintf("Starting the agent failed (%v). Lem may be turned off in System Settings > General > Login Items & Extensions: turn \"lem\" on there. Otherwise start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
 		}
-		return "Started the agent (" + install.AgentLabel + "): it had stopped itself when this machine was removed."
+		return "Started the agent (" + install.EngineLabel + "): it had stopped itself when this machine was removed."
 	}
 	return afterEnrollHint(l)
 }
 
 // afterEnrollHint is what to run next, verbatim: on a machine lem install
-// set up (its agent unit is in place), start that unit; otherwise install
-// Lem, which finds the enrollment and starts the agent.
+// set up (its engine unit is in place), start that unit; otherwise install
+// Lem, which finds the enrollment and starts the engine.
 func afterEnrollHint(l install.Layout) string {
 	if h, ok := darwinStartHint(l); ok {
 		return h
@@ -173,7 +173,7 @@ var osHint = regexp.MustCompile(`^[a-z0-9_.-]{1,32}$`)
 
 // hints describe the machine on the approval page (display only).
 func hints() wire.Hints {
-	h := wire.Hints{AgentVersion: version}
+	h := wire.Hints{EngineVersion: version}
 	if name, err := os.Hostname(); err == nil {
 		h.Hostname = wire.SanitizeText(name, 64)
 	}

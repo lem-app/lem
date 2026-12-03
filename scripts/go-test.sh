@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Build, vet and test the Go module (agent + control plane) inside Docker.
+# Build, vet and test the Go module (engine + control plane) inside Docker.
 #
 # The Go code is never built or run on the host. The image is built with
 # network access (module download only); the tests then run in a container
@@ -38,20 +38,20 @@
 # Usage:
 # internal/protocol (permit verification, leases, shared state) and the
 # control core, internal/cp (sessions, enrollment, the database), and the
-# agent's resource side, internal/engine/resources (tmux, state, app
-# upstreams), and the host agent's transport and identity side
-# (internal/engine/devstate, enroll, hostagent, the SWSP session it drives,
+# engine's resource side, internal/engine/resources (tmux, state, app
+# upstreams), and the engine's transport and identity side
+# (internal/engine/devstate, enroll, host, the SWSP session it drives,
 # and cmd/lem), and the installer (internal/release, internal/install)
 # also run under the race detector; the rest of the module,
 # imported upstream code, has not been made race-clean and is not run with
 # -race here.
 #
-# The agent, the installer and the release code are also built, vetted and
+# The engine, the installer and the release code are also built, vetted and
 # linked as test binaries for darwin/arm64 (ADR-0008 P1.7), so Linux-only
 # code cannot creep back in; their darwin tests run natively on the macOS
 # job (.github/workflows/macos.yml).
 #
-#   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, agent), go test
+#   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, engine), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
 # ---------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     rm -rf "$tc"; echo "darwin/arm64 test binaries linked: $n packages"
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
-    echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the agent"
+    echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
     go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... \
       ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... \
       ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... \

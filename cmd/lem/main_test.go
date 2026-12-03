@@ -122,7 +122,7 @@ func TestEnrollOrigin(t *testing.T) {
 	}
 }
 
-func TestStatusAndAgentBeforeEnrollment(t *testing.T) {
+func TestStatusAndEngineBeforeEnrollment(t *testing.T) {
 	stateHome(t)
 	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "not enrolled") {
 		t.Fatalf("status: %d %q", code, out)
@@ -133,7 +133,7 @@ func TestStatusAndAgentBeforeEnrollment(t *testing.T) {
 }
 
 // N-14: identity.key 0644 makes `lem agent run` refuse to start.
-func TestAgentRefusesALooseKey(t *testing.T) {
+func TestEngineRefusesALooseKey(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
 	if err != nil {
@@ -181,12 +181,12 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "not running") {
 		t.Fatalf("a dead pid shown as connected: %q", out)
 	}
-	// F10: a dead PID is not shown as the agent's, stopped or revoked too.
+	// F10: a dead PID is not shown as the engine's, stopped or revoked too.
 	for _, c := range []string{devstate.ControlConnected, devstate.ControlStopped, devstate.ControlRevoked} {
 		_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: c})
 		_, out, _ := lem(t, "status")
 		if strings.Contains(out, fmt.Sprintf("agent: pid %d", 1<<30)) || !strings.Contains(out, fmt.Sprintf("agent: not running (pid %d was the last run's)", 1<<30)) {
-			t.Fatalf("%s: a dead pid shown as the agent's: %q", c, out)
+			t.Fatalf("%s: a dead pid shown as the engine's: %q", c, out)
 		}
 	}
 }
@@ -232,7 +232,7 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 // S2: a hostile last_error in status.json is printed sanitised; N1: a
 // revoked machine is shown as removed, and lem agent run refuses to start
 // with exit status 3 and the re-enrol instruction.
-func TestStatusAndAgentRunForAHostileOrRevokedState(t *testing.T) {
+func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
 	if err != nil {

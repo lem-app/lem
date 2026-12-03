@@ -30,7 +30,7 @@ body:
       label: Component
       description: Which part of Lem is affected? Pick the closest match.
       options:
-        - "Agent (cmd/lem, internal/agent)"
+        - "Lem Engine (cmd/lem, internal/engine)"
         - "Control plane (cmd/lem-control, internal/cp)"
         - "Browser runtime (internal/control/web)"
         - "Dashboard (web/dashboard)"
@@ -49,7 +49,7 @@ body:
       label: What happened?
       description: A clear description of the bug.
       placeholder: |
-        After the agent restarts, the terminal tab reconnects to a new shell
+        After the engine restarts, the terminal tab reconnects to a new shell
         instead of the one that was open.
     validations:
       required: true
@@ -69,7 +69,7 @@ body:
       placeholder: |
         1. Install Lem on a machine with the installer
         2. Open a terminal on it from the dashboard
-        3. Restart the agent
+        3. Restart the engine
         4. Observe the tab reconnects to a new shell
       value: |
         1.
@@ -116,7 +116,7 @@ body:
     attributes:
       label: Relevant logs
       description: |
-        Agent or control-plane output, or browser console errors. This is
+        Engine or control-plane output, or browser console errors. This is
         automatically formatted as code — no backticks needed.
 
         Please redact tokens, cookies, permits and keys before pasting.

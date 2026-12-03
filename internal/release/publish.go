@@ -117,7 +117,7 @@ var ErrLicenseName = errors.New("release: no allowlisted licence file name for t
 
 var licenseUnsafe = regexp.MustCompile(`[^a-z0-9._-]`)
 
-// LicenseName is the file name, under licenses/ in every agent tarball, of
+// LicenseName is the file name, under licenses/ in every engine tarball, of
 // the licence of the Go module at path (ADR-0005 §6.5; review
 // installer-core-1, A5). FROZEN at v0.1.0, like the allowlist pattern
 // licenses/[a-z0-9][a-z0-9._-]{0,127} it must satisfy: the path is

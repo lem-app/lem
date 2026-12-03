@@ -122,7 +122,7 @@ func (r *unitResources) OpenTerminalStream(context.Context, *protocol.Connection
 	return r.term, nil
 }
 
-func unitConn(r Resources) *hostConn { return &hostConn{a: &Agent{cfg: Config{Resources: r}}} }
+func unitConn(r Resources) *hostConn { return &hostConn{a: &Engine{cfg: Config{Resources: r}}} }
 
 // scriptedUpstream answers with roundTrip and dial, and counts Close; its
 // Close does not touch a WebSocket it dialled.

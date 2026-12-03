@@ -22,11 +22,11 @@ import (
 	"syscall"
 )
 
-// checkSocketDir is the rule for a tmux socket path the agent did not
+// checkSocketDir is the rule for a tmux socket path the engine did not
 // derive itself (darwin's LEM_TMUX_SOCK, platform_darwin.go): an absolute,
 // clean path whose parent directory is a real directory (not a symlink),
 // owned by uid, and neither group- nor other-writable. Otherwise another
-// user could put a tmux server of their own at the path, and the agent
+// user could put a tmux server of their own at the path, and the engine
 // would attach the browser's terminal to it: tmux checks its default
 // socket directory, never a -S path (review macos-runtime-1 N5). On Linux
 // the socket's parent is $XDG_RUNTIME_DIR, the user's own 0700 tmpfs.

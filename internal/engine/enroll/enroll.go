@@ -13,12 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package enroll is the agent's half of ADR-0002 §6: an RFC 8628-style
+// Package enroll is the engine's half of ADR-0002 §6: an RFC 8628-style
 // device-code enrollment with the device key bound at start, the approver
 // shown and confirmed locally, and a confirm signed over M_confirm.
 //
 // Enrollment never completes on its own. Either a person at the machine
-// types "yes" after reading who approved, or the agent was started with
+// types "yes" after reading who approved, or the engine was started with
 // both --expect-issuer and --expect-account and the approver matches them.
 package enroll
 
@@ -86,7 +86,7 @@ type Config struct {
 // for tests.
 type MatchFunc func(a expect.Approver, expectIssuer, expectAccount string) bool
 
-// maxResponse caps every response body the agent reads.
+// maxResponse caps every response body the engine reads.
 const maxResponse = 256 << 10
 
 // Run enrolls the machine and returns what it persisted.
@@ -99,7 +99,7 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A machine its owner removed keeps its revoked marker, and the agent
+	// A machine its owner removed keeps its revoked marker, and the engine
 	// refuses to start while it exists: enrolling into that directory
 	// would succeed and then never run. The old state (state.json, the
 	// journal) belongs to the removed machine too, so the directory is

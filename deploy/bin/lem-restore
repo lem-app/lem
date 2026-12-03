@@ -29,7 +29,7 @@
 #      then the database's integrity check;
 #   3. revoke-sessions --all;
 #   4. raise-epochs --by 1000: the restored epochs may be below what the
-#      machines have seen since the snapshot, and agents refuse those;
+#      machines have seen since the snapshot, and engines refuse those;
 #   5. revoke-machine for every removal or key replacement made after the
 #      snapshot that the owner knows of (the restored database has the old
 #      key);

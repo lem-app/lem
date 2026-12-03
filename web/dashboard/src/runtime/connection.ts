@@ -180,7 +180,7 @@ export const RELAY_RETRY_MS = 2_000;
 
 /** 11. How long an 'auto' attempt has to be established before the relay
  * is tried. A path through the browser's relay is nominated by the host
- * 8 s after its checks start (hostagent relayAcceptanceMinWait): such a
+ * 8 s after its checks start (internal/engine/host relayAcceptanceMinWait): such a
  * tab opened 8.1-8.4 s after the click in the harness (e2e nat.spec.ts,
  * TestBehindNAT), which leaves a slow network over 6 s more. */
 export const AUTO_FALLBACK_MS = 15_000;
@@ -439,7 +439,7 @@ export class ResourceConnection {
       }
       const l = this.lost;
       if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
-        // S1: a burst of reconnects after a restart, or an agent not yet
+        // S1: a burst of reconnects after a restart, or an engine not yet
         // routable: the reconnect is not spent, and the wait goes on.
         this.d.limiter.refund(id);
         l.busy = false;

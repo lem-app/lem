@@ -19,8 +19,8 @@
  * A name another app on that machine has is refused here, with one to try
  * (lib/names.ts).
  *
- * When another user's program (or one the agent cannot identify) serves
- * the port, the agent refuses and names it; the owner is asked, here, in a
+ * When another user's program (or one the engine cannot identify) serves
+ * the port, the engine refuses and names it; the owner is asked, here, in a
  * second step, and a yes sends a new document naming that listener
  * (ADR-0004 §4.2).
  */

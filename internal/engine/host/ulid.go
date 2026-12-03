@@ -26,7 +26,7 @@ const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 // newULID is a 26-character ULID (48-bit Unix ms, 80 random bits) in
 // canonical upper-case Crockford base32: the envelope id of every
-// control message the agent sends.
+// control message the engine sends.
 func newULID() string {
 	var b [16]byte
 	ms := uint64(time.Now().UnixMilli())

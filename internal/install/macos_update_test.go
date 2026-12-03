@@ -37,8 +37,8 @@ import (
 // "inside Lem" by ancestry (P2.3), lem status's macOS lines (P2.4).
 
 const (
-	agentPlist = "gg.lem.agent.plist"
-	tmuxPlist  = "gg.lem.tmux.plist"
+	enginePlist = "gg.lem.agent.plist"
+	tmuxPlist   = "gg.lem.tmux.plist"
 )
 
 // macInstalled is a Mac with version v installed, enrolled and healthy.
@@ -55,10 +55,10 @@ func macReleaseT(m *installtest.Machine, v string, tpl releasetest.Templates) st
 	return m.Release(releasetest.Spec{Version: v, OS: "darwin", Templates: tpl})
 }
 
-// plistProgram is ProgramArguments[0] of the placed agent plist.
+// plistProgram is ProgramArguments[0] of the placed engine plist.
 func plistProgram(t *testing.T, m *installtest.Machine) string {
 	t.Helper()
-	p := m.Read("Library/LaunchAgents/" + agentPlist)
+	p := m.Read("Library/LaunchAgents/" + enginePlist)
 	_, rest, ok := strings.Cut(p, "<array><string>")
 	if !ok {
 		t.Fatalf("no ProgramArguments in:\n%s", p)
@@ -75,8 +75,8 @@ func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
 	}
 }
 
-// P2.2: lem update on macOS. The agent's plist is re-rendered to name the
-// new V/lem and the agent job booted out and bootstrapped (launchd runs
+// P2.2: lem update on macOS. The engine's plist is re-rendered to name the
+// new V/lem and the engine job booted out and bootstrapped (launchd runs
 // the plist's program, not current/lem, so an update that left the old
 // plist would keep running the old version and fail its health check).
 // gg.lem.tmux is never restarted, though tmux.conf changed: that waits for
@@ -94,10 +94,10 @@ func TestMacUpdate(t *testing.T) {
 		t.Fatalf("current %s previous %s running %s\n%s", link(t, lib(m, "current")), link(t, lib(m, "previous")), m.Sys.Running(), m.Lines())
 	}
 	if got := plistProgram(t, m); got != lib(m, "0.3.0/lem") {
-		t.Fatalf("the agent plist runs %s", got)
+		t.Fatalf("the engine plist runs %s", got)
 	}
-	if !m.Sys.Contains("restart " + agentPlist) {
-		t.Fatalf("the agent job was not booted out and in: %v", m.Sys.Calls)
+	if !m.Sys.Contains("restart " + enginePlist) {
+		t.Fatalf("the engine job was not booted out and in: %v", m.Sys.Calls)
 	}
 	if !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
 		t.Fatal("the new tmux.conf was not placed")
@@ -107,7 +107,7 @@ func TestMacUpdate(t *testing.T) {
 		t.Fatalf("no pending note:\n%s", out)
 	}
 	r := record(t, m)
-	if r.Pending != nil || r.Result != "" || !r.has(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)) {
+	if r.Pending != nil || r.Result != "" || !r.has(filepath.Join(m.Home, "Library/LaunchAgents", enginePlist)) {
 		t.Fatalf("record %+v", r)
 	}
 	// lem install over another version is the same update.
@@ -127,17 +127,17 @@ func TestMacUpdate(t *testing.T) {
 	}
 }
 
-// P2.1, P2.2, the control: an update whose agent never becomes healthy
+// P2.1, P2.2, the control: an update whose engine never becomes healthy
 // (launchd's crash loop: a row without a PID, respawned) is rolled back
-// within the health check's 60 s: the agent booted out (waited for), the
+// within the health check's 60 s: the engine booted out (waited for), the
 // version marked failed, current switched back, the previous version's
 // plist re-rendered with its own lem, bootstrapped and checked healthy.
 func TestMacUpdateRollsBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
-	old := m.Read("Library/LaunchAgents/" + agentPlist)
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
-		return installtest.Agent{Connects: true, CrashLoop: v == "0.3.0"}
+	old := m.Read("Library/LaunchAgents/" + enginePlist)
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
+		return installtest.Engine{Connects: true, CrashLoop: v == "0.3.0"}
 	})
 	start := m.Clock.Now()
 	m.Out.Reset()
@@ -151,10 +151,10 @@ func TestMacUpdateRollsBack(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" || plistProgram(t, m) != lib(m, "0.2.0/lem") {
 		t.Fatalf("not rolled back: current %s running %s plist %s", link(t, lib(m, "current")), m.Sys.Running(), plistProgram(t, m))
 	}
-	if got := m.Read("Library/LaunchAgents/" + agentPlist); got != old {
+	if got := m.Read("Library/LaunchAgents/" + enginePlist); got != old {
 		t.Fatalf("the previous version's plist was not re-rendered:\n%s", got)
 	}
-	if i, j := lastIndex(m.Sys.Calls, "stop "+agentPlist), lastIndex(m.Sys.Calls, "start "+agentPlist); i < 0 || j < i {
+	if i, j := lastIndex(m.Sys.Calls, "stop "+enginePlist), lastIndex(m.Sys.Calls, "start "+enginePlist); i < 0 || j < i {
 		t.Fatalf("no bootout before the rollback's bootstrap: %v", m.Sys.Calls)
 	}
 	if _, err := os.Stat(lib(m, "0.3.0/lem")); err != nil {
@@ -168,28 +168,28 @@ func TestMacUpdateRollsBack(t *testing.T) {
 
 	// The rollback target failing too is reported, with where to look.
 	m2, in2 := macInstalled(t, "0.2.0")
-	m2.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{CrashLoop: true} })
+	m2.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{CrashLoop: true} })
 	err = in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
 	if !errors.Is(err, install.ErrRollbackFailed) || !strings.Contains(err.Error(), filepath.Join(m2.Home, ".local/state/lem/agent.log")) {
 		t.Fatalf("a failed rollback: %v", err)
 	}
 }
 
-// P2.1: a revoked agent exits 3 and launchd respawns it, so the row reads
-// "- 3". With the agent's own record (the state directory's revoked file)
+// P2.1: a revoked engine exits 3 and launchd respawns it, so the row reads
+// "- 3". With the engine's own record (the state directory's revoked file)
 // that is reported and not rolled back; status 3 without it is a crash
 // loop like any other and is rolled back.
 func TestMacRevokedDuringUpdate(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.3.0" {
-			return installtest.Agent{ExitStatus: 3, OnStart: func(state string, _ int) {
+			return installtest.Engine{ExitStatus: 3, OnStart: func(state string, _ int) {
 				if err := os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked by the control plane (4010)\n"), 0o600); err != nil {
 					t.Error(err)
 				}
 			}}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); !errors.Is(err, install.ErrRevoked) {
 		t.Fatalf("revoked: %v\n%s", err, m.Lines())
@@ -199,29 +199,29 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 	}
 
 	m2, in2 := macInstalled(t, "0.2.0")
-	m2.Sys.Behave = behave(func(v string) installtest.Agent {
+	m2.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.3.0" {
-			return installtest.Agent{ExitStatus: 3}
+			return installtest.Engine{ExitStatus: 3}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	err := in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
 	if !errors.Is(err, install.ErrUnhealthy) || link(t, lib(m2, "current")) != "0.2.0" {
-		t.Fatalf("status 3 without the agent's record was taken as revoked: %v", err)
+		t.Fatalf("status 3 without the engine's record was taken as revoked: %v", err)
 	}
 
-	// F9: the revoked agent boots its own job out, so the check may find no
-	// row at all. With the agent's record that is revoked too, at once.
+	// F9: the revoked engine boots its own job out, so the check may find no
+	// row at all. With the engine's record that is revoked too, at once.
 	m3, in3 := macInstalled(t, "0.2.0")
-	m3.Sys.Behave = behave(func(v string) installtest.Agent {
+	m3.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.3.0" {
-			return installtest.Agent{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
+			return installtest.Engine{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
 				if err := os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked by the control plane (4010)\n"), 0o600); err != nil {
 					t.Error(err)
 				}
 			}}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	start := m3.Clock.Now()
 	if err := in3.Update(ctx, install.UpdateOptions{From: macRelease(m3, "0.3.0")}); !errors.Is(err, install.ErrRevoked) {
@@ -231,39 +231,39 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 		t.Fatal("a revocation was rolled back")
 	}
 	if d := m3.Clock.Now().Sub(start); d >= 30*time.Second {
-		t.Fatalf("the revoked agent's missing row was waited on for %v", d)
+		t.Fatalf("the revoked engine's missing row was waited on for %v", d)
 	}
 }
 
 // P2.1 (review macos-phase2-1, S2): launchd has no restart counter, so a
-// respawn shows only as a new PID. An agent that holds a PID but is
+// respawn shows only as a new PID. An engine that holds a PID but is
 // respawned every 10 s (each run connected) never holds one for 20 s, and
 // the update is rolled back.
 func TestMacHealthNeedsAStablePID(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.3.0" {
-			return installtest.Agent{Connects: true, RespawnEvery: 10 * time.Second}
+			return installtest.Engine{Connects: true, RespawnEvery: 10 * time.Second}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
 	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "kept restarting") || link(t, lib(m, "current")) != "0.2.0" {
-		t.Fatalf("an agent respawning every 10 s passed the health check: %v", err)
+		t.Fatalf("an engine respawning every 10 s passed the health check: %v", err)
 	}
 }
 
 // P2.1 (review macos-phase2-1, S2): the job's process must be the new
 // version's V/lem (kern.procargs2). launchd runs what the plist names,
-// so an agent that comes up healthy but is another version's binary
+// so an engine that comes up healthy but is another version's binary
 // (a stale plist, a link moved) fails the check and is rolled back.
 func TestMacHealthNeedsTheNewVersion(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.3.0" {
-			return installtest.Agent{Connects: true, OnStart: func(_ string, pid int) { m.Host.Exes[pid] = lib(m, "0.2.0/lem") }}
+			return installtest.Engine{Connects: true, OnStart: func(_ string, pid int) { m.Host.Exes[pid] = lib(m, "0.2.0/lem") }}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
 	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "not version 0.3.0") || link(t, lib(m, "current")) != "0.2.0" {
@@ -288,8 +288,8 @@ func TestMacRollbackCmd(t *testing.T) {
 	tmuxUntouched(t, m, tmuxPID)
 }
 
-// An update of a Mac that was never enrolled places no agent plist (it
-// would be an enabled agent, S2) and starts nothing; tmux is left alone.
+// An update of a Mac that was never enrolled places no engine plist (it
+// would be an enabled engine, S2) and starts nothing; tmux is left alone.
 func TestMacUpdateNotEnrolled(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -299,10 +299,10 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
-	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)); err == nil {
-		t.Fatal("an update placed the agent plist of a machine never enrolled")
+	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", enginePlist)); err == nil {
+		t.Fatal("an update placed the engine plist of a machine never enrolled")
 	}
-	if link(t, lib(m, "current")) != "0.3.0" || m.Sys.Contains("restart "+agentPlist) || m.Sys.Contains("start "+agentPlist) {
+	if link(t, lib(m, "current")) != "0.3.0" || m.Sys.Contains("restart "+enginePlist) || m.Sys.Contains("start "+enginePlist) {
 		t.Fatalf("current %s, calls %v", link(t, lib(m, "current")), m.Sys.Calls)
 	}
 	tmuxUntouched(t, m, tmuxPID)
@@ -310,8 +310,8 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatalf("--rollback: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", agentPlist)); err == nil || m.Sys.Contains("start "+agentPlist) {
-		t.Fatal("a rollback of a machine never enrolled started an agent")
+	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents", enginePlist)); err == nil || m.Sys.Contains("start "+enginePlist) {
+		t.Fatal("a rollback of a machine never enrolled started an engine")
 	}
 }
 
@@ -362,21 +362,21 @@ func TestMacTmuxTakeBack(t *testing.T) {
 	})
 }
 
-// The agent's take-back (S2) likewise: a plist that was there before this
-// run (an enrolled machine's) is not removed when the agent is unhealthy.
+// The engine's take-back (S2) likewise: a plist that was there before this
+// run (an enrolled machine's) is not removed when the engine is unhealthy.
 // The job stays loaded, exiting 1 between KeepAlive's respawns: booted out
 // with its plist in place it would be off in Login Items (F7), not started.
-func TestMacAgentTakeBack(t *testing.T) {
+func TestMacEngineTakeBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
-	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} })
-	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
+	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
 	}
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
-	if m.Read("Library/LaunchAgents/"+agentPlist) == "" {
-		t.Fatal("an agent plist that was there before this run was taken back")
+	if m.Read("Library/LaunchAgents/"+enginePlist) == "" {
+		t.Fatal("an engine plist that was there before this run was taken back")
 	}
 }
 
@@ -392,7 +392,7 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 		"pane": func(m *installtest.Machine, _ *install.Installer) {
 			m.Host.Parents = []int{7001, 7000, m.Sys.PID(tmuxPlist), 50}
 		},
-		"agent":  func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(agentPlist), 50} },
+		"agent":  func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(enginePlist), 50} },
 		"unread": func(m *installtest.Machine, _ *install.Installer) { m.Host.ParentsErr = errors.New("kern.proc: EPERM") },
 		// launchctl list unreadable (its format changed): inside, fail safe
 		// (review macos-phase2-1, S2).
@@ -461,7 +461,7 @@ func TestMacDetachedReRunProceeds(t *testing.T) {
 	if len(m.Sys.Transient) != 0 {
 		t.Fatalf("the detached re-run re-ran itself: %v", m.Sys.Transient)
 	}
-	if !m.Sys.Contains("disable --now "+tmuxPlist) || !m.Sys.Contains("disable --now "+agentPlist) {
+	if !m.Sys.Contains("disable --now "+tmuxPlist) || !m.Sys.Contains("disable --now "+enginePlist) {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
 	if _, err := os.Lstat(m.L.Lib()); err == nil {
@@ -470,13 +470,13 @@ func TestMacDetachedReRunProceeds(t *testing.T) {
 }
 
 // P2.4: lem status on macOS: both jobs' launchctl list rows, the lifetime
-// line, the agent's log; and the interrupted-update check through
+// line, the engine's log; and the interrupted-update check through
 // Host.Exe (kern.procargs2).
 func TestMacStatus(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
 	for _, want := range []string{
-		"gg.lem.agent: running, pid " + itoa(m.Sys.PID(agentPlist)),
+		"gg.lem.agent: running, pid " + itoa(m.Sys.PID(enginePlist)),
 		"gg.lem.tmux: running, pid " + itoa(m.Sys.PID(tmuxPlist)),
 		"macOS has no linger",
 		"agent log: " + filepath.Join(m.Home, ".local/state/lem/agent.log"),
@@ -485,21 +485,21 @@ func TestMacStatus(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", want, lines)
 		}
 	}
-	// A crash-looping agent: loaded, no PID, its last status.
-	m.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{ExitStatus: 2} })
-	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+	// A crash-looping engine: loaded, no PID, its last status.
+	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 2} })
+	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
 	}
 	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: loaded, not running (last exit status 2)") {
 		t.Errorf("status:\n%s", lines)
 	}
-	// The agent running another version than current: the check reads it
+	// The engine running another version than current: the check reads it
 	// through Host.Exe.
 	m.Sys.Behave = nil
-	if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
 	}
-	pid := m.Sys.PID(agentPlist)
+	pid := m.Sys.PID(enginePlist)
 	m.Host.Exes[pid] = lib(m, "0.1.0/lem")
 	if lines := strings.Join(install.Report(m.L, m.Host, pid), "\n"); !strings.Contains(lines, "the running agent is "+lib(m, "0.1.0/lem")+", not version 0.2.0") {
 		t.Errorf("report:\n%s", lines)
@@ -517,25 +517,25 @@ func TestMacStatus(t *testing.T) {
 // (owner's checks 2026-12-01, F7). The calls so far are forgotten.
 func loginItemsOff(t *testing.T, m *installtest.Machine) {
 	t.Helper()
-	if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+	if err := m.Sys.Stop(ctx, enginePlist); err != nil {
 		t.Fatal(err)
 	}
 	m.Sys.Calls = nil
 	m.Out.Reset()
 }
 
-// agentLeftOff: nothing bootstrapped, kickstarted or restarted the agent
+// engineLeftOff: nothing bootstrapped, kickstarted or restarted the engine
 // job, nothing health-checked it, and the run said so, once, and how to
 // turn it on.
-func agentLeftOff(t *testing.T, m *installtest.Machine, what string) {
+func engineLeftOff(t *testing.T, m *installtest.Machine, what string) {
 	t.Helper()
-	for _, c := range []string{"restart " + agentPlist, "start " + agentPlist, "enable --now " + agentPlist} {
+	for _, c := range []string{"restart " + enginePlist, "start " + enginePlist, "enable --now " + enginePlist} {
 		if m.Sys.Contains(c) {
-			t.Fatalf("%s: the agent turned off in Login Items was started (%q): %v\n%s", what, c, m.Sys.Calls, m.Lines())
+			t.Fatalf("%s: the engine turned off in Login Items was started (%q): %v\n%s", what, c, m.Sys.Calls, m.Lines())
 		}
 	}
-	if st, _ := m.Sys.Show(ctx, agentPlist); st.LoadState == "loaded" || m.Sys.Running() != "" {
-		t.Fatalf("%s: the agent job is loaded again (%+v)", what, st)
+	if st, _ := m.Sys.Show(ctx, enginePlist); st.LoadState == "loaded" || m.Sys.Running() != "" {
+		t.Fatalf("%s: the engine job is loaded again (%+v)", what, st)
 	}
 	out := m.Lines()
 	if !strings.Contains(out, "Lem is turned off in System Settings > General > Login Items & Extensions") ||
@@ -551,10 +551,10 @@ func agentLeftOff(t *testing.T, m *installtest.Machine, what string) {
 // in Login Items (its plist in place, its job not loaded), lem update,
 // --rollback, and lem install over another version or the installed one
 // install and switch the version, re-render the plist to name it, and leave
-// the agent off: no bootstrap, no health check, no rollback, exit 0, and a
+// the engine off: no bootstrap, no health check, no rollback, exit 0, and a
 // plain message. Turned on again, the plist's version runs, and the next
 // update restarts it as before. Without the control, the update bootstraps
-// the plist and the agent runs while System Settings shows it off.
+// the plist and the engine runs while System Settings shows it off.
 func TestMacLoginItemsOff(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -563,7 +563,7 @@ func TestMacLoginItemsOff(t *testing.T) {
 	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
 		t.Fatalf("update while off: %v\n%s", err, m.Lines())
 	}
-	agentLeftOff(t, m, "update")
+	engineLeftOff(t, m, "update")
 	if link(t, lib(m, "current")) != "0.3.0" || link(t, lib(m, "previous")) != "0.2.0" || plistProgram(t, m) != lib(m, "0.3.0/lem") {
 		t.Fatalf("current %s previous %s plist %s", link(t, lib(m, "current")), link(t, lib(m, "previous")), plistProgram(t, m))
 	}
@@ -583,19 +583,19 @@ func TestMacLoginItemsOff(t *testing.T) {
 	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
 		t.Fatalf("--rollback while off: %v\n%s", err, m.Lines())
 	}
-	agentLeftOff(t, m, "--rollback")
+	engineLeftOff(t, m, "--rollback")
 	if link(t, lib(m, "current")) != "0.2.0" || plistProgram(t, m) != lib(m, "0.2.0/lem") || !strings.Contains(m.Lines(), "rolled back from 0.3.0 to 0.2.0") {
 		t.Fatalf("current %s plist %s\n%s", link(t, lib(m, "current")), plistProgram(t, m), m.Lines())
 	}
 
 	// lem install over another version (an update, then the install's own
-	// start of the agent), and a repair of the installed one.
+	// start of the engine), and a repair of the installed one.
 	for _, v := range []string{"0.4.0", "0.4.0"} {
 		loginItemsOff(t, m)
 		if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, v)}); err != nil {
 			t.Fatalf("install %s while off: %v\n%s", v, err, m.Lines())
 		}
-		agentLeftOff(t, m, "install "+v)
+		engineLeftOff(t, m, "install "+v)
 		if link(t, lib(m, "current")) != v || plistProgram(t, m) != lib(m, v+"/lem") ||
 			!strings.Contains(m.Lines(), "Lem "+v+" is installed, and off in Login Items") || strings.Contains(m.Lines(), "installed and running") {
 			t.Fatalf("install %s: current %s plist %s\n%s", v, link(t, lib(m, "current")), plistProgram(t, m), m.Lines())
@@ -605,7 +605,7 @@ func TestMacLoginItemsOff(t *testing.T) {
 
 	// Turned back on (macOS bootstraps the plist): the version it names runs,
 	// and an update restarts it as before.
-	if err := m.Sys.Start(ctx, agentPlist); err != nil || m.Sys.Running() != "0.4.0" {
+	if err := m.Sys.Start(ctx, enginePlist); err != nil || m.Sys.Running() != "0.4.0" {
 		t.Fatalf("turned on: %v, running %q", err, m.Sys.Running())
 	}
 	m.Out.Reset()
@@ -613,15 +613,15 @@ func TestMacLoginItemsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Sys.Running() != "0.5.0" || strings.Contains(m.Lines(), "Login Items") {
-		t.Fatalf("an agent turned on was not updated as before: running %q\n%s", m.Sys.Running(), m.Lines())
+		t.Fatalf("an engine turned on was not updated as before: running %q\n%s", m.Sys.Running(), m.Lines())
 	}
 }
 
 // F7's false positives. "Off" is read when the operation begins and kept in
-// the pending record: an update killed after this run booted the agent out
+// the pending record: an update killed after this run booted the engine out
 // (the first half of launchd's restart) finishes by starting it, and so does
 // a --rollback killed after its bootout; an off update killed midway stays
-// off when finished. A crash-looping agent is still loaded (KeepAlive), so
+// off when finished. A crash-looping engine is still loaded (KeepAlive), so
 // it is not off: the update restarts it.
 func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	killAt := func(in *install.Installer, at string) {
@@ -638,7 +638,7 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err == nil {
 			t.Fatal("not killed")
 		}
-		if err := m.Sys.Stop(ctx, agentPlist); err != nil { // the restart's bootout, then the kill
+		if err := m.Sys.Stop(ctx, enginePlist); err != nil { // the restart's bootout, then the kill
 			t.Fatal(err)
 		}
 		install.SetHook(in, nil)
@@ -647,7 +647,7 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 			t.Fatalf("%v\n%s", err, m.Lines())
 		}
 		if m.Sys.Running() != "0.3.0" || strings.Contains(m.Lines(), "Login Items") {
-			t.Fatalf("the resumed update did not start the agent it had booted out: running %q\n%s", m.Sys.Running(), m.Lines())
+			t.Fatalf("the resumed update did not start the engine it had booted out: running %q\n%s", m.Sys.Running(), m.Lines())
 		}
 	})
 	t.Run("rollback", func(t *testing.T) {
@@ -665,7 +665,7 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 		// previous version, which is not what is tested.
 		_ = in.Update(ctx, install.UpdateOptions{Rollback: true})
 		if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" || strings.Contains(m.Lines(), "turned off in System Settings") {
-			t.Fatalf("the resumed rollback did not start the agent: current %s running %q\n%s", link(t, lib(m, "current")), m.Sys.Running(), m.Lines())
+			t.Fatalf("the resumed rollback did not start the engine: current %s running %q\n%s", link(t, lib(m, "current")), m.Sys.Running(), m.Lines())
 		}
 	})
 	t.Run("offresume", func(t *testing.T) {
@@ -681,15 +681,15 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 		if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {
 			t.Fatalf("%v\n%s", err, m.Lines())
 		}
-		agentLeftOff(t, m, "resumed")
+		engineLeftOff(t, m, "resumed")
 		if link(t, lib(m, "current")) != "0.3.0" {
 			t.Fatal("not switched")
 		}
 	})
 	t.Run("crashloop", func(t *testing.T) {
 		m, in := macInstalled(t, "0.2.0")
-		m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
-		if err := m.Sys.Restart(ctx, agentPlist); err != nil {
+		m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
+		if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 			t.Fatal(err)
 		}
 		m.Out.Reset()
@@ -702,7 +702,7 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	})
 }
 
-// F7 with F9: a job the revoked agent booted out itself has the same
+// F7 with F9: a job the revoked engine booted out itself has the same
 // launchd state as one turned off in Login Items (plist placed, not
 // loaded), plus its marker. That is not off: update, --rollback and
 // install start the job (clearing the marker only after "off" was read)
@@ -715,7 +715,7 @@ func TestMacStoppedItselfIsNotOff(t *testing.T) {
 		if err := install.MarkStoppedItself(m.L); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Sys.Stop(ctx, agentPlist); err != nil {
+		if err := m.Sys.Stop(ctx, enginePlist); err != nil {
 			t.Fatal(err)
 		}
 		m.Sys.Calls = nil
@@ -750,7 +750,7 @@ func TestMacStoppedItselfIsNotOff(t *testing.T) {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // F9/F7: the "Lem stopped itself" marker. The installer clears it before it
-// starts the agent's job (update, and rollback), a revoked agent that
+// starts the engine's job (update, and rollback), a revoked engine that
 // boots out again writes it again, and uninstall removes it with Lib.
 func TestMacStoppedItselfMarker(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
@@ -764,11 +764,11 @@ func TestMacStoppedItselfMarker(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, m.Lines())
 	}
 	if install.StoppedItself(m.L) {
-		t.Fatal("the update started the agent and kept the marker")
+		t.Fatal("the update started the engine and kept the marker")
 	}
-	// A revoked agent writes it again after the installer cleared it.
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
-		return installtest.Agent{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
+	// A revoked engine writes it again after the installer cleared it.
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
+		return installtest.Engine{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
 			_ = os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked\n"), 0o600)
 			if err := install.MarkStoppedItself(m.L); err != nil {
 				t.Error(err)
@@ -779,7 +779,7 @@ func TestMacStoppedItselfMarker(t *testing.T) {
 		t.Fatalf("revoked: %v", err)
 	}
 	if !install.StoppedItself(m.L) {
-		t.Fatal("the revoked agent's marker was cleared after it wrote it")
+		t.Fatal("the revoked engine's marker was cleared after it wrote it")
 	}
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)

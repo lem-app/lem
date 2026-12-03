@@ -37,12 +37,12 @@ import (
 // passwd_bsd.go and sockdir.go, where the Linux lanes test them.
 
 // supervisorRunning is Config.Supervisor's default. launchd is always the
-// supervisor, and the -N rule (ClientArgs) already keeps the agent from
+// supervisor, and the -N rule (ClientArgs) already keeps the engine from
 // starting a server of its own, which is what the systemd check guards on
 // Linux.
 func supervisorRunning() error { return nil }
 
-// DefaultSocket is gg.lem.tmux's socket, which the agent plist passes as
+// DefaultSocket is gg.lem.tmux's socket, which the engine plist passes as
 // LEM_TMUX_SOCK (~/.local/lib/lem/run/tmux.sock): there is no
 // XDG_RUNTIME_DIR on macOS. It is "" (terminals unavailable) when the
 // variable is unset, or when the path fails checkSocketDir: its directory

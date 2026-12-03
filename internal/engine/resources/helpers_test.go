@@ -44,9 +44,9 @@ const machineID = "m_test"
 
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
-// env is one agent: a real tmux server on a private socket, a state
+// env is one engine: a real tmux server on a private socket, a state
 // directory, and a Manager over them. restart builds a new Manager (and
-// Store) over the same directory and server, as an agent restart does.
+// Store) over the same directory and server, as an engine restart does.
 type env struct {
 	t       *testing.T
 	srv     *tmuxtest.Server
@@ -97,7 +97,7 @@ func (e *env) start() {
 		MachineID: machineID, Owner: owner,
 		CPNow: func() (time.Time, bool) { return e.cp, true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(e.dir),
-		terminals: e.provider(), apps: loopback.Resolver{}, AgentUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes,
+		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
 	if err != nil {

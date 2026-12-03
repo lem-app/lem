@@ -10,7 +10,7 @@
 #
 # Containment: one `internal` network (no route out), no published ports,
 # no bind mounts, no Docker socket, no --privileged, no host networking.
-# Every container resolves through dns or dns-agent, which have no upstream
+# Every container resolves through dns or dns-engine, which have no upstream
 # and log every query. Certificates are made fresh by `certs` every run.
 
 networks:
@@ -30,7 +30,7 @@ networks:
 volumes:
   certs: {}
   logs: {}
-  # Each machine's $XDG_RUNTIME_DIR, shared by its tmux and agent
+  # Each machine's $XDG_RUNTIME_DIR, shared by its tmux and engine
   # containers as one user session's %t is shared by its units.
   a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
@@ -64,9 +64,9 @@ x-net: &net
   NET: ${E2E_NET}
 
 # A machine is three containers: its tmux server (lem-tmux.service), its
-# agent (lem-agent.service) and the test app, sharing one network and PID
+# engine (lem-agent.service) and the test app, sharing one network and PID
 # namespace and one runtime directory, as processes of one user session do.
-# The tmux container owns the namespaces, so restarting the agent's
+# The tmux container owns the namespaces, so restarting the engine's
 # container leaves the shells (and the app) running.
 x-machine-tmux: &machine-tmux
   <<: *common
@@ -78,7 +78,7 @@ x-machine-tmux: &machine-tmux
   command: [ "lem-e2e-userd", "lem-tmux.service" ]
   depends_on:
     certs: { condition: service_completed_successfully }
-    dns-agent: { condition: service_started }
+    dns-engine: { condition: service_started }
 
 x-machine-side: &machine-side
   image: lem-e2e/machine:${E2E_TAG:?}
@@ -102,12 +102,12 @@ services:
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.2" } }
 
-  # The agents' resolver: *.lem.test is edge-agent, so the harness can cut
-  # the agents' control channel alone (restart edge-agent).
-  dns-agent:
+  # The engines' resolver: *.lem.test is edge-engine, so the harness can cut
+  # the engines' control channel alone (restart edge-engine).
+  dns-engine:
     <<: *common
     image: lem-e2e/dns:${E2E_TAG:?}
-    environment: { <<: *net, EDGE_IP: "${E2E_NET}.9", DNS_LOG: dnsmasq-agent.log }
+    environment: { <<: *net, EDGE_IP: "${E2E_NET}.9", DNS_LOG: dnsmasq-engine.log }
     volumes: [ "logs:/logs" ]
     depends_on: { dns: { condition: service_started } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.3" } }
@@ -121,7 +121,7 @@ services:
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.10" } }
 
-  edge-agent:
+  edge-engine:
     <<: *common
     image: lem-e2e/nginx:${E2E_TAG:?}
     environment: *net
@@ -218,14 +218,14 @@ services:
     hostname: machine-a
     volumes: [ "a-run:/run/user/10001" ]
     networks: { e2e: { ipv4_address: "${E2E_NET}.21" } }
-  a-agent:
+  a-engine:
     <<: *machine-side
     network_mode: service:a-tmux
     pid: service:a-tmux
     command: [ "machine-engine.sh" ]
     environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
     volumes: [ "a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
-    depends_on: { a-tmux: { condition: service_started }, edge-agent: { condition: service_started }, control: { condition: service_started } }
+    depends_on: { a-tmux: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   a-app:
     <<: *machine-side
     network_mode: service:a-tmux
@@ -241,7 +241,7 @@ services:
     hostname: machine-b
     volumes: [ "b-run:/run/user/10001" ]
     networks: { e2e: { ipv4_address: "${E2E_NET}.22" } }
-  b-agent:
+  b-engine:
     <<: *machine-side
     network_mode: service:b-tmux
     pid: service:b-tmux
@@ -253,7 +253,7 @@ services:
       EXPECT_ISSUER: https://idp.lem.test
       EXPECT_ACCOUNT: alice@lem.test
     volumes: [ "b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
-    depends_on: { b-tmux: { condition: service_started }, edge-agent: { condition: service_started }, control: { condition: service_started } }
+    depends_on: { b-tmux: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   b-app:
     <<: *machine-side
     network_mode: service:b-tmux
@@ -286,7 +286,7 @@ services:
     networks: { lan: { ipv4_address: "${E2E_LAN}.23" } }
     depends_on:
       certs: { condition: service_completed_successfully }
-      dns-agent: { condition: service_started }
+      dns-engine: { condition: service_started }
       nat: { condition: service_started }
   # One-shot, root in c's network namespace: its default route is the router.
   c-route:
@@ -298,7 +298,7 @@ services:
     environment: { <<: *net, LAN: "${E2E_LAN}" }
     command: [ "route" ]
     depends_on: { c-tmux: { condition: service_started } }
-  c-agent:
+  c-engine:
     <<: *machine-side
     network_mode: service:c-tmux
     pid: service:c-tmux
@@ -310,7 +310,7 @@ services:
       EXPECT_ISSUER: https://idp.lem.test
       EXPECT_ACCOUNT: alice@lem.test
     volumes: [ "c-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
-    depends_on: { c-route: { condition: service_completed_successfully }, edge-agent: { condition: service_started }, control: { condition: service_started } }
+    depends_on: { c-route: { condition: service_completed_successfully }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   c-app:
     <<: *machine-side
     network_mode: service:c-tmux
@@ -335,9 +335,9 @@ services:
     # Read-write: the enrolment FIFO and the harness requests are there.
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
-      a-agent: { condition: service_started }
-      b-agent: { condition: service_started }
-      c-agent: { condition: service_started }
+      a-engine: { condition: service_started }
+      b-engine: { condition: service_started }
+      c-engine: { condition: service_started }
       coturn: { condition: service_started }
       meter: { condition: service_started }
       idp: { condition: service_started }
@@ -365,9 +365,9 @@ services:
       SSL_CERT_FILE: /certs/ca.crt
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
-      a-agent: { condition: service_started }
-      b-agent: { condition: service_started }
-      c-agent: { condition: service_started }
+      a-engine: { condition: service_started }
+      b-engine: { condition: service_started }
+      c-engine: { condition: service_started }
       a-app: { condition: service_started }
       b-app: { condition: service_started }
       c-app: { condition: service_started }

@@ -100,7 +100,7 @@ if [ "$GATE" = 1 ]; then
 else
   ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz unreleased/lem_0.1.0_darwin_arm64.tar.gz "
 fi
-check "R-08: they hold the agent tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
+check "R-08: they hold the engine tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
   test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "$ASSETS"
 check "R-08: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
 if release_compare "$T/outA" "$T/outC" >"$T/cmp.log" 2>&1; then
@@ -384,7 +384,7 @@ if [ "$GATE" = 0 ]; then
   refuses "flip: today's lem-release (the gate closed) refuses that release" "the darwin gate" lem-release verify -pub "$PUB" "$FO"
   check "flip: the flipped tree's own darwin gate tests pass (TestDarwinGate*, TestVerify*)" bash -c '
     cd "$1" && go test -count=1 -run "DarwinGate|Verify" ./internal/release/cmd/lem-release/ >"$2" 2>&1' _ "$F" "$T/flip-go-test.log"
-  check "flip: the Linux agent and control-plane tarballs are the ceremony build's byte for byte; install.sh differs in its macos_builds line only" bash -c '
+  check "flip: the Linux engine and control-plane tarballs are the ceremony build's byte for byte; install.sh differs in its macos_builds line only" bash -c '
     for n in lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz lem-control_0.1.0_linux_amd64.tar.gz; do cmp -s "$1/$n" "$2/$n" || exit 1; done &&
     diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$FO" "$CER"
 fi

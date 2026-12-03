@@ -178,13 +178,13 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 		h.open(b, m.CID)
 	case *wire.ConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
-			if a := h.agent(c.machineID); a != nil {
+			if a := h.engine(c.machineID); a != nil {
 				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP})
 			}
 		}
 	case *wire.ConnectionICE:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.browserICE, MaxICEPerCID) {
-			if a := h.agent(c.machineID); a != nil {
+			if a := h.engine(c.machineID); a != nil {
 				a.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 			}
 		}
@@ -216,7 +216,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
 		return
 	}
-	a := h.agent(c.machineID)
+	a := h.engine(c.machineID)
 	if a == nil || !a.p.send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: c.permit,
 		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}) {
 		h.forget(cid)

@@ -218,25 +218,25 @@ func (s *Socket) Close() { _ = s.ws.Close() }
 // env is a fresh envelope.
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
 
-// Machine is an enrolled machine's agent state, as enrollment.json holds it.
+// Machine is an enrolled machine's engine state, as enrollment.json holds it.
 type Machine struct {
-	A               *Agent
+	A               *Engine
 	ID              string
 	KeyVersion      uint32
 	ContinuityToken string
 	StateID         string
-	// AgentVersion is the hello's agent_version; "" means "test-agent".
-	AgentVersion string
+	// EngineVersion is the hello's agent_version; "" means "test-engine".
+	EngineVersion string
 }
 
-// EnrollMachine enrolls a for b's user and returns the agent's state.
-func EnrollMachine(t testing.TB, b *Browser, a *Agent) *Machine {
+// EnrollMachine enrolls a for b's user and returns the engine's state.
+func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
 	c := Enroll(t, b, a, nil)
 	return &Machine{A: a, ID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
 		StateID: token.RandomID16()}
 }
 
-// DialControl opens the control channel from the agent's address.
+// DialControl opens the control channel from the engine's address.
 func (h *Harness) DialControl(ip string, read bool) *Socket {
 	h.T.Helper()
 	s, _, err := h.TryControl(ip)
@@ -259,7 +259,7 @@ func (h *Harness) TryControl(ip string) (*Socket, *http.Response, error) {
 	return h.dial("/v1/agent/control", hdr, wire.ChanControl, false)
 }
 
-// Ping sends a WebSocket ping, as an agent's keepalive does.
+// Ping sends a WebSocket ping, as an engine's keepalive does.
 func (s *Socket) Ping() {
 	_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
 }
@@ -281,21 +281,21 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 		t.Fatal(err)
 	}
 	return &wire.AuthResponse{Envelope: env(), MachineID: m.ID, KeyVersion: m.KeyVersion,
-		ContinuityToken: m.ContinuityToken, AgentTime: time.Now().UnixMilli(),
+		ContinuityToken: m.ContinuityToken, EngineTime: time.Now().UnixMilli(),
 		Sig: protocol.EncodeBase64URL(ed25519.Sign(key, msg))}
 }
 
-// Hello is the agent's hello.
+// Hello is the engine's hello.
 func (m *Machine) Hello() *wire.Hello {
-	v := m.AgentVersion
+	v := m.EngineVersion
 	if v == "" {
-		v = "test-agent"
+		v = "test-engine"
 	}
-	return &wire.Hello{Envelope: env(), AgentVersion: v, Proto: []int{wire.Version}, MachineID: m.ID,
+	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: []int{wire.Version}, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
 }
 
-// Connect runs the whole handshake in the agent's order: auth.response,
+// Connect runs the whole handshake in the engine's order: auth.response,
 // auth.ok (token persisted), continuity.ack, hello, hello_ack.
 func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	t.Helper()

@@ -31,14 +31,14 @@
 #
 # --ci-hashes DIR is required without --ci: the release-hashes artifact of
 # the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
-# build is compared with it (R-08, scripts/release/compare.sh): every agent
+# build is compared with it (R-08, scripts/release/compare.sh): every engine
 # asset must match, the darwin tarball too, also while the darwin gate keeps
 # it out of the release (unreleased/ in SHA256SUMS); the control-plane tarball (it carries the dashboard,
 # whose reproducibility is not yet proven, ADR-0005 §13) and the manifest's
 # lem-control line only are reported. The result is recorded in
 # OUT/R-08-COMPARED, without which release-publish.sh refuses. What this
 # proves: the maintainer's machine and a fresh CI runner, from the same
-# commit and the same pinned images, produced the same agent bytes, so a
+# commit and the same pinned images, produced the same engine bytes, so a
 # build input that differs between them (a tampered local toolchain cache,
 # a dirty file) shows. It does not prove the pinned images themselves are
 # honest, nor anything about the dashboard.
@@ -149,7 +149,7 @@ if [ "$CI" = 0 ]; then
   # shellcheck source=release/compare.sh
   . "$REPO_ROOT/scripts/release/compare.sh"
   release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's (R-08): do not sign it; find out why"
-  echo "==> every agent asset matches CI's build (R-08), recorded in $OUT/R-08-COMPARED"
+  echo "==> every engine asset matches CI's build (R-08), recorded in $OUT/R-08-COMPARED"
 fi
 
 if [ "$CI" = 0 ]; then

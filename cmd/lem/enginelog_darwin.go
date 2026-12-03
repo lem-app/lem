@@ -25,18 +25,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// startAgentLog is lem agent run's first act on darwin. The gg.lem.agent
+// startEngineLog is lem agent run's first act on darwin. The gg.lem.agent
 // plist sets LEM_LOG_FILE (~/.local/state/lem/agent.log) and no
-// StandardOutPath or StandardErrorPath, so without this file the agent's
+// StandardOutPath or StandardErrorPath, so without this file the engine's
 // output would go to /dev/null. Unset, nothing changes. A file that cannot
-// be opened is reported on stderr and the agent runs on: a missing log is
+// be opened is reported on stderr and the engine runs on: a missing log is
 // not a reason to stop serving. The returned func stops the hourly check.
-func startAgentLog(stderr io.Writer) (stop func()) {
+func startEngineLog(stderr io.Writer) (stop func()) {
 	path := os.Getenv("LEM_LOG_FILE")
 	if path == "" {
 		return func() {}
 	}
-	l, err := newAgentLog(path, redirectStdio)
+	l, err := newEngineLog(path, redirectStdio)
 	if err == nil {
 		err = l.check(true)
 	}
@@ -45,7 +45,7 @@ func startAgentLog(stderr io.Writer) (stop func()) {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go l.run(ctx, agentLogEvery, func(err error) { sayTo(stderr, "lem: log file: %v\n", err) })
+	go l.run(ctx, engineLogEvery, func(err error) { sayTo(stderr, "lem: log file: %v\n", err) })
 	return cancel
 }
 

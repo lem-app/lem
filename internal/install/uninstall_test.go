@@ -136,7 +136,7 @@ func TestUninstallRemovesItsOwn(t *testing.T) {
 		return nil
 	})
 	slices.Sort(left)
-	// The state directory (the agent's) and ~/.config with the user's file stay.
+	// The state directory (the engine's) and ~/.config with the user's file stay.
 	want := []string{".", ".config", ".config/keep.txt", ".local", ".local/state", ".local/state/lem", ".local/state/lem/enrollment.json", ".local/state/lem/state.json", ".local/state/lem/status.json"}
 	if !slices.Equal(left, want) {
 		t.Fatalf("left %v\nwant %v", left, want)
@@ -192,7 +192,7 @@ func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
 			t.Errorf("%s, made by install.sh, is left after uninstall (%v)", d, err)
 		}
 	}
-	// ~/.local holds the agent's state directory, which is kept; the
+	// ~/.local holds the engine's state directory, which is kept; the
 	// user's empty ~/.config is not the installer's.
 	for _, d := range []string{made[0], filepath.Join(m.Home, ".config"), m.Home} {
 		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {

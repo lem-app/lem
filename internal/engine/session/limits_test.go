@@ -70,14 +70,14 @@ func (h *stuckHandler) OnReset(s streamtype.Stream, _, _ string) {
 
 // limitedSession is a session as New builds it (its own budget), with
 // Admit handing every SYN to h, counting admissions.
-func limitedSession(t *testing.T, h streamtype.StreamHandler, agent *Budget, admitted *atomic.Int64) (*Session, func() []protocol.StreamReset) {
+func limitedSession(t *testing.T, h streamtype.StreamHandler, engine *Budget, admitted *atomic.Int64) (*Session, func() []protocol.StreamReset) {
 	t.Helper()
 	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) {
 		admitted.Add(1)
 		return h, nil
 	})
 	s.budget = NewBudget(MaxStreams, MaxQueuedBytes)
-	s.Agent = agent
+	s.Engine = engine
 	return s, func() []protocol.StreamReset {
 		var out []protocol.StreamReset
 		for _, f := range sent() {
@@ -130,14 +130,14 @@ func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
 	}
 }
 
-// Every session of an agent shares its budget: two sessions together get
+// Every session of an engine shares its budget: two sessions together get
 // no more than it allows, and a closed session gives its streams back.
-func TestAgentStreamBudgetSpansSessions(t *testing.T) {
-	agent := NewBudget(5, AgentMaxQueuedBytes)
+func TestEngineStreamBudgetSpansSessions(t *testing.T) {
+	engine := NewBudget(5, EngineMaxQueuedBytes)
 	h := newStuck()
 	var na, nb atomic.Int64
-	a, _ := limitedSession(t, h, agent, &na)
-	b, rb := limitedSession(t, h, agent, &nb)
+	a, _ := limitedSession(t, h, engine, &na)
+	b, rb := limitedSession(t, h, engine, &nb)
 	for i := uint32(1); i <= 4; i++ {
 		syn(a, i)
 	}
@@ -147,14 +147,14 @@ func TestAgentStreamBudgetSpansSessions(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(rb()) == 3 })
 	if nb.Load() != 1 {
-		t.Fatalf("SECURE: session b admitted %d with the agent at its limit", nb.Load())
+		t.Fatalf("SECURE: session b admitted %d with the engine at its limit", nb.Load())
 	}
 	a.Close()
-	waitFor(t, func() bool { n, _ := agent.Held(); return n == 1 })
+	waitFor(t, func() bool { n, _ := engine.Held(); return n == 1 })
 	syn(b, 5)
 	waitFor(t, func() bool { return nb.Load() == 2 })
-	if n := AgentMaxStreams; n != 8*MaxStreams {
-		t.Fatalf("AgentMaxStreams %d (ADR-0004 §6.5 says eight sessions' worth)", n)
+	if n := EngineMaxStreams; n != 8*MaxStreams {
+		t.Fatalf("EngineMaxStreams %d (ADR-0004 §6.5 says eight sessions' worth)", n)
 	}
 }
 
@@ -212,15 +212,15 @@ func ids(from, n uint32) []uint32 {
 	return out
 }
 
-// The review's fairness reproduction (integration-go-2, F1), as the agent
+// The review's fairness reproduction (integration-go-2, F1), as the engine
 // wires sessions (hostConn.newSession): an app open in four tabs whose
 // upstream never reads request bodies, each tab 16 stuck streams filled to
 // their windows; then four such apps. A terminal opened before keeps taking
 // input, and a new terminal opens: the app's tabs exhaust only that app,
-// and terminal sessions are outside the agent-wide app budget.
+// and terminal sessions are outside the engine-wide app budget.
 func TestAppsCannotStarveTerminals(t *testing.T) {
 	for _, apps := range []int{1, 4} {
-		agent := NewAgentBudget()
+		engine := NewEngineBudget()
 		trmBudget := NewResourceBudget()
 		term := &countingHandler{}
 		var nt atomic.Int64
@@ -235,7 +235,7 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 			for tab := 0; tab < 4; tab++ {
 				h := newStuck()
 				var na atomic.Int64
-				s, _ := limitedSession(t, h, agent, &na)
+				s, _ := limitedSession(t, h, engine, &na)
 				s.Resource = app
 				for _, id := range ids(1, 16) {
 					syn(s, id)
@@ -276,20 +276,20 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 	}
 }
 
-// The agent-wide budget refuses a new app stream once it is full, and
+// The engine-wide budget refuses a new app stream once it is full, and
 // never a frame of a stream it admitted (each stays within its window,
 // session and resource).
-func TestAgentBudgetRefusesOnlyNewStreams(t *testing.T) {
-	agent := NewBudget(AgentMaxStreams, 1<<20)
+func TestEngineBudgetRefusesOnlyNewStreams(t *testing.T) {
+	engine := NewBudget(EngineMaxStreams, 1<<20)
 	h := newStuck()
 	var n atomic.Int64
-	s, resets := limitedSession(t, h, agent, &n)
+	s, resets := limitedSession(t, h, engine, &n)
 	syn(s, 1)
 	syn(s, 3)
 	waitFor(t, func() bool { return h.syns.Load() == 2 })
 	fill(s, []uint32{1})
-	waitFor(t, func() bool { _, b := agent.Held(); return b >= 1<<20-2*protocol.MaxChunkSize })
-	fill(s, []uint32{3}) // over the agent's bytes, within its own window
+	waitFor(t, func() bool { _, b := engine.Held(); return b >= 1<<20-2*protocol.MaxChunkSize })
+	fill(s, []uint32{3}) // over the engine's bytes, within its own window
 	syn(s, 5)
 	waitFor(t, func() bool { return len(resets()) == 1 })
 	if r := resets()[0]; r.StreamID != 5 || r.Code != "busy" {
@@ -315,7 +315,7 @@ func (h *finHandler) OnFIN(streamtype.Stream, []byte) error { return nil }
 func TestResourceSlotsAreReleased(t *testing.T) {
 	h := &finHandler{}
 	var n atomic.Int64
-	s, resets := limitedSession(t, h, NewAgentBudget(), &n)
+	s, resets := limitedSession(t, h, NewEngineBudget(), &n)
 	res := NewResourceBudget()
 	s.Resource = res
 	for i := uint32(0); i < 300; i++ {
@@ -331,16 +331,16 @@ func TestResourceSlotsAreReleased(t *testing.T) {
 // The review's worst case (alpha-followups-1): 32 of the owner's apps, each
 // in one tab with an upstream that never reads, open all their 16 streams
 // first (under the soft 64 MiB), then fill them. The hard ceiling holds app
-// input at AgentHardQueuedBytes plus a floor per stream, the streams over it
+// input at EngineHardQueuedBytes plus a floor per stream, the streams over it
 // are reset busy, and the last app's streams still queue their floor.
-func TestAgentHardCeilingWithAFloorPerStream(t *testing.T) {
-	agent := NewAgentBudget()
+func TestEngineHardCeilingWithAFloorPerStream(t *testing.T) {
+	engine := NewEngineBudget()
 	var sessions []*Session
 	var allResets []func() []protocol.StreamReset
 	for a := 0; a < 32; a++ {
 		h := newStuck()
 		var n atomic.Int64
-		s, resets := limitedSession(t, h, agent, &n)
+		s, resets := limitedSession(t, h, engine, &n)
 		s.Resource = NewResourceBudget()
 		for _, id := range ids(1, 16) {
 			syn(s, id)
@@ -349,7 +349,7 @@ func TestAgentHardCeilingWithAFloorPerStream(t *testing.T) {
 		sessions = append(sessions, s)
 		allResets = append(allResets, resets)
 	}
-	if n, _ := agent.Held(); n != 512 {
+	if n, _ := engine.Held(); n != 512 {
 		t.Fatalf("precondition: %d app streams admitted, want 512", n)
 	}
 	for _, s := range sessions[:31] {
@@ -361,8 +361,8 @@ func TestAgentHardCeilingWithAFloorPerStream(t *testing.T) {
 		// Up to the floor (less the stuck SYN's bytes): accepted.
 		last.HandleMessage(protocol.BuildFrame(id, protocol.FlagDAT, chunk))
 	}
-	if _, b := agent.Held(); b > AgentHardQueuedBytes+AgentMaxStreams*StreamFloorBytes {
-		t.Fatalf("SECURE: app input holds %d bytes, over %d", b, AgentHardQueuedBytes+AgentMaxStreams*StreamFloorBytes)
+	if _, b := engine.Held(); b > EngineHardQueuedBytes+EngineMaxStreams*StreamFloorBytes {
+		t.Fatalf("SECURE: app input holds %d bytes, over %d", b, EngineHardQueuedBytes+EngineMaxStreams*StreamFloorBytes)
 	}
 	if r := allResets[31](); len(r) != 0 {
 		t.Fatalf("SECURE: an admitted stream was refused its floor: %+v", r)

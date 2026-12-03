@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package resources is the resource side of the Lem host agent (ADR-0004):
+// Package resources is the resource side of the Lem engine (ADR-0004):
 // everything behind the transport's question "may this stream open on
 // this resource?", and every mutation. The transport side (enrollment, the
 // control channel, permit verification, WebRTC, the SWSP stream router)
@@ -34,7 +34,7 @@
 //		Owner:     enrolled.Owner,               // the same Principal as VerifierConfig.Owner
 //		CPNow:     func() (time.Time, bool) { return v.CPNow() },
 //		Store:     store, Opened: opened, Journal: state.OpenJournal(dir),
-//		AgentUID:  uint32(os.Getuid()),          // tmux and its socket default to PATH and %t/lem-tmux/tmux.sock
+//		EngineUID:  uint32(os.Getuid()),          // tmux and its socket default to PATH and %t/lem-tmux/tmux.sock
 //	})                                           // Origins: from each hello_ack, through SetOrigins
 //	v, err = protocol.NewPermitVerifier(protocol.VerifierConfig{
 //		..., Policy: store, Resources: m.ResourceExists, Replay: m.OperationReplay, Clock: protocol.SystemClock(),
@@ -70,7 +70,7 @@
 //     returns a *TerminalStream: Read gives output, Write sends input,
 //     Resize sets the PTY size, and Close is what a FIN, a reset, or the
 //     end of the stream must call (it SIGHUPs and reaps the attach
-//     client). The agent itself closes it on lease end or revocation and
+//     client). The engine itself closes it on lease end or revocation and
 //     on terminal.stop. Done() tells the router when to send its FIN.
 //   - type "http" or "websocket" (or no type) {resource, ...}:
 //     OpenAppStream returns an *AppUpstream. For http, build an

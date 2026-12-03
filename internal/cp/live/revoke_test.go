@@ -29,7 +29,7 @@ import (
 func revokePath(id string) string { return "/v1/machines/" + id + "/revoke" }
 
 // The owner removes a machine with a live connection (ADR-0002 §10, §11):
-// the browser is told connection.closed revoked, the agent's session ends
+// the browser is told connection.closed revoked, the engine's session ends
 // with 4010, its key is refused at authentication and at enrollment, the
 // machine stays listed as revoked, nothing can be connected to it, the
 // audit has the event, and a second revoke answers the same and changes
@@ -45,7 +45,7 @@ func TestMachineRevoke(t *testing.T) {
 		t.Fatalf("closed %+v", c)
 	}
 	if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
-		t.Fatalf("agent session closed with %d, want 4010", code)
+		t.Fatalf("engine session closed with %d, want 4010", code)
 	}
 	// The key is refused from then on.
 	s := w.h.DialControl(w.m.A.IP, true)
@@ -94,7 +94,7 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" {
 		t.Fatal("another account revoked the machine")
 	}
-	w.ctl.Quiet(200 * time.Millisecond) // the agent's session is untouched
+	w.ctl.Quiet(200 * time.Millisecond) // the engine's session is untouched
 }
 
 // The request needs the exact Origin and an empty body, and a live

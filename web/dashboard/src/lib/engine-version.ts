@@ -14,12 +14,12 @@
 // Public License for more details.
 
 /**
- * A machine's agent version against the latest release (ADR-0005
- * implementation notes, T). Display only: an agent is updated by its owner
+ * A machine's engine version against the latest release (ADR-0005
+ * implementation notes, T). Display only: an engine is updated by its owner
  * running `lem update` on the machine, never by Lem (ADR-0005 §8.5).
  *
  * A release version is X.Y.Z, or X.Y.Z-rc.N for a pre-release
- * (scripts/release/package.sh). The agent's hello says it as "lem-X.Y.Z",
+ * (scripts/release/package.sh). The engine's hello says it as "lem-X.Y.Z",
  * the control plane's latest_agent_version as "vX.Y.Z". Anything else
  * (lem-dev, a commit, empty, absent) does not parse, and a comparison with
  * it is "unknown", never "behind".
@@ -61,21 +61,21 @@ export function formatVersion(v: Version): string {
   return `v${v.major}.${v.minor}.${v.patch}${v.rc !== undefined ? `-rc.${v.rc}` : ''}`;
 }
 
-export type AgentStanding = 'current' | 'behind' | 'unknown';
+export type EngineStanding = 'current' | 'behind' | 'unknown';
 
-/** "behind" only when both parse and the agent's is strictly older;
+/** "behind" only when both parse and the engine's is strictly older;
  * "unknown" when either does not parse. */
-export function agentStanding(agent: string | undefined, latest: string | undefined): AgentStanding {
-  const a = parseVersion(agent);
+export function engineStanding(engine: string | undefined, latest: string | undefined): EngineStanding {
+  const a = parseVersion(engine);
   const l = parseVersion(latest);
   if (a === null || l === null) return 'unknown';
   return compareVersions(a, l) < 0 ? 'behind' : 'current';
 }
 
-/** How an agent version is shown: vX.Y.Z when it parses, the agent's own
+/** How an engine version is shown: vX.Y.Z when it parses, the engine's own
  * text otherwise (rendered as text), null when there is none. */
-export function agentVersionText(agent: string | undefined): string | null {
-  if (agent === undefined || agent === '') return null;
-  const v = parseVersion(agent);
-  return v === null ? agent : formatVersion(v);
+export function engineVersionText(engine: string | undefined): string | null {
+  if (engine === undefined || engine === '') return null;
+  const v = parseVersion(engine);
+  return v === null ? engine : formatVersion(v);
 }

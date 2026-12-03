@@ -73,7 +73,7 @@ echo "==> test releases (lem_testkeys, signed by test key A)"
 release 0.1.0 v0.1.0
 release 0.2.0 v0.2.0
 release 0.3.0 v0.3.0 \
-  'printf "%s\n" "# Installer harness: this release changed its agent unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-agent.service'
+  'printf "%s\n" "# Installer harness: this release changed its engine unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-agent.service'
 
 # variant NAME VERSION MODE FORMAT-STATE: a release whose lem is fakelem
 # (mode MODE), packed like package.sh packs (same tar flags), with the

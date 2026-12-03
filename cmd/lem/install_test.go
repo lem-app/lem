@@ -203,7 +203,7 @@ func TestInstallDeclinedEnrollment(t *testing.T) {
 // ADR-0005 §8.3: given a newer enrollment.json, lem agent run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.
-func TestAgentRunExits4OnANewerEnrollment(t *testing.T) {
+func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
 	if err != nil {

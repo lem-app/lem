@@ -16,7 +16,7 @@
 // Package tmux is the ADR-0004 §4.1 terminal provider: persistent
 // terminals are tmux sessions on a Lem-only server, run by
 // lem-tmux.service on a private socket with a Lem-only config (see
-// units/). The agent never starts a tmux server: every command carries -N
+// units/). The engine never starts a tmux server: every command carries -N
 // (ClientArgs), and an unreachable server is "unavailable", never a reason
 // to start one or to end a terminal.
 package tmux
@@ -51,7 +51,7 @@ type Config struct {
 	Runner Runner
 	Bin    string  // absolute tmux path, for attach argv
 	Sock   string  // %t/lem-tmux/tmux.sock; on darwin $LEM_TMUX_SOCK
-	User   Account // the agent user's passwd entry
+	User   Account // the engine user's passwd entry
 	// Supervisor reports whether a supported supervisor runs the tmux
 	// server: a systemd --user manager (SystemdUserRunning) on Linux,
 	// launchd on darwin (ADR-0008 §4.1); nil means the platform's check.
@@ -61,7 +61,7 @@ type Config struct {
 	// BootID reads the kernel boot ID; nil means ReadBootID (/proc on
 	// Linux, kern.bootsessionuuid on darwin).
 	BootID func() (string, error)
-	// Env is the agent's environment, from which the attach client's
+	// Env is the engine's environment, from which the attach client's
 	// ForcedEnv is built; nil means os.Environ().
 	Env []string
 }
@@ -144,7 +144,7 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 	}
 	c.Available = true
 	c.Has[provider.CapTermPersistent] = true
-	c.Has[provider.CapTermSurvivesAgentRestart] = true
+	c.Has[provider.CapTermSurvivesEngineRestart] = true
 	return c
 }
 
@@ -440,7 +440,7 @@ func scrollArgs(t string, lines int) []string {
 }
 
 // AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color
-// plus HOME, PATH, LANG and LC_* from the agent's (the user manager's)
+// plus HOME, PATH, LANG and LC_* from the engine's (the user manager's)
 // environment. Nothing else, so no TMUX or TMUX_PANE either.
 func AttachEnv(base []string) []string {
 	out := []string{"TERM=xterm-256color"}

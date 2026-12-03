@@ -19,6 +19,6 @@ package main
 
 import "io"
 
-// startAgentLog does nothing off darwin: on Linux the journal keeps the
-// agent's output (lem-agent.service).
-func startAgentLog(io.Writer) (stop func()) { return func() {} }
+// startEngineLog does nothing off darwin: on Linux the journal keeps the
+// engine's output (lem-agent.service).
+func startEngineLog(io.Writer) (stop func()) { return func() {} }

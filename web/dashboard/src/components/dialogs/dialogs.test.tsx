@@ -127,7 +127,7 @@ describe('New terminal', () => {
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
   });
 
-  it("shows the agent's name_taken message as it is (the list did not show the name taken)", async () => {
+  it("shows the engine's name_taken message as it is (the list did not show the name taken)", async () => {
     const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
     ran.mockResolvedValueOnce({
       ok: false,

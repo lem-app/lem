@@ -285,7 +285,7 @@ func TestT5PositiveEvidenceForLost(t *testing.T) {
 
 // T9: with the server down and a canary ~/.tmux.conf, create is
 // unavailable, starts no server and touches no canary. Without -N the
-// agent's own new-session would start a server that reads ~/.tmux.conf.
+// engine's own new-session would start a server that reads ~/.tmux.conf.
 func TestT9NeverStartsAServer(t *testing.T) {
 	s := tmuxtest.New(t) // not started
 	canary := filepath.Join(s.Dir, "canary")
@@ -375,13 +375,13 @@ func TestT10UnitUsesLemConfig(t *testing.T) {
 	}
 }
 
-// The unit files: no PartOf/BindsTo between the agent and lem-tmux (T4's
+// The unit files: no PartOf/BindsTo between the engine and lem-tmux (T4's
 // control), separate RuntimeDirectory, -D in the foreground.
 func TestUnits(t *testing.T) {
-	agent, _ := Units.ReadFile("units/lem-agent.service")
+	engine, _ := Units.ReadFile("units/lem-agent.service")
 	tm, _ := Units.ReadFile("units/lem-tmux.service")
 	for _, bad := range []string{"PartOf=", "BindsTo="} {
-		if strings.Contains(string(agent), "\n"+bad) || strings.Contains(string(tm), "\n"+bad) {
+		if strings.Contains(string(engine), "\n"+bad) || strings.Contains(string(tm), "\n"+bad) {
 			t.Fatalf("units must not use %s", bad)
 		}
 	}
@@ -391,8 +391,8 @@ func TestUnits(t *testing.T) {
 	// the start limit and the tmux binary are ADR-0005 §12's.
 	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700",
 		"RestartPreventExitStatus=3 4\n", "StartLimitIntervalSec=60\n", "StartLimitBurst=5\n", "Environment=LEM_TMUX_BIN=@TMUX_BIN@\n"} {
-		if !strings.Contains(string(agent), want) {
-			t.Fatalf("agent unit lacks %q", want)
+		if !strings.Contains(string(engine), want) {
+			t.Fatalf("engine unit lacks %q", want)
 		}
 	}
 	for _, want := range []string{"RuntimeDirectory=lem-tmux\n", "RuntimeDirectoryMode=0700", "Restart=on-failure"} {

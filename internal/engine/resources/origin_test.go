@@ -28,7 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// originVectors is the part of protocol/vectors/origin-v1.json the agent
+// originVectors is the part of protocol/vectors/origin-v1.json the engine
 // uses: the browser checks the same file (lem-label.test.mjs), so an app's
 // own origin is the same string on both sides.
 type originVectors struct {
@@ -61,7 +61,7 @@ func loadOriginVectors(t *testing.T) originVectors {
 	return v
 }
 
-// TestAppOriginVectors: the agent's own-origin computation (the Origin
+// TestAppOriginVectors: the engine's own-origin computation (the Origin
 // rule's input) equals every full-origin vector, which the browser's
 // resourceOrigin also equals.
 func TestAppOriginVectors(t *testing.T) {

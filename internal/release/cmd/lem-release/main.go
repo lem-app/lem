@@ -24,14 +24,14 @@
 //
 // licenses writes one licence file per Go module under the frozen names
 // (release.LicenseName). manifest hashes the named files of DIR into an
-// unsigned lem-release.txt, checks every agent tarball with the
+// unsigned lem-release.txt, checks every engine tarball with the
 // installer's own archive check (allowlist, ELF architecture) and its
 // units/ against the source tree's templates byte for byte (R-13).
 // verify is the gate before publication: the manifest and install.sh
 // signed by the given key (or, with -pinned, by this build's production
 // key set, the key of the ceremony of 2026-11-29), every listed file
 // present with its signed size and hash, install.sh pinning that same key,
-// and every agent tarball's lem pinning it and not the test key (a static
+// and every engine tarball's lem pinning it and not the test key (a static
 // byte check); it refuses an unsigned or wrongly signed release. key-id prints a
 // key's ID ("none" for install.sh's empty development key).
 package main
@@ -322,8 +322,8 @@ var ErrDarwinGate = errors.New("the darwin gate")
 // only for a test-key build, and its verify, the gate before publication,
 // refuses any manifest that lists one (review macos-installer-1, N1); once
 // true, verify requires one. It lives in the release tool, not in
-// internal/release, which the agent links: so flipping it changes no byte
-// of the agent binaries (a source change in a linked package changes their
+// internal/release, which the engine links: so flipping it changes no byte
+// of the engine binaries (a source change in a linked package changes their
 // Go build ID).
 const DarwinReleased = true
 
@@ -417,7 +417,7 @@ func darwinGate(path string, released bool) error {
 var ErrUnexpectedFile = errors.New("the manifest lists a file a release does not have")
 
 // closedSet refuses a manifest listing any file but a release's (review
-// macos-phase3-1, N1): install.sh, the source tarball, the two Linux agent
+// macos-phase3-1, N1): install.sh, the source tarball, the two Linux engine
 // tarballs, the control-plane tarball (optional), and the darwin tarball
 // exactly when the gate is open. So what a release may publish is the
 // gate's property, not only package.sh's.
@@ -444,7 +444,7 @@ func closedSet(m *release.Manifest, released bool) error {
 // ErrPins: a tarball's lem does not pin the release key, or pins a test key.
 var ErrPins = errors.New("a shipped lem does not pin exactly the release key")
 
-// checkPins opens an agent tarball with the installer's own archive check
+// checkPins opens an engine tarball with the installer's own archive check
 // and refuses unless its lem holds every key of ks as the string literal a
 // build pins, and does not hold test key A's (review installer-release-1,
 // S-6). Static: nothing is run, so every architecture is checked.

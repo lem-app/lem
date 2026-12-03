@@ -43,7 +43,7 @@ const (
 	SessionRevoked       Type = "session.revoked" // sign-out (ADR-0002 §10)
 	EnrollmentStarted    Type = "enrollment.started"
 	EnrollmentApproved   Type = "enrollment.approved"
-	EnrollmentDenied     Type = "enrollment.denied" // the agent's reject: notifies the approver (§6)
+	EnrollmentDenied     Type = "enrollment.denied" // the engine's reject: notifies the approver (§6)
 	EnrollmentCodeLocked Type = "enrollment.user_code_locked"
 	EnrollmentCodeFlood  Type = "enrollment.user_code_flood" // global wrong-code limit passed: alert, slowdown
 	EnrollmentStartFlood Type = "enrollment.start_flood"     // global start limit passed: alert, slowdown

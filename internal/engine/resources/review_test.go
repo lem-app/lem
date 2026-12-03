@@ -291,7 +291,7 @@ func TestS5AppOpenJournalledOncePerLease(t *testing.T) {
 	}
 }
 
-// S8: a degraded agent reports the stored state_id, the same on every
+// S8: a degraded engine reports the stored state_id, the same on every
 // hello.
 func TestS8DegradedHelloIsStable(t *testing.T) {
 	e := newEnv(t)
@@ -467,7 +467,7 @@ func TestOriginComputedFromLeaseResource(t *testing.T) {
 	}
 	c, _, err := u.DialWebSocket(context.Background(), "/ws", "", http.Header{"Origin": {own}})
 	if err != nil {
-		t.Fatalf("same-origin WebSocket check through the agent: %v", err)
+		t.Fatalf("same-origin WebSocket check through the engine: %v", err)
 	}
 	_ = c.Close()
 }
@@ -637,7 +637,7 @@ func TestCloseWaitsForReleases(t *testing.T) {
 
 // F8 (owner's checks 2026-12-01): Close's wait for the releases is
 // bounded. An attach client that is never reaped (on macOS one hung in its
-// exit) must not keep a revoked agent from exiting.
+// exit) must not keep a revoked engine from exiting.
 func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")

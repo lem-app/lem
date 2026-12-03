@@ -269,7 +269,7 @@ func TestUnattendedEnrollmentPersists(t *testing.T) {
 
 // A removed machine's state directory (the revoked marker, here with its
 // enrollment.json deleted by hand) is refused before anything is sent or
-// written: the agent would refuse to start in it anyway.
+// written: the engine would refuse to start in it anyway.
 func TestRevokedStateDirectoryIsRefused(t *testing.T) {
 	f := newFakeCP(t)
 	d := testDir(t)
@@ -451,7 +451,7 @@ func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
 	}
 }
 
-// N-14 (agent half): a CP with an untrusted certificate is refused.
+// N-14 (engine half): a CP with an untrusted certificate is refused.
 func TestUntrustedCPRefused(t *testing.T) {
 	f := newFakeCP(t)
 	t.Setenv(tlstrust.CAFileEnv, "")
@@ -501,7 +501,7 @@ func TestApproverWithoutEmail(t *testing.T) {
 }
 
 // The rule itself is the control plane's (internal/cp/enroll/expect); the
-// agent's default is that function.
+// engine's default is that function.
 func TestDefaultMatcherIsTheSharedRule(t *testing.T) {
 	a := expect.Approver{Issuer: "https://accounts.google.com", Email: "Alice@Example.com", EmailVerified: true}
 	if !expect.Matches(a, "https://accounts.google.com", "alice@example.COM") {

@@ -375,26 +375,26 @@ func examples() map[string][]example {
 		Ref: wire.Ref{Kind: "app", ID: appID}, Label: "vite dev ☃", CreatedAt: now - 60000, UpdatedAt: now,
 		Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"}, Published: ptr(true), Reachability: "reachable",
 	}
-	hints := wire.Hints{Hostname: "build-box", OS: "linux", AgentVersion: "0.1.0"}
+	hints := wire.Hints{Hostname: "build-box", OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		// control
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
 		"control/auth.response": {
-			ex("ok", wire.AuthResponse{Envelope: env(), MachineID: machineID, KeyVersion: 1, ContinuityToken: b32("ct"), AgentTime: now, Sig: b64sig("auth")}),
+			ex("ok", wire.AuthResponse{Envelope: env(), MachineID: machineID, KeyVersion: 1, ContinuityToken: b32("ct"), EngineTime: now, Sig: b64sig("auth")}),
 			{id: "no-token", note: "an agent without a continuity token (M_auth hashes the empty string)",
-				v: wire.AuthResponse{Envelope: env(), MachineID: machineID, KeyVersion: 2, AgentTime: now, Sig: b64sig("auth")}},
+				v: wire.AuthResponse{Envelope: env(), MachineID: machineID, KeyVersion: 2, EngineTime: now, Sig: b64sig("auth")}},
 		},
 		"control/auth.ok": {ex("ok", wire.AuthOK{Envelope: env(), ContinuityNext: b32("next"), PermitAnchors: anchors})},
 		"control/hello": {
-			ex("ok", wire.Hello{Envelope: env(), AgentVersion: "0.1.0", Proto: []int{1}, MachineID: machineID, StateID: id16("state"), InventorySeq: 7,
+			ex("ok", wire.Hello{Envelope: env(), EngineVersion: "0.1.0", Proto: []int{1}, MachineID: machineID, StateID: id16("state"), InventorySeq: 7,
 				Capabilities: []wire.Capability{
 					{Provider: "tmux", Available: true, Version: "3.4", Has: []string{"terminal.persistent", "terminal.survives_agent_restart"}},
 					{Provider: "loopback", Available: true, Has: []string{"app.upstream.loopback"}},
 					{Provider: "systemd", Available: true, Has: []string{"host.linger"}},
 				}}),
-			{id: "newer-agent", note: "an agent that also speaks a future v2 still lists 1", v: wire.Hello{Envelope: env(), AgentVersion: "0.2.0", Proto: []int{2, 1}, MachineID: machineID, StateID: id16("state"), InventorySeq: 7,
+			{id: "newer-agent", note: "an agent that also speaks a future v2 still lists 1", v: wire.Hello{Envelope: env(), EngineVersion: "0.2.0", Proto: []int{2, 1}, MachineID: machineID, StateID: id16("state"), InventorySeq: 7,
 				Capabilities: []wire.Capability{}}},
-			ex("degraded", wire.Hello{Envelope: env(), AgentVersion: "0.1.0", Proto: []int{1}, MachineID: machineID, StateID: id16("state2"), InventorySeq: 0,
+			ex("degraded", wire.Hello{Envelope: env(), EngineVersion: "0.1.0", Proto: []int{1}, MachineID: machineID, StateID: id16("state2"), InventorySeq: 0,
 				Degraded: "state_lost", Capabilities: []wire.Capability{{Provider: "tmux", Available: false, Reason: "tmux >= 3.2 not found", Has: []string{}}}}),
 		},
 		"control/hello_ack": {ex("ok", wire.HelloAck{Envelope: env(), Proto: 1, ServerTime: now, PolicyEpoch: 4, OriginSuffix: "u.lem.test"}),
@@ -474,9 +474,9 @@ func examples() map[string][]example {
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
 		}}), ex("agent-versions", wire.MachineListResponse{Machines: []wire.MachineSummary{
-			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now)), AgentVersion: "lem-0.1.3"},
+			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now)), EngineVersion: "lem-0.1.3"},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "active", Online: false, KeyVersion: 1,
-				LastSeen: ptr(int64(now - 86400000)), AgentVersion: "lem-dev"},
+				LastSeen: ptr(int64(now - 86400000)), EngineVersion: "lem-dev"},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
@@ -495,7 +495,7 @@ func examples() map[string][]example {
 				}}),
 			ex("latest-agent", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
-				LatestAgentVersion: "v0.1.4"}),
+				LatestEngineVersion: "v0.1.4"}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},

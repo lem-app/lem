@@ -104,7 +104,7 @@ func TestOperationRefusals(t *testing.T) {
 		}
 	}
 	// Args the contract refuses (a label with #) are the resource side's
-	// to refuse, with the key (internal/agent/resources T12, T24).
+	// to refuse, with the key (internal/engine/resources T12, T24).
 	select {
 	case op := <-h.res.opsDone:
 		t.Fatalf("a refused operation reached the façade: %+v", op)

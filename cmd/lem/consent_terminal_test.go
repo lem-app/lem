@@ -497,7 +497,7 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 }
 
 // After lem enroll, the next step works verbatim: on an installed machine
-// (its agent unit is in place), start that unit.
+// (its engine unit is in place), start that unit.
 func TestAfterEnrollHint(t *testing.T) {
 	home := t.TempDir()
 	l := install.LayoutFrom(map[string]string{"HOME": home})

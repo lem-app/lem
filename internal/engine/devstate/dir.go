@@ -13,14 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package devstate is the agent's identity half of the state directory
+// Package devstate is the engine's identity half of the state directory
 // (ADR-0002 §3, ADR-0004 §8): the directory itself, the durable write
 // sequence, the Ed25519 device key (identity.key), the enrollment record
 // (enrollment.json), the persisted policy state and the status file that
 // `lem status` reads.
 //
 // The directory is $XDG_STATE_HOME/lem (default ~/.local/state/lem), mode
-// 0700, owned by the agent's UID. The agent never runs as root and never
+// 0700, owned by the engine's UID. The engine never runs as root and never
 // touches ~/.lem.
 package devstate
 
@@ -33,7 +33,7 @@ import (
 	"syscall"
 )
 
-// ErrRoot is returned when the agent is run as root (ADR-0004 §8).
+// ErrRoot is returned when the engine is run as root (ADR-0004 §8).
 var ErrRoot = errors.New("devstate: the agent refuses to run as root")
 
 // DefaultPath returns $XDG_STATE_HOME/lem, or ~/.local/state/lem when
@@ -154,12 +154,12 @@ func fsyncDir(path string) error {
 var ErrNotExist = os.ErrNotExist
 
 // ReadFile reads name, refusing a symlink, anything but a regular file
-// owned by the agent's UID, a file with group or other permission bits
+// owned by the engine's UID, a file with group or other permission bits
 // (it may hold key material), and more than max bytes.
 func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
 	path := d.file(name)
 	// O_NONBLOCK: a FIFO planted in the directory opens at once and is
-	// refused below, instead of blocking the agent's start.
+	// refused below, instead of blocking the engine's start.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err

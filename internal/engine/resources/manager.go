@@ -62,12 +62,12 @@ type Config struct {
 	Opened  state.Opened
 	Journal *state.Journal
 
-	AgentUID uint32
-	TmuxBin  string // "" means the tmux found on PATH
-	TmuxSock string // "" means tmux.DefaultSocket(): %t/lem-tmux/tmux.sock (lem-tmux.service), on darwin $LEM_TMUX_SOCK
-	ProcRoot string // "/proc" when empty
+	EngineUID uint32
+	TmuxBin   string // "" means the tmux found on PATH
+	TmuxSock  string // "" means tmux.DefaultSocket(): %t/lem-tmux/tmux.sock (lem-tmux.service), on darwin $LEM_TMUX_SOCK
+	ProcRoot  string // "/proc" when empty
 
-	// Origins is the agent's configuration of resource origins (ADR-0003
+	// Origins is the engine's configuration of resource origins (ADR-0003
 	// §3), from which each app's own origin is computed for the Origin
 	// rule.
 	Origins Origins
@@ -128,7 +128,7 @@ type Manager struct {
 }
 
 // hooks are fault-injection points for tests. A hook that returns an
-// error aborts ApplyOperation as if the agent had been killed there.
+// error aborts ApplyOperation as if the engine had been killed there.
 type hooks struct {
 	beforeNewSession func() error
 	afterNewSession  func() error
@@ -216,7 +216,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 }
 
 func newTmux(ctx context.Context, cfg Config) (*tmux.Provider, error) {
-	acct, err := tmux.LookupAccount(ctx, cfg.AgentUID)
+	acct, err := tmux.LookupAccount(ctx, cfg.EngineUID)
 	if err != nil {
 		return nil, fmt.Errorf("resources: %w", err)
 	}
@@ -359,7 +359,7 @@ func (m *Manager) Hello(ctx context.Context) Hello {
 	return h
 }
 
-// sentinelStateID is a stable id16 for a degraded agent whose stored
+// sentinelStateID is a stable id16 for a degraded engine whose stored
 // state_id cannot be read: SHA-256(D("lem-degraded-state-id-v1") ‖
 // machine_id), first 16 bytes.
 func sentinelStateID(machineID string) string {
@@ -367,7 +367,7 @@ func sentinelStateID(machineID string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-// hostCapabilities reports linger (§11): without it the agent and every
+// hostCapabilities reports linger (§11): without it the engine and every
 // shell stop at logout, and the dashboard says so. On darwin it is never
 // set, which is the truth: macOS has no per-user linger (ADR-0008 §6.3).
 func hostCapabilities() provider.Capabilities {
@@ -531,7 +531,7 @@ func (m *Manager) Close() {
 	}
 	wg.Wait()
 	// Bounded (owner's checks 2026-12-01, F8): an attach client that cannot
-	// be reaped must not keep a revoked agent from exiting. Every stream is
+	// be reaped must not keep a revoked engine from exiting. Every stream is
 	// closed and every client killed by now, and update refuses a release's
 	// write once closed is set.
 	released := make(chan struct{})

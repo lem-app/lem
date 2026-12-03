@@ -15,7 +15,7 @@
 
 // Package cptest runs the real control core against the fake OIDC
 // provider for tests: a Browser that keeps cookies and sends Origin, and an
-// Agent with an Ed25519 key that speaks the enrollment API.
+// Engine with an Ed25519 key that speaks the enrollment API.
 package cptest
 
 import (
@@ -113,7 +113,7 @@ type Setup struct {
 func WithAllowlist(s *Setup) { s.Config.SignUp = config.SignUpAllowlist }
 
 // New starts a harness. Its database and key live in t.TempDir(). By
-// default the core trusts X-Real-IP, which is how agents here choose their
+// default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).
 func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	t.Helper()
@@ -235,7 +235,7 @@ func (r *Response) Error() string {
 
 var noRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Request is one request to the CP, as a browser or agent would send it.
+// Request is one request to the CP, as a browser or engine would send it.
 type Request struct {
 	Method  string
 	Path    string // path and query
@@ -496,25 +496,25 @@ func (b *Browser) Me() (status int, tenantID, userID string) {
 	return resp.Status, me.Tenant.ID, me.User.ID
 }
 
-// Agent is an enrolling agent: a device key and an address.
-type Agent struct {
+// Engine is an enrolling engine: a device key and an address.
+type Engine struct {
 	H    *Harness
 	Pub  ed25519.PublicKey
 	Priv ed25519.PrivateKey
 	IP   string // sent as X-Real-IP (the harness trusts proxy headers)
 }
 
-// NewAgent makes an agent with a fresh key.
-func (h *Harness) NewAgent(ip string) *Agent {
+// NewEngine makes an engine with a fresh key.
+func (h *Harness) NewEngine(ip string) *Engine {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		h.T.Fatal(err)
 	}
-	return &Agent{H: h, Pub: pub, Priv: priv, IP: ip}
+	return &Engine{H: h, Pub: pub, Priv: priv, IP: ip}
 }
 
-// Post sends an agent request (no cookie, no Origin).
-func (a *Agent) Post(path string, body any) *Response {
+// Post sends an engine request (no cookie, no Origin).
+func (a *Engine) Post(path string, body any) *Response {
 	a.H.T.Helper()
 	hdr := http.Header{}
 	if a.IP != "" {
@@ -524,7 +524,7 @@ func (a *Agent) Post(path string, body any) *Response {
 }
 
 // StartWith starts an enrollment with a given public key.
-func (a *Agent) StartWith(pub []byte) *Response {
+func (a *Engine) StartWith(pub []byte) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments", map[string]any{
 		"device_pub": protocol.EncodeBase64URL(pub),
@@ -532,8 +532,8 @@ func (a *Agent) StartWith(pub []byte) *Response {
 	})
 }
 
-// Start starts an enrollment with the agent's key and fails unless 201.
-func (a *Agent) Start() wire.EnrollmentStartResponse {
+// Start starts an enrollment with the engine's key and fails unless 201.
+func (a *Engine) Start() wire.EnrollmentStartResponse {
 	a.H.T.Helper()
 	resp := a.StartWith(a.Pub)
 	if resp.Status != http.StatusCreated {
@@ -543,13 +543,13 @@ func (a *Agent) Start() wire.EnrollmentStartResponse {
 }
 
 // Exchange polls once.
-func (a *Agent) Exchange(deviceCode string) *Response {
+func (a *Engine) Exchange(deviceCode string) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments/exchange", map[string]string{"device_code": deviceCode})
 }
 
 // Approved polls (advancing the clock past the interval) until approved.
-func (a *Agent) Approved(deviceCode string) wire.EnrollmentExchangeResponse {
+func (a *Engine) Approved(deviceCode string) wire.EnrollmentExchangeResponse {
 	a.H.T.Helper()
 	a.H.Clock.Advance(enroll.PollInterval + time.Second)
 	resp := a.Exchange(deviceCode)
@@ -577,7 +577,7 @@ func SignConfirm(t testing.TB, key ed25519.PrivateKey, start wire.EnrollmentStar
 }
 
 // Confirm sends a signed decision.
-func (a *Agent) Confirm(deviceCode, decision, sig string) *Response {
+func (a *Engine) Confirm(deviceCode, decision, sig string) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments/confirm", map[string]string{
 		"device_code": deviceCode, "decision": decision, "sig": sig,
@@ -615,7 +615,7 @@ func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *R
 
 // Enroll runs the whole flow for a signed-in browser and returns the
 // confirm response.
-func Enroll(t testing.TB, b *Browser, a *Agent, extra map[string]string) wire.EnrollmentConfirmResponse {
+func Enroll(t testing.TB, b *Browser, a *Engine, extra map[string]string) wire.EnrollmentConfirmResponse {
 	t.Helper()
 	_, tenant, _ := b.Me()
 	s := a.Start()

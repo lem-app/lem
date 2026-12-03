@@ -29,12 +29,12 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// darwinTarball is a darwin/arm64 agent tarball whose lem holds marker.
+// darwinTarball is a darwin/arm64 engine tarball whose lem holds marker.
 func darwinTarball(marker string) []byte {
 	tmpl := releasetest.DarwinTemplates()
 	return releasetest.Tarball([]releasetest.TarEntry{
 		{Name: "lem", Body: releasetest.MachO(0, "\x00pinnedKeys\x00"+marker+"\x00")},
-		{Name: "units/gg.lem.agent.plist", Body: []byte(tmpl.Agent)},
+		{Name: "units/gg.lem.agent.plist", Body: []byte(tmpl.Engine)},
 		{Name: "units/gg.lem.tmux.plist", Body: []byte(tmpl.Tmux)},
 		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 	})
@@ -66,15 +66,15 @@ func TestDarwinGateCLI(t *testing.T) {
 	}
 	units := t.TempDir()
 	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
-	for n, b := range map[string]string{"lem-agent.service": lt.Agent, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
-		"gg.lem.agent.plist": dt.Agent, "gg.lem.tmux.plist": dt.Tmux} {
+	for n, b := range map[string]string{"lem-agent.service": lt.Engine, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
+		"gg.lem.agent.plist": dt.Engine, "gg.lem.tmux.plist": dt.Tmux} {
 		write(t, units, n, []byte(b))
 	}
 	formats := filepath.Join(t.TempDir(), "formats")
 	write(t, filepath.Dir(formats), "formats", []byte("format enrollment 1\n"))
 	dir := t.TempDir()
 	for _, arch := range []string{"amd64", "arm64"} {
-		write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", agentTarball(arch, pin))
+		write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", engineTarball(arch, pin))
 	}
 	write(t, dir, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(pin))
 	err := run([]string{"manifest", "-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",
@@ -160,8 +160,8 @@ func TestDarwinGate(t *testing.T) {
 	released := false
 	units := t.TempDir()
 	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
-	for n, b := range map[string]string{"lem-agent.service": lt.Agent, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
-		"gg.lem.agent.plist": dt.Agent, "gg.lem.tmux.plist": dt.Tmux} {
+	for n, b := range map[string]string{"lem-agent.service": lt.Engine, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
+		"gg.lem.agent.plist": dt.Engine, "gg.lem.tmux.plist": dt.Tmux} {
 		write(t, units, n, []byte(b))
 	}
 	formats := filepath.Join(t.TempDir(), "formats")
@@ -169,7 +169,7 @@ func TestDarwinGate(t *testing.T) {
 	build := func(darwinPin string) error {
 		dir := t.TempDir()
 		for _, arch := range []string{"amd64", "arm64"} {
-			write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", agentTarball(arch, "k"))
+			write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", engineTarball(arch, "k"))
 		}
 		write(t, dir, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(darwinPin))
 		return manifestGate(released, []string{"-version", "0.1.0", "-commit", strings.Repeat("cd", 20), "-date", "2026-11-29",

@@ -376,7 +376,7 @@ func TestT18PinnedListenerUID(t *testing.T) {
 	}
 }
 
-// T18 (dual-stack): an agent-owned [::]:P listener serves a 127.0.0.1:P
+// T18 (dual-stack): an engine-owned [::]:P listener serves a 127.0.0.1:P
 // route; the same socket owned by another UID is refused.
 func TestT18DualStack(t *testing.T) {
 	l := listen(t, "tcp", "[::]:0")
@@ -414,7 +414,7 @@ func TestT18DualStack(t *testing.T) {
 
 // T18 (create): another UID's listener fails foreign_listener with that
 // UID; resubmitting with listener_uid set to it pins it. Nothing
-// listening pins the agent; a connect with no row reports "none".
+// listening pins the engine; a connect with no row reports "none".
 func TestT18Choose(t *testing.T) {
 	ctx := context.Background()
 	l := listen(t, "tcp4", "127.0.0.1:0")
@@ -455,7 +455,7 @@ func TestT18Choose(t *testing.T) {
 	}
 }
 
-func TestChoosePrefersAgentOwnedFamily(t *testing.T) {
+func TestChoosePrefersEngineOwnedFamily(t *testing.T) {
 	l := listen(t, "tcp6", "[::1]:0")
 	p := port(l)
 	up, pin, err := Choose(context.Background(), CreateRequest{Port: p}, me, "")
@@ -543,7 +543,7 @@ func TestT20NoDynamicTargets(t *testing.T) {
 
 // T21: forged forwarding and Lem headers, hop-by-hop headers and those
 // nominated in Connection are stripped; nothing is added but
-// X-Forwarded-For from what the agent knows; Host is the literal target.
+// X-Forwarded-For from what the engine knows; Host is the literal target.
 func TestT21Headers(t *testing.T) {
 	got := make(chan http.Header, 1)
 	hosts := make(chan string, 1)
@@ -566,7 +566,7 @@ func TestT21Headers(t *testing.T) {
 		}
 	}
 	if r.Get("X-Forwarded-For") != "203.0.113.7" {
-		t.Errorf("X-Forwarded-For %q, want the agent's own value", r.Get("X-Forwarded-For"))
+		t.Errorf("X-Forwarded-For %q, want the engine's own value", r.Get("X-Forwarded-For"))
 	}
 	if r.Get("Cookie") != "a=b" || r.Get("X-App") != "kept" {
 		t.Errorf("ordinary headers dropped: %v", r)

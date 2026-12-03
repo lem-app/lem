@@ -14,7 +14,7 @@
 #     on the app's port, which must be refused foreign_listener;
 #   - LookupAccount (id -P), ReadBootID (kern.bootsessionuuid), the
 #     launchd supervisor default and LEM_TMUX_SOCK; host capabilities
-#     without host.linger; flushInput (TIOCFLUSH); the agent's log file.
+#     without host.linger; flushInput (TIOCFLUSH); the engine's log file.
 #
 # The first step checks the image property the macOS lane rests on
 # (ADR-0008 §9.2): the job's shell runs as the console user inside its
@@ -98,7 +98,7 @@ jobs:
 
       # A second, standard (non-admin) local user, as the owner of the
       # foreign listener in the SECURE tests (ADR-0008 §6.6, §9.2) and of a
-      # log file the agent must refuse. It has no GUI login and needs none.
+      # log file the engine must refuse. It has no GUI login and needs none.
       # Its Full Name holds a colon, which `id -P` prints raw (review
       # macos-runtime-1 S1).
       - name: Create the foreign listener's user
@@ -127,5 +127,5 @@ jobs:
           go test -count=1 -v ./internal/engine/resources/internal/attach/
           go test -count=1 -v -run 'PTY' ./internal/engine/streamtype/
           # The other darwin readers.
-          go test -count=1 -v -run 'Darwin|SECURE|MasterPasswd|LookupAccountBSD|BootSession|AgentLog' \
+          go test -count=1 -v -run 'Darwin|SECURE|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/tmux/ ./internal/engine/resources/ ./cmd/lem/

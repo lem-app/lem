@@ -165,13 +165,13 @@ check "gg.lem.tmux is loaded in gui/$uid (launchctl print exits 0)" test "$(prin
 tmuxrow="$(row gg.lem.tmux)"
 tpid="${tmuxrow%% *}"
 check "gg.lem.tmux runs (launchctl list row with a PID: $tmuxrow)" bash -c '[ "$1" -gt 0 ] 2>/dev/null' _ "$tpid"
-check "not enrolled: no gg.lem.agent plist (a placed plist is an enabled one) and no agent job" \
+check "not enrolled: no gg.lem.agent plist (a placed plist is an enabled one) and no engine job" \
   bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
 check "the tmux plist passes plutil -lint" plutil -lint "$LA/gg.lem.tmux.plist"
 check "run/ is a real directory, the runner's, mode 0700" bash -c '[ -d "$1" ] && [ ! -L "$1" ] && test "$(stat -f "%Lp %Su" "$1")" = "700 $(id -un)"' _ "$LIB/run"
 check "the tmux server listens on run/tmux.sock" test -S "$SOCK"
 check "the tmux server is Homebrew's tmux, run by launchd from the plist" bash -c 'ps -o args= -p "$1" | grep -q -- "-D -S $2 -f $3"' _ "$tpid" "$SOCK" "$HOME/.config/lem/tmux.conf"
-check "a session on the Lem server runs a login shell (tmux -N, as the agent does)" bash -c '
+check "a session on the Lem server runs a login shell (tmux -N, as the engine does)" bash -c '
   tmux -N -S "$1" new-session -d -s lemprobe && tmux -N -S "$1" list-sessions -F "#{session_name}" | grep -qx lemprobe &&
   tmux -N -S "$1" kill-session -t lemprobe' _ "$SOCK"
 check "~/.local/bin/lem is the test build of 0.1.0" bash -c '"$1" version | grep -q "^lem 0.1.0" && "$1" version | grep -q "TEST BUILD"' _ "$HOME/.local/bin/lem"
@@ -187,7 +187,7 @@ rc="$(install_sh 0.2.0 install-v2 -- --no-enroll)"
 sed 's/^/    | /' "$OUTD/install-v2.log"
 check "install.sh of another version: updated, enrollment still pending (exit 3)" \
   bash -c '[ "$1" = 3 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2" && [ "$(readlink "$3/current")" = 0.2.0 ]' _ "$rc" "$OUTD/install-v2.log" "$LIB"
-check "an update of a machine not enrolled places no agent plist and loads no agent job" \
+check "an update of a machine not enrolled places no engine plist and loads no engine job" \
   bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
 check "the tmux server was not restarted by the update (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
@@ -212,7 +212,7 @@ check "the detached re-run finished the uninstall after its own terminal ended" 
 check "both jobs are gone (bootout waited for: print exits 113)" \
   bash -c '[ "$1" = 113 ] && [ "$2" = 113 ]' _ "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.agent)"
 check "no tmux server process left" bash -c '! kill -0 "$1" 2>/dev/null' _ "$tpid"
-# The agent's state directory is the agent's, and uninstall keeps it (ADR-0005
+# The engine's state directory is the engine's, and uninstall keeps it (ADR-0005
 # §6.8); while it exists, the directories above it stay too.
 kept='^exists \.local/state/lem$'
 [ -e "$HOME/.local/state/lem" ] && kept='^exists \.local(/state/lem)?$'
@@ -228,16 +228,16 @@ check "gg.lem.tmux is loaded again and runs" bash -c '[ "$1" = 0 ] && [ "$(launc
 check "and lem uninstall --yes again: exit 0, gone" bash -c '[ "$1" = 0 ] && [ "$2" = 113 ] && [ ! -e "$3" ]' _ "$?" "$(print_rc gg.lem.tmux)" "$LIB"
 
 
-# ---- enrolled: lem install places and starts the agent, both jobs loaded ------------------------
+# ---- enrolled: lem install places and starts the engine, both jobs loaded ------------------------
 # The installer harness's enrollment fixture writes a valid enrollment
 # naming an unreachable control plane, as lem enroll leaves one; lem install
 # then places gg.lem.agent.plist and bootstraps it (ADR-0005 §6.4 step 7).
-# With the agent runtime half (PR #123) in the tree the agent retries the
+# With the engine runtime half (PR #123) in the tree the engine retries the
 # control plane and stays up, and the health check passes. Without it,
 # lem agent run on darwin exits at start (no account lookup), the health
 # check fails after 60 s, and the installer boots the job out and takes the
 # plist back (review macos-installer-1, S2), which is asserted instead.
-echo "==> enrolled (the fixture's enrollment), then install.sh: the agent job"
+echo "==> enrolled (the fixture's enrollment), then install.sh: the engine job"
 [ -x "${LEM_FIXTURE:-}" ] || refuse "LEM_FIXTURE is not the installer fixture"
 check "the enrollment fixture wrote an enrollment" "$LEM_FIXTURE" enroll
 runtime=no
@@ -255,9 +255,9 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 check "both LaunchAgents loaded by lem install itself (gg.lem.agent row: [${arow:-}])" test "$both" = yes
-check "the agent plist lints and runs the versioned binary V/lem, not current/lem (ADR-0008 §6.2)" bash -c '
+check "the engine plist lints and runs the versioned binary V/lem, not current/lem (ADR-0008 §6.2)" bash -c '
   plutil -lint "$1" >/dev/null && test "$(plutil -extract ProgramArguments.0 raw "$1")" = "$2"' _ "$LA/gg.lem.agent.plist" "$LIB/0.1.0/lem"
-check "the agent plist sets LEM_TMUX_SOCK, LEM_TMUX_BIN, LEM_LOG_FILE" bash -c '
+check "the engine plist sets LEM_TMUX_SOCK, LEM_TMUX_BIN, LEM_LOG_FILE" bash -c '
   test "$(plutil -extract EnvironmentVariables.LEM_TMUX_SOCK raw "$1")" = "$2" &&
   test "$(plutil -extract EnvironmentVariables.LEM_TMUX_BIN raw "$1")" = "$3" &&
   test "$(plutil -extract EnvironmentVariables.LEM_LOG_FILE raw "$1")" = "$4"' _ \
@@ -266,30 +266,30 @@ wait "$ipid"
 rc=$?
 sed 's/^/    | /' "$OUTD/install-enrolled.log"
 if [ "$runtime" = yes ]; then
-  check "with the runtime half: install.sh exits 0, the agent is healthy" test "$rc" = 0
-  check "the agent runs V/lem (launchctl list PID, ps)" bash -c 'p="$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.agent\" {print \$1}")"; [ "$p" != - ] && ps -o comm= -p "$p" | grep -qx "$1"' _ "$LIB/0.1.0/lem"
-  check "the agent wrote its own log, LEM_LOG_FILE" test -s "$HOME/.local/state/lem/agent.log"
+  check "with the runtime half: install.sh exits 0, the engine is healthy" test "$rc" = 0
+  check "the engine runs V/lem (launchctl list PID, ps)" bash -c 'p="$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.agent\" {print \$1}")"; [ "$p" != - ] && ps -o comm= -p "$p" | grep -qx "$1"' _ "$LIB/0.1.0/lem"
+  check "the engine wrote its own log, LEM_LOG_FILE" test -s "$HOME/.local/state/lem/agent.log"
   check "and lem install said the macOS lifetime text in place of the linger question" grep -q "macOS has no linger" "$OUTD/install-enrolled.log"
 else
-  echo "note: the agent runtime half (PR #123) is not in this tree: lem agent run on darwin exits at start, so the health check fails; asserting the cleanup instead"
+  echo "note: the engine runtime half (PR #123) is not in this tree: lem agent run on darwin exits at start, so the health check fails; asserting the cleanup instead"
   check "without the runtime half: install.sh fails on the health check (exit 1)" \
     bash -c '[ "$1" = 1 ] && grep -q "is not healthy" "$2"' _ "$rc" "$OUTD/install-enrolled.log"
-  check "and the agent's LaunchAgent is taken back: no plist, no job, nothing for the next login (S2)" \
+  check "and the engine's LaunchAgent is taken back: no plist, no job, nothing for the next login (S2)" \
     bash -c '[ ! -e "$1" ] && [ "$2" = 113 ] && [ "$3" = 0 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)" "$(print_rc gg.lem.tmux)"
 fi
 
 # ---- lem update, rollback, status (ADR-0008 phase 2) ------------------------------------------
-# On the enrolled machine with both jobs running: an update whose agent
+# On the enrolled machine with both jobs running: an update whose engine
 # never stays up is rolled back by the health check; the update again,
 # healthy; lem status; lem update --rollback; --restart-terminals. The
 # terminal server keeps its PID through all of it but the last.
-agent_pid() { launchctl list | awk -F '\t' '$3 == "gg.lem.agent" {print $1}'; }
-agent_exe() { local p; p="$(agent_pid)"; [ -n "$p" ] && [ "$p" != - ] && ps -o comm= -p "$p"; }
+engine_pid() { launchctl list | awk -F '\t' '$3 == "gg.lem.agent" {print $1}'; }
+engine_exe() { local p; p="$(engine_pid)"; [ -n "$p" ] && [ "$p" != - ] && ps -o comm= -p "$p"; }
 plist_prog() { plutil -extract ProgramArguments.0 raw "$LA/gg.lem.agent.plist" 2>/dev/null; }
 if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   tpid="$(row gg.lem.tmux | cut -d' ' -f1)"
-  echo "==> lem update to 0.2.0 with its agent killed whenever it appears: rolled back"
-  # launchd's crash loop, forced: every 0.2.0 agent is SIGKILLed at once, so
+  echo "==> lem update to 0.2.0 with its engine killed whenever it appears: rolled back"
+  # launchd's crash loop, forced: every 0.2.0 engine is SIGKILLed at once, so
   # the job never keeps a PID for the health check's 20 s.
   ( while :; do pkill -9 -f "$LIB/0.2.0/lem agent run" >/dev/null 2>&1; sleep 0.3; done ) &
   killer=$!
@@ -301,8 +301,8 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   check "the unhealthy update failed (exit 1) and rolled back to 0.1.0" \
     bash -c '[ "$1" = 1 ] && grep -q "is not healthy" "$2" && grep -q "rolled back to 0.1.0" "$2"' _ "$rc" "$OUTD/update-unhealthy.log"
   check "current is 0.1.0 again, 0.2.0 kept for diagnosis" bash -c '[ "$(readlink "$1/current")" = 0.1.0 ] && [ -x "$1/0.2.0/lem" ]' _ "$LIB"
-  check "the agent plist names 0.1.0/lem again, and launchd runs it" \
-    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ]' _ "$(plist_prog)" "$(agent_exe)" "$LIB/0.1.0/lem"
+  check "the engine plist names 0.1.0/lem again, and launchd runs it" \
+    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ]' _ "$(plist_prog)" "$(engine_exe)" "$LIB/0.1.0/lem"
   check "the tmux server was not restarted by the update or the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
   echo "==> lem update to 0.2.0 again, healthy"
@@ -310,8 +310,8 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   rc=$?
   sed 's/^/    | /' "$OUTD/update.log"
   check "lem update: exit 0, updated from 0.1.0 to 0.2.0" bash -c '[ "$1" = 0 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2"' _ "$rc" "$OUTD/update.log"
-  check "the agent plist was re-rendered to 0.2.0/lem, and launchd runs that" \
-    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ] && plutil -lint "$4" >/dev/null' _ "$(plist_prog)" "$(agent_exe)" "$LIB/0.2.0/lem" "$LA/gg.lem.agent.plist"
+  check "the engine plist was re-rendered to 0.2.0/lem, and launchd runs that" \
+    bash -c '[ "$1" = "$3" ] && [ "$2" = "$3" ] && plutil -lint "$4" >/dev/null' _ "$(plist_prog)" "$(engine_exe)" "$LIB/0.2.0/lem" "$LA/gg.lem.agent.plist"
   check "the tmux server was not restarted (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
   echo "==> lem status"
@@ -320,7 +320,7 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   check "lem status: the installation, both launchd rows with their PIDs, the lifetime line, the agent log" bash -c '
     grep -q "installation: $2 (version 0.2.0, previous 0.1.0)" "$1" && grep -q "gg.lem.agent: running, pid $3\$" "$1" &&
     grep -q "gg.lem.tmux: running, pid $4\$" "$1" && grep -q "macOS has no linger" "$1" && grep -q "agent log: $5\$" "$1"' _ \
-    "$OUTD/status.log" "$LIB" "$(agent_pid)" "$tpid" "$HOME/.local/state/lem/agent.log"
+    "$OUTD/status.log" "$LIB" "$(engine_pid)" "$tpid" "$HOME/.local/state/lem/agent.log"
 
   echo "==> lem update --rollback"
   "$HOME/.local/bin/lem" update --rollback </dev/null >"$OUTD/rollback.log" 2>&1
@@ -328,20 +328,20 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   sed 's/^/    | /' "$OUTD/rollback.log"
   check "lem update --rollback: exit 0, 0.1.0 current, its plist, launchd runs it" \
     bash -c '[ "$1" = 0 ] && grep -q "rolled back from 0.2.0 to 0.1.0" "$2" && [ "$(readlink "$3/current")" = 0.1.0 ] && [ "$4" = "$6" ] && [ "$5" = "$6" ]' _ \
-    "$rc" "$OUTD/rollback.log" "$LIB" "$(plist_prog)" "$(agent_exe)" "$LIB/0.1.0/lem"
+    "$rc" "$OUTD/rollback.log" "$LIB" "$(plist_prog)" "$(engine_exe)" "$LIB/0.1.0/lem"
   check "the tmux server was not restarted by the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
   # F7 (owner's checks 2026-12-01): "lem" turned off in Login Items is the
   # job unloaded with its plist in place; the runner has no GUI to toggle,
   # so the job is booted out by hand. lem update and --rollback switch the
-  # version and re-render the plist, but leave the agent off and say so.
-  echo "==> the agent off (booted out, as Login Items does): lem update, then --rollback, leave it off"
+  # version and re-render the plist, but leave the engine off and say so.
+  echo "==> the engine off (booted out, as Login Items does): lem update, then --rollback, leave it off"
   launchctl bootout "gui/$uid/gg.lem.agent" >/dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(print_rc gg.lem.agent)" = 113 ] && break; sleep 1; done
   "$HOME/.local/bin/lem" update --from "$REL/v0.2.0" </dev/null >"$OUTD/update-off.log" 2>&1
   rc=$?
   sed 's/^/    | /' "$OUTD/update-off.log"
-  check "lem update while off: exit 0, 0.2.0 current and in the plist, the agent not loaded, no health check, the message" \
+  check "lem update while off: exit 0, 0.2.0 current and in the plist, the engine not loaded, no health check, the message" \
     bash -c '[ "$1" = 0 ] && grep -q "updated from 0.1.0 to 0.2.0" "$2" && grep -q "Lem is turned off in System Settings > General > Login Items & Extensions" "$2" &&
       ! grep -q "checking that version" "$2" && [ "$(readlink "$3/current")" = 0.2.0 ] && [ "$4" = "$3/0.2.0/lem" ] && [ "$5" = 113 ]' _ \
     "$rc" "$OUTD/update-off.log" "$LIB" "$(plist_prog)" "$(print_rc gg.lem.agent)"
@@ -350,15 +350,15 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   "$HOME/.local/bin/lem" update --rollback </dev/null >"$OUTD/rollback-off.log" 2>&1
   rc=$?
   sed 's/^/    | /' "$OUTD/rollback-off.log"
-  check "lem update --rollback while off: exit 0, 0.1.0 current and in the plist, the agent still not loaded" \
+  check "lem update --rollback while off: exit 0, 0.1.0 current and in the plist, the engine still not loaded" \
     bash -c '[ "$1" = 0 ] && grep -q "rolled back from 0.2.0 to 0.1.0" "$2" && grep -q "Login Items & Extensions" "$2" &&
       [ "$(readlink "$3/current")" = 0.1.0 ] && [ "$4" = "$3/0.1.0/lem" ] && [ "$5" = 113 ]' _ \
     "$rc" "$OUTD/rollback-off.log" "$LIB" "$(plist_prog)" "$(print_rc gg.lem.agent)"
   # Turned back on: launchd loads the plist, which names 0.1.0.
   launchctl bootstrap "gui/$uid" "$LA/gg.lem.agent.plist"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(agent_exe)" ] && break; sleep 1; done
-  check "turned on again: launchd runs 0.1.0/lem" test "$(agent_exe)" = "$LIB/0.1.0/lem"
-  check "the tmux server was not restarted while the agent was off (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(engine_exe)" ] && break; sleep 1; done
+  check "turned on again: launchd runs 0.1.0/lem" test "$(engine_exe)" = "$LIB/0.1.0/lem"
+  check "the tmux server was not restarted while the engine was off (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
   echo "==> lem update --restart-terminals (the installed version): only now is gg.lem.tmux restarted"
   "$HOME/.local/bin/lem" update --from "$REL/v0.1.0" --restart-terminals </dev/null >"$OUTD/restart-terminals.log" 2>&1
@@ -370,7 +370,7 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.agent)" = 0 ]; then
   check "a session on the restarted server" bash -c '
     tmux -N -S "$1" new-session -d -s lemprobe2 && tmux -N -S "$1" kill-session -t lemprobe2' _ "$SOCK"
 else
-  bad "lem update on macOS: no healthy enrolled agent to update (runtime $runtime)"
+  bad "lem update on macOS: no healthy enrolled engine to update (runtime $runtime)"
 fi
 
 "$HOME/.local/bin/lem" uninstall --yes >"$OUTD/uninstall-3.log" 2>&1

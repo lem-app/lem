@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A terminal on a phone, through the real agent and its tmux (term.js,
+// A terminal on a phone, through the real engine and its tmux (term.js,
 // "Touch scroll"; ADR-0004 §4.1.3, tag 5): 80 columns reach the shell; a
 // one-finger drag at a shell prompt scrolls tmux's history (copy mode), and
 // typing returns to the live screen; over a program in the pane that tracks

@@ -15,12 +15,12 @@
 
 // Command lem-e2e-userd stands in for `systemd --user` in the end-to-end
 // harness (tests only; e2e/README.md, "Machines"). Containers have no user
-// manager, so this runs one of the agent's two units the way systemd
+// manager, so this runs one of the engine's two units the way systemd
 // would, from the very templates the installer places
 // (internal/engine/resources/internal/tmux/units, resources.Units):
 //
 //	lem-e2e-userd lem-tmux.service    the tmux server (one container)
-//	lem-e2e-userd lem-agent.service   the agent (a sibling container)
+//	lem-e2e-userd lem-agent.service   the engine (a sibling container)
 //
 // For each it reads [Service]: ExecStart, with @TMUX_BIN@ and @LEM_BIN@
 // replaced as the installer does and %t (XDG_RUNTIME_DIR) and %E
@@ -30,7 +30,7 @@
 // binds %t/systemd/private, the socket by which the tmux provider tells
 // that a user manager runs (tmux.SystemdUserRunning). The two containers
 // share %t (a volume) and their network and PID namespaces, as two units
-// of one user session do, so restarting the agent's container leaves the
+// of one user session do, so restarting the engine's container leaves the
 // shells running, which is what T4 needs.
 package main
 

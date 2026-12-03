@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package display is the agent's one rule for text that came from the
+// Package display is the engine's one rule for text that came from the
 // control plane, or from a peer through it, before it is printed, logged,
 // or stored to be printed later (status.json): enrollment details, error
 // texts that may echo member names or close reasons, permit refusal

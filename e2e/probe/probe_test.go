@@ -17,7 +17,7 @@
 
 package probe
 
-// The protocol-level end-to-end suite: the real control plane, agents,
+// The protocol-level end-to-end suite: the real control plane, engines,
 // coturn and test app of e2e/compose.yaml, driven through the wire
 // contract. Every security assertion's message starts with "SECURE:".
 // Run by scripts/e2e.sh in the probe container; the tests run in file
@@ -98,7 +98,7 @@ func setup(t *testing.T) {
 				return
 			}
 			// What the approval page shows: the machine's name and the key
-			// fingerprint the agent printed.
+			// fingerprint the engine printed.
 			host := strings.TrimSpace(strings.TrimPrefix(top.Log(m.name+"-hostname"), "machine hostname:"))
 			if host == "" || lk.Hints.Hostname != host || lk.KeyFingerprint != fp {
 				world.enrollErr = fmt.Sprintf("machine %s: lookup shows %q %q, the machine is %q and printed %q", m.name, lk.Hints.Hostname, lk.KeyFingerprint, host, fp)
@@ -291,10 +291,10 @@ func TestTerminals(t *testing.T) {
 	}
 }
 
-// The agent's container restarts (its tmux server is a sibling, as
+// The engine's container restarts (its tmux server is a sibling, as
 // lem-tmux.service is to lem-agent.service): the browser reconnects to
 // the same shell.
-func TestTerminalSurvivesAgentRestart(t *testing.T) {
+func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
 	m := world.machines["a"]
@@ -309,11 +309,11 @@ func TestTerminalSurvivesAgentRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	top.Ask(t, "restart a-agent", 2*time.Minute)
+	top.Ask(t, "restart a-engine", 2*time.Minute)
 	select {
 	case <-c.Dead():
 	case <-time.After(30 * time.Second):
-		t.Fatal("the connection outlived the agent process")
+		t.Fatal("the connection outlived the engine process")
 	}
 	Eventually(t, 2*time.Minute, "machine a back online", func() bool {
 		for _, x := range aliceFor(t).Machines() {
@@ -332,11 +332,11 @@ func TestTerminalSurvivesAgentRestart(t *testing.T) {
 	pid = strings.TrimSpace(strings.SplitN(pid, "\r", 2)[0])
 	_ = term2.Type("echo same-$SURVIVOR\r")
 	if o, err := term2.Expect("same-"+pid, 20*time.Second); err != nil {
-		t.Fatalf("SECURE: not the same shell after the agent restarted: %v\n%q", err, o)
+		t.Fatalf("SECURE: not the same shell after the engine restarted: %v\n%q", err, o)
 	}
 }
 
-// A blip on the agents' control channel (their TLS terminator restarts)
+// A blip on the engines' control channel (their TLS terminator restarts)
 // leaves an established terminal connection up: the host keeps it, and
 // the CP extends its lease again after the reconnect.
 func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
@@ -349,7 +349,7 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	top.Ask(t, "restart edge-agent", 2*time.Minute)
+	top.Ask(t, "restart edge-engine", 2*time.Minute)
 	// The restart drops every machine's control channel, not only b's:
 	// wait for all of them, or the next test finds its machine offline
 	// (TestApp, on machine a, got 503 unavailable here).
@@ -410,7 +410,7 @@ func publish(t *testing.T, sig *Signal, machine string) string {
 }
 
 // publishPort publishes the test app's listener on port, under a name of
-// its own: the agent refuses a second app of one name (name_taken).
+// its own: the engine refuses a second app of one name (name_taken).
 func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
 	t.Helper()
 	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp-"+ULID()[20:], port))
@@ -478,7 +478,7 @@ func TestApp(t *testing.T) {
 	if r == nil || r.State != "succeeded" {
 		t.Fatalf("app.delete: %+v", r)
 	}
-	// The inventory snapshot follows within the agent's 1 s debounce.
+	// The inventory snapshot follows within the engine's 1 s debounce.
 	Eventually(t, 15*time.Second, "the deleted app gone from the inventory", func() bool {
 		_, rl := aliceFor(t).Resources(m)
 		for _, it := range rl.Resources {
@@ -568,9 +568,9 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 // ---- security -----------------------------------------------------------------
 
 // The app's own Origin is rewritten to the upstream's; a foreign Origin on
-// a POST or a WebSocket upgrade is refused by the agent before the app
+// a POST or a WebSocket upgrade is refused by the engine before the app
 // sees it (ADR-0003 §6.2).
-func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
+func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
 	m := world.machines["b"]
@@ -612,7 +612,7 @@ func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
 		if s.Path == marker {
 			n++
 			if s.Origin != "http://127.0.0.1:8080" {
-				t.Fatalf("SECURE: the app saw Origin %q; the agent must rewrite its own origin to the upstream's", s.Origin)
+				t.Fatalf("SECURE: the app saw Origin %q; the engine must rewrite its own origin to the upstream's", s.Origin)
 			}
 		}
 	}
@@ -623,7 +623,7 @@ func TestForeignOriginIsRefusedByTheAgent(t *testing.T) {
 
 // ADR-0001 #4, re-expressed: a stream can reach only its route's fixed
 // upstream. Machine a's test app also listens on 127.0.0.1:8081 (another
-// loopback service a page must not choose), and the agents' resolver names
+// loopback service a page must not choose), and the engines' resolver names
 // it upstream.test. Every way the old proxy took a target from the request
 // (a host:port first path segment, with or without a scheme, a Host
 // header) and the obvious URL forms are tried under an app published on
@@ -639,7 +639,7 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 	defer sig.Operation(m, AppDelete(app))
 	defer sig.Operation(m, AppDelete(other))
 	defer sig.Operation(m, AppDelete(side))
-	// Precondition: the other listener is there and answers the agent, so a
+	// Precondition: the other listener is there and answers the engine, so a
 	// bypass would reach it rather than fail to connect.
 	cs := connect(t, sig, m, side, "auto")
 	if _, body, err := cs.Get(side, "/whoami", nil); err != nil || !bytes.Contains(body, []byte(`"port":"8081"`)) {
@@ -812,10 +812,10 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Machine a's agent logs "control: <why>" whenever its control session
+	// Machine a's engine logs "control: <why>" whenever its control session
 	// ends (superseded 4009, closed, dropped); nothing new may appear while
 	// the forged sessions come and go.
-	agentLog := len(top.Log("a-agent.log"))
+	engineLog := len(top.Log("a-engine.log"))
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
 	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/agent/control"
 	if ws, resp, err := d.Dial(u, http.Header{"Origin": {top.CP}}); err == nil {
@@ -841,7 +841,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 			t.Fatalf("first control message %T", v)
 		}
 		resp, _ := wire.Encode(wire.ChanControl, &wire.AuthResponse{Envelope: env(), MachineID: m, KeyVersion: 1,
-			AgentTime: time.Now().UnixMilli(), Sig: protocol.EncodeBase64URL(make([]byte, 64))})
+			EngineTime: time.Now().UnixMilli(), Sig: protocol.EncodeBase64URL(make([]byte, 64))})
 		_ = ws.WriteMessage(websocket.TextMessage, resp)
 		code := 0
 		for {
@@ -860,7 +860,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	// A session superseded before the signature was checked shows here as a
 	// close and a reconnect, whatever Online says by the time it is read.
 	time.Sleep(3 * time.Second)
-	for _, line := range strings.Split(top.Log("a-agent.log")[agentLog:], "\n") {
+	for _, line := range strings.Split(top.Log("a-engine.log")[engineLog:], "\n") {
 		if strings.Contains(line, " control: ") {
 			t.Errorf("SECURE: machine a's control session ended during the forged logins: %s", line)
 		}
@@ -1068,7 +1068,7 @@ func TestZZEgress(t *testing.T) {
 	}
 	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
-	for _, log := range []string{"dnsmasq.log", "dnsmasq-agent.log"} {
+	for _, log := range []string{"dnsmasq.log", "dnsmasq-engine.log"} {
 		ms := query.FindAllStringSubmatch(top.Log(log), -1)
 		if len(ms) == 0 {
 			t.Fatalf("precondition: no query in %s (unreadable?)", log)

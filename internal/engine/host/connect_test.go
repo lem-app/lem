@@ -65,7 +65,7 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	}
 	got := h.sent(b.cid)
 	if got[0] != "offer" || !slices.Contains(got, "established") {
-		t.Fatalf("agent messages for the connection: %v", got)
+		t.Fatalf("engine messages for the connection: %v", got)
 	}
 	if h.srds.Load() != 1 {
 		t.Fatalf("SetRemoteDescription ran %d times", h.srds.Load())
@@ -204,7 +204,7 @@ func TestN15InvalidPermitCreatesNoPeerConnection(t *testing.T) {
 			t.Errorf("%s: connection.error %+v, want reason %s", name, e, c.reason)
 		}
 		if got := h.sent(cid); len(got) != 1 {
-			t.Errorf("%s: agent sent %v for the cid, want only the error", name, got)
+			t.Errorf("%s: engine sent %v for the cid, want only the error", name, got)
 		}
 	}
 	if n := h.pcs.Load(); n != 0 {
@@ -497,7 +497,7 @@ func TestN26SignedRelayTransportGathersRelayOnly(t *testing.T) {
 // candidate under trn=relay never leaves, even if pion produced one.
 func TestRelayFilterDropsNonRelayCandidates(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
-	hc := &hostConn{a: h.agent, cid: rand16(), relay: true, offerSent: true}
+	hc := &hostConn{a: h.engine, cid: rand16(), relay: true, offerSent: true}
 	hc.onLocalCandidate(&webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
 	hc.onLocalCandidate(&webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeSrflx, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
 	time.Sleep(200 * time.Millisecond)

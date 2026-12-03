@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Command testapp is the web app the end-to-end harness reaches through the
-// agent's proxy: cookie login, a WebSocket echo, an SSE stream, and upload
+// engine's proxy: cookie login, a WebSocket echo, an SSE stream, and upload
 // and download endpoints whose bytes come from a seeded generator so either
 // end can check them. It listens on every port given in PORTS (default
 // 8080), and reports the port and Host it was reached on, so a test can tell

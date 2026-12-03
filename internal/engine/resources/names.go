@@ -37,7 +37,7 @@ import (
 // Quarantined rows hold none. Rows that already share a name, made before
 // the rule, are left as they are: the rule applies to new names only.
 //
-// The agent is the one place the rule holds, because it owns the state; a
+// The engine is the one place the rule holds, because it owns the state; a
 // client's own check is a courtesy and races with every other device.
 
 // sameName reports whether two labels are the same name.

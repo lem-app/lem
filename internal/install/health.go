@@ -33,9 +33,9 @@ const exitRevoked = 3
 
 // health waits until lem-agent.service is healthy on version v (§8.4):
 // active, /proc/<MainPID>/exe inside V/, NRestarts and MainPID unchanged
-// for 20 s, and, if needConnected (the old agent was connected), connected
+// for 20 s, and, if needConnected (the old engine was connected), connected
 // by a status.json whose pid is MainPID and whose since is not before the
-// unit's start. It gives up after 60 s. An agent that exits with status 3
+// unit's start. It gives up after 60 s. An engine that exits with status 3
 // (revoked) is reported as such, not as unhealthy: it is not rolled back.
 func (s *session) health(v string, needConnected bool) error {
 	in := s.in
@@ -49,10 +49,10 @@ func (s *session) health(v string, needConnected bool) error {
 	deadline := in.Clock.Now().Add(healthTimeout)
 	var stableSince time.Time
 	lastPID, lastRestarts := -1, -1
-	reason := in.Layout.agentUnit() + " did not start"
+	reason := in.Layout.engineUnit() + " did not start"
 	darwin := in.Layout.darwin()
 	for {
-		u, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
+		u, err := in.Systemd.Show(s.ctx, in.Layout.engineUnit())
 		now := in.Clock.Now()
 		switch {
 		case err != nil && darwin:
@@ -62,20 +62,20 @@ func (s *session) health(v string, needConnected bool) error {
 		case darwin && u.MainPID <= 0 && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked && in.revokedOnDisk():
 			// launchd (ADR-0008 §6.7): a row without a PID and last status 3,
 			// which KeepAlive keeps respawning. Status 3 alone could be a
-			// crash-looping release; the agent's own record says revoked.
+			// crash-looping release; the engine's own record says revoked.
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
-			// The revoked agent booted its own job out (F9): the row is gone
+			// The revoked engine booted its own job out (F9): the row is gone
 			// before the loop may have seen "- 3". The job was bootstrapped
-			// for this check, so only the agent removed it.
+			// for this check, so only the engine removed it.
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
 			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case u.ActiveState == "failed":
-			// Terminal: with Restart=on-failure a crashing agent is
+			// Terminal: with Restart=on-failure a crashing engine is
 			// "activating (auto-restart)" between attempts, and "failed" only
 			// once no restart is coming (its start limit, or an exit status
 			// it is not restarted after). Waiting out the 60 s gains nothing,
@@ -83,12 +83,12 @@ func (s *session) health(v string, needConnected bool) error {
 			// limit's window still counts, which is what reset-failed is for.
 			return refuse(ErrUnhealthy, fmt.Sprintf("version %s failed and is not restarting (exit code %d, status %d)", v, u.ExecMainCode, u.ExecMainStatus), "")
 		case u.ActiveState != "active" || u.MainPID <= 0:
-			reason = fmt.Sprintf("%s is %s", in.Layout.agentUnit(), u.ActiveState)
+			reason = fmt.Sprintf("%s is %s", in.Layout.engineUnit(), u.ActiveState)
 			stableSince, lastPID = time.Time{}, -1
 		default:
 			exe, err := in.Host.Exe(u.MainPID)
 			if err != nil || !isUnder(exe, want) {
-				reason = fmt.Sprintf("%s runs %s, not version %s", in.Layout.agentUnit(), exe, v)
+				reason = fmt.Sprintf("%s runs %s, not version %s", in.Layout.engineUnit(), exe, v)
 				stableSince, lastPID = time.Time{}, -1
 				break
 			}
@@ -96,7 +96,7 @@ func (s *session) health(v string, needConnected bool) error {
 				stableSince, lastPID, lastRestarts = now, u.MainPID, u.NRestarts
 			}
 			if now.Sub(stableSince) < healthStable {
-				reason = in.Layout.agentUnit() + " kept restarting"
+				reason = in.Layout.engineUnit() + " kept restarting"
 				break
 			}
 			if needConnected && !in.connected(u) {

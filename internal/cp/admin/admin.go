@@ -368,7 +368,7 @@ func (c *run) raiseEpochs(ctx context.Context, args []string) error {
 		return err
 	}
 	// Another process cannot reach the running server's live side: a
-	// connected agent keeps the epoch it was given at authentication until
+	// connected engine keeps the epoch it was given at authentication until
 	// it next connects (review signup-allowlist-1, S1).
 	fmt.Fprintf(c.out, "raised the policy epoch of %d machines by %d. A running control plane does not tell "+
 		"connected agents: each takes the new epoch at its next connect, and connections open now keep "+

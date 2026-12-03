@@ -94,7 +94,7 @@ func TestAdmitHandlerServesTheStream(t *testing.T) {
 	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.onSYN == 1 && h.onDAT == 1 })
 }
 
-// refusingHandler refuses from OnSYN, as the host agent's stream handlers
+// refusingHandler refuses from OnSYN, as the engine's stream handlers
 // do when the resource side turns the stream away after admission.
 type refusingHandler struct {
 	countingHandler

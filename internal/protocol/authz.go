@@ -17,10 +17,10 @@ package protocol
 
 import "time"
 
-// The ADR-0004 §6.1 authorisation contract, which the agent's router
+// The ADR-0004 §6.1 authorisation contract, which the engine's router
 // consumes. ADR-0004 places these in packages authz and resource; they
 // live here so that the type the Verifier returns and the type the router
-// takes are the same, and the agent's resource package aliases Kind and
+// takes are the same, and the engine's resource package aliases Kind and
 // Ref (type Ref = protocol.Ref) and adds its own kinds.
 
 // Kind is a resource kind (ADR-0004 resource.Kind). Only the kinds a

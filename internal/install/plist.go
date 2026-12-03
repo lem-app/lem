@@ -44,14 +44,14 @@ import (
 const (
 	phTmuxSock  = "@TMUX_SOCK@"
 	phTmuxConf  = "@TMUX_CONF@"
-	phAgentLog  = "@AGENT_LOG@"
+	phEngineLog = "@AGENT_LOG@"
 	stringOpen  = "<string>"
 	stringClose = "</string>"
 )
 
 // plistValues are the absolute paths the plist placeholders stand for.
 type plistValues struct {
-	LemBin, TmuxBin, TmuxSock, TmuxConf, AgentLog string
+	LemBin, TmuxBin, TmuxSock, TmuxConf, EngineLog string
 }
 
 func (v plistValues) lookup(token string) (string, bool) {
@@ -64,8 +64,8 @@ func (v plistValues) lookup(token string) (string, bool) {
 		return v.TmuxSock, true
 	case phTmuxConf:
 		return v.TmuxConf, true
-	case phAgentLog:
-		return v.AgentLog, true
+	case phEngineLog:
+		return v.EngineLog, true
 	}
 	return "", false
 }
@@ -91,7 +91,7 @@ var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 // renderPlist substitutes the placeholders of the template name (a plist
 // or tmux.conf).
 func renderPlist(name string, tmpl []byte, v plistValues) ([]byte, error) {
-	for _, p := range []string{v.LemBin, v.TmuxBin, v.TmuxSock, v.TmuxConf, v.AgentLog} {
+	for _, p := range []string{v.LemBin, v.TmuxBin, v.TmuxSock, v.TmuxConf, v.EngineLog} {
 		if err := checkPlistValue(p); err != nil {
 			return nil, refuse(ErrTemplate, "cannot render the LaunchAgents: "+err.Error(), "install lem and tmux under paths without control characters")
 		}

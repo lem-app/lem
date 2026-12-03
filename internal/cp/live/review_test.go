@@ -96,7 +96,7 @@ func timing(f func(*live.Timing)) func(*cptest.Setup) {
 
 // S1: the host keeps its connections across control sessions, so the CP
 // keeps extending them after a reconnect, and the browser hears nothing.
-func TestAgentReconnectKeepsConnections(t *testing.T) {
+func TestEngineReconnectKeepsConnections(t *testing.T) {
 	check := func(t *testing.T, w *world, sig *cptest.Socket, cid string) {
 		eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
 		ctl := w.m.Connect(t, w.h)
@@ -136,9 +136,9 @@ func TestAgentReconnectKeepsConnections(t *testing.T) {
 	})
 }
 
-// S5: a revocation decided while the agent is reconnecting reaches it
+// S5: a revocation decided while the engine is reconnecting reaches it
 // right after its next hello_ack.
-func TestRevocationDuringReconnectReachesTheAgent(t *testing.T) {
+func TestRevocationDuringReconnectReachesTheEngine(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)
@@ -348,7 +348,7 @@ func TestOperationResultsReachOnlyTheRequester(t *testing.T) {
 	sig.Quiet(200 * time.Millisecond)
 }
 
-// S6 (Q03): until continuity.ack every agent message is dropped; none of
+// S6 (Q03): until continuity.ack every engine message is dropped; none of
 // them counts as the ack.
 func TestMessagesBeforeTheAckAreDropped(t *testing.T) {
 	w := enrolled(t)
@@ -404,8 +404,8 @@ func TestUnopenedConnectionExpires(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// S6 (Q05): an agent over the message rate is closed with 4002.
-func TestAgentMessageRate(t *testing.T) {
+// S6 (Q05): an engine over the message rate is closed with 4002.
+func TestEngineMessageRate(t *testing.T) {
 	w := setup(t)
 	for i := 0; i <= live.MessagesPerMinute; i++ {
 		w.ctl.Send(&wire.Heartbeat{Envelope: cptest.Env(), TS: 1})
@@ -448,9 +448,9 @@ func TestOneOfferOneAnswer(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// N6: text the agent supplies is format-checked on intake; a label or an
+// N6: text the engine supplies is format-checked on intake; a label or an
 // error message with a bidi or control character is a protocol error.
-func TestAgentTextIsChecked(t *testing.T) {
+func TestEngineTextIsChecked(t *testing.T) {
 	t.Run("inventory label", func(t *testing.T) {
 		w := setup(t)
 		b, err := wire.Encode(wire.ChanControl, &wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: 2,

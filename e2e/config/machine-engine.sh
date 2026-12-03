@@ -14,10 +14,10 @@
 # or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 # Public License for more details.
 #
-# A machine's agent container. On its first start it enrols through the
+# A machine's engine container. On its first start it enrols through the
 # real flow, then it runs lem-agent.service under lem-e2e-userd (the stand-in
 # for systemd --user); a restart of the container finds the state directory
-# and goes straight to the agent.
+# and goes straight to the engine.
 #
 #   ENROLL=interactive  lem enroll runs on a terminal (script(1)); its output
 #                       goes to /logs/<M>-enroll.log and its input comes from
@@ -52,4 +52,4 @@ if [ ! -e "$XDG_STATE_HOME/lem/enrollment.json" ]; then
       ;;
   esac
 fi
-exec lem-e2e-userd lem-agent.service >>"/logs/${MACHINE}-agent.log" 2>&1
+exec lem-e2e-userd lem-agent.service >>"/logs/${MACHINE}-engine.log" 2>&1

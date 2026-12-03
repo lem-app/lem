@@ -41,7 +41,7 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// supportedProto is hello.proto: the control versions this agent speaks.
+// supportedProto is hello.proto: the control versions this engine speaks.
 var supportedProto = []int{wire.Version}
 
 // healthySession is how long a session must stay up after hello_ack before
@@ -58,7 +58,7 @@ type sessionResult struct {
 	version     bool // 4003
 }
 
-// protoError is a protocol violation by the CP: the agent sends
+// protoError is a protocol violation by the CP: the engine sends
 // disconnect{code} and closes with the same code.
 type protoError struct {
 	code   int
@@ -73,7 +73,7 @@ func violation(format string, args ...any) *protoError {
 
 // ctrl is one control session.
 type ctrl struct {
-	a    *Agent
+	a    *Engine
 	ws   *websocket.Conn
 	wmu  sync.Mutex
 	done chan struct{}
@@ -83,7 +83,7 @@ type ctrl struct {
 }
 
 // runSession dials, authenticates and serves one control session.
-func (a *Agent) runSession(ctx context.Context) (res sessionResult, err error) {
+func (a *Engine) runSession(ctx context.Context) (res sessionResult, err error) {
 	tc, err := tlstrust.ClientConfig()
 	if err != nil {
 		return res, err
@@ -178,7 +178,7 @@ func (c *ctrl) handshake() error {
 		MachineID:       enr.MachineID,
 		KeyVersion:      enr.KeyVersion,
 		ContinuityToken: enr.ContinuityToken,
-		AgentTime:       a.cfg.WallClock().UnixMilli(),
+		EngineTime:      a.cfg.WallClock().UnixMilli(),
 		Sig:             protocol.EncodeBase64URL(a.cfg.Key.Sign(m)),
 	}); err != nil {
 		return err
@@ -224,14 +224,14 @@ func (c *ctrl) handshake() error {
 		caps = []wire.Capability{}
 	}
 	if err := c.send(&wire.Hello{
-		Envelope:     env(),
-		AgentVersion: a.cfg.AgentVersion,
-		Proto:        supportedProto,
-		MachineID:    enr.MachineID,
-		StateID:      hi.StateID,
-		InventorySeq: hi.InventorySeq,
-		Degraded:     hi.Degraded,
-		Capabilities: caps,
+		Envelope:      env(),
+		EngineVersion: a.cfg.EngineVersion,
+		Proto:         supportedProto,
+		MachineID:     enr.MachineID,
+		StateID:       hi.StateID,
+		InventorySeq:  hi.InventorySeq,
+		Degraded:      hi.Degraded,
+		Capabilities:  caps,
 	}); err != nil {
 		return err
 	}
@@ -475,7 +475,7 @@ func (c *ctrl) sendSnapshot() {
 // onRevoke persists policy.revoke and then applies it to live leases,
 // pending handshakes included (ADR-0002 §10). Each ID is kept for 180 s of
 // CP time from receipt.
-func (a *Agent) onRevoke(m *wire.PolicyRevoke) {
+func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 	now, ok := a.verifier.CPNow()
 	if !ok {
 		now = a.cfg.WallClock()
@@ -494,7 +494,7 @@ func (a *Agent) onRevoke(m *wire.PolicyRevoke) {
 }
 
 // applyEpoch raises policy_epoch_max from hello_ack (never lowers it).
-func (a *Agent) applyEpoch(epoch uint64) {
+func (a *Engine) applyEpoch(epoch uint64) {
 	before := a.cfg.Policy.PolicyEpochMax()
 	if err := a.cfg.Resources.HelloAck(epoch); err != nil {
 		a.logf("policy: persist epoch %d: %v; closing every connection", epoch, err)

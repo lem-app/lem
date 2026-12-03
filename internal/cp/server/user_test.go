@@ -57,7 +57,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming, withRelayAllowance)
 	_, aliceTenant, aliceID := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, _, bobID := signedIn(t, h, "idp", cptest.Bob.Subject)
-	m := cptest.EnrollMachine(t, bob, h.NewAgent("192.0.2.21"))
+	m := cptest.EnrollMachine(t, bob, h.NewEngine("192.0.2.21"))
 	ctl := m.Connect(t, h)
 	m.Snapshot(t, ctl, 1, cptest.Terminal(userTerm))
 	if r := putWorkspace(wsClient{bob, bobID}, 0, split()); r.Status != http.StatusOK {

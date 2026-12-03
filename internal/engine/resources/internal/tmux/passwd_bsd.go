@@ -70,7 +70,7 @@ const fallbackShell = "/bin/zsh"
 // fails or prints no usable entry for uid, the home directory from the
 // user database by uid (home), with fallbackShell. A network or mobile
 // account offline at login, or a slow opendirectoryd as the LaunchAgent
-// starts, then costs the user's own shell, not the agent: without an
+// starts, then costs the user's own shell, not the engine: without an
 // account, resources.New fails and `lem agent run` exits at every
 // restart. Each lookup is bounded by ctx; the uid check holds on both
 // paths (home must answer for exactly uid).

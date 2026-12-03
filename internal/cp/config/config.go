@@ -37,7 +37,7 @@
 // that tenant's administrators (ADR-0007 §3.1). Microsoft personal accounts
 // send no email_verified at all. A GitHub address stays "verified" after
 // its owner loses the mailbox; marking GitHub (as the example does) accepts
-// that, including for agents' --expect-account matching.
+// that, including for engines' --expect-account matching.
 //
 // public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
 // signed layout, and internal/protocol refuses anything else). ADR-0003
@@ -220,7 +220,7 @@ type Issuer struct {
 	ClientSecret string
 	// EmailVerifiedTrusted marks the issuer as authoritative for email:
 	// only then does the CP report an approver's email as verified to an
-	// enrolling agent (ADR-0002 §6). There is no default, for any issuer.
+	// enrolling engine (ADR-0002 §6). There is no default, for any issuer.
 	EmailVerifiedTrusted bool
 	// DisplayName is shown on the sign-in choice; defaults to the slug.
 	DisplayName string

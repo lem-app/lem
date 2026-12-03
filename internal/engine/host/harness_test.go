@@ -20,7 +20,7 @@ package host
 // dialer verifies it), a fake monotonic clock, a fake resource side, and
 // an in-process pion peer standing in for the browser's runtime frame. It
 // follows the shape of the fork's connector harness (upstream
-// internal/agent/client/e2e_harness_test.go), with the ADR-0002 messages.
+// internal/engine/client/e2e_harness_test.go), with the ADR-0002 messages.
 
 import (
 	"bytes"
@@ -155,7 +155,7 @@ type openCall struct {
 }
 
 // fakeResources is the resource side over a real state.Store (the policy
-// state, as in the agent), with in-memory resources: terminals that echo
+// state, as in the engine), with in-memory resources: terminals that echo
 // their input as output, and an app whose upstream is an httptest server
 // (HTTP and a WebSocket echo at /ws) that records what reached it.
 type fakeResources struct {
@@ -384,7 +384,7 @@ func (f *fakeUpstreamServer) seen() []string {
 
 // fakeUpstream is one app stream's upstream: it forwards to the server and
 // is closed with its lease. Origin passes through unchanged (the real
-// upstream's Origin rule is tested in internal/agent/resources).
+// upstream's Origin rule is tested in internal/engine/resources).
 type fakeUpstream struct {
 	f    *fakeUpstreamServer
 	ctx  context.Context
@@ -499,7 +499,7 @@ type cpSession struct {
 	wmu     sync.Mutex
 	in      chan any
 	closed  chan struct{}
-	code    atomic.Int32 // the agent's close code
+	code    atomic.Int32 // the engine's close code
 	reading atomic.Bool  // the reader goroutine owns reads
 }
 
@@ -554,7 +554,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		return false
 	}
 	cp.mu.Lock()
-	cp.skews = append(cp.skews, time.UnixMilli(resp.AgentTime).Sub(time.Now()))
+	cp.skews = append(cp.skews, time.UnixMilli(resp.EngineTime).Sub(time.Now()))
 	if cp.authClose != 0 {
 		code, disc := cp.authClose, cp.authDisconnect
 		cp.mu.Unlock()
@@ -650,7 +650,7 @@ func (s *cpSession) reader() {
 		}
 		v, err := wire.Decode(wire.ChanControl, "", b)
 		if err != nil {
-			s.cp.t.Errorf("fake CP: the agent sent a message the contract refuses: %v: %s", err, b)
+			s.cp.t.Errorf("fake CP: the engine sent a message the contract refuses: %v: %s", err, b)
 			continue
 		}
 		s.in <- v
@@ -674,7 +674,7 @@ func (s *cpSession) sendRaw(typ int, b []byte) {
 
 // close runs the close handshake: the close frame, then the peer's reply,
 // then the socket. Closing the socket at once could reset the connection
-// and discard what the agent has not read yet (the close frame included).
+// and discard what the engine has not read yet (the close frame included).
 func (s *cpSession) close(code int) { s.closeWith(code, "") }
 
 func (s *cpSession) closeWith(code int, text string) {
@@ -698,7 +698,7 @@ func (s *cpSession) closeWith(code int, text string) {
 }
 
 // cpNow is the control plane's own clock, which mints permits. With the
-// agent on a fake monotonic clock, CP time is whatever the agent's
+// engine on a fake monotonic clock, CP time is whatever the engine's
 // anchored estimate says (the fake clock moves CP time with it).
 func (cp *fakeCP) cpNow() time.Time {
 	cp.mu.Lock()
@@ -777,20 +777,20 @@ type harnessOpts struct {
 	noSession   bool // do not wait for the first session
 	turn        bool
 	logToStderr bool
-	logTo       io.Writer // capture the agent's log (log.Logger serialises writes)
+	logTo       io.Writer // capture the engine's log (log.Logger serialises writes)
 	res         func(*fakeResources)
 }
 
 type harness struct {
-	t     *testing.T
-	o     harnessOpts
-	cp    *fakeCP
-	res   *fakeResources
-	clock *fakeClock
-	dir   *devstate.Dir
-	key   *devstate.DeviceKey
-	agent *Agent
-	stop  func()
+	t      *testing.T
+	o      harnessOpts
+	cp     *fakeCP
+	res    *fakeResources
+	clock  *fakeClock
+	dir    *devstate.Dir
+	key    *devstate.DeviceKey
+	engine *Engine
+	stop   func()
 
 	mu       sync.Mutex
 	sess     *cpSession
@@ -849,7 +849,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	return h
 }
 
-// start runs an agent from what is on disk, as `lem agent run` would.
+// start runs an engine from what is on disk, as `lem agent run` would.
 func (h *harness) start() {
 	t := h.t
 	enr, err := h.dir.LoadEnrollment()
@@ -857,7 +857,7 @@ func (h *harness) start() {
 		t.Fatal(err)
 	}
 	// The policy state is the resource side's state.json, reopened on each
-	// start as the agent does.
+	// start as the engine does.
 	store, _, err := state.Open(h.dir.Path(), true, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -883,7 +883,7 @@ func (h *harness) start() {
 	}
 	cfg := Config{
 		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: h.res,
-		AgentVersion: "lem-test", WallClock: h.o.wall,
+		EngineVersion: "lem-test", WallClock: h.o.wall,
 		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
 		hooks: hk,
 	}
@@ -900,7 +900,7 @@ func (h *harness) start() {
 		h.cp.mu.Lock()
 		h.cp.mintClock = func() time.Time {
 			h.mu.Lock()
-			a := h.agent
+			a := h.engine
 			h.mu.Unlock()
 			if now, ok := a.verifier.CPNow(); ok {
 				return now
@@ -917,7 +917,7 @@ func (h *harness) start() {
 		t.Fatal(err)
 	}
 	h.mu.Lock()
-	h.agent = a
+	h.engine = a
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -929,7 +929,7 @@ func (h *harness) start() {
 			select {
 			case <-done:
 			case <-time.After(waitLong):
-				t.Error("agent did not stop")
+				t.Error("engine did not stop")
 			}
 		})
 	}
@@ -939,14 +939,14 @@ func (h *harness) start() {
 	}
 }
 
-// restart stops the agent and starts a new one from the same state
+// restart stops the engine and starts a new one from the same state
 // directory, as a process restart would.
 func (h *harness) restart() {
 	h.stop()
 	h.start()
 }
 
-// nextSession waits for the agent's next authenticated session and routes
+// nextSession waits for the engine's next authenticated session and routes
 // its messages: offers and candidates to the browser of their cid,
 // everything into the log and the events channel.
 func (h *harness) nextSession() *cpSession {
@@ -1009,7 +1009,7 @@ func (h *harness) session() *cpSession {
 	return h.sess
 }
 
-// expect waits for an agent message satisfying match; others are skipped.
+// expect waits for an engine message satisfying match; others are skipped.
 func (h *harness) expect(match func(any) bool, what string) any {
 	h.t.Helper()
 	deadline := time.After(waitLong)
@@ -1034,7 +1034,7 @@ func (h *harness) expect(match func(any) bool, what string) any {
 				}
 			}
 			h.mu.Unlock()
-			h.t.Fatalf("timed out waiting for %s; agent sent %v; browser errors %v", what, seen, errs)
+			h.t.Fatalf("timed out waiting for %s; engine sent %v; browser errors %v", what, seen, errs)
 			return nil
 		}
 	}
@@ -1075,7 +1075,7 @@ func (h *harness) expectClosed(cid string) *wire.ConnectionClosed {
 	}, "connection.closed for "+cid).(*wire.ConnectionClosed)
 }
 
-// waitClosed polls the log until the agent reported cid's end, and returns
+// waitClosed polls the log until the engine reported cid's end, and returns
 // that report ("closed:<reason>" or "error:<reason>").
 func (h *harness) waitClosed(cid string) string {
 	h.t.Helper()
@@ -1100,7 +1100,7 @@ func (h *harness) expectEstablished(cid string) {
 	}, "connection.established for "+cid)
 }
 
-// sent returns every agent message logged so far for cid, by type name.
+// sent returns every engine message logged so far for cid, by type name.
 func (h *harness) sent(cid string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()

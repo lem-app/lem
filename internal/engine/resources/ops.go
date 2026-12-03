@@ -80,7 +80,7 @@ type args struct {
 // ApplyOperation runs an operation the verifier verified
 // (PermitVerifier.VerifyOperationRequest): op binds the grant, the exact
 // request bytes (whose RequestHash keys idempotency) and the document. The
-// agent acts only on that document. A VerifiedOperation the verifier did
+// engine acts only on that document. A VerifiedOperation the verifier did
 // not make is refused as not_found (review 1 S9).
 //
 // Order: the §6.3 grant checks (steps 1-4); idempotency on (principal,
@@ -339,7 +339,7 @@ func removeApp(st *state.State, ref resource.Ref) {
 
 // decodeArgs validates the document's args with the wire contract's strict
 // decoder. The document is rebuilt from ForOperationRequest's fields (key,
-// kind, target, args) so that what is validated is exactly what the agent
+// kind, target, args) so that what is validated is exactly what the engine
 // acts on.
 func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *resource.Error) {
 	doc, err := json.Marshal(struct {
@@ -438,7 +438,7 @@ func (m *Manager) runAppCreate(ctx context.Context, op resource.Operation, a *wi
 		}
 		cr.Addr = &addr
 	}
-	up, pin, err := loopback.Choose(ctx, cr, m.cfg.AgentUID, m.cfg.ProcRoot)
+	up, pin, err := loopback.Choose(ctx, cr, m.cfg.EngineUID, m.cfg.ProcRoot)
 	if err == nil {
 		err = m.apps.Validate(up)
 	}

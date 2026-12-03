@@ -14,28 +14,28 @@
 // Public License for more details.
 
 /**
- * Dashboard features that need a newer agent, by the agent release that
+ * Dashboard features that need a newer engine, by the engine release that
  * first has each (ADR-0005 implementation notes, T). By version number, so
- * an entry is right once that release is out; an agent whose version does
+ * an entry is right once that release is out; an engine whose version does
  * not parse (lem-dev, unknown) is "cannot tell", and gets no hint.
  */
 
 import { compareVersions, parseVersion } from '@/lib/engine-version';
 
-export const AGENT_FEATURES = {
+export const ENGINE_FEATURES = {
   /** Scrolling back with touch at the shell prompt: the terminal stream's
-   * tag 5, which scrolls the pane's tmux history (agent, PR #161). */
+   * tag 5, which scrolls the pane's tmux history (engine, PR #161). */
   touchScrollback: 'v0.1.4',
 } as const;
 
-export type AgentFeature = keyof typeof AGENT_FEATURES;
+export type EngineFeature = keyof typeof ENGINE_FEATURES;
 
-/** The version `feature` needs when this agent is known to be older than
- * it; null when the agent has it or its version cannot tell. A pre-release
+/** The version `feature` needs when this engine is known to be older than
+ * it; null when the engine has it or its version cannot tell. A pre-release
  * of that version counts as having it (its release candidates carry it). */
-export function newerAgentNeeded(feature: AgentFeature, agentVersion: string | undefined): string | null {
-  const need = AGENT_FEATURES[feature];
-  const have = parseVersion(agentVersion);
+export function newerEngineNeeded(feature: EngineFeature, engineVersion: string | undefined): string | null {
+  const need = ENGINE_FEATURES[feature];
+  const have = parseVersion(engineVersion);
   const min = parseVersion(need);
   if (have === null || min === null) return null;
   const release = { major: have.major, minor: have.minor, patch: have.patch };

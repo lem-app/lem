@@ -21,8 +21,8 @@ import (
 	"os"
 )
 
-// The agent's state directory, read only (§6.5: the installer never writes
-// there). Every read is lenient: a file the agent wrote in a newer format
+// The engine's state directory, read only (§6.5: the installer never writes
+// there). Every read is lenient: a file the engine wrote in a newer format
 // is peeked at, not decoded strictly, and never rewritten.
 
 // The persisted files under the format rule this binary knows (§8.3), and
@@ -36,7 +36,7 @@ var stateKinds = []struct{ kind, file string }{
 // stateKinds; any other kind names a file this binary never touches.
 const recordKind = "install"
 
-type agentStatus struct {
+type engineStatus struct {
 	PID     int    `json:"pid"`
 	Control string `json:"control"`
 	Since   int64  `json:"since"` // Unix ms, wall clock
@@ -99,13 +99,13 @@ func (in *Installer) diskSchema(file string) (n int, present bool, err error) {
 }
 
 // status reads status.json. Unknown members are ignored (§8.3: lenient).
-func (in *Installer) status() (agentStatus, bool) {
-	var st agentStatus
+func (in *Installer) status() (engineStatus, bool) {
+	var st engineStatus
 	ok, err := in.readState("status.json", &st)
 	return st, ok && err == nil
 }
 
-// revokedFile is the agent's durable record that its owner removed the
+// revokedFile is the engine's durable record that its owner removed the
 // machine (devstate.RevokedFile): it writes it before exiting with status 3.
 const revokedFile = "revoked"
 
@@ -120,8 +120,8 @@ func (in *Installer) revokedOnDisk() bool {
 	return ok && err == nil
 }
 
-// connected reports whether status.json says the agent running as this
-// unit's MainPID is connected. The pid decides: a killed agent's stale
+// connected reports whether status.json says the engine running as this
+// unit's MainPID is connected. The pid decides: a killed engine's stale
 // "connected" names its own pid, never the new MainPID (§8.4). status.json's
 // since is not compared with the unit's start: both are wall-clock times,
 // and a clock step (a board without an RTC syncing NTP after boot) would

@@ -30,8 +30,8 @@ const (
 	ControlConnecting   = "connecting"
 	ControlConnected    = "connected"
 	ControlDisconnected = "disconnected"
-	ControlRevoked      = "revoked" // 4010: the agent stopped retrying
-	ControlStopped      = "stopped" // the agent exited
+	ControlRevoked      = "revoked" // 4010: the engine stopped retrying
+	ControlStopped      = "stopped" // the engine exited
 )
 
 // Status is status.json.
@@ -52,9 +52,9 @@ func (d *Dir) SaveStatus(s Status) error {
 	return d.WriteFile(StatusFile, b)
 }
 
-// LoadStatus reads status.json; ErrNotExist when the agent never ran. It
+// LoadStatus reads status.json; ErrNotExist when the engine never ran. It
 // is lenient (ADR-0005 §8.3): status.json has no schema and is a report,
-// so members another agent version writes are ignored, not refused.
+// so members another engine version writes are ignored, not refused.
 func (d *Dir) LoadStatus() (*Status, error) {
 	b, err := d.ReadFile(StatusFile, 16<<10)
 	if err != nil {

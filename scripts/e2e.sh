@@ -152,7 +152,7 @@ cleanup() {
 }
 
 # Containment, checked on what Docker actually created rather than on what
-# compose.yaml says. A machine's agent and app containers join its tmux
+# compose.yaml says. A machine's engine and app containers join its tmux
 # container's namespaces (network mode container:<id>). Machine c's router
 # (nat) and its one-shot route (c-route) are the only containers with a
 # capability added, NET_ADMIN alone.
@@ -200,8 +200,8 @@ serve_requests() {
       id="${req%.req}"
       action="$("${COMPOSE[@]}" exec -T dns cat "/logs/ctl/$req" | tr -d '\r\n')"
       case "$action" in
-        "restart a-agent" | "restart b-agent" | "restart edge-agent" | "restart control" | \
-        "stop a-agent" | "start a-agent" | "stop b-agent" | "start b-agent" | \
+        "restart a-engine" | "restart b-engine" | "restart edge-engine" | "restart control" | \
+        "stop a-engine" | "start a-engine" | "stop b-engine" | "start b-engine" | \
         "stop control" | "start control" | "stop meter" | "start meter")
           say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
@@ -212,13 +212,13 @@ serve_requests() {
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
-        "reenrol b-agent")
+        "reenrol b-engine")
           # A removed machine enrols again: its state directory moved aside,
-          # as ErrRevoked tells the user, then the agent's container restarts
+          # as ErrRevoked tells the user, then the engine's container restarts
           # and machine-engine.sh runs lem enroll.
           say "asked: $action"
-          if "${COMPOSE[@]}" exec -T b-agent sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
-            "${COMPOSE[@]}" restart b-agent >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+          if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
+            "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       "${COMPOSE[@]}" exec -T dns sh -c 'echo "$1" >"/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"

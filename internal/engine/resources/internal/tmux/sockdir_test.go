@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// SECURE (review macos-runtime-1 N5): a socket path the agent is handed
+// SECURE (review macos-runtime-1 N5): a socket path the engine is handed
 // (darwin's LEM_TMUX_SOCK) is used only in a directory that is this
 // user's own, a real directory, and writable by no one else.
 func TestSECURECheckSocketDir(t *testing.T) {

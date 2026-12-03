@@ -19,7 +19,7 @@
 # a leaf for the fake IdP's TLS front (idp.<zone>) and one for pebble's ACME
 # endpoint (pebble.<zone>). The CA key is deleted once both are signed.
 # scripts/bundle-test.sh later appends pebble's root to /certs/ca.crt, which
-# the agents and the probe trust. Also makes the shared logs directory, as
+# the engines and the probe trust. Also makes the shared logs directory, as
 # e2e/config/gen-certs.sh does.
 set -eu
 : "${ZONE:?}"

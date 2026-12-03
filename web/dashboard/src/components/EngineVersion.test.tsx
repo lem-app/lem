@@ -38,8 +38,8 @@ function session(latest: string | undefined): MeResponse {
   return me;
 }
 
-function alpha(agent: string | undefined, over: Partial<MachineSummary> = {}): MachineSummary {
-  return machine('m_1', 'alpha', agent === undefined ? over : { agent_version: agent, ...over });
+function alpha(engine: string | undefined, over: Partial<MachineSummary> = {}): MachineSummary {
+  return machine('m_1', 'alpha', engine === undefined ? over : { agent_version: engine, ...over });
 }
 
 function renderPage(m: MachineSummary, latest: string | undefined) {
@@ -52,7 +52,7 @@ function renderPage(m: MachineSummary, latest: string | undefined) {
 beforeEach(() => history.replaceState(null, '', '/machines/m_1'));
 afterEach(cleanup);
 
-describe("the machine page: its agent's version", () => {
+describe("the machine page: its engine's version", () => {
   it('current: the version, no badge and no instruction', async () => {
     renderPage(alpha('lem-0.1.4'), 'v0.1.4');
     expect(await screen.findByText('Agent v0.1.4')).toBeTruthy();
@@ -121,7 +121,7 @@ describe("the machine page: its agent's version", () => {
 });
 
 describe('the machine list', () => {
-  it("each row: its agent's version, and the badge only where it is behind", async () => {
+  it("each row: its engine's version, and the badge only where it is behind", async () => {
     renderSignedIn(<MachineList />, {
       api: {
         machines: async () => ({
@@ -165,15 +165,15 @@ describe("a terminal's dialog: touch scrollback needs agent v0.1.4", () => {
   it('on a machine known to be older: the line, with the command', async () => {
     renderDialog(alpha('lem-0.1.3'));
     const dialog = await screen.findByRole('dialog', { name: 'shell' });
-    expect((await within(dialog).findByTestId('agent-hint')).textContent).toBe(HINT);
+    expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(HINT);
   });
 
   it('none on v0.1.4 or newer, its release candidate, an unknown version or none', async () => {
-    for (const agent of ['lem-0.1.4', 'lem-0.2.0', 'lem-0.1.4-rc.1', 'lem-dev', undefined]) {
-      renderDialog(alpha(agent));
+    for (const engine of ['lem-0.1.4', 'lem-0.2.0', 'lem-0.1.4-rc.1', 'lem-dev', undefined]) {
+      renderDialog(alpha(engine));
       const dialog = await screen.findByRole('dialog', { name: 'shell' });
       await within(dialog).findByText('Terminal session');
-      expect(within(dialog).queryByTestId('agent-hint'), String(agent)).toBeNull();
+      expect(within(dialog).queryByTestId('engine-hint'), String(engine)).toBeNull();
       cleanup();
     }
   });
@@ -182,6 +182,6 @@ describe("a terminal's dialog: touch scrollback needs agent v0.1.4", () => {
     renderDialog(alpha('lem-0.1.3'), { kind: 'app', id: 'a_1' });
     const dialog = await screen.findByRole('dialog', { name: 'ollama' });
     await within(dialog).findByText('Web app');
-    expect(within(dialog).queryByTestId('agent-hint')).toBeNull();
+    expect(within(dialog).queryByTestId('engine-hint')).toBeNull();
   });
 });

@@ -55,7 +55,7 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".local", "state", "lem"), nil
 }
 
-// CheckDir is the start-up check (§8, §11): the agent refuses euid 0, and
+// CheckDir is the start-up check (§8, §11): the engine refuses euid 0, and
 // a state directory that is not a real directory owned by euid. A missing
 // directory is created 0700; an owned one is set to 0700. The caller exits
 // non-zero on error (T36).
@@ -126,8 +126,8 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	schema, storedID, perr := peek(b)
 	if perr == nil && schema > SchemaVersion {
 		s.storedID = storedID
-		// Never renamed, never rewritten: a newer agent's state stays as it
-		// was for when that agent runs again.
+		// Never renamed, never rewritten: a newer engine's state stays as it
+		// was for when that engine runs again.
 		s.degraded = DegradedNewerSchema
 		op.Degraded = DegradedNewerSchema
 		return s, op, nil

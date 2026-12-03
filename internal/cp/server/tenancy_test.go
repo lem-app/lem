@@ -34,11 +34,11 @@ func TestCrossTenantAccess(t *testing.T) {
 	h := cptest.New(t)
 	alice, aliceTenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-	c := cptest.Enroll(t, alice, h.NewAgent("192.0.2.1"), nil)
+	c := cptest.Enroll(t, alice, h.NewEngine("192.0.2.1"), nil)
 
 	// Naming another tenant's machine (as the one to replace) answers
 	// exactly like naming a machine that does not exist.
-	probe := h.NewAgent("192.0.2.3").Start()
+	probe := h.NewEngine("192.0.2.3").Start()
 	theirs := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": c.MachineID})
 	missing := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": "m_01NOSUCHMACHINE0000000000"})
 	if theirs.Status != http.StatusNotFound || theirs.Status != missing.Status || !bytes.Equal(theirs.Body, missing.Body) {
@@ -53,7 +53,7 @@ func TestCrossTenantAccess(t *testing.T) {
 	}
 
 	// Approving into another tenant answers exactly like a nonexistent one.
-	s := h.NewAgent("192.0.2.2").Start()
+	s := h.NewEngine("192.0.2.2").Start()
 	into := bob.Approve(s.UserCode, aliceTenant, nil)
 	none := bob.Approve(s.UserCode, "t_01NOSUCHTENANT00000000000", nil)
 	if into.Status != http.StatusNotFound || into.Status != none.Status || !bytes.Equal(into.Body, none.Body) {
@@ -94,7 +94,7 @@ func TestNoRawSecretsInTheDatabase(t *testing.T) {
 	b.Callback(b.Authorize(authURL, cptest.Alice.Subject))
 	session := b.Jar[auth.SessionCookie]
 	_, tenant, _ := b.Me()
-	a := h.NewAgent("192.0.2.4")
+	a := h.NewEngine("192.0.2.4")
 	s := a.Start()
 	b.Approve(s.UserCode, tenant, nil)
 	ex := a.Approved(s.DeviceCode)

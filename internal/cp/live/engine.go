@@ -50,8 +50,8 @@ func negotiate(offered []int) (int, bool) {
 	return best, best > 0
 }
 
-// agentSession is one authenticated control connection.
-type agentSession struct {
+// engineSession is one authenticated control connection.
+type engineSession struct {
 	p          *peer
 	machineID  string
 	tenantID   string
@@ -59,29 +59,29 @@ type agentSession struct {
 	msgs       *ratelimit.Window
 
 	mu       sync.Mutex
-	isRouted bool // hello_ack sent: the CP may route to it (agent notes M.1)
+	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
 	epochV   uint64
 }
 
-func (a *agentSession) setRouted() {
+func (a *engineSession) setRouted() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.isRouted = true
 }
 
-func (a *agentSession) routable() bool {
+func (a *engineSession) routable() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.isRouted && !a.p.closed()
 }
 
-func (a *agentSession) epoch() uint64 {
+func (a *engineSession) epoch() uint64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.epochV
 }
 
-func (a *agentSession) setEpoch(e uint64) {
+func (a *engineSession) setEpoch(e uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if e > a.epochV {
@@ -89,18 +89,18 @@ func (a *agentSession) setEpoch(e uint64) {
 	}
 }
 
-var agentUpgrader = websocket.Upgrader{
+var engineUpgrader = websocket.Upgrader{
 	ReadBufferSize: 4096, WriteBufferSize: 4096,
-	// Agents send no Origin; a browser always does. Refusing any Origin
+	// Engines send no Origin; a browser always does. Refusing any Origin
 	// keeps pages out of the control channel entirely.
 	CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
-// agentControl is GET /v1/agent/control: ADR-0002 §7.1, ADR-0004 §9.
+// engineControl is GET /v1/agent/control: ADR-0002 §7.1, ADR-0004 §9.
 // Handshakes are limited per address (/64), per wider network (/24, /48)
 // and in all, so that sockets which never authenticate cannot pile up
 // (review control-live 1, S2).
-func (h *Hub) agentControl(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	now := time.Now()
 	if !h.authsNet.Allow(netKey, now) || !h.authsWide.Allow(httpx.Network(ip, 24, 48), now) {
@@ -112,7 +112,7 @@ func (h *Hub) agentControl(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	ws, err := agentUpgrader.Upgrade(w, r, nil)
+	ws, err := engineUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		h.handshakes.Add(-1)
 		return // the upgrader answered
@@ -132,7 +132,7 @@ func (h *Hub) agentControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.detach(a)
-	h.serveAgent(r.Context(), a)
+	h.serveEngine(r.Context(), a)
 }
 
 type closeErr struct {
@@ -164,7 +164,7 @@ func fail(p *peer, err error, authCode int) error {
 // registered, superseding any other of the machine, and routable. Nothing
 // before hello_ack registers it, so a session that never acks cannot
 // evict the live one (review control-live 1, S3).
-func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSession, error) {
+func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSession, error) {
 	total := time.AfterFunc(h.t.AuthTotal, func() { p.close(wire.CloseAuthFailed, "handshake took too long") })
 	defer total.Stop()
 	challenge := token.Random32()
@@ -226,7 +226,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 		h.audit(ctx, audit.Event{Type: audit.MachineCloneAlert, MachineID: m.ID, TenantID: m.TenantID,
 			ClientIP: ip, Reason: "continuity"})
 	}
-	a := &agentSession{p: p, machineID: m.ID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
+	a := &engineSession{p: p, machineID: m.ID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
 		msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
@@ -234,7 +234,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 	}
 	p.send(&wire.AuthOK{Envelope: env(), ContinuityNext: protocol.EncodeBase64URL(next), PermitAnchors: anchors})
 
-	// 5-6. Until continuity.ack, every other agent message is dropped
+	// 5-6. Until continuity.ack, every other engine message is dropped
 	//      (App. B R2-7); a session that does not ack in time is closed.
 	deadline := time.Now().Add(h.t.AckDeadline)
 	for {
@@ -275,13 +275,13 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 		return nil, errRefused // AuthTotal ran out
 	}
 	// The resource-origin configuration rides here, on the authenticated
-	// channel: the agent needs it for the Origin rule (ADR-0003 §6.2), and
+	// channel: the engine needs it for the Origin rule (ADR-0003 §6.2), and
 	// enrollment does not carry it (ADR-0002 implementation notes, N1).
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.keepalive = true // authenticated: its pings keep it open from now on
-	// The agent's version, display text only (the dashboard shows it).
-	if err := h.db.RecordHello(ctx, m.ID, hello.AgentVersion, h.now()); err != nil {
+	// The engine's version, display text only (the dashboard shows it).
+	if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
 	h.attach(ctx, a)
@@ -293,12 +293,12 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 // first (S5), then its connections' leases are extended at once, since
 // the gap may have used most of a lease (S1). If another session of the
 // machine was live, it is pinged: an answer within the window means two
-// live agents share the key (machine.duplicate_session); either way the
+// live engines share the key (machine.duplicate_session); either way the
 // older one is closed with 4009 and the newer kept (§7.2).
-func (h *Hub) attach(ctx context.Context, a *agentSession) {
+func (h *Hub) attach(ctx context.Context, a *engineSession) {
 	h.mu.Lock()
-	old := h.agents[a.machineID]
-	h.agents[a.machineID] = a
+	old := h.engines[a.machineID]
+	h.engines[a.machineID] = a
 	a.setRouted()
 	var ids []string
 	for _, r := range h.pending[a.machineID] {
@@ -327,15 +327,15 @@ func (h *Hub) attach(ctx context.Context, a *agentSession) {
 // them (S1). Only those still in their handshake end, since the handshake
 // needs the signaling path that just closed: their browsers get
 // connection.error and their permits are revoked when the machine is back.
-func (h *Hub) detach(a *agentSession) {
+func (h *Hub) detach(a *engineSession) {
 	a.p.close(wire.CloseReauth, "session ended")
 	a.p.drain()
 	h.mu.Lock()
-	if h.agents[a.machineID] == a {
-		delete(h.agents, a.machineID)
+	if h.engines[a.machineID] == a {
+		delete(h.engines, a.machineID)
 	}
 	var cut []*conn
-	if h.agents[a.machineID] == nil {
+	if h.engines[a.machineID] == nil {
 		for cid, c := range h.conns {
 			if c.machineID == a.machineID && c.browser != nil && !c.established {
 				delete(h.conns, cid)
@@ -355,7 +355,7 @@ func (h *Hub) detach(a *agentSession) {
 	}
 }
 
-func (h *Hub) serveAgent(ctx context.Context, a *agentSession) {
+func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 	end := time.AfterFunc(h.t.SessionMax, func() { a.p.close(wire.CloseReauth, "session limit") })
 	defer end.Stop()
 	for {
@@ -370,7 +370,7 @@ func (h *Hub) serveAgent(ctx context.Context, a *agentSession) {
 			a.p.close(wire.CloseProtocol, "message rate")
 			return
 		}
-		if !h.agentMessage(ctx, a, v) {
+		if !h.engineMessage(ctx, a, v) {
 			a.p.close(wire.CloseProtocol, "unexpected message")
 			return
 		}
@@ -379,7 +379,7 @@ func (h *Hub) serveAgent(ctx context.Context, a *agentSession) {
 
 // ownConn returns the connection cid if it was assigned to a's machine
 // (ADR-0002 §9, N-24); anything else is dropped by the caller.
-func (h *Hub) ownConn(a *agentSession, cid string) *conn {
+func (h *Hub) ownConn(a *engineSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
@@ -389,8 +389,8 @@ func (h *Hub) ownConn(a *agentSession, cid string) *conn {
 	return c
 }
 
-// agentMessage handles one message; false closes the session (4002).
-func (h *Hub) agentMessage(ctx context.Context, a *agentSession, v any) bool {
+// engineMessage handles one message; false closes the session (4002).
+func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	switch m := v.(type) {
 	case *wire.Heartbeat, *wire.ContinuityAck:
 	case *wire.Disconnect:
@@ -406,7 +406,7 @@ func (h *Hub) agentMessage(ctx context.Context, a *agentSession, v any) bool {
 			c.browser.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.agentICE, MaxICEPerCID) {
+		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.engineICE, MaxICEPerCID) {
 			c.browser.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.AgentConnectionError:

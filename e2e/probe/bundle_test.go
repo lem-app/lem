@@ -414,7 +414,7 @@ func TestBundleTerminator(t *testing.T) {
 }
 
 // TestBundleTerminatorIdle: a WebSocket through the terminator stays open
-// past 90 s of silence (agents' control channels and signaling sockets).
+// past 90 s of silence (engines' control channels and signaling sockets).
 // A read is pending throughout, so a terminator that closes the socket
 // earlier (nginx's default proxy_read_timeout, 60 s) fails the test when it
 // does, not at 95 s.
@@ -884,12 +884,12 @@ func TestBundleRestored(t *testing.T) {
 		sig := b.Signal()
 		defer sig.Close()
 		var lastErr error
-		// The agent may take a few seconds to send its inventory again.
+		// The engine may take a few seconds to send its inventory again.
 		deadline := time.Now().Add(90 * time.Second)
 		for time.Now().Before(deadline) {
 			// A name per attempt: machine a's terminals outlive the restores
 			// (every run of this check, and an attempt whose result was lost,
-			// leaves one holding its name), and the agent refuses a taken
+			// leaves one holding its name), and the engine refuses a taken
 			// name (name_taken), which is not what this check is about.
 			r, st, code := sig.Operation(w.Machines["a"], TerminalCreate(w.Machines["a"], "restored-"+ULID()[20:]))
 			if r != nil && r.State == "succeeded" && r.Target != nil {
@@ -916,13 +916,13 @@ func TestBundleRestored(t *testing.T) {
 			}
 			what := fmt.Sprintf("%+v", r)
 			if r != nil && r.Error != nil {
-				// The agent's code names the cause (not_found below the epoch).
+				// The engine's code names the cause (not_found below the epoch).
 				what = r.State + ", " + r.Error.Code + ": " + r.Error.Message
 			}
 			lastErr = fmt.Errorf("terminal.create: %s (%d %s)", what, st, code)
 			time.Sleep(3 * time.Second)
 		}
-		t.Fatalf("SECURE: no terminal on machine a after the restore (the agent refuses permits below the epoch it has seen: raise-epochs): %v", lastErr)
+		t.Fatalf("SECURE: no terminal on machine a after the restore (the engine refuses permits below the epoch it has seen: raise-epochs): %v", lastErr)
 	})
 	t.Run("allowlist", func(t *testing.T) {
 		c := NewBrowser(t, top)

@@ -112,7 +112,7 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
 }
 
 /** Asks scripts/e2e.sh to act on the topology (a fixed list: restart
- * a-agent, b-agent, edge-agent or control; stop or start a-agent, b-agent
+ * a-engine, b-engine, edge-engine or control; stop or start a-engine, b-engine
  * or control; reenrol b; udp-block or udp-open c, machine c's UDP out). */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   const dir = `${LOGS}/ctl`;
@@ -130,7 +130,7 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
 }
 
 /** Polls until both machines are listed active and online (after a restart
- * of the control plane or an agent, for the specs that follow). */
+ * of the control plane or an engine, for the specs that follow). */
 export async function bothOnline(page: Page, timeout = 120_000): Promise<void> {
   await expect
     .poll(async () => (await machines(page).catch(() => [])).filter((m) => m.status === 'active' && m.online).length, {
@@ -538,10 +538,10 @@ export async function seen(f: Frame, since = 0): Promise<Seen[]> {
   return (all as Seen[]).filter((s) => s.at >= since);
 }
 
-/** Admission lines the agent logged (one per SYN, by connection and resource). */
+/** Admission lines the engine logged (one per SYN, by connection and resource). */
 export function admissions(m: MachineName, since: number): { resource: string; action: string; outcome: string }[] {
   const out: { resource: string; action: string; outcome: string }[] = [];
-  for (const line of log(`${m}-agent.log`).split('\n')) {
+  for (const line of log(`${m}-engine.log`).split('\n')) {
     const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection \S+ permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
     if (!x || !x[1]) continue;
     const at = Date.parse(x[1].replace(/\//g, '-').replace(' ', 'T') + 'Z');

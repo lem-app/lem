@@ -48,22 +48,22 @@ func listedAs(t *testing.T, b *cptest.Browser, what string, ok func(wire.Machine
 	}
 }
 
-// The machine list carries the agent version of each machine's last
+// The machine list carries the engine version of each machine's last
 // hello: absent before one, kept while the machine is offline, replaced by
 // the next hello, and in its owner's list only.
-func TestMachineListAgentVersion(t *testing.T) {
+func TestMachineListEngineVersion(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	alice, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-	m := cptest.EnrollMachine(t, alice, h.NewAgent("192.0.2.10"))
+	m := cptest.EnrollMachine(t, alice, h.NewEngine("192.0.2.10"))
 
-	if ms := machinesOf(t, alice); len(ms) != 1 || ms[0].AgentVersion != "" {
+	if ms := machinesOf(t, alice); len(ms) != 1 || ms[0].EngineVersion != "" {
 		t.Fatalf("before any hello: %+v", ms)
 	}
-	m.AgentVersion = "lem-0.1.3"
+	m.EngineVersion = "lem-0.1.3"
 	ctl := m.Connect(t, h)
 	listedAs(t, alice, "after the hello", func(s wire.MachineSummary) bool {
-		return s.Online && s.AgentVersion == "lem-0.1.3"
+		return s.Online && s.EngineVersion == "lem-0.1.3"
 	})
 
 	// Another tenant's list carries neither the machine nor its version.
@@ -76,21 +76,21 @@ func TestMachineListAgentVersion(t *testing.T) {
 	// Offline, the machine still shows the version it last said.
 	ctl.Close()
 	listedAs(t, alice, "offline", func(s wire.MachineSummary) bool {
-		return !s.Online && s.AgentVersion == "lem-0.1.3"
+		return !s.Online && s.EngineVersion == "lem-0.1.3"
 	})
 
 	// The next hello's version replaces it.
-	m.AgentVersion = "lem-0.1.4"
+	m.EngineVersion = "lem-0.1.4"
 	ctl = m.Connect(t, h)
 	defer ctl.Close()
 	listedAs(t, alice, "after an update", func(s wire.MachineSummary) bool {
-		return s.Online && s.AgentVersion == "lem-0.1.4"
+		return s.Online && s.EngineVersion == "lem-0.1.4"
 	})
 }
 
 // me.response names the release this control plane was built as, and
 // nothing for any other build.
-func TestMeLatestAgentVersion(t *testing.T) {
+func TestMeLatestEngineVersion(t *testing.T) {
 	for _, c := range []struct{ version, want string }{
 		{"0.1.4", "v0.1.4"},
 		{"12.0.345", "v12.0.345"},
@@ -103,20 +103,20 @@ func TestMeLatestAgentVersion(t *testing.T) {
 		{"0.1", ""},
 		{"0.1.4\n", ""},
 	} {
-		if got := server.LatestAgentVersion(c.version); got != c.want {
-			t.Errorf("LatestAgentVersion(%q) = %q, want %q", c.version, got, c.want)
+		if got := server.LatestEngineVersion(c.version); got != c.want {
+			t.Errorf("LatestEngineVersion(%q) = %q, want %q", c.version, got, c.want)
 		}
 	}
 
 	h := cptest.New(t, func(s *cptest.Setup) { s.Server.Version = "0.1.4" })
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	if me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response"); me.LatestAgentVersion != "v0.1.4" {
+	if me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response"); me.LatestEngineVersion != "v0.1.4" {
 		t.Fatalf("a release build: %+v", me)
 	}
 	dev := cptest.New(t, func(s *cptest.Setup) { s.Server.Version = "dev" })
 	b, _, _ = signedIn(t, dev, "idp", cptest.Alice.Subject)
 	r := b.Do(http.MethodGet, "/v1/me", nil)
-	if me := cptest.Body[wire.MeResponse](t, r, "me.response"); me.LatestAgentVersion != "" ||
+	if me := cptest.Body[wire.MeResponse](t, r, "me.response"); me.LatestEngineVersion != "" ||
 		bytes.Contains(r.Body, []byte("latest_agent_version")) {
 		t.Fatalf("a development build: %s", r.Body)
 	}

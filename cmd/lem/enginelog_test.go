@@ -26,13 +26,13 @@ import (
 	"time"
 )
 
-// testLog is an agentLog whose redirect writes a marker into the file it
-// is handed, the way dup2 would make it the agent's stderr.
-func testLog(t *testing.T, max int64) (*agentLog, string, *int) {
+// testLog is an engineLog whose redirect writes a marker into the file it
+// is handed, the way dup2 would make it the engine's stderr.
+func testLog(t *testing.T, max int64) (*engineLog, string, *int) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "agent.log")
 	opens := 0
-	l, err := newAgentLog(path, func(f *os.File) error {
+	l, err := newEngineLog(path, func(f *os.File) error {
 		opens++
 		_, err := f.WriteString("opened\n")
 		return err
@@ -53,18 +53,18 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestAgentLogPath(t *testing.T) {
+func TestEngineLogPath(t *testing.T) {
 	for _, p := range []string{"", "agent.log", "./agent.log", "/a/../agent.log", "/a//agent.log", "/a/agent.log/"} {
-		if _, err := newAgentLog(p, nil); err == nil {
+		if _, err := newEngineLog(p, nil); err == nil {
 			t.Errorf("accepted %q", p)
 		}
 	}
-	if l, err := newAgentLog("/Users/u/.local/state/lem/agent.log", nil); err != nil || l.max != 8<<20 {
+	if l, err := newEngineLog("/Users/u/.local/state/lem/agent.log", nil); err != nil || l.max != 8<<20 {
 		t.Fatalf("%+v %v", l, err)
 	}
 }
 
-func TestAgentLogStartAndRotation(t *testing.T) {
+func TestEngineLogStartAndRotation(t *testing.T) {
 	l, path, opens := testLog(t, 16)
 	// Start, no file: created 0600 and opened.
 	if err := l.check(true); err != nil {
@@ -105,7 +105,7 @@ func TestAgentLogStartAndRotation(t *testing.T) {
 	if m, _ := filepath.Glob(path + ".*"); len(m) != 1 {
 		t.Fatalf("files: %v", m)
 	}
-	// Removed under the agent: the hourly check opens a new one.
+	// Removed under the engine: the hourly check opens a new one.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +128,8 @@ func TestAgentLogStartAndRotation(t *testing.T) {
 // SECURE (review macos-runtime-1 N4): a log file that is not this user's
 // is refused, and nothing is written to it. A real file of another user
 // needs root to make; here the required owner is moved instead, and the
-// macOS job does it with a real second user (agentlog_darwin_test.go).
-func TestSECUREAgentLogRefusesAnotherUsersFile(t *testing.T) {
+// macOS job does it with a real second user (enginelog_darwin_test.go).
+func TestSECUREEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	l, path, opens := testLog(t, 1<<20)
 	if err := os.WriteFile(path, []byte("theirs\n"), 0o666); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestSECUREAgentLogRefusesAnotherUsersFile(t *testing.T) {
 
 // Nothing at the path is followed or blocked on: a symlink and a FIFO are
 // refused, and neither the symlink's target nor .1 is touched.
-func TestAgentLogRefusesNonRegular(t *testing.T) {
+func TestEngineLogRefusesNonRegular(t *testing.T) {
 	l, path, opens := testLog(t, 4)
 	target := filepath.Join(filepath.Dir(path), "elsewhere")
 	if err := os.WriteFile(target, []byte(strings.Repeat("t", 100)), 0o600); err != nil {
@@ -196,7 +196,7 @@ func TestAgentLogRefusesNonRegular(t *testing.T) {
 
 // The hourly check reports what fails (here: the file is gone and its
 // directory refuses a new one) and stops with its context.
-func TestAgentLogRunReportsAndStops(t *testing.T) {
+func TestEngineLogRunReportsAndStops(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root creates through any mode")
 	}

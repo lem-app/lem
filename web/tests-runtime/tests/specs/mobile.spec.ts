@@ -17,8 +17,8 @@
 // font that fits 80 columns, pinch to size it (kept across a reload), and a
 // one-finger drag that scrolls what is under it: the program's wheel reports
 // while it tracks the mouse, xterm's scrollback in the normal screen, and in
-// the alternate screen with no tracking (tmux's, as the agent attaches) a
-// scroll for the agent to hand tmux. The fake shell's "mouse", "lines" and
+// the alternate screen with no tracking (tmux's, as the engine attaches) a
+// scroll for the engine to hand tmux. The fake shell's "mouse", "lines" and
 // "alt" commands set those states up.
 //
 // Touch is driven through CDP's Input.dispatchTouchEvent on Chromium (real
@@ -293,10 +293,10 @@ test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback,
   await finger.drag({ x, y: g.top + 20.5 * ch }, { x, y: g.top + 2.5 * ch }, { steps: 20 });
   await expect(f.locator('.xterm-rows')).toContainText('line-200');
   expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
-  expect(termA(await hostLog('scroll'), t), 'the normal screen is xterm\'s, not the agent\'s').toEqual([]);
+  expect(termA(await hostLog('scroll'), t), 'the normal screen is xterm\'s, not the engine\'s').toEqual([]);
 });
 
-test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the agent to scroll; typing first returns to the live screen', async ({ page, browserName }) => {
+test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the engine to scroll; typing first returns to the live screen', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   const g = await grid(f);
@@ -312,7 +312,7 @@ test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the a
   if (browserName === 'chromium') expect((await lines()).length).toBeLessThan(6);
   expect(JSON.stringify(await typedSince(t)), 'the drag sent cursor keys or a report').toBe('""');
 
-  // Back down 2: the agent is told -2.
+  // Back down 2: the engine is told -2.
   t = Date.now();
   await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
   await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(-2);

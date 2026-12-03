@@ -26,14 +26,14 @@ import (
 	"time"
 )
 
-// agentLog is the agent's own log file where no journal keeps one: on
-// darwin the agent plist names it in LEM_LOG_FILE (agentlog_darwin.go),
+// engineLog is the engine's own log file where no journal keeps one: on
+// darwin the engine plist names it in LEM_LOG_FILE (enginelog_darwin.go),
 // because launchd never rotates a StandardErrorPath (ADR-0008 §6.2). The
 // file becomes fds 1 and 2 (redirect), so a Go panic lands there too. It
 // is renamed to <path>.1, replacing the previous one, once it is past max:
 // checked at start and hourly. This file is the platform-free part, which
 // the Linux lanes test.
-type agentLog struct {
+type engineLog struct {
 	path     string
 	max      int64
 	redirect func(*os.File) error
@@ -41,21 +41,21 @@ type agentLog struct {
 }
 
 const (
-	agentLogMax   = 8 << 20 // 8 MiB
-	agentLogEvery = time.Hour
+	engineLogMax   = 8 << 20 // 8 MiB
+	engineLogEvery = time.Hour
 )
 
-func newAgentLog(path string, redirect func(*os.File) error) (*agentLog, error) {
+func newEngineLog(path string, redirect func(*os.File) error) (*engineLog, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("log file %q is not a clean absolute path", path)
 	}
-	return &agentLog{path: path, max: agentLogMax, redirect: redirect, uid: os.Geteuid()}, nil
+	return &engineLog{path: path, max: engineLogMax, redirect: redirect, uid: os.Geteuid()}, nil
 }
 
 // check rotates the file when it is past max, and opens it when start is
 // set, when it was rotated, or when it is gone (someone removed it).
 // Otherwise the open file is kept. Only a regular file is rotated.
-func (l *agentLog) check(start bool) error {
+func (l *engineLog) check(start bool) error {
 	fi, err := os.Lstat(l.path)
 	switch {
 	case err == nil && fi.Mode().IsRegular() && fi.Size() > l.max:
@@ -73,7 +73,7 @@ func (l *agentLog) check(start bool) error {
 // open opens the file for appending, mode 0600, and hands it to redirect.
 // A symlink, a FIFO or another user's file is refused: the path is in the
 // user's own state directory, but nothing there is followed.
-func (l *agentLog) open() error {
+func (l *engineLog) open() error {
 	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
@@ -97,7 +97,7 @@ func (l *agentLog) open() error {
 
 // run checks the file every interval until ctx ends; report gets each
 // failure (it writes to the log, which is still the previous file).
-func (l *agentLog) run(ctx context.Context, every time.Duration, report func(error)) {
+func (l *engineLog) run(ctx context.Context, every time.Duration, report func(error)) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {

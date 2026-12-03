@@ -25,7 +25,7 @@
 #                        browsers (.30) or the probe (.31): no direct path.
 #   nat.sh route         run once in machine c's network namespace: its
 #                        default route is the router.
-#   nat.sh udp blocked   no UDP from the LAN but DNS to dns-agent: the
+#   nat.sh udp blocked   no UDP from the LAN but DNS to dns-engine: the
 #                        machine reaches coturn over TCP (turns: on 443)
 #                        only, as a network that lets only TCP out does.
 #   nat.sh udp open      UDP out again (the default).

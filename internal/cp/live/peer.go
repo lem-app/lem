@@ -52,7 +52,7 @@ type peer struct {
 	wmu     sync.Mutex
 	pong    chan struct{}
 	// keepalive lets the other end's pings push the read deadline back.
-	// It is off for the agent until hello_ack (review control-live 1, S2:
+	// It is off for the engine until hello_ack (review control-live 1, S2:
 	// pings must not hold an unauthenticated socket open). Only the
 	// reading goroutine touches it.
 	keepalive bool
@@ -218,7 +218,7 @@ func (p *peer) ping(wait time.Duration) bool {
 
 // read returns the next message, decoded strictly, within the deadline
 // (0: none). With keepalive, pings from the other end extend the deadline
-// (the agent pings every 30 s); without it the deadline is absolute.
+// (the engine pings every 30 s); without it the deadline is absolute.
 func (p *peer) read(deadline time.Duration) (any, error) {
 	if p.closed() {
 		deadline = closeWait // only the other end's close frame is still awaited

@@ -179,7 +179,7 @@ func TestOriginRuleMethodOverride(t *testing.T) {
 
 // The Origin rule on WebSocket upgrades: a gorilla upgrader with its
 // default same-origin CheckOrigin accepts the app's own origin through
-// the agent; a foreign or null Origin is refused before the dial.
+// the engine; a foreign or null Origin is refused before the dial.
 func TestOriginRuleWebSocket(t *testing.T) {
 	var hits atomic.Int32
 	up := websocket.Upgrader{} // default CheckOrigin: Origin host must equal Host

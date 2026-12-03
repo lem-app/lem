@@ -29,9 +29,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Migration 10 gives every existing machine an empty agent version and
+// Migration 10 gives every existing machine an empty engine version and
 // changes nothing else of it; a hello's version is kept across a restart.
-func TestMigration10AgentVersion(t *testing.T) {
+func TestMigration10EngineVersion(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
 	steps := store.Migrations()
@@ -61,7 +61,7 @@ func TestMigration10AgentVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.AgentVersion != "" || m.Alias != "box" || m.KeyVersion != 3 || m.LastSeenAt == nil || m.LastSeenAt.Unix() != 2000 {
+	if m.EngineVersion != "" || m.Alias != "box" || m.KeyVersion != 3 || m.LastSeenAt == nil || m.LastSeenAt.Unix() != 2000 {
 		t.Fatalf("after migration 10: %+v", m)
 	}
 
@@ -76,21 +76,21 @@ func TestMigration10AgentVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ms) != 1 || ms[0].AgentVersion != "lem-0.1.3" || ms[0].LastSeenAt == nil || ms[0].LastSeenAt.Unix() != 3000 {
+	if len(ms) != 1 || ms[0].EngineVersion != "lem-0.1.3" || ms[0].LastSeenAt == nil || ms[0].LastSeenAt.Unix() != 3000 {
 		t.Fatalf("after a restart: %+v", ms)
 	}
 	// A later hello replaces it.
 	if err := db.RecordHello(ctx, "m_1", "lem-0.1.4", time.Unix(4000, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := db.MachineByID(ctx, "m_1"); err != nil || m.AgentVersion != "lem-0.1.4" {
+	if m, err := db.MachineByID(ctx, "m_1"); err != nil || m.EngineVersion != "lem-0.1.4" {
 		t.Fatalf("second hello: %+v %v", m, err)
 	}
 }
 
-// A re-key forgets the old key's agent version: the new key's agent has
+// A re-key forgets the old key's engine version: the new key's engine has
 // not said hello yet.
-func TestRekeyClearsAgentVersion(t *testing.T) {
+func TestRekeyClearsEngineVersion(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -122,7 +122,7 @@ func TestRekeyClearsAgentVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if re.ID != m.ID || re.KeyVersion != 2 || re.AgentVersion != "" {
+	if re.ID != m.ID || re.KeyVersion != 2 || re.EngineVersion != "" {
 		t.Fatalf("re-keyed: %+v", re)
 	}
 }

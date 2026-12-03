@@ -93,7 +93,7 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 
 // intake stores a snapshot and acknowledges its seq. The ack carries seq
 // and nothing else (ADR-0004 §6.3: inventory flows one way).
-func (h *Hub) intake(ctx context.Context, a *agentSession, snap *wire.InventorySnapshot) {
+func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
 	var prev *store.Inventory
 	inv, err := h.db.InventoryOf(ctx, a.machineID)
 	switch {

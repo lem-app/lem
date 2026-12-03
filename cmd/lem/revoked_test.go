@@ -42,10 +42,10 @@ func bootouts(t *testing.T, err error) *[]string {
 }
 
 // F9 (owner's checks 2026-12-01), through lem agent run itself: the
-// revoked agent boots its own job out only on exit status 3, only when
-// launchd started it as the installer's agent label, and only with the
+// revoked engine boots its own job out only on exit status 3, only when
+// launchd started it as the installer's engine label, and only with the
 // revoked record on disk; it records first that it stopped itself.
-func TestRevokedAgentBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
+func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 	path := stateHome(t)
 	l := layoutFrom(environment())
 	if err := os.MkdirAll(l.Lib(), 0o700); err != nil {
@@ -58,7 +58,7 @@ func TestRevokedAgentBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 	calls := bootouts(t, nil)
 
 	// Not revoked (not enrolled: exit 1), under the label: nothing.
-	t.Setenv("XPC_SERVICE_NAME", install.AgentLabel)
+	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
 	if code, _, _ := lem(t, "agent", "run"); code == exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
 	}
@@ -66,15 +66,15 @@ func TestRevokedAgentBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Revoked, but not launchd's gg.lem.agent (run by hand, another job).
-	for _, v := range []string{"", "0", "application.com.apple.Terminal.1", install.AgentLabel + ".x"} {
+	for _, v := range []string{"", "0", "application.com.apple.Terminal.1", install.EngineLabel + ".x"} {
 		t.Setenv("XPC_SERVICE_NAME", v)
 		if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
 			t.Fatalf("XPC_SERVICE_NAME=%q: exit %d, bootouts %q", v, code, *calls)
 		}
 	}
 	// Revoked, launchd's gg.lem.agent: one bootout of that label, marker first.
-	t.Setenv("XPC_SERVICE_NAME", install.AgentLabel)
-	if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || !slices.Equal(*calls, []string{install.AgentLabel}) || !install.StoppedItself(l) {
+	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
+	if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || !slices.Equal(*calls, []string{install.EngineLabel}) || !install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
 	}
 }
@@ -82,7 +82,7 @@ func TestRevokedAgentBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 // N4: a failed bootout leaves no marker (the job is still loaded), and
 // without the revoked record there is no bootout at all: launchd's
 // respawning is what the health check reads then.
-func TestRevokedAgentKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
+func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	path := stateHome(t)
 	l := layoutFrom(environment())
 	if err := os.MkdirAll(l.Lib(), 0o700); err != nil {
@@ -95,7 +95,7 @@ func TestRevokedAgentKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	if err := d.MarkRevoked(); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XPC_SERVICE_NAME", install.AgentLabel)
+	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
 	calls := bootouts(t, errors.New("launchctl failed"))
 	if code, _, stderr := lem(t, "agent", "run"); code != exitRevoked || len(*calls) != 1 || install.StoppedItself(l) || !strings.Contains(stderr, "keeps restarting") {
 		t.Fatalf("exit %d, bootouts %q, marker %v, stderr %q", code, *calls, install.StoppedItself(l), stderr)
@@ -122,7 +122,7 @@ func TestRevokedAgentKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	}
 }
 
-// S2: after re-enrolment, lem enroll starts a job the revoked agent booted
+// S2: after re-enrolment, lem enroll starts a job the revoked engine booted
 // out itself, and leaves alone one that is off without the marker (the
 // user turned Lem off in Login Items, F7).
 func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
@@ -133,14 +133,14 @@ func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(l.UnitDir(), install.AgentLabel+".plist"), []byte("<plist/>"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(l.UnitDir(), install.EngineLabel+".plist"), []byte("<plist/>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var started int
 	var startErr error
-	saved := startAgentJob
-	t.Cleanup(func() { startAgentJob = saved })
-	startAgentJob = func(install.Layout) error { started++; return startErr }
+	saved := startEngineJob
+	t.Cleanup(func() { startEngineJob = saved })
+	startEngineJob = func(install.Layout) error { started++; return startErr }
 
 	// Off without the marker: not started.
 	if out := afterEnroll(l); started != 0 || strings.HasPrefix(out, "Started") {

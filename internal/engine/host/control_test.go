@@ -59,9 +59,9 @@ func TestContinuityTokenIsDurableBeforeTheAck(t *testing.T) {
 	}
 }
 
-// No durable write, no ack: with the state directory unwritable the agent
+// No durable write, no ack: with the state directory unwritable the engine
 // never acknowledges, the CP's cur stays valid, and once the directory is
-// writable again the agent authenticates with no clone alert.
+// writable again the engine authenticates with no clone alert.
 func TestNoAckWithoutADurableWrite(t *testing.T) {
 	acks := make(chan struct{}, 8)
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) {
@@ -91,7 +91,7 @@ func TestNoAckWithoutADurableWrite(t *testing.T) {
 	}
 }
 
-// N-11 (the misfire test, agent half): the agent persisted the token, its
+// N-11 (the misfire test, engine half): the engine persisted the token, its
 // ack was lost, it reconnects with the pending token: no alert.
 func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.dropAck = true }})
@@ -107,7 +107,7 @@ func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 
 // N-11 (clone half): a copy of the state directory authenticates and acks
 // while the original is offline; the original then returns with the
-// superseded token and the CP raises its alert. The agent's part is that
+// superseded token and the CP raises its alert. The engine's part is that
 // each rotation is persisted and the latest token is what it presents.
 func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
@@ -144,7 +144,7 @@ func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 	}
 }
 
-// ADR-0004 §9: a hello_ack naming a version the agent did not offer is
+// ADR-0004 §9: a hello_ack naming a version the engine did not offer is
 // answered with 4003, and a 4003 session never resets the backoff.
 func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond,
@@ -169,7 +169,7 @@ func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 // ADR-0004 §9 and the contract: anything refused (oversize, malformed,
 // unknown type or member, another v, binary, a message the CP never
 // sends) closes the session with disconnect{4002} and close 4002, and the
-// agent reconnects.
+// engine reconnects.
 func TestProtocolViolationsClose4002(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	bigPermit := "a." + strings.Repeat("b", 16300) + ".c"
@@ -187,7 +187,7 @@ func TestProtocolViolationsClose4002(t *testing.T) {
 		"other v":                  {websocket.TextMessage, []byte(`{"v":2,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `"}`)},
 		"duplicate member":         {websocket.TextMessage, []byte(`{"v":1,"type":"lease.extend","id":"01J00000000000000000000000","cid":"` + rand16() + `","CID":"x"}`)},
 		"binary":                   {websocket.BinaryMessage, []byte(`{"v":1,"type":"heartbeat","id":"01J00000000000000000000000","ts":1}`)},
-		"agent-only type":          {websocket.TextMessage, mustEncode(t, &wire.Hello{Envelope: env(), AgentVersion: "x", Proto: []int{1}, MachineID: "m", StateID: rand16(), Capabilities: []wire.Capability{}})},
+		"engine-only type":         {websocket.TextMessage, mustEncode(t, &wire.Hello{Envelope: env(), EngineVersion: "x", Proto: []int{1}, MachineID: "m", StateID: rand16(), Capabilities: []wire.Capability{}})},
 		"challenge mid-session":    {websocket.TextMessage, mustEncode(t, &wire.AuthChallenge{Envelope: env(), Challenge: protocol.EncodeBase64URL(rand32())})},
 	}
 	if len(cases["connection.request 17KiB"].msg) <= protocol.MaxConnectionRequestBytes {

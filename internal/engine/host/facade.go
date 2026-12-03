@@ -31,7 +31,7 @@ import (
 
 // Resources is what the transport needs from the resource side (ADR-0004
 // §4, §6.3, §8, §9): terminals, app routes, durable state and operations
-// live behind it. In the agent it is the resources.Manager (FromManager);
+// live behind it. In the engine it is the resources.Manager (FromManager);
 // this package's tests use a fake.
 //
 // The transport authenticates, verifies permits and runs its own first
@@ -132,7 +132,7 @@ const (
 	StreamWebSocket StreamType = "websocket"
 )
 
-// FromManager is the agent's Resources: the resource side's façade.
+// FromManager is the engine's Resources: the resource side's façade.
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
 
 type managerResources struct{ m *resources.Manager }

@@ -31,11 +31,11 @@ const EnrollmentFile = "enrollment.json"
 
 const enrollmentSchema = 1
 
-// EnrollmentSchema is the enrollment.json schema this agent reads and
+// EnrollmentSchema is the enrollment.json schema this engine reads and
 // writes (ADR-0005 §8.3: the release manifest's `format enrollment N`).
 const EnrollmentSchema = enrollmentSchema
 
-// ErrNewerSchema is returned for a persisted file a newer agent wrote:
+// ErrNewerSchema is returned for a persisted file a newer engine wrote:
 // this binary does not read it and never rewrites it (ADR-0005 §8.3).
 // `lem agent run` exits with status 4 on it, which the unit does not
 // restart.
@@ -151,7 +151,7 @@ func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 }
 
 // SaveEnrollment writes enrollment.json durably (directory fsync
-// included). The continuity rule depends on it: the agent acknowledges a
+// included). The continuity rule depends on it: the engine acknowledges a
 // new continuity token only after this returns nil (ADR-0002 §7.1 step 6).
 func (d *Dir) SaveEnrollment(e *Enrollment) error {
 	e.Schema = enrollmentSchema
@@ -167,7 +167,7 @@ func (d *Dir) SaveEnrollment(e *Enrollment) error {
 
 // RevokedFile records that the control plane closed a session with 4010:
 // the owner removed the machine. Its presence alone is the record; the
-// agent refuses to start, and the machine must be enrolled again with a
+// engine refuses to start, and the machine must be enrolled again with a
 // fresh state directory.
 const RevokedFile = "revoked"
 

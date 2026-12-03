@@ -339,7 +339,7 @@ func TestWorkspaceForgedTabGainsNothing(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	a := h.NewBrowser()
 	a.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, a, h.NewAgent("192.0.2.10"))
+	m := cptest.EnrollMachine(t, a, h.NewEngine("192.0.2.10"))
 	ctl := m.Connect(t, h)
 	m.Snapshot(t, ctl, 1, cptest.Terminal(wsTerm))
 	if r := a.Connections(m.ID, wsTerm, "auto"); r.Status != http.StatusCreated {

@@ -179,7 +179,7 @@ func (s *Server) replacer() *strings.Replacer {
 const InstallScriptURL = "https://lem.gg/install.sh"
 
 // HostedOrigin is the control plane the installer enrols a machine to when
-// it is given no --cp (the agent's enroll.DefaultCPOrigin).
+// it is given no --cp (the engine's enroll.DefaultCPOrigin).
 const HostedOrigin = "https://app.lem.gg"
 
 // HostedSite is the hosted service's landing site, whose Terms and Privacy

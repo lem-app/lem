@@ -114,7 +114,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 			message: fmt.Sprintf("stream %d receive queue is full", st.id),
 		}
 	}
-	// Lem: and the session's and the agent's queued-bytes budgets, so a
+	// Lem: and the session's and the engine's queued-bytes budgets, so a
 	// window per stream cannot multiply without limit.
 	if !st.budgets.takeBytes(bytes, st.queuedBytes) {
 		return &streamReceiveError{code: BusyCode, message: BusyMessage}

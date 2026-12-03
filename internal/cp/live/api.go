@@ -76,7 +76,7 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.NotFound(w) // not on that machine: the same answer as an unknown machine
 		return
 	}
-	if h.agent(req.MachineID) == nil {
+	if h.engine(req.MachineID) == nil {
 		httpx.Problem(w, "unavailable")
 		return
 	}
@@ -230,7 +230,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	a := h.agent(req.MachineID)
+	a := h.engine(req.MachineID)
 	if a == nil {
 		httpx.Problem(w, "unavailable")
 		return
@@ -279,7 +279,7 @@ func (h *Hub) sessionLive(ctx context.Context, p auth.Principal) bool {
 }
 
 // addOp stores an operation's route, before the request is sent: the
-// agent may answer at once.
+// engine may answer at once.
 func (h *Hub) addOp(o *op) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -296,7 +296,7 @@ func (h *Hub) dropOp(o *op) {
 
 // capOps holds o's session to OpsPerSession routes once o was sent. The
 // route dropped is, in this order: the oldest resend (a route with an
-// older one for the same machine and key: the agent pushes its final
+// older one for the same machine and key: the engine pushes its final
 // result to the first); the oldest route of another operation than o's;
 // the oldest route. Never o. The dropped route's permit is revoked on the
 // host at once, since sign-out no longer finds it.
@@ -346,20 +346,20 @@ func (h *Hub) capOps(o *op) {
 	h.revokePermits(victim.machineID, []string{victim.jti})
 }
 
-// operationResult routes an agent's result by (machine, request_id) to the
+// operationResult routes an engine's result by (machine, request_id) to the
 // request, then to the sockets of the session that asked. reason goes to
 // the audit only and is never copied into anything relayed.
 //
 // Nothing is kept once relayed: a page that missed a result (its socket
-// was reconnecting, the agent's control session was down) resends the same
-// document under the same key, and the agent answers from its operation
+// was reconnecting, the engine's control session was down) resends the same
+// document under the same key, and the engine answers from its operation
 // log (ADR-0004 §3.4). A final result for a key therefore also ends the
 // session's other routes for that key on that machine, the resends. A
-// key-less final (a refusal before the agent read the key: every slot
+// key-less final (a refusal before the engine read the key: every slot
 // busy, a permit refused) speaks only for its own request: it ends only
 // its route, and is not relayed while another route for the key remains,
 // since that route carries the operation's outcome.
-func (h *Hub) operationResult(ctx context.Context, a *agentSession, m *wire.OperationResult) {
+func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.OperationResult) {
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
@@ -421,7 +421,7 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
-			Online: h.Online(m.ID), AgentVersion: m.AgentVersion}
+			Online: h.Online(m.ID), EngineVersion: m.EngineVersion}
 		if m.LastSeenAt != nil {
 			ms := m.LastSeenAt.UnixMilli()
 			s.LastSeen = &ms
@@ -466,7 +466,7 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 // §11): the owner removes a machine for good. The body is empty; a live
 // session suffices, with no step-up (ADR-0007 §3.3: containment stays one
 // click away); anyone but the owner gets the uniform not_found. Revoked, the machine's epoch is raised, its
-// connections end (the browsers get connection.closed revoked), its agent
+// connections end (the browsers get connection.closed revoked), its engine
 // is closed with 4010 and its key is refused from then on. A second
 // revoke answers 204 and changes nothing.
 func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {

@@ -402,6 +402,22 @@ is regenerated from it. **The entries above name paths as they were when written
 | `internal/engine/session/{access_test,control,flow,flow_test,session,session_test,video}.go`, `internal/engine/streamtype/shell.go`, `cmd/lem/main.go` | Import paths `github.com/lem-app/lem/internal/agent/X` → `github.com/lem-app/lem/internal/engine/X` (`git diff -M` of the commit). Nothing else. |
 | `internal/engine/auth/`, `bytestream/`, `protocol/` and the other `streamtype/` files | Moved with the directory; content unchanged (`status` still reports them `same`). |
 
+### `refactor: rename agent identifiers and comments to engine (Lem Engine rename, part A)`
+
+Reason: the same rename. The rule for imported files: rename only what Lem wrote in them (the
+identifiers Lem added and Lem's own comments); upstream-authored identifiers and comments are
+left alone, so upstream diffs stay readable. Every line below was Lem's (`scripts/fork-upstream.sh
+diff` shows each as an addition). No behaviour change.
+
+| Files | Change |
+|---|---|
+| `internal/engine/session/session.go` | Lem's field `Session.Agent` → `Session.Engine` (gofmt realigns the field block); its comment names `EngineMaxStreams`, `EngineMaxQueuedBytes` (renamed in the Lem file `limits.go`); `runStream`'s `budgets{… engine: s.Engine}`. |
+| `internal/engine/session/flow.go` | One Lem comment: "the engine's queued-bytes budgets". |
+| `cmd/lem/main.go` | `runAgent` → `runEngine`; the doc comment and two comments say "engine". |
+| `cmd/lem-control/main.go` | Two comments: "the engine control channel", "engines get 4000". |
+| `internal/control/web/connection.js` | Lem's comments on the Origin rule and hop-by-hop headers (lines 170, 582, 587, 875): "the engine". |
+| `internal/control/web/label-sw.js` | Lem's comments on the Origin rule and `Referer` (lines 18, 1090): "the engine". |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

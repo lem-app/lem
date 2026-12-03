@@ -28,14 +28,14 @@ import (
 	"testing"
 )
 
-// TestDarwinAgentLogHelper is the child of TestDarwinAgentLogTakesStdio:
+// TestDarwinEngineLogHelper is the child of TestDarwinEngineLogTakesStdio:
 // it does what lem agent run does first, then writes to stdout, logs to
 // stderr and panics.
-func TestDarwinAgentLogHelper(t *testing.T) {
-	if os.Getenv("LEM_TEST_AGENTLOG_CHILD") != "1" {
+func TestDarwinEngineLogHelper(t *testing.T) {
+	if os.Getenv("LEM_TEST_ENGINELOG_CHILD") != "1" {
 		t.Skip("helper process")
 	}
-	stop := startAgentLog(os.Stderr)
+	stop := startEngineLog(os.Stderr)
 	defer stop()
 	fmt.Println("child: to stdout")
 	log.New(os.Stderr, "lem: ", 0).Print("child: to stderr")
@@ -44,13 +44,13 @@ func TestDarwinAgentLogHelper(t *testing.T) {
 
 // With LEM_LOG_FILE set, stdout, stderr and a Go panic all land in the
 // file, and nothing reaches the original fds (launchd's /dev/null).
-func TestDarwinAgentLogTakesStdio(t *testing.T) {
+func TestDarwinEngineLogTakesStdio(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.log")
 	if err := os.WriteFile(path, []byte("earlier run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDarwinAgentLogHelper$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "LEM_TEST_AGENTLOG_CHILD=1", "LEM_LOG_FILE="+path)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDarwinEngineLogHelper$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "LEM_TEST_ENGINELOG_CHILD=1", "LEM_LOG_FILE="+path)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err == nil {
@@ -77,7 +77,7 @@ func TestDarwinAgentLogTakesStdio(t *testing.T) {
 // SECURE (review macos-runtime-1 N4): a log file of another user, even one
 // this user may write, is refused and left as it was. The macOS job's
 // second user owns it (sudo chown).
-func TestSECUREDarwinAgentLogRefusesAnotherUsersFile(t *testing.T) {
+func TestSECUREDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	other := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if other == "" {
 		if os.Getenv("LEM_TEST_REQUIRE_LIVE") == "1" {
@@ -96,7 +96,7 @@ func TestSECUREDarwinAgentLogRefusesAnotherUsersFile(t *testing.T) {
 		t.Fatalf("sudo chown %s: %v %s", other, err, out)
 	}
 	opens := 0
-	l, err := newAgentLog(path, func(*os.File) error { opens++; return nil })
+	l, err := newEngineLog(path, func(*os.File) error { opens++; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,13 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package state is the agent's durable state (ADR-0004 §8): one atomic,
+// Package state is the engine's durable state (ADR-0004 §8): one atomic,
 // 0600 state.json in a 0700 directory, holding resources, operations, the
 // inventory sequence, the policy epoch and revocations, and a 0600
 // journal.log beside it.
 //
 // The schema is read before anything else and a newer schema is never
-// rewritten or renamed: the agent runs degraded. A corrupt file is renamed
+// rewritten or renamed: the engine runs degraded. A corrupt file is renamed
 // aside and a fresh state with a new state_id begins. A row that fails
 // validation is quarantined: kept on disk byte for byte, not served.
 package state

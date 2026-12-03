@@ -111,7 +111,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	defer s.close()
 
-	for _, u := range []string{in.Layout.agentUnit(), in.Layout.tmuxUnit()} {
+	for _, u := range []string{in.Layout.engineUnit(), in.Layout.tmuxUnit()} {
 		if err := in.Systemd.DisableNow(ctx, u); err != nil {
 			if in.Layout.darwin() {
 				in.say("note: launchctl bootout %s: %v", u, err)
@@ -170,7 +170,7 @@ func (s *session) removeAll() (kept int, err error) {
 		}
 	}
 	for _, f := range []struct{ dir, name string }{
-		{l.UnitDir(), l.agentUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
+		{l.UnitDir(), l.engineUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
 	} {
 		d, err := openDir(f.dir)
 		if err != nil {
@@ -233,7 +233,7 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
-	// The agent's own marker (F9): it wrote it, so it has no recorded hash.
+	// The engine's own marker (F9): it wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
 			return kept, err

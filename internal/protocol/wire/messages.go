@@ -77,7 +77,7 @@ type Principal struct {
 	Ten string `json:"ten"`
 }
 
-// OpError is ADR-0004 §7 Error as it may leave the agent: Detail never does.
+// OpError is ADR-0004 §7 Error as it may leave the engine: Detail never does.
 // Listener is set for foreign_listener only (ADR-0004 §4.2).
 type OpError struct {
 	Code      string      `json:"code"`
@@ -156,14 +156,14 @@ type Capability struct {
 	Has       []string `json:"has"`
 }
 
-// Hints are the agent's self-description at enrollment start, display only.
+// Hints are the engine's self-description at enrollment start, display only.
 type Hints struct {
-	Hostname     string `json:"hostname,omitempty"`
-	OS           string `json:"os,omitempty"`
-	AgentVersion string `json:"agent_version,omitempty"`
+	Hostname      string `json:"hostname,omitempty"`
+	OS            string `json:"os,omitempty"`
+	EngineVersion string `json:"agent_version,omitempty"`
 }
 
-// ---- control channel (agent <-> CP) ----
+// ---- control channel (engine <-> CP) ----
 
 type AuthChallenge struct {
 	Envelope
@@ -175,7 +175,7 @@ type AuthResponse struct {
 	MachineID       string `json:"machine_id"`
 	KeyVersion      uint32 `json:"key_version"`
 	ContinuityToken string `json:"continuity_token,omitempty"`
-	AgentTime       int64  `json:"agent_time"`
+	EngineTime      int64  `json:"agent_time"`
 	Sig             string `json:"sig"`
 }
 
@@ -187,13 +187,13 @@ type AuthOK struct {
 
 type Hello struct {
 	Envelope
-	AgentVersion string       `json:"agent_version"`
-	Proto        []int        `json:"proto"`
-	MachineID    string       `json:"machine_id"`
-	StateID      string       `json:"state_id"`
-	InventorySeq uint64       `json:"inventory_seq"`
-	Degraded     string       `json:"degraded,omitempty"`
-	Capabilities []Capability `json:"capabilities"`
+	EngineVersion string       `json:"agent_version"`
+	Proto         []int        `json:"proto"`
+	MachineID     string       `json:"machine_id"`
+	StateID       string       `json:"state_id"`
+	InventorySeq  uint64       `json:"inventory_seq"`
+	Degraded      string       `json:"degraded,omitempty"`
+	Capabilities  []Capability `json:"capabilities"`
 }
 
 type HelloAck struct {
@@ -243,7 +243,7 @@ type OperationRequestMsg struct {
 	Permit  string `json:"permit"`
 }
 
-// OperationResult is the agent's result. RequestID echoes the
+// OperationResult is the engine's result. RequestID echoes the
 // operation.request envelope id; Key is absent when the request was
 // refused before its key was known; Reason is the §8.3 audit code, which
 // the CP never relays.
@@ -346,7 +346,7 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
-// BrowserOperationResult is the agent's result as relayed to the session.
+// BrowserOperationResult is the engine's result as relayed to the session.
 type BrowserOperationResult struct {
 	Envelope
 	MachineID string   `json:"machine_id"`
@@ -479,9 +479,9 @@ type MachineSummary struct {
 	Online     bool   `json:"online"`
 	KeyVersion uint32 `json:"key_version"`
 	LastSeen   *int64 `json:"last_seen,omitempty"`
-	// AgentVersion is the agent_version of the machine's last hello:
+	// EngineVersion is the agent_version of the machine's last hello:
 	// display text, absent before one.
-	AgentVersion string `json:"agent_version,omitempty"`
+	EngineVersion string `json:"agent_version,omitempty"`
 }
 
 // MeUser is the signed-in user as GET /v1/me shows it.
@@ -505,10 +505,10 @@ type MeResponse struct {
 	// NoticesMore says there were more than the notices returned (the
 	// newest); the banner shows a count with a plus.
 	NoticesMore bool `json:"notices_more,omitempty"`
-	// LatestAgentVersion is the release this control plane was built as
-	// (vX.Y.Z), whose agent is therefore released: the dashboard compares
-	// machines' agent versions with it. Absent for any other build.
-	LatestAgentVersion string `json:"latest_agent_version,omitempty"`
+	// LatestEngineVersion is the release this control plane was built as
+	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
+	// machines' engine versions with it. Absent for any other build.
+	LatestEngineVersion string `json:"latest_agent_version,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the

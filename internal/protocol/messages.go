@@ -81,7 +81,7 @@ func (m EnrollConfirm) Encode() ([]byte, error) {
 }
 
 // AgentAuth holds the fields of M_auth (§7.1). ContinuityToken is the raw
-// token bytes (after base64url decoding); an agent without one passes nil,
+// token bytes (after base64url decoding); an engine without one passes nil,
 // and the layout then carries SHA-256 of the empty string.
 type AgentAuth struct {
 	CPOrigin        string
@@ -171,7 +171,7 @@ const MaxOperationRequestBytes = 16 << 10
 //	rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)
 //
 // There is no canonical form: the CP relays exactly the bytes it hashed,
-// and the agent hashes exactly the bytes it received, so two documents that
+// and the engine hashes exactly the bytes it received, so two documents that
 // differ only in whitespace hash differently, as they must.
 func RequestHash(request []byte) [32]byte {
 	h := sha256.New()

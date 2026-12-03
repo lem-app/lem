@@ -18,7 +18,7 @@
 //
 // One ShellHandler is built per attachment, pinned to the provider's
 // forced attach command (ForcedArgv, ForcedEnv), with nil console mirrors
-// (terminal bytes never reach the agent's log or journald), MaxConcurrent
+// (terminal bytes never reach the engine's log or journald), MaxConcurrent
 // 0 and a caller-owned AcquireSlot (the per-terminal cap). The handler is
 // given a synthesised SYN, {"type":"shell","pty":true,"cols":C,"rows":R},
 // with no client byte in it. It is driven through an in-memory

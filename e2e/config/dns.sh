@@ -18,10 +18,10 @@
 # not listed here is never forwarded anywhere, and every query is logged
 # with its client address to /logs/<DNS_LOG>, which the egress checks read.
 # EDGE_IP is the TLS terminator lem.test and every *.lem.test name resolve
-# to: the browsers' edge for dns, the agents' own edge for dns-agent (so
-# the agents' control channel can blip without touching signaling).
+# to: the browsers' edge for dns, the engines' own edge for dns-engine (so
+# the engines' control channel can blip without touching signaling).
 # upstream.test names a machine's own loopback, which a page must not be
-# able to make the agent's proxy dial (TestProxyTargetCannotBeChosen).
+# able to make the engine's proxy dial (TestProxyTargetCannotBeChosen).
 set -eu
 umask 022 # the probe reads the query logs
 : "${NET:?}" "${EDGE_IP:?}" "${DNS_LOG:?}"

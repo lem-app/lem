@@ -28,7 +28,7 @@ import (
 )
 
 // N-04: every cookie-authenticated non-GET request needs Origin equal to
-// the dashboard origin; agent endpoints are exempt.
+// the dashboard origin; engine endpoints are exempt.
 func TestN04OriginRule(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -76,8 +76,8 @@ func TestN04OriginRule(t *testing.T) {
 			t.Errorf("Sec-Fetch-Site %s: %d", site, resp.Status)
 		}
 	}
-	// Agent endpoints carry no Origin and still work.
-	a := h.NewAgent("192.0.2.10")
+	// Engine endpoints carry no Origin and still work.
+	a := h.NewEngine("192.0.2.10")
 	s := a.Start()
 	if resp := a.Exchange(s.DeviceCode); resp.Error() != "authorization_pending" {
 		t.Fatalf("exchange without Origin: %d %s", resp.Status, resp.Body)

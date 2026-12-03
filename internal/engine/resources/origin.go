@@ -23,7 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Origins is the agent's configuration of resource origins (ADR-0003 §3,
+// Origins is the engine's configuration of resource origins (ADR-0003 §3,
 // §8): the origin suffix and the explicit port the resource origins are
 // served on. The control plane delivers both in hello_ack (ADR-0002
 // implementation notes N1); nothing in a stream open or a permit changes

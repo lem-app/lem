@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Package host is the transport and identity side of the long-lived
-// host agent (`lem agent run`): the authenticated control channel to the
+// engine (`lem agent run`): the authenticated control channel to the
 // control plane (ADR-0002 §7, ADR-0004 §9), connection handling with the
 // permit and peer-binding order of ADR-0002 §9, leases and revocation
 // (§10), and the stream router that admits every stream against the
@@ -42,20 +42,20 @@ import (
 )
 
 // ErrRevoked is returned by Run when the control plane closed the session
-// with 4010: the machine was removed, and the agent stops retrying.
+// with 4010: the machine was removed, and the engine stops retrying.
 var ErrRevoked = errors.New("this machine was removed by its owner; to use it again, move the state directory aside and run lem enroll")
 
-// Config is everything the agent needs. Dir, Key, Enrollment, Policy and
+// Config is everything the engine needs. Dir, Key, Enrollment, Policy and
 // Resources are required. Policy is the read side of the persisted policy
 // state (ADR-0004 §6.2: the resource side's state.json, which Resources
 // writes through HelloAck and PolicyRevoke).
 type Config struct {
-	Dir          *devstate.Dir
-	Key          *devstate.DeviceKey
-	Enrollment   *devstate.Enrollment
-	Policy       protocol.PolicyState
-	Resources    Resources
-	AgentVersion string // printable ASCII, at most 64 bytes
+	Dir           *devstate.Dir
+	Key           *devstate.DeviceKey
+	Enrollment    *devstate.Enrollment
+	Policy        protocol.PolicyState
+	Resources     Resources
+	EngineVersion string // printable ASCII, at most 64 bytes
 
 	Clock     protocol.Clock   // monotonic: leases and CP time; nil = protocol.SystemClock()
 	WallClock func() time.Time // agent_time only; nil = time.Now
@@ -82,14 +82,14 @@ type hooks struct {
 	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
 	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
-	agentStreams                *session.Budget            // overrides the agent-wide app budget
+	engineStreams               *session.Budget            // overrides the engine-wide app budget
 	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 }
 
-// Agent is one running host agent.
-type Agent struct {
+// Engine is one running engine.
+type Engine struct {
 	cfg      Config
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
@@ -108,13 +108,13 @@ type Agent struct {
 	resources map[string]*resourceEntry // each connected resource's connections together
 }
 
-// maxOperations bounds operations in flight on the agent.
+// maxOperations bounds operations in flight on the engine.
 const maxOperations = 16
 
 // New checks the configuration and builds the verifier.
-func New(cfg Config) (*Agent, error) {
+func New(cfg Config) (*Engine, error) {
 	if cfg.Dir == nil || cfg.Key == nil || cfg.Enrollment == nil || cfg.Policy == nil || cfg.Resources == nil {
-		return nil, errors.New("hostagent: Dir, Key, Enrollment, Policy and Resources are required")
+		return nil, errors.New("host: Dir, Key, Enrollment, Policy and Resources are required")
 	}
 	if err := cfg.Enrollment.Validate(); err != nil {
 		return nil, err
@@ -142,8 +142,8 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.hooks.pingInterval <= 0 {
 		cfg.hooks.pingInterval = 30 * time.Second
 	}
-	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "lem-dev"
+	if cfg.EngineVersion == "" {
+		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
@@ -163,13 +163,13 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.hooks.maxOperations > 0 {
 		ops = cfg.hooks.maxOperations
 	}
-	return &Agent{
+	return &Engine{
 		cfg:       cfg,
 		log:       cfg.Logger,
 		verifier:  v,
 		enr:       *e,
 		conns:     map[string]*hostConn{},
-		streams:   agentBudget(cfg),
+		streams:   engineBudget(cfg),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
 	}, nil
@@ -178,7 +178,7 @@ func New(cfg Config) (*Agent, error) {
 // Run keeps a control session up until ctx ends or the machine is revoked.
 // Established connections outlive a lost control session until their
 // leases end (ADR-0002 §10); everything is closed when Run returns.
-func (a *Agent) Run(ctx context.Context) error {
+func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
@@ -233,7 +233,7 @@ func (a *Agent) Run(ctx context.Context) error {
 // CPNow is control-plane time (ADR-0002 §7.3), anchored at the last
 // hello_ack; false before the first one. The resource side reads it for
 // operation grants.
-func (a *Agent) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
+func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
 
 // jitter is d ±20 %.
 func jitter(d time.Duration) time.Duration {
@@ -241,7 +241,7 @@ func jitter(d time.Duration) time.Duration {
 }
 
 // status writes status.json for `lem status`; failures are logged only.
-func (a *Agent) status(control, lastErr string) {
+func (a *Engine) status(control, lastErr string) {
 	a.mu.Lock()
 	n := len(a.conns)
 	a.mu.Unlock()
@@ -256,7 +256,7 @@ func (a *Agent) status(control, lastErr string) {
 // send puts msg on the current control session, if there is one. A
 // message for a session that ended is dropped: the CP has forgotten the
 // connection or the request with that session.
-func (a *Agent) send(msg any) {
+func (a *Engine) send(msg any) {
 	a.mu.Lock()
 	c := a.ctrl
 	a.mu.Unlock()
@@ -268,20 +268,20 @@ func (a *Agent) send(msg any) {
 	}
 }
 
-// logf is the agent's one way to log. Every string and error argument is
+// logf is the engine's one way to log. Every string and error argument is
 // sanitised (display.Args): errors and details can carry text from the
 // control plane or a peer (close reasons, member names, permit header
 // names, SDP fragments, resource IDs from a SYN).
-func (a *Agent) logf(format string, args ...any) {
+func (a *Engine) logf(format string, args ...any) {
 	_ = a.log.Output(2, display.Sprintf(format, args...))
 }
 
-// agentBudget is the agent-wide app budget, or the test's.
-func agentBudget(cfg Config) *session.Budget {
-	if b := cfg.hooks.agentStreams; b != nil {
+// engineBudget is the engine-wide app budget, or the test's.
+func engineBudget(cfg Config) *session.Budget {
+	if b := cfg.hooks.engineStreams; b != nil {
 		return b
 	}
-	return session.NewAgentBudget()
+	return session.NewEngineBudget()
 }
 
 // resourceEntry is a resource's budget and how many connections hold it.
@@ -295,7 +295,7 @@ type resourceEntry struct {
 // caller holds it until releaseResourceBudget; the entry goes with the
 // resource's last connection, so the map holds only resources connected
 // now.
-func (a *Agent) resourceBudget(id string) *session.Budget {
+func (a *Engine) resourceBudget(id string) *session.Budget {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
 	e, ok := a.resources[id]
@@ -312,7 +312,7 @@ func (a *Agent) resourceBudget(id string) *session.Budget {
 }
 
 // releaseResourceBudget gives back a connection's hold on id's budget.
-func (a *Agent) releaseResourceBudget(id string) {
+func (a *Engine) releaseResourceBudget(id string) {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
 	if e, ok := a.resources[id]; ok {
@@ -323,7 +323,7 @@ func (a *Agent) releaseResourceBudget(id string) {
 }
 
 // heldResourceBudgets is how many resources' budgets are held (tests).
-func (a *Agent) heldResourceBudgets() int {
+func (a *Engine) heldResourceBudgets() int {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
 	return len(a.resources)

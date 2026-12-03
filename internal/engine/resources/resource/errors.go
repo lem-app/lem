@@ -41,7 +41,7 @@ const (
 	ErrInternal            Code = "internal"
 )
 
-// Error is the agent's error. Message is fixed text written by the agent
+// Error is the engine's error. Message is fixed text written by the engine
 // and safe to send; Detail (stderr, paths) stays in the local journal.
 // Listener is set for foreign_listener on app.create only (§4.2); ActiveOp
 // for busy (§3.4).
@@ -61,7 +61,7 @@ func (e *Error) Error() string {
 	return string(e.Code) + ": " + e.Message
 }
 
-// Wire is the error as it may leave the agent: Detail never does.
+// Wire is the error as it may leave the engine: Detail never does.
 func (e *Error) Wire() *wire.OpError {
 	if e == nil {
 		return nil

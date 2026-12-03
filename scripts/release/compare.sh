@@ -25,7 +25,7 @@
 # dashboard, whose build is not yet proven reproducible (ADR-0005 §13). Its
 # hash, and therefore the manifest's, may differ; the control-plane tarball
 # is then only reported, and the manifests are compared without their
-# lem-control line, which must be the only difference. Everything an agent
+# lem-control line, which must be the only difference. Everything an engine
 # installs is compared strictly.
 #
 # release_record OURS THEIRS: release_compare, then the record
@@ -73,7 +73,7 @@ release_record() {
   local ours="$1" theirs="$2"
   release_compare "$ours" "$theirs" || return 1
   {
-    echo "R-08: compared with another build of the same commit; every agent asset matched"
+    echo "R-08: compared with another build of the same commit; every engine asset matched"
     echo "ours $(sha256sum <"$ours/SHA256SUMS" | cut -c1-64)"
     echo "theirs $(sha256sum <"$theirs/SHA256SUMS" | cut -c1-64)"
   } >"$ours/R-08-COMPARED"
