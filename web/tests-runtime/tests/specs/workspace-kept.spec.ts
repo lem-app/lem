@@ -88,7 +88,8 @@ test('a reload elsewhere than the workspace connects nothing until the workspace
   const before = await made(RES.termA);
   await go(page, '/machines');
   await page.reload();
-  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page).toHaveURL(`${D}/machines`);
   await page.waitForTimeout(1500);
   expect(await made(RES.termA)).toEqual(before);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'idle');
@@ -178,14 +179,14 @@ test("a pane's + opens a second tab onto the app: two frames, both serve, one cl
   await signIn(page);
   await open(page, RES.a1);
   const before = await made(RES.a1);
-  await workspace(page).getByRole('button', { name: `Another tab: ${RES.a1.label}` }).click();
+  await workspace(page).getByRole('button', { name: `Open ${RES.a1.label} in another tab` }).click();
   const tabs = tab(page, RES.a1);
   await expect(tabs).toHaveCount(2);
   for (const i of [0, 1]) await expect(tabs.nth(i)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   expect((await made(RES.a1))[0]).toBe((before[0] ?? 0) + 1);
-  // Side by side: the first on the left, the second on the right.
+  // Side by side: the second (in the pane) on the left, the first on the right.
   await setLayout(page, 'split');
-  await workspace(page).getByRole('button', { name: /^Left pane/ }).click();
+  await workspace(page).getByRole('button', { name: /^Right pane/ }).click();
   await tabs.nth(0).getByRole('button').first().click();
   await expect(workspace(page).getByTestId(`slot-${RES.a1.id}`)).toHaveCount(2);
   for (const i of [0, 1]) await expect(workspace(page).getByTestId(`slot-${RES.a1.id}`).nth(i)).toBeVisible();

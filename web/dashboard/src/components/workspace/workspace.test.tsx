@@ -531,12 +531,19 @@ describe('Add to workspace', () => {
 });
 
 describe("A pane's +", () => {
+  /** Presses a pane head's +, once the inventory says its machine is online. */
+  async function plus(name: string) {
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  }
+
   it('an app: another tab onto it, with its own frame and connection; lists still show the one there is', async () => {
     const { ws } = setup();
     const a = await open(ws, WEB);
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Another tab: web' }));
-    });
+    await plus('Open web in another tab');
     await waitFor(() => expect(screen.getAllByTestId('tab-app_1')).toHaveLength(2));
     const [first, second] = ws.snapshot.tabs;
     if (first === undefined || second === undefined) throw new Error('two tabs');
@@ -563,9 +570,7 @@ describe("A pane's +", () => {
     const a = await open(ws, SHELL);
     await open(ws, WEB);
     act(() => ws.show(a.id));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New terminal on alpha' }));
-    });
+    await plus('New terminal on alpha');
     await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_5', 'app_1']));
     expect(create).toHaveBeenCalledTimes(1);
     const [machineId, doc] = create.mock.calls[0] ?? [];
@@ -574,13 +579,30 @@ describe("A pane's +", () => {
     expect(ws.snapshot.panes[0]).toBe(ws.snapshot.tabs[1]?.id);
   });
 
+  it('the machine offline (the tab still connected): neither + can be pressed, as no create can', async () => {
+    let online = true;
+    const { ws, store } = setup([SHELL, WEB], () => [{ ...ALPHA, online }]);
+    await open(ws, SHELL);
+    const term = screen.getByRole('button', { name: 'New terminal on alpha' }) as HTMLButtonElement;
+    await waitFor(() => expect(term.disabled).toBe(false));
+    online = false;
+    await act(async () => {
+      await store.reload();
+    });
+    await waitFor(() => expect(term.disabled).toBe(true));
+    expect(ws.snapshot.tabs[0]?.idle).toBeNull();
+    await open(ws, WEB);
+    expect(
+      (screen.getByRole('button', { name: 'Open web in another tab' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('a terminal not made: the terminal dialog, preset to the machine', async () => {
     create.mockResolvedValue({ kind: 'error', message: 'no' });
     const { ws } = setup();
     await open(ws, SHELL);
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New terminal on alpha' }));
-    });
+    await plus('New terminal on alpha');
     await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: 'm_a' }));
     expect(ws.snapshot.tabs).toHaveLength(1);
   });

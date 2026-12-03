@@ -56,29 +56,29 @@ import { useKeyboardViewport } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { cn } from '@/lib/utils';
 
-/**
- * What a terminal pane's `+` opens: 'view', a second tab onto the same shell
- * (as for an app: its own frame and connection; the host allows several
- * attachments to one terminal), or 'new', a new terminal on the same machine
- * (created with the default name, no dialog), opened next to it.
- */
-export const TERMINAL_BESIDE: 'view' | 'new' = 'new';
-
 /** The name a terminal made by a pane's `+` gets (the terminal dialog's default). */
 const NEW_TERMINAL_NAME = 'shell';
 
-/** What a pane head's `+` does for `tab`. */
+/**
+ * What a pane head's `+` does for `tab`: for an app, a second tab onto it (its
+ * own frame and connection); for a terminal, a new terminal on the same
+ * machine (a fresh shell, the default name, no dialog), not a second view of
+ * the same shell. Either opens next to the tab. Like the other creates, both
+ * need the machine online, as the inventory last said.
+ */
 function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   const { workspace } = useLem();
   const dialogs = useDialogs();
   const create = useCreateResource();
+  const inv = useInventory();
   const [making, setMaking] = useState<ReadonlySet<string>>(new Set());
   const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
-  // Another tab onto the same resource, next to this one.
+  const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
+  // Another tab onto the same app, next to this one.
   const again = (tab: Tab): BesideAction => ({
-    label: `Another tab: ${tab.label}`,
+    label: `Open ${tab.label} in another tab`,
     title: `Open ${tab.label} again in a new tab, next to this one`,
-    disabled: tab.item === null || tab.idle === 'offline',
+    disabled: tab.item === null || tab.idle === 'offline' || !up(tab.machineId),
     run: () => {
       if (tab.item === null) return;
       workspace.beside(tab.id, tab.machineId, tab.machineAlias, tab.item).catch((e: unknown) => {
@@ -91,7 +91,7 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   const fresh = (tab: Tab): BesideAction => ({
     label: `New terminal on ${tab.machineAlias}`,
     title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
-    disabled: tab.idle === 'offline' || making.has(tab.id),
+    disabled: tab.idle === 'offline' || !up(tab.machineId) || making.has(tab.id),
     run: () => {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
@@ -117,7 +117,7 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
         );
     },
   });
-  return (tab) => (tab.ref.kind === 'app' || TERMINAL_BESIDE === 'view' ? again(tab) : fresh(tab));
+  return (tab) => (tab.ref.kind === 'app' ? again(tab) : fresh(tab));
 }
 
 function EmptyWorkspace() {

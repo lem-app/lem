@@ -132,13 +132,13 @@ security behaviour unchanged. Changes:
   `connection`), `+`, `Full screen`, `More` (opens `resource`). `Reconnect` and `Relay only` live
   in the `connection` dialog; the not-connected overlay keeps `Try again`.
 - **A pane's `+`** opens another tab like the one in the pane, next to it in the strip and in that
-  pane (which takes the focus). For an app (`Another tab: <label>`): a second tab onto the same app,
-  with its own frame and connection, like duplicating a browser tab. For a terminal
-  (`New terminal on <alias>`): a new terminal on the same machine, made with the terminal dialog's
-  default name (`shell`) and no dialog; if it cannot be made, the terminal dialog opens preset to
-  that machine. (`TERMINAL_BESIDE` in `WorkspaceView.tsx` switches it to a second view of the same
-  shell, which the host allows: up to 8 attachments per terminal.) The `+` is disabled while the
-  tab's machine is offline. Opening from the rail, a card, search or `add` still shows the
+  pane (which takes the focus). For an app (`Open <label> in another tab`): a second tab onto the
+  same app, with its own frame and connection, like duplicating a browser tab. For a terminal
+  (`New terminal on <alias>`): a new terminal on the same machine (a fresh shell, the terminal
+  dialog's default name `shell`, no dialog), not a second view of the same shell; if it cannot be
+  made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
+  while the inventory says the tab's machine is offline (or before it has said), connected tab or
+  not. Opening from the rail, a card, search or `add` still shows the
   resource's tab when it has one: only a pane's `+` makes a second.
 - **Tab identity**: a tab is not its resource. Each tab has its own ID (`Tab.id`), frame and
   connection; panes, full screen, the `connection` dialog and the kept workspace name tabs by that
@@ -207,7 +207,7 @@ status sentences; `Close <label>` on a tab; `alertdialog` names `Remove <alias>`
 
 Kept: the region is named `Workspace`. New: the tab strip's `+` is `Add to workspace` (was `New
 tab`), its dialog `Add to workspace` with a `searchbox` named `Find a terminal or app`; a pane's
-`+` is `Another tab: <label>` (an app) or `New terminal on <alias>` (a terminal); `data-status`
+`+` is `Open <label> in another tab` (an app) or `New terminal on <alias>` (a terminal); `data-status`
 also takes `idle` and `offline` (a kept tab not connected yet); tabs and slots carry `data-tab`
 (the tab's own ID). Changed: a card's open action is a button named `Open <label>` or
 `Resume <label>`; its More button is `More: <label>`. `Reconnect (n)` and `Relay only` are inside the

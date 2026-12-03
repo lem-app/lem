@@ -309,10 +309,9 @@ test('screens: workspace kept, the picker, a second tab of an app', async ({ pag
   await open(page, RES.termB);
   await setLayout(page, 'split');
   const wb = workspace(page);
+  await tab(page, RES.termA).getByRole('button').first().click();
   await wb.getByRole('button', { name: /^Right pane/ }).click();
   await tab(page, RES.termB).getByRole('button').first().click();
-  await wb.getByRole('button', { name: /^Left pane/ }).click();
-  await tab(page, RES.termA).getByRole('button').first().click();
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
@@ -332,13 +331,13 @@ test('screens: workspace kept, the picker, a second tab of an app', async ({ pag
   await page.keyboard.press('Escape');
   await expect(picker).toBeHidden();
 
-  // The app on the left, then the left pane's +: a second tab of it, which
-  // goes into the left pane; the first then goes to the right.
+  // The app on the right (the focused pane), then that pane's +: a second
+  // tab of it, which takes the right pane; the first then goes on the left.
   await tab(page, RES.a1).getByRole('button').first().click();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await wb.getByRole('button', { name: `Another tab: ${RES.a1.label}` }).click();
+  await wb.getByRole('button', { name: `Open ${RES.a1.label} in another tab` }).click();
   await expect(tab(page, RES.a1)).toHaveCount(2);
-  await wb.getByRole('button', { name: /^Right pane/ }).click();
+  await wb.getByRole('button', { name: /^Left pane/ }).click();
   await tab(page, RES.a1).first().getByRole('button').first().click();
   for (const i of [0, 1]) await expect(tab(page, RES.a1).nth(i)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await page.waitForTimeout(1500);

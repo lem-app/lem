@@ -421,7 +421,7 @@
   },
   "workspace-forgotten-for-another-user": {
     "control": "Workspace persistence: a sign-in removes every other user's kept workspace",
-    "spec": "another user signing in never sees the first user's workspace",
+    "spec": "another user signing in never sees the first user workspace",
     "target": "dashboard",
     "edits": [
       {
