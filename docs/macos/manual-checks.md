@@ -311,7 +311,7 @@ First put a file in each folder, so that a listing proves access. In **Finder** 
 whose own access is not the question), in `lemcheck`: File > New Folder in each of Documents,
 Desktop and Downloads, named `lem-check-marker`.
 
-On the **other device**, at `https://app.lem.gg`, open this Mac and **Create terminal**. In it:
+On the **other device**, at `https://app.lem.gg`, open this Mac, **New terminal**, then **Create terminal**. In it:
 
 ```zsh
 echo "hello from $(hostname) as $(id -un)"; uname -a
@@ -354,8 +354,8 @@ cd ~/lem-check/www && python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 (If `python3` asks to install the developer tools, any program that listens on `127.0.0.1` will do;
-note which one you used.) On the **other device**, in this Mac's page, **Publish app**: any name,
-**Loopback port** `8000`. Open it: it shows `lem check …`.
+note which one you used.) On the **other device**, in this Mac's page, **Connect app**: any name,
+**Loopback port** `8000`, then **Connect and open**: it shows `lem check …`.
 
 **Expect no Local Network question** here: it was asked at install (step 3). If one appears now,
 screenshot it, note the name it gives, answer **Allow**, and note that it came here. If the other
@@ -537,7 +537,7 @@ start, no error about the socket. In the browser, **Create terminal** works.
 
 ## 12. [lemcheck] A revoked agent under launchd
 
-On the other device, open this Mac, **Create terminal** and keep it open and attached (a revoked
+On the other device, open this Mac, **New terminal**, **Create terminal**, and keep it open and attached (a revoked
 agent with an attached terminal is the case that hung on 2026-12-01, F8). Then, in the dashboard,
 **Remove machine** (this revokes it). The terminal on the other device ends at once. Then on the
 Mac, for about two minutes:
