@@ -711,10 +711,13 @@ type Machine struct {
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
 	LastSeenAt            *time.Time
+	// AgentVersion is the agent_version of the machine's last hello
+	// (printable ASCII, at most 64 bytes): display text only. "" before one.
+	AgentVersion string
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
-	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at`
+	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at, agent_version`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -723,7 +726,8 @@ func scanMachine(row rowScanner) (Machine, error) {
 	var enrolled int64
 	var revoked, seen sql.NullInt64
 	err := row.Scan(&m.ID, &m.TenantID, &m.OwnerUserID, &m.Alias, &m.PublicKey, &m.KeyVersion, &m.Status,
-		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked, &seen)
+		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked, &seen,
+		&m.AgentVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, ErrNotFound
 	}
@@ -1159,7 +1163,7 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE machines SET public_key = ?, key_version = ?,
 				owner_user_id = ?, continuity_cur_hash = ?, continuity_pending_hash = NULL,
-				policy_epoch = policy_epoch + 1, enrollment_id = ? WHERE id = ?`,
+				policy_epoch = policy_epoch + 1, enrollment_id = ?, agent_version = '' WHERE id = ?`,
 				e.DevicePub, kv, e.ApproverUserID, c.ContinuityHash, e.ID, id); err != nil {
 				return err
 			}

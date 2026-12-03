@@ -473,6 +473,10 @@ func examples() map[string][]example {
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
+		}}), ex("agent-versions", wire.MachineListResponse{Machines: []wire.MachineSummary{
+			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now)), AgentVersion: "lem-0.1.3"},
+			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "active", Online: false, KeyVersion: 1,
+				LastSeen: ptr(int64(now - 86400000)), AgentVersion: "lem-dev"},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
@@ -489,6 +493,9 @@ func examples() map[string][]example {
 					{Seq: 1042, Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
 					{Seq: 1041, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 86400000},
 				}}),
+			ex("latest-agent", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
+				LatestAgentVersion: "v0.1.4"}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
@@ -638,6 +645,12 @@ func handRejects(channel string) []Case {
 			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),
 			rj("notice-address", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","notices":[{"seq":1,"kind":"added","machine_id":"m","alias":"x","at":1,"network":"203.0.113.9 "}]}`, "a network, never an address with text"),
 			rj("notice-no-seq", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","notices":[{"kind":"added","machine_id":"m","alias":"x","at":1}]}`, "a notice carries the seq an acknowledgement names"),
+			rj("latest-agent-lem-prefix", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","latest_agent_version":"lem-0.1.4"}`, "a release is named vX.Y.Z"),
+			rj("latest-agent-prerelease", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","latest_agent_version":"v0.1.4-rc.1"}`, "a pre-release is never offered: lem update takes the latest release"),
+			rj("latest-agent-dev", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","latest_agent_version":"dev"}`, "a development build names no release: the member is absent"),
+			rj("agent-version-space", "machine.list.response", `{"machines":[{"machine_id":"m","alias":"x","status":"active","online":true,"key_version":1,"agent_version":"lem 0.1.3"}]}`, "printable ASCII, no space"),
+			rj("agent-version-empty", "machine.list.response", `{"machines":[{"machine_id":"m","alias":"x","status":"active","online":true,"key_version":1,"agent_version":""}]}`, "absent before a hello, never empty"),
+			rj("agent-version-65", "machine.list.response", `{"machines":[{"machine_id":"m","alias":"x","status":"active","online":true,"key_version":1,"agent_version":"`+strings.Repeat("v", 65)+`"}]}`, "at most 64 bytes, as the hello"),
 			rj("notice-ack-empty", "notice.ack.request", `{}`, "an acknowledgement names the newest notice shown"),
 			rj("notice-ack-machine", "notice.ack.request", `{"seq":1,"machine_id":"m"}`, "notices are acknowledged by seq, all of them up to it"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),

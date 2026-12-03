@@ -280,7 +280,8 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*agentSessi
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.keepalive = true // authenticated: its pings keep it open from now on
-	if err := h.db.TouchMachine(ctx, m.ID, h.now()); err != nil {
+	// The agent's version, display text only (the dashboard shows it).
+	if err := h.db.RecordHello(ctx, m.ID, hello.AgentVersion, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
 	h.attach(ctx, a)

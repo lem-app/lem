@@ -21,14 +21,14 @@
  * <alias>".
  */
 
-import { ArrowLeft, LoaderCircle, Plus, RefreshCw, ServerOff, Trash2 } from 'lucide-react';
+import { ArrowLeft, CircleArrowUp, LoaderCircle, Plus, RefreshCw, ServerOff, Trash2 } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AppItem, InventoryItem, TerminalItem } from '@/api/types';
 import { useLem } from '@/app-context';
-import { PageHeader } from '@/components/brand';
+import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useListNotice } from '@/components/dialogs/operate';
-import { MachineStatus } from '@/components/MachineRows';
+import { AgentVersion, MachineStatus } from '@/components/MachineRows';
 import { CardsLoading, ResourceList } from '@/components/pages/ResourceList';
 import { Section } from '@/components/pages/Section';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
+import { agentStanding, agentVersionText } from '@/lib/agent-version';
 import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 
@@ -108,8 +109,25 @@ function RemoveMachineDialog({
   );
 }
 
+/**
+ * The machine's agent is older than the latest release: how its owner
+ * updates it. Only an instruction: Lem never updates an agent itself, and
+ * the control plane cannot ask one to (ADR-0005 §8.5).
+ */
+function AgentUpdate({ alias, from, to }: { alias: string; from: string; to: string }) {
+  return (
+    <Alert icon={CircleArrowUp} role="region" aria-label="Agent update">
+      <p className="font-medium">Update available: agent {to}</p>
+      <p className="mt-0.5 text-secondary-foreground">
+        {alias} runs agent {from}. To update it, run this in a terminal on {alias}:
+      </p>
+      <CommandBox command="lem update" className="mt-2 sm:max-w-sm" />
+    </Alert>
+  );
+}
+
 export function MachineView({ machineId }: { machineId: string }) {
-  const { workspace } = useLem();
+  const { workspace, session } = useLem();
   const inv = useInventory();
   const dialogs = useDialogs();
   const res = inv.resources[machineId];
@@ -135,6 +153,14 @@ export function MachineView({ machineId }: { machineId: string }) {
   }, [listed, machine, lookedUp, reload]);
   const unknown = listed && machine === undefined && lookedUp;
   const present = !revoked && !unknown;
+  const latest = session.latest_agent_version;
+  const update =
+    present &&
+    machine !== undefined &&
+    latest !== undefined &&
+    agentStanding(machine.agent_version, latest) === 'behind'
+      ? { from: agentVersionText(machine.agent_version) ?? '', to: latest }
+      : null;
 
   const resources = res?.state === 'ok' ? res.value.resources : [];
   const entries = <T extends InventoryItem>(items: T[]) =>
@@ -165,7 +191,14 @@ export function MachineView({ machineId }: { machineId: string }) {
         </a>
         <PageHeader
           title={alias}
-          description={machine !== undefined ? <MachineStatus m={machine} className="text-sm" /> : undefined}
+          description={
+            machine !== undefined ? (
+              <div className="flex flex-col gap-1">
+                <MachineStatus m={machine} className="text-sm" />
+                <AgentVersion m={machine} className="text-sm" />
+              </div>
+            ) : undefined
+          }
           actions={
             <Button
               variant="outline"
@@ -187,6 +220,7 @@ export function MachineView({ machineId }: { machineId: string }) {
         </Alert>
       )}
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
+      {update !== null && <AgentUpdate alias={alias} from={update.from} to={update.to} />}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />

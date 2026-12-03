@@ -62,11 +62,23 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
 - **Apps**, **Terminals**: every app or terminal on every active machine, as cards. A search field
   and a machine filter (`All machines`). Primary action `Connect app` / `New terminal`. A machine
   whose list cannot be read is named in one line, never silently dropped.
-- **Machines**: the machine list, primary action `Add machine`.
-- **Machine detail**: back link, alias and status, `Refresh`. Sections **Apps** (action `Connect
-  app`) and **Terminals** (action `New terminal`) as cards, each preset to this machine. At the
-  bottom, `Remove machine` (destructive, confirmed in a dialog that names the machine and says it is
-  final).
+- **Machines**: the machine list, primary action `Add machine`. Each row (here and on Home) shows
+  the agent's version under the alias, "Agent v0.1.3" (the raw text when it is not a release
+  version; nothing before the agent has said one), and an outline badge "Update available" when
+  it is known to be older than the latest release (below).
+- **Machine detail**: back link, alias, status and agent version, `Refresh`. When the agent is
+  behind: a region `Agent update`, "Update available: agent vX.Y.Z", "<alias> runs agent vA.B.C.
+  To update it, run this in a terminal on <alias>:" and `lem update` in the copyable command box.
+  Only an instruction: nothing in the dashboard updates an agent (ADR-0005 §8.5). Sections **Apps**
+  (action `Connect app`) and **Terminals** (action `New terminal`) as cards, each preset to this
+  machine. At the bottom, `Remove machine` (destructive, confirmed in a dialog that names the
+  machine and says it is final).
+- **Agent versions** (`lib/agent-version.ts`): the version is the agent's last hello
+  (`machine.list.response`'s `agent_version`), the latest release is `me.response`'s
+  `latest_agent_version` (the release the control plane is). "Behind" only when both parse as
+  release versions and the agent's is strictly lower; otherwise nothing is said. Features that
+  need a newer agent are listed by version in `lib/agent-features.ts`; today one, touch scrollback
+  at the prompt (v0.1.4), hinted in a terminal's `resource` dialog.
 - **Connect a machine** (`/enroll`): the existing flow under a three-step indicator: `Get a code`,
   `Verify`, `Confirm on the machine`. When the machine has joined: "What next?" with `Open a
   terminal`, `Connect a running app` (both preset to the new machine) and `View machines`.
@@ -106,7 +118,7 @@ One controller (`useDialogs()`), one dialog open at a time, each on native `<dia
 | `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and the terminals and apps that can be opened, by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both, §4): open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first. Nothing to open: "Nothing running to open." ("No terminals or apps yet." when there is nothing at all), apart from "Nothing matches “…”." when only the filter leaves nothing. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
 | `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default the next free `shell` on the machine chosen: `shell`, else `shell 2`, …; it follows the machine until typed in), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace. A name taken on that machine is refused (below) |
 | `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text. A name taken on that machine is refused (below) |
-| `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings |
+| `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings. A terminal on an agent known to be older than v0.1.4: "Scrolling back with touch at the prompt needs agent v0.1.4 or newer. Run lem update on <alias>." |
 | `connection` | a pane's connection chip, the workspace status bar | state, path (direct, relayed, relay only), detail text, `Reconnect (n)`, `Relay only` / `Allow direct`. One sentence: direct or relayed is the route; the connection is end-to-end encrypted and the host's identity is checked either way |
 | `search` | top bar Search, ⌘K / Ctrl+K | a field and a list of every app, terminal and machine; Enter or click opens it |
 | `activity` | top bar Security activity | the newest machine changes and sign-ins, the notice's advice line, link to Settings & security |
