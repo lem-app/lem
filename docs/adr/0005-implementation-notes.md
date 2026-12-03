@@ -919,3 +919,35 @@ and the machine went offline at the first logout. The question is now:
   (c) answers `n` and checks "Linger left off"; (a), `curl | sh` at a terminal, now answers the
   question with Enter alone and checks linger is on and recorded as Lem's, in place of passing
   `--enable-linger` (the flag stays covered by the reinstall row, I-05).
+
+## T. The agent's version in the dashboard (2026-12-03)
+
+The dashboard shows which version each machine's agent runs and when a newer release exists.
+Display only: updating stays manual, the owner's `lem update` on the machine (§8.5: no timer, no
+background download, no CP-triggered update). Nothing here adds a way for the control plane or
+the dashboard to start one.
+
+- **Stored:** the `agent_version` of each machine's most recent `hello` (already checked on
+  intake: `printable64`), in `machines.agent_version` (CP store migration 10), written with
+  `last_seen_at` when the hello is answered (`store.RecordHello`). Kept across restarts, so an
+  offline machine shows it; empty before the machine's first hello after the migration, and
+  cleared by a re-key until the new key's agent says hello. Untrusted display text: rendered as
+  text, never parsed by the CP.
+- **Listed:** `machine.list.response`'s optional `agent_version`, in the owner's tenant-scoped
+  list only.
+- **"Latest":** `me.response`'s optional `latest_agent_version` is `v` and the control plane's
+  own `-X main.version` when that is a release (`X.Y.Z`; `server.LatestAgentVersion`), absent for
+  `dev`, untagged and `-rc.N` builds. A release ships `lem` and `lem-control` at one version, so
+  that agent is published by construction, and `lem update` (which takes `releases/latest`) gets
+  it or newer. No fetch, no configuration, no background job. Once the hosted control plane runs
+  a release, its agents are compared with it; a control plane built from source says nothing.
+- **Compared** in the dashboard (`lib/agent-version.ts`): `lem-X.Y.Z`, `vX.Y.Z`, `X.Y.Z`, each
+  optionally `-rc.N` (SemVer order: a pre-release is older than its release). Anything else
+  (`lem-dev`, a commit, empty) is unknown, never behind. "Update available" only when both parse
+  and the agent's is strictly lower.
+- **Features by version** (`lib/agent-features.ts`): touch scrollback at the prompt (the terminal
+  stream's tag 5) needs v0.1.4, hinted in a terminal's dialog on an agent known to be older. By
+  number, so it is right once v0.1.4 is out. The hello's `capabilities[].has` is a closed list
+  per provider (`terminal.persistent`, `host.linger`, …) that the CP neither keeps nor relays, and
+  a new value would be refused by every control plane that predates it (the schema is closed), so
+  a version map is the cheaper mechanism for now.
