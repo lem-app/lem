@@ -13,12 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { ProblemError, type Api } from '@/api/client';
 import type { EnrollmentApproveRequest, MachineSummary } from '@/api/types';
 import { encodeHttp } from '@/api/wire';
+import { DialogsContext, type DialogRequest, type Dialogs } from '@/components/dialogs/controller';
+import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { EnrollPage, JOIN_POLL_MS, JOIN_POLLS, joinedMachine } from './EnrollPage';
 
 const NOW = 1_800_000_000_000;
@@ -45,11 +47,20 @@ function renderWith(
       cp_origin: 'https://app.lem.test',
     },
   } as unknown as Lem;
-  return render(
+  // The inventory is not read until something asks: the polls are counted.
+  const store = new InventoryStore(lem.api);
+  const requests: DialogRequest[] = [];
+  const dialogs: Dialogs = { current: null, open: (d) => void requests.push(d), close: () => {} };
+  const view = render(
     <LemContext.Provider value={lem}>
-      <EnrollPage />
+      <InventoryContext.Provider value={store}>
+        <DialogsContext.Provider value={dialogs}>
+          <EnrollPage />
+        </DialogsContext.Provider>
+      </InventoryContext.Provider>
     </LemContext.Provider>,
   );
+  return { ...view, requests, store };
 }
 
 const lookup = async () => ({
@@ -212,6 +223,13 @@ describe('after approving: waiting for the machine to join', () => {
       // The first answer is the page's own load; then one per poll. The
       // last list repeats.
       machines: async () => ({ machines: lists[Math.min(calls++, lists.length - 1)] ?? [] }),
+      resources: async (id: string) => ({
+        machine_id: id,
+        state_id: 's_1',
+        seq: 1,
+        resources: [],
+        unknown: [],
+      }),
       lookupEnrollment: lookup,
       approveEnrollment: async () => {},
     };
@@ -223,7 +241,7 @@ describe('after approving: waiting for the machine to join', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await flush();
     expect(screen.getByRole('status').textContent).toBe("Last step: type yes in the machine's terminal.");
-    return { calls: () => calls, view };
+    return { calls: () => calls, view, requests: view.requests, store: view.store };
   }
 
   it('turns to Connected once the new machine is online, and stops asking', async () => {
@@ -252,6 +270,32 @@ describe('after approving: waiting for the machine to join', () => {
     history.pushState(null, '', '/');
   });
 
+  it('then offers what next: a terminal or an app on the new machine, once the inventory has it', async () => {
+    const old = m('m_old', 'other', true);
+    const { requests, store, calls } = await approveWith([[old], [old, m('m_new', 'build-box', true)]]);
+    await tick();
+    expect(screen.getByRole('status').textContent).toBe('build-box has joined and is online.');
+    const next = screen.getByRole('region', { name: 'What next?' });
+    expect(store.machine('m_new')).toBeUndefined();
+    fireEvent.click(within(next).getByRole('button', { name: 'Open a terminal' }));
+    await flush();
+    // The shared inventory was read again first, so the dialog can offer it.
+    expect(calls()).toBe(3);
+    expect(store.machine('m_new')?.online).toBe(true);
+    expect(requests).toEqual([{ kind: 'terminal', machineId: 'm_new' }]);
+    fireEvent.click(within(next).getByRole('button', { name: 'Connect a running app' }));
+    await flush();
+    // Known and online now: not read again.
+    expect(calls()).toBe(3);
+    expect(requests).toEqual([
+      { kind: 'terminal', machineId: 'm_new' },
+      { kind: 'app', machineId: 'm_new' },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'View machines' }));
+    expect(location.pathname).toBe('/machines');
+    history.pushState(null, '', '/');
+  });
+
   it('a machine listed before approving is not the one that joined', async () => {
     const { calls } = await approveWith([[m('m_old', 'build-box', true)]]);
     await tick(JOIN_POLL_MS * 3);
@@ -269,7 +313,8 @@ describe('after approving: waiting for the machine to join', () => {
     expect(screen.getByRole('status').textContent).toBe(
       'Answer yes on the machine to finish enrolling build-box.',
     );
-    expect(screen.getByRole('button', { name: 'Back to machines' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View machines' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'What next?' })).toBeNull();
     await tick(JOIN_POLL_MS * 10);
     expect(calls()).toBe(1 + JOIN_POLLS);
   });
@@ -358,5 +403,52 @@ describe('an account without an email', () => {
     await waitFor(() => screen.getByTestId('key-fingerprint'));
     expect(screen.getByText(/No email on this account/)).toBeTruthy();
     expect(screen.getByTestId('approver').textContent).toBe('Approving as Ada, into Ada.');
+  });
+});
+
+describe('the step indicator', () => {
+  afterEach(() => vi.useRealTimers());
+  const current = () => {
+    const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem');
+    expect(steps.map((li) => li.textContent?.replace(/^\d/, ''))).toEqual([
+      'Get a code',
+      'Verify',
+      'Confirm on the machine',
+    ]);
+    return steps.filter((li) => li.getAttribute('aria-current') === 'step').map((li) => li.textContent);
+  };
+
+  it('is above the card, under the page title, and follows the flow to the end', async () => {
+    vi.useFakeTimers();
+    const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
+    let joined = false;
+    renderWith(
+      {
+        machines: async () => ({ machines: joined ? [m('m_new', 'build-box', true)] : [] }),
+        lookupEnrollment: lookup,
+        approveEnrollment: async () => {},
+      },
+      true,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connect a machine');
+    expect(current()).toEqual(['1Get a code']);
+    await flush();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await flush();
+    expect(current()).toEqual(['2Verify']);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await flush();
+    expect(current()).toEqual(['3Confirm on the machine']);
+    joined = true;
+    await act(() => vi.advanceTimersByTimeAsync(JOIN_POLL_MS));
+    expect(screen.getByText('Connected')).toBeTruthy();
+    // All three done: none is current.
+    expect(current()).toEqual([]);
+  });
+
+  it('is at the first step while a recent sign-in is needed', () => {
+    renderWith({ lookupEnrollment: lookup }, false);
+    expect(current()).toEqual(['1Get a code']);
   });
 });

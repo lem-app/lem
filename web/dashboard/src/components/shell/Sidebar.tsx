@@ -30,11 +30,10 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react';
-import { useLem, useLoad } from '@/app-context';
+import { useLem } from '@/app-context';
 import { Eyebrow, LemLogo } from '@/components/brand';
-import { gb } from '@/components/RelayUsage';
+import { gb, RelayBar, resetDay, useRelayUsage } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { NavLink, OpenCount } from './nav';
@@ -47,33 +46,34 @@ export function initials(name: string): string {
 }
 
 /** Relay usage as a bar; nothing when the deployment sets no allowance or
- * it cannot be read (ADR-0006 Appendix C). */
+ * it cannot be read (ADR-0006 Appendix C). Used up: a warning, and until
+ * when connections are direct only. */
 function RelayMeter() {
-  const { api } = useLem();
-  const [u] = useLoad(() => api.relayUsage(), 'relay-usage');
-  if (u.state !== 'ok' || u.value === null) return null;
-  const { used, allowance } = u.value;
-  const exhausted = used >= allowance;
+  const u = useRelayUsage();
+  if (u === null) return null;
+  const exhausted = u.used >= u.allowance;
   return (
-    <div className="flex flex-col gap-1.5 px-2.5" aria-label="Relay usage" role="group">
+    <div className="flex flex-col gap-1.5 px-2.5" data-testid="relay-meter">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span
-          className={cn('flex items-center gap-1.5', exhausted ? 'text-amber-800' : 'text-muted-foreground')}
+          className={cn(
+            'flex items-center gap-1.5',
+            exhausted ? 'font-medium text-amber-800' : 'text-muted-foreground',
+          )}
         >
           {exhausted && <TriangleAlert className="size-3.5" aria-hidden="true" />}
           {exhausted ? 'Relay used up' : 'Relay usage'}
         </span>
         <span className="tabular-nums text-secondary-foreground">
-          {gb(used)} / {gb(allowance)} GB
+          {gb(u.used)} / {gb(u.allowance)} GB
         </span>
       </div>
-      <Progress
-        value={used}
-        max={allowance}
-        tone={exhausted ? 'warning' : 'default'}
-        aria-label="Relay usage"
-      />
-      {exhausted && <p className="text-xs text-muted-foreground">Direct connections only until it resets.</p>}
+      <RelayBar usage={u} />
+      {exhausted && (
+        <p className="text-xs text-muted-foreground">
+          Direct connections only until {resetDay(u.resets_at)}.
+        </p>
+      )}
     </div>
   );
 }

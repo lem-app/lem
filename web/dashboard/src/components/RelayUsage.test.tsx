@@ -18,15 +18,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { RelayUsageResponse } from '@/api/types';
-import { RelayUsage, relayUsageText } from './RelayUsage';
+import { RelayUsage, relayUsageText, useRelayUsage } from './RelayUsage';
 
 const DEC1 = Date.UTC(2026, 11, 1);
+
+function Probe() {
+  const u = useRelayUsage();
+  return u === null ? null : <RelayUsage usage={u} />;
+}
 
 function renderWith(relayUsage: () => Promise<RelayUsageResponse | null>) {
   const lem = { api: { relayUsage } as unknown as Api } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>
-      <RelayUsage />
+      <Probe />
     </LemContext.Provider>,
   );
 }
@@ -51,16 +56,20 @@ describe('the relay allowance line (ADR-0006 Appendix C)', () => {
     });
   });
 
-  it('renders the line, a warning when used up, and nothing without an allowance', async () => {
+  it('renders the line and a bar, a warning when used up, and nothing without an allowance', async () => {
     renderWith(async () => ({ used: 1_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 }));
-    expect((await screen.findByLabelText('Relay usage')).textContent).toContain(
-      'Relay this month: 1 of 20 GB',
+    expect((await screen.findByTestId('relay-usage')).textContent).toBe(
+      'Relay this month: 1 of 20 GB, resets 1 December.',
     );
+    const bar = screen.getByRole('progressbar', { name: 'Relay allowance used' });
+    expect(bar.getAttribute('aria-valuenow')).toBe('1000000000');
+    expect(bar.getAttribute('aria-valuetext')).toBe('1 of 20 GB');
     cleanup();
     renderWith(async () => ({ used: 21_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 }));
     expect((await screen.findByRole('status')).textContent).toContain(
       'Direct only: relay allowance used up.',
     );
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('20000000000');
     cleanup();
     let asked = false;
     const { container } = renderWith(async () => {

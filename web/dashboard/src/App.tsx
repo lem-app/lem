@@ -30,6 +30,7 @@ import { AppShell } from '@/components/shell/AppShell';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
+import { NoticesStore } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
@@ -59,7 +60,7 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out'; notice?: string }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: MeResponse };
+  | { state: 'in'; session: MeResponse; notices: NoticesStore };
 
 /** What to tell the user when Lem never confirmed a sign-out. */
 function gaveUpNotice(o: LogoutOutcome): string | undefined {
@@ -305,7 +306,11 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       }
       workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       sessionId.current = session.session_id ?? null;
-      if (live) setBoot({ state: 'in', session });
+      const notices = new NoticesStore(api, {
+        notices: session.notices ?? [],
+        more: session.notices_more === true,
+      });
+      if (live) setBoot({ state: 'in', session, notices });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -401,6 +406,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         signaling,
         session: boot.session,
         workspace: ws,
+        machineNotices: boot.notices,
         signOut: () => signOutRef.current(),
         // The CP revokes every session first; this tab then runs its own
         // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.

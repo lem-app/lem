@@ -20,30 +20,21 @@
  * one of the owner's. There is no email channel, so this is where the owner
  * learns of it.
  *
- * One line, so it costs the workspace little: what changed, "Review" (the
- * sign-ins page, which keeps the whole history and says what to do) and
- * "Dismiss". Dismissing acknowledges, on the CP and for the user on every
- * device, the notices shown up to the newest (by seq, which tells two
- * confirmations in one second apart); a machine added or re-keyed after
- * that brings the banner back. It shows for 14 days otherwise. The CP gives
- * at most the newest 20; "20+" says there were more, and dismissing covers
- * them too (the sign-ins page lists them).
- *
- * The notices are read again (GET /v1/me) when the tab becomes visible or
- * gains focus, at most every 30 s, so a dismissal in another tab, or a
- * machine added meanwhile, shows without a reload.
+ * One line, so it costs the workspace little: what changed, "Review"
+ * (Settings & security, which keeps the whole history and says what to do)
+ * and "Dismiss". The notices, their dismissal and their re-reading on focus
+ * live in lib/notices.ts, shared with the top bar's Security activity dot.
+ * The CP gives at most the newest 20; "20+" says there were more, and
+ * dismissing covers them too (Settings & security lists them).
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { LoaderCircle, ShieldAlert } from 'lucide-react';
 import type { MachineNotice } from '@/api/types';
-import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
+import { useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
-
-/** At most one refetch of the notices per this long, on focus or visibility. */
-export const REFRESH_MS = 30_000;
 
 const when = (ms: number): string =>
   new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -67,47 +58,18 @@ export function noticeSummary(notices: MachineNotice[], more = false): string {
   return `${notices.length}${more ? '+' : ''} machine changes: ${names.join(', ')}${rest}.`;
 }
 
-export function MachineNotices({ notices, more = false }: { notices: MachineNotice[]; more?: boolean }) {
-  const { api } = useLem();
-  const [current, setCurrent] = useState({ notices, more });
+export function MachineNotices() {
+  const { notices, more, dismiss } = useNotices();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    let last = Date.now(); // the session's notices were just read
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < REFRESH_MS) return;
-      last = Date.now();
-      api.me().then(
-        (me) => {
-          if (live && me !== null) setCurrent({ notices: me.notices ?? [], more: me.notices_more === true });
-        },
-        () => {},
-      );
-    };
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('focus', refresh);
-    return () => {
-      live = false;
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
-    };
-  }, [api]);
+  if (notices.length === 0) return null;
 
-  const shown = current.notices;
-  if (shown.length === 0) return null;
-  const newest = Math.max(...shown.map((n) => n.seq));
-
-  const dismiss = () => {
+  const onDismiss = () => {
     setBusy(true);
     setFailed(false);
-    api
-      .ackNotices(newest)
-      .then(
-        () => setCurrent((c) => ({ notices: c.notices.filter((n) => n.seq > newest), more: false })),
-        () => setFailed(true),
-      )
+    dismiss()
+      .catch(() => setFailed(true))
       .finally(() => setBusy(false));
   };
 
@@ -121,49 +83,19 @@ export function MachineNotices({ notices, more = false }: { notices: MachineNoti
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <p className="min-w-0 flex-1">
-          {noticeSummary(shown, current.more)} <span className="font-medium">Not you?</span>
+          {noticeSummary(notices, more)} <span className="font-medium">Not you?</span>
           {failed && <span className="text-amber-900"> Could not dismiss; try again.</span>}
         </p>
         <div className="flex shrink-0 gap-1.5">
           <Button size="xs" variant="outline" onClick={() => navigate('/settings')}>
             Review
           </Button>
-          <Button size="xs" variant="ghost" disabled={busy} onClick={dismiss}>
+          <Button size="xs" variant="ghost" disabled={busy} onClick={onDismiss}>
             {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
             Dismiss
           </Button>
         </div>
       </div>
     </Alert>
-  );
-}
-
-/**
- * The whole history, on the sign-ins page: dismissing the banner hides none
- * of it. The CP gives the newest 50; more says there were others.
- */
-export function MachineChanges({ changes, more = false }: { changes: MachineNotice[]; more?: boolean }) {
-  return (
-    <section className="flex flex-col gap-2" aria-labelledby="machine-changes">
-      <h2 id="machine-changes" className="text-sm font-medium">
-        Machines added or re-keyed, last 90 days
-      </h2>
-      {changes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None.</p>
-      ) : (
-        <ul
-          className="flex flex-col gap-1 rounded-xl border border-border bg-surface px-5 py-3.5 text-sm"
-          aria-label="Machine changes"
-        >
-          {changes.map((n) => (
-            <li key={n.seq}>{noticeText(n)}</li>
-          ))}
-        </ul>
-      )}
-      {more && <p className="text-xs text-muted-foreground">The {changes.length} most recent.</p>}
-      <p className="text-xs text-muted-foreground">
-        Not you? Remove the machine, sign out everywhere, and secure your sign-in provider account.
-      </p>
-    </section>
   );
 }

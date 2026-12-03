@@ -23,6 +23,7 @@ import type { InventoryItem, MachineSummary, ResourceListResponse } from '@/api/
 import { LemContext, type Lem } from '@/app-context';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
+import { NoticesStore } from '@/lib/notices';
 
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
   return { machine_id: id, alias, status: 'active', online: true, key_version: 1, ...over };
@@ -55,6 +56,7 @@ export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<
     workspace,
     session: { user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' }, notices: [] },
     signOut: () => {},
+    machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
     ...lem,
   } as unknown as Lem;
   const store = new InventoryStore(api as Api);

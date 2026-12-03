@@ -32,7 +32,7 @@ import { MachineView } from '@/components/MachineView';
 import { AppsPage } from '@/components/pages/AppsPage';
 import { HomePage } from '@/components/pages/HomePage';
 import { TerminalsPage } from '@/components/pages/TerminalsPage';
-import { SessionsPage } from '@/components/SessionsPage';
+import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { WorkspaceView } from '@/components/WorkspaceView';
@@ -76,7 +76,7 @@ function Page({ route }: { route: Route }) {
     case 'enroll':
       return <EnrollPage />;
     case 'settings':
-      return <SessionsPage />;
+      return <SettingsPage />;
     case 'not-found':
       return <NotFound />;
     case 'workbench':
@@ -85,7 +85,7 @@ function Page({ route }: { route: Route }) {
 }
 
 function Layout() {
-  const { workspace, session } = useLem();
+  const { workspace } = useLem();
   const route = useRoute();
   const open = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs.length);
   const onWorkbench = route.name === 'workbench';
@@ -131,7 +131,7 @@ function Layout() {
           )}
         >
           <div className={cn('w-full', onWorkbench ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
-            <MachineNotices notices={session.notices ?? []} more={session.notices_more === true} />
+            <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkbench && 'hidden')}>
             <Page route={route} />

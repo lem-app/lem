@@ -15,9 +15,11 @@
 
 /**
  * The top bar, the page's only <header> (spec §2 "Shell"): the breadcrumb,
- * Search (⌘K / Ctrl+K), Create and Security activity. Below md it also
+ * Search (⌘K / Ctrl+K), Create and Security activity (a dot, and "new" in
+ * its name, while machine notices are undismissed). Below md it also
  * carries the logo and Sign out (the sidebar is not shown there), and the
- * main navigation as a strip that scrolls sideways.
+ * main navigation as a strip that scrolls sideways; Security activity stays,
+ * as an icon like Search and Sign out.
  */
 
 import {
@@ -41,6 +43,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
+import { useNotices } from '@/lib/notices';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { NavLink, OpenCount } from './nav';
@@ -138,7 +141,10 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
 export function TopBar({ route, open, className }: { route: Route; open: number; className?: string }) {
   const lem = useLem();
   const dialogs = useDialogs();
-  const notices = (lem.session.notices ?? []).length > 0;
+  // Undismissed machine notices: the dot, shared with the banner, so
+  // dismissing the banner clears it.
+  const fresh = useNotices().notices.length > 0;
+  const activity = fresh ? 'Security activity, new' : 'Security activity';
   return (
     <header
       className={cn(
@@ -179,13 +185,13 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
           <Button
             variant="ghost"
             size="icon-sm"
-            className="relative max-md:hidden"
-            aria-label="Security activity"
-            title="Security activity"
+            className="relative"
+            aria-label={activity}
+            title={activity}
             onClick={() => dialogs.open({ kind: 'activity' })}
           >
             <ShieldAlert aria-hidden="true" />
-            {notices && (
+            {fresh && (
               <span
                 aria-hidden="true"
                 className="absolute top-1.5 right-1.5 size-2 rounded-full bg-brand ring-2 ring-background"
