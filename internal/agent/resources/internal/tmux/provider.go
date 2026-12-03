@@ -76,6 +76,7 @@ type Provider struct {
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
+var _ provider.TerminalScroller = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
 func New(cfg Config) *Provider {
@@ -389,6 +390,53 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
 	argv = append(argv, "attach-session", "-t", exact(id))
 	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env)}, nil
+}
+
+// MaxScroll bounds one Scroll, in lines either way (a terminal has at most
+// 1000 rows).
+const MaxScroll = 1000
+
+// Scroll implements provider.TerminalScroller on the session's active pane,
+// in one tmux call. The attach client runs in tmux's alternate screen and,
+// with the mouse option off (tmux.conf), a wheel or drag reaches tmux only
+// as a mouse report for a program that asked for one; so a touch drag at a
+// shell prompt comes here instead, and scrolls the pane's history as tmux's
+// own wheel binding would with the mouse on:
+//
+//   - lines > 0: copy mode with -e (it ends when scrolled back to the
+//     bottom), up that many lines; a pane already in a mode scrolls on;
+//   - lines < 0: down, in copy mode only;
+//   - 0: leaves copy mode (the frame sends it before typed input);
+//   - a pane in its alternate screen and in no mode gets Up or Down keys,
+//     what xterm sends for a wheel there.
+//
+// The target is the exact session (§4.1.2); lines is clamped to MaxScroll.
+func (p *Provider) Scroll(ctx context.Context, id string, lines int) error {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	_, err := p.cfg.Runner.Run(ctx, scrollArgs(exact(id)+":", lines)...)
+	if err != nil && Unreachable(err) {
+		return unavailable(err)
+	}
+	return err
+}
+
+// scrollArgs is Scroll's tmux command for pane target t.
+func scrollArgs(t string, lines int) []string {
+	lines = min(max(lines, -MaxScroll), MaxScroll)
+	n := strconv.Itoa(max(lines, -lines))
+	switch {
+	case lines > 0:
+		return []string{"if-shell", "-F", "-t", t, "#{?pane_in_mode,0,#{alternate_on}}",
+			"send-keys -t " + t + " -N " + n + " Up",
+			"copy-mode -e -t " + t + " ; send-keys -X -t " + t + " -N " + n + " scroll-up"}
+	case lines < 0:
+		return []string{"if-shell", "-F", "-t", t, "#{pane_in_mode}",
+			"send-keys -X -t " + t + " -N " + n + " scroll-down",
+			"if-shell -F -t " + t + " '#{alternate_on}' 'send-keys -t " + t + " -N " + n + " Down'"}
+	}
+	return []string{"if-shell", "-F", "-t", t, "#{pane_in_mode}", "send-keys -X -t " + t + " cancel"}
 }
 
 // AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color

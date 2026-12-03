@@ -464,6 +464,20 @@ Lem's `terminal` handler claims `type:"terminal"`. For each admitted SYN it:
 4. **Maps FIN to `OnReset`**, which sends SIGHUP to the attach client, and then calls `Close`. In the fork, FIN alone leaves the client running.
 5. Also calls `Close` on reset, on lease end or revocation, and on terminal stop.
 
+**Scroll (tag 5, Lem's own; 2026-12-03).** The browser's DAT tags are the fork's (0 stdin, 4 resize)
+plus `[5][lines i16 LE]`: a touch screen's one-finger drag at a shell prompt (term.js). The attach
+client sits in tmux's alternate screen and, with the mouse option off, xterm turns a wheel there into
+cursor keys (shell history), so the drag cannot reach tmux's history as input. The agent runs it, in
+the stream's order, as one tmux call on the session's active pane (`TerminalScroller`): lines > 0 is
+`copy-mode -e` and that many lines back (a pane already in a mode scrolls on), < 0 forward in copy
+mode only, 0 leaves copy mode (the frame sends it before typed input); a pane in its own alternate
+screen and in no mode gets Up or Down keys instead, as xterm sends for a wheel. The count is clamped
+to ±1000 and the target is the exact session. An agent without it ignores the tag. A program that
+tracks the mouse gets the drag as wheel reports instead (tmux passes its tracking out and the reports
+in, mouse option off, measured on tmux 3.3a), with no agent involvement. The mouse option stays off:
+on, it would make a desktop drag tmux's selection (Shift-drag for the browser's) and the right-click
+tmux's menu.
+
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 
 ### 4.2 App upstream resolution (ALPHA, `loopback`)

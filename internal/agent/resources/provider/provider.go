@@ -95,6 +95,16 @@ type TerminalProvider interface {
 	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
 }
 
+// TerminalScroller is an optional TerminalProvider extension: it scrolls
+// what a terminal's active pane shows, for a touch screen's drag (term.js,
+// terminal stream tag 5, ADR-0004 §4.1.3). lines > 0 goes back into the
+// pane's history, lines < 0 forward, and 0 returns to the live screen. A
+// pane in its alternate screen (a full-screen program that does not track
+// the mouse) gets cursor keys instead, as a wheel gets from xterm there.
+type TerminalScroller interface {
+	Scroll(ctx context.Context, id string, lines int) error
+}
+
 // Target is a resolved upstream: always a literal address and port.
 type Target struct {
 	Addr netip.AddrPort

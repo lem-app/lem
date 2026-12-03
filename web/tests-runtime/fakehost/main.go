@@ -24,7 +24,8 @@
 //
 //   - http/websocket: a hostile test app in process (testapp.go);
 //   - terminal: a fake shell that echoes, prints hostile escapes on
-//     "hostile" and turns mouse tracking on on "mouse".
+//     "hostile", turns mouse tracking on on "mouse", prints 200 lines on
+//     "lines" and goes to the alternate screen on "alt".
 //
 // It runs a TURN server too, for relay-only tests. Every SYN, upstream
 // request and terminal input is logged and served on a test API (:8091) so
@@ -502,7 +503,8 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		sent[k] = v
 	}
 	logbook.add("syn", map[string]any{"machine": s.c.m.id, "cid": s.cid, "type": st.kind, "resource": res,
-		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": sent, "permit_res": s.claims.Res})
+		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": sent, "permit_res": s.claims.Res,
+		"cols": st.syn["cols"], "rows": st.syn["rows"]})
 	ok := res == s.claims.Res
 	switch st.kind {
 	case "http", "websocket":

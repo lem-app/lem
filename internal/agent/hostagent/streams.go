@@ -72,7 +72,18 @@ const (
 	tagStdin  byte = 0
 	tagStdout byte = 1
 	tagResize byte = 4
+	// tagScroll is Lem's own: [5][lines i16 LE], a touch screen's drag at
+	// a shell prompt (term.js). lines > 0 goes back into the terminal's
+	// history, < 0 forward, 0 back to the live screen (§4.1.3). An agent
+	// without it ignores the tag.
+	tagScroll byte = 5
 )
+
+// terminalScroller is a TerminalStream that can scroll its terminal's
+// history (resources.TerminalStream does, through the tmux provider).
+type terminalScroller interface {
+	Scroll(lines int)
+}
 
 // reset ends s in both directions with a fixed refusal.
 func reset(s streamtype.Stream, r *session.Refusal) {
@@ -177,6 +188,13 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 			// Clamped to the SYN's bounds: a resize must not size the PTY
 			// (and tmux's window) past what a SYN may ask for.
 			ts.Resize(clampCells(binary.LittleEndian.Uint16(p[1:3])), clampCells(binary.LittleEndian.Uint16(p[3:5])))
+		}
+	case tagScroll:
+		// Run here, in this stream's order: input after a scroll reaches
+		// the pane after it (the frame's "back to the live screen" comes
+		// before the keys typed into the shell).
+		if sc, ok := ts.(terminalScroller); ok && len(p) == 3 {
+			sc.Scroll(int(int16(binary.LittleEndian.Uint16(p[1:3]))))
 		}
 	}
 	return nil
