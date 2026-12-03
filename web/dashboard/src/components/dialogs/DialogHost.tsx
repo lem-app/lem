@@ -26,6 +26,7 @@ import { AppDialog } from './AppDialog';
 import { ConnectionDialog } from './ConnectionDialog';
 import { DialogsContext, type DialogRequest, type Dialogs } from './controller';
 import { CreateDialog } from './CreateDialog';
+import { RenameDialog, RenameMachineDialog } from './RenameDialog';
 import { ResourceDialog } from './ResourceDialog';
 import { SearchDialog } from './SearchDialog';
 import { TerminalDialog } from './TerminalDialog';
@@ -42,6 +43,10 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <AppDialog request={request} close={close} />;
     case 'resource':
       return <ResourceDialog request={request} close={close} />;
+    case 'rename':
+      return <RenameDialog request={request} close={close} />;
+    case 'rename-machine':
+      return <RenameMachineDialog request={request} close={close} />;
     case 'connection':
       return <ConnectionDialog request={request} close={close} />;
     case 'search':

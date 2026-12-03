@@ -74,7 +74,7 @@ describe('Security activity', () => {
       within(machines)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(changes.slice(0, ACTIVITY_ROWS).map(noticeText));
+    ).toEqual(changes.slice(0, ACTIVITY_ROWS).map((n) => noticeText(n)));
     const signIns = within(dialog).getByRole('list', { name: 'Recent sign-ins' });
     const rows = within(signIns).getAllByRole('listitem');
     expect(rows).toHaveLength(ACTIVITY_ROWS);

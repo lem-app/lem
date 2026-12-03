@@ -49,6 +49,17 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
     );
   }
 
+  it('[secure] names the machine as it was called when added; a rename since is said beside it, never instead', () => {
+    const renamed: MachineNotice = { ...ADDED, current_alias: 'innocent' };
+    expect(noticeText(renamed)).toMatch(/^Machine laptop \(now innocent\) approved .*\.$/);
+    // The machines list the page read is newer than the notice.
+    expect(noticeText(renamed, 'workstation')).toMatch(/^Machine laptop \(now workstation\) approved /);
+    expect(noticeText(ADDED, 'laptop')).toMatch(/^Machine laptop approved /);
+    expect(noticeSummary([REKEYED, renamed], false, (id) => (id === 'm_1' ? 'ci' : undefined))).toBe(
+      '2 machine changes: build box (now ci) re-keyed, laptop (now innocent) approved.',
+    );
+  });
+
   it('says, in one line, which machine was added or re-keyed, when, and from which network', () => {
     expect(noticeText(REKEYED)).toMatch(/^Machine build box re-keyed .* from 198\.51\.100\.0\/24\.$/);
     expect(noticeText(ADDED)).toMatch(/^Machine laptop approved .*\.$/);

@@ -56,6 +56,11 @@ export class FrameHost implements FrameHostLike {
   onMessage: ((m: FrameIn) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
 
+  /** The frame's accessible name: what it shows ("Terminal: shell"). */
+  static title(kind: FrameKind, label: string): string {
+    return `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
+  }
+
   constructor(kind: FrameKind, origin: string, title: string) {
     this.kind = kind;
     this.origin = origin;

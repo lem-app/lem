@@ -14,12 +14,14 @@
 // Public License for more details.
 
 /**
- * Names of new terminals and apps. On one machine, a new terminal takes no
- * name another of its terminals has, and a new app none another of its apps
- * has (outer spaces and case aside); the same name on two machines is fine,
- * as the machine is always shown beside it. The engine is the authority: it
- * refuses a taken name with the operation error name_taken (ADR-0004
- * implementation notes, H). The checks here (the dialogs and a pane's `+`)
+ * Names of terminals, apps and machines. On one machine, a terminal takes
+ * no name another of its terminals has, and an app none another of its apps
+ * has (outer spaces and case aside), when made or renamed; the same name on
+ * two machines is fine, as the machine is always shown beside it. The
+ * engine is the authority: it refuses a taken name with the operation
+ * error name_taken (ADR-0004 implementation notes, H and R). A machine
+ * takes no name another of the user's machines has (the control plane
+ * answers alias_taken). The checks here (the dialogs and a pane's `+`)
  * are a courtesy that saves the round trip; they read the inventory, which
  * can be stale, and an older engine does not enforce the rule at all, so a
  * duplicate it made, or one made before the rule, is shown as it is.
@@ -73,15 +75,34 @@ export function isTaken(name: string, taken: Iterable<string>): boolean {
 }
 
 /** The names the inventory lists for `kind` on one machine, whatever their
- * state (a stopped terminal keeps its name). None while the machine's list
- * has not been read: nothing is refused then. */
+ * state (a stopped terminal keeps its name), but `exceptId`'s (a rename
+ * may keep its own name, or recase it). None while the machine's list has
+ * not been read: nothing is refused then. */
 export function namesOn(
   inv: Pick<InventorySnapshot, 'terminals' | 'apps'>,
   machineId: string,
   kind: 'terminal' | 'app',
+  exceptId?: string,
 ): string[] {
   const entries = kind === 'terminal' ? inv.terminals : inv.apps;
-  return entries.filter((e) => e.machine.machine_id === machineId).map((e) => e.item.label);
+  return entries
+    .filter((e) => e.machine.machine_id === machineId && e.item.ref.id !== exceptId)
+    .map((e) => e.item.label);
+}
+
+/** The names of the user's machines but `exceptId` (removed ones hold no
+ * name). */
+export function machineNames(
+  machines: readonly { machine_id: string; alias: string; status: string }[],
+  exceptId: string,
+): string[] {
+  return machines.filter((m) => m.machine_id !== exceptId && m.status !== 'revoked').map((m) => m.alias);
+}
+
+/** What the machine name field says when `name` is another machine's. */
+export function machineNameTaken(name: string, taken: readonly string[]): string | null {
+  if (name.trim() === '' || !isTaken(name, taken)) return null;
+  return `You already have a machine named ${name.trim()}.`;
 }
 
 /** What a name field says when `name` is taken on the machine, with a free

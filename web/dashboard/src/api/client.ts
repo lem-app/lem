@@ -67,6 +67,9 @@ export interface Api {
   lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
   approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
   revokeMachine(machineId: string): Promise<void>;
+  /** Renames a machine; ProblemError alias_taken when another of the
+   * user's machines has the name. */
+  renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
   /** Dismisses the machine notices up to `seq`, the newest one shown (ADR-0007 §3.4). */
@@ -268,6 +271,14 @@ export class HttpApi implements Api {
   /** Removes a machine for good (ADR-0002 §11): an empty body, 204. */
   async revokeMachine(machineId: string): Promise<void> {
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
+  }
+
+  /** Renames a machine (machine.rename.request): 204, or 409 alias_taken. */
+  async renameMachine(machineId: string, alias: string): Promise<void> {
+    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/rename`, null, 204, {
+      name: 'machine.rename.request',
+      value: { alias },
+    });
   }
 
   /** The user's recent sign-ins (ADR-0007 §3.4). */

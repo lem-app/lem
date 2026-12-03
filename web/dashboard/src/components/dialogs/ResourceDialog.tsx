@@ -15,7 +15,8 @@
 
 /**
  * One terminal or app (docs/design/dashboard-workspace.md §3): what it is,
- * its state and machine, Open, and Stop terminal / Delete app. Stopping or
+ * its state and machine, Open, Rename (the rename dialog, RenameDialog.tsx,
+ * takes this one's place), and Stop terminal / Delete app. Stopping or
  * deleting asks first, inside the dialog: an alertdialog named "Stop
  * <label>" / "Delete <label>" with that button and Cancel (Cancel has the
  * focus; Escape cancels). Done, the machine's list is read again and the
@@ -23,7 +24,7 @@
  * and Delete are disabled and say why.
  */
 
-import { CircleStop, LoaderCircle, Trash2 } from 'lucide-react';
+import { CircleStop, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
@@ -45,7 +46,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
-import type { DialogProps } from './controller';
+import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
 
@@ -119,6 +120,7 @@ type Step = 'details' | 'confirm' | 'busy';
 export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const { workspace } = useLem();
   const inv = useInventory();
+  const dialogs = useDialogs();
   const operate = useOperate();
   const live = useLive();
   const [step, setStep] = useState<Step>('details');
@@ -316,6 +318,13 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
           >
             {terminal ? <CircleStop aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
             {terminal ? 'Stop terminal' : 'Delete app'}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => dialogs.open({ kind: 'rename', machineId: machine.machine_id, ref: item.ref })}
+          >
+            <Pencil aria-hidden="true" />
+            Rename
           </Button>
           <Button
             disabled={!canOpen(machine, item)}

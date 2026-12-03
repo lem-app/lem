@@ -113,7 +113,10 @@ export interface MachineNotice {
   seq: number;
   kind: 'added' | 'rekeyed';
   machine_id: string;
+  /** The machine's alias when it was added or re-keyed. */
   alias: string;
+  /** What the machine is called now, when it was renamed since. */
+  current_alias?: string;
   at: number;
   network?: string;
 }
@@ -234,7 +237,8 @@ export type ProblemCode =
   | 'slow_down'
   | 'expired_token'
   | 'access_denied'
-  | 'user_mismatch';
+  | 'user_mismatch'
+  | 'alias_taken';
 
 export interface Problem {
   type: 'about:blank';
@@ -386,4 +390,11 @@ export type OperationDoc =
       target: { kind: 'machine'; id: string };
       args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' };
     }
-  | { kind: 'app.delete'; key: string; target: { kind: 'app'; id: string }; args: Record<string, never> };
+  | { kind: 'app.delete'; key: string; target: { kind: 'app'; id: string }; args: Record<string, never> }
+  | {
+      kind: 'terminal.rename';
+      key: string;
+      target: { kind: 'terminal'; id: string };
+      args: { label: string };
+    }
+  | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } };

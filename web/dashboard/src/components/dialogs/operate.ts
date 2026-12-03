@@ -15,7 +15,8 @@
 
 /**
  * Stopping a terminal or deleting an app (operations terminal.stop and
- * app.delete), for the resource dialog: the operation runs to its final
+ * app.delete), and renaming either (terminal.rename, app.rename), for the
+ * resource and rename dialogs: the operation runs to its final
  * result, the machine's list is read until it shows the change
  * (awaitInventory), and the shared inventory is refreshed.
  *
@@ -28,13 +29,16 @@
 
 import { useCallback, useContext, useSyncExternalStore } from 'react';
 import { awaitInventory, runOperation } from '@/api/operations';
-import type { InventoryItem, OperationDoc } from '@/api/types';
+import type { InventoryItem, OpError, OperationDoc } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { useLem } from '@/app-context';
 import { InventoryContext, useInventory, type InventoryStore } from '@/lib/inventory';
 import type { CreateDeps } from './create';
 
-export type OperateOutcome = { ok: true; fresh: boolean } | { ok: false; message: string };
+export type OperateOutcome =
+  | { ok: true; fresh: boolean }
+  /** code: the engine's error code, when it answered (not for a lost one). */
+  | { ok: false; message: string; code?: OpError['code'] };
 
 /** What a machine's page says about its list after an operation. */
 type ListNotice = { state: 'refreshing' } | { state: 'stale'; doc: OperationDoc };
@@ -72,6 +76,10 @@ function notices(store: InventoryStore | null): Notices {
 
 /** Whether `list` shows what `doc` did (awaitInventory's test, on one read). */
 export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolean {
+  if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
+    const r = list.find((x) => x.ref.id === doc.target.id);
+    return r === undefined || r.label === doc.args.label;
+  }
   if (doc.kind !== 'terminal.stop' && doc.kind !== 'app.delete') return true;
   const r = list.find((x) => x.ref.id === doc.target.id);
   if (doc.kind === 'app.delete') return r === undefined;
@@ -81,7 +89,7 @@ export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolea
   );
 }
 
-/** Runs a terminal.stop or app.delete, then reads the machine's list until it shows it. */
+/** Runs a terminal.stop, app.delete or rename, then reads the machine's list until it shows it. */
 export async function operate(
   deps: CreateDeps,
   machineId: string,
@@ -91,7 +99,7 @@ export async function operate(
   const { api, signaling, signal, reloadMachine } = deps;
   try {
     const out = await runOperation(api, signaling, machineId, doc, undefined, { signal });
-    if (!out.ok) return { ok: false, message: out.error.message };
+    if (!out.ok) return { ok: false, message: out.error.message, code: out.error.code };
     onRefreshing?.();
     const fresh = await awaitInventory(api, machineId, doc, out.target);
     await reloadMachine(machineId);

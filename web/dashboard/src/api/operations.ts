@@ -196,7 +196,7 @@ export async function runOperation(
  * finished operation: the engine sends its snapshot after the result
  * (debounced, about a second), so a list read at once is stale. A created
  * resource must be listed; a deleted app gone; a stopped terminal no
- * longer running. Resolves true once it does, false after `tries` reads
+ * longer running; a renamed one listed with its new label (or gone). Resolves true once it does, false after `tries` reads
  * without it: the caller must then not present the list as current.
  *
  * A terminal still "starting" or "stopping" is not the result yet: the
@@ -223,7 +223,9 @@ export async function awaitInventory(
           ? r === undefined
           : doc.kind === 'terminal.stop'
             ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
-            : r !== undefined && !settling;
+            : doc.kind === 'terminal.rename' || doc.kind === 'app.rename'
+              ? r === undefined || r.label === doc.args.label
+              : r !== undefined && !settling;
       if (done) return true;
     } catch {
       // Not reported yet, or a blip: read again.
@@ -260,6 +262,14 @@ export function appCreate(
 
 export function appDelete(appId: string): OperationDoc {
   return { kind: 'app.delete', key: opKey(), target: { kind: 'app', id: appId }, args: {} };
+}
+
+/** terminal.rename or app.rename (ADR-0004 implementation notes, R): only
+ * the label changes. */
+export function resourceRename(ref: { kind: 'terminal' | 'app'; id: string }, label: string): OperationDoc {
+  return ref.kind === 'terminal'
+    ? { kind: 'terminal.rename', key: opKey(), target: { kind: 'terminal', id: ref.id }, args: { label } }
+    : { kind: 'app.rename', key: opKey(), target: { kind: 'app', id: ref.id }, args: { label } };
 }
 
 /** The approval the owner is asked for when the port is served by another UID. */
