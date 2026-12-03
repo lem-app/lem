@@ -16,6 +16,8 @@
 /**
  * Connect an app: a web app already listening on a machine's loopback port,
  * opened on its own isolated origin. Connected, it opens in the workspace.
+ * A name another app on that machine has is refused here, with one to try
+ * (lib/names.ts).
  *
  * When another user's program (or one the agent cannot identify) serves
  * the port, the agent refuses and names it; the owner is asked, here, in a
@@ -29,7 +31,7 @@ import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
-import { Alert, Input, Label } from '@/components/ui/card';
+import { Alert, FieldError, Input, Label } from '@/components/ui/card';
 import {
   Dialog,
   DialogBody,
@@ -38,6 +40,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useInventory } from '@/lib/inventory';
+import { nameTaken, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
@@ -74,6 +78,10 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
   const [approval, setApproval] = useState<Approval | null>(null);
   const live = useLive();
   const machine = runOn.machine;
+  const inv = useInventory();
+  const taken = machine === undefined ? [] : namesOn(inv, machine.machine_id, 'app');
+  // Not while it is connected: the list read with the new app has its name.
+  const clash = busy || approval !== null ? null : nameTaken('app', label, taken);
 
   const connect = async (m: MachineSummary, name: string, p: number, uid?: number | 'none') => {
     setBusy(true);
@@ -91,7 +99,7 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (machine === undefined || label.trim() === '') return;
+    if (machine === undefined || label.trim() === '' || clash !== null) return;
     const p = parsePort(port);
     if (p === null) {
       setError('The port must be a number from 1 to 65535.');
@@ -142,9 +150,12 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
                     maxLength={64}
                     placeholder="e.g. Open WebUI"
                     disabled={busy}
+                    aria-invalid={clash !== null}
+                    aria-describedby={clash !== null ? 'app-name-error' : undefined}
                     data-autofocus
                     onChange={(e) => setLabel(e.target.value)}
                   />
+                  {clash !== null && <FieldError id="app-name-error">{clash}</FieldError>}
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="app-port">Loopback port</Label>
@@ -182,7 +193,10 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
                 Cancel
               </Button>
               {ready && (
-                <Button type="submit" disabled={busy || label.trim() === '' || port.trim() === ''}>
+                <Button
+                  type="submit"
+                  disabled={busy || label.trim() === '' || port.trim() === '' || clash !== null}
+                >
                   {busy ? (
                     <LoaderCircle className="animate-spin" aria-hidden="true" />
                   ) : (

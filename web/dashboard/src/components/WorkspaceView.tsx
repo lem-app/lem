@@ -52,21 +52,24 @@ import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
 import { useInventory } from '@/lib/inventory';
+import { namesOn, nextName } from '@/lib/names';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import { useKeyboardViewport, useNarrow } from '@/lib/viewport';
 import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
-/** The name a terminal made by a pane's `+` gets (the terminal dialog's default). */
+/** What a pane's `+` names a terminal after when its tab has no name yet
+ * (the terminal dialog's default). */
 const NEW_TERMINAL_NAME = 'shell';
 
 /**
  * What a pane head's `+` does for `tab`: for an app, a second tab onto it (its
  * own frame and connection); for a terminal, a new terminal on the same
- * machine (a fresh shell, the default name, no dialog), not a second view of
- * the same shell. Either opens next to the tab. Like the other creates, both
- * need the machine online, as the inventory last said.
+ * machine (a fresh shell, no dialog), not a second view of the same shell,
+ * named after the tab's with the next free number on that machine ("shell"
+ * makes "shell 2": lib/names.ts). Either opens next to the tab. Like the
+ * other creates, both need the machine online, as the inventory last said.
  */
 function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   const { workspace } = useLem();
@@ -100,7 +103,10 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
       said(`Making a terminal on ${machineAlias}…`);
-      void create(machineId, terminalCreate(machineId, NEW_TERMINAL_NAME))
+      // A kept tab not confirmed yet has a placeholder for a name.
+      const base = tab.item === null ? NEW_TERMINAL_NAME : tab.label;
+      const name = nextName(base, namesOn(inv, machineId, 'terminal'));
+      void create(machineId, terminalCreate(machineId, name))
         .then(async (out) => {
           if (workspace.signal.aborted) return;
           if (out.kind !== 'created') {
