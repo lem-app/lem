@@ -476,6 +476,9 @@ type MachineSummary struct {
 	Online     bool   `json:"online"`
 	KeyVersion uint32 `json:"key_version"`
 	LastSeen   *int64 `json:"last_seen,omitempty"`
+	// AgentVersion is the agent_version of the machine's last hello:
+	// display text, absent before one.
+	AgentVersion string `json:"agent_version,omitempty"`
 }
 
 // MeUser is the signed-in user as GET /v1/me shows it.
@@ -499,6 +502,10 @@ type MeResponse struct {
 	// NoticesMore says there were more than the notices returned (the
 	// newest); the banner shows a count with a plus.
 	NoticesMore bool `json:"notices_more,omitempty"`
+	// LatestAgentVersion is the release this control plane was built as
+	// (vX.Y.Z), whose agent is therefore released: the dashboard compares
+	// machines' agent versions with it. Absent for any other build.
+	LatestAgentVersion string `json:"latest_agent_version,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the

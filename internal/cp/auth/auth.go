@@ -130,6 +130,9 @@ type Options struct {
 	Now func() time.Time
 	// OnSessionRevoked, if set, is called after a session is revoked.
 	OnSessionRevoked RevocationListener
+	// LatestAgentVersion is me.response's latest_agent_version: a release
+	// version vX.Y.Z, or "" for none (server.LatestAgentVersion).
+	LatestAgentVersion string
 }
 
 // Service is sign-in, sessions and step-up.
@@ -139,6 +142,7 @@ type Service struct {
 	client    *http.Client
 	now       func() time.Time
 	onRevoked RevocationListener
+	latest    string
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -169,6 +173,7 @@ func New(o Options) *Service {
 		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
 		now:       o.Now,
 		onRevoked: o.OnSessionRevoked,
+		latest:    o.LatestAgentVersion,
 		providers: map[string]*provider{},
 	}
 	if s.now == nil {
@@ -751,6 +756,9 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		SessionID:   SessionDiscriminator(p.Session.SID),
 		Notices:     notices,
 		NoticesMore: more,
+		// The release this control plane is: display only. Updating stays
+		// the owner's lem update on the machine (ADR-0005 §8.5).
+		LatestAgentVersion: s.latest,
 	})
 }
 

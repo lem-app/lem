@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +94,27 @@ type Options struct {
 	Enroll enroll.Options
 	// Timing tunes the live side (tests); nil = live.DefaultTiming.
 	Timing *live.Timing
+	// Version is the version lem-control was built as (its -X main.version:
+	// "0.1.4" for the release v0.1.4, "dev" otherwise). A release's version
+	// is me.response's latest_agent_version (LatestAgentVersion).
+	Version string
+}
+
+// releaseVersion is a release's version as the release build stamps it
+// (scripts/release/package.sh), without its pre-release form.
+var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+
+// LatestAgentVersion is the agent release the dashboard compares machines
+// with: "v" and the control plane's own version when it was built as a
+// release, "" for any other build (dev, untagged, a pre-release). A release
+// ships lem and lem-control at one version, so this version's agent is
+// published by construction; `lem update` takes the latest release, which
+// is this one or newer. Nothing is fetched to learn it.
+func LatestAgentVersion(version string) string {
+	if !releaseVersion.MatchString(version) {
+		return ""
+	}
+	return "v" + version
 }
 
 // Open opens the database (running migrations) and the signing key, and
@@ -147,6 +169,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a := auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
+		LatestAgentVersion: LatestAgentVersion(o.Version),
 	})
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
