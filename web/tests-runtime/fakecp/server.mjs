@@ -183,13 +183,19 @@ const MACHINES = {
         app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', 'app three')] },
     m_gamma: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
 };
+// The names as they start: /__rt/names/reset puts them back after a spec
+// that renames.
+const START_NAMES = JSON.stringify(Object.fromEntries(Object.entries(MACHINES).map(([id, m]) =>
+    [id, { alias: m.alias, labels: Object.fromEntries(m.resources.map((r) => [r.ref.id, r.label])) }])));
+// Outer spaces and case aside, as the engine and the CP compare names.
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hostKeys = {};          // machine -> base64url device key, from the fake host
 const hosts = {};             // machine -> control socket
 const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [] };
+const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
 // test: each test starts from empty workspaces, as from a fresh browser.
@@ -397,6 +403,23 @@ async function api(req, res, url) {
             setTimeout(() => runOperation(s, body.machine_id, m, doc), 50);
             return undefined;
         }
+        const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
+        if (rn) {
+            // POST /v1/machines/{id}/rename (machine.rename.request): the
+            // owner's own, active machines only; another of theirs with the
+            // name is 409 alias_taken. Offline machines too.
+            validateText(SCHEMA, 'http', 'machine.rename.request', text);
+            const { alias } = parseStrictJSON(text);
+            const id = decodeURIComponent(rn[1]);
+            const m = ownMachine(s, id);
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            if (alias.trim() === '') return problem(res, 400, 'bad_request', 'Bad request');
+            const taken = Object.entries(MACHINES).some(([other, x]) => other !== id && x.owner === s.user && sameName(x.alias, alias));
+            if (taken && !sameName(m.alias, alias)) return problem(res, 409, 'alias_taken', 'Name taken');
+            log.renames.push({ at: now(), machine: id, from: m.alias, to: alias });
+            m.alias = alias;
+            return send(res, 204, '');
+        }
         if (p === '/v1/enrollments/lookup') {
             validateText(SCHEMA, 'http', 'enrollment.lookup.request', text);
             const body = parseStrictJSON(text);
@@ -479,6 +502,23 @@ function runOperation(s, machineId, m, doc) {
     }
     if (doc.kind === 'app.delete') {
         m.resources = m.resources.filter((x) => x.ref.id !== doc.target.id);
+        return result('succeeded', { target: doc.target });
+    }
+    if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
+        // As the engine (ADR-0004 implementation notes, R): only the label
+        // changes; another of the kind on the machine with the name is
+        // name_taken, its own (or recased) is fine.
+        const kind = doc.target.kind;
+        const r = m.resources.find((x) => x.ref.id === doc.target.id && x.ref.kind === kind);
+        if (!r) return result('failed', { error: { code: 'not_found', message: 'not found', retryable: false } });
+        const label = doc.args.label;
+        if (!sameName(r.label, label) && m.resources.some((x) => x !== r && x.ref.kind === kind && sameName(x.label, label))) {
+            const noun = kind === 'terminal' ? 'a terminal' : 'an app';
+            return result('failed', { error: { code: 'name_taken', message: `This machine already has ${noun} named ${label.trim()}.`, retryable: false } });
+        }
+        log.renames.push({ at: now(), machine: machineId, resource: r.ref.id, from: r.label, to: label });
+        r.label = label;
+        r.updated_at = now();
         return result('succeeded', { target: doc.target });
     }
     return undefined;
@@ -637,6 +677,13 @@ async function testApi(req, res, url) {
     if (url.pathname === '/__rt/drop-signaling' && req.method === 'POST') {
         // A restarting control plane: every signaling socket closes with 4000.
         for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/names/reset' && req.method === 'POST') {
+        for (const [id, n] of Object.entries(JSON.parse(START_NAMES))) {
+            MACHINES[id].alias = n.alias;
+            for (const r of MACHINES[id].resources) if (n.labels[r.ref.id] !== undefined) r.label = n.labels[r.ref.id];
+        }
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/workspaces/reset' && req.method === 'POST') {

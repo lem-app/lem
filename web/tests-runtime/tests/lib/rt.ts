@@ -65,6 +65,8 @@ export interface CpState {
    * the session's (Lem-User, ?user=): the session's user, the one named,
    * and the path. */
   user_refusals: { user: string; named: string; path: string }[];
+  /** Renames done: a machine's (from, to), or a resource's on a machine. */
+  renames: { machine: string; resource?: string; from: string; to: string }[];
 }
 
 export async function cpState(): Promise<CpState> {
@@ -89,6 +91,8 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
   if (emptied !== attempt) {
     emptied = attempt;
     expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
+    // And the names a spec renamed (rename.spec.ts).
+    expect((await page.request.post(`${D}/__rt/names/reset`)).status()).toBe(204);
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();

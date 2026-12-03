@@ -222,6 +222,10 @@ test('screens: dialogs', async ({ page }) => {
   await expect(resource.getByRole('alertdialog')).toBeVisible();
   await dialogShot(page, '25-dialog-resource-confirm');
   await resource.getByRole('button', { name: 'Cancel' }).click();
+  await resource.getByRole('button', { name: 'Rename', exact: true }).click();
+  const rename = page.getByRole('dialog', { name: 'Rename terminal' });
+  await rename.getByLabel('Name').fill('Shell');
+  await dialogShot(page, '25b-dialog-rename');
   await escape();
   await page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: `More: ${RES.a1.label}` }).click();
   await expect(page.getByRole('dialog', { name: RES.a1.label }).getByText('Address')).toBeVisible();

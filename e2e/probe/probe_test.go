@@ -761,6 +761,31 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("operations", op, op)
+	// Renames: the machine's name (the control plane's) and a terminal's
+	// (its engine's, through an operation): the same not_found, and alice's
+	// machine keeps its name.
+	before := ""
+	for _, x := range world.alice.Machines() {
+		if x.MachineID == m {
+			before = x.Alias
+		}
+	}
+	rename := func(id string) (int, []byte) {
+		body, _ := wire.Encode(wire.ChanHTTP, &wire.MachineRenameRequest{Alias: "pwned"})
+		return b.APIRaw(http.MethodPost, "/v1/machines/"+id+"/rename", body)
+	}
+	cmp("machine rename", rename, rename)
+	renameOp := func(id string) (int, []byte) {
+		doc, _ := wire.Encode(wire.ChanOperation, TerminalRename("trm_01J0000000000000000000000A", "pwned"))
+		body, _ := wire.Encode(wire.ChanHTTP, &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(doc)})
+		return b.APIRaw(http.MethodPost, "/v1/operations", body)
+	}
+	cmp("terminal.rename", renameOp, renameOp)
+	for _, x := range world.alice.Machines() {
+		if x.MachineID == m && (before == "" || x.Alias != before) {
+			t.Fatalf("SECURE: alice's machine after bob's rename: %+v, was %q", x, before)
+		}
+	}
 
 	// A page built for alice, left open after this browser's session became
 	// bob's: its connection request names alice and is refused as such
