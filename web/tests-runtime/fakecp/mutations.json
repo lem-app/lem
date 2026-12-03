@@ -156,8 +156,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "if (isReconnect && !this.d.limiter.take(id)) {",
-        "replace": "if (isReconnect && !this.d.limiter.take(id) && false) {"
+        "find": "if (isReconnect && !retry && !this.d.limiter.take(id)) {",
+        "replace": "if (isReconnect && !retry && !this.d.limiter.take(id) && false) {"
       }
     ]
   },
@@ -348,8 +348,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "      left > 0 && ",
-        "replace": "      false && "
+        "find": "    left > 0 && ",
+        "replace": "    false && "
       }
     ]
   },
