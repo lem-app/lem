@@ -127,17 +127,17 @@ const classes = (el: Element) => el.className.split(/\s+/);
 
 beforeEach(() => {
   localStorage.clear();
-  history.replaceState(null, '', '/workbench');
+  history.replaceState(null, '', '/workspace');
 });
 afterEach(cleanup);
 
-describe('Workbench', () => {
+describe('Workspace', () => {
   it('empty: says so and offers a terminal, an app and a new tab', async () => {
     setup();
     await screen.findByRole('list', { name: 'alpha' });
-    const region = screen.getByRole('region', { name: 'Workbench' });
+    const region = screen.getByRole('region', { name: 'Workspace' });
     expect(within(region).getByText('Nothing open yet')).toBeTruthy();
-    expect(screen.getByTestId('workbench-status').className).toContain('hidden');
+    expect(screen.getByTestId('workspace-status').className).toContain('hidden');
     fireEvent.click(within(region).getAllByRole('button', { name: 'New terminal' })[0] as HTMLElement);
     expect(current()).toEqual({ kind: 'terminal' });
     fireEvent.click(within(region).getAllByRole('button', { name: 'Connect app' })[0] as HTMLElement);
@@ -191,9 +191,9 @@ describe('Workbench', () => {
 
     // Full screen: the tab alone, then back.
     fireEvent.click(screen.getByRole('button', { name: 'Full screen: shell' }));
-    const region = screen.getByRole('region', { name: 'Workbench' });
+    const region = screen.getByRole('region', { name: 'Workspace' });
     expect(region.dataset.full).toBe('page');
-    expect(screen.getByTestId('workbench-status').className).toContain('hidden');
+    expect(screen.getByTestId('workspace-status').className).toContain('hidden');
     fireEvent.click(screen.getByRole('button', { name: 'Exit full screen: shell on alpha' }));
     expect(region.dataset.full).toBeUndefined();
 
@@ -225,7 +225,7 @@ describe('Workbench', () => {
   it('the status bar says how the focused pane is connected, and opens its connection', async () => {
     const { ws } = setup();
     const a = await open(ws, SHELL);
-    const bar = screen.getByTestId('workbench-status');
+    const bar = screen.getByTestId('workspace-status');
     expect(bar.className).not.toContain('hidden');
     expect(bar.textContent).toContain('shell on alpha: Connected directly');
     expect(bar.textContent).toContain('Closing a tab does not stop what runs in it.');
@@ -261,7 +261,7 @@ describe('Workbench', () => {
     await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.resource.ref.id)).toEqual(['app_1']));
     expect(within(group).getByRole('button', { name: /^web/ }).textContent).toContain('open in a tab');
     expect(within(group).getByRole('button', { name: /^shell/ }).textContent).not.toContain('open in a tab');
-    expect(location.pathname).toBe('/workbench');
+    expect(location.pathname).toBe('/workspace');
   });
 
   it('the rail toggle hides the rail and is remembered', async () => {

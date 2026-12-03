@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A machine's page (/machines/:id; docs/design/dashboard-workbench.md §2):
+ * A machine's page (/machines/:id; docs/design/dashboard-workspace.md §2):
  * its alias and state, its apps and terminals as cards (each one's More
  * opens the resource dialog, where it is stopped or deleted), and, at the
  * bottom, Remove machine, confirmed in an alertdialog named "Remove

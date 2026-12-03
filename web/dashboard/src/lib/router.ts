@@ -20,7 +20,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'apps' }
   | { name: 'terminals' }
-  | { name: 'workbench' }
+  | { name: 'workspace' }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
   | { name: 'enroll' }
@@ -32,7 +32,6 @@ export type RouteName = Route['name'];
 /** Old addresses, kept working: shown as their new page, and the address
  * bar is corrected (history.replaceState, no new history entry). */
 export const REDIRECTS: Readonly<Record<string, string>> = {
-  '/workspace': '/workbench',
   '/sessions': '/settings',
 };
 
@@ -40,7 +39,7 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/': { name: 'home' },
   '/apps': { name: 'apps' },
   '/terminals': { name: 'terminals' },
-  '/workbench': { name: 'workbench' },
+  '/workspace': { name: 'workspace' },
   '/machines': { name: 'machines' },
   '/enroll': { name: 'enroll' },
   '/settings': { name: 'settings' },

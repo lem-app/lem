@@ -52,7 +52,7 @@ const TITLES: Record<Route['name'], string> = {
   home: 'Home',
   apps: 'Apps',
   terminals: 'Terminals',
-  workbench: 'Workbench',
+  workspace: 'Workspace',
   machines: 'Machines',
   machine: 'Machines',
   enroll: 'Connect a machine',
@@ -119,11 +119,11 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
       {item('/apps', route.name === 'apps', AppWindow, 'Apps')}
       {item('/terminals', route.name === 'terminals', SquareTerminal, 'Terminals')}
       {item(
-        '/workbench',
-        route.name === 'workbench',
+        '/workspace',
+        route.name === 'workspace',
         PanelsTopLeft,
         <>
-          Workbench
+          Workspace
           <OpenCount n={open} />
         </>,
       )}

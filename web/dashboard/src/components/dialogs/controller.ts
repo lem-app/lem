@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The dialog controller (docs/design/dashboard-workbench.md §3): one dialog
+ * The dialog controller (docs/design/dashboard-workspace.md §3): one dialog
  * open at a time, asked for by what it is. DialogsProvider (DialogHost.tsx)
  * holds it and renders the open one; each kind's dialog lives in its own
  * file.
@@ -30,7 +30,7 @@ export type DialogRequest =
   /** Connect an app; machineId presets "Run on". */
   | { kind: 'app'; machineId?: string }
   | { kind: 'resource'; machineId: string; ref: ResourceRef }
-  /** A workbench tab's connection (Tab.id of runtime/workspace.ts). */
+  /** A workspace tab's connection (Tab.id of runtime/workspace.ts). */
   | { kind: 'connection'; tabId: string }
   | { kind: 'search' }
   | { kind: 'activity' };

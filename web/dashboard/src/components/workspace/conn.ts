@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** A tab's connection, in words and tones, for the workbench and its dialog. */
+/** A tab's connection, in words and tones, for the workspace and its dialog. */
 
 import { useSyncExternalStore } from 'react';
 import type { Tone } from '@/components/brand';

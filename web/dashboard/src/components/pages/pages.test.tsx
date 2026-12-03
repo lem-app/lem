@@ -101,8 +101,8 @@ describe('Home', () => {
     expect(within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'View all' }));
     expect(location.pathname).toBe('/apps');
-    fireEvent.click(screen.getByRole('button', { name: 'Open workbench' }));
-    expect(location.pathname).toBe('/workbench');
+    fireEvent.click(screen.getByRole('button', { name: 'Open workspace' }));
+    expect(location.pathname).toBe('/workspace');
     fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
     expect(location.pathname).toBe('/enroll');
   });

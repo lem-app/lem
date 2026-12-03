@@ -27,15 +27,14 @@ describe('parseRoute', () => {
     expect(parseRoute('/')).toEqual({ name: 'home' });
     expect(parseRoute('/apps')).toEqual({ name: 'apps' });
     expect(parseRoute('/terminals')).toEqual({ name: 'terminals' });
-    expect(parseRoute('/workbench')).toEqual({ name: 'workbench' });
+    expect(parseRoute('/workspace')).toEqual({ name: 'workspace' });
     expect(parseRoute('/machines')).toEqual({ name: 'machines' });
     expect(parseRoute('/machines/m_1')).toEqual({ name: 'machine', machineId: 'm_1' });
     expect(parseRoute('/enroll')).toEqual({ name: 'enroll' });
     expect(parseRoute('/settings')).toEqual({ name: 'settings' });
   });
 
-  it('shows the old addresses as their new pages', () => {
-    expect(parseRoute('/workspace')).toEqual({ name: 'workbench' });
+  it('shows the old address as its new page', () => {
     expect(parseRoute('/sessions')).toEqual({ name: 'settings' });
   });
 
@@ -54,11 +53,11 @@ describe('parseRoute', () => {
 
 describe('redirects', () => {
   it('an old address in the address bar is replaced, not pushed', () => {
-    history.replaceState(null, '', '/workspace?x=1#y');
+    history.replaceState(null, '', '/sessions?x=1#y');
     const before = history.length;
     const { result } = renderHook(() => useRoute());
-    expect(result.current).toEqual({ name: 'workbench' });
-    expect(location.pathname).toBe('/workbench');
+    expect(result.current).toEqual({ name: 'settings' });
+    expect(location.pathname).toBe('/settings');
     expect(location.search).toBe('?x=1');
     expect(location.hash).toBe('#y');
     expect(history.length).toBe(before);
@@ -74,9 +73,9 @@ describe('redirects', () => {
   it('navigate goes to the new address, and the route follows', () => {
     const { result } = renderHook(() => useRoute());
     expect(result.current).toEqual({ name: 'home' });
-    act(() => navigate('/workspace'));
-    expect(location.pathname).toBe('/workbench');
-    expect(result.current).toEqual({ name: 'workbench' });
+    act(() => navigate('/sessions'));
+    expect(location.pathname).toBe('/settings');
+    expect(result.current).toEqual({ name: 'settings' });
     act(() => navigate('/machines'));
     expect(result.current).toEqual({ name: 'machines' });
   });

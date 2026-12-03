@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A workbench tab's connection (spec §3): its state, path, detail and
+ * A workspace tab's connection (spec §3): its state, path, detail and
  * reconnects left, live; `Reconnect (n)` and `Relay only` / `Allow direct`.
  * Either action closes the dialog, so the pane shows what follows. The
  * dialog closes when its tab does.
@@ -34,7 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { connecting, pathWord, statusLabel, tone, useConn } from '@/components/workbench/conn';
+import { connecting, pathWord, statusLabel, tone, useConn } from '@/components/workspace/conn';
 import type { ConnSnapshot } from '@/runtime/connection';
 import type { Tab } from '@/runtime/workspace';
 import type { DialogProps } from './controller';

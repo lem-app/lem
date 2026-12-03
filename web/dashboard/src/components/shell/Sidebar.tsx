@@ -111,8 +111,8 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         <NavLink variant="side" path="/terminals" current={route.name === 'terminals'} icon={SquareTerminal}>
           Terminals
         </NavLink>
-        <NavLink variant="side" path="/workbench" current={route.name === 'workbench'} icon={PanelsTopLeft}>
-          Workbench
+        <NavLink variant="side" path="/workspace" current={route.name === 'workspace'} icon={PanelsTopLeft}>
+          Workspace
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
         <Eyebrow className="px-2.5 pt-5 pb-1.5">Infrastructure</Eyebrow>

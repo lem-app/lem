@@ -59,7 +59,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('a terminal', () => {
-  it('names it, its state and machine; Open opens it in the workbench', async () => {
+  it('names it, its state and machine; Open opens it in the workspace', async () => {
     const { workspace } = setup(shellRequest, [SHELL]);
     const dialog = await screen.findByRole('dialog', { name: 'shell' });
     await within(dialog).findByText('Terminal session');
@@ -68,7 +68,7 @@ describe('a terminal', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open' }));
     expect(workspace.open).toHaveBeenCalledWith('m_1', 'alpha', SHELL);
     expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(location.pathname).toBe('/workbench'));
+    await waitFor(() => expect(location.pathname).toBe('/workspace'));
   });
 
   it('a stopped one cannot be opened or stopped', async () => {

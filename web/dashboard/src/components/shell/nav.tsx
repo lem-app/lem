@@ -59,7 +59,7 @@ export function NavLink({
   );
 }
 
-/** The number of open workbench tabs, read out as "(n open)". */
+/** The number of open workspace tabs, read out as "(n open)". */
 export function OpenCount({ n, className }: { n: number; className?: string }) {
   if (n === 0) return null;
   return (

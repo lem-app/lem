@@ -84,11 +84,11 @@ describe('the machine page', () => {
     expect(screen.queryByRole('list', { name: 'Apps' })).toBeNull();
   });
 
-  it('a card opens in the workbench', async () => {
+  it('a card opens in the workspace', async () => {
     const { workspace } = renderView();
     fireEvent.click(await screen.findByRole('button', { name: 'Resume shell' }));
     expect(workspace.open).toHaveBeenCalledWith('m_1', 'alpha', TERMINAL);
-    await waitFor(() => expect(location.pathname).toBe('/workbench'));
+    await waitFor(() => expect(location.pathname).toBe('/workspace'));
   });
 
   it("a card's More opens the resource dialog, where the terminal is stopped", async () => {

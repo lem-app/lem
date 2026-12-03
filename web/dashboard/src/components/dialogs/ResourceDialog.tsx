@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * One terminal or app (docs/design/dashboard-workbench.md §3): what it is,
+ * One terminal or app (docs/design/dashboard-workspace.md §3): what it is,
  * its state and machine, Open, and Stop terminal / Delete app. Stopping or
  * deleting asks first, inside the dialog: an alertdialog named "Stop
  * <label>" / "Delete <label>" with that button and Cancel (Cancel has the
@@ -41,7 +41,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
-import { canOpen, openInWorkbench } from '@/lib/workbench';
+import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -285,7 +285,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             data-autofocus
             onClick={() => {
               close();
-              void openInWorkbench(workspace, machine, item);
+              void openInWorkspace(workspace, machine, item);
             }}
           >
             Open

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A terminal or an app as a card (docs/design/dashboard-workbench.md §2):
+ * A terminal or an app as a card (docs/design/dashboard-workspace.md §2):
  * icon, name, "<machine> · Web app" or "· Terminal", its state, and the
  * open action, a button named "Open <label>" (app) or "Resume <label>"
  * (terminal) whose hit area covers the card. "More: <label>" opens the
@@ -29,7 +29,7 @@ import { Dot, type Tone } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { canOpen, openInWorkbench } from '@/lib/workbench';
+import { canOpen, openInWorkspace } from '@/lib/open-resource';
 
 export const TERMINAL_TONE: Record<TerminalItem['state'], Tone> = {
   starting: 'amber',
@@ -135,7 +135,7 @@ export function ResourceCard({
           aria-label={`${verb} ${item.label}`}
           // The card is the button's hit area (the More button sits above it).
           className="after:absolute after:inset-0 after:rounded-xl"
-          onClick={() => void openInWorkbench(workspace, machine, item)}
+          onClick={() => void openInWorkspace(workspace, machine, item)}
         >
           {verb}
         </Button>

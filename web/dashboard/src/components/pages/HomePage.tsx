@@ -75,7 +75,7 @@ export function HomePage() {
       ) : (
         <>
           <Unreadable />
-          <Section title="Continue working" action={<SeeAll to="/workbench">Open workbench</SeeAll>}>
+          <Section title="Continue working" action={<SeeAll to="/workspace">Open workspace</SeeAll>}>
             <ResourceList
               label="Terminals"
               entries={recentTerminals(inv.terminals)}

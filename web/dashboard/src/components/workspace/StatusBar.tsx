@@ -45,7 +45,7 @@ export function StatusBar({ tab, className }: { tab: Tab | undefined; className?
   return (
     <div
       className={cn('flex min-w-0 shrink-0 items-center gap-3 px-1 text-xs text-muted-foreground', className)}
-      data-testid="workbench-status"
+      data-testid="workspace-status"
     >
       {tab !== undefined ? (
         <FocusedConn key={tab.id} tab={tab} />

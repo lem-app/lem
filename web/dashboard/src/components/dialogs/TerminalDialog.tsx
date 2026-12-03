@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** New terminal: on which machine, its name; created, it opens in the workbench. */
+/** New terminal: on which machine, its name; created, it opens in the workspace. */
 
 import { LoaderCircle, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -29,7 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { openInWorkbench } from '@/lib/workbench';
+import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
@@ -56,7 +56,7 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
     setBusy(false);
     if (out.kind === 'created') {
       close();
-      void openInWorkbench(workspace, machine, out.item);
+      void openInWorkspace(workspace, machine, out.item);
     } else setError(out.kind === 'error' ? out.message : 'Failed.');
   };
 

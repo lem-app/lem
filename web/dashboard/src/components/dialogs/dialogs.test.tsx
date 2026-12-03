@@ -84,7 +84,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('New terminal', () => {
-  it('creates the terminal on the chosen machine, then opens it in the workbench', async () => {
+  it('creates the terminal on the chosen machine, then opens it in the workspace', async () => {
     const { workspace, store } = setup({ kind: 'terminal', machineId: 'm_b' }, [ALPHA, BETA], [NEW_TERMINAL]);
     const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
     const runOn = (await within(dialog).findByLabelText('Run on')) as HTMLSelectElement;
@@ -102,10 +102,10 @@ describe('New terminal', () => {
     expect(ran.mock.calls[0]?.[2]).toBe('m_b');
     expect(awaited).toHaveBeenCalledWith(expect.anything(), 'm_b', docs()[0], NEW_TERMINAL.ref);
     expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_TERMINAL);
-    // The shared inventory has it, the dialog is gone, the workbench shows.
+    // The shared inventory has it, the dialog is gone, the workspace shows.
     expect(store.getSnapshot().terminals.map((e) => e.item.ref.id)).toEqual(['t_new']);
     expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(location.pathname).toBe('/workbench'));
+    await waitFor(() => expect(location.pathname).toBe('/workspace'));
   });
 
   it('shows the error and stays open when the machine refuses', async () => {

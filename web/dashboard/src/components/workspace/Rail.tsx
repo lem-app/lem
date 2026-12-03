@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The workbench's rail (md and up): every terminal and app, by machine,
+ * The workspace's rail (md and up): every terminal and app, by machine,
  * those open in a tab marked; activating one opens it here. One that cannot
  * be opened shows its state and is disabled. Whether it is shown is kept in
  * localStorage (RAIL_KEY).
@@ -30,9 +30,9 @@ import { resourceStatus } from '@/components/ResourceCard';
 import { Button } from '@/components/ui/button';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
-import { canOpen, openInWorkbench } from '@/lib/workbench';
+import { canOpen, openInWorkspace } from '@/lib/open-resource';
 
-export const RAIL_KEY = 'lem.workbench.rail';
+export const RAIL_KEY = 'lem.workspace.rail';
 
 /** Whether the rail is shown: kept per browser, shown unless hidden. */
 export function useRailOpen(store: () => Storage | null = () => localStorage): [boolean, () => void] {
@@ -82,7 +82,7 @@ function RailItem({
         title={
           openable ? (isOpen ? 'Open in a tab: show it' : 'Open in a new tab') : `Cannot open: ${status.text}`
         }
-        onClick={() => void openInWorkbench(workspace, machine, item)}
+        onClick={() => void openInWorkspace(workspace, machine, item)}
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -117,7 +117,7 @@ export function Rail({
   className,
 }: {
   openIds: ReadonlySet<string>;
-  /** Connect app and New terminal; off while the empty workbench offers them. */
+  /** Connect app and New terminal; off while the empty workspace offers them. */
   actions: boolean;
   className?: string;
 }) {

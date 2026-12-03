@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The machine list (docs/design/dashboard-workbench.md §2, §5): a list
+ * The machine list (docs/design/dashboard-workspace.md §2, §5): a list
  * named "Machines" whose rows read as a table on wide screens (machine,
  * status, View) and stack below sm. Each row is one link to the machine's
  * page, and holds the alias and "online" or "offline".

@@ -14,12 +14,12 @@
 // Public License for more details.
 
 /**
- * The workbench (docs/design/dashboard-workbench.md §4): a tab strip, the
+ * The workspace (docs/design/dashboard-workspace.md §4): a tab strip, the
  * rail, one pane or two (side by side or one above the other) and a status
  * bar. Every frame stays in one grid container in creation order and is
  * only placed, shown or hidden by its classes, never moved: moving an
  * iframe in the DOM reloads it, which would drop its connection
- * (workbench/Panes.tsx). The chrome (names, state, path) is drawn here;
+ * (workspace/Panes.tsx). The chrome (names, state, path) is drawn here;
  * nothing comes from a frame. A pane's state card is drawn over its frame,
  * in the same grid cell, so the frame never moves for it either.
  *
@@ -43,16 +43,16 @@ import {
   PANE_NAME,
   PaneState,
   PLACE,
-} from '@/components/workbench/Panes';
-import { Rail, useRailOpen } from '@/components/workbench/Rail';
-import { StatusBar } from '@/components/workbench/StatusBar';
-import { TabStrip } from '@/components/workbench/TabStrip';
+} from '@/components/workspace/Panes';
+import { Rail, useRailOpen } from '@/components/workspace/Rail';
+import { StatusBar } from '@/components/workspace/StatusBar';
+import { TabStrip } from '@/components/workspace/TabStrip';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import { useKeyboardViewport } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { cn } from '@/lib/utils';
 
-function EmptyWorkbench() {
+function EmptyWorkspace() {
   const dialogs = useDialogs();
   return (
     <div className="flex flex-1 items-center justify-center p-4">
@@ -164,7 +164,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       // Safari on iOS: the keyboard covers the page, so full screen ends
       // where the visible part of the page ends (lib/viewport.ts).
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
-      aria-label="Workbench"
+      aria-label="Workspace"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
       data-layout={view.layout}
     >
@@ -190,7 +190,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
           className={cn('max-md:hidden', (!rail || full) && 'hidden')}
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {empty && <EmptyWorkbench />}
+          {empty && <EmptyWorkspace />}
           {/* The frames' container: its children never change order. */}
           <div className={cn('grid min-h-0 flex-1', GRID[place], empty && 'hidden')} data-testid="panes">
             {([0, 1] as const).map((i) => {

@@ -14,9 +14,9 @@
 // Public License for more details.
 
 /**
- * The signed-in dashboard (docs/design/dashboard-workbench.md §2): the
+ * The signed-in dashboard (docs/design/dashboard-workspace.md §2): the
  * shared inventory and the dialog controller, the sidebar, the top bar, the
- * machine notices and the page of the route. The workbench stays mounted on
+ * machine notices and the page of the route. The workspace stays mounted on
  * every page (hidden off it), so its frames never reload.
  */
 
@@ -79,7 +79,7 @@ function Page({ route }: { route: Route }) {
       return <SettingsPage />;
     case 'not-found':
       return <NotFound />;
-    case 'workbench':
+    case 'workspace':
       return null;
   }
 }
@@ -88,37 +88,37 @@ function Layout() {
   const { workspace } = useLem();
   const route = useRoute();
   const open = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs.length);
-  const onWorkbench = route.name === 'workbench';
+  const onWorkspace = route.name === 'workspace';
   // A tab full screen: the sidebar, the header and the notices leave the
-  // page (and the tab order), and the workbench covers the viewport.
+  // page (and the tab order), and the workspace covers the viewport.
   const full =
-    useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkbench;
+    useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const kb = useKeyboardViewport();
   // A page change reads the inventory again, unless it was just read.
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
   return (
-    // On the workbench the page is exactly the viewport: the header, the
-    // notices and the workbench stack in it, and the workbench takes what
+    // On the workspace the page is exactly the viewport: the header, the
+    // notices and the workspace stack in it, and the workspace takes what
     // is left (min-h-0 down to the frame), so the terminal never runs past
     // the bottom and the page never scrolls. Safari on iOS: the keyboard
-    // covers the page, so the workbench ends above it (lib/viewport.ts).
+    // covers the page, so the workspace ends above it (lib/viewport.ts).
     // The safe-area insets keep it off the notch and the home indicator
     // (index.html: viewport-fit=cover).
     <div
       className={cn(
         'flex pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
-        onWorkbench ? 'h-dvh' : 'min-h-dvh',
+        onWorkspace ? 'h-dvh' : 'min-h-dvh',
       )}
-      style={onWorkbench && kb !== null ? { height: kb.top + kb.height } : undefined}
+      style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}
     >
       <Sidebar
         route={route}
         open={open}
         className={cn(
           'max-md:hidden',
-          onWorkbench ? 'min-h-0' : 'sticky top-0 h-dvh self-start',
+          onWorkspace ? 'min-h-0' : 'sticky top-0 h-dvh self-start',
           full && 'hidden',
         )}
       />
@@ -127,16 +127,16 @@ function Layout() {
         <main
           className={cn(
             'flex flex-1 flex-col',
-            onWorkbench ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-8',
+            onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-8',
           )}
         >
-          <div className={cn('w-full', onWorkbench ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
             <MachineNotices />
           </div>
-          <div className={cn('mx-auto w-full max-w-6xl', onWorkbench && 'hidden')}>
+          <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkbench} />
+          <WorkspaceView visible={onWorkspace} />
         </main>
       </div>
     </div>

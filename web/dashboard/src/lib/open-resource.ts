@@ -23,16 +23,16 @@ export function canOpen(item: InventoryItem): boolean {
 }
 
 /**
- * Opens a resource in the workbench (a new tab, or its tab) and goes there.
+ * Opens a resource in the workspace (a new tab, or its tab) and goes there.
  * An open given up because this sign-in ended meanwhile is no error.
  */
-export function openInWorkbench(
+export function openInWorkspace(
   workspace: Pick<Workspace, 'open'>,
   machine: Pick<MachineSummary, 'machine_id' | 'alias'>,
   item: InventoryItem,
 ): Promise<void> {
   return workspace.open(machine.machine_id, machine.alias, item).then(
-    () => navigate('/workbench'),
+    () => navigate('/workspace'),
     (e: unknown) => {
       if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
     },

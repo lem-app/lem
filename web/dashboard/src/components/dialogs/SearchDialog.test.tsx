@@ -67,7 +67,7 @@ describe('search', () => {
       'Home',
       'Apps',
       'Terminals',
-      'Workbench',
+      'Workspace',
       'Machines',
       'Settings & security',
     ]);
@@ -92,7 +92,7 @@ describe('search', () => {
     expect(box.getAttribute('aria-activedescendant')).toBeNull();
   });
 
-  it('ArrowDown and ArrowUp move the active option; Enter opens a terminal in the workbench', async () => {
+  it('ArrowDown and ArrowUp move the active option; Enter opens a terminal in the workspace', async () => {
     const { workspace } = setup();
     const { box } = await ready();
     const active = () => document.getElementById(box.getAttribute('aria-activedescendant') ?? '');
@@ -108,7 +108,7 @@ describe('search', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(workspace.open).toHaveBeenCalledWith('m_1', 'alpha', SHELL);
     expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(location.pathname).toBe('/workbench'));
+    await waitFor(() => expect(location.pathname).toBe('/workspace'));
   });
 
   it('a terminal that cannot open goes to its machine', async () => {

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The workbench's tab strip: the tabs, `+` (the create dialog), and at the
+ * The workspace's tab strip: the tabs, `+` (the create dialog), and at the
  * right the rail toggle and the layout button. Below md there is one pane
  * and no rail: the layout button only offers going back to one pane.
  */

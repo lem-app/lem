@@ -15,7 +15,7 @@
 
 /**
  * Connect an app: a web app already listening on a machine's loopback port,
- * opened on its own isolated origin. Connected, it opens in the workbench.
+ * opened on its own isolated origin. Connected, it opens in the workspace.
  *
  * When another user's program (or one the agent cannot identify) serves
  * the port, the agent refuses and names it; the owner is asked, here, in a
@@ -38,7 +38,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { openInWorkbench } from '@/lib/workbench';
+import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
@@ -83,7 +83,7 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
     setBusy(false);
     if (out.kind === 'created') {
       close();
-      void openInWorkbench(workspace, m, out.item);
+      void openInWorkspace(workspace, m, out.item);
     } else if (out.kind === 'approval')
       setApproval({ machine: m, label: name, port: p, listener: out.listener });
     else setError(out.message);

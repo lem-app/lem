@@ -14,10 +14,10 @@
 // Public License for more details.
 
 /**
- * Search (docs/design/dashboard-workbench.md §3; ⌘K / Ctrl+K): every
+ * Search (docs/design/dashboard-workspace.md §3; ⌘K / Ctrl+K): every
  * terminal, app and machine in the inventory, and the pages, filtered as
  * you type. A combobox and its listbox: ArrowUp / ArrowDown move, Enter or
- * a click opens. A terminal or app opens in the workbench (one that cannot
+ * a click opens. A terminal or app opens in the workspace (one that cannot
  * open goes to its machine's page); a machine or a page is gone to.
  */
 
@@ -40,7 +40,7 @@ import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/d
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
-import { canOpen, openInWorkbench } from '@/lib/workbench';
+import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 
 type Target =
@@ -63,7 +63,7 @@ const PAGES: { label: string; path: string; icon: LucideIcon }[] = [
   { label: 'Home', path: '/', icon: House },
   { label: 'Apps', path: '/apps', icon: AppWindow },
   { label: 'Terminals', path: '/terminals', icon: SquareTerminal },
-  { label: 'Workbench', path: '/workbench', icon: PanelsTopLeft },
+  { label: 'Workspace', path: '/workspace', icon: PanelsTopLeft },
   { label: 'Machines', path: '/machines', icon: Server },
   { label: 'Settings & security', path: '/settings', icon: Settings },
 ];
@@ -163,7 +163,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
     const t = e.target;
     if (t.kind === 'page') navigate(t.path);
     else if (t.kind === 'machine') navigate(machinePath(t.machine.machine_id));
-    else if (canOpen(t.item)) void openInWorkbench(workspace, t.machine, t.item);
+    else if (canOpen(t.item)) void openInWorkspace(workspace, t.machine, t.item);
     else navigate(machinePath(t.machine.machine_id));
   };
 
