@@ -298,7 +298,8 @@ test('screens: workspace', async ({ page }) => {
   await shot(page, '38-workspace-failed', { full: false });
 });
 
-// The workspace kept across a reload: the tab shown on the left connects,
+// The workspace from the control plane after a reload (on a phone one
+// pane, the focused one): the tab shown on the left connects,
 // the one on the right waits for its machine (beta, offline in MIXED), and
 // the one in no pane is not connected yet. Then the "Add to workspace"
 // picker, and a pane's "+": two tabs of one app, side by side.
@@ -312,6 +313,8 @@ test('screens: workspace kept, the picker, a second tab of an app', async ({ pag
   await tab(page, RES.termA).getByRole('button').first().click();
   await wb.getByRole('button', { name: /^Right pane/ }).click();
   await tab(page, RES.termB).getByRole('button').first().click();
+  // Written to the control plane about a second after the last change.
+  await page.waitForTimeout(1500);
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });

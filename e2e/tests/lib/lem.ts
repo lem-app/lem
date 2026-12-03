@@ -20,7 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
-import { expect, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 export const SUFFIX = 'u.lem.test';
@@ -200,6 +200,42 @@ export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'al
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+  // The workspace is the control plane's, per user, across browsers: each
+  // test starts from an empty one (as each starts from a fresh browser), so
+  // what an earlier test left open is not restored here. Once per test (an
+  // attempt): a later sign-in in the test finds what the test left.
+  const attempt = `${test.info().testId}:${test.info().retry}`;
+  if (emptied.get(who) !== attempt) {
+    emptied.set(who, attempt);
+    if (await emptyWorkspace(page)) {
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+    }
+  }
+}
+
+const emptied = new Map<string, string>();
+
+export const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
+
+/** The signed-in user's workspace document (GET /v1/workspace). */
+export async function workspaceDoc(page: Page): Promise<{ revision: number; state: { tabs: { id: string; machine_id: string; kind: string; ref: string }[]; layout: string; panes: string[]; focus: number } }> {
+  const r = await page.request.get(`${D}/v1/workspace`);
+  expect(r.status()).toBe(200);
+  return (await r.json()) as Awaited<ReturnType<typeof workspaceDoc>>;
+}
+
+/** Empties the signed-in user's workspace on the control plane; true if
+ * there was anything to empty. */
+export async function emptyWorkspace(page: Page): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    const cur = await workspaceDoc(page);
+    if (cur.state.tabs.length === 0 && cur.state.layout === 'single') return false;
+    const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D }, data: { revision: cur.revision, state: EMPTY_WORKSPACE } });
+    if (r.status() === 200) return true;
+    expect(r.status(), 'emptying the workspace').toBe(409);
+  }
+  throw new Error('the workspace could not be emptied');
 }
 
 /** Runs a sign-in at a provider as who, by the sign-in button's own link

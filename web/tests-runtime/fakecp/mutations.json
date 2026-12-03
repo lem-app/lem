@@ -409,8 +409,8 @@
     ]
   },
   "workspace-forgotten-at-signout": {
-    "control": "Workspace persistence: sign-out removes the kept workspace (runtime/persist.ts) with the rest",
-    "spec": "sign-out leaves no workspace state",
+    "control": "Workspace: sign-out removes what the browser keeps of the workspace (the rail state, runtime/persist.ts) with the rest",
+    "spec": "sign-out leaves nothing of the workspace in the browser",
     "target": "dashboard",
     "edits": [
       {
@@ -420,7 +420,7 @@
     ]
   },
   "workspace-forgotten-for-another-user": {
-    "control": "Workspace persistence: a sign-in removes every other user's kept workspace",
+    "control": "Workspace: a sign-in removes what the browser keeps of every other user workspace",
     "spec": "another user signing in never sees the first user workspace",
     "target": "dashboard",
     "edits": [

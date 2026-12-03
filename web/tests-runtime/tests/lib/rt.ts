@@ -17,7 +17,7 @@
 // evaluating in the app's content frame; "a D hook" means evaluating in the
 // dashboard page, standing for a buggy or compromised dashboard.
 
-import { expect, type BrowserContext, type Frame, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 export const SUFFIX = 'u.lem.test';
@@ -57,6 +57,7 @@ export interface CpState {
   hosts: string[];
   build: string;
   mutations: string[];
+  workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
 }
 
 export async function cpState(): Promise<CpState> {
@@ -70,7 +71,18 @@ export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'b
   return (await r.json()) as HostLine[];
 }
 
+let emptied: string | null = null;
+
+/** Signs in. The first sign-in of a test (of an attempt) empties every
+ * user's workspace on the fake CP: each test starts from an empty one, as
+ * from a fresh browser; later ones in the test find what it left, as
+ * another device of the same user would. */
 export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/'): Promise<void> {
+  const attempt = `${test.info().testId}:${test.info().retry}`;
+  if (emptied !== attempt) {
+    emptied = attempt;
+    expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
+  }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 }
