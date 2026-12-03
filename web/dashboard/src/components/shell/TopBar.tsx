@@ -107,18 +107,35 @@ function Breadcrumb({ route }: { route: Route }) {
   );
 }
 
+/** Scrolls the strip sideways, and only sideways (the page stays where it
+ * is), until its current page's link shows. */
+function revealCurrent(strip: HTMLElement): void {
+  const current = strip.querySelector('[aria-current="page"]');
+  if (!current) return;
+  const a = current.getBoundingClientRect();
+  const b = strip.getBoundingClientRect();
+  if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+  else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
+}
+
 function MobileNav({ route, open }: { route: Route; open: number }) {
   const item = (path: string, current: boolean, icon: LucideIcon, label: ReactNode) => (
     <NavLink variant="strip" path={path} current={current} icon={icon}>
       {label}
     </NavLink>
   );
-  // The strip scrolls sideways: the current page's link is kept in view.
+  // The strip scrolls sideways: the current page's link is kept in view, at
+  // each page and whenever the strip changes size (it is hidden from md up,
+  // so a window narrowed past md shows it with no change of page).
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {
-    strip.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const el = strip.current;
+    if (!el) return;
+    revealCurrent(el);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => revealCurrent(el));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [route.name]);
   return (
     <nav

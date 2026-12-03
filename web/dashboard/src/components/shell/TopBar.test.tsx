@@ -14,7 +14,7 @@
 // Public License for more details.
 
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
 import { MachineNotices } from '@/components/MachineNotices';
@@ -86,24 +86,42 @@ describe('the Security activity button', () => {
 });
 
 describe('the navigation strip (below md)', () => {
-  it("scrolls the current page's link into view", () => {
-    // jsdom has no scrollIntoView: one that records what it was called on.
-    const seen: string[] = [];
-    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+  it("scrolls the current page's link into view, sideways only", () => {
+    // jsdom lays nothing out: the strip is 0-390 wide, its current link sits
+    // at 400-480, and writes to scrollLeft are recorded.
+    const rect = (left: number, right: number) => ({
+      left,
+      right,
+      top: 0,
+      bottom: 40,
+      width: right - left,
+      height: 40,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.getAttribute('aria-current') === 'page') return rect(400, 480);
+      return this.tagName === 'NAV' ? rect(0, 390) : rect(0, 0);
+    });
+    const writes: number[] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+    Object.defineProperty(Element.prototype, 'scrollLeft', {
       configurable: true,
-      value(this: Element) {
-        seen.push(this.textContent ?? '');
-      },
+      get: () => 0,
+      set: (v: number) => void writes.push(v),
     });
     try {
       renderSignedIn(<TopBar route={{ name: 'settings' }} open={0} />, {
         api: { machines: async () => ({ machines: [] }) },
       });
-      expect(seen).toEqual(['Settings']);
+      expect(writes).toEqual([90]);
     } finally {
-      if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
-      else delete (Element.prototype as Partial<Element>).scrollIntoView;
+      rects.mockRestore();
+      if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
+      else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
     }
   });
 });
