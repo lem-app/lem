@@ -510,7 +510,7 @@ func TestAfterEnrollHint(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(l.UnitDir(), "lem-agent.service"), []byte("[Unit]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if h := afterEnrollHint(l); h != "Start the agent: systemctl --user enable --now lem-agent.service" {
+	if h := afterEnrollHint(l); h != "Start Lem Engine: systemctl --user enable --now lem-agent.service" {
 		t.Fatalf("installed: %q", h)
 	}
 }

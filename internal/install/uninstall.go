@@ -75,7 +75,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	purge := false
 	if opt.PurgeState {
-		in.say("--purge-state renames the agent's state directory %s aside. Remove this machine in the dashboard first. Nothing is deleted: the device private key stays on disk in the renamed directory until you delete it.", in.Layout.StateDir())
+		in.say("--purge-state renames the engine's state directory %s aside. Remove this machine in the dashboard first. Nothing is deleted: the device private key stays on disk in the renamed directory until you delete it.", in.Layout.StateDir())
 		if opt.Yes && !in.Prompt.Interactive() {
 			purge = true
 		} else {

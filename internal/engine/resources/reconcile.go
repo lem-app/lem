@@ -180,7 +180,7 @@ func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 		}
 	}
 	now := m.cfg.Now().UTC()
-	interrupted := resource.Errorf(resource.ErrInterrupted, "the agent restarted during the operation", "")
+	interrupted := resource.Errorf(resource.ErrInterrupted, "the engine restarted during the operation", "")
 	var settled []resource.Operation
 	err := m.update(func(st *state.State) error {
 		for i := range st.Operations {

@@ -64,7 +64,7 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
   const behind = engineStanding(m.agent_version, session.latest_agent_version) === 'behind';
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
-      <span className="truncate">Agent {text}</span>
+      <span className="truncate">Engine {text}</span>
       {behind && <Badge variant="outline">Update available</Badge>}
     </span>
   );

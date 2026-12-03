@@ -108,7 +108,7 @@ function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
   if (need === null || machine.status === 'revoked') return null;
   return (
     <p className="text-xs text-muted-foreground" data-testid="engine-hint">
-      Scrolling back with touch at the prompt needs agent {need} or newer. Run{' '}
+      Scrolling back with touch at the prompt needs Lem Engine {need} or newer. Run{' '}
       <code className="font-mono text-[12px]">lem update</code> on {machine.alias}.
     </p>
   );

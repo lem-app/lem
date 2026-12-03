@@ -102,9 +102,9 @@ func afterEnroll(l install.Layout) string {
 		_ = install.ClearStoppedItself(l)
 		if err := startEngineJob(l); err != nil {
 			_ = install.MarkStoppedItself(l) // lem install or update starts it
-			return fmt.Sprintf("Starting the agent failed (%v). Lem may be turned off in System Settings > General > Login Items & Extensions: turn \"lem\" on there. Otherwise start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
+			return fmt.Sprintf("Starting Lem Engine failed (%v). Lem may be turned off in System Settings > General > Login Items & Extensions: turn \"lem\" on there. Otherwise start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
 		}
-		return "Started the agent (" + install.EngineLabel + "): it had stopped itself when this machine was removed."
+		return "Started Lem Engine (" + install.EngineLabel + "): it had stopped itself when this machine was removed."
 	}
 	return afterEnrollHint(l)
 }
@@ -117,9 +117,9 @@ func afterEnrollHint(l install.Layout) string {
 		return h
 	}
 	if fi, err := os.Stat(filepath.Join(l.UnitDir(), "lem-agent.service")); err == nil && fi.Mode().IsRegular() {
-		return "Start the agent: systemctl --user enable --now lem-agent.service"
+		return "Start Lem Engine: systemctl --user enable --now lem-agent.service"
 	}
-	return "Install Lem to run the agent (it keeps this enrollment): curl -fsSL https://lem.gg/install.sh | sh"
+	return "Install Lem Engine (it keeps this enrollment): curl -fsSL https://lem.gg/install.sh | sh"
 }
 
 // ttyOpener opens the controlling terminal for openConsole; tests replace

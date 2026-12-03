@@ -85,7 +85,7 @@ func (in *Installer) checkControlPlane(cp string) error {
 		}
 		if have != "" && have != cp {
 			return refuse(ErrOtherControlPlane, fmt.Sprintf("this machine is enrolled to %s, not %s", have, cp),
-				"to change control plane: stop the agent, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
+				"to change control plane: stop the engine, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
 		}
 	}
 	return nil

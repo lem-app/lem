@@ -174,7 +174,7 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	}
 	_ = d.SaveStatus(devstate.Status{PID: os.Getpid(), Control: devstate.ControlConnected, Connections: 2})
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "control channel: connected") || !strings.Contains(out, "connections:     2") ||
-		!strings.Contains(out, fmt.Sprintf("agent: pid %d\n", os.Getpid())) {
+		!strings.Contains(out, fmt.Sprintf("engine: pid %d\n", os.Getpid())) {
 		t.Fatalf("%q", out)
 	}
 	_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: devstate.ControlConnected})
@@ -185,7 +185,7 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	for _, c := range []string{devstate.ControlConnected, devstate.ControlStopped, devstate.ControlRevoked} {
 		_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: c})
 		_, out, _ := lem(t, "status")
-		if strings.Contains(out, fmt.Sprintf("agent: pid %d", 1<<30)) || !strings.Contains(out, fmt.Sprintf("agent: not running (pid %d was the last run's)", 1<<30)) {
+		if strings.Contains(out, fmt.Sprintf("engine: pid %d", 1<<30)) || !strings.Contains(out, fmt.Sprintf("engine: not running (pid %d was the last run's)", 1<<30)) {
 			t.Fatalf("%s: a dead pid shown as the engine's: %q", c, out)
 		}
 	}

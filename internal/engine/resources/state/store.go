@@ -167,7 +167,7 @@ func (s *Store) StoredStateID() string { return s.storedID }
 func (s *Store) Degraded() string { return s.degraded }
 
 // ErrUnavailable is returned by every write while degraded.
-var ErrUnavailable = resource.Errorf(resource.ErrStateUnavailable, "agent state is unavailable", "newer schema")
+var ErrUnavailable = resource.Errorf(resource.ErrStateUnavailable, "engine state is unavailable", "newer schema")
 
 // Snapshot returns the current state. It must not be modified; nil while
 // degraded.

@@ -72,7 +72,7 @@ func ResolveCwd(in string, uid uint32, home string) (string, error) {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st.Uid != uid {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd is not owned by the agent's user", resolved)
+		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd is not owned by the engine's user", resolved)
 	}
 	return resolved, nil
 }

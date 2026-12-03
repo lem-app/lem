@@ -145,7 +145,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	// operations need no tmux (review 1 N1).
 	if ready := m.appsReady && (m.termsReady || kind == resource.OpAppCreate || kind == resource.OpAppDelete); !ready {
 		m.opMu.Unlock()
-		return fail(resource.Errorf(resource.ErrUnavailable, "agent is reconciling", ""))
+		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
 	op := resource.Operation{ID: resource.NewID(resource.PrefixOperation, now), Key: req.Key, Principal: principal,
 		Kind: kind, Target: req.Target, RequestHash: hash, State: resource.OpRunning, CreatedAt: now}

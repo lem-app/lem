@@ -500,7 +500,7 @@ func TestReadyGate(t *testing.T) {
 	f.down = &tmux.CmdError{Args: []string{"display-message"}, Stderr: "no server running on " + e.srv.Sock, Exit: 1}
 	e.runner = f
 	e.restart()
-	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.Error == nil || o.Error.Message != "agent is reconciling" {
+	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.Error == nil || o.Error.Message != "engine is reconciling" {
 		t.Fatalf("terminal op before reconciliation: %+v", o)
 	}
 	if o := e.op(randomID(), resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"w","port":%d}`, web.port)); o.State != resource.OpSucceeded {

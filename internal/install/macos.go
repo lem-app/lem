@@ -53,7 +53,7 @@ func (s *session) makeRunDir() error {
 var ErrNotOnMacOS = errors.New("not on macOS")
 
 // darwinLifetime replaces the linger question on macOS (ADR-0008 §6.3).
-const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a locked screen or a sleeping display is fine, a logout or a reboot stops the agent and ends every terminal until you log in again (macOS has no linger).\n" +
+const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a locked screen or a sleeping display is fine, a logout or a reboot stops the engine and ends every terminal until you log in again (macOS has no linger).\n" +
 	"  A Mac that must come back by itself after a reboot needs automatic login for this user (System Settings > Users & Groups; macOS disables it while FileVault is on), and must not sleep.\n" +
 	"  Reading ~/Documents, ~/Desktop or ~/Downloads from a Lem terminal may need Full Disk Access for tmux (System Settings > Privacy & Security), again after brew upgrade tmux; LAN-direct connections may wait for the Local Network question."
 
@@ -90,7 +90,7 @@ func (s *session) darwinEngineOff(v string) {
 		return
 	}
 	s.offSaid = true
-	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the agent was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
+	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the engine was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
 		"  If \"lem\" is already on there, the job was stopped another way (launchctl bootout): log out and in again, or turn \"lem\" off and on.", v)
 }
 

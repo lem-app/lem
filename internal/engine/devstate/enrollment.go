@@ -39,7 +39,7 @@ const EnrollmentSchema = enrollmentSchema
 // this binary does not read it and never rewrites it (ADR-0005 §8.3).
 // `lem agent run` exits with status 4 on it, which the unit does not
 // restart.
-var ErrNewerSchema = errors.New("devstate: written by a newer agent: run lem update")
+var ErrNewerSchema = errors.New("devstate: written by a newer engine: run lem update")
 
 // Anchor is one permit-signing key: kid and base64url public key.
 type Anchor struct {
@@ -133,7 +133,7 @@ func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 		Schema int `json:"schema"`
 	}
 	if json.Unmarshal(b, &peek) == nil && peek.Schema > enrollmentSchema {
-		return nil, fmt.Errorf("%w (%s has schema %d; this agent reads %d)", ErrNewerSchema, EnrollmentFile, peek.Schema, enrollmentSchema)
+		return nil, fmt.Errorf("%w (%s has schema %d; this engine reads %d)", ErrNewerSchema, EnrollmentFile, peek.Schema, enrollmentSchema)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()

@@ -53,7 +53,7 @@ describe('no machines yet', () => {
   it('without a command from the CP, still the way to type a code', async () => {
     renderWith(null);
     await screen.findByText('Add your first machine');
-    expect(screen.getByText('On the machine, install the Lem agent')).toBeTruthy();
+    expect(screen.getByText('On the machine, install Lem Engine')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'I have a code' })).toBeTruthy();
   });
 });

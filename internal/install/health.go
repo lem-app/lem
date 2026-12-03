@@ -63,16 +63,16 @@ func (s *session) health(v string, needConnected bool) error {
 			// launchd (ADR-0008 §6.7): a row without a PID and last status 3,
 			// which KeepAlive keeps respawning. Status 3 alone could be a
 			// crash-looping release; the engine's own record says revoked.
-			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
 			// The revoked engine booted its own job out (F9): the row is gone
 			// before the loop may have seen "- 3". The job was bootstrapped
 			// for this check, so only the engine removed it.
-			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
-			return refuse(ErrRevoked, "the agent exited with status 3: the owner removed this machine in the dashboard",
+			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case u.ActiveState == "failed":
 			// Terminal: with Restart=on-failure a crashing engine is
@@ -100,7 +100,7 @@ func (s *session) health(v string, needConnected bool) error {
 				break
 			}
 			if needConnected && !in.connected(u) {
-				reason = "the agent did not connect to the control plane, and the version before it was connected"
+				reason = "Lem Engine did not connect to the control plane, and the version before it was connected"
 				break
 			}
 			return nil

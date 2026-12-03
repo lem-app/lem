@@ -301,7 +301,7 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	case "install":
 		fs.StringVar(&iopt.From, "release-dir", "", "the same as --from (install.sh passes its staging directory)")
 		fs.StringVar(&iopt.CP, "cp", "", "the control plane to enrol to, e.g. https://lem.example (default: the hosted service, "+enroll.DefaultCPOrigin+")")
-		fs.BoolVar(&iopt.NoEnroll, "no-enroll", false, "install, but do not enrol this machine (the agent starts once it is enrolled)")
+		fs.BoolVar(&iopt.NoEnroll, "no-enroll", false, "install, but do not enrol this machine (the engine starts once it is enrolled)")
 		fs.StringVar(&issuer, "expect-issuer", "", "unattended enrollment: the approver's identity provider")
 		fs.StringVar(&account, "expect-account", "", "unattended enrollment: the approver's verified email")
 		fs.StringVar(&tenant, "expect-tenant", "", "unattended enrollment, optional: the tenant ID")
@@ -319,7 +319,7 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&uopt.RestartTerminals, "restart-terminals", false, "restart the terminal server if its unit or tmux.conf changed (ends every terminal)")
 	case "uninstall":
 		fs.BoolVar(&xopt.Yes, "yes", false, "confirm without a prompt")
-		fs.BoolVar(&xopt.PurgeState, "purge-state", false, "also rename the agent's state directory aside (nothing is deleted)")
+		fs.BoolVar(&xopt.PurgeState, "purge-state", false, "also rename the engine's state directory aside (nothing is deleted)")
 		fs.BoolVar(&xopt.DisableLinger, "disable-linger", false, "disable linger, if this installer enabled it")
 	}
 	if err := fs.Parse(args); err != nil {

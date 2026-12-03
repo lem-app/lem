@@ -157,7 +157,7 @@ func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 	}
 	// Stopped itself: started, marker cleared.
 	startErr = nil
-	if out := afterEnroll(l); started != 2 || install.StoppedItself(l) || !strings.HasPrefix(out, "Started the agent") {
+	if out := afterEnroll(l); started != 2 || install.StoppedItself(l) || !strings.HasPrefix(out, "Started Lem Engine") {
 		t.Fatalf("started %d, marker %v: %q", started, install.StoppedItself(l), out)
 	}
 }

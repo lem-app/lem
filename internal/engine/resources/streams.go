@@ -142,7 +142,7 @@ func (m *Manager) acquire(id string) func() (func(), string) {
 		m.strMu.Lock()
 		if m.closed {
 			m.strMu.Unlock()
-			return nil, "agent is closing"
+			return nil, "engine is closing"
 		}
 		m.attWG.Add(1)
 		m.strMu.Unlock()

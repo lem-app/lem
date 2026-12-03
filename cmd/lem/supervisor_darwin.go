@@ -118,7 +118,7 @@ func darwinStartHint(l install.Layout) (string, bool) {
 	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
-	return fmt.Sprintf("Start the agent: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
+	return fmt.Sprintf("Start Lem Engine: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
 }
 
 // selfBootout is stopRevokedJob's bootout on macOS (owner's checks

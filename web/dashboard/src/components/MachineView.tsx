@@ -87,7 +87,7 @@ function RemoveMachineDialog({
       </DialogHeader>
       <DialogBody>
         <DialogDescription className="text-foreground">
-          Its open terminals and apps close now, its agent stops, and this cannot be undone: to use it again
+          Its open terminals and apps close now, its engine stops, and this cannot be undone: to use it again
           it must enroll as a new machine.
         </DialogDescription>
         {error !== null && <Alert variant="destructive">{error}</Alert>}
@@ -116,10 +116,10 @@ function RemoveMachineDialog({
  */
 function EngineUpdate({ alias, from, to }: { alias: string; from: string; to: string }) {
   return (
-    <Alert icon={CircleArrowUp} role="region" aria-label="Agent update">
-      <p className="font-medium">Update available: agent {to}</p>
+    <Alert icon={CircleArrowUp} role="region" aria-label="Engine update">
+      <p className="font-medium">Update available: Lem Engine {to}</p>
       <p className="mt-0.5 text-secondary-foreground">
-        {alias} runs agent {from}. To update it, run this in a terminal on {alias}:
+        {alias} runs Lem Engine {from}. To update it, run this in a terminal on {alias}:
       </p>
       <CommandBox command="lem update" className="mt-2 sm:max-w-sm" />
     </Alert>
@@ -216,7 +216,7 @@ export function MachineView({ machineId }: { machineId: string }) {
       </div>
       {revoked && (
         <Alert icon={ServerOff}>
-          This machine was removed. Its agent stopped, and it can only come back by enrolling again.
+          This machine was removed. Its engine stopped, and it can only come back by enrolling again.
         </Alert>
       )}
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
@@ -304,7 +304,7 @@ export function MachineView({ machineId }: { machineId: string }) {
             <div className="flex flex-col gap-0.5">
               <h2 className="text-sm font-semibold">Remove this machine</h2>
               <p className="text-sm text-muted-foreground">
-                Its agent stops and it leaves your account. It can only come back by enrolling again.
+                Its engine stops and it leaves your account. It can only come back by enrolling again.
               </p>
             </div>
             <Button

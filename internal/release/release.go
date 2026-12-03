@@ -39,7 +39,7 @@ const (
 var (
 	// ErrNoTarball: the manifest lists no engine tarball for this
 	// architecture (R-05).
-	ErrNoTarball = errors.New("release: this release has no agent tarball for this machine's architecture")
+	ErrNoTarball = errors.New("release: this release has no engine tarball for this machine's architecture")
 	// ErrUnsupportedArch: Lem releases are for linux/amd64 and linux/arm64.
 	ErrUnsupportedArch = errors.New("release: Lem releases exist for Linux amd64 and arm64 only")
 	// ErrHash: a file's size or SHA-256 differs from its manifest line.

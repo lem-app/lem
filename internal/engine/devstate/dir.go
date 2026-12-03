@@ -34,7 +34,7 @@ import (
 )
 
 // ErrRoot is returned when the engine is run as root (ADR-0004 §8).
-var ErrRoot = errors.New("devstate: the agent refuses to run as root")
+var ErrRoot = errors.New("devstate: the engine refuses to run as root")
 
 // DefaultPath returns $XDG_STATE_HOME/lem, or ~/.local/state/lem when
 // XDG_STATE_HOME is unset or not absolute (the XDG rule: relative values

@@ -144,7 +144,7 @@ const closeWait = 10 * time.Second
 var errKilled = errors.New("resources: killed (test hook)")
 
 // errClosed is returned by every write after Close.
-var errClosed = resource.Errorf(resource.ErrUnavailable, "agent is shutting down", "")
+var errClosed = resource.Errorf(resource.ErrUnavailable, "engine is shutting down", "")
 
 type liveStream struct{ close func() }
 

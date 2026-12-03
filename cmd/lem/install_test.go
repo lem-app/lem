@@ -227,7 +227,7 @@ func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "state.json")); err == nil {
 		t.Fatal("state.json was created")
 	}
-	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "newer agent") {
+	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "newer engine") {
 		t.Fatalf("status: %d %q", code, out)
 	}
 }

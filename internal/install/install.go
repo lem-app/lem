@@ -278,7 +278,7 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	}
 	cp := opt.CP
 	if opt.NoEnroll {
-		return refuse(ErrEnrollPending, "Lem is installed, not enrolled (--no-enroll); the agent starts once this machine is enrolled.",
+		return refuse(ErrEnrollPending, "Lem is installed, not enrolled (--no-enroll); Lem Engine starts once this machine is enrolled.",
 			"To enrol it and start Lem, run in a terminal (without --cp it enrols to "+defaultCPHint(in.DefaultCP)+"):\n\n    "+s.resumeCommand(opt, "")+"\n")
 	}
 	switch {
@@ -410,7 +410,7 @@ func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err e
 			s.in.say("note: launchctl bootout gg.lem.agent: %v", serr)
 		}
 		s.unplace(plistEngine)
-		s.in.say("the agent's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")
+		s.in.say("the engine's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")
 	}
 	return false, err
 }
@@ -446,7 +446,7 @@ func (s *session) startEngineUnit(v string, unitChanged bool) error {
 	if err != nil {
 		return err
 	}
-	if err := s.in.step("agent started"); err != nil {
+	if err := s.in.step("engine started"); err != nil {
 		return err
 	}
 	return s.health(v, false)
@@ -470,7 +470,7 @@ func (s *session) lingerStep(flag bool) error {
 	if err != nil || on {
 		return nil
 	}
-	in.say("Linger is off: when you log out, the agent and every shell in Lem stop (ADR-0004 §11).")
+	in.say("Linger is off: when you log out, the engine and every shell in Lem stop (ADR-0004 §11).")
 	yes := flag
 	if !yes {
 		if yes, err = in.Prompt.ConfirmDefaultYes(LingerQuestion); err != nil {

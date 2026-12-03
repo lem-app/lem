@@ -740,7 +740,7 @@ describe("A pane's +", () => {
   });
 
   it('another refusal is not retried: the terminal dialog at once', async () => {
-    create.mockResolvedValue({ kind: 'error', code: 'unavailable', message: 'agent is reconciling' });
+    create.mockResolvedValue({ kind: 'error', code: 'unavailable', message: 'engine is reconciling' });
     const { ws } = setup();
     await open(ws, SHELL);
     await plus('New terminal on alpha');

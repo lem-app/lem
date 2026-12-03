@@ -542,7 +542,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		_ = s.save()
 		hint := "see journalctl --user -u lem-agent.service"
 		if in.Layout.darwin() {
-			hint = "see the agent's log, " + in.Layout.EngineLog()
+			hint = "see the engine's log, " + in.Layout.EngineLog()
 		}
 		return refuse(ErrRollbackFailed, s.rec.Result, hint)
 	}

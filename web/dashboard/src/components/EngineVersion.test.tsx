@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** A machine's agent version, "Update available", the instruction on the
+/** A machine's engine version, "Update available", the instruction on the
  * machine's page and the touch-scrollback hint in a terminal's dialog
  * (ADR-0005 implementation notes, T). Display only. */
 
@@ -55,19 +55,19 @@ afterEach(cleanup);
 describe("the machine page: its engine's version", () => {
   it('current: the version, no badge and no instruction', async () => {
     renderPage(alpha('lem-0.1.4'), 'v0.1.4');
-    expect(await screen.findByText('Agent v0.1.4')).toBeTruthy();
+    expect(await screen.findByText('Engine v0.1.4')).toBeTruthy();
     expect(screen.queryByText('Update available')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Agent update' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Engine update' })).toBeNull();
   });
 
   it('behind: the badge, the target version and lem update to copy; no button that updates', async () => {
     renderPage(alpha('lem-0.1.3'), 'v0.1.4');
-    expect(await screen.findByText('Agent v0.1.3')).toBeTruthy();
+    expect(await screen.findByText('Engine v0.1.3')).toBeTruthy();
     expect(screen.getByText('Update available')).toBeTruthy();
-    const region = screen.getByRole('region', { name: 'Agent update' });
-    expect(region.textContent).toContain('Update available: agent v0.1.4');
+    const region = screen.getByRole('region', { name: 'Engine update' });
+    expect(region.textContent).toContain('Update available: Lem Engine v0.1.4');
     expect(region.textContent).toContain(
-      'alpha runs agent v0.1.3. To update it, run this in a terminal on alpha:',
+      'alpha runs Lem Engine v0.1.3. To update it, run this in a terminal on alpha:',
     );
     expect(within(region).getByText('lem update')).toBeTruthy();
     // The only control is Copy.
@@ -81,42 +81,42 @@ describe("the machine page: its engine's version", () => {
 
   it('offline and behind: still says so (the owner runs it once the machine is back)', async () => {
     renderPage(alpha('lem-0.1.3', { online: false }), 'v0.1.4');
-    expect(await screen.findByRole('region', { name: 'Agent update' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Engine update' })).toBeTruthy();
   });
 
   it('a version that does not parse: the raw text, nothing more, never a warning', async () => {
     renderPage(alpha('lem-dev'), 'v0.1.4');
-    expect(await screen.findByText('Agent lem-dev')).toBeTruthy();
+    expect(await screen.findByText('Engine lem-dev')).toBeTruthy();
     expect(screen.queryByText('Update available')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Agent update' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Engine update' })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a version that is markup is shown as text', async () => {
     renderPage(alpha('<b>x</b>'), 'v0.1.4');
-    expect(await screen.findByText('Agent <b>x</b>')).toBeTruthy();
+    expect(await screen.findByText('Engine <b>x</b>')).toBeTruthy();
     expect(document.querySelector('b')).toBeNull();
   });
 
   it('never said (no hello since the control plane kept it): no version line', async () => {
     renderPage(alpha(undefined), 'v0.1.4');
     await screen.findByRole('list', { name: 'Terminals' });
-    expect(screen.queryByText(/^Agent /)).toBeNull();
+    expect(screen.queryByText(/^Engine /)).toBeNull();
     expect(screen.queryByText('Update available')).toBeNull();
   });
 
   it('the latest release unknown (a development control plane): the version, never "update available"', async () => {
     renderPage(alpha('lem-0.1.3'), undefined);
-    expect(await screen.findByText('Agent v0.1.3')).toBeTruthy();
+    expect(await screen.findByText('Engine v0.1.3')).toBeTruthy();
     expect(screen.queryByText('Update available')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Agent update' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Engine update' })).toBeNull();
   });
 
   it('a removed machine shows neither', async () => {
     renderPage(alpha('lem-0.1.3', { status: 'revoked' }), 'v0.1.4');
     await screen.findByText(/This machine was removed/);
-    expect(screen.queryByText('Agent v0.1.3')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Agent update' })).toBeNull();
+    expect(screen.queryByText('Engine v0.1.3')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Engine update' })).toBeNull();
   });
 });
 
@@ -138,19 +138,19 @@ describe('the machine list', () => {
     });
     const rows = within(await screen.findByRole('list', { name: 'Machines' })).getAllByRole('listitem');
     const row = (alias: string) => rows.find((r) => r.textContent?.includes(alias))?.textContent ?? '';
-    expect(row('alpha')).toContain('Agent v0.1.3');
+    expect(row('alpha')).toContain('Engine v0.1.3');
     expect(row('alpha')).toContain('Update available');
-    expect(row('beta')).toContain('Agent v0.1.4');
+    expect(row('beta')).toContain('Engine v0.1.4');
     expect(row('beta')).not.toContain('Update available');
-    expect(row('gamma')).toContain('Agent lem-dev');
+    expect(row('gamma')).toContain('Engine lem-dev');
     expect(row('gamma')).not.toContain('Update available');
-    expect(row('delta')).not.toContain('Agent');
+    expect(row('delta')).not.toContain('Engine');
   });
 });
 
-describe("a terminal's dialog: touch scrollback needs agent v0.1.4", () => {
+describe("a terminal's dialog: touch scrollback needs Lem Engine v0.1.4", () => {
   const HINT =
-    'Scrolling back with touch at the prompt needs agent v0.1.4 or newer. Run lem update on alpha.';
+    'Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. Run lem update on alpha.';
 
   function renderDialog(m: MachineSummary, ref: ResourceRef = SHELL.ref) {
     return renderSignedIn(<OpenDialog request={{ kind: 'resource', machineId: 'm_1', ref }} />, {

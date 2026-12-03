@@ -323,7 +323,7 @@ describe('Connect an app', () => {
     });
     const dialog = await fill('fwd', '8080');
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      'no listener the agent can identify',
+      'no listener the engine can identify',
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(within(dialog).queryByRole('alert')).toBeNull();

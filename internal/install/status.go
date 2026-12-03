@@ -60,7 +60,7 @@ func Report(l Layout, h Host, enginePID int) []string {
 	if enginePID > 0 && release.IsVersionDir(cur) {
 		want := existingReal(filepath.Join(l.Lib(), cur))
 		if exe, err := h.Exe(enginePID); err == nil && !isUnder(exe, want) {
-			lines = append(lines, fmt.Sprintf("  the running agent is %s, not version %s: an update stopped between the switch and the restart; lem update --from DIR or lem install runs the pending health check", exe, cur))
+			lines = append(lines, fmt.Sprintf("  the running engine is %s, not version %s: an update stopped between the switch and the restart; lem update --from DIR or lem install runs the pending health check", exe, cur))
 		}
 	}
 	return lines

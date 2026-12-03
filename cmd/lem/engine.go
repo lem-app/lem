@@ -251,7 +251,7 @@ func runStatus(stdout, stderr io.Writer) int {
 	st, err := dir.LoadStatus()
 	switch {
 	case errors.Is(err, devstate.ErrNotExist):
-		fmt.Fprintln(stdout, "agent: never run")
+		fmt.Fprintln(stdout, "engine: never run")
 		return 0
 	case err != nil:
 		sayTo(stderr, "status: %v\n", err)
@@ -268,7 +268,7 @@ func runStatus(stdout, stderr io.Writer) int {
 	if !running {
 		engineLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)
 	}
-	sayTo(stdout, "agent: %s\n  control channel: %s\n  connections:     %d\n", engineLine, control, st.Connections)
+	sayTo(stdout, "engine: %s\n  control channel: %s\n  connections:     %d\n", engineLine, control, st.Connections)
 	if st.LastError != "" {
 		sayTo(stdout, "  last error:      %s\n", st.LastError)
 	}

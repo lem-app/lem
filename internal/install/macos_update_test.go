@@ -392,7 +392,7 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 		"pane": func(m *installtest.Machine, _ *install.Installer) {
 			m.Host.Parents = []int{7001, 7000, m.Sys.PID(tmuxPlist), 50}
 		},
-		"agent":  func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(enginePlist), 50} },
+		"engine": func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(enginePlist), 50} },
 		"unread": func(m *installtest.Machine, _ *install.Installer) { m.Host.ParentsErr = errors.New("kern.proc: EPERM") },
 		// launchctl list unreadable (its format changed): inside, fail safe
 		// (review macos-phase2-1, S2).
@@ -501,7 +501,7 @@ func TestMacStatus(t *testing.T) {
 	}
 	pid := m.Sys.PID(enginePlist)
 	m.Host.Exes[pid] = lib(m, "0.1.0/lem")
-	if lines := strings.Join(install.Report(m.L, m.Host, pid), "\n"); !strings.Contains(lines, "the running agent is "+lib(m, "0.1.0/lem")+", not version 0.2.0") {
+	if lines := strings.Join(install.Report(m.L, m.Host, pid), "\n"); !strings.Contains(lines, "the running engine is "+lib(m, "0.1.0/lem")+", not version 0.2.0") {
 		t.Errorf("report:\n%s", lines)
 	}
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {

@@ -263,7 +263,7 @@ func manifestGate(released bool, args []string) error {
 		}
 	}
 	if !arches["amd64"] || !arches["arm64"] {
-		return errors.New("a release has an agent tarball for amd64 and for arm64")
+		return errors.New("a release has an engine tarball for amd64 and for arm64")
 	}
 	b, err := m.Encode()
 	if err != nil {
