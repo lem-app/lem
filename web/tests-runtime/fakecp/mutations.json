@@ -134,8 +134,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return sent;",
-        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return attempt(deps, marker);"
+        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  forgetWorkspaces(deps.storage);\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  forgetWorkspaces(deps.storage);\n  return attempt(deps, marker);"
       }
     ]
   },
@@ -381,8 +381,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "    if (this.signal.aborted) {\n      if (this.view.tabs.length === 0) this.dropLock();\n      throw closed();\n    }",
-        "replace": "    if (false) {\n      throw closed();\n    }"
+        "find": "      if (this.signal.aborted) {\n        if (this.view.tabs.length === 0) this.dropLock();\n        throw closed();\n      }",
+        "replace": "      if (false) {\n        throw closed();\n      }"
       }
     ]
   },
@@ -405,6 +405,28 @@
       {
         "find": "if (n > 0) loop.kick();",
         "replace": "if (n > 0) void 0;"
+      }
+    ]
+  },
+  "workspace-forgotten-at-signout": {
+    "control": "Workspace: sign-out removes what the browser keeps of the workspace (the rail state, runtime/persist.ts) with the rest",
+    "spec": "sign-out leaves nothing of the workspace in the browser",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "forgetWorkspaces(deps.storage);",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "workspace-forgotten-for-another-user": {
+    "control": "Workspace: a sign-in removes what the browser keeps of every other user workspace",
+    "spec": "another user signing in never sees the first user workspace",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "forgetWorkspaces(localStorage, session.user.id);",
+        "replace": "void 0;"
       }
     ]
   },

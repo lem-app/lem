@@ -34,13 +34,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { connecting, pathWord, statusLabel, tone, useConn } from '@/components/workspace/conn';
-import type { ConnSnapshot } from '@/runtime/connection';
+import {
+  connecting,
+  pathWord,
+  statusLabel,
+  tone,
+  useConn,
+  type TabSnapshot,
+} from '@/components/workspace/conn';
 import type { Tab } from '@/runtime/workspace';
+import { cn } from '@/lib/utils';
 import type { DialogProps } from './controller';
 
 /** The path in words, with the user's choice when there is none. */
-function pathText(s: ConnSnapshot): string {
+function pathText(s: TabSnapshot): string {
   const p = pathWord(s);
   if (p !== null) return p.charAt(0).toUpperCase() + p.slice(1);
   return s.transport === 'relay' ? 'Relay only; not connected' : 'Not connected';
@@ -51,16 +58,17 @@ function Details({ tab, close }: { tab: Tab; close: () => void }) {
   const relayOnly = s.transport === 'relay';
   const spent = s.reconnectsLeft === 0;
   // The same calls the pane's buttons made: no transport keeps the one chosen.
+  const conn = tab.conn;
   const reconnect = (transport?: Transport) => {
     close();
-    void (transport === undefined ? tab.conn.reconnect() : tab.conn.reconnect(transport));
+    void (transport === undefined ? conn?.reconnect() : conn?.reconnect(transport));
   };
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
         <DialogTitle>Connection</DialogTitle>
         <DialogDescription>
-          {tab.resource.label} on {tab.machineAlias}
+          {tab.label} on {tab.machineAlias}
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
@@ -78,15 +86,20 @@ function Details({ tab, close }: { tab: Tab; close: () => void }) {
               <dd className="break-words">{s.detail}</dd>
             </>
           )}
-          <dt className="text-muted-foreground">Reconnects left</dt>
-          <dd>{s.reconnectsLeft}</dd>
+          {conn !== null && (
+            <>
+              <dt className="text-muted-foreground">Reconnects left</dt>
+              <dd>{s.reconnectsLeft}</dd>
+            </>
+          )}
         </dl>
         <p className="text-xs text-muted-foreground">
           Direct or relayed is only the route: either way the connection is end-to-end encrypted between this
           browser and the machine, and the machine&apos;s identity is checked.
         </p>
       </DialogBody>
-      <DialogFooter>
+      {/* A tab not connected yet connects when shown: nothing to reconnect. */}
+      <DialogFooter className={cn(conn === null && 'hidden')}>
         <Button
           variant="outline"
           onClick={() => reconnect(relayOnly ? 'auto' : 'relay')}

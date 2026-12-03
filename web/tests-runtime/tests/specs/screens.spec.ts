@@ -298,6 +298,55 @@ test('screens: workspace', async ({ page }) => {
   await shot(page, '38-workspace-failed', { full: false });
 });
 
+// The workspace from the control plane after a reload (on a phone one
+// pane, the focused one): the tab shown on the left connects,
+// the one on the right waits for its machine (beta, offline in MIXED), and
+// the one in no pane is not connected yet. Then the "Add to workspace"
+// picker, and a pane's "+": two tabs of one app, side by side.
+test('screens: workspace kept, the picker, a second tab of an app', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.termA);
+  await open(page, RES.a1);
+  await open(page, RES.termB);
+  await setLayout(page, 'split');
+  const wb = workspace(page);
+  await tab(page, RES.termA).getByRole('button').first().click();
+  await wb.getByRole('button', { name: /^Right pane/ }).click();
+  await tab(page, RES.termB).getByRole('button').first().click();
+  // Written to the control plane about a second after the last change.
+  await page.waitForTimeout(1500);
+  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
+  await page.reload();
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'offline');
+  await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'idle');
+  await page.waitForTimeout(1000);
+  await shot(page, '60-workspace-kept', { full: false, sizes: ['desktop', 'phone', 'small'] });
+  await page.unroute(`${D}/v1/machines`);
+
+  await wb.getByRole('button', { name: 'Add to workspace' }).click();
+  const picker = page.getByRole('dialog', { name: 'Add to workspace' });
+  await expect(picker.getByRole('list', { name: 'beta' })).toBeVisible();
+  await shot(page, '61-dialog-add-to-workspace', { full: false, sizes: ['desktop', 'phone', 'small'] });
+  await picker.getByRole('searchbox').fill('app');
+  await page.waitForTimeout(300);
+  await shot(page, '62-dialog-add-to-workspace-filtered', { full: false, sizes: ['phone'] });
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+
+  // The app on the right (the focused pane), then that pane's +: a second
+  // tab of it, which takes the right pane; the first then goes on the left.
+  await tab(page, RES.a1).getByRole('button').first().click();
+  await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await wb.getByRole('button', { name: `Open ${RES.a1.label} in another tab` }).click();
+  await expect(tab(page, RES.a1)).toHaveCount(2);
+  await wb.getByRole('button', { name: /^Left pane/ }).click();
+  await tab(page, RES.a1).first().getByRole('button').first().click();
+  for (const i of [0, 1]) await expect(tab(page, RES.a1).nth(i)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await shot(page, '63-workspace-app-twice', { full: false, sizes: ['desktop', 'phone', 'small'] });
+});
+
 // An offline machine's last reported terminal and app (beta in MIXED):
 // "Machine offline", what they last reported, no Open or Resume, after the
 // online machine's, dimmed. Then alpha too reports offline while its

@@ -189,7 +189,12 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [] };
+const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [] };
+// GET and PUT /v1/workspace: one document per user, with its revision. The
+// specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
+// test: each test starts from empty workspaces, as from a fresh browser.
+const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
+const workspaces = new Map(); // user -> { revision, state }
 
 const id16 = () => encodeBase64Url(randomBytes(16));
 function ulid() {
@@ -339,6 +344,7 @@ async function api(req, res, url) {
             if (!m) return problem(res, 404, 'not_found', 'Not found');
             return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
         }
+        if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
         if (p === '/v1/connections') {
@@ -392,6 +398,44 @@ async function api(req, res, url) {
         if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
         throw e;
     }
+}
+
+// The CP's rules beyond the schema (internal/cp/workspace): tab IDs once,
+// panes naming its tabs and not one twice, one pane in single.
+function workspaceConsistent(st) {
+    const ids = new Set(st.tabs.map((t) => t.id));
+    if (ids.size !== st.tabs.length) return false;
+    for (const pane of st.panes) if (pane !== '' && !ids.has(pane)) return false;
+    if (st.panes[0] !== '' && st.panes[0] === st.panes[1]) return false;
+    return st.layout !== 'single' || (st.panes[1] === '' && st.focus === 0);
+}
+
+async function workspace(req, res, s) {
+    if (s.hooks.has('workspace-503')) return problem(res, 503, 'unavailable', 'Unavailable');
+    const cur = workspaces.get(s.user) ?? { revision: 0, state: EMPTY_WORKSPACE };
+    const userId = USERS[s.user].user_id;
+    if (req.method === 'GET') return json(res, 200, 'workspace.response', { user_id: userId, ...cur });
+    let text;
+    try {
+        text = await readBody(req, 16384);
+    } catch {
+        return problem(res, 413, 'too_large', 'Too large');
+    }
+    validateText(SCHEMA, 'http', 'workspace.put.request', text);
+    const body = parseStrictJSON(text);
+    // Another user's document is never written (a page whose session
+    // became someone else's): refused, nothing stored.
+    if (body.user_id !== userId) return problem(res, 403, 'user_mismatch', 'Not this user');
+    if (!workspaceConsistent(body.state)) return problem(res, 400, 'bad_request', 'Bad request');
+    log.workspace_puts.push({ at: now(), user: s.user, revision: body.revision, stored: body.revision === cur.revision, tabs: body.state.tabs.length });
+    if (body.revision !== cur.revision) {
+        const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', user_id: userId, revision: cur.revision, state: cur.state };
+        validate(SCHEMA, 'http', 'workspace.conflict', conflict);
+        return send(res, 409, JSON.stringify(conflict), { 'Content-Type': 'application/problem+json' });
+    }
+    const next = { revision: cur.revision + 1, state: body.state };
+    workspaces.set(s.user, next);
+    return json(res, 200, 'workspace.put.response', { revision: next.revision });
 }
 
 function runOperation(s, machineId, m, doc) {
@@ -571,6 +615,13 @@ async function testApi(req, res, url) {
     if (url.pathname === '/__rt/global-hooks' && req.method === 'POST') {
         globalHooks = new Set(JSON.parse(await readBody(req)).hooks);
         return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/workspaces/reset' && req.method === 'POST') {
+        workspaces.clear();
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/workspaces') {
+        return send(res, 200, JSON.stringify(Object.fromEntries(workspaces)), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/sessions') {
         return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, sid: s.sid, revoked: s.revoked }))), { 'Content-Type': 'application/json' });

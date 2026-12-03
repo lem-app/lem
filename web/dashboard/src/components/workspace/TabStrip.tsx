@@ -14,9 +14,10 @@
 // Public License for more details.
 
 /**
- * The workspace's tab strip: the tabs, `+` (the create dialog), and at the
- * right the rail toggle and the layout button. Below md there is one pane
- * and no rail: the layout button only offers going back to one pane.
+ * The workspace's tab strip: the tabs, `+` (Add to workspace: a picker of
+ * the terminals and apps there are), and at the right the rail toggle and
+ * the layout button. Below md there is one pane and no rail, and no layout
+ * button: the layout stays as wider screens have it.
  */
 
 import {
@@ -30,6 +31,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -37,8 +39,7 @@ import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
 
-export const kindIcon = (tab: Tab): LucideIcon =>
-  tab.resource.ref.kind === 'terminal' ? SquareTerminal : AppWindow;
+export const kindIcon = (tab: Tab): LucideIcon => (tab.ref.kind === 'terminal' ? SquareTerminal : AppWindow);
 
 function TabButton({
   tab,
@@ -61,7 +62,8 @@ function TabButton({
           ? 'border-input bg-surface shadow-[0_1px_2px_rgba(12,12,12,0.06)]'
           : 'border-transparent text-secondary-foreground hover:bg-muted',
       )}
-      data-testid={`tab-${tab.resource.ref.id}`}
+      data-testid={`tab-${tab.ref.id}`}
+      data-tab={tab.id}
       data-status={s.status}
       data-path={s.path ?? ''}
     >
@@ -69,10 +71,10 @@ function TabButton({
         type="button"
         className="flex h-full max-w-64 items-center gap-2 rounded-l-lg pl-2.5 pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onSelect}
-        title={`${tab.resource.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
+        title={`${tab.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.resource.label}</span>
+        <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
         <Dot tone={tone(s)} pulse={connecting(s)} />
         <span className="sr-only">
@@ -90,7 +92,7 @@ function TabButton({
       </button>
       <button
         type="button"
-        aria-label={`Close ${tab.resource.label}`}
+        aria-label={`Close ${tab.label}`}
         title="Close the tab. What runs in it keeps running."
         className="mr-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClose}
@@ -111,9 +113,21 @@ export const LAYOUT_NAME: Record<Layout, string> = {
 /** The layout button's text: the layout a press goes to. */
 const LAYOUT_ACTION: Record<Layout, string> = { single: 'Single pane', split: 'Split', stack: 'Stack' };
 
+/** Scrolls the strip sideways, and only sideways (the page stays where it
+ * is), until the tab shows (as the phone's navigation strip does). */
+function reveal(strip: HTMLElement, tabId: string): void {
+  const el = strip.querySelector(`[data-tab="${tabId}"]`);
+  if (!el) return;
+  const a = el.getBoundingClientRect();
+  const b = strip.getBoundingClientRect();
+  if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+  else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
+}
+
 export function TabStrip({
   tabs,
   active,
+  current,
   layout,
   rail,
   onSelect,
@@ -125,6 +139,8 @@ export function TabStrip({
   tabs: Tab[];
   /** Whether a tab is shown in a pane. */
   active: (id: string) => boolean;
+  /** The focused pane's tab (on a phone, the one shown): kept in view. */
+  current: string | null;
   layout: Layout;
   rail: boolean;
   onSelect: (id: string) => void;
@@ -136,9 +152,22 @@ export function TabStrip({
   const dialogs = useDialogs();
   const next = nextLayout(layout);
   const NextIcon = LAYOUT_ICON[next];
+  // The strip scrolls sideways (a phone has room for two or three tabs): the
+  // focused tab is kept in view whenever it changes, a tab comes or goes, or
+  // the strip changes size.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || current === null) return;
+    reveal(el, current);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => reveal(el, current));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [current, tabs.length]);
   return (
     <div className={cn('flex items-center gap-2', className)}>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
+      <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
         {tabs.map((t) => (
           <TabButton
             key={t.id}
@@ -152,9 +181,9 @@ export function TabStrip({
           size="icon-sm"
           variant="ghost"
           className="shrink-0"
-          aria-label="New tab"
-          title="New terminal, app or machine"
-          onClick={() => dialogs.open({ kind: 'create' })}
+          aria-label="Add to workspace"
+          title="Add a terminal or app to this workspace"
+          onClick={() => dialogs.open({ kind: 'add' })}
         >
           <Plus aria-hidden="true" />
         </Button>
@@ -172,27 +201,18 @@ export function TabStrip({
         <span className="max-lg:hidden">Resources</span>
       </Button>
       {tabs.length > 0 && (
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            className="max-md:hidden"
-            aria-label={`${LAYOUT_ACTION[next]} (layout now: ${LAYOUT_NAME[layout]})`}
-            title={`Layout now: ${LAYOUT_NAME[layout]}. Press for ${LAYOUT_NAME[next]}.`}
-            data-layout={layout}
-            onClick={() => onLayout(next)}
-          >
-            <NextIcon aria-hidden="true" />
-            {LAYOUT_ACTION[next]}
-          </Button>
-          {layout !== 'single' && (
-            // Below md one pane fits: the way back to it.
-            <Button size="sm" variant="outline" className="md:hidden" onClick={() => onLayout('single')}>
-              <Square aria-hidden="true" />
-              Single pane
-            </Button>
-          )}
-        </>
+        <Button
+          size="sm"
+          variant="outline"
+          className="max-md:hidden"
+          aria-label={`${LAYOUT_ACTION[next]} (layout now: ${LAYOUT_NAME[layout]})`}
+          title={`Layout now: ${LAYOUT_NAME[layout]}. Press for ${LAYOUT_NAME[next]}.`}
+          data-layout={layout}
+          onClick={() => onLayout(next)}
+        >
+          <NextIcon aria-hidden="true" />
+          {LAYOUT_ACTION[next]}
+        </Button>
       )}
     </div>
   );

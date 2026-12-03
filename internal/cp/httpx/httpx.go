@@ -84,12 +84,19 @@ func Internal(w http.ResponseWriter, r *http.Request, err error) {
 // application/json, at most MaxBody bytes) and returns the decoded value,
 // a pointer to the wire type. On failure it has answered and returns false.
 func Decode(w http.ResponseWriter, r *http.Request, name string) (any, bool) {
+	return DecodeLimit(w, r, name, MaxBody)
+}
+
+// DecodeLimit is Decode for a body that may be larger than MaxBody: at
+// most limit bytes are read, before anything is parsed (413 too_large past
+// it).
+func DecodeLimit(w http.ResponseWriter, r *http.Request, name string, limit int64) (any, bool) {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
 		Problem(w, "bad_request")
 		return nil, false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

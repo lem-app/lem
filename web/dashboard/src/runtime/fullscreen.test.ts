@@ -168,7 +168,7 @@ const APP: AppItem = {
 };
 
 async function twoTabs() {
-  const ws = new Workspace(CFG, {} as never, {} as never, 'u_1');
+  const ws = new Workspace(CFG, {} as never, {} as never, 'u_1', null);
   const t = await ws.open('m_1', 'alpha', TERM);
   const a = await ws.open('m_1', 'alpha', APP);
   return { ws, t, a };

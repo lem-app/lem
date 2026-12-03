@@ -65,3 +65,21 @@ function snapshot(): KeyboardViewport | null {
 export function useKeyboardViewport(): KeyboardViewport | null {
   return useSyncExternalStore(subscribe, snapshot);
 }
+
+/** Below Tailwind's md: one pane fits, the rail does not. */
+export const NARROW_QUERY = '(max-width: 767.98px)';
+
+function narrowQuery(): MediaQueryList | null {
+  return typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY) : null;
+}
+
+function subscribeNarrow(fn: () => void): () => void {
+  const q = narrowQuery();
+  q?.addEventListener('change', fn);
+  return () => q?.removeEventListener('change', fn);
+}
+
+/** A narrow screen (a phone): the workspace shows one pane. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, () => narrowQuery()?.matches === true);
+}

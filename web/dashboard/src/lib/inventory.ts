@@ -44,6 +44,7 @@ import { ProblemError, type Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { upFirst } from '@/lib/resource-status';
+import { stamp } from '@/lib/stamp';
 
 /** Resource lists read at once, at most. */
 export const CONCURRENCY = 4;
@@ -63,6 +64,11 @@ export interface InventorySnapshot {
   active: MachineSummary[];
   /** Per active machine, by machine_id: its list, loading, or its error. */
   resources: Readonly<Record<string, Loaded<ResourceListResponse>>>;
+  /** When the machines shown were read: the read's stamp (lib/stamp.ts),
+   * taken as it started; 0 before. */
+  machinesRead: number;
+  /** Likewise per machine's list shown. */
+  read: Readonly<Record<string, number>>;
   /** Every app on every active machine whose list was read, in machine
    * order, those of online machines first (upFirst). */
   apps: InventoryEntry<AppItem>[];
@@ -91,6 +97,8 @@ const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
 function derive(
   machines: Loaded<MachineSummary[]>,
   resources: Readonly<Record<string, Loaded<ResourceListResponse>>>,
+  machinesRead: number,
+  read: Readonly<Record<string, number>>,
 ): InventorySnapshot {
   const active = machines.state === 'ok' ? machines.value.filter((m) => m.status === 'active') : [];
   const apps: InventoryEntry<AppItem>[] = [];
@@ -116,6 +124,8 @@ function derive(
     machines,
     active,
     resources,
+    machinesRead,
+    read,
     apps: upFirst(apps),
     terminals: upFirst(terminals),
     unreadable,
@@ -141,7 +151,7 @@ async function pool<T>(items: readonly T[], n: number, fn: (t: T) => Promise<unk
 }
 
 export class InventoryStore {
-  private snap: InventorySnapshot = derive({ state: 'loading' }, {});
+  private snap: InventorySnapshot = derive({ state: 'loading' }, {}, 0, {});
   private readonly listeners = new Set<() => void>();
   private readonly api: Pick<Api, 'machines' | 'resources'>;
   private readonly concurrency: number;
@@ -161,8 +171,13 @@ export class InventoryStore {
 
   getSnapshot = (): InventorySnapshot => this.snap;
 
-  private set(machines: Loaded<MachineSummary[]>, resources: InventorySnapshot['resources']): void {
-    this.snap = derive(machines, resources);
+  private set(
+    machines: Loaded<MachineSummary[]>,
+    resources: InventorySnapshot['resources'],
+    machinesRead = this.snap.machinesRead,
+    read = this.snap.read,
+  ): void {
+    this.snap = derive(machines, resources, machinesRead, read);
     for (const fn of this.listeners) fn();
   }
 
@@ -173,6 +188,7 @@ export class InventoryStore {
 
   reload = async (): Promise<void> => {
     const gen = ++this.machinesGen;
+    const at = stamp();
     this.lastLoad = Date.now();
     if (this.snap.machines.state === 'error') this.set({ state: 'loading' }, this.snap.resources);
     let list: MachineSummary[];
@@ -189,7 +205,7 @@ export class InventoryStore {
     const resources: Record<string, Loaded<ResourceListResponse>> = {};
     for (const m of active)
       resources[m.machine_id] = this.snap.resources[m.machine_id] ?? { state: 'loading' };
-    this.set({ state: 'ok', value: list }, resources);
+    this.set({ state: 'ok', value: list }, resources, at);
     await pool(active, this.concurrency, (m) => this.read(m.machine_id));
   };
 
@@ -207,6 +223,7 @@ export class InventoryStore {
   private async read(machineId: string): Promise<ResourceListResponse | null> {
     const gen = (this.readGen.get(machineId) ?? 0) + 1;
     this.readGen.set(machineId, gen);
+    const at = stamp();
     let next: Loaded<ResourceListResponse>;
     try {
       next = { state: 'ok', value: await this.api.resources(machineId) };
@@ -216,7 +233,10 @@ export class InventoryStore {
     const value = next.state === 'ok' ? next.value : null;
     // A newer read of this machine, or the machine left the list meanwhile.
     if (this.readGen.get(machineId) !== gen || !(machineId in this.snap.resources)) return value;
-    this.set(this.snap.machines, { ...this.snap.resources, [machineId]: next });
+    this.set(this.snap.machines, { ...this.snap.resources, [machineId]: next }, this.snap.machinesRead, {
+      ...this.snap.read,
+      [machineId]: at,
+    });
     return value;
   }
 

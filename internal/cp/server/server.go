@@ -53,6 +53,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/cp/workspace"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -70,6 +71,8 @@ type Core struct {
 	Hub    *live.Hub
 	Relay  *relay.Ledger
 	Serve  *serve.Server
+	// Workspace serves the user's workspace document.
+	Workspace *workspace.Service
 
 	now func() time.Time
 	mux *http.ServeMux
@@ -149,12 +152,13 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	eo.OnMachineChanged = hub.MachineChanged
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll: enroll.New(cfg, db, az, a, signer, now, eo),
-		Hub:    hub,
-		Relay:  ledger,
-		Serve:  srv,
-		now:    now,
-		mux:    http.NewServeMux(),
+		Enroll:    enroll.New(cfg, db, az, a, signer, now, eo),
+		Hub:       hub,
+		Relay:     ledger,
+		Workspace: workspace.New(db, now),
+		Serve:     srv,
+		now:       now,
+		mux:       http.NewServeMux(),
 	}
 	c.routes()
 	hub.Mount(c)
@@ -234,6 +238,10 @@ func (c *Core) routes() {
 	// rule, as every cookie route that changes state.
 	c.HandleCookie("POST /v1/notices/ack", c.Auth.AckNotices)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
+	// The workspace, one document per user (docs/design/dashboard-workspace.md
+	// §4): a live session for both; PUT also under the Origin rule.
+	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)
+	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
 	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)

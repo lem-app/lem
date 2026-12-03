@@ -19,14 +19,17 @@ import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api
 import { useDialogs } from '@/components/dialogs/controller';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
+import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
-import { Workspace, type Tab } from '@/runtime/workspace';
+import { railKey } from '@/runtime/persist';
+import type { WorkspaceDoc } from '@/runtime/workspace-doc';
+import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
 import { list, machine, renderSignedIn } from '@/test-utils';
-import { RAIL_KEY } from './Rail';
 
 // The connection is faked: it mounts its frame where it is started, and its
-// state is set by the test.
-const { FakeConn } = vi.hoisted(() => {
+// state is set by the test. `made` lists the resource of each one made.
+const { FakeConn, made, create } = vi.hoisted(() => {
+  const made: string[] = [];
   class FakeConn {
     snapshot: ConnSnapshot = {
       status: 'open',
@@ -37,8 +40,9 @@ const { FakeConn } = vi.hoisted(() => {
     };
     private readonly fns = new Set<() => void>();
     private readonly host: { el: HTMLElement };
-    constructor(d: { host: { el: HTMLElement } }) {
+    constructor(d: { host: { el: HTMLElement }; resource: { ref: { id: string } } }) {
       this.host = d.host;
+      made.push(d.resource.ref.id);
     }
     subscribe(fn: () => void) {
       this.fns.add(fn);
@@ -54,9 +58,12 @@ const { FakeConn } = vi.hoisted(() => {
     close = vi.fn();
     reconnect = vi.fn(async () => {});
   }
-  return { FakeConn };
+  // terminal.create, as the dialogs' create path runs it.
+  const create = vi.fn<(machineId: string, doc: { kind: string; args: unknown }) => Promise<CreateOutcome>>();
+  return { FakeConn, made, create };
 });
 vi.mock('@/runtime/connection', () => ({ ResourceConnection: FakeConn }));
+vi.mock('@/components/dialogs/create', () => ({ useCreateResource: () => create }));
 vi.mock('@lem/runtime/lem-label.js', () => ({
   resourceOrigin: async () => 'https://rexample.u.lem.test',
   originCore: async () => 'example',
@@ -101,6 +108,7 @@ function setup(
   lists: Record<string, InventoryItem[]> = {},
 ) {
   const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  if (stored !== null) ws.adopt(stored);
   const r = renderSignedIn(
     <>
       <WorkspaceView visible />
@@ -127,18 +135,51 @@ async function open(ws: Workspace, item: InventoryItem): Promise<Tab> {
   return tab;
 }
 
-const fake = (tab: Tab) => tab.conn as unknown as InstanceType<typeof FakeConn>;
+const fake = (tab: Tab | undefined) => tab?.conn as unknown as InstanceType<typeof FakeConn>;
+/** The tab's frame element. */
+const el = (t: Tab): HTMLIFrameElement => {
+  if (t.host === null) throw new Error('no frame');
+  return t.host.el;
+};
 const slots = () => screen.getAllByTestId(/^slot-/);
 const classes = (el: Element) => el.className.split(/\s+/);
 
+/** The document the control plane has for u_1, adopted by the next setup. */
+let stored: WorkspaceDoc | null = null;
+
 beforeEach(() => {
+  stored = null;
   localStorage.clear();
+  made.length = 0;
+  create.mockReset();
   history.replaceState(null, '', '/workspace');
 });
+
+/** The workspace u_1 has on the control plane (tab i's ID is `tab_000i`),
+ * on ALPHA unless said; panes by tab index. */
+function keep(
+  tabs: { item: InventoryItem; machine?: MachineSummary }[],
+  rest: { layout?: WorkspaceDoc['layout']; panes?: [number | null, number | null]; focus?: 0 | 1 } = {},
+): void {
+  const id = (i: number | null) => (i === null ? '' : `tab_000${i}`);
+  const [p0, p1] = rest.panes ?? [0, null];
+  stored = {
+    v: 1,
+    tabs: tabs.map(({ item, machine: m = ALPHA }, i) =>
+      item.ref.kind === 'app'
+        ? { id: id(i), machine_id: m.machine_id, kind: 'app', ref: item.ref.id }
+        : { id: id(i), machine_id: m.machine_id, kind: 'terminal', ref: item.ref.id },
+    ),
+    layout: rest.layout ?? 'single',
+    panes: [id(p0), id(p1)],
+    focus: rest.focus ?? 0,
+  };
+}
+const status = (id: string) => screen.getByTestId(`tab-${id}`).getAttribute('data-status');
 afterEach(cleanup);
 
 describe('Workspace', () => {
-  it('empty: says so and offers a terminal, an app and a new tab', async () => {
+  it('empty: says so and offers a terminal, an app and the picker', async () => {
     setup();
     await screen.findByRole('list', { name: 'alpha' });
     const region = screen.getByRole('region', { name: 'Workspace' });
@@ -148,8 +189,8 @@ describe('Workspace', () => {
     expect(current()).toEqual({ kind: 'terminal' });
     fireEvent.click(within(region).getAllByRole('button', { name: 'Connect app' })[0] as HTMLElement);
     expect(current()).toEqual({ kind: 'app' });
-    fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
-    expect(current()).toEqual({ kind: 'create' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to workspace' }));
+    expect(current()).toEqual({ kind: 'add' });
   });
 
   it('cycles the layout by placing the slots, never moving them', async () => {
@@ -159,7 +200,7 @@ describe('Workspace', () => {
     const before = slots();
     expect(before.map((s) => s.dataset.testid)).toEqual(['slot-trm_1', 'slot-app_1']);
     for (const t of [a, b])
-      expect(t.host.el.parentElement?.parentElement).toBe(before[ws.snapshot.tabs.indexOf(t)]);
+      expect(el(t).parentElement?.parentElement).toBe(before[ws.snapshot.tabs.indexOf(t)]);
     const grid = screen.getByTestId('panes');
     const removed: Node[] = [];
     const watch = new MutationObserver((rs) => rs.forEach((r) => removed.push(...r.removedNodes)));
@@ -205,10 +246,10 @@ describe('Workspace', () => {
 
     await act(async () => {});
     watch.disconnect();
-    expect(removed.filter((n) => n === sa || n === sb || n === a.host.el || n === b.host.el)).toEqual([]);
+    expect(removed.filter((n) => n === sa || n === sb || n === el(a) || n === el(b))).toEqual([]);
     expect(slots()).toEqual([sa, sb]);
-    expect(a.host.el.parentElement?.parentElement).toBe(sa);
-    expect(b.host.el.parentElement?.parentElement).toBe(sb);
+    expect(el(a).parentElement?.parentElement).toBe(sa);
+    expect(el(b).parentElement?.parentElement).toBe(sb);
     expect(fake(a).start).toHaveBeenCalledTimes(1);
     expect(fake(b).start).toHaveBeenCalledTimes(1);
   });
@@ -264,7 +305,7 @@ describe('Workspace', () => {
     await act(async () => {
       fireEvent.click(within(group).getByRole('button', { name: /^web/ }));
     });
-    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.resource.ref.id)).toEqual(['app_1']));
+    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['app_1']));
     expect(within(group).getByRole('button', { name: /^web/ }).textContent).toContain('open in a tab');
     expect(within(group).getByRole('button', { name: /^shell/ }).textContent).not.toContain('open in a tab');
     expect(location.pathname).toBe('/workspace');
@@ -312,14 +353,14 @@ describe('Workspace', () => {
     const tab = screen.getByTestId('tab-trm_1');
     expect(tab.getAttribute('data-status')).toBe('open');
     expect(tab.querySelector('.bg-green-600')).not.toBeNull();
-    expect(screen.getByTestId('slot-trm_1').contains(a.host.el)).toBe(true);
+    expect(screen.getByTestId('slot-trm_1').contains(el(a))).toBe(true);
     expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Connected · direct');
     // Showing the open tab is still allowed: it opens nothing new.
     expect(item.disabled).toBe(false);
     expect(item.title).toBe('Open in a tab: show it');
   });
 
-  it('the rail toggle hides the rail and is remembered', async () => {
+  it('the rail toggle hides the rail and is remembered, with the workspace', async () => {
     setup();
     await screen.findByRole('list', { name: 'alpha' });
     const toggle = screen.getByRole('button', { name: 'Resources' });
@@ -329,7 +370,7 @@ describe('Workspace', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(classes(rail)).toContain('hidden');
-    expect(localStorage.getItem(RAIL_KEY)).toBe('closed');
+    expect(localStorage.getItem(railKey('u_1'))).toBe('hidden');
     cleanup();
     setup();
     await screen.findByRole('list', { name: 'alpha' });
@@ -344,6 +385,271 @@ describe('Workspace', () => {
     await screen.findByRole('list', { name: 'alpha' });
     expect(screen.getByRole('button', { name: 'Resources' }).getAttribute('aria-pressed')).toBe('true');
     spy.mockRestore();
+  });
+});
+
+describe('Workspace from the control plane', () => {
+  it('comes back as it was left: its tabs not connected yet, and only the ones shown connect, once confirmed', async () => {
+    keep([{ item: SHELL }, { item: WEB }, { item: BUILD }], { layout: 'split', panes: [0, 2], focus: 1 });
+    const { ws } = setup();
+    // First paint, before the inventory: every tab, none connected.
+    expect(['trm_1', 'app_1', 'trm_2'].map(status)).toEqual(['idle', 'idle', 'idle']);
+    expect(screen.getByTestId('tab-trm_1').textContent).toContain('not connected yet');
+    expect(screen.getByRole('region', { name: 'Workspace' }).dataset.layout).toBe('split');
+    expect(screen.getByRole('button', { name: 'Right pane (tabs open here)' })).toBeTruthy();
+    // No names before the inventory says them.
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Checking this tab…');
+    expect(screen.getByTestId('tab-trm_1').textContent).toContain('Terminal');
+    expect(made).toEqual([]);
+    // The inventory confirms them: the two shown connect, the third waits.
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    await waitFor(() => expect(status('trm_2')).toBe('open'));
+    expect(status('app_1')).toBe('idle');
+    expect([...made].sort()).toEqual(['trm_1', 'trm_2']);
+    expect(screen.getByTestId('slot-app_1').querySelector('iframe')).toBeNull();
+    const before = slots();
+    expect(before.map((s) => s.dataset.testid)).toEqual(['slot-trm_1', 'slot-app_1', 'slot-trm_2']);
+    // Shown, it connects in its own slot; no slot moves.
+    fireEvent.click(within(screen.getByTestId('tab-app_1')).getAllByRole('button')[0] as HTMLElement);
+    await waitFor(() => expect(status('app_1')).toBe('open'));
+    expect(made).toHaveLength(3);
+    expect(slots()).toEqual(before);
+    const app = ws.snapshot.tabs.find((t) => t.ref.id === 'app_1');
+    if (app === undefined) throw new Error('no tab');
+    expect(screen.getByTestId('slot-app_1').contains(el(app))).toBe(true);
+  });
+
+  it('a tab whose resource is gone or ended is dropped', async () => {
+    keep([{ item: SHELL }, { item: OLD }, { item: term('trm_9', 'gone') }], { panes: [2, null] });
+    const { ws } = setup();
+    expect(screen.getAllByTestId(/^tab-/)).toHaveLength(3);
+    await waitFor(() => expect(screen.getAllByTestId(/^tab-/)).toHaveLength(1));
+    expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1']);
+    expect(screen.getAllByText('Empty pane: choose a tab.').length).toBeGreaterThan(0);
+    expect(made).toEqual([]);
+  });
+
+  it('a tab on an offline machine says so, connects nothing, and connects once the machine is back', async () => {
+    let online = false;
+    keep([{ item: SHELL }]);
+    setup([SHELL], () => [{ ...ALPHA, online, last_seen: Date.now() - 60_000 }]);
+    await waitFor(() => expect(status('trm_1')).toBe('offline'));
+    expect(screen.getByTestId('tab-trm_1').textContent).toContain('machine offline');
+    expect(screen.getByText('alpha is offline. shell connects once it is back.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Machine offline');
+    expect(made).toEqual([]);
+    expect(
+      (screen.getByRole('button', { name: 'New terminal on alpha' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    online = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    expect(made).toEqual(['trm_1']);
+  });
+
+  it('a tab still being checked offers to check again, which reads the inventory again', async () => {
+    let up = false;
+    let reads = 0;
+    keep([{ item: SHELL }]);
+    setup([SHELL], () => {
+      reads++;
+      if (!up) throw new Error('down');
+      return [ALPHA];
+    });
+    await waitFor(() => expect(reads).toBe(1));
+    const pill = await screen.findByText('Checking this tab…');
+    const card = pill.parentElement;
+    if (card === null) throw new Error('no card');
+    expect(status('trm_1')).toBe('idle');
+    expect(made).toEqual([]);
+    up = true;
+    fireEvent.click(within(card).getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    expect(reads).toBe(2);
+    expect(made).toEqual(['trm_1']);
+  });
+
+  it('a tab not shown connects when it is shown', async () => {
+    keep([{ item: SHELL }, { item: BUILD }]);
+    setup();
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    expect(status('trm_2')).toBe('idle');
+    fireEvent.click(within(screen.getByTestId('tab-trm_2')).getAllByRole('button')[0] as HTMLElement);
+    await waitFor(() => expect(status('trm_2')).toBe('open'));
+    expect(made).toEqual(['trm_1', 'trm_2']);
+  });
+});
+
+describe('A full workspace', () => {
+  it('refuses another tab, says why, and the notice can be dismissed', async () => {
+    keep(Array.from({ length: 50 }, () => ({ item: SHELL })));
+    const { ws } = setup();
+    await waitFor(() => expect(screen.getAllByTestId('tab-trm_1')).toHaveLength(50));
+    let refused: unknown = null;
+    await act(async () => {
+      await ws.open(ALPHA.machine_id, ALPHA.alias, WEB).catch((e: unknown) => (refused = e));
+    });
+    expect(refused).toBeInstanceOf(WorkspaceFull);
+    expect(screen.getByTestId('workspace-notice').textContent).toContain(FULL_NOTICE);
+    expect(screen.queryByTestId('tab-app_1')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('workspace-notice')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('workspace-notice')).toBeNull();
+  });
+});
+
+describe('Add to workspace', () => {
+  const DOWN = machine('m_d', 'down', { online: false });
+
+  async function picker() {
+    fireEvent.click(screen.getByRole('button', { name: 'Add to workspace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add to workspace' });
+    await within(dialog).findByRole('list', { name: 'alpha' });
+    return dialog;
+  }
+
+  it('lists every terminal and app by machine, those offline disabled, and opens the one chosen', async () => {
+    const { ws } = setup([SHELL, BUILD, OLD, WEB], () => [DOWN, ALPHA], { m_d: [term('trm_9', 'stale')] });
+    const dialog = await picker();
+    await within(dialog).findByRole('list', { name: 'down' });
+    expect(
+      within(dialog)
+        .getAllByRole('list')
+        .map((l) => l.getAttribute('aria-label')),
+    ).toEqual(['alpha', 'down']);
+    const stale = within(dialog).getByRole('button', { name: /^stale/ }) as HTMLButtonElement;
+    expect(stale.disabled).toBe(true);
+    expect(stale.textContent).toContain('machine offline');
+    expect((within(dialog).getByRole('button', { name: /^old/ }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /^web/ }));
+    });
+    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['app_1']));
+    expect(current()).toBeNull();
+    expect(location.pathname).toBe('/workspace');
+  });
+
+  it('filters as you type; Enter opens the first that can be opened', async () => {
+    const { ws } = setup();
+    const dialog = await picker();
+    const field = within(dialog).getByRole('searchbox', { name: 'Find a terminal or app' });
+    fireEvent.change(field, { target: { value: 'ol' } });
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((b) => b.textContent),
+    ).toEqual([expect.stringContaining('old')]);
+    // Nothing that can be opened matches: Enter does nothing.
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(ws.snapshot.tabs).toHaveLength(0);
+    fireEvent.change(field, { target: { value: 'nothing like it' } });
+    expect(within(dialog).getByText('Nothing matches “nothing like it”.')).toBeTruthy();
+    fireEvent.change(field, { target: { value: 'alpha bui' } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: 'Enter' });
+    });
+    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_2']));
+  });
+
+  it('one open is marked, and choosing it shows its tab: no second tab', async () => {
+    const { ws } = setup();
+    const a = await open(ws, SHELL);
+    await open(ws, WEB);
+    const dialog = await picker();
+    const shell = within(dialog).getByRole('button', { name: /^shell/ });
+    expect(shell.textContent).toContain('open in a tab');
+    await act(async () => {
+      fireEvent.click(shell);
+    });
+    expect(ws.snapshot.tabs).toHaveLength(2);
+    expect(ws.snapshot.panes[0]).toBe(a.id);
+  });
+
+  it('New terminal and Connect app lead to their dialogs', async () => {
+    setup();
+    let dialog = await picker();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'New terminal' }));
+    expect(current()).toEqual({ kind: 'terminal' });
+    dialog = await picker();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect app' }));
+    expect(current()).toEqual({ kind: 'app' });
+  });
+});
+
+describe("A pane's +", () => {
+  /** Presses a pane head's +, once the inventory says its machine is online. */
+  async function plus(name: string) {
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  }
+
+  it('an app: another tab onto it, with its own frame and connection; lists still show the one there is', async () => {
+    const { ws } = setup();
+    const a = await open(ws, WEB);
+    await plus('Open web in another tab');
+    await waitFor(() => expect(screen.getAllByTestId('tab-app_1')).toHaveLength(2));
+    const [first, second] = ws.snapshot.tabs;
+    if (first === undefined || second === undefined) throw new Error('two tabs');
+    expect(first.id).toBe(a.id);
+    expect(second.id).not.toBe(a.id);
+    expect(ws.snapshot.panes[0]).toBe(second.id);
+    expect(made).toEqual(['app_1', 'app_1']);
+    expect(screen.getAllByTestId('tab-app_1').map((t) => t.dataset.tab)).toEqual([first.id, second.id]);
+    expect(screen.getAllByTestId('slot-app_1').map((s) => s.dataset.tab)).toEqual([first.id, second.id]);
+    await waitFor(() => expect(fake(second).start).toHaveBeenCalledTimes(1));
+    expect(el(first)).not.toBe(el(second));
+    // The rail shows the tab there is; it makes no third.
+    const rail = screen.getByRole('complementary', { name: 'Resources' });
+    await act(async () => {
+      fireEvent.click(within(rail).getByRole('button', { name: /^web/ }));
+    });
+    expect(ws.snapshot.tabs).toHaveLength(2);
+  });
+
+  it('a terminal: a new terminal on its machine, named as the terminal dialog names it, next to it', async () => {
+    const NEW = term('trm_5', 'shell');
+    create.mockResolvedValue({ kind: 'created', item: NEW });
+    const { ws } = setup();
+    const a = await open(ws, SHELL);
+    await open(ws, WEB);
+    act(() => ws.show(a.id));
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_5', 'app_1']));
+    expect(create).toHaveBeenCalledTimes(1);
+    const [machineId, doc] = create.mock.calls[0] ?? [];
+    expect(machineId).toBe('m_a');
+    expect(doc).toMatchObject({ kind: 'terminal.create', args: { label: 'shell' } });
+    expect(ws.snapshot.panes[0]).toBe(ws.snapshot.tabs[1]?.id);
+  });
+
+  it('the machine offline (the tab still connected): neither + can be pressed, as no create can', async () => {
+    let online = true;
+    const { ws, store } = setup([SHELL, WEB], () => [{ ...ALPHA, online }]);
+    await open(ws, SHELL);
+    const term = screen.getByRole('button', { name: 'New terminal on alpha' }) as HTMLButtonElement;
+    await waitFor(() => expect(term.disabled).toBe(false));
+    online = false;
+    await act(async () => {
+      await store.reload();
+    });
+    await waitFor(() => expect(term.disabled).toBe(true));
+    expect(ws.snapshot.tabs[0]?.idle).toBeNull();
+    await open(ws, WEB);
+    expect(
+      (screen.getByRole('button', { name: 'Open web in another tab' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('a terminal not made: the terminal dialog, preset to the machine', async () => {
+    create.mockResolvedValue({ kind: 'error', message: 'no' });
+    const { ws } = setup();
+    await open(ws, SHELL);
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: 'm_a' }));
+    expect(ws.snapshot.tabs).toHaveLength(1);
   });
 });
 
@@ -409,5 +715,49 @@ describe('Connection dialog', () => {
     act(() => ws.close(tab.id));
     await waitFor(() => expect(current()).toBeNull());
     expect(screen.queryByRole('dialog', { name: 'Connection' })).toBeNull();
+  });
+});
+
+describe('The tab strip', () => {
+  it('scrolls the focused tab into view, sideways only, and follows the focus', () => {
+    // jsdom lays nothing out: the strip is 0-390 wide, the tab in the pane
+    // (the fourth) sits at 400-480, the first at -100 to -20; writes to
+    // scrollLeft are recorded.
+    keep([{ item: SHELL }, { item: WEB }, { item: BUILD }, { item: OLD }], { panes: [3, null] });
+    const rect = (left: number, right: number) => ({
+      left,
+      right,
+      top: 0,
+      bottom: 36,
+      width: right - left,
+      height: 36,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.tab === 'tab_0003') return rect(400, 480);
+      if (this.dataset.tab === 'tab_0000') return rect(-100, -20);
+      return this.querySelector(':scope > [data-tab]') !== null ? rect(0, 390) : rect(0, 0);
+    });
+    const writes: number[] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+    Object.defineProperty(Element.prototype, 'scrollLeft', {
+      configurable: true,
+      get: () => 0,
+      set: (v: number) => void writes.push(v),
+    });
+    try {
+      const { ws } = setup();
+      expect(writes).toEqual([90]);
+      act(() => ws.show('tab_0000'));
+      expect(writes).toEqual([90, -100]);
+    } finally {
+      rects.mockRestore();
+      if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
+      else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
+    }
   });
 });

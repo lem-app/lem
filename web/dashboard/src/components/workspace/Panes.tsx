@@ -25,20 +25,22 @@ import {
   LoaderCircle,
   Maximize2,
   Minimize2,
+  Plus,
   RotateCw,
+  ServerOff,
   ShieldAlert,
   Square,
   Unplug,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
-import type { ConnSnapshot } from '@/runtime/connection';
 import type { Layout, Tab } from '@/runtime/workspace';
-import { chipTone, connecting, statusLabel, tone, useConn } from './conn';
+import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
 import { kindIcon } from './TabStrip';
 
 /** One tab full screen, or the workspace's layout. */
@@ -81,14 +83,24 @@ export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
   stack: ['Top pane', 'Bottom pane'],
 };
 
+/** A pane head's `+`: another tab like the one in the pane, next to it. */
+export interface BesideAction {
+  /** The button's name: what it does, with the tab's name. */
+  label: string;
+  title: string;
+  disabled: boolean;
+  run: () => void;
+}
+
 /** A pane's head: what is in it, its connection (a button: the connection
- * dialog), Full screen and More (the resource dialog). */
-export function PaneHead({ tab, onFull }: { tab: Tab; onFull: () => void }) {
+ * dialog), `+` (another tab like it), Full screen and More (the resource
+ * dialog). */
+export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void; beside: BesideAction }) {
   const s = useConn(tab);
   const dialogs = useDialogs();
   const Icon = kindIcon(tab);
   const t = tone(s);
-  const label = tab.resource.label;
+  const label = tab.label;
   return (
     <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
       <span className="flex min-w-0 items-center gap-2">
@@ -116,6 +128,16 @@ export function PaneHead({ tab, onFull }: { tab: Tab; onFull: () => void }) {
         <Button
           size="xs"
           variant="ghost"
+          aria-label={beside.label}
+          title={beside.title}
+          disabled={beside.disabled}
+          onClick={beside.run}
+        >
+          <Plus aria-hidden="true" />
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
           onClick={onFull}
           aria-label={`Full screen: ${label}`}
           title="Full screen: this pane fills the screen. Exit with the button at its top right."
@@ -128,7 +150,7 @@ export function PaneHead({ tab, onFull }: { tab: Tab; onFull: () => void }) {
           variant="ghost"
           aria-label={`More: ${label}`}
           title="More"
-          onClick={() => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.resource.ref })}
+          onClick={() => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref })}
         >
           <Ellipsis aria-hidden="true" />
         </Button>
@@ -164,40 +186,69 @@ export function PaneFocus({
   );
 }
 
-const STATE_ICON: Partial<Record<ConnSnapshot['status'], LucideIcon>> = {
+const STATE_ICON: Partial<Record<TabStatus, LucideIcon>> = {
   failed: Unplug,
   closed: Unplug,
   identity_failed: ShieldAlert,
   limited: Square,
   stale: RotateCw,
+  offline: ServerOff,
 };
+
+/** Over a pane: what it waits for, as a pill over the frame, and what can
+ * be done meanwhile. */
+function Waiting({ at, children, action }: { at: string; children: string; action?: ReactNode }) {
+  return (
+    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')}>
+      <p
+        role="status"
+        className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
+      >
+        <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+        {children}
+      </p>
+      {action !== undefined && <div className="pointer-events-auto">{action}</div>}
+    </div>
+  );
+}
 
 /** Over a pane that is not connected: what happened, and what to do. */
 export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const s = useConn(tab);
+  const inv = useInventory();
   if (s.status === 'open') return null;
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
-  if (connecting(s))
+  const where = `${tab.label} on ${tab.machineAlias}`;
+  const again = (
+    <Button size="sm" variant="outline" onClick={() => void inv.reload()}>
+      <RotateCw aria-hidden="true" />
+      Check again
+    </Button>
+  );
+  // A kept tab: checked against the inventory first, then connected as shown.
+  // Its names come from the inventory: until then, no names at all. A read
+  // that does not come (or says nothing yet) can be asked for again.
+  if (tab.idle === 'unchecked')
     return (
-      <div className={cn(at, 'pointer-events-none flex justify-center p-4')}>
-        <p
-          role="status"
-          className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
-        >
-          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
-          Connecting to {tab.resource.label} on {tab.machineAlias}…
-        </p>
-      </div>
+      <Waiting at={at} action={again}>
+        {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
+      </Waiting>
     );
+  if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
   const Icon = STATE_ICON[s.status] ?? Unplug;
+  const conn = tab.conn;
   return (
-    <div className={cn(at, 'flex items-center justify-center bg-background/80 p-4 backdrop-blur-[2px]')}>
-      <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
+    <div
+      className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+    >
+      {/* Narrow (a split pane on a phone is about 165 px): less padding, so
+          the card and its button stay inside the pane. */}
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
         <span
           aria-hidden="true"
           className={cn(
             'grid size-10 place-items-center rounded-full',
-            s.status === 'closed' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
+            tone(s) === 'grey' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
           )}
         >
           <Icon className="size-5" />
@@ -205,17 +256,23 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
         <div className="flex flex-col gap-1">
           <p className="font-medium">{statusLabel(s)}</p>
           <p className="text-sm text-muted-foreground">
-            {s.detail !== '' ? s.detail : `${tab.resource.label} on ${tab.machineAlias} is not connected.`}
+            {tab.idle === 'offline'
+              ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
+              : s.detail !== ''
+                ? s.detail
+                : `${where} is not connected.`}
           </p>
         </div>
-        {s.status === 'stale' ? (
+        {conn === null ? (
+          again
+        ) : s.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
             <RotateCw aria-hidden="true" />
             Reload page
           </Button>
         ) : (
           s.status !== 'identity_failed' && (
-            <Button size="sm" onClick={() => void tab.conn.reconnect()} disabled={s.reconnectsLeft === 0}>
+            <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
               <RotateCw aria-hidden="true" />
               Try again
             </Button>
@@ -226,13 +283,14 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   );
 }
 
-/** A tab's frame. Mounted once, where the tab's slot is; only its classes
- * change after that. */
+/** A tab's frame. Mounted once, where the tab's slot is, once the tab has
+ * one (a kept tab gets it when first shown); only its classes change after
+ * that. */
 export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
-    if (el !== null && tab.host.el.parentElement === null) void tab.conn.start(el);
+    if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
   return (
     <div
@@ -241,7 +299,8 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
         !bare && 'rounded-b-xl border border-t-0 border-border',
         place,
       )}
-      data-testid={`slot-${tab.resource.ref.id}`}
+      data-testid={`slot-${tab.ref.id}`}
+      data-tab={tab.id}
     >
       <div ref={ref} className="min-h-0 flex-1" />
     </div>
@@ -256,7 +315,7 @@ export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
         size="icon-sm"
         variant="outline"
         className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
-        aria-label={`Exit full screen: ${tab.resource.label} on ${tab.machineAlias}`}
+        aria-label={`Exit full screen: ${tab.label} on ${tab.machineAlias}`}
         title="Exit full screen"
         onClick={onExit}
         data-testid="exit-full"

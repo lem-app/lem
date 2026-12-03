@@ -104,6 +104,21 @@ describe('HttpApi', () => {
       '{"machine_id":"m_2","state_id":"AAAAAAAAAAAAAAAAAAAAAA","seq":0,"resources":[],"unknown":[]}';
     await expect(new HttpApi(fake(200, body)).resources('m_1')).rejects.toThrow('another machine');
   });
+
+  it('every workspace write goes with keepalive, so one under way outlives the page', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const api = new HttpApi(fake(200, '{"revision":4}', seen));
+    expect(
+      await api.putWorkspace('u_1', 3, { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 }),
+    ).toEqual({
+      kind: 'stored',
+      revision: 4,
+    });
+    expect(seen[0]?.url).toBe('/v1/workspace');
+    expect(seen[0]?.init?.method).toBe('PUT');
+    expect(seen[0]?.init?.keepalive).toBe(true);
+    expect(JSON.parse(String(seen[0]?.init?.body))).toMatchObject({ user_id: 'u_1', revision: 3 });
+  });
 });
 
 describe('helpers', () => {

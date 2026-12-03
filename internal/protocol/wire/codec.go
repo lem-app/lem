@@ -124,6 +124,8 @@ func init() {
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
+		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
+		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
 	}
@@ -282,6 +284,10 @@ func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDe
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*WorkspacePutRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*WorkspacePutResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
@@ -379,6 +385,7 @@ func init() {
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
+		{"user_mismatch", "Not this user", 403}, // a workspace write for another user than the session's
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

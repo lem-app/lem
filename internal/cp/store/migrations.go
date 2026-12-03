@@ -275,6 +275,22 @@ CREATE TABLE relay_meter (
 -- told apart, and every later one shows; 0 (never) shows every notice.
 ALTER TABLE users ADD COLUMN notices_seen_id INTEGER NOT NULL DEFAULT 0;
 `},
+	{9, "workspaces: one document per user", `
+-- The dashboard's workspace (docs/design/dashboard-workspace.md §4), the
+-- same on every device: the tabs (each its own ID, a machine ID, a kind and
+-- a resource ID; no names), the layout, the tab in each pane and the pane
+-- in focus, as the canonical JSON of workspace_state (wire schema),
+-- checked before it is stored. revision counts the user's writes; a write
+-- names the revision it read, and is stored only if that is still current.
+-- Additive: an older binary refuses this schema (ErrNewerSchema) rather
+-- than ignoring it.
+CREATE TABLE workspaces (
+	user_id    TEXT PRIMARY KEY REFERENCES users (id),
+	revision   INTEGER NOT NULL CHECK (revision >= 1),
+	state      TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+) STRICT;
+`},
 }
 
 func checksum(m migration) []byte {

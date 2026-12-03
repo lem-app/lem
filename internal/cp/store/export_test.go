@@ -29,6 +29,18 @@ func UnconditionalConsume() (restore func()) {
 	return func() { consumeEnrollmentSQL = saved }
 }
 
+// RaceWorkspace makes the row move between PutWorkspace's read and its
+// write: a write of revision+1 with state, as another writer's would be
+// (an INSERT when none is stored). Returns the restore. Test only.
+func RaceWorkspace(state string) (restore func()) {
+	workspaceRace = func(ctx context.Context, tx *sql.Tx, userID string) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO workspaces (user_id, revision, state, updated_at) VALUES (?, 1, ?, 0)
+			ON CONFLICT (user_id) DO UPDATE SET revision = revision + 1, state = excluded.state`, userID, state)
+		return err
+	}
+	return func() { workspaceRace = nil }
+}
+
 // MachineNoticesSQL is the notices query, for its plan test.
 func MachineNoticesSQL() string { return machineNoticesSQL }
 

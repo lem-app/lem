@@ -815,6 +815,182 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "workspace.response-none",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": true
+    },
+    {
+      "id": "workspace.response-unknown-member",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "workspace.response-missing-user_id",
+      "name": "workspace.response",
+      "json": "{\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.response-missing-revision",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.response-missing-state",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0}",
+      "ok": false
+    },
+    {
+      "id": "workspace.response-case-folded-duplicate",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0},\"State\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "workspace.response-split",
+      "name": "workspace.response",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":7,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": true
+    },
+    {
+      "id": "workspace.put.request-first",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0}}",
+      "ok": true
+    },
+    {
+      "id": "workspace.put.request-unknown-member",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "workspace.put.request-missing-user_id",
+      "name": "workspace.put.request",
+      "json": "{\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.put.request-missing-revision",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.put.request-missing-state",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0}",
+      "ok": false
+    },
+    {
+      "id": "workspace.put.request-case-folded-duplicate",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0},\"State\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"tab_Kq2mVbX1\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "workspace.put.request-split",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":7,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": true
+    },
+    {
+      "id": "workspace.put.response-ok",
+      "name": "workspace.put.response",
+      "json": "{\"revision\":8}",
+      "ok": true
+    },
+    {
+      "id": "workspace.put.response-unknown-member",
+      "name": "workspace.put.response",
+      "json": "{\"revision\":8,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "workspace.put.response-missing-revision",
+      "name": "workspace.put.response",
+      "json": "{}",
+      "ok": false
+    },
+    {
+      "id": "workspace.put.response-case-folded-duplicate",
+      "name": "workspace.put.response",
+      "json": "{\"revision\":8,\"Revision\":8}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "workspace.conflict-ok",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": true
+    },
+    {
+      "id": "workspace.conflict-unknown-member",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "workspace.conflict-missing-type",
+      "name": "workspace.conflict",
+      "json": "{\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-title",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-status",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-code",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-user_id",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-revision",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-missing-state",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9}",
+      "ok": false
+    },
+    {
+      "id": "workspace.conflict-case-folded-duplicate",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":9,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1},\"State\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_rT0aYpL3\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"tab_nW9sKq2m\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"split\",\"panes\":[\"tab_Kq2mVbX1\",\"tab_nW9sKq2m\"],\"focus\":1}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "problem-not-found",
       "name": "problem",
       "json": "{\"type\":\"about:blank\",\"title\":\"Not found\",\"status\":404,\"code\":\"not_found\"}",
@@ -951,6 +1127,123 @@
       "json": "{\"machine_id\":\"m\"}",
       "ok": false,
       "note": "the machine is in the path; the body is empty"
+    },
+    {
+      "id": "workspace-state-unknown",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0,\"rail\":true}}",
+      "ok": false,
+      "note": "the rail is a device preference, never stored"
+    },
+    {
+      "id": "workspace-tab-label",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"label\":\"build\"}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "no names: they come from the inventory"
+    },
+    {
+      "id": "workspace-tab-nested-ref",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "ref is the resource ID, flat"
+    },
+    {
+      "id": "workspace-kind-ref-mismatch",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "an app ID under kind terminal"
+    },
+    {
+      "id": "workspace-tab-id-short",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"t1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "tab IDs are 8 to 32 characters"
+    },
+    {
+      "id": "workspace-51-tabs",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"m\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "at most 50 tabs"
+    },
+    {
+      "id": "workspace-one-pane",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "two panes, always"
+    },
+    {
+      "id": "workspace-focus-2",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":2}}",
+      "ok": false,
+      "note": "focus is pane 0 or 1"
+    },
+    {
+      "id": "workspace-layout-grid",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"grid\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace-v2",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "a new shape is a new version"
+    },
+    {
+      "id": "workspace-pane-null",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[null,null],\"focus\":0}}",
+      "ok": false,
+      "note": "an empty pane is the empty string"
+    },
+    {
+      "id": "workspace-negative-revision",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":-1,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false
+    },
+    {
+      "id": "workspace-oversize",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":1,\"tabs\":[{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"tab_Kq2mVbX1\",\"machine_id\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "50 tabs of the longest machine IDs: every member valid, but the body is capped at 16 KiB"
+    },
+    {
+      "id": "workspace-put-no-user",
+      "name": "workspace.put.request",
+      "json": "{\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "a write names the user it is for"
+    },
+    {
+      "id": "workspace-response-no-user",
+      "name": "workspace.response",
+      "json": "{\"revision\":0,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "the document says whose it is"
+    },
+    {
+      "id": "workspace-conflict-no-user",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\",\"revision\":1,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "the conflict says whose document it carries"
+    },
+    {
+      "id": "workspace-conflict-other-code",
+      "name": "workspace.conflict",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Not found\",\"status\":404,\"code\":\"not_found\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":1,\"state\":{\"v\":1,\"tabs\":[],\"layout\":\"single\",\"panes\":[\"\",\"\"],\"focus\":0}}",
+      "ok": false,
+      "note": "the 409 conflict only"
     },
     {
       "id": "user-code-dash",

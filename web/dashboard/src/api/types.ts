@@ -223,13 +223,52 @@ export type ProblemCode =
   | 'authorization_pending'
   | 'slow_down'
   | 'expired_token'
-  | 'access_denied';
+  | 'access_denied'
+  | 'user_mismatch';
 
 export interface Problem {
   type: 'about:blank';
   title: string;
   status: number;
   code: ProblemCode;
+}
+
+/** A workspace tab as the CP keeps it: its own ID and the resource it
+ * shows, never a name (the inventory has those). */
+export type WorkspaceTabDoc =
+  | { id: string; machine_id: string; kind: 'terminal'; ref: string }
+  | { id: string; machine_id: string; kind: 'app'; ref: string };
+
+/** The workspace document (workspace_state): the same on every device. */
+export interface WorkspaceState {
+  v: 1;
+  tabs: WorkspaceTabDoc[];
+  layout: 'single' | 'split' | 'stack';
+  /** The tab in each pane, by its ID; '' for an empty pane. */
+  panes: [string, string];
+  focus: 0 | 1;
+}
+
+export interface WorkspaceResponse {
+  /** Whose document this is: the session's user. */
+  user_id: string;
+  revision: number;
+  state: WorkspaceState;
+}
+
+export interface WorkspacePutResponse {
+  revision: number;
+}
+
+/** PUT /v1/workspace's 409: the problem, and what is stored. */
+export interface WorkspaceConflict {
+  type: 'about:blank';
+  title: string;
+  status: 409;
+  code: 'conflict';
+  user_id: string;
+  revision: number;
+  state: WorkspaceState;
 }
 
 /** The http messages api/client.ts decodes, by schema name. */
@@ -242,6 +281,9 @@ export interface HttpBodies {
   'enrollment.lookup.response': EnrollmentLookupResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
+  'workspace.response': WorkspaceResponse;
+  'workspace.put.response': WorkspacePutResponse;
+  'workspace.conflict': WorkspaceConflict;
   problem: Problem;
 }
 

@@ -29,11 +29,14 @@
  * too. Only the dashboard starts or ends it: no frame message can.
  */
 
-import { AppWindow, Plus, SquareTerminal } from 'lucide-react';
+import { AppWindow, LoaderCircle, Plus, SquareTerminal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
+import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
+import { Alert } from '@/components/ui/card';
 import {
   ExitFull,
   FrameSlot,
@@ -43,14 +46,103 @@ import {
   PANE_NAME,
   PaneState,
   PLACE,
+  type BesideAction,
 } from '@/components/workspace/Panes';
-import { Rail, useRailOpen } from '@/components/workspace/Rail';
+import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
+import { useInventory } from '@/lib/inventory';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
-import { useKeyboardViewport } from '@/lib/viewport';
-import type { Tab } from '@/runtime/workspace';
+import { useKeyboardViewport, useNarrow } from '@/lib/viewport';
+import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
+import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
+
+/** The name a terminal made by a pane's `+` gets (the terminal dialog's default). */
+const NEW_TERMINAL_NAME = 'shell';
+
+/**
+ * What a pane head's `+` does for `tab`: for an app, a second tab onto it (its
+ * own frame and connection); for a terminal, a new terminal on the same
+ * machine (a fresh shell, the default name, no dialog), not a second view of
+ * the same shell. Either opens next to the tab. Like the other creates, both
+ * need the machine online, as the inventory last said.
+ */
+function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
+  const { workspace } = useLem();
+  const dialogs = useDialogs();
+  const create = useCreateResource();
+  const inv = useInventory();
+  const [making, setMaking] = useState<ReadonlySet<string>>(new Set());
+  // Given up (signed out), or refused as the workspace is full (it says so).
+  const aborted = (e: unknown) =>
+    (e instanceof DOMException && e.name === 'AbortError') || e instanceof WorkspaceFull;
+  const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
+  // Another tab onto the same app, next to this one.
+  const again = (tab: Tab): BesideAction => ({
+    label: `Open ${tab.label} in another tab`,
+    title: `Open ${tab.label} again in a new tab, next to this one`,
+    disabled: tab.item === null || tab.idle === 'offline' || !up(tab.machineId),
+    run: () => {
+      if (tab.item === null) return;
+      workspace.beside(tab.id, tab.machineId, tab.machineAlias, tab.item).catch((e: unknown) => {
+        if (!aborted(e)) throw e;
+      });
+    },
+  });
+  // A new terminal on the tab's machine, next to it. Refused (the machine
+  // went away, the name is taken): the terminal dialog, preset to the machine.
+  const fresh = (tab: Tab): BesideAction => ({
+    label: `New terminal on ${tab.machineAlias}`,
+    title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
+    disabled: tab.idle === 'offline' || !up(tab.machineId) || making.has(tab.id),
+    run: () => {
+      const { id, machineId, machineAlias } = tab;
+      setMaking((m) => new Set(m).add(id));
+      said(`Making a terminal on ${machineAlias}…`);
+      void create(machineId, terminalCreate(machineId, NEW_TERMINAL_NAME))
+        .then(async (out) => {
+          if (workspace.signal.aborted) return;
+          if (out.kind !== 'created') {
+            dialogs.open({ kind: 'terminal', machineId });
+            return;
+          }
+          await workspace.beside(id, machineId, machineAlias, out.item);
+        })
+        .catch((e: unknown) => {
+          if (!aborted(e)) throw e;
+        })
+        .finally(() =>
+          setMaking((m) => {
+            const next = new Set(m);
+            next.delete(id);
+            return next;
+          }),
+        );
+    },
+  });
+  return (tab) => (tab.ref.kind === 'app' ? again(tab) : fresh(tab));
+}
+
+const noSubscribe = () => () => {};
+
+/** Where the workspace is with the control plane (saved when no sync runs). */
+function useSyncStatus(): SyncStatus {
+  const sync = useLem().workspaceSync;
+  return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
+}
+
+/** Until the workspace is read: never an empty one that is then filled. */
+function LoadingWorkspace() {
+  return (
+    <div className="flex flex-1 items-center justify-center p-4">
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        Loading your workspace…
+      </p>
+    </div>
+  );
+}
 
 function EmptyWorkspace() {
   const dialogs = useDialogs();
@@ -89,7 +181,10 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   const layer = useMemo(() => new FullscreenLayer(document, keyboardLockOf(navigator)), []);
   const browserFull = useSyncExternalStore(layer.subscribe, () => layer.active);
   const kb = useKeyboardViewport();
-  const [rail, toggleRail] = useRailOpen();
+  const narrow = useNarrow();
+  const status = useSyncStatus();
+  const rail = view.rail;
+  const inv = useInventory();
   const fullTab = view.full === null ? undefined : view.tabs.find((t) => t.id === view.full);
   const full = visible && fullTab !== undefined;
 
@@ -99,6 +194,25 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!visible) workspace.restore();
   }, [visible, workspace]);
+  // Kept tabs connect only when shown on this page, and only once the
+  // inventory has confirmed them (runtime/workspace.ts).
+  useEffect(() => {
+    workspace.setShown(visible);
+  }, [visible, workspace]);
+  useEffect(() => {
+    workspace.reconcile(inv);
+  }, [inv, workspace]);
+  // A tab adopted after the inventory was read waits for a newer read
+  // before it can be dropped: this asks for one (runtime/workspace.ts).
+  const { reload, reloadMachine } = inv;
+  useEffect(() => {
+    workspace.setRefetch((m) => void (m === null ? reload() : reloadMachine(m)));
+    return () => workspace.setRefetch(null);
+  }, [workspace, reload, reloadMachine]);
+  // A phone shows one pane, the focused one, and leaves the layout as it is.
+  useEffect(() => {
+    workspace.setNarrow(narrow);
+  }, [narrow, workspace]);
   useEffect(() => {
     if (!full) void layer.exit();
   }, [full, layer]);
@@ -112,10 +226,10 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
     was.current = view.full;
     if (before === view.full) return;
     const t = view.tabs.find((x) => x.id === (view.full ?? before));
-    if (t !== undefined && t.host.el.isConnected) t.host.el.focus();
+    if (t?.host?.el.isConnected === true) t.host.el.focus();
     setSaid(
       view.full !== null && t !== undefined
-        ? `${t.resource.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
+        ? `${t.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
         : 'Full screen ended.',
     );
   }, [view.full, view.tabs]);
@@ -130,22 +244,30 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
     void layer.exit();
   };
 
-  const two = view.layout !== 'single';
-  const place = full ? 'full' : view.layout;
+  // What is shown: on a narrow screen one pane, whatever the layout.
+  const layout: Layout = narrow ? 'single' : view.layout;
+  const shownPanes: readonly [string | null, string | null] = narrow ? [narrowTab(view), null] : view.panes;
+  const focus = narrow ? 0 : view.focus;
+  const two = layout !== 'single';
+  const place = full ? 'full' : layout;
   const paneOf = (id: string): 0 | 1 | null => {
     if (full) return id === view.full ? 0 : null;
-    return view.panes[0] === id ? 0 : two && view.panes[1] === id ? 1 : null;
+    return shownPanes[0] === id ? 0 : two && shownPanes[1] === id ? 1 : null;
   };
   const bodyOf = (id: string): string => {
     const p = paneOf(id);
     return p === null ? 'hidden' : PLACE[place].body[p];
   };
   const tabIn = (i: 0 | 1): Tab | undefined => {
-    const id = view.panes[i];
+    const id = shownPanes[i];
     return id === null ? undefined : view.tabs.find((t) => t.id === id);
   };
-  const openIds = useMemo(() => new Set(view.tabs.map((t) => t.resource.ref.id)), [view.tabs]);
+  const beside = useBeside(setSaid);
+  // The frames' slots in the order the tabs were made, which never changes:
+  // a tab opened next to another goes there in the strip, not in the DOM.
+  const slots = useMemo(() => [...view.tabs].sort((a, b) => a.seq - b.seq), [view.tabs]);
   const empty = view.tabs.length === 0;
+  const loading = empty && status === 'loading';
   const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
   return (
     <section
@@ -156,7 +278,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
           ? cn(
               'fixed inset-0 z-40 gap-0',
               'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
-              fullTab.resource.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
+              fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
           : 'gap-2',
         visible ? '' : 'hidden',
@@ -176,26 +298,33 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
         className={cn(full && 'hidden')}
         tabs={view.tabs}
         active={(id) => paneOf(id) !== null}
+        current={shownPanes[focus] ?? null}
         layout={view.layout}
         rail={rail}
         onSelect={(id) => workspace.show(id)}
         onClose={(id) => workspace.close(id)}
         onLayout={(l) => workspace.setLayout(l)}
-        onRail={toggleRail}
+        onRail={() => workspace.setRail(!rail)}
       />
+      {view.notice !== null && !full && (
+        <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1">{view.notice}</span>
+            <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+              Dismiss
+            </Button>
+          </div>
+        </Alert>
+      )}
       <div className="flex min-h-0 flex-1 gap-3">
-        <Rail
-          openIds={openIds}
-          actions={!empty}
-          className={cn('max-md:hidden', (!rail || full) && 'hidden')}
-        />
+        <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {empty && <EmptyWorkspace />}
+          {loading ? <LoadingWorkspace /> : empty && <EmptyWorkspace />}
           {/* The frames' container: its children never change order. */}
           <div className={cn('grid min-h-0 flex-1', GRID[place], empty && 'hidden')} data-testid="panes">
             {([0, 1] as const).map((i) => {
               const tab = tabIn(i);
-              const focused = two && view.focus === i;
+              const focused = two && focus === i;
               return (
                 <div
                   key={`head-${i}`}
@@ -205,22 +334,22 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                     focused ? 'border-foreground/60' : 'border-border',
                   )}
                 >
-                  {view.layout !== 'single' && (
+                  {layout !== 'single' && (
                     <PaneFocus
-                      name={PANE_NAME[view.layout][i]}
+                      name={PANE_NAME[layout][i]}
                       focused={focused}
                       onFocus={() => workspace.setFocus(i)}
                     />
                   )}
                   {tab ? (
-                    <PaneHead tab={tab} onFull={() => enter(tab)} />
+                    <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} />
                   ) : (
                     <p className="px-3 py-2 text-xs text-muted-foreground">Empty pane: choose a tab.</p>
                   )}
                 </div>
               );
             })}
-            {view.tabs.map((t) => (
+            {slots.map((t) => (
               <FrameSlot key={t.id} tab={t} place={bodyOf(t.id)} bare={full} />
             ))}
             {full ? (
@@ -236,7 +365,11 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
           </div>
         </div>
       </div>
-      <StatusBar tab={tabIn(view.focus)} className={cn((empty || full) && 'hidden')} />
+      <StatusBar
+        tab={empty ? null : tabIn(focus)}
+        unsaved={status === 'unsaved'}
+        className={cn(((empty && status !== 'unsaved') || full) && 'hidden')}
+      />
     </section>
   );
 }

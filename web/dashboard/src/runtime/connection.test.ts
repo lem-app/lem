@@ -232,6 +232,33 @@ const base = identity.offer.find((o) => o.id === 'offer-ok');
 if (base === undefined) throw new Error('no offer-ok vector');
 
 describe('ResourceConnection', () => {
+  it('two tabs of one resource share its reconnects, and each shows what is left', () => {
+    const s = setup(base);
+    const host2: FrameHostLike = {
+      onMessage: null,
+      mount: () => {},
+      reload: () => {},
+      unmount: () => {},
+      post: () => {},
+    };
+    const other = new ResourceConnection({ ...s.deps, host: host2 });
+    const left = other.snapshot.reconnectsLeft;
+    const seen: number[] = [];
+    other.subscribe(() => seen.push(other.snapshot.reconnectsLeft));
+    // The first tab reconnects: the second says one fewer, as it is.
+    expect(s.limiter.take(terminal.ref.id)).toBe(true);
+    expect(other.snapshot.reconnectsLeft).toBe(left - 1);
+    expect(s.conn.snapshot.reconnectsLeft).toBe(left - 1);
+    s.limiter.refund(terminal.ref.id);
+    expect(other.snapshot.reconnectsLeft).toBe(left);
+    expect(seen).toEqual([left - 1, left]);
+    // Another resource's reconnects are not its.
+    s.limiter.take('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX');
+    expect(seen).toEqual([left - 1, left]);
+    other.close();
+    s.conn.close();
+  });
+
   it('ready, init, prepare, fp, then the permit request and connection.open', async () => {
     const s = await connected(base);
     expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
