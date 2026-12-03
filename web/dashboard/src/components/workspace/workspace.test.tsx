@@ -447,6 +447,28 @@ describe('Workspace from the control plane', () => {
     expect(made).toEqual(['trm_1']);
   });
 
+  it('a tab still being checked offers to check again, which reads the inventory again', async () => {
+    let up = false;
+    let reads = 0;
+    keep([{ item: SHELL }]);
+    setup([SHELL], () => {
+      reads++;
+      if (!up) throw new Error('down');
+      return [ALPHA];
+    });
+    await waitFor(() => expect(reads).toBe(1));
+    const pill = await screen.findByText('Checking this tab…');
+    const card = pill.parentElement;
+    if (card === null) throw new Error('no card');
+    expect(status('trm_1')).toBe('idle');
+    expect(made).toEqual([]);
+    up = true;
+    fireEvent.click(within(card).getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    expect(reads).toBe(2);
+    expect(made).toEqual(['trm_1']);
+  });
+
   it('a tab not shown connects when it is shown', async () => {
     keep([{ item: SHELL }, { item: BUILD }]);
     setup();

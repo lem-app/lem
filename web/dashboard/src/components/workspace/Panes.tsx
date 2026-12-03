@@ -33,7 +33,7 @@ import {
   Unplug,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -195,10 +195,11 @@ const STATE_ICON: Partial<Record<TabStatus, LucideIcon>> = {
   offline: ServerOff,
 };
 
-/** Over a pane: what it waits for, as a pill over the frame. */
-function Waiting({ at, children }: { at: string; children: string }) {
+/** Over a pane: what it waits for, as a pill over the frame, and what can
+ * be done meanwhile. */
+function Waiting({ at, children, action }: { at: string; children: string; action?: ReactNode }) {
   return (
-    <div className={cn(at, 'pointer-events-none flex justify-center p-4')}>
+    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')}>
       <p
         role="status"
         className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
@@ -206,6 +207,7 @@ function Waiting({ at, children }: { at: string; children: string }) {
         <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
         {children}
       </p>
+      {action !== undefined && <div className="pointer-events-auto">{action}</div>}
     </div>
   );
 }
@@ -217,10 +219,21 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   if (s.status === 'open') return null;
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   const where = `${tab.label} on ${tab.machineAlias}`;
+  const again = (
+    <Button size="sm" variant="outline" onClick={() => void inv.reload()}>
+      <RotateCw aria-hidden="true" />
+      Check again
+    </Button>
+  );
   // A kept tab: checked against the inventory first, then connected as shown.
-  // Its names come from the inventory: until then, no names at all.
+  // Its names come from the inventory: until then, no names at all. A read
+  // that does not come (or says nothing yet) can be asked for again.
   if (tab.idle === 'unchecked')
-    return <Waiting at={at}>{tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}</Waiting>;
+    return (
+      <Waiting at={at} action={again}>
+        {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
+      </Waiting>
+    );
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
   const Icon = STATE_ICON[s.status] ?? Unplug;
   const conn = tab.conn;
@@ -251,10 +264,7 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           </p>
         </div>
         {conn === null ? (
-          <Button size="sm" variant="outline" onClick={() => void inv.reload()}>
-            <RotateCw aria-hidden="true" />
-            Check again
-          </Button>
+          again
         ) : s.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
             <RotateCw aria-hidden="true" />

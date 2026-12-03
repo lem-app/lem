@@ -27,7 +27,13 @@
  *     (mergeDocs), not written over it.
  *   - A change here is written about DEBOUNCE_MS later, over the revision
  *     last read or written; the page going away (hidden, pagehide) sends it
- *     at once, with keepalive, even while another write is under way.
+ *     at once. Every write goes with keepalive (a document is at most 16 KiB),
+ *     so one under way outlives the page. A write is only ever sent over a
+ *     revision the control plane answered, never a guessed one, which could
+ *     write over another device's change unmerged. So when the page goes
+ *     while a read or write is under way, what changed since waits for its
+ *     answer and is sent then, if the page still lives; if it does not, that
+ *     last change is lost here (it was never stored, so nothing merges it).
  *   - A stale revision (another device wrote since) comes back with what is
  *     stored: that is adopted, this page's own change is applied to it again
  *     (tabs opened or closed, the arrangement), and the result written. Past
@@ -104,8 +110,9 @@ export class WorkspaceSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private busy = false;
-  /** The revision the write under way was sent over; null if none is. */
-  private inflight: number | null = null;
+  /** The page went away while a read or write was under way: what waits
+   * is sent the moment that answers, not a debounce later. */
+  private hurry = false;
   /** When the last read started (Date.now()). */
   private lastRead = 0;
   /** The document a write was refused for as it stands (not sent again). */
@@ -212,7 +219,7 @@ export class WorkspaceSync {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.write(false);
+      void this.write();
     }, ms);
   }
 
@@ -232,23 +239,31 @@ export class WorkspaceSync {
     }, ms);
   }
 
-  /** The page goes away: what waits is sent now, with keepalive. While a
-   * write is under way it is sent over the revision that write should make
-   * (the page may not live to hear it); if that guess is wrong the control
-   * plane refuses it as stale, and a page that lives on merges as usual. */
+  /** The page goes away: what waits is sent now. While a read or write is
+   * under way it is sent the moment that answers, over the revision it
+   * answers: never over a guessed one. */
   private flush = (): void => {
     if (this.stopped || this.base === null || !this.pending()) return;
     if (this.refused !== null && sameDoc(this.ws.toDoc(), this.refused)) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    if (this.inflight !== null) {
-      void this.api
-        .putWorkspace(this.userId, this.inflight + 1, this.ws.toDoc(), { keepalive: true })
-        .catch(() => {});
+    if (this.busy) {
+      this.hurry = true;
       return;
     }
-    void this.write(true);
+    void this.write();
   };
+
+  /** What waits is written now if the page went away, else `ms` later. */
+  private next(ms: number): void {
+    if (!this.hurry) {
+      this.schedule(ms);
+      return;
+    }
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    void this.write();
+  }
 
   /** Shown again or focused: read the document unless a change waits, or
    * it was read less than `minMs` ago. */
@@ -302,8 +317,11 @@ export class WorkspaceSync {
     if (!ok || this.stopped) return;
     if (this.pending()) {
       this.set('saving');
-      this.schedule(0);
-    } else this.set('saved');
+      this.next(0);
+    } else {
+      this.hurry = false;
+      this.set('saved');
+    }
   }
 
   /** Adopts what is stored, with this page's change since `from` made
@@ -323,8 +341,9 @@ export class WorkspaceSync {
       );
   }
 
-  /** Writes the workspace over the revision last known. */
-  private async write(keepalive: boolean): Promise<void> {
+  /** Writes the workspace over the revision the control plane last
+   * answered (a read, a stored write or a conflict); with keepalive. */
+  private async write(): Promise<void> {
     if (this.stopped || this.base === null) return;
     if (this.busy) {
       this.schedule(this.debounceMs);
@@ -335,12 +354,12 @@ export class WorkspaceSync {
       return;
     }
     this.busy = true;
+    this.hurry = false;
     const base = this.base;
     const doc = this.ws.toDoc();
-    this.inflight = base.revision;
     let again = false;
     try {
-      const r = await this.api.putWorkspace(this.userId, base.revision, doc, { keepalive });
+      const r = await this.api.putWorkspace(this.userId, base.revision, doc);
       if (this.stopped) return;
       if (r.kind === 'conflict' && this.foreign(r.userId)) return;
       this.failures = 0;
@@ -367,15 +386,18 @@ export class WorkspaceSync {
         return;
       }
       this.failures++;
-      this.retry(() => void this.write(false));
+      this.hurry = false;
+      this.retry(() => void this.write());
       return;
     } finally {
       this.busy = false;
-      this.inflight = null;
     }
     if (this.pending()) {
       this.set('saving');
-      this.schedule(again ? 0 : this.debounceMs);
-    } else this.set('saved');
+      this.next(again ? 0 : this.debounceMs);
+    } else {
+      this.hurry = false;
+      this.set('saved');
+    }
   }
 }

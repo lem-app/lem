@@ -188,10 +188,14 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   5 s, 15 s, 30 s, then each minute); once it answers, what was opened meanwhile is merged into
   what is stored (below) and written. Signed out (`401`) it stops; a write refused as it stands
   (`400`, `413`, `403`) says "Not saved" and is not sent again until the workspace changes.
-- **Writing**: about a second after the last change (debounced), and at once, with `keepalive`,
-  when the page is hidden or left, even while another write is under way (then over the revision
-  that write makes: if that is wrong, it is refused as stale and nothing is lost that a living
-  page does not merge). Only a change writes: the document is compared, not the page.
+- **Writing**: about a second after the last change (debounced), and at once when the page is
+  hidden or left. Every write is sent with `keepalive` (a document is at most 16 KiB, under the
+  64 KiB keepalive allowance), so a write under way outlives the page. A write is only ever sent
+  over a revision the control plane answered (a read, a stored write or a conflict), never a
+  guessed one: a guess could land over another device's write and replace it unmerged. So a
+  page hidden or left while a read or write is under way sends what changed since the moment
+  that answers, if the page still lives; if it does not, that last change is lost (it was never
+  stored). Only a change writes: the document is compared, not the page.
 - **Conflicts**: a `409` means another tab or device wrote first. The stored document is taken,
   this page's changes since its last read are applied to it again (tabs closed here are dropped,
   tabs opened here are added after the tab they followed; the layout, panes and focus are this
@@ -228,14 +232,16 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   (2) the tab is shown in a pane while the Workspace page is shown. A reload on the Workspace
   connects the tabs in its panes (one or two; one on a phone); the rest connect when first shown;
   a reload on another page connects nothing until the Workspace is opened. Until the inventory
-  answers, a shown tab says "Checking this tab…".
+  answers, a shown tab says "Checking this tab…", with `Check again`, which reads the inventory
+  again.
 - **Reconcile** with the inventory (each time it changes), for tabs not connected yet: a machine
   gone or removed, or a resource no longer listed or no longer openable (a terminal stopped or
   exited, an app deleted), drops the tab quietly (and the next write drops it from the document),
   but only on an inventory read made after the tab came from the document: a read from before
   may predate it (opened on another device a moment ago), and a drop on it would be written over
   that device's tab. Until then the tab stays "Checking", and the machine's list (or the
-  machines, for a machine not in the list read) is read again at once.
+  machines, for a machine not in the list read) is read again at once, or as soon as the
+  Workspace page is mounted if it is not.
   A machine offline keeps the tab, as `offline` ("Machine offline", grey;
   `data-status="offline"`; its pane says "`<machine>` is offline. `<label>` connects once it is
   back." with `Check again`, which reads the inventory again); it connects when shown once the

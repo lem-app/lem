@@ -76,28 +76,32 @@ class FakeWs {
 
 const U = 'u_1';
 
-/** The control plane: user u_1's document, its revision, and what was asked. */
+/** The control plane: user u_1's document, its revision, and what was asked.
+ * `answered` holds every revision it told the page (a read, a stored write,
+ * a conflict); each write records whether its revision was one of them. */
 function cp(start: { revision: number; state: WorkspaceDoc } = { revision: 0, state: EMPTY_DOC }) {
   const s = { revision: start.revision, state: start.state };
-  const puts: { revision: number; state: WorkspaceDoc; keepalive: boolean }[] = [];
+  const puts: { revision: number; state: WorkspaceDoc }[] = [];
+  const answered = new Set<number>();
+  const guessed: number[] = [];
   const users: string[] = [];
   const api = {
-    workspace: vi.fn(
-      async (): Promise<WorkspaceResponse> => ({ user_id: U, revision: s.revision, state: s.state }),
-    ),
+    workspace: vi.fn(async (): Promise<WorkspaceResponse> => {
+      answered.add(s.revision);
+      return { user_id: U, revision: s.revision, state: s.state };
+    }),
     putWorkspace: vi.fn(
-      async (
-        userId: string,
-        revision: number,
-        state: WorkspaceDoc,
-        opts: { keepalive?: boolean } = {},
-      ): Promise<WorkspacePut> => {
+      async (userId: string, revision: number, state: WorkspaceDoc): Promise<WorkspacePut> => {
         users.push(userId);
-        puts.push({ revision, state, keepalive: opts.keepalive === true });
-        if (revision !== s.revision)
+        puts.push({ revision, state });
+        if (!answered.has(revision)) guessed.push(revision);
+        if (revision !== s.revision) {
+          answered.add(s.revision);
           return { kind: 'conflict', userId: U, revision: s.revision, state: s.state };
+        }
         s.revision++;
         s.state = state;
+        answered.add(s.revision);
         return { kind: 'stored', revision: s.revision };
       },
     ),
@@ -107,7 +111,7 @@ function cp(start: { revision: number; state: WorkspaceDoc } = { revision: 0, st
     s.revision++;
     s.state = state;
   };
-  return { api, puts, users, s, elsewhere };
+  return { api, puts, users, s, elsewhere, guessed };
 }
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -222,14 +226,14 @@ describe('WorkspaceSync', () => {
     expect(puts).toEqual([]);
     await tick(1);
     expect(puts).toHaveLength(1);
-    expect(puts[0]).toMatchObject({ revision: 2, keepalive: false, state: { layout: 'split' } });
+    expect(puts[0]).toMatchObject({ revision: 2, state: { layout: 'split' } });
     expect(sync.status).toBe('saved');
     ws.set(doc(['tab_aaaa']));
     await tick(DEBOUNCE_MS);
     expect(puts.map((p) => p.revision)).toEqual([2, 3]);
   });
 
-  it('the page going away sends what waits at once, with keepalive', async () => {
+  it('the page going away sends what waits at once', async () => {
     const { api, puts } = cp();
     const ws = new FakeWs();
     new WorkspaceSync(ws, api, U).start();
@@ -237,7 +241,7 @@ describe('WorkspaceSync', () => {
     ws.set(doc(['tab_aaaa']));
     window.dispatchEvent(new Event('pagehide'));
     await tick();
-    expect(puts).toEqual([{ revision: 0, state: doc(['tab_aaaa']), keepalive: true }]);
+    expect(puts).toEqual([{ revision: 0, state: doc(['tab_aaaa']) }]);
     await tick(DEBOUNCE_MS);
     expect(puts).toHaveLength(1);
   });
@@ -266,7 +270,7 @@ describe('WorkspaceSync', () => {
     await tick();
     // Another device writes before each of this one's writes lands.
     api.putWorkspace.mockImplementation(async (_u: string, revision: number) => {
-      puts.push({ revision, state: EMPTY_DOC, keepalive: false });
+      puts.push({ revision, state: EMPTY_DOC });
       s.revision++;
       s.state = doc(['tab_aaaa', `tab_x${s.revision}xx`]);
       return { kind: 'conflict', userId: U, revision: s.revision, state: s.state };
@@ -391,31 +395,98 @@ describe('WorkspaceSync', () => {
     expect(api.workspace).toHaveBeenCalledTimes(1);
   });
 
-  it('the page going away while a write is under way still sends the latest, over the revision that write makes', async () => {
-    const { api, puts } = cp({ revision: 3, state: EMPTY_DOC });
-    const ws = new FakeWs();
-    new WorkspaceSync(ws, api, U).start();
-    await tick();
-    let release: () => void = () => {};
-    const real = api.putWorkspace.getMockImplementation();
-    api.putWorkspace.mockImplementationOnce(async (...a: Parameters<typeof api.putWorkspace>) => {
-      await new Promise<void>((r) => (release = r));
-      if (real === undefined) throw new Error('no implementation');
-      return real(...a);
+  describe('[secure] no write is ever sent over a revision the control plane did not answer', () => {
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
     });
-    ws.set(doc(['tab_aaaa']));
-    await tick(DEBOUNCE_MS);
-    expect(puts).toHaveLength(0); // the first write waits on the network
-    // A change during it, then the page goes.
-    ws.set(doc(['tab_aaaa', 'tab_bbbb']));
-    window.dispatchEvent(new Event('pagehide'));
-    await tick();
-    release();
-    await tick();
-    expect(puts.find((p) => p.keepalive)).toEqual({
-      revision: 4,
-      state: doc(['tab_aaaa', 'tab_bbbb']),
-      keepalive: true,
+
+    /** The next write waits on the network until `release()`. */
+    function hold(api: ReturnType<typeof cp>['api']) {
+      const h = { release: () => {} };
+      const real = api.putWorkspace.getMockImplementation();
+      api.putWorkspace.mockImplementationOnce(async (...a: Parameters<typeof api.putWorkspace>) => {
+        await new Promise<void>((r) => (h.release = r));
+        if (real === undefined) throw new Error('no implementation');
+        return real(...a);
+      });
+      return h;
+    }
+
+    it("hidden while a write is under way that then conflicts: another device's tab is merged, never written over", async () => {
+      const { api, puts, s, guessed, elsewhere } = cp({ revision: 3, state: doc(['tab_aaaa']) });
+      const ws = new FakeWs();
+      new WorkspaceSync(ws, api, U).start();
+      await tick();
+      const w = hold(api);
+      ws.set(doc(['tab_aaaa', 'tab_bbbb']));
+      await tick(DEBOUNCE_MS); // the write over 3 is under way
+      // Another device opens x (revision 4) before that write lands.
+      elsewhere(doc(['tab_aaaa', 'tab_xxxx']));
+      // A change here, then the page is hidden.
+      ws.set(doc(['tab_aaaa', 'tab_bbbb', 'tab_cccc']));
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await tick();
+      expect(puts).toEqual([]); // nothing is sent while the write is under way
+      w.release(); // it answers 409 with revision 4
+      await tick();
+      expect(guessed).toEqual([]);
+      expect(puts.map((p) => p.revision)).toEqual([3, 4]);
+      // x is kept, and so is everything opened here.
+      expect(s.state.tabs.map((x) => x.id).sort()).toEqual(['tab_aaaa', 'tab_bbbb', 'tab_cccc', 'tab_xxxx']);
+      expect(ws.doc).toEqual(s.state);
+    });
+
+    it('hidden while a write is under way: what changed meanwhile is written the moment it answers, if the page lives on', async () => {
+      const { api, puts, s, guessed } = cp({ revision: 3, state: EMPTY_DOC });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      const w = hold(api);
+      ws.set(doc(['tab_aaaa']));
+      await tick(DEBOUNCE_MS);
+      ws.set(doc(['tab_aaaa', 'tab_bbbb']));
+      window.dispatchEvent(new Event('pagehide'));
+      await tick();
+      expect(puts).toEqual([]);
+      w.release(); // stored as 4
+      await tick(); // not a debounce later
+      expect(guessed).toEqual([]);
+      expect(puts).toEqual([
+        { revision: 3, state: doc(['tab_aaaa']) },
+        { revision: 4, state: doc(['tab_aaaa', 'tab_bbbb']) },
+      ]);
+      expect(s).toMatchObject({ revision: 5, state: doc(['tab_aaaa', 'tab_bbbb']) });
+      expect(sync.status).toBe('saved');
+    });
+
+    it('hidden while the document is being read: what waits is written over the revision that read answers', async () => {
+      const { api, puts, guessed, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
+      const ws = new FakeWs();
+      new WorkspaceSync(ws, api, U).start();
+      await tick();
+      // Another device writes; focus reads again, and that read is slow.
+      elsewhere(doc(['tab_aaaa', 'tab_xxxx']));
+      let answer: () => void = () => {};
+      const real = api.workspace.getMockImplementation();
+      api.workspace.mockImplementationOnce(async () => {
+        await new Promise<void>((r) => (answer = r));
+        if (real === undefined) throw new Error('no implementation');
+        return real();
+      });
+      await tick(REFOCUS_MS);
+      window.dispatchEvent(new Event('focus'));
+      await tick();
+      ws.set(doc(['tab_aaaa', 'tab_cccc']));
+      window.dispatchEvent(new Event('pagehide'));
+      await tick();
+      expect(puts).toEqual([]);
+      answer();
+      await tick();
+      expect(guessed).toEqual([]);
+      expect(puts.map((p) => p.revision)).toEqual([2]);
+      expect(puts[0]?.state.tabs.map((x) => x.id).sort()).toEqual(['tab_aaaa', 'tab_cccc', 'tab_xxxx']);
     });
   });
 

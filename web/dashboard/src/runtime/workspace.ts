@@ -199,6 +199,9 @@ export class Workspace {
   /** The newest adoption a fresh read was asked for, per machine ('' for
    * the machines): asked once per adoption, not at every reconcile. */
   private readonly asked = new Map<string, number>();
+  /** Reads reconcile wanted while no one could ask (setRefetch(null)):
+   * asked for as soon as someone can. */
+  private readonly owed = new Map<string, number>();
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
   private readonly signaling: Signaling;
@@ -306,6 +309,21 @@ export class Workspace {
   /** How reconcile asks for a fresh read of the inventory. */
   setRefetch(fn: ((machineId: string | null) => void) | null): void {
     this.refetch = fn;
+    const owed = [...this.owed];
+    this.owed.clear();
+    for (const [key, since] of owed) this.ask(key, since);
+  }
+
+  /** Asks for a fresh read for `key` ('' for the machines), once per
+   * adoption; owed until someone can ask. */
+  private ask(key: string, since: number): void {
+    if ((this.asked.get(key) ?? 0) >= since) return;
+    if (this.refetch === null) {
+      this.owed.set(key, Math.max(this.owed.get(key) ?? 0, since));
+      return;
+    }
+    this.asked.set(key, since);
+    this.refetch(key === '' ? null : key);
   }
 
   /** The tab to show for a resource: one in the focused pane, then one in
@@ -525,14 +543,14 @@ export class Workspace {
     if (inv.machines.state !== 'ok' || this.signal.aborted) return;
     const machines = inv.machines.value;
     const gone: string[] = [];
-    const ask = new Map<string, number>();
+    const wanted = new Map<string, number>();
     // Gone, if this read is newer than the tab; else unchecked, and read again.
     const goneIf = (t: IdleTab, read: number, key: string): Tab => {
       if (read > t.since) {
         gone.push(t.id);
         return t;
       }
-      ask.set(key, Math.max(ask.get(key) ?? 0, t.since));
+      wanted.set(key, Math.max(wanted.get(key) ?? 0, t.since));
       return t.idle === 'unchecked' ? t : { ...t, idle: 'unchecked' };
     };
     let changed = false;
@@ -566,11 +584,7 @@ export class Workspace {
     });
     if (changed) this.update({ tabs });
     for (const id of gone) this.close(id);
-    for (const [key, since] of ask) {
-      if ((this.asked.get(key) ?? 0) >= since) continue;
-      this.asked.set(key, since);
-      this.refetch?.(key === '' ? null : key);
-    }
+    for (const [key, since] of wanted) this.ask(key, since);
   }
 
   /** Frames the kept tabs that are ready and shown in a pane, while the

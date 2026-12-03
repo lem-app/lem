@@ -76,13 +76,9 @@ export interface Api {
   /** The user's workspace, the same on every device (revision 0: none yet). */
   workspace(): Promise<WorkspaceResponse>;
   /** Writes user `userId`'s workspace over `revision`, the one last read
-   * or written. keepalive: sent as the page goes away. */
-  putWorkspace(
-    userId: string,
-    revision: number,
-    state: WorkspaceState,
-    opts?: { keepalive?: boolean },
-  ): Promise<WorkspacePut>;
+   * or written; with keepalive, so a write under way outlives the page (the
+   * body is at most 16 KiB, under the 64 KiB keepalive allowance). */
+  putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -222,21 +218,15 @@ export class HttpApi implements Api {
   }
 
   /** PUT /v1/workspace. A 409 is no error: its body says what is stored. */
-  async putWorkspace(
-    userId: string,
-    revision: number,
-    state: WorkspaceState,
-    opts: { keepalive?: boolean } = {},
-  ): Promise<WorkspacePut> {
-    const init: RequestInit = {
+  async putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut> {
+    const res = await this.fetch('/v1/workspace', {
       method: 'PUT',
       credentials: 'same-origin',
       redirect: 'error',
+      keepalive: true,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: encodeHttp('workspace.put.request', { user_id: userId, revision, state }),
-    };
-    if (opts.keepalive === true) init.keepalive = true;
-    const res = await this.fetch('/v1/workspace', init);
+    });
     const text = await res.text();
     if (text.length > MAX_BODY) throw new Error('response too large');
     if (res.status === 200)

@@ -617,6 +617,22 @@ describe('A tab adopted after the inventory was read', () => {
     w.reconcile(inv([A]));
     expect(ids(w)).toEqual([]);
   });
+
+  it('a read wanted while no one could ask for it (the workspace view not mounted) is asked for once someone can', () => {
+    const w = page();
+    const old = inv([A]);
+    w.reconcile(old);
+    w.adopt({ ...EMPTY_DOC, tabs: [{ ...tdoc('tab_newt'), ref: 'trm_new' }] });
+    expect(idle(w)).toEqual(['unchecked']);
+    const asked: (string | null)[] = [];
+    w.setRefetch((m) => asked.push(m));
+    expect(asked).toEqual(['m_1']);
+    // Asked once: neither the same older read nor setting the hook again asks again.
+    w.reconcile(old);
+    w.setRefetch(null);
+    w.setRefetch((m) => asked.push(m));
+    expect(asked).toEqual(['m_1']);
+  });
 });
 
 describe('At most 50 tabs', () => {
