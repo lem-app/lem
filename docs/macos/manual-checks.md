@@ -43,10 +43,10 @@ production releases, which this build refuses. Therefore:
 | 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` | §6.5, P1.10 |
 | 7 | an app from another device; no second Local Network question | §6.11, Q9, P1.10 |
 | 8 | update and rollback in a real login session; whether the Local Network question returns | §6.7, §6.11 |
-| 9 | Login Items: turning `lem` off there stops the agent, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it; how the toggle shows (BTM's Disposition, not `launchctl print-disabled`) | §6.11, phase 2 N4 |
+| 9 | Login Items: turning `lem` off there stops the engine, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it; how the toggle shows (BTM's Disposition, not `launchctl print-disabled`) | §6.11, phase 2 N4 |
 | 10 | logout and login: both jobs come back, terminals do not | §6.3, P1.10 |
 | 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
-| 12 | a revoked agent with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
+| 12 | a revoked engine with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
 | 13 | `lem uninstall` typed in a Lem terminal (the detached re-run); what Login Items keeps after it | §6.7, phase 2 |
 
 ## How to run it
@@ -213,9 +213,9 @@ approve the code, then type `yes` here. Answer any later question as it suggests
   Login Items & Extensions." (macOS 15: **Background Items Added**). Screenshot it: what does it
   name, "tmux", "lem", "a.out", or something else? (macOS 26.3: one, for `lem`; none for `tmux`.);
 - the **Local Network** question ("… would like to find and connect to devices on your local
-  network") when the agent first starts, during the install, not at the first app. Screenshot it,
+  network") when the engine first starts, during the install, not at the first app. Screenshot it,
   note the name it gives (`a.out`, `lem` or other), and answer **Allow** (macOS 26.3: "lem");
-- the enrollment completes, the agent is started and healthy, and the text that macOS has no linger
+- the enrollment completes, the engine is started and healthy, and the text that macOS has no linger
   (Lem runs while you are logged in); no error;
 - no Gatekeeper dialog, no "cannot be opened" message, nothing to click for the binary itself.
 
@@ -241,7 +241,7 @@ L=~/.local/bin/lem
 `flags=0x20002(adhoc,linker-signed)`, `Signature=adhoc`, `TeamIdentifier=not set`, `codesign
 --verify: ok`; `spctl` says `rejected` (expected for ad-hoc code; it matters only for quarantined
 files); both `gg.lem.tmux` and `gg.lem.agent` with a PID; `lem status` shows both running,
-`enrollment: enrolled` with `control plane: https://app.lem.gg`, and the agent's `control channel`
+`enrollment: enrolled` with `control plane: https://app.lem.gg`, and the engine's `control channel`
 connected. In the dashboard the Mac is online and shows macOS.
 
 ## 4. [lemcheck] Login Items, as installed
@@ -396,7 +396,7 @@ L=~/.local/bin/lem
 ```
 
 **Expect:** `an update is available`; `updated from 0.1.0 to 0.2.0`, exit 0; `lem status` shows
-version 0.2.0, previous 0.1.0, both jobs running, the agent connected; the `gg.lem.tmux` PID is
+version 0.2.0, previous 0.1.0, both jobs running, the engine connected; the `gg.lem.tmux` PID is
 the one from step 3 (the terminal server was not restarted); `quarantine …: 0`. In the browser,
 the terminal of step 6 is still there with its lines, and the dashboard shows the Mac online.
 
@@ -411,7 +411,7 @@ L=~/.local/bin/lem
 { $L update --rollback; echo "rollback: exit $?"; $L status; } 2>&1 | tee ~/lem-check/report/08-rollback.txt
 ```
 
-**Expect:** `rolled back from 0.2.0 to 0.1.0`, exit 0, the agent connected again, the terminal still
+**Expect:** `rolled back from 0.2.0 to 0.1.0`, exit 0, the engine connected again, the terminal still
 there.
 
 To see whether the Local Network question came back, from **your** account:
@@ -426,7 +426,7 @@ Back in `lemcheck`: `cp /Users/Shared/lem-check-kit/08-localnet.txt ~/lem-check/
 ## 9. [lemcheck] Turning Lem off in Login Items
 
 In **System Settings > General > Login Items & Extensions**, under **App Background Activity**
-("Allow in the Background" before macOS 26), turn **off** the entry for `lem` (the agent; leave
+("Allow in the Background" before macOS 26), turn **off** the entry for `lem` (the engine; leave
 `tmux` on). Then, in a Terminal window (the `lem update` in it ends with a health check of up to
 a minute; do not interrupt it):
 
@@ -452,11 +452,11 @@ sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.agent' > ~/lem-check-09-btm-off.t
 grep -i disposition ~/lem-check-09-btm-off.txt
 ```
 
-**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the agent (no `gg.lem.agent` row in
+**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the engine (no `gg.lem.agent` row in
 `launchctl list`; `gg.lem.tmux` still running); `print-disabled` has no `gg.lem` line (the toggle
 shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.agent` says
 `disallowed`). `lem status` says `gg.lem.agent: not loaded: off in Login Items`. The update
-**succeeds** (exit 0, "updated from 0.1.0 to 0.2.0"), does **not** start the agent or run a health
+**succeeds** (exit 0, "updated from 0.1.0 to 0.2.0"), does **not** start the engine or run a health
 check, and says "Lem is turned off in System Settings > General > Login Items & Extensions … starts
 when you turn "lem" back on there". After it: still no `gg.lem.agent` row, and Login Items still
 shows `lem` off. Note any notification. Record the exact words.
@@ -476,9 +476,9 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/09-on.txt
 ```
 
-**Expect:** turning it on started the agent on 0.2.0 (a `gg.lem.agent` row with a PID; `lem
+**Expect:** turning it on started the engine on 0.2.0 (a `gg.lem.agent` row with a PID; `lem
 status` shows version 0.2.0, connected); note whether a notification came. The rollback to 0.1.0
-(for step 10) starts and health-checks the agent as in step 8. If turning it on did not load
+(for step 10) starts and health-checks the engine as in step 8. If turning it on did not load
 `gg.lem.agent`, note it, and log out and in before the rollback.
 
 ## 10. [lemcheck] Log out and in
@@ -532,13 +532,13 @@ L=~/.local/bin/lem
 ```
 
 **Expect:** a different `kern.bootsessionuuid`; `run/tmux.sock` is a socket again (the one left
-by the old boot was replaced); both jobs running; the agent connected; its log shows a clean
+by the old boot was replaced); both jobs running; the engine connected; its log shows a clean
 start, no error about the socket. In the browser, **Create terminal** works.
 
-## 12. [lemcheck] A revoked agent under launchd
+## 12. [lemcheck] A revoked engine under launchd
 
 On the other device, open this Mac, **New terminal**, **Create terminal**, and keep it open and attached (a revoked
-agent with an attached terminal is the case that hung on 2026-12-01, F8). Then, in the dashboard,
+engine with an attached terminal is the case that hung on 2026-12-01, F8). Then, in the dashboard,
 **Remove machine** (this revokes it). The terminal on the other device ends at once. Then on the
 Mac, for about two minutes:
 
@@ -554,15 +554,15 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/12-revoked.txt
 ```
 
-**Expect:** within seconds of the removal the agent exits with status 3 and boots its own job out
+**Expect:** within seconds of the removal the engine exits with status 3 and boots its own job out
 (ADR-0008 §12 Q4, F9): from the first `launchctl list` on, **no** `gg.lem.agent` row (no respawn
 every 30 s), while `gg.lem.tmux` keeps running; the log ends with `this machine was removed by its
 owner` and `gg.lem.agent booted out`, with nothing after; `lem status` shows `gg.lem.agent: not
-loaded`, `agent: not running (pid N was the last run's)` and `REMOVED by its owner`; the state
+loaded`, `engine: not running (pid N was the last run's)` and `REMOVED by its owner`; the state
 directory holds a `revoked` file. Note anything macOS showed (a notification, a crash report
 dialog).
 
-If `launchctl list` still shows `gg.lem.agent` **with a PID** a minute after the removal, the agent
+If `launchctl list` still shows `gg.lem.agent` **with a PID** a minute after the removal, the engine
 is hung in its shutdown (F8 again). Take its goroutine stacks before anything else, then let
 launchd go on:
 
@@ -574,7 +574,7 @@ kill -QUIT "$pid"; sleep 2
 tail -n 600 ~/.local/state/lem/agent.log > ~/lem-check/report/12-sigquit-stacks.txt
 ```
 
-Then enrol the Mac again, as the re-enrol instruction says (the removed machine's agent stopped
+Then enrol the Mac again, as the re-enrol instruction says (the removed machine's engine stopped
 itself; `lem enroll` must start it again, while a job turned off in Login Items would stay off).
 Approve the code on the other device as in step 3:
 
@@ -592,13 +592,13 @@ L=~/.local/bin/lem
 ```
 
 **Expect:** the marker is listed before the enrolment and gone after it; `lem enroll` ends with
-`Started the agent (gg.lem.agent): it had stopped itself when this machine was removed.`; the job
-runs with a PID, `lem status` shows the agent connected, and the Mac shows online in the
+`Started Lem Engine (gg.lem.agent): it had stopped itself when this machine was removed.`; the job
+runs with a PID, `lem status` shows the engine connected, and the Mac shows online in the
 dashboard (a new machine), with nothing else typed.
 
 ## 13. [lemcheck] Uninstall typed in a Lem terminal
 
-The agent runs again, enrolled anew in step 12, and Lem's terminal server still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
+The engine runs again, enrolled anew in step 12, and Lem's terminal server still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
 would in a browser terminal. The pane's output also goes to a file: the pane and the whole server
 are gone before anything could read them afterwards (on 2026-12-01 the pane was driven with
 `tmux send-keys` and its text was lost, D10).

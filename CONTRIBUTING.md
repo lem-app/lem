@@ -12,7 +12,7 @@ Open an [issue](https://github.com/lem-app/lem/issues/new/choose) with the bug t
 - your OS (Linux distribution or macOS version, and CPU architecture) and, for anything in the
   browser, the browser and its version
 - the steps that reproduce it, what you expected, and what happened
-- relevant logs: agent output, control-plane output or the browser console. Redact tokens,
+- relevant logs: engine output, control-plane output or the browser console. Redact tokens,
   cookies, permits and keys.
 
 Lem supports Linux (amd64, arm64) and Apple-silicon Macs with macOS 15 or later. Windows is not
@@ -125,7 +125,7 @@ E2E_LANES=chromium scripts/e2e.sh   # one lane of the end-to-end gate
 - Go changes: `scripts/go-test.sh`.
 - `web/dashboard/`: the dashboard check.
 - `internal/control/web/` (the browser runtime): `scripts/runtime-e2e.sh`.
-- The agent, the runtime or the control plane: also one e2e lane, as above.
+- The engine, the runtime or the control plane: also one e2e lane, as above.
 
 **The end-to-end harness is the merge gate.** Green unit suites are not evidence that the system
 works. CI runs every lane of `scripts/e2e.sh` (Chromium, Firefox, WebKit and the Go probe,

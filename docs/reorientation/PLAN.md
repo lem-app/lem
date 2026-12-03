@@ -3,10 +3,24 @@
 **Status:** active — alpha slice merged to trunk 2026-11-28 (not released, not pushed) · **Started:** 2026-11-27 · **Trunk:** `refactor/platform` (pre-reorientation state tagged `pre-reorientation`)
 
 Lem is being rebuilt into an identity-centric, multi-machine, browser-native platform:
-install one agent per machine, sign in from any browser, and reach terminals, apps and
+install Lem Engine on each machine, sign in from any browser, and reach terminals, apps and
 workspaces over WebRTC (direct first, TURN fallback). The product requirements are the
 research brief `lem-refactoring-research-v2.md` (R1–R15); this file records what was
 decided after checking that brief against the code.
+
+## Glossary
+
+- **Lem Engine**, "the engine" in prose: the software Lem runs on each of the user's machines
+  (the `lem` binary; `cmd/lem`, `internal/engine`). "Engine" as a short label in the dashboard.
+- **Control plane**: the server the browser signs in to (`lem-control`). Its core (sign-in,
+  sessions, tenants, enrollment, `internal/cp`) is also called "the control core".
+- **Dashboard**: the control plane's web app (`web/dashboard`).
+- **Workspace**: the dashboard's tabbed view of open terminals and apps ("workspaces" in prose).
+- **Machine**: a computer enrolled in an account, running the engine.
+
+Until 2026-12-03 the engine was called "the agent"; older commit messages, issues and PRs use
+that word. Names an installed machine or the wire depends on (`lem agent run`,
+`lem-agent.service`, `gg.lem.agent`, `agent_version`, …) keep it until the rename's part B.
 
 ## What discovery (P0) found
 
@@ -30,9 +44,9 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 
 ## Decisions (2026-11-27)
 
-1. **Agent:** Go, forked from a vertical slice of BitBang (transport, PTY/tmux, proxy,
+1. **Engine:** Go, forked from a vertical slice of BitBang (transport, PTY/tmux, proxy,
    browser runtime). Conditional on the P1 spike confirming the permit adapter is
-   contained. Not Rust: the reusable code is Go/Pion, and a Rust agent would mean
+   contained. Not Rust: the reusable code is Go/Pion, and a Rust engine would mean
    rewriting it or shipping two languages.
 2. **Control plane:** new, in Go, one static binary: OIDC sign-in against external
    providers, tenants, device-code enrollment, permit signing, authenticated signaling,
@@ -46,7 +60,7 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
    existing code from scratch is acceptable wherever it serves the new goals.
 8. **Sharing** is post-alpha and will be enabled from the dashboard, not by a local-only
    command. Until then every resource is owner-only.
-9. **Agent defaults:** tmux prefix and copy-mode stay enabled; the installer runs
+9. **Engine defaults:** tmux prefix and copy-mode stay enabled; the installer runs
    `loginctl enable-linger` only after explicit consent; same local user = owner authority
    on the local socket; 30-day retention for the operation journal and ended terminals.
 6. **Branching:** long-lived trunk `refactor/platform` (moved to `main` on 2026-12-01); parallel workstreams in worktrees
@@ -58,7 +72,7 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 ## Working rules
 
 - **End-to-end harness is the merge gate.** Docker topology: control plane, coturn, two
-  agent containers, Playwright. Per-service green suites are not evidence the system works.
+  engine containers, Playwright. Per-service green suites are not evidence the system works.
 - **Every security control has a test that fails without it.** Plant the attack, watch the
   gate fail, then land the control.
 - **ADRs before code** for: transport (001), identity/enrollment/permit protocol (002),
@@ -79,8 +93,8 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 |---|---|---|
 | P0 | Discovery, upstream pins, licence check | Done 2026-11-27 |
 | P1 | Spike: upstream BitBang in containers, permit adapter, per-resource origins, hostile-app tests; ADRs 001–004 | ADR-001 accepted |
-| P2 | Control plane, OIDC, enrollment, signed agent release; the installer work includes a smoke test of the unit templates under a real `systemd --user` (start limits, `RuntimeDirectory` removal, `NoNewPrivileges`, ordering, `KillMode`, linger: what `e2e/userd` does not model) | Two machines enrolled; cross-tenant access refused |
-| P3 | Dashboard and persistent terminals | Shell survives browser disconnect and agent restart; a second account cannot attach |
+| P2 | Control plane, OIDC, enrollment, signed engine release; the installer work includes a smoke test of the unit templates under a real `systemd --user` (start limits, `RuntimeDirectory` removal, `NoNewPrivileges`, ordering, `KillMode`, linger: what `e2e/userd` does not model) | Two machines enrolled; cross-tenant access refused |
+| P3 | Dashboard and persistent terminals | Shell survives browser disconnect and engine restart; a second account cannot attach |
 | P4 | App publishing on isolated origins | Real app works direct and via TURN; hostile-app tests pass |
 | P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |
 | P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded |
@@ -96,7 +110,7 @@ Still open before any outside user:
 
 - Installer and signed releases (P2 remainder), including a real `systemd --user` smoke
   test of the unit templates — the harness only models them.
-- Per-resource fairness of the agent's stream budget (follow-up in progress).
+- Per-resource fairness of the engine's stream budget (follow-up in progress).
 - Real-browser checks the harness cannot do: Safari and iOS, third-party storage
   partitioning on a separate app domain (tests B-4, B-6, B-8), WebCrypto Ed25519 on
   Safari. These inform whether to register a second domain for app content.

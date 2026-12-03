@@ -1,6 +1,6 @@
-# ADR-0004 implementation notes: the agent's resource side
+# ADR-0004 implementation notes: the engine's resource side
 
-What `internal/agent/resources/...` (branch `feat/agent-resources`) reads differently from,
+What `internal/engine/resources/...` (branch `feat/agent-resources`) reads differently from,
 or adds to, ADR-0004 revision 2 and the wire contract (`docs/protocol/messages.md`). Where the
 two disagree on a message shape, the wire contract wins. Each item says what the code does;
 items marked **[amend]** propose a change to the ADR text.
@@ -15,7 +15,7 @@ fork's `ShellHandler`) and `internal/loopback` (app upstream, dial guard).
 
 **A1. `Observe` takes what was recorded.** §4.1 gives `Observe(ctx, ids []string)`, but the
 positive-evidence rules (§4.1.2) compare the boot ID, server PID and start time with the values
-recorded at creation, which only the agent has. The code takes
+recorded at creation, which only the engine has. The code takes
 `recorded map[id]TerminalLocal`; the IDs are its keys. **[amend]**
 
 **A2. `Adopt` is part of `TerminalProvider`.** State-loss adoption (§8) and the restart rule for an
@@ -24,7 +24,7 @@ pane as the initial pane, the server identity). The ADR names the behaviour but 
 **[amend]**
 
 **A3. `Create` returns the local facts.** `TerminalStatus.Local` (`json:"-"`) carries the session
-name, initial pane, server PID and start time, and boot ID for the agent to persist; §3.2 lists
+name, initial pane, server PID and start time, and boot ID for the engine to persist; §3.2 lists
 them only as a comment.
 
 **A4. The façade takes a `Lease` for streams and a `Grant` for operations,** as §6.3's
@@ -32,7 +32,7 @@ them only as a comment.
 manager is given `PermitVerifier.CPNow` (ADR-0002 note C5: `NotAfter` is CP time).
 
 **A5. `ApplyOperation` takes the request bytes as well as the verified document.** Idempotency
-compares the agent's own `RequestHash` of the exact bytes (§3.4); `OperationRequest` does not
+compares the engine's own `RequestHash` of the exact bytes (§3.4); `OperationRequest` does not
 carry it. The bytes must be the ones given to `ForOperationRequest`.
 
 ## B. tmux
@@ -58,7 +58,7 @@ option documents the intent and costs nothing.) **[amend]**
 **B4. Paths the ADR leaves open.** `<lem>/tmux.conf` is `%E/lem/tmux.conf`
 (`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/agent/resources/tmux/units/`
 (embedded as `tmux.Units`), with `@TMUX_BIN@` and `@LEM_BIN@` for the installer to fill in; the
-agent's `ExecStart` is `@LEM_BIN@ agent run`, the P5 CLI name.
+engine's `ExecStart` is `@LEM_BIN@ agent run`, the P5 CLI name.
 
 **B5. A pane can be dead before tmux has its status.** On tmux 3.3a in the test container,
 `pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty, sometimes for
@@ -95,7 +95,7 @@ can be approved.
 **C3. Origin versus Host.** §6.3 forwards the browser's `origin` (the resource origin) on a
 WebSocket open, while `Host` is the literal upstream. An upstream that checks Origin against Host
 refuses the upgrade: gorilla's default `CheckOrigin` does, and so may dev servers' HMR sockets. The
-test sets `CheckOrigin` explicitly. Whether the agent should rewrite Origin is for ADR-0003 and the
+test sets `CheckOrigin` explicitly. Whether the engine should rewrite Origin is for ADR-0003 and the
 first real-app test (PLAN P4), not this code. **Flag.**
 
 **C4. X-Forwarded-For.** It is "kept" from the fork as follows: set from a client IP the
@@ -129,10 +129,10 @@ reports `running`. The restart rule still fails any `queued` operation as interr
 for it, so it stays local. **[amend wire or ADR]**
 
 **D5. Restart reconciliation can wait for tmux.** If tmux is unreachable at start, the pending
-terminal operations cannot be checked. New operations are then refused as unavailable ("agent is
+terminal operations cannot be checked. New operations are then refused as unavailable ("engine is
 reconciling") until a reconciler pass completes the check.
 
-**D6. `state_lost` is reported for one agent run.** `hello.degraded:"state_lost"` comes from the
+**D6. `state_lost` is reported for one engine run.** `hello.degraded:"state_lost"` comes from the
 `Opened` result of the run that found the loss. It is not persisted, because the new `state_id`
 already tells the control plane.
 
@@ -147,7 +147,7 @@ already tells the control plane.
 
 **D8. Revocation retention.** §6.2 prunes on `not_after`. The code stores
 `not_after = cp_now + protocol.RevocationRetention` (180 s, ADR-0002 note B14), because a
-`policy.revoke` may name a permit the agent has never seen.
+`policy.revoke` may name a permit the engine has never seen.
 
 **D9. Rows and fields.**
 - `state.json` stores each operation's `Error.Detail` locally; it never reaches a control message.
@@ -165,7 +165,7 @@ does not.
 - In-package, against a real tmux on a private socket as uid 10001, or against loopback sockets:
   T1, T2, T3, T6, T7, T8, T11, T12, T16, T17, T19, T20, T21, T24, T25, T26, T27, T29, T30, T31,
   T35 and T38.
-- Run here at process level, with an ⊕ part left: T4 (agent restart: same shell PID, attachable),
+- Run here at process level, with an ⊕ part left: T4 (engine restart: same shell PID, attachable),
   T5, T9, T10 (with the unit's own `ExecStart`), T13 (tmux client counts), T14/T15 (journal,
   `state.json` and encoded control messages) and T32 (lease end).
 - T18 uses a fake `/proc` root to stand in for a second UID, over real listeners. The real
@@ -173,7 +173,7 @@ does not.
 
 **E2. Left to the transport and integration tasks.**
 - T22's SYN routing: a SYN without `type` reaching the app wrapper.
-- T23: no TCP listener and no mDNS socket in the running agent.
+- T23: no TCP listener and no mDNS socket in the running engine.
 - T33: message caps and version on the control channel.
 - T34: `inventory.ack` changes nothing. The façade has no inbound inventory method at all.
 - T36's process exit (`CheckDir` returns the error).
@@ -187,7 +187,7 @@ not committed. Here is what each run showed:
 
 | # | Control removed | Test | Failure observed |
 |---|---|---|---|
-| M1 | `-N` in `ClientArgs` | T9 | `create with no server` succeeded: the agent started a server |
+| M1 | `-N` in `ClientArgs` | T9 | `create with no server` succeeded: the engine started a server |
 | M2 | `=` in session targets | T8 | `Stop(<id>)` killed `lem-<id>X` |
 | M3 | resolved-cwd check | T11 | a symlink to a `#(…)` directory accepted |
 | M4 | `#` in `ValidateLabel` | T12 | `has#hash` accepted |
@@ -257,7 +257,7 @@ replaced by F8.
   - A refused operation (bad args, `busy`, `too_large`) is kept only so that the same key returns
     the same refusal, and 32 is more than a dashboard has in flight.
   - At about 600 bytes per operation, this keeps `state.json` under about 160 KB however long the
-    agent runs.
+    engine runs.
 - `State.Clone` is now a field-by-field copy, not a marshal and decode.
 - `TestS4RefusedOperationsAreBounded`, 1,500 refused creates under `-race`:
   - per-write time 15.4 ms for the first 100, 16.6 ms for the last 100 (fsync included);
@@ -280,10 +280,10 @@ replaced by F8.
 - Stripping rather than refusing keeps one behaviour for both spellings.
 
 **F7. Approvals pin only what was observed (S7).**
-- `listener_uid: U` with U not the agent's UID needs a listener of exactly U right now.
+- `listener_uid: U` with U not the engine's UID needs a listener of exactly U right now.
 - `listener_uid: "none"` needs a connect that succeeds with no matching row.
 - Either one, with nothing listening at all, is `invalid_argument`.
-- The agent's own UID needs neither, as before.
+- The engine's own UID needs neither, as before.
 
 **F8. Degraded `hello` (S8).**
 - `state_id` is the newer file's own, peeked alongside the schema, when it is a well-formed id16.
@@ -312,12 +312,12 @@ replaced by F8.
 - **Where the code lives.** The label computation is in the façade (`Origins.AppOrigin`) because
   no shared implementation or vectors exist yet. It belongs in `internal/protocol`, with vectors,
   once the control plane computes labels too.
-- **Gap: the agent has no source for the origin suffix.** Enrollment does not deliver it
+- **Gap: the engine has no source for the origin suffix.** Enrollment does not deliver it
   (`enrollment.confirm.response` has no member for it), so the integration task must configure it
   or the wire contract must add it.
 - **Conflict found in ADR-0003, now amended.** ADR-0003 §6.2 had the worker send
-  `Origin: http://<upstream literal authority>` on attributed non-GET requests, and the agent would
-  now refuse that value. The amendment has the worker send its own origin, which the agent
+  `Origin: http://<upstream literal authority>` on attributed non-GET requests, and the engine would
+  now refuse that value. The amendment has the worker send its own origin, which the engine
   rewrites. The worker change belongs to the runtime task.
 - **Refusals.** A refused `Origin` is `permission_denied`, which the integration maps to a 403.
 
@@ -372,17 +372,17 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   replaces F10's configuration gap. Until the first `hello_ack` the suffix is empty and every
   `Origin` is foreign, which fails closed. `Origins.Scheme` is gone (always https); `AppOrigin`
   is `protocol.OriginHost` plus the port, checked against the shared vectors (N2).
-- **G2. C6 is done.** The framing lives in `internal/agent/hostagent/streams.go`; nothing of
+- **G2. C6 is done.** The framing lives in `internal/engine/host/streams.go`; nothing of
   the fork's `streamtype` HTTP, WebSocket, TCP or file handlers is left (they and `localdns`
-  were deleted, so T23's mDNS resolver is gone too; the agent opens no TCP listener).
+  were deleted, so T23's mDNS resolver is gone too; the engine opens no TCP listener).
 - **G3. C3 is settled by the ruling:** the app's own origin is rewritten to the upstream's, and
   gorilla's default `CheckOrigin` passes (`TestOriginRuleWebSocket`; end to end,
-  `TestForeignOriginIsRefusedByTheAgent` in `e2e/probe`).
+  `TestForeignOriginIsRefusedByTheEngine` in `e2e/probe`).
 - **G4. E2 items now covered:** T22 (a SYN without `type` gets the uniform `not_found`,
-  `hostagent` `TestN18StreamAdmission`), T23 (above), T32 through the transport (`policy.revoke`
-  → `PolicyRevoke` → `PolicyChanged` → `Lease.Done()` closes the streams; `hostagent`
+  `host` `TestN18StreamAdmission`), T23 (above), T32 through the transport (`policy.revoke`
+  → `PolicyRevoke` → `PolicyChanged` → `Lease.Done()` closes the streams; `host`
   `TestRevocationMidSessionSurvivesRestart`). T4's process-level ⊕ run is the harness's
-  `TestTerminalSurvivesAgentRestart`, with lem-tmux and the agent in sibling containers as two
+  `TestTerminalSurvivesEngineRestart`, with lem-tmux and the engine in sibling containers as two
   units of one user session.
 - **G5. The unit template** `lem-agent.service` has `RestartPreventExitStatus=3` (`TestUnits`).
 - **G6. The harness's stand-in for `systemd --user`** is `e2e/userd`: it runs each unit from the
@@ -400,31 +400,31 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   whatever its state: a stopped or failed terminal until it is pruned (30 days), an app until it
   is deleted. A running `app.create` holds its name too, although its row is written only when it
   finishes. Quarantined rows hold none.
-- **H2. Where it is enforced: the agent.** `terminal.create` and `app.create` check the name in the
-  write-ahead write itself (`ApplyOperation`; `internal/agent/resources/names.go`), under the
+- **H2. Where it is enforced: the engine.** `terminal.create` and `app.create` check the name in the
+  write-ahead write itself (`ApplyOperation`; `internal/engine/resources/names.go`), under the
   operation lock that orders every create and the store's lock that orders every other write, so
   of two simultaneous creates of one name exactly one succeeds. The loser fails with the final
   (not retryable) wire code `name_taken`, recorded like the other refusals (D2), with a message
   the dashboard shows as it is: "This machine already has a terminal named shell." The name in it
   is the one the request gave. Idempotency comes first, so a resend of a create that succeeded gets
   that success, never `name_taken` against itself. No operation renames a resource.
-- **H3. Why the agent.** It owns the state; the control plane only caches each machine's inventory.
+- **H3. Why the engine.** It owns the state; the control plane only caches each machine's inventory.
   A client's own check (the dashboard numbering "shell 2") is a courtesy: it races with every other
   device and tab, and an older client does not make it.
 - **H4. Adoption** after state loss (§8) names the orphans `recovered`, `recovered 2`,
   `recovered 3`, …: the lowest free number against the names held at that moment, those adopted
   earlier in the same pass included, in the same write that adds them.
 - **H5. Existing duplicates are left alone.** Rows that shared a name before the rule (made by an
-  older agent, or older adoption) are not renamed or migrated; they load, are served and operate
+  older engine, or older adoption) are not renamed or migrated; they load, are served and operate
   as before. The rule applies to new names only, and such a name stays held while either row lives.
-- **H6. Compatibility.** An older agent does not enforce the rule. `name_taken` is a new value of
+- **H6. Compatibility.** An older engine does not enforce the rule. `name_taken` is a new value of
   the wire `op_error.code`, added to v1 as other pre-1.0 amendments were: a control plane (and its
   dashboard, which validates with the same bundled schema) older than this change refuses an
-  `operation.result` carrying it and closes the agent's control channel (4002). Deploy the control
-  plane before any agent with this change.
+  `operation.result` carrying it and closes the engine's control channel (4002). Deploy the control
+  plane before any engine with this change.
 - **H7. A blank label is refused.** A create whose label is only white space fails
   `invalid_argument` ("label must not be blank"): a blank name is not a name. Only the creates
   check it (`resource.ValidateNewLabel`). A stored row is still checked with `ValidateLabel` alone,
   so a blank one made before loads and is not quarantined. The wire `label` format is left as it
   is, because the control plane applies it to every inventory snapshot: tightening it would make a
-  new control plane refuse an old agent's snapshot holding a blank label (4002).
+  new control plane refuse an old engine's snapshot holding a blank label (4002).

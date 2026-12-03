@@ -40,7 +40,7 @@ half is unpublished and its wire protocol is weaker than tunnel v3.
 
 ## Decision
 
-Fork a vertical slice of BitBang into this repository as the Lem agent and the transport
+Fork a vertical slice of BitBang into this repository as Lem Engine and the transport
 half of the control plane, in Go. The fork's protocol (SWSP v4) is Lem's single data plane.
 Tunnel v3, the current Service Worker and `cloud/relay` are retired; tunnel v3's golden
 vectors and limits become hardening tests. p2claw contributes patterns only.
@@ -70,7 +70,7 @@ Each was confirmed by the spike and becomes a regression test that fails without
 
 ## Consequences
 
-- The host agent and control plane are Go; `server/` and `cloud/` (Python) are deleted as
+- The engine and control plane are Go; `server/` and `cloud/` (Python) are deleted as
   their replacements pass their gates. The dashboard stays React/TypeScript.
 - Lem owns the security of a one-maintainer, pre-1.0 codebase. The fork is pinned and
   audited; divergence from upstream is expected and accepted.
@@ -80,8 +80,8 @@ Each was confirmed by the spike and becomes a regression test that fails without
 ## Alternatives rejected
 
 - **Keep Lem's stack:** every missing piece (TURN, per-app origins, multi-peer, terminals,
-  key-bound peer auth) would be built from scratch on a Python agent that is hard to ship
+  key-bound peer auth) would be built from scratch on a Python engine that is hard to ship
   as a signed artifact.
 - **p2claw:** no published browser runtime; coordinator unpublished; weaker wire protocol.
-- **Rust agent:** the reusable code is Go; a Rust agent means rewriting it or running two
+- **Rust engine:** the reusable code is Go; a Rust engine means rewriting it or running two
   languages.

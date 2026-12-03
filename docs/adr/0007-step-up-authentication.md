@@ -89,7 +89,7 @@ to app users, but none offers it for the product's own console.
     assert it; since accounts never link, a wrong match admits someone only into their own empty
     tenant. An entry meant for a Workspace domain requires `hd`.
   - **GitHub is marked email-trusted** in the example config (decided here): an address stays
-    "verified" at GitHub after its owner loses the mailbox, which also feeds agents'
+    "verified" at GitHub after its owner loses the mailbox, which also feeds engines'
     `--expect-account` matching (ADR-0002 note L2). Accepted for the alpha's known users.
 
 ### 3.2 Email sign-in: not now
@@ -138,10 +138,10 @@ The account's security is **delegated to the provider's own MFA**, an accepted p
 sign-in page stated it until 2026-12, as "turn on two-step verification there"; the hosted
 service's sign-in page now names its Terms and Privacy Policy instead.) What Lem controls:
 
-- **The human check at enrollment** (ADR-0002 §6): the agent shows the approver, issuer and
+- **The human check at enrollment** (ADR-0002 §6): the engine shows the approver, issuer and
   tenant and needs a local `yes`; the approval page shows hints, key fingerprint and start network.
   It protects an owner enrolling their own machine from a code thief. It is **not** a defence
-  against someone holding the account: they run the agent, type `yes` and approve their own
+  against someone holding the account: they run the engine, type `yes` and approve their own
   machine, or replace machine X.
 - **Session lifetime:** today 7 days idle and 30 days absolute [V `config.go:54-55`], configurable.
   Kept for the alpha (Q4).

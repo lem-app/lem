@@ -18,7 +18,7 @@ Evidence marks:
   `docs/fork/UPSTREAM.md`). Paths are abbreviated as follows:
   - `web/` is `internal/control/web/`;
   - `label.go` is `internal/control/handler/label.go`;
-  - `http.go` and `websocket.go` are in `internal/agent/streamtype/`.
+  - `http.go` and `websocket.go` are in `internal/engine/streamtype/`.
 - **[M x]** means measured in the P1-A spike, claim x. P1-A ran **Chromium only, in the same-site
   layout** (`lem.test` with `*.lem.test`).
 - **[D]** means stated in upstream docs and not checked by Lem.
@@ -134,7 +134,7 @@ Host regex       ^[ar][a-z2-7]{20}\.<origin_suffix>$  (lowercased, port stripped
 - **Stable** for a user and a resource: all the inputs are immutable. Machine replacement keeps
   `machine_id` (ADR-0002 §11).
 - **No collisions** across resources, machines, users or control planes, since each is an input. A
-  rogue machine that copies another machine's agent-chosen resource ID still differs by
+  rogue machine that copies another machine's engine-chosen resource ID still differs by
   `machine_id`.
 - **Prefixes.** `a` and `r` keep the two kinds apart, and the prefix is chosen by resource kind.
 - **Room for the LATER split.** An app's future runtime frame would be `r<core of that app>`. That
@@ -142,7 +142,7 @@ Host regex       ^[ar][a-z2-7]{20}\.<origin_suffix>$  (lowercased, port stripped
   storage stays on `a<core>`.
 
 **Not secret.** Anyone holding the IDs can compute a label; a hostile upstream that runs as the
-owner can read them from the agent's state. These controls make secrecy unnecessary, and each has
+owner can read them from the engine's state. These controls make secrecy unnecessary, and each has
 a test:
 
 - top-level navigations go to the network (§6.1, O-08);
@@ -278,7 +278,7 @@ A frame navigation or request is attributed when either holds:
 What follows from attribution:
 
 - **Unattributed requests:** GET only, **with no cookies** and with no `Origin` (the frame
-  synthesises none; the agent forwards a request without one as it is, rule 4 below). This changes
+  synthesises none; the engine forwards a request without one as it is, rule 4 below). This changes
   upstream's cookie-carrying fallback [V `:628`]. *Amended (browser runtime review 1):* this bullet
   said `Origin: null`. A `clientId` the browser gives that is not this worker's client is foreign,
   and the referrer is then not consulted; a referrer attributes only if it names a window this
@@ -286,17 +286,17 @@ What follows from attribution:
   `allow-same-origin`; such a document also gets `form-action 'none'` added, because Firefox trims
   its referrer to the bare origin (O-21).
 - **Attributed non-GET requests** carry `Origin: <this app origin>`, the worker's own origin. The
-  browser never shows the worker the real `Origin`. The agent then rewrites that exact value to the
+  browser never shows the worker the real `Origin`. The engine then rewrites that exact value to the
   upstream's own origin, because apps with their own CSRF checks expect their own origin (the
   `Origin` rule below).
   - *Amended by the architect's ruling on ADR-0004 review 1.* This bullet used to have the worker
-    send the upstream's literal authority itself. Under the rule below the agent would refuse that
+    send the upstream's literal authority itself. Under the rule below the engine would refuse that
     value as foreign, so the worker sends its own origin instead.
 
-**The `Origin` rule** (architect's ruling, ADR-0004 review 1). It is applied by the agent
+**The `Origin` rule** (architect's ruling, ADR-0004 review 1). It is applied by the engine
 (`loopback.Upstream`) to every `http` and `websocket` stream:
 
-1. **The app's own origin.** The agent computes it with §3 from its own configuration (cp_origin,
+1. **The app's own origin.** The engine computes it with §3 from its own configuration (cp_origin,
    origin suffix, scheme, port), the lease's verified principal and the lease's single resource. It
    is never taken from the stream open or from anything the browser sends.
 2. **Rewrites.** An `Origin` that is exactly that origin is rewritten to the upstream's own origin,
@@ -320,9 +320,9 @@ Why this is safe:
 - Navigations are never forwarded (§6.1).
 
 The refusals are defence in depth for upstreams, typically dev servers, that have no CSRF check of
-their own. Tests: `internal/agent/resources/internal/loopback` `TestOriginRule`,
-`TestOriginRuleWebSocket` (gorilla's default same-origin check passes through the agent), and
-`internal/agent/resources` `TestOriginComputedFromLeaseResource`.
+their own. Tests: `internal/engine/resources/internal/loopback` `TestOriginRule`,
+`TestOriginRuleWebSocket` (gorilla's default same-origin check passes through the engine), and
+`internal/engine/resources` `TestOriginComputedFromLeaseResource`.
 
 **Firefox cost.** Firefox gives navigations an empty `clientId` [V `:606-607`]. Apps that suppress
 same-origin referrers (`<meta name=referrer content=no-referrer>`, or internal `rel=noreferrer`
@@ -662,7 +662,7 @@ it.
 | Needs `crossOriginIsolated` (COOP+COEP) | Unsupported. The worker detects it and `D` explains |
 | Redirects to its own literal upstream address | Rewritten to a path |
 | Redirects elsewhere | Shown as a "new tab" page (§6.4) |
-| Builds absolute URLs from `Host` | Breaks (the agent sends the literal upstream as `Host`) |
+| Builds absolute URLs from `Host` | Breaks (the engine sends the literal upstream as `Host`) |
 | Cookies | Kept in the jar; HttpOnly hidden from `document.cookie`. Lost on Firefox navigations when the app suppresses same-origin referrers (§6.2) |
 | WebSocket, SSE, uploads, large downloads | Supported. Subprotocols come with the ADR-0004 amendment. Measured on upstream (Chromium only): SSE beyond 60 s, 100 MB each way [M] |
 | OAuth/OIDC callbacks to the app, frame-busting, `window.opener` to its own origin | Unsupported |
@@ -674,7 +674,7 @@ it.
 
 ### 11.1 Hostile app and controls
 
-A hostile test app runs on both agent containers. Each row **fails when its control is removed**.
+A hostile test app runs on both engine containers. Each row **fails when its control is removed**.
 Where a listener has two checks, each is disabled in turn by a hook, and the case built to pass only
 the other check must fail.
 
@@ -779,7 +779,7 @@ Each is a separate commit that changes nothing else.
 - **ADR-0004 §6.3.**
   - The `websocket` SYN carries `headers`: the jar's `cookie`, `origin` and
     `sec-websocket-protocol`. The reply returns the selected subprotocol.
-  - The agent sends the route's literal upstream address as `Host` [V `http.go:500`].
+  - The engine sends the route's literal upstream address as `Host` [V `http.go:500`].
 - **ADR-0002.**
   - A connection permit names exactly one resource. §2.4, §8.1 and N-17 are updated.
   - The reconnect limit is 3 per resource per 5 minutes (N-30, §12).
@@ -849,11 +849,11 @@ These bind the implementation. They are not merge holds for this ADR.
   only [V `ws-shim.js:62`].
 - **WebSocket `origin`.** The connection frame sets the WebSocket SYN's `origin` itself, to the
   app's own origin (the app frame's `location.origin`). It never takes a value from the shim.
-  Cookies come from the worker's jar. The agent applies §6.2's `Origin` rule: it rewrites an exact
+  Cookies come from the worker's jar. The engine applies §6.2's `Origin` rule: it rewrites an exact
   match to the upstream's own origin, and refuses an upgrade whose `origin` is present and
   different.
   - *Amended by the architect's ruling on ADR-0004 review 1.* This bullet used to say "the literal
-    upstream authority", which the agent now refuses.
+    upstream authority", which the engine now refuses.
 - **`init` check.** It compares the **full host**, `prefix(kind) ‖ core`, and checks that `kind`
   agrees with the prefix of `resource_id`.
 - **Terminal paste.** xterm strips ESC from pasted text in bracketed-paste mode (test with the

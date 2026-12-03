@@ -7,7 +7,7 @@ at which commit, and under which licence.
 
 ## 1. BitBang (forked source)
 
-The Go agent, the Go control plane and the browser runtime started as a fork
+The Go engine, the Go control plane and the browser runtime started as a fork
 of BitBang (ADR-0001). Every file imported from BitBang **keeps its MIT
 licence**. Upstream files carry no per-file licence headers, and Lem does not
 add any to them; their origin is established by this file, the path mapping
@@ -206,11 +206,11 @@ checked, is kept below; the browser runtime's own copy of the same files
 is listed separately.*
 
 The terminal page (`internal/agent/shellweb/static/index.html`) loads
-xterm.js from the agent itself, not from a CDN (ADR-0001 defect 7). The
+xterm.js from the engine itself, not from a CDN (ADR-0001 defect 7). The
 files are copied byte for byte from the npm packages, at the versions the
 upstream page referenced on jsDelivr, into
 `internal/agent/shellweb/static/vendor/<package>-<version>/` at their
-package paths, and embedded in the agent binary. No runtime page loads
+package paths, and embedded in the engine binary. No runtime page loads
 anything from a third-party origin; eruda (a debugging panel upstream
 loaded from jsDelivr under the `!debug` URL flag) was removed, not
 vendored.
@@ -239,7 +239,7 @@ The same five files, byte for byte (the same hashes), are also vendored at
 `internal/control/web/vendor/<package>-<version>/` for the resource-origin
 terminal page (`internal/control/web/term.html`, ADR-0003 §9.1), which the
 control plane serves on each terminal origin. Both copies are listed in
-`third_party/vendored.sha256`; the agent's copy goes with `shellweb` when that
+`third_party/vendored.sha256`; the engine's copy goes with `shellweb` when that
 is pruned.
 
 The `LICENSE` files are kept beside the code they cover (and served with

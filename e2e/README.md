@@ -1,7 +1,7 @@
 # End-to-end harness
 
 The merge gate of [`docs/reorientation/PLAN.md`](../docs/reorientation/PLAN.md): the
-real control plane and agents, built from this checkout, on a self-contained
+real control plane and engines, built from this checkout, on a self-contained
 Docker network, with machines enrolled through the real flow.
 
 ```bash
@@ -103,17 +103,17 @@ run's /24.
 |---|---|---|
 | `certs` | one-shot: a throwaway CA and one leaf for `app.lem.test`, `*.u.lem.test`, `idp.lem.test`, `github.lem.test`, `evil.test`, `turn.test`. The CA key is deleted once the leaf is signed | no network |
 | `dns` | dnsmasq, no upstream; `*.lem.test` → `edge`, `evil.test`, `turn.test`; logs every query | .2 |
-| `dns-agent` | the same for the machines, but `*.lem.test` → `edge-agent` | .3 |
+| `dns-engine` | the same for the machines, but `*.lem.test` → `edge-engine` | .3 |
 | `edge` | nginx: TLS for the dashboard origin, the resource origins and the fake issuer; serves the hostile `evil.test` | .10 |
-| `edge-agent` | the same nginx, the agents' only way to the control plane, so their control channel can be cut alone | .9 |
+| `edge-engine` | the same nginx, the engines' only way to the control plane, so their control channel can be cut alone | .9 |
 | `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
 | `coturn` | coturn as [`deploy/pins.env`](../deploy/pins.env) pins it (4.19.2), from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)), the run's /24 allowed as a peer, and its log also in the `logs` volume (`coturn.log`) | .12 |
 | `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice`, `bob` and `carol` (not allowed: below) | .14 |
 | `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
-| `a-tmux`, `a-agent`, `a-app` | machine a (below), enrolled **interactively** | .21 |
-| `b-tmux`, `b-agent`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
+| `a-tmux`, `a-engine`, `a-app` | machine a (below), enrolled **interactively** | .21 |
+| `b-tmux`, `b-engine`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
 | `nat` | machine c's home router ([`config/nat.sh`](config/nat.sh)): masquerades the `lan` network to the topology's, and carries nothing between `lan` and the browsers (.30) or the probe (.31) | .4, and `<lan>`.4 |
-| `c-tmux`, `c-route`, `c-agent`, `c-app` | machine c, a VM behind NAT, enrolled unattended as b, on its own `lan` /24 (private, so coturn refuses it as a peer); `c-route`, one-shot, makes the router its default route | `<lan>`.23 |
+| `c-tmux`, `c-route`, `c-engine`, `c-app` | machine c, a VM behind NAT, enrolled unattended as b, on its own `lan` /24 (private, so coturn refuses it as a peer); `c-route`, one-shot, makes the router its default route | `<lan>`.23 |
 | `playwright` | the browser suite ([`tests/`](tests)): Chromium, Firefox, WebKit | .30 |
 | `probe` | the protocol suite ([`probe/`](probe)) | .31 |
 
@@ -124,12 +124,12 @@ A machine is three containers sharing one network and PID namespace (the
 processes of one user session do:
 
 - **`*-tmux`** runs `lem-tmux.service`;
-- **`*-agent`** enrols (first start only) and then runs `lem-agent.service`
-  ([`config/machine-agent.sh`](config/machine-agent.sh));
+- **`*-engine`** enrols (first start only) and then runs `lem-agent.service`
+  ([`config/machine-engine.sh`](config/machine-engine.sh));
 - **`*-app`** is the test app ([`testapp/`](testapp/main.go)) on `127.0.0.1:8080`,
   as the same user; machine a's also on `127.0.0.1:8081`, a second loopback
   service that no page may make the proxy reach (`upstream.test` names it in the
-  agents' resolver).
+  engines' resolver).
 
 **Standing in for `systemd --user`.** Containers have no user manager, so
 [`userd/`](userd/main.go) runs each unit the way systemd would, from the unit
@@ -139,8 +139,8 @@ templates the installer places (`resources.Units`): `ExecStart` with
 `RestartPreventExitStatus=`. For `lem-tmux.service` it also places `tmux.conf`
 at `%E/lem/tmux.conf` and binds `%t/systemd/private`, the socket by which the
 tmux provider decides that a user manager runs. Because tmux is a sibling
-container, restarting a machine's agent container leaves its shells running
-(ADR-0004 T4), which is what "restart the agent and reattach" tests.
+container, restarting a machine's engine container leaves its shells running
+(ADR-0004 T4), which is what "restart the engine and reattach" tests.
 
 What `userd` does **not** model, so the harness proves nothing about it:
 `StartLimitBurst`/`StartLimitIntervalSec` (systemd stops a unit that crash-loops),
@@ -170,7 +170,7 @@ both refusals.
 
 **Containment.** Two `internal` networks (the topology's, and machine c's `lan` behind its router): no route out. Only the router `nat` and the one-shot `c-route` add a capability, `NET_ADMIN` alone (checked). No published ports, no
 bind mounts, no Docker socket, no `--privileged`, no host networking; the
-machines' agent and app containers join their tmux container's network
+machines' engine and app containers join their tmux container's network
 (`container:` mode). `scripts/e2e.sh` checks all of that on the containers
 Docker actually created. Each lane's last phase, `egress` (the probe's
 `TestZZEgress`), checks that nothing gets out and that no container of that
@@ -179,10 +179,10 @@ ran (so every engine, and `revoke`, are covered).
 
 **Acting on the topology.** The suites have no Docker socket. To restart a
 container one writes a request to `/logs/ctl/`; `scripts/e2e.sh` carries out
-only `restart` of `a-agent`, `b-agent`, `edge-agent` and `control`,
-`stop|start` of `a-agent`, `b-agent` and `control`, `udp-block c` and `udp-open c` (machine c's
-UDP out, all but DNS, stopped at its router and let through again), and `reenrol b-agent` (machine b's state directory moved aside, as
-the agent's removal message says, and its container restarted, so it runs
+only `restart` of `a-engine`, `b-engine`, `edge-engine` and `control`,
+`stop|start` of `a-engine`, `b-engine` and `control`, `udp-block c` and `udp-open c` (machine c's
+UDP out, all but DNS, stopped at its router and let through again), and `reenrol b-engine` (machine b's state directory moved aside, as
+the engine's removal message says, and its container restarted, so it runs
 `lem enroll` again), and answers.
 
 **Phases.** One runner container at a time per topology: `enroll`
@@ -196,7 +196,7 @@ again; after the browser and protocol suites, because it ends machine b), and
 
 **Protocol (`e2e/probe`, Go, `-tags e2e`).** A stand-in for the dashboard and
 a resource frame that speaks the wire contract to the real control plane
-and, over WebRTC, SWSP to the real agents, as `internal/control/web`'s
+and, over WebRTC, SWSP to the real engines, as `internal/control/web`'s
 runtime frames it. It verifies the host proof (ADR-0002 §9) like the
 dashboard, and it can also do what hostile app script can do with its own
 connection, which the security tests use. Every security assertion's
@@ -211,14 +211,14 @@ message starts with `SECURE:`.
 | `TestSignIn` | sign-in through the fake issuer; `/v1/me` |
 | `TestEnrollmentAndMachinesOnline` | both enrolments (above); both machines listed, online, with an inventory |
 | `TestTerminals` | a terminal on each machine, direct and with relay forced (the selected candidate pair checked in each mode): input round trip, resize reaches the PTY, close and reattach to the same shell |
-| `TestTerminalSurvivesAgentRestart` | the agent's container restarts; the browser reconnects to the same shell (same PID) |
-| `TestControlChannelBlipKeepsTheTerminal` | `edge-agent` restarts (the agents' control channel drops and comes back); the live terminal connection carries on |
+| `TestTerminalSurvivesEngineRestart` | the engine's container restarts; the browser reconnects to the same shell (same PID) |
+| `TestControlChannelBlipKeepsTheTerminal` | `edge-engine` restarts (the engines' control channel drops and comes back); the live terminal connection carries on |
 | `TestApp` | the test app published by port, direct and relayed: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB upload and download byte-exact (relayed: 10 MB unless `E2E_FULL=1`); then deleted |
-| `TestForeignOriginIsRefusedByTheAgent` | a POST and a WebSocket upgrade with a foreign Origin (another site, `null`, another app's origin) are refused by the agent and never reach the app; the app's own origin reaches it rewritten to `http://127.0.0.1:8080` |
+| `TestForeignOriginIsRefusedByTheEngine` | a POST and a WebSocket upgrade with a foreign Origin (another site, `null`, another app's origin) are refused by the engine and never reach the app; the app's own origin reaches it rewritten to `http://127.0.0.1:8080` |
 | `TestProxyTargetCannotBeChosen` | ADR-0001 #4: machine a's second loopback listener (8081) answers when published (precondition), but under an app published on 8080 no path naming it (`/127.0.0.1:8081/…`, `/http://…`, `//…`, `localhost`, `[::1]`, `upstream.test`, …) and no `Host`/`X-Forwarded-*`/`Forwarded` header reaches it: `/whoami` always reports port 8080 and Host `127.0.0.1:8080`; a SYN for another app gets `not_found` |
 | `TestPeerConnectionReachesOnlyItsOwnApp` | ADR-0001 #6 / ADR-0003 §7: with an app's connection, its own app only; terminals, other machines, fork stream types: the uniform `not_found` |
 | `TestSecondAccountGetsUniformNotFound` | bob sees no machine; alice's machine and a nonexistent one get byte-identical 404s for resources, connections and operations |
-| `TestControlChannelCannotBeTakenOver` | ADR-0001 #2: forged `auth.response` for machine a → 4001, a control socket with an Origin header refused; machine a's agent logs no control-session end (no superseded close, no reconnect) during the attempts, stays online and keeps its terminal |
+| `TestControlChannelCannotBeTakenOver` | ADR-0001 #2: forged `auth.response` for machine a → 4001, a control socket with an Origin header refused; machine a's engine logs no control-session end (no superseded close, no reconnect) during the attempts, stays online and keeps its terminal |
 | `TestBehindNAT` | machine c, behind NAT and out of the probe's reach (`probe_vm_nat_test.go`, after the rest): with its UDP open, `auto` connects through the probe's relay (about 8 s, the host's relay wait); with its UDP blocked (TCP out only), `auto` fails (connection.error after 30 s: the host has no relay of its own on `auto`, ADR-0006 §3.6) and relay only connects at once. The dashboard's fallback (below, `nat`) is what makes `auto` work there |
 | `TestTURNCredentials` | ADR-0001 #3: no credential without an authorised connection; each lives ≤ 600 s; the username is `<expiry>:<h>` with one relay handle for all of the user's connections, not the user ID (ADR-0006 §3.6); connection requests are rate limited |
 | `TestSignOutClosesLiveTerminals` | sign-out: the live terminal closes within seconds, the signaling socket gets 4001, the cookie is dead |
@@ -227,17 +227,17 @@ message starts with `SECURE:`.
 **Browser (`e2e/tests`, Playwright 1.65, `--project` chromium, firefox,
 webkit).** The real dashboard (`web/dashboard`, built into the control
 image), the real worker and frames (`internal/control/web`), the real
-agents. Every security assertion's message starts with `[secure]`. Evaluating
+engines. Every security assertion's message starts with `[secure]`. Evaluating
 in an app's content frame is acting as that app's own script; what reached
-the app is the test app's own record (`/_seen`), and what an agent admitted
+the app is the test app's own record (`/_seen`), and what an engine admitted
 is its log. Chromium is required; Firefox and WebKit run every spec except
 those listed under *Skips*.
 
 | Spec | What |
 |---|---|
 | `enroll` | the three machines approved on the Enroll page, which shows the machine's name and key fingerprint; both online in the machine list |
-| `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; agent restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (relay-only: 10 MB unless `E2E_FULL=1`; the relay timeout sized for coturn's `max-bps`), then deleted; each relay spec starts with the user holding no relay allocation |
-| `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the agent's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real agent (method override included), O-21 |
+| `baseline` | signed out then in, both machines online; a terminal on each machine, direct and relay-only (the selected path read from the tab): input, resize, close the tab and reattach; engine restart and reattach (Chromium); the test app direct and relay-only: cookie login across a reload, WebSocket echo, SSE past 60 s, 100 MB up and down byte-exact (relay-only: 10 MB unless `E2E_FULL=1`; the relay timeout sized for coturn's `max-bps`), then deleted; each relay spec starts with the user holding no relay allocation |
+| `hostile` | ADR-0001 #5 and #6 and the D5/D6 rows re-expressed; O-03, O-04, O-05, O-07 (the engine's admissions), O-08, O-09, O-10, O-11, O-12, the reload spec, the strict-CSP shim, the Origin rule through the real engine (method override included), O-21 |
 | `restart` | ADR-0006 D-1: the control plane stops with a terminal open; the terminal keeps working while it is down; once it is back the dashboard reconnects on its own (one permit request, one reconnect spent) to the same shell |
 | `relay` | ADR-0006 §3.6 (H1/H2), each spec starting with the user holding no relay allocation: a page closed with a relay-only tab gives every allocation back within 5 s (the frame closes its connection on `pagehide`); a control-plane restart with two relay-only tabs: both reconnect over the relay (a refused relay-only reconnect is tried once more); coturn's view printed for the record |
 | `nat` | the v0.1.0 field report (a phone opened a terminal on a VM behind NAT: `auto` failed twice, relay only connected at once), on machine c: with its UDP open an `auto` tab opens over the relay (about 8.4 s); with its UDP blocked too an `auto` tab opens over the relay by itself, through the dashboard's fallback to relay only after 15 s (`connection.ts`, 11), within 25 s; relay only opens at once (control) |
@@ -246,7 +246,7 @@ those listed under *Skips*.
 | `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `workspace` | the workspace is the control plane's: made in one browser, it is in a fresh one of the same user, where restoring it (and reloading) connects only the tab shown; another user's browser never sees it. The sign-in helper empties the user's workspace (`PUT /v1/workspace`) once per test, so each test starts from an empty one |
 | `long` | O-18: a 10-minute SSE stream (90 s unless `E2E_FULL=1`) and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
-| `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the agent exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
+| `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the engine exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
 
@@ -279,7 +279,7 @@ Three, each by scope, none for a limit of an engine or of this harness:
 
 | Engine | Spec | Why |
 |---|---|---|
-| Firefox | `baseline` › the agent restarts: the terminal reattaches to the same shell | one agent restart per run is enough: it tests the host, not the browser; Chromium runs it (and the probe's `TestTerminalSurvivesAgentRestart`) |
+| Firefox | `baseline` › the engine restarts: the terminal reattaches to the same shell | one engine restart per run is enough: it tests the host, not the browser; Chromium runs it (and the probe's `TestTerminalSurvivesEngineRestart`) |
 | WebKit | the same | the same |
 | WebKit | `long` › O-18 | O-18 is a Chromium and Firefox row (ADR-0003 §11.1) |
 
@@ -388,7 +388,7 @@ fake `docker`.
 - `e2e/out/<lane>.log`: a lane's output; `e2e/out/<lane>/<phase>.log`: each
   phase's; `e2e/out/<lane>/playwright-<phase>/`: Playwright's traces,
   screenshots and the HTML report of failed tests.
-- `e2e/out/<lane>/logs/`: the enrolment transcripts, each agent's log (`*-agent.log`),
+- `e2e/out/<lane>/logs/`: the enrolment transcripts, each engine's log (`*-engine.log`),
   the DNS query logs.
 - `e2e/out/<lane>/compose.log`: control plane (debug), edges, coturn, tmux, apps.
 - Keep a topology up and poke at it (pick any free /24):

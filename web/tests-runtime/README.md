@@ -3,7 +3,7 @@
 The resource-frame runtime (`internal/control/web/`) and the dashboard (`web/dashboard/`), as
 built from this checkout, against **fakes**: a fake control plane (`fakecp/`, Node, no packages)
 and a fake host (`fakehost/`, Go and pion, with a TURN server and a hostile test app), driven by
-Playwright on Chromium, Firefox and WebKit. It covers the ADR-0003 rows that need no real agent.
+Playwright on Chromium, Firefox and WebKit. It covers the ADR-0003 rows that need no real engine.
 
 ```bash
 scripts/runtime-e2e.sh                                   # every spec; Firefox and WebKit run baseline
@@ -27,7 +27,7 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 | `fakehost` (.20) | machines `m_alpha` and `m_beta`: pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
 
-The fakes are not the control plane or the agent. The fake CP signs nothing (permits are
+The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.
 `docs/adr/0003-implementation-notes.md` §D–§E says what the real ones must serve and do; the fake
 CP is an executable reference for the headers and host rules.
@@ -55,7 +55,7 @@ passed, 5 skipped, none failed. Each skip, and why it is not a failure:
 
 | Engine | Spec | Why |
 |---|---|---|
-| Firefox | `hostile-app` › O-12: only Lem worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real agent in `e2e/` (`hostile.spec.ts`, passes) |
+| Firefox | `hostile-app` › O-12: only Lem worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real engine in `e2e/` (`hostile.spec.ts`, passes) |
 | Firefox | `hostile-app` › reload: D reloaded, the app reopens through its registered worker | the same `fixme`; runs and passes on Firefox in `e2e/` |
 | Firefox | `signout` › O-15: sign out in T1 tears T2 down first, then A1 holds nothing | the same `fixme` (T2 is a second connection); runs on Firefox in `e2e/` (`signout.spec.ts`) |
 | Firefox | `workspace-kept` › a reload brings the workspace back…; a pane's + opens a second tab onto the app… | the same `fixme` (each makes a second connection in one app origin: after a reload, or a second frame in one page); added after the count above |

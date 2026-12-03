@@ -103,18 +103,18 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
    It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
    and if any build tag is set; `--ci-hashes` is required. It writes `dist/vX.Y.Z/` (gitignored):
-   both agent tarballs, the source tarball, the control-plane tarball, `install.sh`, the
+   both engine tarballs, the source tarball, the control-plane tarball, `install.sh`, the
    **unsigned** `lem-release.txt` and `SHA256SUMS`. While the darwin gate is closed (ADR-0008;
    `DARWIN_IN_RELEASE=0`) the macOS tarball is built too, into `unreleased/`: it is in
    `SHA256SUMS`, so it is compared with CI's like the others, and in no manifest, so it is never
-   published. Every agent asset must match CI's build. The
+   published. Every engine asset must match CI's build. The
    control-plane tarball (it carries the dashboard, not yet proven reproducible, ADR-0005 §13) is
    only reported if it differs, and then the manifests are compared without their `lem-control`
    line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
    `release-publish.sh` refuses without it.
 
    What the comparison proves: your machine and a fresh CI runner, from the same commit and the
-   same pinned images, produced the same agent bytes, so a build input that differs between them
+   same pinned images, produced the same engine bytes, so a build input that differs between them
    (a tampered local cache, an unnoticed local file) shows. It does not prove the pinned images
    are honest, and says nothing about the dashboard. The in-container double build of the release
    tests (`scripts/release-test.sh`) proves less: determinism across directories in one container.
@@ -149,7 +149,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    `docker/release-verify.Dockerfile`, built from `SHA`, which refuses unless the manifest and
    `install.sh` are signed by the production key `SHA` pins, with the right trusted comments,
    every listed file has its signed size and hash, `install.sh` pins that same key, and every
-   agent tarball's `lem` pins it and not the test key. An unsigned or wrongly signed release, or one
+   engine tarball's `lem` pins it and not the test key. An unsigned or wrongly signed release, or one
    signed by any other key, is refused and nothing is uploaded. Then `gh release create --draft`,
    the upload of exactly the verified copy, the tag checked once more, and the publish, which makes
    the release immutable and attested. If anything fails after the draft exists, the draft is
@@ -186,7 +186,7 @@ names the control plane on one line before it enrols, and a machine already enro
 it is. A self-hosted control plane needs `--cp` (and `--ca-file`, which needs `--cp`, for a
 private CA; `docs/operations/self-host.md`). Run by a person at a terminal, `curl … | sh` does it
 all in one run: install, the enrollment code, the wait for approval, the `yes` (asked on the
-terminal, `/dev/tty`, since stdin is the script; the question names the control plane), the agent
+terminal, `/dev/tty`, since stdin is the script; the question names the control plane), the engine
 started, and then, unless linger is already on or `--enable-linger` was passed, one more question:
 "Keep Lem running when you're not logged in? Recommended for servers (runs loginctl
 enable-linger) [Y/n]". Enter means yes, `n` or `no` means no (Lem then stops at logout; enable it
