@@ -134,8 +134,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return sent;",
-        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  return attempt(deps, marker);"
+        "find": "  const sent = attempt(deps, marker);\n  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  forgetWorkspaces(deps.storage);\n  return sent;",
+        "replace": "  deps.broadcast();\n  deps.teardownLocal();\n  await deps.waitForTabs();\n  await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });\n  forgetWorkspaces(deps.storage);\n  return attempt(deps, marker);"
       }
     ]
   },
