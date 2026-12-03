@@ -47,6 +47,11 @@ export const REACHABILITY: Record<AppItem['reachability'], string> = {
   foreign_listener: 'served by another user',
 };
 
+/** An app's loopback address: 127.0.0.1:port, or [::1]:port. */
+export function loopback(item: Pick<AppItem, 'upstream'>): string {
+  return `${item.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:${item.upstream.port}`;
+}
+
 /** The state line's dot and words. */
 export function resourceStatus(item: InventoryItem): { tone: Tone; text: string; pulse: boolean } {
   if ('state' in item)
@@ -120,11 +125,7 @@ export function ResourceCard({
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Dot tone={status.tone} pulse={status.pulse} />
           <span className="block truncate first-letter:uppercase">{status.text}</span>
-          {!terminal && 'upstream' in item && (
-            <code className="truncate font-mono">
-              · {item.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:{item.upstream.port}
-            </code>
-          )}
+          {'upstream' in item && <code className="truncate font-mono">· {loopback(item)}</code>}
           {!machine.online && <span className="truncate">· machine offline</span>}
         </span>
         <Button

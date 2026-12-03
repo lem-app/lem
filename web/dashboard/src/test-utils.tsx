@@ -17,10 +17,11 @@
 
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { Api } from '@/api/client';
-import type { InventoryItem, MachineSummary, ResourceListResponse } from '@/api/types';
+import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
+import { useDialogs, type DialogRequest } from '@/components/dialogs/controller';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 
@@ -67,4 +68,36 @@ export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<
     </LemContext.Provider>,
   );
   return { ...r, store, workspace, lem: value };
+}
+
+export function terminal(id: string, label: string, over: Partial<TerminalItem> = {}): TerminalItem {
+  return {
+    ref: { kind: 'terminal', id },
+    label,
+    created_at: 0,
+    updated_at: 0,
+    state: 'running',
+    attached: 0,
+    ...over,
+  };
+}
+
+export function app(id: string, label: string, port: number, over: Partial<AppItem> = {}): AppItem {
+  return {
+    ref: { kind: 'app', id },
+    label,
+    created_at: 0,
+    updated_at: 0,
+    upstream: { kind: 'loopback', port, family: 'v4' },
+    published: true,
+    reachability: 'reachable',
+    ...over,
+  };
+}
+
+/** Opens `request` once mounted (in renderSignedIn's dialog controller). */
+export function OpenDialog({ request }: { request: DialogRequest }) {
+  const { open } = useDialogs();
+  useEffect(() => open(request), [open, request]);
+  return null;
 }

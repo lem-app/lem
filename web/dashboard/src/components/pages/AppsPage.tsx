@@ -19,12 +19,9 @@ import { Plus } from 'lucide-react';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { useInventory } from '@/lib/inventory';
-import { ResourceList } from './ResourceList';
-import { Unreadable } from './Unreadable';
+import { ResourceBrowser } from './ResourceBrowser';
 
 export function AppsPage() {
-  const inv = useInventory();
   const dialogs = useDialogs();
   return (
     <div className="flex flex-col gap-6">
@@ -38,8 +35,7 @@ export function AppsPage() {
           </Button>
         }
       />
-      <Unreadable />
-      <ResourceList label="Apps" entries={inv.apps} empty="No apps connected yet." />
+      <ResourceBrowser kind="apps" />
     </div>
   );
 }
