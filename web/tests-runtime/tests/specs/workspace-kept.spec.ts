@@ -167,6 +167,12 @@ test('Add to workspace: a picker of what there is; what is open shows its tab', 
   await expect(workspace(page).getByTestId(/^tab-/)).toHaveCount(1);
   expect(await made(RES.a2)).toEqual(before);
 
+  // One Escape closes it, text in the field or not.
+  await workspace(page).getByRole('button', { name: 'Add to workspace' }).click();
+  await dialog.getByRole('searchbox', { name: 'Find a terminal or app' }).fill('app');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
   // The ways to make something new stay at its foot.
   await workspace(page).getByRole('button', { name: 'Add to workspace' }).click();
   await dialog.getByRole('button', { name: 'New terminal' }).click();

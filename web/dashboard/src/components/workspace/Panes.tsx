@@ -223,8 +223,12 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const Icon = STATE_ICON[s.status] ?? Unplug;
   const conn = tab.conn;
   return (
-    <div className={cn(at, 'flex items-center justify-center bg-background/80 p-4 backdrop-blur-[2px]')}>
-      <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
+    <div
+      className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+    >
+      {/* Narrow (a split pane on a phone is about 165 px): less padding, so
+          the card and its button stay inside the pane. */}
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
         <span
           aria-hidden="true"
           className={cn(

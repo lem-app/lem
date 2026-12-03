@@ -68,8 +68,10 @@ export function AddDialog({ close }: DialogProps<'add'>) {
         <DialogDescription>Open a terminal or app you already have.</DialogDescription>
       </DialogHeader>
       <div className="px-5 pb-3">
+        {/* Not type="search": there Escape only empties the field, and here
+            it closes the dialog at once, as in Search. */}
         <Input
-          type="search"
+          role="searchbox"
           aria-label="Find a terminal or app"
           placeholder="Find a terminal or app"
           autoComplete="off"
