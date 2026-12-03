@@ -19,7 +19,8 @@
  * deleting asks first, inside the dialog: an alertdialog named "Stop
  * <label>" / "Delete <label>" with that button and Cancel (Cancel has the
  * focus; Escape cancels). Done, the machine's list is read again and the
- * dialog closes; a refusal shows here.
+ * dialog closes; a refusal shows here. While the machine is not up, Stop
+ * and Delete are disabled and say why.
  */
 
 import { CircleStop, LoaderCircle, Trash2 } from 'lucide-react';
@@ -42,7 +43,7 @@ import {
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
-import { resourceStatus } from '@/lib/resource-status';
+import { machineUp, resourceStatus } from '@/lib/resource-status';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -194,7 +195,16 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const ready = item !== undefined && machine !== undefined;
   const label = item?.label ?? (terminal ? 'Terminal' : 'App');
   const name = `${terminal ? 'Stop' : 'Delete'} ${label}`;
-  const canAct = ready && (!('state' in item) || item.state === 'running');
+  // Stop and Delete need the machine: while it is not up they are disabled,
+  // with the reason, and the question cannot be asked (a machine that goes
+  // offline meanwhile takes the question away; one already sent stays).
+  const up = machine !== undefined && machineUp(machine);
+  const canAct = ready && up && (!('state' in item) || item.state === 'running');
+  const asking = step === 'busy' || (step === 'confirm' && canAct);
+  const waitId = `${questionId}-wait`;
+  useEffect(() => {
+    if (step === 'confirm' && !canAct) setStep('details');
+  }, [step, canAct]);
 
   return (
     <Dialog
@@ -209,10 +219,17 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
           {machine?.alias ?? machineId} · {terminal ? 'Terminal' : 'Web app'}
         </DialogDescription>
       </DialogHeader>
-      <DialogBody className={ready && step === 'details' ? undefined : 'pb-5'}>
+      <DialogBody className={ready && !asking ? undefined : 'pb-5'}>
         {body}
         {error !== null && <Alert variant="destructive">{error}</Alert>}
-        {ready && step !== 'details' && (
+        {ready && !asking && !up && (
+          <p id={waitId} className="text-xs text-muted-foreground">
+            {terminal
+              ? 'The machine is offline: you can stop this terminal once it is back.'
+              : 'The machine is offline: you can delete this app once it is back.'}
+          </p>
+        )}
+        {ready && asking && (
           <Alert
             variant="destructive"
             icon={terminal ? CircleStop : Trash2}
@@ -263,14 +280,16 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
           </Alert>
         )}
       </DialogBody>
-      {ready && step === 'details' && (
+      {ready && !asking && (
         <DialogFooter>
           <Button
             ref={askButton}
             variant="destructive-outline"
             className="sm:mr-auto"
             disabled={!canAct}
+            aria-describedby={up ? undefined : waitId}
             onClick={() => {
+              if (!canAct) return;
               setError(null);
               setStep('confirm');
             }}

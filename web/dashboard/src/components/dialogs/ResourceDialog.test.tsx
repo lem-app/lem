@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { awaitInventory, runOperation } from '@/api/operations';
-import type { InventoryItem, OperationDoc } from '@/api/types';
+import type { InventoryItem, MachineSummary, OperationDoc } from '@/api/types';
 import { app, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import type { DialogRequest } from './controller';
 
@@ -34,8 +34,13 @@ const SHELL = terminal('t_1', 'shell');
 const OLLAMA = app('a_1', 'ollama', 11434);
 const ALPHA = machine('m_1', 'alpha');
 
-/** The resource dialog for `ref` on alpha (as `on` has it), whose list is `items` until an operation ran, then `after`. */
-function setup(ref: DialogRequest & { kind: 'resource' }, items: InventoryItem[], after = items, on = ALPHA) {
+/** The resource dialog for `ref` on alpha (as `on()` has it at each read), whose list is `items` until an operation ran, then `after`. */
+function setup(
+  ref: DialogRequest & { kind: 'resource' },
+  items: InventoryItem[],
+  after = items,
+  on: () => MachineSummary = () => ALPHA,
+) {
   let done = false;
   ran.mockImplementation(async () => {
     done = true;
@@ -43,7 +48,7 @@ function setup(ref: DialogRequest & { kind: 'resource' }, items: InventoryItem[]
   });
   const resources = vi.fn(async (id: string) => list(id, done ? after : items));
   const r = renderSignedIn(<OpenDialog request={ref} />, {
-    api: { machines: async () => ({ machines: [on] }), resources },
+    api: { machines: async () => ({ machines: [on()] }), resources },
   });
   return { ...r, resources };
 }
@@ -163,36 +168,6 @@ describe('an app', () => {
     expect(await within(dialog).findByText('not connected')).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
   });
-});
-
-describe('on an offline machine', () => {
-  const day = 24 * 3600_000;
-  const OFF = machine('m_1', 'alpha', { online: false, last_seen: Date.now() - 2 * day - 60_000 });
-
-  it('a running terminal: "machine offline", what it last reported, no Open; still Stop terminal', async () => {
-    setup(shellRequest, [SHELL], [SHELL], OFF);
-    const dialog = await screen.findByRole('dialog', { name: 'shell' });
-    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
-    expect(dialog.textContent).toContain('was running · last seen 2 d ago');
-    expect(within(dialog).queryByText('running')).toBeNull();
-    expect(dialog.querySelector('.bg-green-600')).toBeNull();
-    expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
-    // Stopping is left as it was: the control plane refuses it while the
-    // machine is away, and the refusal shows here.
-    expect(
-      (within(dialog).getByRole('button', { name: 'Stop terminal' }) as HTMLButtonElement).disabled,
-    ).toBe(false);
-  });
-
-  it('a reachable app: "machine offline", "was reachable", no Open', async () => {
-    setup(ollamaRequest, [OLLAMA], [OLLAMA], { ...OFF, last_seen: undefined });
-    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
-    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
-    expect(dialog.textContent).toContain('was reachable');
-    expect(dialog.textContent).not.toContain('was reachable · last seen');
-    expect(dialog.querySelector('.bg-green-600')).toBeNull();
-    expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
-  });
 
   it('Delete app asks first, in the words of connecting', async () => {
     setup(ollamaRequest, [OLLAMA]);
@@ -225,5 +200,82 @@ describe('on an offline machine', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete app' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ollama' }));
     expect(await within(dialog).findByText('no result from the machine')).toBeTruthy();
+  });
+});
+
+describe('on an offline machine', () => {
+  const day = 24 * 3600_000;
+  const OFF = machine('m_1', 'alpha', { online: false, last_seen: Date.now() - 2 * day - 60_000 });
+  const STOP_WAIT = 'The machine is offline: you can stop this terminal once it is back.';
+  const DELETE_WAIT = 'The machine is offline: you can delete this app once it is back.';
+  const disabled = (dialog: HTMLElement, name: string) =>
+    (within(dialog).getByRole('button', { name }) as HTMLButtonElement).disabled;
+
+  it('a running terminal: "machine offline", what it last reported; no Open, no Stop, and why', async () => {
+    setup(shellRequest, [SHELL], [SHELL], () => OFF);
+    const dialog = await screen.findByRole('dialog', { name: 'shell' });
+    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
+    expect(dialog.textContent).toContain('was running · last seen 2 d ago');
+    expect(within(dialog).queryByText('running')).toBeNull();
+    expect(dialog.querySelector('.bg-green-600')).toBeNull();
+    expect(disabled(dialog, 'Open')).toBe(true);
+    const stop = within(dialog).getByRole('button', { name: 'Stop terminal' });
+    expect((stop as HTMLButtonElement).disabled).toBe(true);
+    const why = within(dialog).getByText(STOP_WAIT);
+    expect(stop.getAttribute('aria-describedby')).toBe(why.id);
+    fireEvent.click(stop);
+    expect(within(dialog).queryByRole('alertdialog')).toBeNull();
+    expect(docs()).toEqual([]);
+  });
+
+  it('a reachable app: "machine offline", "was reachable"; no Open, no Delete, and why', async () => {
+    setup(ollamaRequest, [OLLAMA], [OLLAMA], () => ({ ...OFF, last_seen: undefined }));
+    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
+    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
+    expect(dialog.textContent).toContain('was reachable');
+    expect(dialog.textContent).not.toContain('was reachable · last seen');
+    expect(dialog.querySelector('.bg-green-600')).toBeNull();
+    expect(disabled(dialog, 'Open')).toBe(true);
+    expect(disabled(dialog, 'Delete app')).toBe(true);
+    expect(within(dialog).getByText(DELETE_WAIT)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete app' }));
+    expect(within(dialog).queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('online, neither is said and both can be asked', async () => {
+    setup(shellRequest, [SHELL]);
+    const dialog = await screen.findByRole('dialog', { name: 'shell' });
+    await within(dialog).findByRole('button', { name: 'Stop terminal' });
+    expect(disabled(dialog, 'Stop terminal')).toBe(false);
+    expect(dialog.textContent).not.toContain('The machine is offline');
+    cleanup();
+    setup(ollamaRequest, [OLLAMA]);
+    const appDialog = await screen.findByRole('dialog', { name: 'ollama' });
+    await within(appDialog).findByRole('button', { name: 'Delete app' });
+    expect(disabled(appDialog, 'Delete app')).toBe(false);
+    expect(appDialog.textContent).not.toContain('The machine is offline');
+  });
+
+  it('the machine going offline while it asks takes the question away', async () => {
+    let on = ALPHA;
+    const { store } = setup(shellRequest, [SHELL], [SHELL], () => on);
+    const dialog = await screen.findByRole('dialog', { name: 'shell' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Stop terminal' }));
+    expect(within(dialog).getByRole('alertdialog', { name: 'Stop shell' })).toBeTruthy();
+    on = OFF;
+    await act(async () => {
+      await store.reload();
+    });
+    expect(within(dialog).queryByRole('alertdialog')).toBeNull();
+    expect(disabled(dialog, 'Stop terminal')).toBe(true);
+    expect(within(dialog).getByText(STOP_WAIT)).toBeTruthy();
+    // Back online, it is not asked again by itself.
+    on = ALPHA;
+    await act(async () => {
+      await store.reload();
+    });
+    expect(within(dialog).queryByRole('alertdialog')).toBeNull();
+    expect(disabled(dialog, 'Stop terminal')).toBe(false);
+    expect(docs()).toEqual([]);
   });
 });

@@ -90,9 +90,10 @@ item's own state is current only while the machine is active and online. Otherwi
 reported is secondary text: "Was running · last seen 2 d ago", "Was reachable · …" ("last seen" left
 out when the machine never reported a time). Such a resource cannot be opened: `Open` / `Resume`
 is disabled (still named `Open <label>` / `Resume <label>`), the rail item is disabled and search
-goes to the machine's page; `More` and the resource dialog still open. Lists put an offline
-machine's resources after the online ones (otherwise in order) and dim them; Home's **Continue
-working** lists terminals on online machines only. Tabs already open are left alone: a direct
+goes to the machine's page; `More` and the resource dialog still open. In that dialog `Stop
+terminal` / `Delete app` are disabled too, with one line saying they can be used once the machine is
+back. Lists put an offline machine's resources after the online ones (otherwise in order) and dim
+them; Home's **Continue working** lists terminals on online machines only. Tabs already open are left alone: a direct
 connection can outlive the machine's control channel, so only new opens are gated.
 
 ## 3. Dialogs
