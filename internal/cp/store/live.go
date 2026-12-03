@@ -84,6 +84,16 @@ func (d *DB) AckContinuity(ctx context.Context, machineID string, pendingHash []
 	return err
 }
 
+// RecordHello records the machine's hello: its agent was connected at now
+// and runs agentVersion (the hello's agent_version, which the wire contract
+// checked: printable ASCII, 1 to 64 bytes). The version is display text for
+// the dashboard, never acted on (ADR-0005 implementation notes, T).
+func (d *DB) RecordHello(ctx context.Context, machineID, agentVersion string, now time.Time) error {
+	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ?, agent_version = ? WHERE id = ?`,
+		unix(now), agentVersion, machineID)
+	return err
+}
+
 // TouchMachine records that the machine's agent was connected at now.
 func (d *DB) TouchMachine(ctx context.Context, machineID string, now time.Time) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ? WHERE id = ?`, unix(now), machineID)

@@ -375,6 +375,19 @@ master only after that exit. F9: on revocation the agent boots its own launchd j
 | `internal/agent/streamtype/shell.go` | `shellSession` keeps the PTY master as `terminal`; `drainTerminal` reads it to nowhere, once, until it ends. `OnReset` and `Close` call it before they signal the process. It stops at its first read after the child is reaped (`done`), so it does not keep reading for a descendant still writing to the terminal; one that holds the slave silently holds it in a read, as it held the cancelled pump before. Pipe mode is unchanged. |
 | `cmd/lem/main.go` | `agent run`: when `runAgent` returns `exitRevoked`, `stopRevokedJob` runs (`cmd/lem/agent.go`: on macOS under launchd as `gg.lem.agent`, with the revoked record on disk, it marks that Lem stopped itself and boots the job out; nothing elsewhere). |
 
+### `feat(cp): each machine's agent version, and the release the control plane is`
+
+Reason: the dashboard shows each machine's agent version and whether a newer release exists
+(ADR-0005 implementation notes, T). The control plane's own release version is that newer
+release, so `main` hands its build version to the core. `cmd/lem-control/main.go` is on the
+`scripts/fork-upstream.sh map` list, although nothing of the upstream main remains in it.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `server.Open` gets `server.Options{Version: version}` (the `-X main.version` of `cmd/lem-control/version.go`); nothing else changes. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

@@ -224,6 +224,8 @@ type Machine struct {
 	KeyVersion      uint32
 	ContinuityToken string
 	StateID         string
+	// AgentVersion is the hello's agent_version; "" means "test-agent".
+	AgentVersion string
 }
 
 // EnrollMachine enrolls a for b's user and returns the agent's state.
@@ -284,7 +286,11 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 
 // Hello is the agent's hello.
 func (m *Machine) Hello() *wire.Hello {
-	return &wire.Hello{Envelope: env(), AgentVersion: "test-agent", Proto: []int{wire.Version}, MachineID: m.ID,
+	v := m.AgentVersion
+	if v == "" {
+		v = "test-agent"
+	}
+	return &wire.Hello{Envelope: env(), AgentVersion: v, Proto: []int{wire.Version}, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
 }
 

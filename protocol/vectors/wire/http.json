@@ -621,6 +621,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "machine.list.response-agent-versions",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"last_seen\":1795800010000,\"agent_version\":\"lem-0.1.3\"},{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"status\":\"active\",\"online\":false,\"key_version\":1,\"last_seen\":1795713610000,\"agent_version\":\"lem-dev\"}]}",
+      "ok": true
+    },
+    {
       "id": "resource.list.response-ok",
       "name": "resource.list.response",
       "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":8,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"build\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"state\":\"running\",\"attached\":1,\"last_attached_at\":1795800009000},{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"vite dev ☃\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"upstream\":{\"kind\":\"loopback\",\"port\":5173,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}],\"unknown\":[{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VY\"}]}",
@@ -730,6 +736,12 @@
       "id": "me.response-notices",
       "name": "me.response",
       "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://github.com\",\"name\":\"ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"notices\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":1041,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1795713610000}]}",
+      "ok": true
+    },
+    {
+      "id": "me.response-latest-agent",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"latest_agent_version\":\"v0.1.4\"}",
       "ok": true
     },
     {
@@ -1106,6 +1118,48 @@
       "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"notices\":[{\"kind\":\"added\",\"machine_id\":\"m\",\"alias\":\"x\",\"at\":1}]}",
       "ok": false,
       "note": "a notice carries the seq an acknowledgement names"
+    },
+    {
+      "id": "latest-agent-lem-prefix",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"lem-0.1.4\"}",
+      "ok": false,
+      "note": "a release is named vX.Y.Z"
+    },
+    {
+      "id": "latest-agent-prerelease",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"v0.1.4-rc.1\"}",
+      "ok": false,
+      "note": "a pre-release is never offered: lem update takes the latest release"
+    },
+    {
+      "id": "latest-agent-dev",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"dev\"}",
+      "ok": false,
+      "note": "a development build names no release: the member is absent"
+    },
+    {
+      "id": "agent-version-space",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"lem 0.1.3\"}]}",
+      "ok": false,
+      "note": "printable ASCII, no space"
+    },
+    {
+      "id": "agent-version-empty",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"\"}]}",
+      "ok": false,
+      "note": "absent before a hello, never empty"
+    },
+    {
+      "id": "agent-version-65",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}]}",
+      "ok": false,
+      "note": "at most 64 bytes, as the hello"
     },
     {
       "id": "notice-ack-empty",
