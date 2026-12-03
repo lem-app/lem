@@ -165,7 +165,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `key_fingerprint` | string `^[A-Z2-7]{4}(-[A-Z2-7]{4}){4}$`. the ADR-0002 §5 human fingerprint |
 | `key_version` | integer 1..4294967295 |
 | `label` | string label 1..64 B. UTF-8, no control or bidi characters, no # |
-| `op_error` | {code: `"not_found"` \\| `"permission_denied"` \\| `"invalid_argument"` \\| `"unsupported"` \\| `"unavailable"` \\| `"not_resolvable"` \\| `"foreign_listener"` \\| `"busy"` \\| `"idempotency_mismatch"` \\| `"interrupted"` \\| `"state_unavailable"` \\| `"too_large"` \\| `"internal"`, message: string text 1..256 B, retryable: boolean, listener?: one of {uid: integer 0..4294967295, user?: string `^[\x21-\x7e]{1,64}$`} \\| `"none"`} |
+| `op_error` | {code: `"not_found"` \\| `"permission_denied"` \\| `"invalid_argument"` \\| `"unsupported"` \\| `"unavailable"` \\| `"not_resolvable"` \\| `"foreign_listener"` \\| `"busy"` \\| `"idempotency_mismatch"` \\| `"interrupted"` \\| `"state_unavailable"` \\| `"too_large"` \\| `"name_taken"` \\| `"internal"`, message: string text 1..256 B, retryable: boolean, listener?: one of {uid: integer 0..4294967295, user?: string `^[\x21-\x7e]{1,64}$`} \\| `"none"`}. name_taken: the create's label is already another terminal's (or app's) on that machine, compared case-insensitively after trimming; final, and message names it (ADR-0004 notes H) |
 | `op_id` | string `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `op_state` | `"queued"` \\| `"running"` \\| `"succeeded"` \\| `"failed"` |
 | `origin` | string origin. serialized https origin (ADR-0002 §5) |

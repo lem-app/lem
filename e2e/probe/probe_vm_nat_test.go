@@ -44,8 +44,9 @@ func TestBehindNAT(t *testing.T) {
 		path string
 		took time.Duration
 	}
-	try := func(t *testing.T, transport string) outcome {
-		id := tempTerminal(t, sig, m, "nat-"+transport)
+	try := func(t *testing.T, udp, transport string) outcome {
+		// A name per subtest: the first one's terminal, stopped, still holds its own.
+		id := tempTerminal(t, sig, m, "nat-"+udp+"-"+transport)
 		start := time.Now()
 		c, err := sig.Connect(m, id, ConnOpts{Transport: transport})
 		o := outcome{err: err, took: time.Since(start).Round(100 * time.Millisecond)}
@@ -68,9 +69,9 @@ func TestBehindNAT(t *testing.T) {
 				top.Ask(t, "udp-block c", time.Minute)
 				t.Cleanup(func() { top.Ask(t, "udp-open c", time.Minute) })
 			}
-			auto := try(t, "auto")
+			auto := try(t, udp, "auto")
 			t.Logf("MEASURE nat: machine c's UDP %s: auto %v over %q after %s", udp, auto.err, auto.path, auto.took)
-			relay := try(t, "relay")
+			relay := try(t, udp, "relay")
 			t.Logf("MEASURE nat: machine c's UDP %s: relay only %v over %q after %s", udp, relay.err, relay.path, relay.took)
 			if relay.err != nil || relay.path != "relay" {
 				t.Fatalf("relay only to machine c: %v over %q", relay.err, relay.path)

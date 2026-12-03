@@ -29,7 +29,7 @@ import { useCallback } from 'react';
 import type { Api } from '@/api/client';
 import { awaitInventory, listenerApproval, runOperation, type ListenerApproval } from '@/api/operations';
 import type { Signaling } from '@/api/signaling';
-import type { InventoryItem, OperationDoc, ResourceListResponse } from '@/api/types';
+import type { InventoryItem, OpError, OperationDoc, ResourceListResponse } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { useLem } from '@/app-context';
 import { useInventory } from '@/lib/inventory';
@@ -37,7 +37,8 @@ import { useInventory } from '@/lib/inventory';
 export type CreateOutcome =
   | { kind: 'created'; item: InventoryItem }
   | { kind: 'approval'; listener: ListenerApproval }
-  | { kind: 'error'; message: string };
+  /** code: the agent's, when it refused the operation (name_taken, say). */
+  | { kind: 'error'; message: string; code?: OpError['code'] };
 
 export interface CreateDeps {
   api: Api;
@@ -62,7 +63,7 @@ export async function createResource(
     if (!out.ok) {
       const listener = doc.kind === 'app.create' ? listenerApproval(out.error) : null;
       if (listener !== null) return { kind: 'approval', listener };
-      return { kind: 'error', message: out.error.message };
+      return { kind: 'error', message: out.error.message, code: out.error.code };
     }
     const fresh = await awaitInventory(api, machineId, doc, out.target);
     const list = await reloadMachine(machineId);

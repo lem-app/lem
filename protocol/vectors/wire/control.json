@@ -769,6 +769,12 @@
       "ok": true
     },
     {
+      "id": "operation.result-name-taken",
+      "name": "operation.result",
+      "json": "{\"v\":1,\"type\":\"operation.result\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"request_id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9RQ\",\"key\":\"opkey-7\",\"op_id\":\"op_01JDX5Q0Z8K3M4N5P6R7S8T9QP\",\"state\":\"failed\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"error\":{\"code\":\"name_taken\",\"message\":\"This machine already has a terminal named shell.\",\"retryable\":false}}",
+      "ok": true
+    },
+    {
       "id": "policy.revoke-ok",
       "name": "policy.revoke",
       "json": "{\"v\":1,\"type\":\"policy.revoke\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"epoch\":5,\"permit_ids\":[\"yIOZoHAOBq4uVmawBsfWMw\",\"glAtFMnh-d0Lf5dOrOBAHA\"]}",

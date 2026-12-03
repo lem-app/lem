@@ -201,7 +201,7 @@ type Operation struct {
 	Target      Ref        `json:"target"`
 	RequestHash Hash       `json:"request_hash"`
 	State       OpState    `json:"state"`
-	Refused     bool       `json:"refused,omitempty"` // failed before it ran (args, busy, too_large)
+	Refused     bool       `json:"refused,omitempty"` // failed before it ran (args, busy, too_large, name_taken)
 	Error       *Error     `json:"error,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`

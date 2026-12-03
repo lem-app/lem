@@ -701,6 +701,52 @@ describe("A pane's +", () => {
     await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: 'm_a' }));
     expect(ws.snapshot.tabs).toHaveLength(1);
   });
+
+  const taken = (label: string): CreateOutcome => ({
+    kind: 'error',
+    code: 'name_taken',
+    message: `This machine already has a terminal named ${label}.`,
+  });
+  const labelOf = (i: number): unknown =>
+    (create.mock.calls[i]?.[1] as { args: { label: string } } | undefined)?.args.label;
+  const keyOf = (i: number): unknown => (create.mock.calls[i]?.[1] as { key?: string } | undefined)?.key;
+
+  it('the agent says the name is taken (another device took it): the list is read again and the next free name tried once, under a new key', async () => {
+    const NEW = term('trm_8', 'shell 3');
+    create.mockResolvedValueOnce(taken('shell 2')).mockResolvedValueOnce({ kind: 'created', item: NEW });
+    const lists: Record<string, InventoryItem[]> = { m_a: [SHELL] };
+    const { ws, store } = setup([], () => [ALPHA], lists);
+    await open(ws, SHELL);
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    // Made from another device after the list was read.
+    lists.m_a = [SHELL, term('trm_9', 'shell 2')];
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_8']));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect([labelOf(0), labelOf(1)]).toEqual(['shell 2', 'shell 3']);
+    expect(keyOf(0)).toBeTruthy();
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(current()).toBeNull();
+  });
+
+  it('the name is still taken on the retry: the terminal dialog, preset to the machine; no third try', async () => {
+    create.mockResolvedValueOnce(taken('shell 2')).mockResolvedValueOnce(taken('shell 3'));
+    const { ws } = setup();
+    await open(ws, SHELL);
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: 'm_a' }));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(ws.snapshot.tabs).toHaveLength(1);
+  });
+
+  it('another refusal is not retried: the terminal dialog at once', async () => {
+    create.mockResolvedValue({ kind: 'error', code: 'unavailable', message: 'agent is reconciling' });
+    const { ws } = setup();
+    await open(ws, SHELL);
+    await plus('New terminal on alpha');
+    await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: 'm_a' }));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Connection dialog', () => {

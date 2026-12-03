@@ -17,10 +17,12 @@
  * Names of new terminals and apps. On one machine, a new terminal takes no
  * name another of its terminals has, and a new app none another of its apps
  * has (outer spaces and case aside); the same name on two machines is fine,
- * as the machine is always shown beside it. Only the dashboard keeps to
- * this (its dialogs and a pane's `+`), as a courtesy: the agent and the
- * control plane take any valid label, so a duplicate made elsewhere is
- * shown as it is.
+ * as the machine is always shown beside it. The agent is the authority: it
+ * refuses a taken name with the operation error name_taken (ADR-0004
+ * implementation notes, H). The checks here (the dialogs and a pane's `+`)
+ * are a courtesy that saves the round trip; they read the inventory, which
+ * can be stale, and an older agent does not enforce the rule at all, so a
+ * duplicate it made, or one made before the rule, is shown as it is.
  */
 
 import type { InventorySnapshot } from '@/lib/inventory';
