@@ -45,21 +45,31 @@ import (
 // within it.
 const MaxBody = 16 << 10
 
-// WritesPerMinute bounds a user's writes. The dashboard writes at most
-// about once a second while the workspace changes (debounced), so a
-// client that keeps to that never meets it.
+// WritesPerMinute bounds a user's stored writes. The dashboard writes at
+// most about once a second while the workspace changes (debounced), so a
+// client that keeps to that never meets it. Only writes that store count:
+// a write refused as stale (409), which the dashboard merges and sends
+// again, costs none of it.
 const WritesPerMinute = 60
+
+// AttemptsPerMinute bounds every PUT of a user, stored or not, so refused
+// writes (stale, malformed, another user's) cannot run unbounded either.
+// Four per stored write leaves room for the dashboard's conflict loop
+// (a write, then at most a couple more after 409s).
+const AttemptsPerMinute = 4 * WritesPerMinute
 
 // Service serves the workspace document.
 type Service struct {
-	db     *store.DB
-	now    func() time.Time
-	writes *ratelimit.Window
+	db       *store.DB
+	now      func() time.Time
+	writes   *ratelimit.Window
+	attempts *ratelimit.Window
 }
 
 // New returns the service over db.
 func New(db *store.DB, now func() time.Time) *Service {
-	return &Service{db: db, now: now, writes: ratelimit.New(WritesPerMinute, time.Minute)}
+	return &Service{db: db, now: now, writes: ratelimit.New(WritesPerMinute, time.Minute),
+		attempts: ratelimit.New(AttemptsPerMinute, time.Minute)}
 }
 
 // Empty is the workspace of a user who has none stored.
@@ -80,13 +90,22 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.Reply(w, r, http.StatusOK, "workspace.response", wire.WorkspaceResponse{Revision: uint64(doc.Revision), State: st})
+	httpx.Reply(w, r, http.StatusOK, "workspace.response",
+		wire.WorkspaceResponse{UserID: p.User.ID, Revision: uint64(doc.Revision), State: st})
 }
 
-// Put handles PUT /v1/workspace: the state is stored only if the request's
-// revision is still the stored one; otherwise 409 with what is stored.
+// Put handles PUT /v1/workspace: the state is stored only if the request
+// is for the session's user and its revision is still the stored one;
+// otherwise 403 user_mismatch, or 409 with what is stored.
+//
+// The order: every attempt counts against AttemptsPerMinute (429); the
+// body (413, 400); the user (403 user_mismatch: a page left open as
+// another user, after the browser's session changed, never writes over
+// this user's document, nor reads it from a 409); the rules beyond the
+// schema (400); the stored-write budget (429), charged only once the
+// write stored.
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !s.writes.Allow(p.User.ID, s.now()) {
+	if !s.attempts.Allow(p.User.ID, s.now()) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -95,8 +114,19 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		return
 	}
 	req := v.(*wire.WorkspacePutRequest)
+	if req.UserID != p.User.ID {
+		httpx.Problem(w, "user_mismatch")
+		return
+	}
 	if Check(req.State) != nil {
 		httpx.Problem(w, "bad_request")
+		return
+	}
+	// A peek, then a charge once stored: concurrent writes of one user may
+	// pass the peek together and overshoot the budget by as many, which the
+	// attempts limit bounds.
+	if s.writes.Exceeded(p.User.ID, s.now()) {
+		httpx.Problem(w, "rate_limited")
 		return
 	}
 	state, err := json.Marshal(req.State)
@@ -111,6 +141,7 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		return
 	}
 	if stored {
+		s.writes.Add(p.User.ID, s.now())
 		httpx.Reply(w, r, http.StatusOK, "workspace.put.response", wire.WorkspacePutResponse{Revision: uint64(doc.Revision)})
 		return
 	}
@@ -119,19 +150,20 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		httpx.Internal(w, r, err)
 		return
 	}
-	conflict(w, r, uint64(doc.Revision), cur)
+	conflict(w, r, p.User.ID, uint64(doc.Revision), cur)
 }
 
-// conflict answers 409: the conflict problem with the stored revision and
-// state as extension members, checked against the contract like any reply.
-func conflict(w http.ResponseWriter, r *http.Request, rev uint64, st wire.WorkspaceState) {
+// conflict answers 409: the conflict problem with the session's user and
+// the stored revision and state as extension members, checked against the
+// contract like any reply.
+func conflict(w http.ResponseWriter, r *http.Request, userID string, rev uint64, st wire.WorkspaceState) {
 	pr, err := wire.NewProblem("conflict")
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
 	b, err := wire.Encode(wire.ChanHTTP, wire.WorkspaceConflict{Type: pr.Type, Title: pr.Title, Status: pr.Status,
-		Code: pr.Code, Revision: rev, State: st})
+		Code: pr.Code, UserID: userID, Revision: rev, State: st})
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

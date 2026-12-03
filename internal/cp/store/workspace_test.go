@@ -17,6 +17,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -75,6 +76,70 @@ func TestWorkspaceCompareAndSet(t *testing.T) {
 	// Only users have workspaces.
 	if _, _, err := db.PutWorkspace(ctx, "u_nobody", 0, []byte(`{}`), now); err == nil {
 		t.Fatal("a workspace for no user was stored")
+	}
+}
+
+// First writers (revision 0, the INSERT) at once: exactly one is stored,
+// and every other gets the conflict with what it stored, not an error.
+func TestWorkspaceConcurrentFirstWritersOneWins(t *testing.T) {
+	ctx := context.Background()
+	now := time.UnixMilli(1_700_000_000_000)
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	workspaceUser(t, db, "a", "u_a", "t_a", now)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won, lost := 0, 0
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w, ok, err := db.PutWorkspace(ctx, "u_a", 0, []byte(fmt.Sprintf(`{"x":%d}`, i)), now)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if ok {
+				won++
+			} else if w.Revision == 1 && len(w.State) > 0 {
+				lost++
+			} else {
+				t.Errorf("a lost first write did not get the stored document: %+v", w)
+			}
+		}()
+	}
+	wg.Wait()
+	if won != 1 || lost != 7 {
+		t.Fatalf("%d first writers stored, %d got the conflict; want 1 and 7", won, lost)
+	}
+}
+
+// The row moving between the read and the write (what the transaction
+// rules out, made to happen inside it): the conditional write finds it, and
+// the writer gets a conflict with what is stored, on both paths: the
+// UPDATE (RowsAffected 0) and the INSERT (the primary key).
+func TestWorkspaceWriteThatFindsTheRowMovedConflicts(t *testing.T) {
+	ctx := context.Background()
+	now := time.UnixMilli(1_700_000_000_000)
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	workspaceUser(t, db, "a", "u_a", "t_a", now)
+
+	restore := store.RaceWorkspace(`{"other":1}`)
+	w, ok, err := db.PutWorkspace(ctx, "u_a", 0, []byte(`{"mine":1}`), now)
+	restore()
+	if err != nil || ok || w.Revision != 1 || string(w.State) != `{"other":1}` {
+		t.Fatalf("first write over a racing first write: %+v stored=%v %v; want the conflict with the other's", w, ok, err)
+	}
+
+	restore = store.RaceWorkspace(`{"other":2}`)
+	w, ok, err = db.PutWorkspace(ctx, "u_a", 1, []byte(`{"mine":2}`), now)
+	restore()
+	if err != nil || ok || w.Revision != 2 || string(w.State) != `{"other":2}` {
+		t.Fatalf("write over a racing write: %+v stored=%v %v; want the conflict with the other's", w, ok, err)
+	}
+	if w, _ := db.Workspace(ctx, "u_a"); w.Revision != 2 || string(w.State) != `{"other":2}` {
+		t.Fatalf("stored: %+v", w)
 	}
 }
 

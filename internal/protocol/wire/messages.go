@@ -530,16 +530,20 @@ type WorkspaceState struct {
 	Focus  int            `json:"focus"`
 }
 
-// WorkspaceResponse is GET /v1/workspace: the stored revision and state
-// (revision 0 and an empty state when there is none).
+// WorkspaceResponse is GET /v1/workspace: the session's user, and the
+// stored revision and state (revision 0 and an empty state when there is
+// none).
 type WorkspaceResponse struct {
+	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
 }
 
-// WorkspacePutRequest is PUT /v1/workspace: the whole state, and the
-// revision the dashboard last read or wrote.
+// WorkspacePutRequest is PUT /v1/workspace: the user the dashboard writes
+// for (refused unless the session's), the whole state, and the revision the
+// dashboard last read or wrote.
 type WorkspacePutRequest struct {
+	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
 }
@@ -556,6 +560,7 @@ type WorkspaceConflict struct {
 	Title    string         `json:"title"`
 	Status   int            `json:"status"`
 	Code     string         `json:"code"`
+	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
 }

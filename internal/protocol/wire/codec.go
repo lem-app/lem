@@ -385,6 +385,7 @@ func init() {
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
+		{"user_mismatch", "Not this user", 403}, // a workspace write for another user than the session's
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}
