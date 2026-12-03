@@ -20,7 +20,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, publishApp, resourceFrame, signIn,
+  D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
   expectProbeSees, holdSignaling, permitRequests, probeOrigin, storageOf, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -85,7 +85,7 @@ const isEmpty = (s: object) => JSON.stringify(s) === JSON.stringify(empty);
 async function twoTabs(context: import('@playwright/test').BrowserContext, tag: string) {
   const t1 = await context.newPage();
   await signIn(t1);
-  const app = await publishApp(t1, await machineId(t1, 'a'));
+  const app = await connectApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
   await plant(await contentFrame(t1, app), tag);
@@ -225,7 +225,7 @@ async function probeSignedOut(context: import('@playwright/test').BrowserContext
 test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
-  const app = await publishApp(t1, await machineId(t1, 'a'));
+  const app = await connectApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
   await plant(await contentFrame(t1, app), 'o15b');
@@ -258,7 +258,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
 test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
-  const app = await publishApp(p1, await machineId(p1, 'b'));
+  const app = await connectApp(p1, await machineId(p1, 'b'));
   await remember(p1, app);
   await open(p1, app);
   await plant(await contentFrame(p1, app), 'o16');
@@ -279,8 +279,8 @@ test('O-16: another user on the same profile: the first user apps are cleared be
 
 test('the clear frame obeys only D: another app cannot make it clear', async ({ page, context }) => {
   await signIn(page);
-  const a1 = await publishApp(page, await machineId(page, 'a'));
-  const a2 = await publishApp(page, await machineId(page, 'a'));
+  const a1 = await connectApp(page, await machineId(page, 'a'));
+  const a2 = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1);
   await plant(await contentFrame(page, a1), 'clr');
   await open(page, a2);

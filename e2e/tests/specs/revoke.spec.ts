@@ -60,7 +60,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // A live session suffices (ADR-0007 §3.3): no re-authentication first.
   const start = Date.now();
   await removeIt();
-  await expect(mpage).toHaveURL(`${D}/`);
+  await expect(mpage).toHaveURL(`${D}/machines`);
   // ADR-0002 §10: healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
@@ -164,9 +164,9 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const banner = page.getByTestId('machine-notices');
   await expect(banner, `${SECURE} the banner does not show the machine added after it was dismissed`).toContainText(`Machine ${MACHINES.b} approved`);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
-  // The sign-ins page keeps the history, dismissed or not: both approvals of b.
+  // Settings & security keeps the history, dismissed or not: both approvals of b.
   await banner.getByRole('button', { name: 'Review' }).click();
-  await expect(page).toHaveURL(`${D}/sessions`);
+  await expect(page).toHaveURL(`${D}/settings`);
   await expect(page.getByRole('list', { name: 'Machine changes' }).getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` })).toHaveCount(2);
   await staleCtx.close();
 });

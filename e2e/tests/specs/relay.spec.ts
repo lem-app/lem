@@ -32,6 +32,7 @@ import {
   relayHandle,
   relayHeld,
   relayIdle,
+  relayOnly,
   resourceFrame,
   signIn,
   tab,
@@ -47,10 +48,10 @@ test('a page closed with a relay-only tab gives its relay allocations back withi
   test.setTimeout(240_000);
   await signIn(page);
   await relayIdle(page);
-  const t = await createTerminal(page, await machineId(page, 'a'));
+  // Created on the other page, which opens it there: this page holds nothing.
   const other = await page.context().newPage();
-  await open(other, t);
-  await other.getByRole('button', { name: 'Relay only' }).click();
+  const t = await createTerminal(other, await machineId(other, 'a'));
+  await relayOnly(other, t);
   await expect(tab(other, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(tab(other, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
   const handle = await relayHandle(page);
@@ -83,7 +84,7 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
   for (const m of ['a', 'b'] as const) {
     const t = await createTerminal(page, await machineId(page, m));
     await open(page, t);
-    await page.getByRole('button', { name: 'Relay only' }).click();
+    await relayOnly(page, t);
     await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await expect(tab(page, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
     tabs.push(t);

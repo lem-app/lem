@@ -15,12 +15,12 @@
 
 // The real topology, driven through the real dashboard: sign-in through the
 // fake issuer, machines enrolled by enroll.spec.ts, resources created from
-// the machine pages, frames on their own origins. "Acting as app script"
+// the machine pages' dialogs, frames on their own origins. "Acting as app script"
 // is evaluating in the app's content frame.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
-import { expect, type BrowserContext, type Frame, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 export const SUFFIX = 'u.lem.test';
@@ -276,48 +276,151 @@ async function inventory(page: Page, machine: string): Promise<{ ref: { kind: st
   return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
 }
 
-/** Creates a terminal from the machine page; resolves once it is listed. */
-export async function createTerminal(page: Page, machine: string, name = uniq('t')): Promise<Res> {
-  await go(page, `/machines/${machine}`);
-  await page.getByLabel('New terminal').fill(name);
-  await page.getByRole('button', { name: 'Create terminal' }).click();
-  const list = page.getByRole('list', { name: 'Terminals' });
-  await expect(list.getByRole('listitem').filter({ hasText: name })).toContainText('running', { timeout: 30_000 });
-  const it = (await inventory(page, machine)).find((x) => x.label === name);
-  if (!it) throw new Error(`terminal ${name} not in the inventory`);
-  return { machine, id: it.ref.id, label: name, kind: 'terminal' };
-}
-
-/** Publishes the test app's port from the machine page. */
-export async function publishApp(page: Page, machine: string, name = uniq('app'), port = APP_PORT): Promise<Res> {
-  await go(page, `/machines/${machine}`);
-  await page.getByLabel('App name').fill(name);
-  await page.getByLabel('Loopback port').fill(String(port));
-  await page.getByRole('button', { name: 'Publish app' }).click();
-  const list = page.getByRole('list', { name: 'Apps' });
-  await expect(list.getByRole('listitem').filter({ hasText: name })).toBeVisible({ timeout: 30_000 });
-  const it = (await inventory(page, machine)).find((x) => x.label === name);
-  if (!it) throw new Error(`app ${name} not in the inventory`);
-  return { machine, id: it.ref.id, label: name, kind: 'app' };
+/** The workspace: the tab strip, the panes and their frames. */
+export function workspace(page: Page) {
+  return page.getByRole('region', { name: 'Workspace' });
 }
 
 export function tab(page: Page, r: Res) {
   return page.getByTestId(`tab-${r.id}`);
 }
 
+/** The card button that opens r on its machine page: "Resume <label>" (a
+ * terminal) or "Open <label>" (an app). */
+export function openButton(page: Page, r: Res) {
+  return page
+    .getByRole('list', { name: r.kind === 'terminal' ? 'Terminals' : 'Apps' })
+    .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
+}
+
+/** Closes r's workspace tab (what runs in it keeps running). */
+export async function closeTab(page: Page, r: Res): Promise<void> {
+  await page.getByRole('button', { name: `Close ${r.label}`, exact: true }).click();
+  await expect(tab(page, r)).toHaveCount(0);
+}
+
+/**
+ * Creating a terminal or connecting an app opens it in the workspace, and
+ * the helpers leave it there, open, on /workspace: open() afterwards shows
+ * that tab and connects nothing more. Each connection costs a permit and a
+ * TURN credential, and the user's mint limit (internal/cp/turn,
+ * MintsPerUser) does not cover a second one per creation across a lane. A
+ * caller that needs a fresh connection closes the tab first (closeTab).
+ *
+ * wait: false returns as soon as the tab shows, still connecting, for a
+ * test that changes its transport at once (an 'auto' open left to fall
+ * back to the relay would cost a connection more).
+ */
+export interface Making {
+  wait?: boolean;
+}
+
+async function created(page: Page, machine: string, dialog: Locator, kind: Res['kind'], name: string, { wait = true }: Making): Promise<Res> {
+  try {
+    await expect(page).toHaveURL(`${D}/workspace`, { timeout: 45_000 });
+  } catch (e) {
+    const said = await dialog.innerText().catch(() => '');
+    throw new Error(`${(e as Error).message}\nthe dialog says: ${said}`);
+  }
+  const it = (await inventory(page, machine)).find((x) => x.label === name);
+  if (!it) throw new Error(`${kind} ${name} not in the inventory`);
+  const r: Res = { machine, id: it.ref.id, label: name, kind };
+  if (!wait) {
+    await expect(tab(page, r)).toHaveCount(1);
+    return r;
+  }
+  try {
+    await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+  } catch (e) {
+    const bar = await workspace(page).innerText().catch(() => '');
+    throw new Error(`${(e as Error).message}\nthe new ${kind} opened, but the workspace says: ${bar}`);
+  }
+  return r;
+}
+
+/** Creates a terminal from its machine page (New terminal); resolves once its tab says open (see created). */
+export async function createTerminal(page: Page, machine: string, name = uniq('t'), making: Making = {}): Promise<Res> {
+  await go(page, `/machines/${machine}`);
+  await page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New terminal' });
+  await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByRole('button', { name: 'Create terminal' }).click();
+  return created(page, machine, dialog, 'terminal', name, making);
+}
+
+/** Connects the test app's port from its machine page (Connect app); resolves once its tab says open (see created). */
+export async function connectApp(page: Page, machine: string, name = uniq('app'), port = APP_PORT, making: Making = {}): Promise<Res> {
+  await go(page, `/machines/${machine}`);
+  await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connect an app' });
+  await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByLabel('Loopback port').fill(String(port));
+  await dialog.getByRole('button', { name: 'Connect and open' }).click();
+  return created(page, machine, dialog, 'app', name, making);
+}
+
+/** Goes to r's machine page and presses its open button; returns at once. */
+export async function openFromMachine(page: Page, r: Res): Promise<void> {
+  await go(page, `/machines/${r.machine}`);
+  await openButton(page, r).click();
+}
+
 /** Opens a resource from its machine page; resolves once the tab says open. */
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
-  await go(page, `/machines/${r.machine}`);
-  const list = page.getByRole('list', { name: r.kind === 'terminal' ? 'Terminals' : 'Apps' });
-  await list.getByRole('listitem').filter({ hasText: r.label }).getByRole('button', { name: 'Open' }).click();
+  await openFromMachine(page, r);
   await expect(page).toHaveURL(`${D}/workspace`);
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   } catch (e) {
-    const bar = await page.getByRole('region', { name: 'Workspace' }).innerText().catch(() => '');
+    const bar = await workspace(page).innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nworkspace says: ${bar}`);
   }
+}
+
+/** The connection dialog of r's pane (its pane head's "Connection: <label>"). */
+export async function openConnection(page: Page, r: Res): Promise<Locator> {
+  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connection' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Reconnects r through the relay only (the connection dialog's "Relay only"). */
+export async function relayOnly(page: Page, r: Res): Promise<void> {
+  const dialog = await openConnection(page, r);
+  await dialog.getByRole('button', { name: 'Relay only', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Reconnects r with the transport it has (the connection dialog's "Reconnect (n)"). */
+export async function reconnect(page: Page, r: Res): Promise<void> {
+  const dialog = await openConnection(page, r);
+  await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** The reconnects the dashboard has left, as r's connection dialog says ("Reconnect (n)"). */
+export async function reconnectsLeft(page: Page, r: Res): Promise<number> {
+  const dialog = await openConnection(page, r);
+  const text = await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).innerText();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const n = /\((\d+)\)/.exec(text)?.[1];
+  if (n === undefined) throw new Error(`no count in ${text}`);
+  return Number(n);
+}
+
+/** Deletes an app from its machine page: More, Delete app, and the question's Delete <label>. */
+export async function deleteApp(page: Page, r: Res): Promise<void> {
+  await go(page, `/machines/${r.machine}`);
+  await page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: r.label, exact: true });
+  await dialog.getByRole('button', { name: 'Delete app' }).click();
+  await dialog.getByRole('alertdialog', { name: `Delete ${r.label}` }).getByRole('button', { name: `Delete ${r.label}`, exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
 }
 
 export async function originOf(page: Page, r: Res): Promise<string> {

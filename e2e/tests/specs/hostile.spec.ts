@@ -22,18 +22,28 @@
 import type { Frame, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, admissions, contentFrame, createTerminal, machineId, open, originOf, plant, probe, publishApp, resourceFrame, seen,
+  D, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, type Res,
 } from '../lib/lem.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
   [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
 
-/** Two apps on machine a and one on machine b, and a terminal on a. */
-async function world(page: Page): Promise<{ a1: Res; a2: Res; a3: Res; t: Res }> {
+type World = { a1: Res; a2: Res; a3: Res; t: Res };
+let made: World | undefined;
+
+/** Two apps on machine a and one on machine b, and a terminal on a: made
+ * once per worker, by the first test that asks, and shared by the rest.
+ * Each test's browser context has storage of its own, so sharing them
+ * carries nothing between tests; and creating one opens it (a permit and
+ * a TURN credential each), which four per test would spend past the
+ * user's mint limit (internal/cp/turn, MintsPerUser) within this file. */
+async function world(page: Page): Promise<World> {
+  if (made !== undefined) return made;
   const ma = await machineId(page, 'a');
   const mb = await machineId(page, 'b');
-  return { a1: await publishApp(page, ma), a2: await publishApp(page, ma), a3: await publishApp(page, mb), t: await createTerminal(page, ma) };
+  made = { a1: await connectApp(page, ma), a2: await connectApp(page, ma), a3: await connectApp(page, mb), t: await createTerminal(page, ma) };
+  return made;
 }
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
@@ -103,7 +113,7 @@ test('ADR-0001 #5, O-04: dashboard messages forged by app content or another app
       setInterval(() => msgs.forEach((m) => window.top?.postMessage(m, '*')), 50);
     }, FORGED);
   }
-  await page.getByRole('button', { name: /^Reconnect/ }).click();
+  await reconnect(page, w.a1);
   await page.waitForTimeout(6000);
   expect(forged(), `${SECURE} a permit was requested for a forged fp`).toBe(0);
 });
@@ -253,7 +263,7 @@ test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async
 
 test('O-11: the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'a'));
+  const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
   const conn = await resourceFrame(page, a1r);
   const a1 = await contentFrame(page, a1r);
@@ -272,7 +282,7 @@ test('O-11: the content frame stays on its origin; an external redirect becomes 
 
 test('O-12: only Lem worker, at /, whatever the app registers or caches', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'a'));
+  const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
   const a1 = await contentFrame(page, a1r);
   const results = await a1.evaluate(async () => {
@@ -303,7 +313,7 @@ test('O-12: only Lem worker, at /, whatever the app registers or caches', async 
 
 test('reload: the dashboard reloaded, the app reopens through its registered worker', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'b'));
+  const a1r = await connectApp(page, await machineId(page, 'b'));
   await open(page, a1r);
   await contentFrame(page, a1r);
   await page.reload();
@@ -314,7 +324,7 @@ test('reload: the dashboard reloaded, the app reopens through its registered wor
 
 test('the shim enters apps with a strict CSP (nonce, self), and frame-busting headers are replaced', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'a'));
+  const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
   const conn = await resourceFrame(page, a1r);
   await contentFrame(page, a1r);
@@ -334,7 +344,7 @@ test('the shim enters apps with a strict CSP (nonce, self), and frame-busting he
 
 test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or overridden one is refused by the agent', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'a'));
+  const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
   const a1 = await contentFrame(page, a1r);
   const own = await originOf(page, a1r);
@@ -371,7 +381,7 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
 
 test('O-21: a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
   await signIn(page);
-  const a1r = await publishApp(page, await machineId(page, 'b'));
+  const a1r = await connectApp(page, await machineId(page, 'b'));
   await open(page, a1r);
   const a1 = await contentFrame(page, a1r);
   await a1.evaluate(() => fetch('/login'));

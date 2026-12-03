@@ -20,7 +20,7 @@
 // same tmux session. No click anywhere.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { ask, bothOnline, createTerminal, machineId, open, permitRequests, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
+import { ask, bothOnline, createTerminal, machineId, open, permitRequests, reconnectsLeft, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
 
 test('the control plane stops and starts: the open terminal works throughout, reconnects without a click, same shell', async ({ page }) => {
   test.setTimeout(300_000);
@@ -32,8 +32,7 @@ test('the control plane stops and starts: the open terminal works throughout, re
   await typeIn(page, f, `export BLIP=${mark}-$$; echo pid-$BLIP\r`, new RegExp(`pid-${mark}-\\d+`));
   const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.xterm-rows').innerText())?.[1];
   expect(pid, 'the shell printed its PID').toBeTruthy();
-  const reconnect = page.getByRole('button', { name: /^Reconnect \(/ });
-  await expect(reconnect).toHaveText('Reconnect (3)');
+  expect(await reconnectsLeft(page, t), 'reconnects left, as the connection dialog says').toBe(3);
   const permits = permitRequests(page);
 
   await ask('stop control');
@@ -52,6 +51,6 @@ test('the control plane stops and starts: the open terminal works throughout, re
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await typeIn(page, await resourceFrame(page, t), 'echo after-$BLIP\r', `after-${mark}-${pid}`);
   expect(permits, 'one reconnect, not one per signaling attempt').toHaveLength(1);
-  await expect(reconnect).toHaveText('Reconnect (2)');
+  expect(await reconnectsLeft(page, t), 'one reconnect spent').toBe(2);
   await bothOnline(page);
 });

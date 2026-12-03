@@ -21,8 +21,8 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, FULL, MACHINES, ask, contentFrame, createTerminal, download, machineId, open, publishApp, relayIdle, resourceFrame, signIn,
-  sseUntil, tab, typeIn, type Res,
+  D, FULL, MACHINES, ask, closeTab, connectApp, contentFrame, createTerminal, deleteApp, download, machineId, open, openButton, relayIdle,
+  relayOnly, resourceFrame, signIn, sseUntil, tab, typeIn,
 } from '../lib/lem.ts';
 
 // 100 MB each way; through the relay (about 0.5 MB/s) 10 MB unless
@@ -46,11 +46,6 @@ async function sttySize(page: import('@playwright/test').Page, f: import('@playw
   return all.at(-1)?.[1] ?? '';
 }
 
-async function closeTab(page: import('@playwright/test').Page, r: Res): Promise<void> {
-  await page.getByRole('button', { name: `Close ${r.label}` }).click();
-  await expect(tab(page, r)).toHaveCount(0);
-}
-
 for (const transport of ['direct', 'relay'] as const) {
   test(`a terminal on each machine (${transport}): input, resize, close the tab and reattach to the same shell`, async ({ page }) => {
     test.setTimeout(240_000);
@@ -61,7 +56,7 @@ for (const transport of ['direct', 'relay'] as const) {
       const t = await createTerminal(page, await machineId(page, m));
       await open(page, t);
       if (transport === 'relay') {
-        await page.getByRole('button', { name: 'Relay only' }).click();
+        await relayOnly(page, t);
         await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
       }
       await expect(tab(page, t)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
@@ -115,7 +110,8 @@ test('a final operation result lost to a signaling reconnect: the page resends a
   expect(sockets, 'signaling reopened').toBeGreaterThanOrEqual(2);
   expect(posts.length, 'the document was sent again').toBeGreaterThanOrEqual(2);
   expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
-  await expect(page.getByRole('button', { name: 'Create terminal' })).toBeVisible();
+  // The page came back from it: the terminal was created and opened.
+  await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
   const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`);
   const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);
   expect(same, 'the resend created nothing more').toHaveLength(1);
@@ -144,10 +140,10 @@ for (const transport of ['direct', 'relay'] as const) {
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
     if (transport === 'relay') await relayIdle(page);
-    const app = await publishApp(page, await machineId(page, 'b'));
+    const app = await connectApp(page, await machineId(page, 'b'));
     await open(page, app);
     if (transport === 'relay') {
-      await page.getByRole('button', { name: 'Relay only' }).click();
+      await relayOnly(page, app);
       await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     }
     await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
@@ -177,7 +173,7 @@ for (const transport of ['direct', 'relay'] as const) {
 test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
-  const app = await publishApp(page, await machineId(page, 'a'));
+  const app = await connectApp(page, await machineId(page, 'a'));
   await open(page, app);
   const f = await contentFrame(page, app);
   const last = await sseUntil(f, 65);
@@ -193,10 +189,10 @@ for (const transport of ['direct', 'relay'] as const) {
     await signIn(page);
     // The quota is the user's: start with nothing left by earlier specs.
     if (transport === 'relay') await relayIdle(page);
-    const app = await publishApp(page, await machineId(page, 'a'));
+    const app = await connectApp(page, await machineId(page, 'a'));
     await open(page, app);
     if (transport === 'relay') {
-      await page.getByRole('button', { name: 'Relay only' }).click();
+      await relayOnly(page, app);
       await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     }
     await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
@@ -234,9 +230,7 @@ for (const transport of ['direct', 'relay'] as const) {
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
     // Delete it from the machine page: it leaves the list and its tab ends.
     await page.goto(`${D}/machines/${app.machine}`);
-    const row = page.getByRole('list', { name: 'Apps' }).getByRole('listitem').filter({ hasText: app.label });
-    await row.getByRole('button', { name: 'Delete' }).click();
-    await row.getByRole('alertdialog').getByRole('button', { name: `Delete ${app.label}` }).click();
-    await expect(row).toHaveCount(0, { timeout: 30_000 });
+    await deleteApp(page, app);
+    await expect(openButton(page, app)).toHaveCount(0, { timeout: 30_000 });
   });
 }
