@@ -17,18 +17,58 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Tone } from '@/components/brand';
-import type { ConnSnapshot } from '@/runtime/connection';
-import type { Tab } from '@/runtime/workspace';
+import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
+import type { Idle, Tab } from '@/runtime/workspace';
 
-/** The tab's connection; re-renders when it changes. */
-export function useConn(tab: Pick<Tab, 'conn'>): ConnSnapshot {
-  return useSyncExternalStore(
-    (fn) => tab.conn.subscribe(fn),
-    () => tab.conn.snapshot,
+/**
+ * A tab's status: its connection's, or, for a tab kept from an earlier page
+ * and not connected yet (Idle in runtime/workspace.ts), 'idle' ("not
+ * connected yet": it connects when shown) or 'offline' (its machine is
+ * offline, as lib/resource-status.ts says it: it connects when shown once
+ * the machine is back). It is the tab's data-status.
+ */
+export type TabStatus = ConnStatus | 'idle' | 'offline';
+
+export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
+  status: TabStatus;
+}
+
+/** What a tab not connected yet says, by why. */
+export const IDLE_DETAIL: Record<Idle, string> = {
+  unchecked: 'Not connected yet: it connects when shown.',
+  ready: 'Not connected yet: it connects when shown.',
+  offline: 'Its machine is offline: it connects once the machine is back.',
+  unknown: "Its machine's list could not be read.",
+};
+
+const IDLE: Record<Idle, TabSnapshot> = {
+  unchecked: idleSnapshot('unchecked'),
+  ready: idleSnapshot('ready'),
+  offline: idleSnapshot('offline'),
+  unknown: idleSnapshot('unknown'),
+};
+
+function idleSnapshot(why: Idle): TabSnapshot {
+  return {
+    status: why === 'offline' ? 'offline' : 'idle',
+    path: null,
+    transport: 'auto',
+    reconnectsLeft: 0,
+    detail: IDLE_DETAIL[why],
+  };
+}
+
+const noSubscription = () => () => {};
+
+/** The tab's connection, or why it has none yet; re-renders when it changes. */
+export function useConn(tab: Pick<Tab, 'conn' | 'idle'>): TabSnapshot {
+  const { conn, idle } = tab;
+  return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
+    conn === null ? IDLE[idle ?? 'unchecked'] : conn.snapshot,
   );
 }
 
-export const STATUS_TEXT: Record<ConnSnapshot['status'], string> = {
+export const STATUS_TEXT: Record<TabStatus, string> = {
   loading: 'loading',
   connecting: 'connecting',
   open: 'connected',
@@ -37,9 +77,11 @@ export const STATUS_TEXT: Record<ConnSnapshot['status'], string> = {
   identity_failed: 'host identity check failed',
   limited: 'reconnect limit',
   stale: 'reload needed',
+  idle: 'not connected yet',
+  offline: 'machine offline',
 };
 
-export function tone(s: ConnSnapshot): Tone {
+export function tone(s: TabSnapshot): Tone {
   switch (s.status) {
     case 'open':
       return 'green';
@@ -47,24 +89,26 @@ export function tone(s: ConnSnapshot): Tone {
     case 'connecting':
       return 'amber';
     case 'closed':
+    case 'idle':
+    case 'offline':
       return 'grey';
     default:
       return 'red';
   }
 }
 
-export const connecting = (s: ConnSnapshot): boolean => s.status === 'loading' || s.status === 'connecting';
+export const connecting = (s: TabSnapshot): boolean => s.status === 'loading' || s.status === 'connecting';
 
 /** The path as a word: "direct", "relayed", "relay only", or null while
  * there is none. */
-export function pathWord(s: ConnSnapshot): string | null {
+export function pathWord(s: TabSnapshot): string | null {
   if (s.path === null) return null;
   if (s.path === 'direct') return 'direct';
   return s.transport === 'relay' ? 'relay only' : 'relayed';
 }
 
 /** The state as a short phrase: "Connected · direct", "Connecting…". */
-export function statusLabel(s: ConnSnapshot): string {
+export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'open') {
     const p = pathWord(s);
     return p === null ? 'Connected' : `Connected · ${p}`;
@@ -74,12 +118,14 @@ export function statusLabel(s: ConnSnapshot): string {
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';
   if (s.status === 'limited') return 'Reconnect limit reached';
+  if (s.status === 'idle') return 'Not connected yet';
+  if (s.status === 'offline') return 'Machine offline';
   return 'Reload needed';
 }
 
 /** The state as a sentence fragment: "Connected directly", "Connected
  * through the relay (relay only)", "Connecting…". */
-export function connWords(s: ConnSnapshot): string {
+export function connWords(s: TabSnapshot): string {
   if (s.status !== 'open') return statusLabel(s);
   if (s.path === 'direct') return 'Connected directly';
   if (s.path === 'relay')

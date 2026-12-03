@@ -34,7 +34,7 @@ function FocusedConn({ tab }: { tab: Tab }) {
     >
       <Dot tone={tone(s)} pulse={connecting(s)} />
       <span className="truncate">
-        {tab.resource.label} on {tab.machineAlias}: {connWords(s)}
+        {tab.label} on {tab.machineAlias}: {connWords(s)}
         {s.detail !== '' && ` · ${s.detail}`}
       </span>
     </button>

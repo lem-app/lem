@@ -18,6 +18,7 @@
 // the background, in parallel, backing off, without logging anyone out.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WORKSPACE_KEY, workspaceKey } from '@/runtime/persist';
 import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
   BACKOFF_KEY,
@@ -99,6 +100,27 @@ describe('sign-out', () => {
     expect(hasPendingLogout(localStorage)).toBe(false);
     expect(pendingClears(localStorage)).toEqual([]);
     expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
+  });
+
+  it('[secure] the kept workspace of every user is removed at sign-out, before anything is awaited', async () => {
+    localStorage.setItem(workspaceKey('u1'), '{"v":1}');
+    localStorage.setItem(workspaceKey('u2'), '{"v":1}');
+    localStorage.setItem('lem.other', 'kept');
+    const log: string[] = [];
+    const done = signOut(deps(log), 's1');
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(WORKSPACE_KEY))).toEqual([]);
+    // Another tab writes before it hears the broadcast: removed at the end too.
+    localStorage.setItem(workspaceKey('u1'), '{"v":1}');
+    await done;
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(WORKSPACE_KEY))).toEqual([]);
+    expect(localStorage.getItem('lem.other')).toBe('kept');
+  });
+
+  it('[secure] a sign-out finished on a later load removes the kept workspace', async () => {
+    await signOut(deps([], { status: null }), 's1');
+    localStorage.setItem(workspaceKey('u1'), '{"v":1}');
+    expect((await resumeSignOut(deps([], { status: 204 }))).signedOut).toBe(true);
+    expect(localStorage.getItem(workspaceKey('u1'))).toBeNull();
   });
 
   it('the logout is sent before anything is awaited (a tab closed at 100 ms has still revoked)', () => {

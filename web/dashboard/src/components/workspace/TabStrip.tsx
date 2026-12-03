@@ -14,9 +14,10 @@
 // Public License for more details.
 
 /**
- * The workspace's tab strip: the tabs, `+` (the create dialog), and at the
- * right the rail toggle and the layout button. Below md there is one pane
- * and no rail: the layout button only offers going back to one pane.
+ * The workspace's tab strip: the tabs, `+` (Add to workspace: a picker of
+ * the terminals and apps there are), and at the right the rail toggle and
+ * the layout button. Below md there is one pane and no rail: the layout
+ * button only offers going back to one pane.
  */
 
 import {
@@ -37,8 +38,7 @@ import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
 
-export const kindIcon = (tab: Tab): LucideIcon =>
-  tab.resource.ref.kind === 'terminal' ? SquareTerminal : AppWindow;
+export const kindIcon = (tab: Tab): LucideIcon => (tab.ref.kind === 'terminal' ? SquareTerminal : AppWindow);
 
 function TabButton({
   tab,
@@ -61,7 +61,8 @@ function TabButton({
           ? 'border-input bg-surface shadow-[0_1px_2px_rgba(12,12,12,0.06)]'
           : 'border-transparent text-secondary-foreground hover:bg-muted',
       )}
-      data-testid={`tab-${tab.resource.ref.id}`}
+      data-testid={`tab-${tab.ref.id}`}
+      data-tab={tab.id}
       data-status={s.status}
       data-path={s.path ?? ''}
     >
@@ -69,10 +70,10 @@ function TabButton({
         type="button"
         className="flex h-full max-w-64 items-center gap-2 rounded-l-lg pl-2.5 pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onSelect}
-        title={`${tab.resource.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
+        title={`${tab.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.resource.label}</span>
+        <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
         <Dot tone={tone(s)} pulse={connecting(s)} />
         <span className="sr-only">
@@ -90,7 +91,7 @@ function TabButton({
       </button>
       <button
         type="button"
-        aria-label={`Close ${tab.resource.label}`}
+        aria-label={`Close ${tab.label}`}
         title="Close the tab. What runs in it keeps running."
         className="mr-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClose}
@@ -152,9 +153,9 @@ export function TabStrip({
           size="icon-sm"
           variant="ghost"
           className="shrink-0"
-          aria-label="New tab"
-          title="New terminal, app or machine"
-          onClick={() => dialogs.open({ kind: 'create' })}
+          aria-label="Add to workspace"
+          title="Add a terminal or app to this workspace"
+          onClick={() => dialogs.open({ kind: 'add' })}
         >
           <Plus aria-hidden="true" />
         </Button>

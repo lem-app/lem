@@ -381,8 +381,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "    if (this.signal.aborted) {\n      if (this.view.tabs.length === 0) this.dropLock();\n      throw closed();\n    }",
-        "replace": "    if (false) {\n      throw closed();\n    }"
+        "find": "      if (this.signal.aborted) {\n        if (this.view.tabs.length === 0) this.dropLock();\n        throw closed();\n      }",
+        "replace": "      if (false) {\n        throw closed();\n      }"
       }
     ]
   },
@@ -405,6 +405,28 @@
       {
         "find": "if (n > 0) loop.kick();",
         "replace": "if (n > 0) void 0;"
+      }
+    ]
+  },
+  "workspace-forgotten-at-signout": {
+    "control": "Workspace persistence: sign-out removes the kept workspace (runtime/persist.ts) with the rest",
+    "spec": "sign-out leaves no workspace state",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "forgetWorkspaces(deps.storage);",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "workspace-forgotten-for-another-user": {
+    "control": "Workspace persistence: a sign-in removes every other user's kept workspace",
+    "spec": "another user signing in never sees the first user's workspace",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "forgetWorkspaces(localStorage, session.user.id);",
+        "replace": "void 0;"
       }
     ]
   },

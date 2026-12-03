@@ -25,6 +25,10 @@ const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1']
 
 const empty = { local: [], idb: [], caches: [], workers: [] };
 
+/** The kept workspaces (runtime/persist.ts) in D's localStorage. */
+const keptWorkspaces = (p: import('@playwright/test').Page) =>
+  p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.')));
+
 test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({ context, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   const t1 = await context.newPage();
@@ -52,6 +56,7 @@ test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({
   const p = await probe(context, RES.a1);
   await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} A1 still holds data` }).toEqual(empty);
   expect(await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)).toEqual([null, null, null]);
+  expect(await keptWorkspaces(t1), `${SECURE} the workspace was left`).toEqual([]);
 });
 
 test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
@@ -77,6 +82,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   await t2.goto(D);
   await expect(t2.getByRole('link', { name: 'Sign in' })).toBeVisible();
   await expect.poll(() => t2.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS), { timeout: 10_000 }).toEqual([null, null, null]);
+  expect(await keptWorkspaces(t2), `${SECURE} the workspace was left`).toEqual([]);
   expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
 });
 

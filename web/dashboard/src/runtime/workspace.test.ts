@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
-import { nextLayout, Workspace } from './workspace';
+import { nextLayout, Workspace, type Tab } from './workspace';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -35,12 +35,12 @@ const CFG = {
   build: 'b',
 } as unknown as DashboardConfig;
 
-const term = (id: string): TerminalItem => ({
+const term = (id: string, state: TerminalItem['state'] = 'running'): TerminalItem => ({
   ref: { kind: 'terminal', id },
   label: id,
   created_at: 0,
   updated_at: 0,
-  state: 'running',
+  state,
   attached: 0,
 });
 const APP: AppItem = {
@@ -51,6 +51,15 @@ const APP: AppItem = {
   upstream: { kind: 'loopback', port: 8080, family: 'v4' },
   published: true,
   reachability: 'reachable',
+};
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+const conn = (t: Tab | undefined) => {
+  if (t?.conn == null) throw new Error('no connection');
+  return t.conn;
 };
 
 /** A workspace with three tabs, opened in this order: a, b, c. */
@@ -83,7 +92,7 @@ describe('Workspace tabs', () => {
     const { ws, b, c } = await three();
     const tab = ws.snapshot.tabs.find((t) => t.id === c);
     ws.close(c);
-    expect(tab?.conn.close).toHaveBeenCalledWith('user');
+    expect(conn(tab).close).toHaveBeenCalledWith('user');
     expect(ws.snapshot.tabs.map((t) => t.id)).not.toContain(c);
     expect(ws.snapshot.panes).toEqual([null, null]);
     ws.show(b);
@@ -94,7 +103,7 @@ describe('Workspace tabs', () => {
     const { ws } = await three();
     const tabs = ws.snapshot.tabs;
     ws.closeAll();
-    for (const t of tabs) expect(t.conn.close).toHaveBeenCalledWith('signout');
+    for (const t of tabs) expect(conn(t).close).toHaveBeenCalledWith('signout');
     expect(ws.snapshot.tabs).toEqual([]);
     expect(ws.signal.aborted).toBe(true);
     await expect(ws.open('m_1', 'alpha', term('trm_z'))).rejects.toMatchObject({ name: 'AbortError' });

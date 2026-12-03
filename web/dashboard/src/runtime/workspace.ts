@@ -18,27 +18,79 @@
  * tabs in one pane or two (side by side or one above the other). While it
  * has frames, the tab holds the shared Web Lock lem-frames (ADR-0003 §9.4),
  * which sign-out waits on.
+ *
+ * A tab is not its resource: two tabs can show one app, each with its own
+ * frame and connection (beside()). Opening a resource from a list still
+ * shows its tab when it has one (open()).
+ *
+ * Kept across reloads (runtime/persist.ts): the tabs, the panes, the layout,
+ * the focus and the rail, written on every change. Kept tabs come back
+ * without a frame ("idle"), and nothing connects until the inventory has
+ * confirmed the resource (reconcile) and the tab is shown in a pane while
+ * the workspace page is shown (setShown): a reload costs one connection per
+ * pane, not one per tab.
  */
 
 import { originCore, resourceOrigin } from '@lem/runtime/lem-label.js';
 import type { Api } from '@/api/client';
 import type { Signaling } from '@/api/signaling';
-import type { InventoryItem, Transport } from '@/api/types';
+import type {
+  InventoryItem,
+  MachineSummary,
+  ResourceListResponse,
+  ResourceRef,
+  Transport,
+} from '@/api/types';
+import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
+import { canOpen } from '@/lib/open-resource';
 import { recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
+import { MAX_TABS, pageStorage, readSaved, workspaceKey, type SavedWorkspace } from './persist';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
 
-export interface Tab {
+interface TabBase {
+  /** The tab's own ID: two tabs on one resource have two. */
   id: string;
+  /** Creation order: the order of the frame slots, which never changes. */
+  seq: number;
   machineId: string;
+  /** As last known (the inventory updates it). */
   machineAlias: string;
-  resource: InventoryItem;
+  ref: ResourceRef;
+  label: string;
+}
+
+/** A tab with its frame and connection. */
+export interface FramedTab extends TabBase {
+  idle: null;
+  /** The resource as it was framed. */
+  item: InventoryItem;
   conn: ResourceConnection;
   host: FrameHost;
 }
+
+/**
+ * Why a kept tab has no frame yet:
+ *   unchecked  the inventory has not said yet
+ *   ready      confirmed: it connects when shown
+ *   offline    its machine is not online: it waits for the machine
+ *   unknown    its machine's list could not be read
+ */
+export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown';
+
+/** A tab kept from an earlier page, not connected yet. */
+export interface IdleTab extends TabBase {
+  idle: Idle;
+  /** The resource as the inventory last confirmed it; null before. */
+  item: InventoryItem | null;
+  conn: null;
+  host: null;
+}
+
+export type Tab = FramedTab | IdleTab;
 
 /** One pane, two side by side, or two one above the other. */
 export type Layout = 'single' | 'split' | 'stack';
@@ -56,11 +108,19 @@ export interface WorkspaceView {
   /** The pane tabs open in ("tabs open here"); always 0 in 'single'. */
   focus: 0 | 1;
   /** The tab shown full screen, alone and without the dashboard's chrome
-   * (docs/adr/0003-implementation-notes.md §G), or null. In memory only, as
-   * the tabs are: a reload has no tab to show. */
+   * (docs/adr/0003-implementation-notes.md §G), or null. Not kept across
+   * reloads. */
   full: string | null;
+  /** The resources rail is shown (md and up). */
+  rail: boolean;
   /** Opens waiting for lem-frames (a sign-out clean-up under way). */
   waiting: number;
+}
+
+/** What reconcile reads of the inventory (lib/inventory.ts). */
+export interface InventoryState {
+  machines: Loaded<MachineSummary[]>;
+  resources: Readonly<Record<string, Loaded<ResourceListResponse>>>;
 }
 
 export class Workspace {
@@ -70,27 +130,46 @@ export class Workspace {
     layout: 'single',
     focus: 0,
     full: null,
+    rail: true,
     waiting: 0,
   };
   private readonly opening = new Map<string, Promise<string>>();
+  private readonly besides = new Map<string, Promise<string>>();
+  private readonly activating = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
   private releaseLock: (() => void) | null = null;
   private locked: Promise<void> | null = null;
+  /** Frames being made (between the lock and their tab). */
+  private framing = 0;
   private seq = 0;
+  private shown = false;
+  /** The value last written, so an unchanged one is not written again. */
+  private written: string | null = null;
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
   private readonly signaling: Signaling;
   private readonly userId: string;
+  private readonly store: Storage | null;
   private readonly ended = new AbortController();
   /** Aborted by closeAll (sign-out): operations of this sign-in stop. */
   readonly signal: AbortSignal = this.ended.signal;
 
-  constructor(cfg: DashboardConfig, api: Api, signaling: Signaling, userId: string) {
+  constructor(
+    cfg: DashboardConfig,
+    api: Api,
+    signaling: Signaling,
+    userId: string,
+    store: Storage | null = pageStorage(),
+  ) {
     this.cfg = cfg;
     this.api = api;
     this.signaling = signaling;
     this.userId = userId;
+    this.store = store;
+    const saved = store === null ? null : readSaved(store, userId);
+    if (saved !== null) this.restoreSaved(saved);
+    this.written = this.serialize();
   }
 
   get snapshot(): WorkspaceView {
@@ -104,19 +183,21 @@ export class Workspace {
 
   private update(v: Partial<WorkspaceView>): void {
     this.view = { ...this.view, ...v };
+    this.save();
     for (const fn of this.listeners) fn();
+    this.wake();
   }
 
-  /** Opens a resource in a new tab (or focuses its tab) and shows it in the
-   * focused pane. Rejects with an AbortError if the workspace is closed (a
-   * sign-out) before the resource is framed. */
+  /** Opens a resource in a new tab (or shows its tab) in the focused pane.
+   * Rejects with an AbortError if the workspace is closed (a sign-out)
+   * before the resource is framed. */
   open(
     machineId: string,
     machineAlias: string,
     resource: InventoryItem,
     transport: Transport = 'auto',
   ): Promise<string> {
-    const existing = this.view.tabs.find((t) => t.resource.ref.id === resource.ref.id);
+    const existing = this.tabOf(resource.ref.id);
     if (existing) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
@@ -131,62 +212,127 @@ export class Workspace {
     return p;
   }
 
+  /**
+   * Opens `resource` in a new tab next to `tabId`, in that tab's pane, even
+   * if it has a tab already: another tab onto the same app (its own frame
+   * and connection), or a new terminal beside one. A second call for the
+   * same tab while one waits is that one.
+   */
+  beside(tabId: string, machineId: string, machineAlias: string, resource: InventoryItem): Promise<string> {
+    const inFlight = this.besides.get(tabId);
+    if (inFlight) return inFlight;
+    const pane = this.view.panes.indexOf(tabId);
+    if (pane === 0 || pane === 1) this.setFocus(pane);
+    const p = this.openNew(machineId, machineAlias, resource, 'auto', tabId).finally(() =>
+      this.besides.delete(tabId),
+    );
+    this.besides.set(tabId, p);
+    return p;
+  }
+
+  /** The tab to show for a resource: one in the focused pane, then one in
+   * the other, then the first. */
+  private tabOf(resourceId: string): Tab | undefined {
+    const v = this.view;
+    const on = v.tabs.filter((t) => t.ref.id === resourceId);
+    const other = v.focus === 0 ? 1 : 0;
+    return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
+  }
+
   private async openNew(
     machineId: string,
     machineAlias: string,
     resource: InventoryItem,
     transport: Transport,
+    after?: string,
   ): Promise<string> {
+    const framed = await this.frame(machineId, resource, transport);
+    // Never: an open always wants its frame.
+    if (framed === null) throw new DOMException('the open was given up', 'AbortError');
+    const id = `tab-${++this.seq}`;
+    const tab: FramedTab = {
+      id,
+      seq: this.seq,
+      machineId,
+      machineAlias,
+      ref: resource.ref,
+      label: resource.label,
+      idle: null,
+      item: resource,
+      ...framed,
+    };
+    const tabs = [...this.view.tabs];
+    const at = after === undefined ? -1 : tabs.findIndex((t) => t.id === after);
+    tabs.splice(at < 0 ? tabs.length : at + 1, 0, tab);
+    this.update({ tabs });
+    this.show(id);
+    return id;
+  }
+
+  /**
+   * Makes a resource's frame and connection, the lem-frames lock held.
+   * Null if `wanted` says no once the lock is held (the tab closed
+   * meanwhile). Throws an AbortError if the workspace was closed.
+   */
+  private async frame(
+    machineId: string,
+    resource: InventoryItem,
+    transport: Transport,
+    wanted: () => boolean = () => true,
+  ): Promise<{ conn: ResourceConnection; host: FrameHost } | null> {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
     const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
     const core = resource.ref.kind === 'app' ? await originCore(ids) : null;
     if (this.signal.aborted) throw closed();
-    // The lem-frames lock first: a clear under way (it holds the lock
-    // exclusively, one origin at a time) ends before this origin is taken off
-    // the pending list and framed, and none starts while it is held (review
-    // signout-clear-1, S1).
-    this.update({ waiting: this.view.waiting + 1 });
+    this.framing++;
     try {
-      await this.holdLock();
+      // The lem-frames lock first: a clear under way (it holds the lock
+      // exclusively, one origin at a time) ends before this origin is taken
+      // off the pending list and framed, and none starts while it is held
+      // (review signout-clear-1, S1).
+      this.update({ waiting: this.view.waiting + 1 });
+      try {
+        await this.holdLock();
+      } finally {
+        this.update({ waiting: this.view.waiting - 1 });
+      }
+      // Signed out while it waited (here or in another tab): sign-out has
+      // already moved the recorded origins to pending, so recording,
+      // un-pending or framing this one now would leave its data behind,
+      // untold (review signout-clear-2, M1).
+      if (this.signal.aborted) {
+        if (this.view.tabs.length === 0) this.dropLock();
+        throw closed();
+      }
+      if (!wanted()) return null;
+      if (core !== null) {
+        // Recorded before the frame exists, so sign-out clears it. Nothing is
+        // awaited from the check above to the frame.
+        const entry = { user_id: this.userId, core };
+        recordOrigin(localStorage, entry);
+        // Opened again by its own user: its data is theirs, no longer pending.
+        unpend(localStorage, entry);
+      }
+      const kind = resource.ref.kind;
+      const host = new FrameHost(kind, origin, `${kind === 'app' ? 'App' : 'Terminal'}: ${resource.label}`);
+      const conn = new ResourceConnection({
+        cpOrigin: this.cfg.cpOrigin,
+        build: this.cfg.build,
+        userId: this.userId,
+        machineId,
+        resource,
+        api: this.api,
+        signaling: this.signaling,
+        host,
+        limiter: this.limiter,
+        transport,
+      });
+      return { conn, host };
     } finally {
-      this.update({ waiting: this.view.waiting - 1 });
+      this.framing--;
     }
-    // Signed out while it waited (here or in another tab): sign-out has
-    // already moved the recorded origins to pending, so recording, un-pending
-    // or framing this one now would leave its data behind, untold (review
-    // signout-clear-2, M1).
-    if (this.signal.aborted) {
-      if (this.view.tabs.length === 0) this.dropLock();
-      throw closed();
-    }
-    if (core !== null) {
-      // Recorded before the frame exists, so sign-out clears it. Nothing is
-      // awaited from the check above to the frame.
-      const entry = { user_id: this.userId, core };
-      recordOrigin(localStorage, entry);
-      // Opened again by its own user: its data is theirs, no longer pending.
-      unpend(localStorage, entry);
-    }
-    const kind = resource.ref.kind;
-    const host = new FrameHost(kind, origin, `${kind === 'app' ? 'App' : 'Terminal'}: ${resource.label}`);
-    const conn = new ResourceConnection({
-      cpOrigin: this.cfg.cpOrigin,
-      build: this.cfg.build,
-      userId: this.userId,
-      machineId,
-      resource,
-      api: this.api,
-      signaling: this.signaling,
-      host,
-      limiter: this.limiter,
-      transport,
-    });
-    const id = `tab-${++this.seq}`;
-    this.update({ tabs: [...this.view.tabs, { id, machineId, machineAlias, resource, conn, host }] });
-    this.show(id);
-    return id;
   }
 
   show(tabId: string): void {
@@ -238,21 +384,188 @@ export class Workspace {
     this.setLayout(nextLayout(this.view.layout));
   }
 
+  /** Shows or hides the resources rail. */
+  setRail(rail: boolean): void {
+    if (rail !== this.view.rail) this.update({ rail });
+  }
+
+  /** Whether the workspace page is shown: kept tabs connect only then. */
+  setShown(shown: boolean): void {
+    this.shown = shown;
+    this.wake();
+  }
+
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {
     const tab = this.view.tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    tab.conn.close(reason);
+    tab.conn?.close(reason);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
     const panes = this.view.panes.map((p) => (p === tabId ? null : p)) as [string | null, string | null];
     this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full });
-    if (tabs.length === 0) this.dropLock();
+    if (!this.hasFrames()) this.dropLock();
   }
 
-  /** Sign-out: every frame goes, then the lock. */
+  /** Sign-out: every frame goes, then the lock. Nothing is written after. */
   closeAll(): void {
     this.ended.abort();
     for (const t of [...this.view.tabs]) this.close(t.id, 'signout');
     this.dropLock();
+  }
+
+  /**
+   * Reconciles the kept tabs not framed yet with the inventory: one whose
+   * machine is gone or removed, or whose resource is no longer listed or can
+   * no longer be opened (a terminal that ended, an app deleted), is closed;
+   * one whose machine is offline waits for it ('offline'); one confirmed
+   * becomes 'ready', with the resource as listed. Framed tabs are left as
+   * they are (a direct connection outlives its machine's control channel);
+   * every tab takes its machine's alias and its resource's name as listed.
+   */
+  reconcile(inv: InventoryState): void {
+    if (inv.machines.state !== 'ok' || this.signal.aborted) return;
+    const machines = inv.machines.value;
+    const gone: string[] = [];
+    let changed = false;
+    const tabs = this.view.tabs.map((t): Tab => {
+      const m = machines.find((x) => x.machine_id === t.machineId);
+      const list = inv.resources[t.machineId];
+      const listed =
+        list?.state === 'ok'
+          ? list.value.resources.find((r) => r.ref.id === t.ref.id && r.ref.kind === t.ref.kind)
+          : undefined;
+      const names = { machineAlias: m?.alias ?? t.machineAlias, label: listed?.label ?? t.label };
+      let next: Tab;
+      if (t.idle === null) next = { ...t, ...names };
+      else if (m === undefined || m.status !== 'active') {
+        gone.push(t.id);
+        return t;
+      } else if (!m.online) next = { ...t, ...names, idle: 'offline' };
+      else if (list === undefined || list.state === 'loading')
+        next = { ...t, ...names, idle: t.idle === 'offline' ? 'unchecked' : t.idle };
+      else if (list.state === 'error') next = { ...t, ...names, idle: 'unknown' };
+      else if (listed === undefined || !canOpen(m, listed)) {
+        gone.push(t.id);
+        return t;
+      } else next = { ...t, ...names, idle: 'ready', item: listed };
+      if (
+        next.machineAlias === t.machineAlias &&
+        next.label === t.label &&
+        next.idle === t.idle &&
+        next.item === t.item
+      )
+        return t;
+      changed = true;
+      return next;
+    });
+    if (changed) this.update({ tabs });
+    for (const id of gone) this.close(id);
+  }
+
+  /** Frames the kept tabs that are ready and shown in a pane, while the
+   * workspace page is shown. */
+  private wake(): void {
+    if (!this.shown || this.signal.aborted) return;
+    const v = this.view;
+    const shownIds = v.full !== null ? [v.full] : v.layout === 'single' ? [v.panes[0]] : v.panes;
+    for (const id of shownIds) {
+      const t = v.tabs.find((x) => x.id === id);
+      if (t !== undefined && t.idle === 'ready' && !this.activating.has(t.id)) void this.activate(t);
+    }
+  }
+
+  private async activate(t: IdleTab): Promise<void> {
+    const item = t.item;
+    if (item === null) return;
+    this.activating.add(t.id);
+    try {
+      const framed = await this.frame(t.machineId, item, 'auto', () =>
+        this.view.tabs.some((x) => x.id === t.id),
+      );
+      const now = this.view.tabs.find((x) => x.id === t.id);
+      if (framed === null || now === undefined || now.idle === null) {
+        // Closed as it was framed: the frame was never mounted.
+        framed?.conn.close('user');
+        if (!this.hasFrames()) this.dropLock();
+        return;
+      }
+      const tab: FramedTab = { ...now, idle: null, item, ...framed };
+      this.update({ tabs: this.view.tabs.map((x) => (x.id === t.id ? tab : x)) });
+    } catch {
+      // Signed out meanwhile: closeAll has removed the tab.
+    } finally {
+      this.activating.delete(t.id);
+    }
+  }
+
+  private hasFrames(): boolean {
+    return this.framing > 0 || this.view.tabs.some((t) => t.idle === null);
+  }
+
+  private restoreSaved(s: SavedWorkspace): void {
+    const tabs: IdleTab[] = s.tabs.map((k) => {
+      const seq = ++this.seq;
+      return {
+        id: `tab-${seq}`,
+        seq,
+        machineId: k.machine,
+        machineAlias: k.alias,
+        ref: k.kind === 'app' ? { kind: 'app', id: k.id } : { kind: 'terminal', id: k.id },
+        label: k.label,
+        idle: 'unchecked',
+        item: null,
+        conn: null,
+        host: null,
+      };
+    });
+    const pane = (i: number | null) => (i === null ? null : (tabs[i]?.id ?? null));
+    this.view = {
+      ...this.view,
+      tabs,
+      panes: [pane(s.panes[0]), pane(s.panes[1])],
+      layout: s.layout,
+      focus: s.focus,
+      rail: s.rail,
+    };
+  }
+
+  /** The kept value of the view (at most MAX_TABS tabs). */
+  private serialize(): string {
+    const v = this.view;
+    const kept = v.tabs.slice(0, MAX_TABS);
+    const index = (id: string | null) => {
+      const i = id === null ? -1 : kept.findIndex((t) => t.id === id);
+      return i < 0 ? null : i;
+    };
+    const saved: SavedWorkspace = {
+      v: 1,
+      tabs: kept.map((t) => ({
+        machine: t.machineId,
+        alias: t.machineAlias,
+        kind: t.ref.kind,
+        id: t.ref.id,
+        label: t.label,
+      })),
+      panes: [index(v.panes[0]), v.layout === 'single' ? null : index(v.panes[1])],
+      layout: v.layout,
+      focus: v.focus,
+      rail: v.rail,
+    };
+    return JSON.stringify(saved);
+  }
+
+  /** Writes the view when it changed; never once the workspace is closed
+   * (sign-out removes what was written). Several dashboard tabs each write
+   * theirs: the last change wins, whole. */
+  private save(): void {
+    if (this.store === null || this.signal.aborted) return;
+    const text = this.serialize();
+    if (text === this.written) return;
+    try {
+      this.store.setItem(workspaceKey(this.userId), text);
+      this.written = text;
+    } catch {
+      // Not kept (storage full or refused); this page still follows it.
+    }
   }
 
   /** Resolves once the shared lock is held (at once if it already is). */

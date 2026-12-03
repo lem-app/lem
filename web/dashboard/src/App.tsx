@@ -32,6 +32,7 @@ import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
 import { navigate } from '@/lib/router';
+import { forgetWorkspaces } from '@/runtime/persist';
 import { Workspace } from '@/runtime/workspace';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
@@ -272,6 +273,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       if (e.data !== 'signout') return;
       workspace.current?.closeAll();
       workspace.current = null;
+      // Whatever this tab wrote before it heard: the kept workspace goes.
+      forgetWorkspaces(localStorage);
       if (live) setBoot({ state: 'signed-out' });
     };
     // Pending clears run once D is interactive, never ahead of it: an
@@ -304,6 +307,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
+      // Another user's kept workspace is removed; this user's is restored.
+      forgetWorkspaces(localStorage, session.user.id);
       workspace.current = new Workspace(cfg, api, signaling, session.user.id);
       sessionId.current = session.session_id ?? null;
       const notices = new NoticesStore(api, {

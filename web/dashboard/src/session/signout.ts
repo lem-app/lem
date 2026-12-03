@@ -33,14 +33,15 @@
  *                   long as it stays open, the user told what is left
  *                   (keepClearing); never by logging anyone out.
  *
- * In order: the logout marker; the recorded origins become pending clears;
- * POST /auth/logout with keepalive (the session is revoked even if the tab
+ * In order: the logout marker; the recorded origins become pending clears,
+ * and the kept workspaces (runtime/persist.ts) are removed; POST /auth/logout with keepalive (the session is revoked even if the tab
  * closes 100 ms later, O-15b); only then the broadcast, so every tab removes
  * its frames and releases the lem-frames lock; this tab waits up to 3 s for
  * the exclusive lock; each pending origin is cleared through /__bb/clear.
  */
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
+import { forgetWorkspaces } from '@/runtime/persist';
 import { appOrigin, readOrigins, writeOrigins, type OriginEntry } from './origins';
 
 export const SESSION_CHANNEL = 'lem-session';
@@ -205,11 +206,15 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   for (const e of readOrigins(deps.storage)) if (!pending.some((p) => same(p, e))) pending.push(e);
   writeOrigins(deps.storage, pending, CLEAR_KEY);
   writeOrigins(deps.storage, []);
+  // The kept workspace goes with the rest: at once, and again at the end,
+  // after any write another tab made before it heard the broadcast.
+  forgetWorkspaces(deps.storage);
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
+  forgetWorkspaces(deps.storage);
   return sent;
 }
 
@@ -435,6 +440,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   const outcome = await sendPendingLogout(deps);
   const signedOut = outcome.kind === 'done' || outcome.kind === 'pending' || outcome.kind === 'gave-up';
   if (signedOut) {
+    forgetWorkspaces(deps.storage);
     deps.broadcast();
     deps.teardownLocal();
   }

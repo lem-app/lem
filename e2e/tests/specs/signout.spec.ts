@@ -79,6 +79,8 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
 type Page = import('@playwright/test').Page;
 type Frame = import('@playwright/test').Frame;
 const keysOf = (p: Page) => p.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS);
+/** The kept workspaces (web/dashboard runtime/persist.ts) in D's localStorage. */
+const keptWorkspaces = (p: Page) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.')));
 const isEmpty = (s: object) => JSON.stringify(s) === JSON.stringify(empty);
 
 /** T1 signed in with the app open and planted; T2 a second tab with it open. */
@@ -110,6 +112,7 @@ async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
  * pending), and within 5 s, with T2 still open, the origin holds nothing. */
 async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<void> {
   expect(await keysOf(t1), `${SECURE} the sign-out's own clear left the app origin pending`).toEqual([null, null, null]);
+  expect(await keptWorkspaces(t1), `${SECURE} the sign-out left the workspace`).toEqual([]);
   await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
   expect(t2.isClosed()).toBe(false);
 }
