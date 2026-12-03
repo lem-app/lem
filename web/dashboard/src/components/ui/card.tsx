@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Card, Input, Label, Select, Badge, Alert and Skeleton
+// shadcn/ui's Card, Input, Label, FieldError, Select, Badge, Alert and Skeleton
 // (new-york style), in Lem's brand tokens (index.css).
 
 import { cva, type VariantProps } from 'class-variance-authority';
@@ -50,7 +50,7 @@ export function CardContent({ className, ...props }: ComponentProps<'div'>) {
 }
 
 const field =
-  'w-full rounded-lg border border-input bg-surface px-3 text-sm text-foreground shadow-[inset_0_1px_1px_rgba(12,12,12,0.03)] transition-colors placeholder:text-muted-foreground/70 focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
+  'w-full rounded-lg border border-input bg-surface px-3 text-sm text-foreground shadow-[inset_0_1px_1px_rgba(12,12,12,0.03)] transition-colors placeholder:text-muted-foreground/70 focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 aria-invalid:border-red-300';
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input className={cn('flex h-9 py-1', field, className)} {...props} />;
@@ -67,6 +67,12 @@ export function Label({ className, ...props }: ComponentProps<'label'>) {
       {...props}
     />
   );
+}
+
+/** What is wrong with a field, under it. The field points to it
+ * (aria-describedby) and is marked aria-invalid. */
+export function FieldError({ className, ...props }: ComponentProps<'p'>) {
+  return <p className={cn('text-xs leading-snug text-red-700', className)} {...props} />;
 }
 
 const badgeVariants = cva(
