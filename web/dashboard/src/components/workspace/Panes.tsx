@@ -95,7 +95,8 @@ export function PaneHead({ tab, onFull }: { tab: Tab; onFull: () => void }) {
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="truncate">
           <span className="font-medium">{label}</span>
-          <span className="text-muted-foreground"> on {tab.machineAlias}</span>
+          {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
+          <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
         </span>
       </span>
       <button

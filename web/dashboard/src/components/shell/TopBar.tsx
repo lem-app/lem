@@ -36,7 +36,7 @@ import {
   SquareTerminal,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
 import { LemLogo } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -113,8 +113,19 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
       {label}
     </NavLink>
   );
+  // The strip scrolls sideways: the current page's link is kept in view.
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [route.name]);
   return (
-    <nav className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden" aria-label="Main">
+    <nav
+      ref={strip}
+      className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden"
+      aria-label="Main"
+    >
       {item('/', route.name === 'home', House, 'Home')}
       {item('/apps', route.name === 'apps', AppWindow, 'Apps')}
       {item('/terminals', route.name === 'terminals', SquareTerminal, 'Terminals')}

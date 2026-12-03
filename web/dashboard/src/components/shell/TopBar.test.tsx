@@ -84,3 +84,26 @@ describe('the Security activity button', () => {
     expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(1);
   });
 });
+
+describe('the navigation strip (below md)', () => {
+  it("scrolls the current page's link into view", () => {
+    // jsdom has no scrollIntoView: one that records what it was called on.
+    const seen: string[] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value(this: Element) {
+        seen.push(this.textContent ?? '');
+      },
+    });
+    try {
+      renderSignedIn(<TopBar route={{ name: 'settings' }} open={0} />, {
+        api: { machines: async () => ({ machines: [] }) },
+      });
+      expect(seen).toEqual(['Settings']);
+    } finally {
+      if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+      else delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+});

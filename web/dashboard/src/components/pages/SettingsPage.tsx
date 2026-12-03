@@ -107,7 +107,8 @@ export function SettingsPage() {
           >
             {initials(user.name)}
           </span>
-          <dl className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm">
+          {/* At least 12rem: on a phone the button wraps below, not the details beside it. */}
+          <dl className="flex min-w-48 flex-1 flex-col gap-0.5 text-sm">
             <dt className="sr-only">Name</dt>
             <dd className="truncate font-medium">{user.name}</dd>
             {user.email !== undefined && (
