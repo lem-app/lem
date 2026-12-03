@@ -15,85 +15,95 @@
 
 /** Home (/): what to pick up, the apps, the machines (spec §2 "Home"). */
 
-import { ArrowRight, Plus } from 'lucide-react';
-import { useId, type ReactNode } from 'react';
+import { Plus } from 'lucide-react';
+import type { TerminalItem } from '@/api/types';
 import { PageHeader } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
-import { useInventory } from '@/lib/inventory';
+import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 import { ResourceList } from './ResourceList';
+import { Section, SeeAll } from './Section';
 import { Unreadable } from './Unreadable';
 
-/** A titled part of a page, with an action at the right. */
-export function Section({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section className="flex flex-col gap-3" aria-labelledby={id}>
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <h2 id={id} className="text-base font-semibold tracking-tight">
-          {title}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
+/** How many cards Continue working and Your apps show. */
+export const HOME_CARDS = 3;
 
-function SeeAll({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <Button size="sm" variant="ghost" onClick={() => navigate(to)}>
-      {children}
-      <ArrowRight aria-hidden="true" />
-    </Button>
-  );
+/** Most recently attached first (never attached last), then the most
+ * recently changed. */
+export function recentTerminals(
+  terminals: readonly InventoryEntry<TerminalItem>[],
+  n = HOME_CARDS,
+): InventoryEntry<TerminalItem>[] {
+  return [...terminals]
+    .sort(
+      (a, b) =>
+        (b.item.last_attached_at ?? -1) - (a.item.last_attached_at ?? -1) ||
+        b.item.updated_at - a.item.updated_at,
+    )
+    .slice(0, n);
 }
 
 export function HomePage() {
   const inv = useInventory();
+  const dialogs = useDialogs();
   const none = inv.machines.state === 'ok' && inv.machines.value.length === 0;
-  // Most recently attached first; then the newest.
-  const recent = [...inv.terminals]
-    .sort(
-      (a, b) =>
-        (b.item.last_attached_at ?? 0) - (a.item.last_attached_at ?? 0) ||
-        b.item.created_at - a.item.created_at,
-    )
-    .slice(0, 3);
+  const failed = inv.machines.state === 'error';
+  const machinesSection = (
+    <Section
+      title="Your machines"
+      action={
+        !failed && (
+          <Button size="sm" variant="outline" onClick={() => navigate('/enroll')}>
+            <Plus aria-hidden="true" />
+            Add machine
+          </Button>
+        )
+      }
+    >
+      <MachinesSection />
+    </Section>
+  );
   return (
     <div className="flex flex-col gap-8">
       <PageHeader title="Your environment" description="Open your apps or pick up where you left off." />
       {none ? (
         <AddFirstMachine />
+      ) : failed ? (
+        machinesSection
       ) : (
         <>
           <Unreadable />
           <Section title="Continue working" action={<SeeAll to="/workbench">Open workbench</SeeAll>}>
-            <ResourceList label="Terminals" entries={recent} empty="No terminals yet." />
+            <ResourceList
+              label="Terminals"
+              entries={recentTerminals(inv.terminals)}
+              loading={inv.loading}
+              empty="No terminals yet."
+              emptyAction={
+                <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
+                  <Plus aria-hidden="true" />
+                  New terminal
+                </Button>
+              }
+            />
           </Section>
           <Section title="Your apps" action={<SeeAll to="/apps">View all</SeeAll>}>
-            <ResourceList label="Apps" entries={inv.apps.slice(0, 3)} empty="No apps connected yet." />
+            <ResourceList
+              label="Apps"
+              entries={inv.apps.slice(0, HOME_CARDS)}
+              loading={inv.loading}
+              empty="No apps connected yet."
+              emptyAction={
+                <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'app' })}>
+                  <Plus aria-hidden="true" />
+                  Connect app
+                </Button>
+              }
+            />
           </Section>
-          <Section
-            title="Your machines"
-            action={
-              <Button size="sm" variant="outline" onClick={() => navigate('/enroll')}>
-                <Plus aria-hidden="true" />
-                Add machine
-              </Button>
-            }
-          >
-            <MachinesSection />
-          </Section>
+          {machinesSection}
         </>
       )}
     </div>
