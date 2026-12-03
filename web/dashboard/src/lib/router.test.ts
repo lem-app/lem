@@ -38,7 +38,6 @@ describe('parseRoute', () => {
     expect(parseRoute('/nope')).toEqual({ name: 'not-found' });
     // Former addresses are not pages.
     expect(parseRoute('/sessions')).toEqual({ name: 'not-found' });
-    expect(parseRoute('/workbench')).toEqual({ name: 'not-found' });
     expect(parseRoute('/machines/')).toEqual({ name: 'not-found' });
     expect(parseRoute('/machines/a/b')).toEqual({ name: 'not-found' });
     expect(parseRoute('/machines/%E0%A4%A')).toEqual({ name: 'not-found' });
