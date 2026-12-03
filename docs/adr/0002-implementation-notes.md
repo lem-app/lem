@@ -1214,3 +1214,32 @@ types, generated vectors and catalogue together.
       that connection before any check runs (about 300 ms, with or without the dashboard's
       machine check), so it guards the host, not the dashboard; the vitest `[secure]` test is
       the guard of the dashboard's check. The harness gains `stop control` and `start control`.
+
+## O. Machine names (amended 2026-12-03)
+
+- **O1. Renaming.** `POST /v1/machines/{machine_id}/rename`, body `machine.rename.request`
+  `{alias}`, answers 204. A cookie route (exact Origin, `Lem-User`), owner only
+  (`authz.MachineRename`, needs an active machine): another account's machine, an unknown one and
+  a removed one all get the same `not_found`. No step-up: a name grants nothing. The alias is the
+  control plane's: the engine never learns it (no enrollment or session message carries it), so a
+  machine is renamed whether or not it is online, and nothing is sent to it.
+- **O2. One name per machine.** No two of a tenant's active machines share an alias, compared with
+  outer white space trimmed and Unicode simple case folding (`store.SameAlias`), the engine's rule
+  for resource names (ADR-0004 implementation notes, H1). A new machine approved but not yet
+  confirmed holds its alias too. A rename to a held alias is 409 `alias_taken` and changes nothing;
+  the machine's own alias, recased, is not held. Approval of a new machine is held to the same rule
+  (409 `alias_taken`; a blank alias is now `bad_request`); a replacement keeps the alias of the
+  machine it replaces, unchecked. A removed machine holds no name. Existing duplicates are left
+  alone. The check and the write are one write transaction (`_txlock=immediate`), so two renames
+  or approvals of one alias never both succeed; there is no unique index, since case folding is
+  not SQLite's and old duplicates must still load.
+- **O3. The audit.** A rename records `machine.renamed` with the actor, session, address, and the
+  old and new alias (`audit_events.previous_alias`, `alias`): the one exception to "no user text in
+  the audit", as a name is what the user reads in the notices. Renaming to the same alias records
+  nothing.
+- **O4. Notices keep the name at the time (migration 11).** The machine notices (ADR-0007 §3.4)
+  read the machine's alias as it was at the confirmation: migration 11 adds `audit_events.alias`,
+  filled from the machine row for every existing confirmation (`machine.enrolled`,
+  `machine.key_replaced`), and each new confirmation records it. Renamed since, a notice carries
+  `current_alias` too, and the dashboard says "Machine studio (now workstation) approved …": a
+  rename never makes a notice read as another machine's.
