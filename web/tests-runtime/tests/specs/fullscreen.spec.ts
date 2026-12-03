@@ -20,12 +20,10 @@
 // the browser can (Chromium). Screenshots land in results/screens/.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, contentFrame, go, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, contentFrame, go, hostLog, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 const SHOTS = './results/screens';
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
-
-const workspace = (page: Page) => page.getByRole('region', { name: 'Workspace' });
 
 /** As on iPhone Safari: no element fullscreen, so full screen is the page's alone. */
 async function noElementFullscreen(page: Page): Promise<void> {

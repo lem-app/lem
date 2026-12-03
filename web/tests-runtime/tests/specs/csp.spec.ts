@@ -16,8 +16,8 @@
 // ADR-0003 O-14: the alpha flow makes no CSP violation and no request off the
 // topology; an injected inline script does not run in the dashboard.
 
-import { expect, test } from '@playwright/test';
-import { RES, SECURE, contentFrame, open, resourceFrame, signIn, watchCsp } from '../lib/rt.ts';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { RES, SECURE, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
 
 test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
@@ -52,4 +52,73 @@ test('O-14: no CSP violation, no external request; injected inline script does n
   expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), `${SECURE} inline script ran`).toBeUndefined();
   // The collector sees what the policy refused: it would have seen a violation above.
   expect(violations.some((v) => v.directive === 'script-src-attr' || v.directive === 'script-src')).toBe(true);
+});
+
+/** The dashboard document's <style> elements, but Playwright's own probe
+ * (rt.ts, watchCsp: WebKit's injected script adds one, which D refuses). */
+async function styleElements(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('style')].map((e) => e.outerHTML.slice(0, 120)).filter((h) => h !== '<style>body {}</style>'),
+  );
+}
+
+// The dashboard's dialogs are native <dialog> elements: nothing they mount
+// may inject a <style> element or a style attribute through markup, which
+// D's style-src 'self' refuses (docs/design/dashboard-workspace.md §1).
+test('O-14: every dialog opens with no CSP violation and no style element in the dashboard', async ({ page, context }) => {
+  const violations = await watchCsp(context);
+  await signIn(page);
+  await open(page, RES.termA);
+  const header = page.getByRole('banner');
+  const seen: string[] = [];
+  /** Opens a dialog, checks the document, and closes it with Escape. */
+  async function check(name: string, opener: () => Promise<void>, role: 'dialog' | 'alertdialog' = 'dialog'): Promise<Locator> {
+    await opener();
+    const d = page.getByRole(role, { name, exact: true });
+    await expect(d).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await styleElements(page), `${SECURE} a style element in the dashboard with ${role} "${name}" open`).toEqual([]);
+    expect(violations, `${SECURE} CSP violations with ${role} "${name}" open`).toEqual([]);
+    seen.push(name);
+    return d;
+  }
+  const escape = async (d: Locator) => {
+    await page.keyboard.press('Escape');
+    await expect(d).toBeHidden();
+  };
+
+  await escape(await check('Create', () => header.getByRole('button', { name: 'Create', exact: true }).click()));
+  await escape(
+    await check('New terminal', async () => {
+      await header.getByRole('button', { name: 'Create', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: /^New terminal/ }).click();
+    }),
+  );
+  await escape(
+    await check('Connect an app', async () => {
+      await header.getByRole('button', { name: 'Create', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: /^Connect an app/ }).click();
+    }),
+  );
+  await escape(await check('Connection', async () => void (await openConnection(page, RES.termA))));
+  const resource = await check(RES.termA.label, () =>
+    workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click(),
+  );
+  // Its confirm step, cancelled: nothing is stopped.
+  await resource.getByRole('button', { name: 'Stop terminal' }).click();
+  await expect(resource.getByRole('alertdialog', { name: `Stop ${RES.termA.label}` })).toBeVisible();
+  expect(await styleElements(page), `${SECURE} a style element with the stop question open`).toEqual([]);
+  await resource.getByRole('button', { name: 'Cancel' }).click();
+  await escape(resource);
+  const search = await check('Search', () => header.getByRole('button', { name: 'Search' }).click());
+  await search.getByRole('combobox', { name: 'Search' }).fill('app');
+  await expect(search.getByRole('option').first()).toBeVisible();
+  expect(await styleElements(page), `${SECURE} a style element with search results shown`).toEqual([]);
+  await escape(search);
+  await escape(await check('Security activity', () => header.getByRole('button', { name: /^Security activity/ }).click()));
+  await go(page, `/machines/${RES.termA.machine}`);
+  await escape(await check('Remove alpha', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
+  expect(seen).toHaveLength(8);
+  await page.waitForTimeout(500);
+  expect(violations, `${SECURE} CSP violations`).toEqual([]);
 });

@@ -19,7 +19,7 @@
 // without signing the next session out.
 
 import { expect, test } from '@playwright/test';
-import { D, RES, SECURE, U2, contentFrame, cpState, go, open, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
+import { D, RES, SECURE, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
@@ -336,13 +336,7 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
     // The load-time pass holds lem-frames on A2 (its refused clear takes 5 s):
     // the open waits, and says so.
-    await go(page, `/machines/${RES.a2.machine}`);
-    await page
-      .getByRole('list', { name: 'Apps' })
-      .getByRole('listitem')
-      .filter({ hasText: RES.a2.label })
-      .getByRole('button', { name: 'Open' })
-      .click();
+    await openFromMachine(page, RES.a2);
     await expect(page.getByRole('status').filter({ hasText: 'Waiting for sign-out clean-up' })).toBeVisible();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });

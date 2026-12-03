@@ -16,7 +16,7 @@
 // ADR-0003 §5: forged and foreign-origin messages (O-02, O-04, O-05, O-06).
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, SECURE, U1, contentFrame, cpState, hostLog, open, originOf, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, U1, contentFrame, cpState, hostLog, open, originOf, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
@@ -33,10 +33,6 @@ async function slowCertificate(f: Frame): Promise<void> {
 
 async function forgedPermitRequests(): Promise<number> {
   return (await cpState()).connections.filter((c) => c.fp_b === FORGED).length;
-}
-
-async function reconnect(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /^Reconnect/ }).click();
 }
 
 /** A frame D did not make, on A1's origin, as a D hook: what it answers. */
@@ -105,7 +101,7 @@ test('O-04: F->D messages from app content (right origin, wrong source) change n
     const msgs = [{ v: 1, t: 'fp', fp_b: fp }, { v: 1, t: 'ready', build: '000000000000' }];
     setInterval(() => msgs.forEach((m) => top?.postMessage(m, '*')), 50);
   }, FORGED);
-  await reconnect(page);
+  await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
@@ -121,7 +117,7 @@ test('O-04: F->D messages from a frame navigated to a foreign origin (right sour
     f.src = 'https://evil.u.lem.test/forge-dash.html';
   }, a1);
   await expect.poll(() => page.frames().some((f) => f.url().startsWith('https://evil.u.lem.test/'))).toBe(true);
-  await reconnect(page);
+  await reconnect(page, RES.a1);
   await page.waitForTimeout(4000);
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
@@ -139,7 +135,7 @@ test('O-04: F->D messages from a popup the content opened change nothing', async
     i.contentWindow?.open('https://evil.test/forge-dash.html');
   });
   await (await popup).waitForLoadState();
-  await reconnect(page);
+  await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
@@ -171,7 +167,7 @@ test('O-04: F->D messages from another app (wrong source, wrong origin) change n
     const msgs = [{ v: 1, t: 'fp', fp_b: fp }, { v: 1, t: 'ready', build: '000000000000' }];
     setInterval(() => msgs.forEach((m) => window.top?.postMessage(m, '*')), 50);
   }, FORGED);
-  await reconnect(page);
+  await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });

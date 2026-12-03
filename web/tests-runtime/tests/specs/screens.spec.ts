@@ -13,50 +13,88 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Screenshots of the dashboard's screens and states, for design review. Not
-// a test: it asserts only what it needs to reach each state, and it is
-// skipped unless RT_SCREENS=1 (scripts/runtime-e2e.sh passes it through):
+// Screenshots of the dashboard's pages, dialogs and states, for design
+// review. Not a test: it asserts only what it needs to reach each state, and
+// it is skipped unless RT_SCREENS=1 (scripts/runtime-e2e.sh passes it
+// through):
 //
 //   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens
 //
-// The images land in web/tests-runtime/out/playwright/screens/. States the
-// fakes do not produce (an offline or removed machine, notices, the sign-in
-// list, failures) are API answers replaced in the page with page.route; the
-// connections themselves are real.
+// The images land in web/tests-runtime/out/playwright/screens/: each at
+// 1440x900 (-desktop) and 390x844 (-phone), the workspace also at 360x740
+// (-small). States the fakes do not produce (an offline or removed machine,
+// notices, the sign-in list, relay usage, failures) are API answers replaced
+// in the page with page.route; the connections themselves are real.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { D, RES, go, open, signIn, tab } from '../lib/rt.ts';
+import { D, RES, go, open, openConnection, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
 
 const OUT = './results/screens';
-const VIEWPORTS = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
+const VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  phone: { width: 390, height: 844 },
+  small: { width: 360, height: 740 },
+} as const;
+type Size = keyof typeof VIEWPORTS;
 
-/** Both widths, each a full-page image. */
-async function shot(page: Page, name: string, { full = true, phone = true } = {}): Promise<void> {
-  await page.setViewportSize(VIEWPORTS.desktop);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${OUT}/${name}-desktop.png`, fullPage: full });
-  if (!phone) return;
-  await page.setViewportSize(VIEWPORTS.phone);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${OUT}/${name}-phone.png`, fullPage: full });
+/** One image per size: the whole page (full), or the viewport (dialogs, the workspace). */
+async function shot(page: Page, name: string, { full = true, sizes = ['desktop', 'phone'] as Size[] } = {}): Promise<void> {
+  for (const size of sizes) {
+    await page.setViewportSize(VIEWPORTS[size]);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/${name}-${size}.png`, fullPage: full });
+  }
   await page.setViewportSize(VIEWPORTS.desktop);
 }
+const dialogShot = (page: Page, name: string) => shot(page, name, { full: false });
 
 const jsonBody = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: status < 300 ? 'application/json' : 'application/problem+json', body: JSON.stringify(body) });
 const unavailable = { type: 'about:blank', title: 'The control plane is unavailable', status: 503, code: 'unavailable' };
 
 const min = 60_000;
+const day = 24 * 60 * min;
 const MIXED = {
   machines: [
     { machine_id: 'm_alpha', alias: 'alpha', status: 'active', online: true, key_version: 1 },
     { machine_id: 'm_beta', alias: 'beta', status: 'active', online: false, key_version: 1, last_seen: Date.now() - 190 * min },
-    { machine_id: 'm_oldbox', alias: 'old-laptop', status: 'revoked', online: false, key_version: 2, last_seen: Date.now() - 9 * 24 * 60 * min },
+    { machine_id: 'm_oldbox', alias: 'old-laptop', status: 'revoked', online: false, key_version: 2, last_seen: Date.now() - 9 * day },
   ],
 };
+const NOTICES = [
+  { seq: 2, kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
+  { seq: 1, kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * day },
+];
+
+/** What the fake CP does not serve: the sign-ins (with the machine
+ * changes) and the relay usage, as the real control plane answers them. */
+async function securityAnswers(page: Page): Promise<void> {
+  await page.route(`${D}/v1/sessions`, (r) =>
+    jsonBody(r, 200, {
+      provider: 'Google',
+      sessions: [
+        { session_id: 'sd_AAAAAAAAAAAAAAAAAAAA', signed_in_at: Date.now() - 4 * min, network: '203.0.113.0/24', agent: 'Chrome on Linux', current: true },
+        { session_id: 'sd_BBBBBBBBBBBBBBBBBBBB', signed_in_at: Date.now() - 2 * day, network: '2001:db8:1::/48', agent: 'Safari on iOS', current: false },
+        { session_id: 'sd_CCCCCCCCCCCCCCCCCCCC', signed_in_at: Date.now() - 6 * day, current: false },
+      ],
+      machine_changes: NOTICES,
+    }),
+  );
+  await page.route(`${D}/v1/relay/usage`, (r) => jsonBody(r, 200, { used: 3.2e9, allowance: 10e9, resets_at: Date.now() + 21 * day }));
+}
+
+/** The machine notices on /v1/me (ADR-0007 §3.4). */
+async function withNotices(page: Page): Promise<void> {
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    const me = (await res.json()) as Record<string, unknown>;
+    me.notices = NOTICES;
+    await jsonBody(r, 200, me);
+  });
+}
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.desktop);
@@ -71,125 +109,184 @@ test('screens: signed out', async ({ page }) => {
   await shot(page, '01b-signed-out-enroll');
 });
 
-test('screens: machines', async ({ page }) => {
+test('screens: pages', async ({ page }) => {
+  await securityAnswers(page);
   await signIn(page);
   await expect(page.getByRole('list', { name: 'Machines' }).getByRole('listitem').filter({ hasText: 'beta' })).toContainText('nline');
-  await shot(page, '02-machines');
+  await page.waitForTimeout(500);
+  await shot(page, '02-home');
+
+  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [] }));
+  await page.reload();
+  await expect(page.getByText('Add your first machine')).toBeVisible();
+  await shot(page, '03-home-empty');
+  await page.unroute(`${D}/v1/machines`);
+
+  await withNotices(page);
+  await page.reload();
+  await expect(page.getByTestId('machine-notices')).toContainText('2 machine changes');
+  await shot(page, '04-home-notices');
+  await page.unroute(`${D}/v1/me`);
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+
+  await go(page, '/apps');
+  await expect(page.getByRole('list', { name: 'Apps' })).toBeVisible();
+  await shot(page, '05-apps');
+  await go(page, '/terminals');
+  await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+  await shot(page, '06-terminals');
+  await go(page, '/machines');
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  await shot(page, '07-machines');
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await page.reload();
   await expect(page.getByText('old-laptop')).toBeVisible();
-  await shot(page, '03-machines-mixed');
-
+  await shot(page, '08-machines-mixed');
   await page.unroute(`${D}/v1/machines`);
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [] }));
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-  await page.waitForTimeout(500);
-  await shot(page, '04-machines-empty');
 
-  await page.unroute(`${D}/v1/machines`);
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 503, unavailable));
   await page.reload();
-  await expect(page.getByText('unavailable')).toBeVisible();
-  await shot(page, '05-machines-error', { phone: false });
+  await expect(page.getByText('unavailable').first()).toBeVisible();
+  await shot(page, '08b-machines-error', { sizes: ['desktop'] });
   await page.unroute(`${D}/v1/machines`);
 
-  // The machine banner (ADR-0007 §3.4), one line.
-  await page.route(`${D}/v1/me`, async (r) => {
-    const res = await r.fetch();
-    const me = (await res.json()) as Record<string, unknown>;
-    me.notices = [
-      { seq: 2, kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
-      { seq: 1, kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * 24 * 60 * min },
-    ];
-    await jsonBody(r, 200, me);
-  });
   await page.reload();
-  await expect(page.getByTestId('machine-notices')).toContainText('2 machine changes');
-  await shot(page, '06-machines-notices');
-  await page.unroute(`${D}/v1/me`);
-
-  await go(page, '/nothing-here');
-  await page.waitForTimeout(300);
-  await shot(page, '07-not-found', { phone: false });
-});
-
-test('screens: a machine', async ({ page }) => {
-  await signIn(page);
   await go(page, '/machines/m_alpha');
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
-  await shot(page, '08-machine');
-
-  // A port served by another user: the approval (fakecp answers port 9999 so).
-  await page.getByLabel('App name').fill('ollama');
-  await page.getByLabel('Loopback port').fill('9999');
-  await page.getByRole('button', { name: 'Publish app' }).click();
-  await expect(page.getByRole('button', { name: 'Publish anyway' })).toBeVisible();
-  await shot(page, '09-machine-foreign-listener');
-  await page.getByRole('button', { name: 'Cancel' }).click();
-
-  await page.getByRole('button', { name: 'Remove machine' }).click();
-  await expect(page.getByRole('alertdialog')).toBeVisible();
-  await shot(page, '10-machine-remove-confirm');
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
-
-  // Stopping a terminal and deleting an app ask first; each is cancelled.
-  const terminals = page.getByRole('list', { name: 'Terminals' });
-  await terminals.getByRole('button', { name: 'Stop' }).first().click();
-  await expect(terminals.getByRole('alertdialog')).toBeVisible();
-  await shot(page, '10b-terminal-stop-confirm');
-  await page.keyboard.press('Escape');
-  const apps = page.getByRole('list', { name: 'Apps' });
-  await apps.getByRole('button', { name: 'Delete' }).first().click();
-  await expect(apps.getByRole('alertdialog')).toBeVisible();
-  await shot(page, '10c-app-delete-confirm');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [{ ...MIXED.machines[0], status: 'revoked' }, MIXED.machines[1]] }));
-  await page.reload();
-  await expect(page.getByText('was removed')).toBeVisible();
-  await shot(page, '11-machine-removed', { phone: false });
-  await page.unroute(`${D}/v1/machines`);
+  await shot(page, '09-machine');
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await go(page, '/machines/m_beta');
+  await page.reload();
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
-  await shot(page, '12-machine-offline', { phone: false });
+  await shot(page, '09b-machine-offline', { sizes: ['desktop'] });
+  await page.unroute(`${D}/v1/machines`);
+
+  await go(page, '/enroll');
+  await expect(page.getByLabel('Code')).toBeVisible();
+  await shot(page, '10-enroll-step1');
+
+  await go(page, '/settings');
+  await expect(page.getByRole('list', { name: 'Sessions' })).toBeVisible();
+  await shot(page, '11-settings');
+  await page.getByRole('button', { name: 'Sign out everywhere' }).click();
+  await expect(page.getByRole('alertdialog', { name: 'Sign out everywhere' })).toBeVisible();
+  await shot(page, '11b-settings-sign-out-everywhere', { sizes: ['desktop'] });
+
+  await go(page, '/nothing-here');
+  await page.waitForTimeout(300);
+  await shot(page, '12-not-found', { sizes: ['desktop'] });
+});
+
+test('screens: dialogs', async ({ page }) => {
+  await securityAnswers(page);
+  await withNotices(page);
+  await signIn(page);
+  await go(page, '/machines/m_alpha');
+  await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+  const header = page.getByRole('banner');
+  const escape = async () => {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+
+  await header.getByRole('button', { name: 'Create', exact: true }).click();
+  const create = page.getByRole('dialog', { name: 'Create' });
+  await expect(create).toBeVisible();
+  await dialogShot(page, '20-dialog-create');
+  await create.getByRole('button', { name: /^New terminal/ }).click();
+  await expect(page.getByRole('dialog', { name: 'New terminal' })).toBeVisible();
+  await dialogShot(page, '21-dialog-new-terminal');
+  await escape();
+
+  await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
+  const app = page.getByRole('dialog', { name: 'Connect an app' });
+  await expect(app).toBeVisible();
+  await dialogShot(page, '22-dialog-connect-app');
+  // A port served by another user: the approval step (the fake CP answers port 9999 so).
+  await app.getByLabel('Name', { exact: true }).fill('ollama');
+  await app.getByLabel('Loopback port').fill('9999');
+  await app.getByRole('button', { name: 'Connect and open' }).click();
+  await expect(app.getByRole('button', { name: 'Connect anyway' })).toBeVisible();
+  await dialogShot(page, '23-dialog-connect-app-approval');
+  await escape();
+
+  await page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `More: ${RES.termA.label}` }).first().click();
+  const resource = page.getByRole('dialog', { name: RES.termA.label });
+  await expect(resource.getByText('Terminal session')).toBeVisible();
+  await dialogShot(page, '24-dialog-resource');
+  await resource.getByRole('button', { name: 'Stop terminal' }).click();
+  await expect(resource.getByRole('alertdialog')).toBeVisible();
+  await dialogShot(page, '25-dialog-resource-confirm');
+  await resource.getByRole('button', { name: 'Cancel' }).click();
+  await escape();
+  await page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: `More: ${RES.a1.label}` }).click();
+  await expect(page.getByRole('dialog', { name: RES.a1.label }).getByText('Address')).toBeVisible();
+  await dialogShot(page, '24b-dialog-resource-app');
+  await escape();
+
+  await header.getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('dialog', { name: 'Search' });
+  await search.getByRole('combobox', { name: 'Search' }).fill('a');
+  await expect(search.getByRole('option').first()).toBeVisible();
+  await dialogShot(page, '26-dialog-search');
+  await escape();
+
+  await header.getByRole('button', { name: /^Security activity/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Security activity' })).toBeVisible();
+  await page.waitForTimeout(500);
+  await dialogShot(page, '27-dialog-security-activity');
+  await escape();
+
+  await page.getByRole('button', { name: 'Remove machine' }).click();
+  await expect(page.getByRole('alertdialog', { name: 'Remove alpha' })).toBeVisible();
+  await dialogShot(page, '28-dialog-remove-machine');
+  await page.keyboard.press('Escape');
 });
 
 test('screens: workspace', async ({ page }) => {
   await signIn(page);
   await go(page, '/workspace');
-  await page.waitForTimeout(300);
-  await shot(page, '13-workspace-empty', { phone: false });
+  await expect(page.getByText('Nothing open yet')).toBeVisible();
+  await shot(page, '30-workspace-empty', { full: false, sizes: ['desktop', 'phone', 'small'] });
 
   await open(page, RES.termA);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-path', 'direct');
   await page.waitForTimeout(1000);
-  await shot(page, '14-workspace-terminal-direct', { full: false });
+  await shot(page, '31-workspace-terminal-rail-open', { full: false, sizes: ['desktop', 'phone', 'small'] });
 
-  await page.getByRole('button', { name: 'Relay only' }).click();
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
-  await page.waitForTimeout(1000);
-  await shot(page, '15-workspace-terminal-relay', { full: false });
+  await openConnection(page, RES.termA);
+  await dialogShot(page, '32-dialog-connection');
+  await page.keyboard.press('Escape');
+
+  const rail = workspace(page).getByRole('button', { name: 'Resources', exact: true });
+  await rail.click();
+  await expect(rail).toHaveAttribute('aria-pressed', 'false');
+  await shot(page, '33-workspace-rail-closed', { full: false, sizes: ['desktop'] });
+  await rail.click();
 
   await open(page, RES.a1);
   await page.waitForTimeout(1000);
-  await shot(page, '16-workspace-app-open', { full: false });
+  await shot(page, '34-workspace-app', { full: false, sizes: ['desktop', 'phone', 'small'] });
 
-  await page.getByRole('button', { name: 'Split' }).click();
-  await page.waitForTimeout(500);
-  await shot(page, '17-workspace-split', { full: false, phone: false });
-  await page.getByRole('button', { name: /Single pane/ }).click();
+  await setLayout(page, 'split');
+  await workspace(page).getByRole('button', { name: /^Right pane/ }).click();
+  await tab(page, RES.termA).getByRole('button').first().click();
+  await page.waitForTimeout(800);
+  await shot(page, '35-workspace-split', { full: false, sizes: ['desktop'] });
+  await setLayout(page, 'stack');
+  await page.waitForTimeout(800);
+  await shot(page, '36-workspace-stack', { full: false, sizes: ['desktop'] });
+  await setLayout(page, 'single');
 
   // Connecting: the connection request never answers.
   await page.route(`${D}/v1/connections`, () => {});
   await open(page, RES.termB, { expectOpen: false });
   await expect(tab(page, RES.termB)).toHaveAttribute('data-status', /loading|connecting/);
   await page.waitForTimeout(500);
-  await shot(page, '18-workspace-connecting', { full: false });
+  await shot(page, '37-workspace-connecting', { full: false });
   await page.unroute(`${D}/v1/connections`);
 
   // Failed: the control plane refuses the connection.
@@ -197,66 +294,35 @@ test('screens: workspace', async ({ page }) => {
   await open(page, RES.a3, { expectOpen: false });
   await expect(tab(page, RES.a3)).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
   await page.waitForTimeout(500);
-  await shot(page, '19-workspace-failed', { full: false });
+  await shot(page, '38-workspace-failed', { full: false });
 });
 
 test('screens: enrollment', async ({ page }) => {
   // A sign-in older than the step-up window.
   await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=${encodeURIComponent('/enroll')}`);
   await expect(page.getByRole('link', { name: 'Confirm it is you' })).toBeVisible();
-  await shot(page, '20-enroll-step-up');
+  await shot(page, '40-enroll-step-up');
 
   await signIn(page, 'u1', '/enroll');
-  await expect(page.getByLabel('Code')).toBeVisible();
-  await shot(page, '21-enroll-code');
-
   await page.getByLabel('Code').fill('ZZZZ-ZZZZ');
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.waitForTimeout(800);
-  await shot(page, '22-enroll-code-error', { phone: false });
+  await shot(page, '41-enroll-code-error', { sizes: ['desktop'] });
 
   await page.getByLabel('Code').fill('BCDF-GHJK');
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByTestId('key-fingerprint')).toBeVisible();
-  await shot(page, '23-enroll-review');
+  await shot(page, '42-enroll-verify');
 
   await page.getByLabel('Name it').fill('new-box');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
-  await shot(page, '24-enroll-done');
+  await shot(page, '43-enroll-confirm');
 
   // The machine joins: the next poll of the list has it, online.
   const joined = { machine_id: 'm_newbox', alias: 'new-box', status: 'active', online: true, key_version: 1 };
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [...MIXED.machines, joined] }));
   await expect(page.getByText('new-box has joined and is online.')).toBeVisible();
-  await shot(page, '24b-enroll-connected');
+  await shot(page, '44-enroll-joined');
   await page.unroute(`${D}/v1/machines`);
-});
-
-test('screens: enrollment, an account with no email', async ({ page }) => {
-  await signIn(page, 'u2', '/enroll');
-  await page.getByLabel('Code').fill('BCDF-GHJK');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByTestId('key-fingerprint')).toBeVisible();
-  await shot(page, '25-enroll-review-no-email', { phone: false });
-});
-
-test('screens: sign-ins', async ({ page }) => {
-  await signIn(page);
-  await page.route(`${D}/v1/sessions`, (r) =>
-    jsonBody(r, 200, {
-      provider: 'Google',
-      sessions: [
-        { session_id: 'sd_AAAAAAAAAAAAAAAAAAAA', signed_in_at: Date.now() - 4 * min, network: '203.0.113.0/24', agent: 'Chrome on Linux', current: true },
-        { session_id: 'sd_BBBBBBBBBBBBBBBBBBBB', signed_in_at: Date.now() - 2 * 24 * 60 * min, network: '2001:db8:1::/48', agent: 'Safari on iOS', current: false },
-        { session_id: 'sd_CCCCCCCCCCCCCCCCCCCC', signed_in_at: Date.now() - 6 * 24 * 60 * min, current: false },
-      ],
-    }),
-  );
-  await go(page, '/sessions');
-  await expect(page.getByRole('list', { name: 'Sessions' })).toBeVisible();
-  await shot(page, '26-sessions');
-  await page.getByRole('button', { name: 'Sign out everywhere' }).click();
-  await expect(page.getByRole('alertdialog')).toBeVisible();
-  await shot(page, '27-sessions-confirm', { phone: false });
 });
