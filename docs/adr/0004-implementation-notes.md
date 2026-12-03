@@ -118,7 +118,7 @@ so they do not sit cleanly behind the façade. `loopback.Upstream` offers `Round
 ahead is removed in the final write, not kept as `failed` for 30 days. Any other failure (internal,
 unavailable) leaves the row `failed`, as §5 says.
 
-**D2. Early failures are persisted operations.** Invalid args, `busy` and `too_large` are recorded
+**D2. Early failures are persisted operations.** Invalid args, `busy`, `too_large` and `name_taken` (H1) are recorded
 as failed operations under their key, so the same key returns the same failure (T24). A resend
 with a new key re-runs. `idempotency_mismatch` is not recorded, since the key is already taken.
 
@@ -389,3 +389,36 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   embedded templates (`ExecStart`, `RuntimeDirectory`, `Restart`, `RestartSec`,
   `RestartPreventExitStatus`, with `%t`, `%E`, `@TMUX_BIN@`, `@LEM_BIN@` filled in), places
   `tmux.conf`, and binds `%t/systemd/private`, which is all `tmux.SystemdUserRunning` checks.
+
+## H. Unique names (amended 2026-12-03)
+
+- **H1. The rule.** A resource's label is its name. On one machine no two terminals share a name
+  and no two apps do; a terminal and an app may. Two labels are the same name when, with leading
+  and trailing white space (`unicode.IsSpace`) trimmed, they are equal under Unicode simple case
+  folding (Go's `strings.EqualFold`): `Shell`, ` shell` and `SHELL` are `shell`. There is no other
+  normalisation (no NFC, no full folding). Every row of the kind in `state.json` holds its name
+  whatever its state: a stopped or failed terminal until it is pruned (30 days), an app until it
+  is deleted. A running `app.create` holds its name too, although its row is written only when it
+  finishes. Quarantined rows hold none.
+- **H2. Where it is enforced: the agent.** `terminal.create` and `app.create` check the name in the
+  write-ahead write itself (`ApplyOperation`; `internal/agent/resources/names.go`), under the
+  operation lock that orders every create and the store's lock that orders every other write, so
+  of two simultaneous creates of one name exactly one succeeds. The loser fails with the final
+  (not retryable) wire code `name_taken`, recorded like the other refusals (D2), with a message
+  the dashboard shows as it is: "This machine already has a terminal named shell." The name in it
+  is the one the request gave. Idempotency comes first, so a resend of a create that succeeded gets
+  that success, never `name_taken` against itself. No operation renames a resource.
+- **H3. Why the agent.** It owns the state; the control plane only caches each machine's inventory.
+  A client's own check (the dashboard numbering "shell 2") is a courtesy: it races with every other
+  device and tab, and an older client does not make it.
+- **H4. Adoption** after state loss (§8) names the orphans `recovered`, `recovered 2`,
+  `recovered 3`, …: the lowest free number against the names held at that moment, those adopted
+  earlier in the same pass included, in the same write that adds them.
+- **H5. Existing duplicates are left alone.** Rows that shared a name before the rule (made by an
+  older agent, or older adoption) are not renamed or migrated; they load, are served and operate
+  as before. The rule applies to new names only, and such a name stays held while either row lives.
+- **H6. Compatibility.** An older agent does not enforce the rule. `name_taken` is a new value of
+  the wire `op_error.code`, added to v1 as other pre-1.0 amendments were: a control plane (and its
+  dashboard, which validates with the same bundled schema) older than this change refuses an
+  `operation.result` carrying it and closes the agent's control channel (4002). Deploy the control
+  plane before any agent with this change.
