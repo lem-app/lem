@@ -64,7 +64,8 @@ const (
 const (
 	SignalingReconnect    = 4000 // the CP is restarting, or the socket fell behind
 	SignalingSessionEnded = 4001 // sign-out, expiry, revocation: sign in again
-	SignalingProtocol     = 4002 // a contract violation or the message rate
+	SignalingProtocol     = 4002 // a contract violation or the message rate, or an upgrade naming no user
+	SignalingUserMismatch = 4003 // the upgrade named another user than the session's
 )
 
 type key struct{ channel, name string }
@@ -385,7 +386,7 @@ func init() {
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
-		{"user_mismatch", "Not this user", 403}, // a workspace write or a connection request for another user than the session's
+		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

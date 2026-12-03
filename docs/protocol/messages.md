@@ -209,7 +209,25 @@ instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8
 |---|---|---|
 | 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back (ADR-0002 notes N.12) |
 | 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; ends its connections at once; signs in again |
-| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug. Ends its connections at once |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute; or an upgrade naming no `user` (closed at once) | Does not reconnect automatically: it is a bug. Ends its connections at once |
+| 4003 | The upgrade's `user` is not the session's user: the browser signed in as someone else in another tab (closed at once) | Does not reconnect; ends the page's sign-in, saying so |
+
+## The page's user (dashboard requests)
+
+The session cookie is the browser's, shared by every tab, while a dashboard page is built for the
+user it loaded as. So every cookie-authenticated request names that user, and the CP refuses it
+unless it is the session's user (ADR-0003 implementation notes §H):
+
+- an HTTP request sends the header `Lem-User: <user id>`; a WebSocket upgrade (`/v1/signaling`),
+  whose headers a browser cannot set, sends `?user=<user id>`;
+- checked after the Origin rule and the session (401 first), before the route's handler: another
+  user is 403 `user_mismatch`, none (absent, empty or repeated) is 400 `bad_request`; on an
+  upgrade, the socket is closed at once with 4003 or 4002 instead;
+- exempt: `GET /v1/me` alone, from which the page learns its user. `POST /auth/logout` is bound by
+  its `?session=` instead; the sign-in, callback and step-up navigations and the agent routes carry
+  no such header;
+- `user_mismatch` from any request ends the page's sign-in: the dashboard tries nothing again.
+  `workspace.put.request` and `connection.create.request` also name the user in their body.
 
 ## Versions and upgrades (control channel)
 

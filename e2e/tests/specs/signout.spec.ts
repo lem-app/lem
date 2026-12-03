@@ -20,7 +20,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
+  D, asPage, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
   expectProbeSees, holdSignaling, permitRequests, probeOrigin, storageOf, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -356,7 +356,7 @@ test('a logout held back while the same user signs in again ends the old session
   // session's cookie, ends nothing.
   const late = await fresh.request.post(`${D}/auth/logout?session=${first}`, { headers: { Origin: D } });
   expect(late.status(), `${SECURE} a logout for the old session was taken for the new one`).toBe(409);
-  expect((await fresh.request.get(`${D}/v1/machines`)).status(), `${SECURE} the new session was revoked`).toBe(200);
+  expect((await fresh.request.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), `${SECURE} the new session was revoked`).toBe(200);
   // The held request arrives with its own cookie: the old session ends.
   release();
   await expect.poll(() => answered, { timeout: 15_000 }).toBe(204);
@@ -366,7 +366,7 @@ test('a logout held back while the same user signs in again ends the old session
   // The new session lives, and this browser is still signed in to it: a
   // bound logout sends no Set-Cookie, so the late 204 cleared nothing.
   const now = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${newCookie.value}` } });
-  expect((await now.get(`${D}/v1/machines`)).status(), `${SECURE} the held logout ended the new session`).toBe(200);
+  expect((await now.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), `${SECURE} the held logout ended the new session`).toBe(200);
   await now.dispose();
   expect((await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value, `${SECURE} the late logout cleared the newer sign-in's cookie`).toBe(newCookie.value);
   await fresh.reload();

@@ -289,12 +289,59 @@ func (h *Harness) Do(r Request) *Response {
 	return &Response{Status: resp.StatusCode, Body: b, Header: resp.Header, Location: resp.Header.Get("Location")}
 }
 
-// Browser is a user agent with a cookie jar for the public host.
+// Browser is a user agent with a cookie jar for the public host. Its
+// requests come from a dashboard page built for the session's own user,
+// unless As or NoUser says otherwise.
 type Browser struct {
 	H      *Harness
 	Jar    map[string]string
 	Origin string // sent as Origin on unsafe requests; "" sends none
+	// As is the user the page names (Lem-User, ?user= on an upgrade); ""
+	// names the session's user, as GET /v1/me gives it.
+	As string
+	// NoUser names no user at all, as a page older than the rule.
+	NoUser bool
+	users  map[string]string // session cookie -> its user, from GET /v1/me
 }
+
+// SessionCookie is the CP's session cookie.
+const SessionCookie = "__Host-lem_session"
+
+// PageUser is the user the browser's requests name: As, or the session's
+// user (read once per session cookie from GET /v1/me), or "" with no
+// session or NoUser.
+func (b *Browser) PageUser() string {
+	b.H.T.Helper()
+	if b.NoUser {
+		return ""
+	}
+	if b.As != "" {
+		return b.As
+	}
+	cookie := b.Jar[SessionCookie]
+	if cookie == "" {
+		return ""
+	}
+	if u, ok := b.users[cookie]; ok {
+		return u
+	}
+	resp := b.H.Do(Request{Method: http.MethodGet, Path: "/v1/me", Cookies: b.Jar})
+	if resp.Status != http.StatusOK {
+		return ""
+	}
+	var me struct {
+		User struct{ ID string } `json:"user"`
+	}
+	resp.JSON(b.H.T, &me)
+	if b.users == nil {
+		b.users = map[string]string{}
+	}
+	b.users[cookie] = me.User.ID
+	return me.User.ID
+}
+
+// UserHeader names the user a dashboard request's page was built for.
+const UserHeader = server.UserHeader
 
 // NewBrowser returns a browser with an empty jar.
 func (h *Harness) NewBrowser() *Browser {
@@ -312,9 +359,18 @@ func (b *Browser) Do(method, path string, body any) *Response {
 	return b.DoHeader(method, path, body, hdr)
 }
 
-// DoHeader is Do with explicit headers (no automatic Origin).
+// DoHeader is Do with explicit headers (no automatic Origin). Lem-User is
+// added, as the page names it, unless hdr has one.
 func (b *Browser) DoHeader(method, path string, body any, hdr http.Header) *Response {
 	b.H.T.Helper()
+	if hdr == nil {
+		hdr = http.Header{}
+	}
+	if _, set := hdr[UserHeader]; !set {
+		if u := b.PageUser(); u != "" {
+			hdr.Set(UserHeader, u)
+		}
+	}
 	resp := b.H.Do(Request{Method: method, Path: path, Body: body, Header: hdr, Cookies: b.Jar})
 	b.store(resp.Header)
 	return resp

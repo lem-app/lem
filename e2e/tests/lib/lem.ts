@@ -151,7 +151,7 @@ export async function holdSignaling(page: Page): Promise<{ drop(): void; release
   const live = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
   let gate: Promise<void> | null = null;
   let open = () => {};
-  await page.routeWebSocket(/\/v1\/signaling$/, async (ws) => {
+  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, async (ws) => {
     // A route handler that has not returned leaves the page's socket
     // CONNECTING: it neither opens nor fails.
     if (gate !== null) await gate;
@@ -222,9 +222,15 @@ const emptied = new Map<string, string>();
 
 export const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
+/** The header every dashboard request carries (Lem-User: the user its page
+ * was built for), here the session's own user as GET /v1/me names it. */
+export async function asPage(page: Page): Promise<Record<string, string>> {
+  return { 'Lem-User': (await me(page)).user.id };
+}
+
 /** The signed-in user's workspace document (GET /v1/workspace). */
 export async function workspaceDoc(page: Page): Promise<{ user_id: string; revision: number; state: { tabs: { id: string; machine_id: string; kind: string; ref: string }[]; layout: string; panes: string[]; focus: number } }> {
-  const r = await page.request.get(`${D}/v1/workspace`);
+  const r = await page.request.get(`${D}/v1/workspace`, { headers: await asPage(page) });
   expect(r.status()).toBe(200);
   return (await r.json()) as Awaited<ReturnType<typeof workspaceDoc>>;
 }
@@ -235,7 +241,7 @@ export async function emptyWorkspace(page: Page): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     const cur = await workspaceDoc(page);
     if (cur.state.tabs.length === 0 && cur.state.layout === 'single') return false;
-    const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D }, data: { user_id: cur.user_id, revision: cur.revision, state: EMPTY_WORKSPACE } });
+    const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D, 'Lem-User': cur.user_id }, data: { user_id: cur.user_id, revision: cur.revision, state: EMPTY_WORKSPACE } });
     if (r.status() === 200) return true;
     expect(r.status(), 'emptying the workspace').toBe(409);
   }
@@ -278,7 +284,7 @@ export interface Machine {
 }
 
 export async function machines(page: Page): Promise<Machine[]> {
-  const r = await page.request.get(`${D}/v1/machines`);
+  const r = await page.request.get(`${D}/v1/machines`, { headers: await asPage(page) });
   expect(r.status()).toBe(200);
   return ((await r.json()) as { machines: Machine[] }).machines;
 }
@@ -311,7 +317,7 @@ export interface Res {
 }
 
 async function inventory(page: Page, machine: string): Promise<{ ref: { kind: string; id: string }; label: string; state?: string }[]> {
-  const r = await page.request.get(`${D}/v1/machines/${machine}/resources`);
+  const r = await page.request.get(`${D}/v1/machines/${machine}/resources`, { headers: await asPage(page) });
   if (r.status() !== 200) return [];
   return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
 }

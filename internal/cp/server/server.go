@@ -43,6 +43,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/config"
@@ -56,6 +58,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/cp/workspace"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // CookieHandler is a handler for a signed-in browser.
@@ -360,15 +363,73 @@ func (c *Core) clearCookies(w http.ResponseWriter, r *http.Request) {
 // HandleCookie registers a cookie-authenticated route. The next task's
 // POST /v1/connections and signaling upgrade go through it too: a request
 // carrying Upgrade: websocket needs the exact Origin whatever its method.
+//
+// Every such request also names the user its page was built for (the
+// Lem-User header; for a WebSocket upgrade, whose headers a browser cannot
+// set, the user query parameter), and is refused unless that is the
+// session's user: the cookie is the browser's, shared by every tab, and a
+// page built for one user must never act or read as another who signed in
+// since in another tab (ADR-0003 implementation notes §H). The one route
+// exempt is GET /v1/me, from which the page learns its user.
 func (c *Core) HandleCookie(pattern string, h CookieHandler) {
+	_, exempt := unboundRoutes[pattern]
 	c.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if !c.browserChecks(w, r) {
 			return
 		}
-		if p, ok := c.session(w, r); ok {
-			h(w, r, p)
+		p, ok := c.session(w, r)
+		if !ok || (!exempt && !c.pageUserIs(w, r, p.User.ID)) {
+			return
 		}
+		h(w, r, p)
 	})
+}
+
+// UserHeader names the user a dashboard request's page was built for.
+const UserHeader = "Lem-User"
+
+// unboundRoutes are the cookie routes a page calls before it knows its
+// user: GET /v1/me alone, which says who the user is and changes nothing.
+var unboundRoutes = map[string]struct{}{"GET /v1/me": {}}
+
+// pageUserIs reports whether the request names user as its page's user.
+// Otherwise it answers: a request naming no user (one Lem-User header, or
+// one user parameter on an upgrade, not empty) is a bad request, from a
+// page older than the rule; one naming another user is user_mismatch. An
+// upgrade is answered on the socket, whose close code a page can read
+// (an HTTP status before the upgrade it cannot): 4002 and 4003.
+func (c *Core) pageUserIs(w http.ResponseWriter, r *http.Request, user string) bool {
+	vs := r.Header.Values(UserHeader)
+	if isUpgrade(r) {
+		vs = r.URL.Query()["user"]
+	}
+	named := len(vs) == 1 && vs[0] != ""
+	if named && vs[0] == user {
+		return true
+	}
+	switch {
+	case isUpgrade(r) && named:
+		c.closeUpgrade(w, r, wire.SignalingUserMismatch, "not this user")
+	case isUpgrade(r):
+		c.closeUpgrade(w, r, wire.SignalingProtocol, "no user")
+	case named:
+		httpx.Problem(w, "user_mismatch")
+	default:
+		httpx.Problem(w, "bad_request")
+	}
+	return false
+}
+
+// closeUpgrade completes a WebSocket handshake (under the exact-Origin
+// rule, already applied) only to close it at once with code.
+func (c *Core) closeUpgrade(w http.ResponseWriter, r *http.Request, code int, reason string) {
+	up := websocket.Upgrader{CheckOrigin: c.OriginAllowed}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return // the upgrader answered
+	}
+	_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+	_ = ws.Close()
 }
 
 // HandleAgent registers an agent route: no cookie, no Origin rule.

@@ -120,7 +120,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect.poll(fresh, { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
   const staleMe = await me(sp);
   const refused = await sp.request.post(`${D}/v1/enrollments/approve`, {
-    headers: { Origin: D },
+    headers: { Origin: D, 'Lem-User': staleMe.user.id },
     data: { user_code: 'BCDFGHJK', enrollment_id: 'enr_00000000000000000000000000', tenant_id: staleMe.tenant.id, alias: 'x' },
   });
   expect(refused.status(), `${SECURE} an approval past the window was not refused`).toBe(401);

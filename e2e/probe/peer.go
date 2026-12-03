@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -51,15 +52,21 @@ type Signal struct {
 	code   int // the close code, once closed
 }
 
-// DialSignal opens the signaling socket with the page's Origin and the
-// session cookie; hdr overrides or adds headers (attacks).
+// DialSignal opens the signaling socket with the page's Origin, the
+// session cookie and the page's user (?user=, b.UserID); hdr overrides or
+// adds headers (attacks).
 func (b *Browser) DialSignal(hdr http.Header) (*Signal, *http.Response, error) {
+	return b.DialSignalAs(b.UserID, hdr)
+}
+
+// DialSignalAs is DialSignal from a page built for user.
+func (b *Browser) DialSignalAs(user string, hdr http.Header) (*Signal, *http.Response, error) {
 	h := http.Header{"Origin": {b.Top.CP}}
 	for k, v := range hdr {
 		h[k] = v
 	}
 	d := websocket.Dialer{TLSClientConfig: b.Top.TLSConfig(b.T), Jar: b.Jar, HandshakeTimeout: 10 * time.Second}
-	ws, resp, err := d.Dial("wss"+strings.TrimPrefix(b.Top.CP, "https")+"/v1/signaling", h)
+	ws, resp, err := d.Dial("wss"+strings.TrimPrefix(b.Top.CP, "https")+"/v1/signaling?user="+url.QueryEscape(user), h)
 	if err != nil {
 		return nil, resp, err
 	}

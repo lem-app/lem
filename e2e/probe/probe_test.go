@@ -773,6 +773,26 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 			t.Fatalf("SECURE: bob's session, a page built for alice, machine %s: %d %s", id, st, raw)
 		}
 	}
+	// Every other request of that page names alice too (Lem-User): refused
+	// before anything of bob's is read; and its signaling socket (?user=)
+	// is closed at once with 4003.
+	resp, raw := b.Raw(http.MethodGet, top.CP+"/v1/machines", nil,
+		http.Header{"Sec-Fetch-Site": {"same-origin"}, UserHeader: {world.alice.UserID}})
+	if p, err := wire.Decode(wire.ChanHTTP, "problem", raw); resp.StatusCode != http.StatusForbidden || err != nil || p.(*wire.Problem).Code != "user_mismatch" {
+		t.Fatalf("SECURE: bob's machines read by a page built for alice: %d %s", resp.StatusCode, raw)
+	}
+	sig, sresp, err := b.DialSignalAs(world.alice.UserID, nil)
+	if err != nil {
+		t.Fatalf("signaling from a page built for alice: %v %v", err, sresp)
+	}
+	select {
+	case <-sig.Closed():
+		if code := sig.CloseCode(); code != wire.SignalingUserMismatch {
+			t.Fatalf("SECURE: signaling from a page built for alice closed with %d", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SECURE: signaling from a page built for alice, under bob's session, stayed open")
+	}
 }
 
 // ADR-0001 #2, re-expressed: knowing a machine's ID is not enough to take

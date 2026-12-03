@@ -108,7 +108,12 @@ func NewBrowser(t testing.TB, tp Topology) *Browser {
 	}}
 }
 
-// Raw sends one request to an absolute URL with exactly hdr added.
+// UserHeader names the user a dashboard request's page was built for.
+const UserHeader = "Lem-User"
+
+// Raw sends one request to an absolute URL with hdr added, and, to the
+// control plane, Lem-User naming b.UserID (the page's user) unless hdr
+// has one.
 func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Response, []byte) {
 	b.T.Helper()
 	req, err := http.NewRequest(method, u, bytes.NewReader(body))
@@ -119,6 +124,9 @@ func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Res
 		for _, v := range vs {
 			req.Header.Add(k, v)
 		}
+	}
+	if _, set := hdr[UserHeader]; !set && b.UserID != "" && strings.HasPrefix(u, b.Top.CP+"/") {
+		req.Header.Set(UserHeader, b.UserID)
 	}
 	resp, err := b.Client.Do(req)
 	if err != nil {

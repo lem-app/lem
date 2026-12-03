@@ -19,6 +19,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -347,8 +348,17 @@ func (b *Browser) DialSignal(hdr http.Header) (*Socket, *http.Response, error) {
 	return b.DialSignalPath("/v1/signaling", hdr)
 }
 
-// DialSignalPath dials any path as the browser would a WebSocket.
+// DialSignalPath dials any path as the browser would a WebSocket, naming
+// the page's user in ?user= (a browser cannot set an upgrade's headers)
+// unless the path names one.
 func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.Response, error) {
+	if u := b.PageUser(); u != "" && !strings.Contains(path, "user=") {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + "user=" + url.QueryEscape(u)
+	}
 	var cookies []string
 	for name, v := range b.Jar {
 		cookies = append(cookies, name+"="+v)

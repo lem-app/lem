@@ -51,6 +51,9 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 	hub := w.h.Core.Hub
 	ghost := "m_01NOSUCHMACHINE0000000000"
 
+	// The order: "no machine" and "Alice's machine" under Bob's session
+	// pin the check before Authorize, which would answer them not_found;
+	// "Bob's machine" pins it before anything is minted (201 otherwise).
 	for name, c := range map[string]struct {
 		as      *cptest.Browser
 		user    string
