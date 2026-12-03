@@ -210,10 +210,6 @@ export class Workspace {
   private readonly ended = new AbortController();
   /** Aborted by closeAll (sign-out): operations of this sign-in stop. */
   readonly signal: AbortSignal = this.ended.signal;
-  /** Called when the control plane refuses a connection as for another
-   * user than the session's (user_mismatch): the browser signed in as
-   * someone else, and this page's sign-in has ended. The page sets it. */
-  onForeign: () => void = () => {};
 
   constructor(
     cfg: DashboardConfig,
@@ -428,7 +424,6 @@ export class Workspace {
         host,
         limiter: this.limiter,
         transport,
-        onForeign: () => this.onForeign(),
       });
       return { conn, host };
     } finally {

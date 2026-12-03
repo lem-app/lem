@@ -23,7 +23,7 @@
 import { LoaderCircle, LogIn, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
-import { SignalingSocket } from '@/api/signaling';
+import type { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { AppShell } from '@/components/shell/AppShell';
@@ -33,9 +33,10 @@ import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 import { forgetWorkspaces } from '@/runtime/persist';
-import { Workspace } from '@/runtime/workspace';
-import { WorkspaceSync } from '@/runtime/workspace-sync';
+import type { Workspace } from '@/runtime/workspace';
+import type { WorkspaceSync } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
+import { PageSignIn } from '@/session/page';
 import { readOrigins } from '@/session/origins';
 import {
   CLEAR_KEY,
@@ -62,7 +63,7 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out'; notice?: string }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: MeResponse; notices: NoticesStore };
+  | { state: 'in'; session: MeResponse; notices: NoticesStore; api: Api; signaling: SignalingSocket };
 
 /** What to tell the user when Lem never confirmed a sign-out. */
 /** Said when this page's sign-in ended because the browser's session is
@@ -231,8 +232,9 @@ function Splash({ children }: { children: ReactNode }) {
 }
 
 export function App({ cfg }: { cfg: DashboardConfig }) {
-  const api: Api = useMemo(() => new HttpApi(), []);
-  const signaling = useMemo(() => new SignalingSocket(cfg.cpOrigin), [cfg.cpOrigin]);
+  // Unbound: it reads GET /v1/me only. A sign-in's own API is bound to its
+  // user (PageSignIn).
+  const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
   const workspace = useRef<Workspace | null>(null);
   const workspaceSync = useRef<WorkspaceSync | null>(null);
@@ -276,9 +278,11 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
+    let page: PageSignIn | null = null;
     // Another tab signed out: this tab's frames go first (ADR-0003 §9.4).
     channel.onmessage = (e: MessageEvent) => {
       if (e.data !== 'signout') return;
+      page?.end();
       workspace.current?.closeAll();
       workspace.current = null;
       // Whatever this tab wrote before it heard (the rail's state) goes.
@@ -320,28 +324,26 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       forgetWorkspaces(localStorage, session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
-      const ws = new Workspace(cfg, api, signaling, session.user.id);
-      workspace.current = ws;
       // The browser's session became another user's (signed in in another
-      // tab or window): this page's sign-in has ended. Its frames go, and it
-      // says so; the other user's workspace is never shown or written here,
-      // nor any of their resources framed. Either the workspace sync or a
-      // connection request (user_mismatch) finds it out first.
-      const ended = () => {
-        if (workspace.current !== ws) return;
-        ws.closeAll();
-        workspace.current = null;
+      // tab or window): this page's sign-in has ended. Its frames, its
+      // workspace sync and its signaling socket stop, and it says so; the
+      // other user's workspace is never shown or written here, nor any of
+      // their resources framed. Whichever request finds it out first
+      // (user_mismatch, or the socket's 4003) ends it (PageSignIn).
+      const p = new PageSignIn(cfg, api, session.user.id, () => {
+        if (workspace.current === p.workspace) workspace.current = null;
         if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
-      };
-      ws.onForeign = ended;
-      workspaceSync.current = new WorkspaceSync(ws, api, session.user.id, { onForeign: ended });
-      workspaceSync.current.start();
+      });
+      page = p;
+      workspace.current = p.workspace;
+      workspaceSync.current = p.sync;
+      p.sync.start();
       sessionId.current = session.session_id ?? null;
-      const notices = new NoticesStore(api, {
+      const notices = new NoticesStore(p.api, {
         notices: session.notices ?? [],
         more: session.notices_more === true,
       });
-      if (live) setBoot({ state: 'in', session, notices });
+      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -377,7 +379,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     signOutRef.current = doSignOut;
     return () => {
       live = false;
-      // Unmounted (or run again): this run's workspace and its sync end.
+      // Unmounted (or run again): this run's sign-in ends here.
+      page?.end();
       workspaceSync.current?.stop();
       workspaceSync.current = null;
       workspace.current?.closeAll();
@@ -387,7 +390,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       document.removeEventListener('resume', resume);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [api, cfg, deps, signaling]);
+  }, [api, cfg, deps]);
 
   if (boot.state === 'loading')
     return (
@@ -438,8 +441,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     <AppShell
       lem={{
         cfg,
-        api,
-        signaling,
+        api: boot.api,
+        signaling: boot.signaling,
         session: boot.session,
         workspace: ws,
         workspaceSync: workspaceSync.current ?? undefined,
@@ -448,7 +451,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         // The CP revokes every session first; this tab then runs its own
         // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.
         signOutEverywhere: async () => {
-          await api.logoutAll();
+          await boot.api.logoutAll();
           signOutRef.current();
         },
       }}

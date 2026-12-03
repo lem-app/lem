@@ -83,10 +83,76 @@ export interface Api {
 
 const MAX_BODY = 256 * 1024;
 
+/** The header naming the user a page was built for, on every request of
+ * it but GET /v1/me (ADR-0003 implementation notes §H). */
+export const USER_HEADER = 'Lem-User';
+const ME_PATH = '/v1/me';
+
+/** The user a page was built for, and what ends the page when the control
+ * plane says the session is someone else's. Once ended, it stays ended. */
+class PageUser {
+  private over = false;
+  constructor(
+    readonly id: string,
+    private readonly onForeign: () => void,
+  ) {}
+  get ended(): boolean {
+    return this.over;
+  }
+  foreign(): void {
+    if (this.over) return;
+    this.over = true;
+    this.onForeign();
+  }
+  close(): void {
+    this.over = true;
+  }
+}
+
+/**
+ * The control plane's HTTP API. Unbound, it reads GET /v1/me only, from
+ * which the page learns its user; forUser binds a new one to that user,
+ * immutably, which names it (Lem-User) on every request. The session
+ * cookie is the browser's, shared by every tab: a page built for one user
+ * may send another's (signed in in another tab). The control plane then
+ * answers user_mismatch, and the first such answer, from any request, ends
+ * the page (onForeign, once): nothing is tried again, and every later
+ * request fails without being sent.
+ */
 export class HttpApi implements Api {
   private readonly fetch: Fetch;
-  constructor(fetchImpl: Fetch = (i, init) => fetch(i, init)) {
+  private readonly user: PageUser | null;
+  constructor(fetchImpl: Fetch = (i, init) => fetch(i, init), user: PageUser | null = null) {
     this.fetch = fetchImpl;
+    this.user = user;
+  }
+
+  /** This API for a page built for userId; onForeign ends the page. */
+  forUser(userId: string, onForeign: () => void): HttpApi {
+    if (this.user !== null) throw new Error('the API is bound to a user already');
+    if (userId === '') throw new Error('no user');
+    return new HttpApi(this.fetch, new PageUser(userId, onForeign));
+  }
+
+  /** The page's sign-in has ended (here, or as another user's): nothing
+   * but GET /v1/me is sent after. */
+  close(): void {
+    this.user?.close();
+  }
+
+  /** The headers of a request to path: Lem-User, but for /v1/me. Throws
+   * for an unbound API (it reads /v1/me only), or an ended page. */
+  private headers(path: string, base: Record<string, string>): Record<string, string> {
+    if (path === ME_PATH) return base;
+    if (this.user === null) throw new Error(`${path}: the page's user is not known yet`);
+    if (this.user.ended) throw new Error('This sign-in has ended.');
+    return { ...base, [USER_HEADER]: this.user.id };
+  }
+
+  /** A problem the control plane answered: user_mismatch ends the page. */
+  private refused(problem: Problem): ProblemError {
+    if (problem.code === 'user_mismatch' && this.user !== null) this.user.foreign();
+    return new ProblemError(problem);
   }
 
   private async call<K extends keyof HttpBodies>(
@@ -101,9 +167,12 @@ export class HttpApi implements Api {
       method,
       credentials: 'same-origin',
       redirect: 'error',
-      headers: body
-        ? { 'Content-Type': 'application/json', Accept: 'application/json' }
-        : { Accept: 'application/json' },
+      headers: this.headers(
+        path,
+        body
+          ? { 'Content-Type': 'application/json', Accept: 'application/json' }
+          : { Accept: 'application/json' },
+      ),
     };
     if (body) init.body = encodeHttp(body.name, body.value);
     if (signal) init.signal = signal;
@@ -118,7 +187,7 @@ export class HttpApi implements Api {
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
-      throw new ProblemError(problem);
+      throw this.refused(problem);
     }
     if (expect === null) {
       if (text !== '') throw new Error(`unexpected body from ${path}`);
@@ -127,13 +196,22 @@ export class HttpApi implements Api {
     return decodeHttp(expect, text);
   }
 
+  /** GET /v1/me: the session, or null when signed out. Bound, an answer
+   * for another user than the page's (GET /v1/me names no user: it is how
+   * a page learns its own) ends the page as user_mismatch does. */
   async me(): Promise<MeResponse | null> {
+    let me: MeResponse | null;
     try {
-      return await this.call('GET', '/v1/me', 'me.response', 200);
+      me = await this.call('GET', ME_PATH, 'me.response', 200);
     } catch (e) {
       if (e instanceof ProblemError && e.problem.code === 'unauthenticated') return null;
       throw e;
     }
+    if (me !== null && this.user !== null && me.user.id !== this.user.id) {
+      this.user.foreign();
+      throw new Error('Signed in as someone else.');
+    }
+    return me;
   }
 
   async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
@@ -224,7 +302,10 @@ export class HttpApi implements Api {
       credentials: 'same-origin',
       redirect: 'error',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: this.headers('/v1/workspace', {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      }),
       body: encodeHttp('workspace.put.request', { user_id: userId, revision, state }),
     });
     const text = await res.text();
@@ -241,7 +322,8 @@ export class HttpApi implements Api {
     } catch {
       throw new Error(`unexpected ${res.status} from /v1/workspace`);
     }
-    throw new ProblemError(problem);
+    if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from /v1/workspace`);
+    throw this.refused(problem);
   }
 
   /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */

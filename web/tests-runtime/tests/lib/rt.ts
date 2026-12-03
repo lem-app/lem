@@ -61,6 +61,10 @@ export interface CpState {
   /** Connection requests refused as user_mismatch: the session's user,
    * and the user the page named. */
   connection_refusals: { user: string; named: string; machine: string; resource: string }[];
+  /** Requests and signaling upgrades refused for naming another user than
+   * the session's (Lem-User, ?user=): the session's user, the one named,
+   * and the path. */
+  user_refusals: { user: string; named: string; path: string }[];
 }
 
 export async function cpState(): Promise<CpState> {
@@ -88,6 +92,13 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+}
+
+/** The fake CP closes every signaling socket with 4000, as a restarting
+ * control plane does: each page opens its socket again. */
+export async function dropSignaling(): Promise<void> {
+  const r = await fetch(`${D}/__rt/drop-signaling`, { method: 'POST' });
+  expect(r.status).toBe(204);
 }
 
 export async function setHooks(page: Page, hooks: string[]): Promise<void> {

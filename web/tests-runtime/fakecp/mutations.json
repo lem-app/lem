@@ -430,13 +430,24 @@
       }
     ]
   },
-  "connection-user-mismatch-ends-page": {
-    "control": "A connection refused as for another user than the session's (user_mismatch) ends the page's sign-in, as the workspace sync does",
+  "user-mismatch-ends-page": {
+    "control": "ADR-0003 notes §H: a user_mismatch from any request (here a connection request) ends the page's sign-in, in the API's one handler",
     "spec": "a connection it asks for is refused, and the page ends",
     "target": "dashboard",
     "edits": [
       {
-        "find": "this.d.onForeign();",
+        "find": "this.user.foreign();",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "signaling-user-mismatch-ends-page": {
+    "control": "ADR-0003 notes §H: a signaling socket closed 4003 (its ?user= is not the session's user) ends the page's sign-in",
+    "spec": "then signaling drops: the page ends",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.onUserMismatch();",
         "replace": "void 0;"
       }
     ]

@@ -223,7 +223,7 @@ describe('the sign-out-everywhere client', () => {
     const api = new HttpApi(async (url, init) => {
       seen.push({ url, init });
       return new Response(null, { status: 204 });
-    });
+    }).forUser('u_1', () => {});
     await api.logoutAll();
     expect(seen[0]?.url).toBe('/auth/logout-all');
     expect(seen[0]?.init?.method).toBe('POST');

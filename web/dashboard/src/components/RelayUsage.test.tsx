@@ -89,7 +89,7 @@ describe('the relay allowance line (ADR-0006 Appendix C)', () => {
             status: 404,
           },
         ),
-    );
+    ).forUser('u_1', () => {});
     expect(await api.relayUsage()).toBeNull();
   });
 });
