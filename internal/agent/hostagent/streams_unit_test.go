@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -404,5 +405,40 @@ func TestTerminalResizeIsClamped(t *testing.T) {
 		if ts.got[i] != want[i] {
 			t.Fatalf("SECURE: resize %d reached the PTY as %v, want %v", i, ts.got[i], want[i])
 		}
+	}
+}
+
+// scrollTerminal records its scrolls.
+type scrollTerminal struct {
+	echoTerminal
+	mu  sync.Mutex
+	got []int
+}
+
+func (r *scrollTerminal) Scroll(n int) {
+	r.mu.Lock()
+	r.got = append(r.got, n)
+	r.mu.Unlock()
+}
+
+// Tag 5 is a scroll of the terminal's history, a signed 16-bit line count;
+// a frame of any other length is ignored, and a terminal that cannot scroll
+// ignores the tag.
+func TestTerminalScroll(t *testing.T) {
+	ts := &scrollTerminal{}
+	h := &terminalHandler{ts: ts}
+	for _, p := range [][]byte{{tagScroll, 3, 0}, {tagScroll, 0xfe, 0xff}, {tagScroll, 0, 0}, {tagScroll, 1}, {tagScroll, 1, 0, 0}, {tagScroll, 0xff, 0x7f}, {tagScroll, 0, 0x80}} {
+		if err := h.OnDAT(nil, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []int{3, -2, 0, 32767, -32768}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if fmt.Sprint(ts.got) != fmt.Sprint(want) {
+		t.Fatalf("scrolls %v, want %v", ts.got, want)
+	}
+	if err := (&terminalHandler{ts: &resizeTerminal{}}).OnDAT(nil, []byte{tagScroll, 1, 0}); err != nil {
+		t.Fatal(err)
 	}
 }

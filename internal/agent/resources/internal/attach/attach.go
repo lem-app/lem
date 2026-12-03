@@ -23,7 +23,9 @@
 // given a synthesised SYN, {"type":"shell","pty":true,"cols":C,"rows":R},
 // with no client byte in it. It is driven through an in-memory
 // streamtype.Stream: stdout DAT frames become Read, Write becomes stdin DAT
-// frames, Resize becomes a resize DAT frame.
+// frames, Resize becomes a resize DAT frame. Scroll is not the shell's: it
+// goes to the provider (tmux scrolls the pane's history), set by the
+// Manager with SetScroll.
 //
 // Close is the only way the attachment ends from this side, and it is what
 // a FIN, a reset, a lease end or revocation, and terminal.stop all map to:
@@ -68,6 +70,8 @@ func (e *RefusedError) Unwrap() error { return ErrRefused }
 type Stream struct {
 	h *streamtype.ShellHandler
 	s *memStream
+	// scroll scrolls the terminal's history (SetScroll), or is nil.
+	scroll func(lines int)
 
 	closeOnce sync.Once
 }
@@ -111,6 +115,19 @@ func (st *Stream) Write(p []byte) (int, error) {
 	copy(frame[1:], p)
 	_ = st.h.OnDAT(st.s, frame)
 	return len(p), nil
+}
+
+// SetScroll sets what Scroll does: the provider's TerminalScroller for this
+// attachment's terminal. Called once, before the stream is handed out.
+func (st *Stream) SetScroll(f func(lines int)) { st.scroll = f }
+
+// Scroll scrolls the terminal's history by lines (provider.TerminalScroller),
+// while the attachment is open; without a scroller it does nothing.
+func (st *Stream) Scroll(lines int) {
+	if st.scroll == nil || st.s.isClosed() {
+		return
+	}
+	st.scroll(lines)
 }
 
 // Resize sets this attachment's PTY size.
