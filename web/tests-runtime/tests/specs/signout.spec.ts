@@ -19,7 +19,7 @@
 // without signing the next session out.
 
 import { expect, test } from '@playwright/test';
-import { D, RES, SECURE, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
+import { D, RES, SECURE, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
@@ -139,7 +139,7 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
   await page.waitForTimeout(1000);
   await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();
   expect((await cpState()).logouts.length, `${SECURE} a pending clear sent a logout`).toBe(logouts);
-  expect((await context.request.get(`${D}/v1/machines`)).status()).toBe(200);
+  expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status()).toBe(200);
   const p = await probe(context, RES.a1);
   expect((await storageOf(p)).local, SECURE).not.toContain('canary-b2');
 });
@@ -181,7 +181,7 @@ test('a bookmarked sign-in while a logout is pending keeps the new session', asy
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
   await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible();
   await page.waitForTimeout(500);
-  expect((await context.request.get(`${D}/v1/machines`)).status(), `${SECURE} the new session was revoked`).toBe(200);
+  expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status(), `${SECURE} the new session was revoked`).toBe(200);
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
 });
 

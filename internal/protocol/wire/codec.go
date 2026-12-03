@@ -49,8 +49,9 @@ const (
 const Version = 1
 
 // Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
-// signaling channel uses three of them, with the meanings in its own table
-// of the catalogue: 4000 reconnect, 4001 the session ended, 4002 protocol.
+// signaling channel has its own four (Signaling* below, and its table in
+// the catalogue): the same numbers with their own meanings, its 4003 in
+// particular being another user than the session's, not CloseVersion.
 const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
@@ -64,7 +65,8 @@ const (
 const (
 	SignalingReconnect    = 4000 // the CP is restarting, or the socket fell behind
 	SignalingSessionEnded = 4001 // sign-out, expiry, revocation: sign in again
-	SignalingProtocol     = 4002 // a contract violation or the message rate
+	SignalingProtocol     = 4002 // a contract violation or the message rate, or an upgrade naming no user
+	SignalingUserMismatch = 4003 // the upgrade named another user than the session's
 )
 
 type key struct{ channel, name string }
@@ -385,7 +387,7 @@ func init() {
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
-		{"user_mismatch", "Not this user", 403}, // a workspace write for another user than the session's
+		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

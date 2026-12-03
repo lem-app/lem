@@ -175,7 +175,7 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
     const api = new HttpApi(async (url, init) => {
       seen.push({ url, init });
       return new Response(null, { status: 204 });
-    });
+    }).forUser('u_1', () => {});
     await api.ackNotices(42);
     expect(seen[0]?.url).toBe('/v1/notices/ack');
     expect(seen[0]?.init?.method).toBe('POST');

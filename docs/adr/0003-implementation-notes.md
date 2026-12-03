@@ -492,3 +492,87 @@ The rest of the table is from the browsers' documentation (MDN compatibility dat
   jar and storage, a second profile that sign-out cleanup (§9.4) neither sees nor clears, and the
   sign-in redirect leaves the app's scope. Both need a design first.
 - **Keyboard shortcut**: see decision 3.
+
+## H. Every dashboard request names the page's user (2026-12-03)
+
+**Threat.** D is a long-lived page built for the user signed in when it loaded (A): A's inventory,
+and frames at origins labelled from A's user ID (§3; `resourceOrigin`, `AppOrigin`). The session
+cookie is the browser's, shared by every tab. Once another tab signs in as B, A's open page sends
+its requests with B's cookie, and the CP served them as B's: a permit whose subject is B and TURN
+credentials for B (a frame at an origin labelled for A could then reach B's resource, and B's app
+data land in A's origin's storage), B's machines and resources listed under A's name, operations
+and machine removal on B's machines once their IDs leaked that way, B's machine notices
+acknowledged, every session of B's signed out, and a signaling socket that, once it reopened, was
+B's. The workspace document had the same flaw, closed in PR #162 (`PUT /v1/workspace` names
+`user_id`).
+
+**Control.** One rule on the CP, in `Core.HandleCookie` (`internal/cp/server/server.go`), so every
+cookie route has it and a new one cannot be added without it: after the Origin rule and the session
+(401 first), and before the route's handler, the request must name the user its page was built
+for, and that user must be the session's.
+
+- An HTTP request names it in the header `Lem-User: <user id>`. Another user is `403
+  user_mismatch`; none (absent, empty or repeated) is `400 bad_request`, as a body without its
+  required `user_id` is.
+- The signaling upgrade (`GET /v1/signaling`), whose headers a browser cannot set, names it in
+  `?user=<user id>`. The upgrade completes and the socket is closed at once, never registered:
+  another user with 4003, none with 4002. A refused upgrade's status is hidden from the page;
+  a close code is not.
+- Exempt: `GET /v1/me` alone, the request the page learns its user from.
+
+D's API is the one place requests are sent from (`HttpApi`, `api/client.ts`). Unbound it reads
+`GET /v1/me` only; `forUser` binds a new one, immutably, to the boot `me.response` user, and it
+sends `Lem-User` on every request, the workspace write included. The signaling socket is built for
+that user too (`?user=`). The first `user_mismatch` from any request, a 4003 close, or a bound
+`GET /v1/me` that answers for another user (the notices' re-read) ends the page's sign-in in one
+place (`PageSignIn`, `session/page.ts`): the workspace sync, every frame and the signaling socket
+and its heartbeat stop, every later request fails unsent, nothing is retried, and the page says
+someone signed in in another tab or window. The body fields stay as they were (belt and braces):
+`workspace.put.request` (#162) and `connection.create.request` (this change) name `user_id` too,
+checked by their handlers.
+
+Tests (each seen to fail with its control removed): `internal/cp/server/user_test.go` (every bound
+route, from a page built for A under B's session, is 403 before the handler with nothing of B's
+changed; none is 400; B's own page is served; `GET /v1/me` is exempt; the signaling cases);
+`internal/cp/live/user_test.go` (the body check, before Authorize); the probe's
+`TestSecondAccountGetsUniformNotFound`; `api/client.test.ts`, `api/signaling.test.ts`,
+`session/page.test.ts`, `runtime/connection.test.ts` (`[secure]`); and the runtime specs in
+`workspace-kept.spec.ts`, against a fake CP that enforces the same rule (mutations
+`user-mismatch-ends-page`, `signaling-user-mismatch-ends-page`).
+
+**What the page saw before.** With only the body check of the first version of this change, a
+page whose signaling dropped after the switch never reached it: its terminal checked the machine
+list, which under B's cookie was B's and lacked A's machine, and the tab said "Access was
+revoked." Now that check is refused (`user_mismatch`), the page ends, and the tab never says so.
+
+**Compatibility.** A dashboard loaded before this change names no user. Each request it makes
+after the deploy is `400 bad_request`: the machine list and a tab's open or reconnect say "Bad
+request", and a workspace write is not stored (it is not sent again until the workspace changes).
+The deploy restarts the CP, so its signaling socket closes and reopens without `?user=`, is closed
+with 4002, is not reopened, and its open tabs end with "Signaling closed." Reloading the page
+fixes all of it. No shim: the project is alpha.
+
+**The routes.** Every route registered through `HandleCookie`, and the auth routes outside it:
+
+| Route | Bound | What a page built for A could do under B's cookie before | Status |
+|---|---|---|---|
+| `GET /v1/me` | Exempt: the page learns its user here | Learn the session is B's. The notices' re-read adopted B's notices: D now compares the user and ends the page | Closed |
+| `GET /v1/machines`, `GET /v1/machines/{id}/resources` | `Lem-User` | List B's machines and resources under A's name; the only source of B's machine IDs | Closed |
+| `POST /v1/connections` | `Lem-User`, and the body's `user_id` | A permit and TURN credentials for B | Closed |
+| `POST /v1/operations` | `Lem-User` | Create or stop B's terminals and apps (with B's IDs) | Closed |
+| `POST /v1/machines/{id}/revoke` | `Lem-User` | Remove B's machine for good | Closed |
+| `POST /v1/notices/ack` | `Lem-User` | Dismiss B's machine notices, a security signal | Closed |
+| `GET`, `PUT /v1/workspace` | `Lem-User`, and the write's `user_id` (#162) | Read or overwrite B's workspace | Closed |
+| `GET /v1/sessions` | `Lem-User` | B's recent sign-ins shown as A's | Closed |
+| `GET /v1/relay/usage` | `Lem-User` | B's relay usage shown as A's | Closed |
+| `POST /v1/enrollments/lookup`, `POST /v1/enrollments/approve` | `Lem-User` | Nothing of B's (the approval's tenant is A's, and B's session needs a fresh step-up) | Closed |
+| `GET /v1/signaling` | `?user=`, closed 4003 or 4002 | A socket reopened under B's cookie was B's session's | Closed |
+| `POST /auth/logout-all` | `Lem-User` | Sign out every session of B's | Closed |
+| `POST /auth/logout` | Not a `HandleCookie` route: bound by `?session=` (409 for another session) | Nothing | Closed before |
+| `/auth/login`, `/auth/callback/{slug}`, `/auth/step-up`, `/__lem/clear-cookies` | Navigations, which carry no header; they start or end a sign-in, never act as a page's user | Nothing | n/a |
+
+**What remains.** This closes every path through D's own page. The agent still trusts that the
+frame presenting a permit lives at the origin the permit's subject labels; the deeper check, where
+the frame reports `location.origin` on its first SYN and the agent compares it with
+`AppOrigin(permit subject, machine, resource)`, is future work. A page from before the deploy
+fails as above until it is reloaded.

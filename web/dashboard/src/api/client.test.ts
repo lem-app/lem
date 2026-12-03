@@ -14,7 +14,17 @@
 // Public License for more details.
 
 import { describe, expect, it } from 'vitest';
-import { HttpApi, ProblemError, normaliseUserCode, signInUrl, stepUpUrl, type Fetch } from './client';
+import {
+  HttpApi,
+  ProblemError,
+  USER_HEADER,
+  normaliseUserCode,
+  signInUrl,
+  stepUpUrl,
+  type Api,
+  type Fetch,
+} from './client';
+import type { WorkspaceState } from './types';
 import { WireError } from './wire';
 
 function fake(
@@ -31,6 +41,104 @@ function fake(
 const problem = (status: number, code: string, title = 'Refused') =>
   JSON.stringify({ type: 'about:blank', title, status, code });
 
+/** An API bound to the page's user, u_1. */
+const bound = (f: Fetch, onForeign: () => void = () => {}) => new HttpApi(f).forUser('u_1', onForeign);
+
+const EMPTY: WorkspaceState = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
+
+/** Every request of the API but GET /v1/me, each with a valid body: the
+ * type makes the list complete (a new method must be added here). */
+const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
+  machines: (a) => a.machines(),
+  resources: (a) => a.resources('m_1'),
+  createConnection: (a) =>
+    a.createConnection({
+      user_id: 'u_1',
+      machine_id: 'm_1',
+      resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW',
+      fp_b: 'A'.repeat(43),
+      transport: 'auto',
+    }),
+  createOperation: (a) => a.createOperation('m_1', 'e30'),
+  lookupEnrollment: (a) => a.lookupEnrollment('BCDFGHJK'),
+  approveEnrollment: (a) =>
+    a.approveEnrollment({ user_code: 'BCDFGHJK', enrollment_id: 'enr_1', tenant_id: 't_1', alias: 'box' }),
+  revokeMachine: (a) => a.revokeMachine('m_1'),
+  sessions: (a) => a.sessions(),
+  logoutAll: (a) => a.logoutAll(),
+  ackNotices: (a) => a.ackNotices(1),
+  relayUsage: (a) => a.relayUsage(),
+  workspace: (a) => a.workspace(),
+  putWorkspace: (a) => a.putWorkspace('u_1', 0, EMPTY),
+};
+
+const header = (init: RequestInit | undefined): string | undefined =>
+  (init?.headers as Record<string, string> | undefined)?.[USER_HEADER];
+
+describe('HttpApi: the user the page was built for', () => {
+  it("[secure] every request but GET /v1/me names the page's user (Lem-User)", async () => {
+    for (const [name, send] of Object.entries(EVERY)) {
+      const seen: { url: string; init: RequestInit | undefined }[] = [];
+      await send(bound(fake(500, 'down', seen))).catch(() => {});
+      expect(seen, `${name} was not sent`).toHaveLength(1);
+      expect(header(seen[0]?.init), `[secure] ${name} did not name the page's user`).toBe('u_1');
+    }
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    await bound(fake(401, problem(401, 'unauthenticated'), seen)).me();
+    expect(seen[0]?.url).toBe('/v1/me');
+    expect(header(seen[0]?.init), 'GET /v1/me is how the page learns its user').toBeUndefined();
+  });
+
+  it('[secure] unbound, it reads GET /v1/me only: nothing else is sent', async () => {
+    for (const [name, send] of Object.entries(EVERY)) {
+      const seen: { url: string; init: RequestInit | undefined }[] = [];
+      await expect(send(new HttpApi(fake(200, '{}', seen))), name).rejects.toThrow();
+      expect(seen, `[secure] ${name} was sent naming no user`).toHaveLength(0);
+    }
+  });
+
+  it('is bound once, to one user', () => {
+    const api = bound(fake(200, ''));
+    expect(() => api.forUser('u_2', () => {})).toThrow();
+    expect(() => new HttpApi(fake(200, '')).forUser('', () => {})).toThrow();
+  });
+
+  it('[secure] a user_mismatch from any request (the inventory re-read) ends the page, once; nothing is sent after', async () => {
+    for (const [name, send] of Object.entries(EVERY)) {
+      let ended = 0;
+      const seen: { url: string; init: RequestInit | undefined }[] = [];
+      const api = bound(fake(403, problem(403, 'user_mismatch', 'Not this user'), seen), () => ended++);
+      const err = await send(api).catch((e: unknown) => e);
+      expect((err as ProblemError).problem.code, name).toBe('user_mismatch');
+      expect(ended, `[secure] ${name}: a user_mismatch did not end the page`).toBe(1);
+      for (const again of Object.values(EVERY)) await expect(again(api)).rejects.toThrow();
+      expect(seen, `[secure] ${name}: a request was sent after the page ended`).toHaveLength(1);
+      expect(ended, 'the page is ended once').toBe(1);
+    }
+  });
+
+  it("[secure] GET /v1/me answering for another user (the notices' re-read) ends the page; the unbound one reads it", async () => {
+    const other =
+      '{"user":{"id":"u_2","issuer":"https://id.example","name":"Bob"},"tenant":{"id":"t_2","name":"Bob"},"step_up_fresh":true,"cp_origin":"https://app.lem.test"}';
+    let ended = 0;
+    const api = bound(fake(200, other), () => ended++);
+    await expect(api.me()).rejects.toThrow('someone else');
+    expect(ended, "[secure] another user's notices would be shown as the page user's").toBe(1);
+    expect((await new HttpApi(fake(200, other)).me())?.user.id).toBe('u_2');
+    const mine = other.replace('"u_2"', '"u_1"');
+    expect((await bound(fake(200, mine), () => ended++).me())?.user.id).toBe('u_1');
+    expect(ended).toBe(1);
+  });
+
+  it('any other refusal leaves the page as it is', async () => {
+    let ended = 0;
+    const api = bound(fake(403, problem(403, 'forbidden_origin')), () => ended++);
+    await expect(api.machines()).rejects.toBeInstanceOf(ProblemError);
+    await expect(api.putWorkspace('u_1', 0, EMPTY)).rejects.toBeInstanceOf(ProblemError);
+    expect(ended).toBe(0);
+  });
+});
+
 describe('HttpApi', () => {
   it('signed out is a null session', async () => {
     const api = new HttpApi(fake(401, problem(401, 'unauthenticated')));
@@ -45,28 +153,28 @@ describe('HttpApi', () => {
 
   it('machine list: accepted, and refused with an extra member', async () => {
     const m = '{"machine_id":"m_1","alias":"box","status":"active","online":true,"key_version":1}';
-    const api = new HttpApi(fake(200, `{"machines":[${m}]}`));
+    const api = bound(fake(200, `{"machines":[${m}]}`));
     expect((await api.machines()).machines[0]?.alias).toBe('box');
-    const bad = new HttpApi(fake(200, `{"machines":[${m.replace('}', ',"owner":"x"}')}]}`));
+    const bad = bound(fake(200, `{"machines":[${m.replace('}', ',"owner":"x"}')}]}`));
     await expect(bad.machines()).rejects.toThrow(WireError);
   });
 
   it('a refusal surfaces as a ProblemError with its code', async () => {
-    const api = new HttpApi(fake(401, problem(401, 'reauth_required')));
+    const api = bound(fake(401, problem(401, 'reauth_required')));
     const err = await api.lookupEnrollment('BCDFGHJK').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ProblemError);
     expect((err as ProblemError).problem.code).toBe('reauth_required');
   });
 
   it('a problem body whose status disagrees is not trusted', async () => {
-    await expect(new HttpApi(fake(500, problem(404, 'not_found'))).machines()).rejects.not.toBeInstanceOf(
+    await expect(bound(fake(500, problem(404, 'not_found'))).machines()).rejects.not.toBeInstanceOf(
       ProblemError,
     );
   });
 
   it('posts validated JSON, same-origin credentials, and refuses an invalid body before sending', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
-    const api = new HttpApi(fake(204, '', seen));
+    const api = bound(fake(204, '', seen));
     await api.approveEnrollment({
       user_code: 'BCDFGHJK',
       enrollment_id: 'enr_1',
@@ -89,11 +197,11 @@ describe('HttpApi', () => {
 
   it('removing a machine posts an empty body to its path, and a refusal is a ProblemError', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
-    await new HttpApi(fake(204, '', seen)).revokeMachine('m_1/x');
+    await bound(fake(204, '', seen)).revokeMachine('m_1/x');
     expect(seen[0]?.url).toBe('/v1/machines/m_1%2Fx/revoke');
     expect(seen[0]?.init?.method).toBe('POST');
     expect(seen[0]?.init?.body).toBeUndefined();
-    const err = await new HttpApi(fake(404, problem(404, 'not_found')))
+    const err = await bound(fake(404, problem(404, 'not_found')))
       .revokeMachine('m_1')
       .catch((e: unknown) => e);
     expect((err as ProblemError).problem.code).toBe('not_found');
@@ -102,12 +210,12 @@ describe('HttpApi', () => {
   it('a resource list for another machine is refused', async () => {
     const body =
       '{"machine_id":"m_2","state_id":"AAAAAAAAAAAAAAAAAAAAAA","seq":0,"resources":[],"unknown":[]}';
-    await expect(new HttpApi(fake(200, body)).resources('m_1')).rejects.toThrow('another machine');
+    await expect(bound(fake(200, body)).resources('m_1')).rejects.toThrow('another machine');
   });
 
   it('every workspace write goes with keepalive, so one under way outlives the page', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
-    const api = new HttpApi(fake(200, '{"revision":4}', seen));
+    const api = bound(fake(200, '{"revision":4}', seen));
     expect(
       await api.putWorkspace('u_1', 3, { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 }),
     ).toEqual({

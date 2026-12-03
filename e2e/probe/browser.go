@@ -92,6 +92,10 @@ type Browser struct {
 	Client *http.Client
 	Jar    *cookiejar.Jar
 	Sub    string // the user signed in, if any
+	// UserID is the signed-in user's ID as /v1/me gave it at sign-in: the
+	// user the dashboard's page is built for, which its connection
+	// requests name.
+	UserID string
 }
 
 // NewBrowser is an empty profile.
@@ -104,7 +108,12 @@ func NewBrowser(t testing.TB, tp Topology) *Browser {
 	}}
 }
 
-// Raw sends one request to an absolute URL with exactly hdr added.
+// UserHeader names the user a dashboard request's page was built for.
+const UserHeader = "Lem-User"
+
+// Raw sends one request to an absolute URL with hdr added, and, to the
+// control plane, Lem-User naming b.UserID (the page's user) unless hdr
+// has one.
 func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Response, []byte) {
 	b.T.Helper()
 	req, err := http.NewRequest(method, u, bytes.NewReader(body))
@@ -115,6 +124,9 @@ func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Res
 		for _, v := range vs {
 			req.Header.Add(k, v)
 		}
+	}
+	if _, set := hdr[UserHeader]; !set && b.UserID != "" && strings.HasPrefix(u, b.Top.CP+"/") {
+		req.Header.Set(UserHeader, b.UserID)
 	}
 	resp, err := b.Client.Do(req)
 	if err != nil {
@@ -163,10 +175,11 @@ func (b *Browser) signIn(start *http.Response, sub string) {
 func (b *Browser) Login(sub string) {
 	b.T.Helper()
 	b.signIn(b.navigate(b.Top.CP+"/auth/login?issuer="+url.QueryEscape(b.Top.IdPSlug), "none"), sub)
-	if st, _ := b.Me(); st != http.StatusOK {
+	st, me := b.Me()
+	if st != http.StatusOK {
 		b.T.Fatalf("signed in as %s, but /v1/me says %d", sub, st)
 	}
-	b.Sub = sub
+	b.Sub, b.UserID = sub, me.User.ID
 }
 
 // StepUp re-authenticates the session (approval needs a fresh one).

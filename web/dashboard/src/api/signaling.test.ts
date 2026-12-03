@@ -83,13 +83,15 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 
   it('opens again after a drop, backs off after a failed attempt, and announces each open', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     const opens = vi.fn();
     s.onOpen(opens);
     const got: OperationResult[] = [];
     s.onOperation('opkey-1', (m) => got.push(m));
     await opened(s);
-    expect(ws(0).url).toBe('wss://app.lem.test/v1/signaling');
+    expect(ws(0).url, '[secure] the user the page was built for, on every upgrade').toBe(
+      'wss://app.lem.test/v1/signaling?user=u_1',
+    );
     expect(opens).toHaveBeenCalledTimes(1);
 
     ws(0).drop();
@@ -108,7 +110,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 
   it('reopens after 4000, 1001 and 1006', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     s.onOperation('opkey-1', () => {});
     for (const [i, code] of [4000, 1001, 1006].entries()) {
       await opened(s);
@@ -120,7 +122,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 
   it('does not reopen when nothing waits, after 4001 (signed out) or 4002 (a bug), or after close()', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     await opened(s);
     ws(0).drop();
     await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
@@ -144,8 +146,22 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     off();
   });
 
+  it("[secure] 4003, the session another user's: the page ends before the connections hear, and nothing reopens", async () => {
+    const order: string[] = [];
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => order.push('ended'));
+    s.onOperation('opkey-1', () => {});
+    s.onClose((code, reopens) => order.push(`close ${code} ${reopens}`));
+    await opened(s);
+    ws(0).drop(4003);
+    expect(order).toEqual(['ended', 'close 4003 false']);
+    await vi.advanceTimersByTimeAsync(10 * REOPEN_MS);
+    expect(FakeWS.all, 'another user: never reopened').toHaveLength(1);
+    await expect(s.send({ type: 'heartbeat', ts: 1 })).rejects.toThrow();
+    expect(FakeWS.all, 'nor opened again on demand').toHaveLength(1);
+  });
+
   it('a CP that accepts and closes at once: the wait keeps doubling (no storm)', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     const opens = vi.fn();
     s.onOpen(opens);
     s.onOperation('opkey-1', () => {});
@@ -163,7 +179,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
 
   it('each wait is jittered by up to 20 %, so tabs do not reconnect in step', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     s.onOperation('opkey-1', () => {});
     await opened(s);
     ws(0).drop();
@@ -172,7 +188,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 
   it('the wait starts over once a socket has stayed open STABLE_MS', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     s.onOperation('opkey-1', () => {});
     await opened(s);
     ws(0).drop();
@@ -191,7 +207,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 
   it('stops trying once the operation is no longer waiting', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     const off = s.onOperation('opkey-1', () => {});
     await opened(s);
     ws(0).drop();
@@ -215,7 +231,7 @@ describe('SignalingSocket: a close does not end the connections (D-1)', () => {
   });
 
   it('a close is announced with its code; nothing is synthesised for the connections', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     const toConn = vi.fn();
     s.onCid('AAAAAAAAAAAAAAAAAAAAAA', toConn);
     const closes = vi.fn();
@@ -234,7 +250,7 @@ describe('SignalingSocket: a close does not end the connections (D-1)', () => {
   });
 
   it('reopens while a connection is registered, though no operation waits', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     const off = s.onCid('AAAAAAAAAAAAAAAAAAAAAA', () => {});
     const opens = vi.fn();
     s.onOpen(opens);
@@ -255,7 +271,7 @@ describe('SignalingSocket: a close does not end the connections (D-1)', () => {
   });
 
   it('an old socket that finishes closing after a new one opened leaves the new one alone (N4)', async () => {
-    const s = new SignalingSocket('https://app.lem.test');
+    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     s.onCid('AAAAAAAAAAAAAAAAAAAAAA', () => {});
     const closes = vi.fn();
     s.onClose(closes);

@@ -62,9 +62,12 @@ const REOPEN_MAX_MS = 8_000;
 export const STABLE_MS = 5_000;
 /** The closes after which a socket is opened again: 4000 (the CP restarts,
  * or the socket fell behind), 1001 and 1006 (the network, a refused
- * upgrade). Never after 4001 (signed out) or 4002 (a contract violation:
- * a bug, wire catalogue). */
+ * upgrade). Never after 4001 (signed out), 4002 (a contract violation:
+ * a bug, wire catalogue) or 4003 (USER_MISMATCH). */
 const REOPEN_AFTER = new Set([1001, 1006, 4000]);
+/** The close of an upgrade whose ?user= is not the session's user: the
+ * browser signed in as someone else in another tab. */
+export const USER_MISMATCH = 4003;
 /** Whether a socket closed with code is opened again (while one is needed). */
 const reopensAfter = (code: number): boolean => REOPEN_AFTER.has(code);
 
@@ -79,12 +82,21 @@ export class SignalingSocket implements Signaling {
   private reopenMs = REOPEN_MS;
   private shut = false;
   private readonly url: string;
+  private readonly onUserMismatch: () => void;
 
-  constructor(origin: string = location.origin) {
-    this.url = origin.replace(/^https:/, 'wss:') + SIGNALING_PATH;
+  /** origin: the control plane's. user: the user this page was built for,
+   * named in ?user= on every upgrade (a browser cannot set a WebSocket's
+   * headers); the control plane closes one naming another user than the
+   * session's with USER_MISMATCH, which ends the page (onForeign) and is
+   * never reopened. */
+  constructor(origin: string, user: string, onForeign: () => void) {
+    if (user === '') throw new Error('no user');
+    this.url = `${origin.replace(/^https:/, 'wss:')}${SIGNALING_PATH}?user=${encodeURIComponent(user)}`;
+    this.onUserMismatch = onForeign;
   }
 
   private connect(): Promise<WebSocket> {
+    if (this.shut) return Promise.reject(new Error('signaling closed'));
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.opening) return this.opening;
     // Each socket's handlers act only on what that socket set up: an old
@@ -100,6 +112,13 @@ export class SignalingSocket implements Signaling {
         if (this.opening === mine) this.opening = null;
       };
       ws.onopen = () => {
+        if (this.shut) {
+          // Closed while this one was opening: it is never used.
+          settled();
+          reject(new Error('signaling closed'));
+          ws.close();
+          return;
+        }
         this.ws = ws;
         settled();
         openedAt = Date.now();
@@ -123,6 +142,12 @@ export class SignalingSocket implements Signaling {
           if (Date.now() - openedAt >= STABLE_MS) this.reopenMs = REOPEN_MS;
         }
         reject(new Error('signaling closed'));
+        if (e.code === USER_MISMATCH) {
+          // The page's sign-in has ended: nothing is reopened, and the
+          // page closes its connections before they hear of this close.
+          this.shut = true;
+          this.onUserMismatch();
+        }
         const reopens = !this.shut && reopensAfter(e.code);
         // The connections are not ended here: the host keeps each until its
         // lease lapses (ADR-0002 §10, notes L32), and each connection
@@ -205,6 +230,8 @@ export class SignalingSocket implements Signaling {
     };
   }
 
+  /** Closes the socket for good (the page's sign-in has ended): nothing
+   * opens one again, and its heartbeat stops. */
   close(): void {
     this.shut = true;
     if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);

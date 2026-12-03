@@ -21,7 +21,7 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, FULL, MACHINES, ask, closeTab, connectApp, contentFrame, createTerminal, deleteApp, download, machineId, open, openButton, relayIdle,
+  D, FULL, MACHINES, asPage, ask, closeTab, connectApp, contentFrame, createTerminal, deleteApp, download, machineId, open, openButton, relayIdle,
   relayOnly, resourceFrame, signIn, sseUntil, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -87,7 +87,7 @@ for (const transport of ['direct', 'relay'] as const) {
 test('a final operation result lost to a signaling reconnect: the page resends and gets it', async ({ page }) => {
   let sockets = 0;
   let dropped = 0;
-  await page.routeWebSocket(/\/v1\/signaling$/, (ws) => {
+  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, (ws) => {
     sockets++;
     const server = ws.connectToServer();
     server.onMessage((m) => {
@@ -112,7 +112,7 @@ test('a final operation result lost to a signaling reconnect: the page resends a
   expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
   // The page came back from it: the terminal was created and opened.
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
-  const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`);
+  const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`, { headers: await asPage(page) });
   const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);
   expect(same, 'the resend created nothing more').toHaveLength(1);
 });
@@ -128,7 +128,7 @@ test('the agent restarts: the terminal reattaches to the same shell', async ({ p
   const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.xterm-rows').innerText())?.[1];
   await ask('restart a-agent');
   await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open', { timeout: 60_000 });
-  await expect.poll(async () => (await page.request.get(`${D}/v1/machines`)).ok() && JSON.stringify(await (await page.request.get(`${D}/v1/machines`)).json()).includes('"online":true'), { timeout: 60_000 }).toBe(true);
+  await expect.poll(async () => { const r = await page.request.get(`${D}/v1/machines`, { headers: await asPage(page) }); return r.ok() && JSON.stringify(await r.json()).includes('"online":true'); }, { timeout: 60_000 }).toBe(true);
   await closeTab(page, t);
   await open(page, t);
   const g = await resourceFrame(page, t);

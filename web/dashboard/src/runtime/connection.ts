@@ -20,7 +20,13 @@
  *   1. frame ready (build checked; reloaded once on a mismatch), then init
  *   2. prepare; the frame's fp is accepted only while awaited, and one
  *      prepare is in flight at a time (a connect meanwhile takes its fp)
- *   3. POST /v1/connections {machine, resource, fp_b, transport} -> permit
+ *   3. POST /v1/connections {user, machine, resource, fp_b, transport} ->
+ *      permit. user is the user the page was built for (deps.userId, the
+ *      one its origins are labelled with), never one read at call time. A
+ *      refusal as another user than the session's (user_mismatch: the
+ *      browser signed in as someone else in another tab), from this or any
+ *      request, ends this page's sign-in (the API's one handler, HttpApi);
+ *      here it closes the connection, with no retry and no reconnect
  *   4. signaling connection.open {cid}
  *   5. connection.offer: verifyOffer (fp_H by the strict grammar, HP over
  *      M_host rebuilt from this page's own values) BEFORE the frame sees
@@ -79,7 +85,7 @@ import {
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
-import type { CidMessage, Signaling } from '@/api/signaling';
+import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
   ConnectionCreateResponse,
   FrameIn,
@@ -387,6 +393,7 @@ export class ResourceConnection {
       // 3. The permit, bound to that certificate.
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
       const resp = await this.d.api.createConnection({
+        user_id: this.d.userId,
         machine_id: this.d.machineId,
         resource: id,
         fp_b: fp,
@@ -418,6 +425,12 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      if (e instanceof ProblemError && e.problem.code === 'user_mismatch') {
+        // 3. The session is another user's now: nothing is tried again.
+        // The API has ended the page's sign-in (its frames go with it).
+        this.endForeign();
+        return;
+      }
       if (retry && this.lost === null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
         // 10. The retry spent nothing; its refused permit waits as 9 does.
         this.startWaiting('Waiting to reconnect.');
@@ -541,6 +554,10 @@ export class ResourceConnection {
       this.endSignedOut();
       return;
     }
+    if (code === USER_MISMATCH) {
+      this.endForeign();
+      return;
+    }
     if (!reopens) {
       this.endAttempt('error');
       this.set({ status: 'failed', path: null, detail: 'Signaling closed.' });
@@ -605,7 +622,10 @@ export class ResourceConnection {
     } catch (e) {
       l.busy = false;
       if (this.lost !== l || this.closed) return;
+      // Signed out, or signed in as someone else (user_mismatch, which the
+      // API has already turned into the page's end): never "revoked".
       if (e instanceof ProblemError && e.problem.code === 'unauthenticated') this.endSignedOut();
+      else if (e instanceof ProblemError && e.problem.code === 'user_mismatch') this.endForeign();
       else this.recheckLater(); // the CP is still down, or did not answer in time
       return;
     }
@@ -649,6 +669,13 @@ export class ResourceConnection {
   private endSignedOut(): void {
     this.endAttempt('signout');
     this.set({ status: 'closed', path: null, detail: 'Signed out.' });
+  }
+
+  /** The session is another user's (user_mismatch, 4003): this page's
+   * sign-in has ended, and nothing is tried again. */
+  private endForeign(): void {
+    this.endAttempt('signout');
+    this.set({ status: 'closed', path: null, detail: 'Signed in as someone else.' });
   }
 
   private onFrame(m: FrameIn): void {

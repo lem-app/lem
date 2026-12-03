@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-/** Completes the upgrade; returns { send(text), close(), onmessage, onclose }. */
+/** Completes the upgrade; returns { send(text), close(code?, reason?), onmessage, onclose }. */
 export function accept(req, socket) {
     const key = req.headers['sec-websocket-key'];
     if (typeof key !== 'string') {
@@ -42,10 +42,15 @@ export function accept(req, socket) {
         return Buffer.concat([head, payload]);
     };
     conn.send = (text) => { if (conn.open) socket.write(frame(1, Buffer.from(text, 'utf8'))); };
-    conn.close = () => {
+    conn.close = (code, reason = '') => {
         if (!conn.open) return;
         conn.open = false;
-        try { socket.write(frame(8, Buffer.alloc(0))); } catch { /* gone */ }
+        let payload = Buffer.alloc(0);
+        if (code !== undefined) {
+            payload = Buffer.concat([Buffer.alloc(2), Buffer.from(reason, 'utf8')]);
+            payload.writeUInt16BE(code, 0);
+        }
+        try { socket.write(frame(8, payload)); } catch { /* gone */ }
         socket.end();
     };
     socket.on('data', (chunk) => {

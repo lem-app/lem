@@ -91,7 +91,7 @@ No envelope: the endpoint names the body.
 | `enrollment.lookup.request` | browser→cp | `POST /v1/enrollments/lookup`. the signed-in human typed a user_code; counts towards the failure limit | `user_code` `user_code` | 4 KiB | ADR-0002 §6 (approval page) |
 | `enrollment.lookup.response` | cp→browser | `200`. what the approval page shows before approving; start_network is the IPv4 /24 or the IPv6 /48 the start came from, never the address | `enrollment_id` `str16`; `hints` `hints`; `key_fingerprint` `key_fingerprint`; `start_network` string `^[0-9a-f.:/]{3,49}$`; `expires_at` `unix_ms` | — | ADR-0002 §6 |
 | `enrollment.approve.request` | browser→cp | `POST /v1/enrollments/approve (answers 204)`. approval with step-up and the Origin check; enrollment_id echoes the lookup, so the human approves exactly what was shown; the replaced machine comes from this body, never from the URL. Exactly one of: alias, for a new machine; or replaces_machine_id, and no alias, because a replacement keeps the machine's alias (ADR-0002 §11) | `user_code` `user_code`; `enrollment_id` `str16`; `tenant_id` `str16`; and exactly one of {`alias` `label`} \| {`replaces_machine_id` `str16`} | 4 KiB | ADR-0002 §6, §11 |
-| `connection.create.request` | browser→cp | `POST /v1/connections`. the top page decided to connect to one resource (never on a frame message) | `machine_id` `str16`; `resource` `resource_id`; `fp_b` `b64_32`; `transport` `transport` | 4 KiB | ADR-0002 §9 |
+| `connection.create.request` | browser→cp | `POST /v1/connections → 201 connection.create.response (403 user_mismatch)`. the top page decided to connect to one resource (never on a frame message). user_id names the user the page was built for, the one its resource origins are labelled with: anyone but the session's user is refused (403 user_mismatch) before the machine is looked up, and no permit, TURN credential or connection is made, so a page left open as one user never frames another's resource after the browser's session changed | `user_id` `str16`; `machine_id` `str16`; `resource` `resource_id`; `fp_b` `b64_32`; `transport` `transport` | 4 KiB | ADR-0002 §9; ADR-0003 §3 |
 | `connection.create.response` | cp→browser | `201`. the permit was minted. relay is present when ice_servers holds no relay for the user: exhausted, the user's monthly relay allowance is used up; unavailable, the relay meter is not reporting and no one relays (ADR-0006 Appendix C.7). A relay-only request gets the problem relay_exhausted or unavailable instead | `cid` `id16`; `permit` `permit`; `host_key` {pub: `b64_32`, key_version: `key_version`}; `ice_servers` `ice_servers`; `relay?` `"exhausted"` \| `"unavailable"` | — | ADR-0002 §9; ADR-0006 Appendix C |
 | `relay.usage.response` | cp→browser | `GET /v1/relay/usage → 200 (404 not_found when the deployment sets no allowance)`. the signed-in user's relayed bytes this UTC month, in and out at both ends, the monthly allowance, and when the month resets (the next UTC month's start) | `used` `u53`; `allowance` `u53`; `resets_at` `unix_ms` | — | ADR-0006 Appendix C |
 | `operation.create.request` | browser→cp | `POST /v1/operations (answers 202 with operation.create.response)`. the owner asked for an operation; request is base64url of the operation document, hashed and relayed as is | `machine_id` `str16`; `request` string base64url 2..21846 B | 32 KiB | ADR-0004 §9; ADR-0002 §8.2 |
@@ -209,7 +209,25 @@ instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8
 |---|---|---|
 | 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back (ADR-0002 notes N.12) |
 | 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; ends its connections at once; signs in again |
-| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute | Does not reconnect automatically: it is a bug. Ends its connections at once |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute; or an upgrade naming no `user` (closed at once) | Does not reconnect automatically: it is a bug. Ends its connections at once |
+| 4003 | The upgrade's `user` is not the session's user: the browser signed in as someone else in another tab (closed at once) | Does not reconnect; ends the page's sign-in, saying so |
+
+## The page's user (dashboard requests)
+
+The session cookie is the browser's, shared by every tab, while a dashboard page is built for the
+user it loaded as. So every cookie-authenticated request names that user, and the CP refuses it
+unless it is the session's user (ADR-0003 implementation notes §H):
+
+- an HTTP request sends the header `Lem-User: <user id>`; a WebSocket upgrade (`/v1/signaling`),
+  whose headers a browser cannot set, sends `?user=<user id>`;
+- checked after the Origin rule and the session (401 first), before the route's handler: another
+  user is 403 `user_mismatch`, none (absent, empty or repeated) is 400 `bad_request`; on an
+  upgrade, the socket is closed at once with 4003 or 4002 instead;
+- exempt: `GET /v1/me` alone, from which the page learns its user. `POST /auth/logout` is bound by
+  its `?session=` instead; the sign-in, callback and step-up navigations and the agent routes carry
+  no such header;
+- `user_mismatch` from any request ends the page's sign-in: the dashboard tries nothing again.
+  `workspace.put.request` and `connection.create.request` also name the user in their body.
 
 ## Versions and upgrades (control channel)
 

@@ -430,6 +430,28 @@
       }
     ]
   },
+  "user-mismatch-ends-page": {
+    "control": "ADR-0003 notes §H: a user_mismatch from any request (here a connection request) ends the page's sign-in, in the API's one handler",
+    "spec": "a connection it asks for is refused, and the page ends",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.user.foreign();",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "signaling-user-mismatch-ends-page": {
+    "control": "ADR-0003 notes §H: a signaling socket closed 4003 (its ?user= is not the session's user) ends the page's sign-in",
+    "spec": "then signaling drops: the page ends",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.onUserMismatch();",
+        "replace": "void 0;"
+      }
+    ]
+  },
   "sw-reserved-network": {
     "control": "ADR-0003 §6.1 / review 1 B1: the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
     "spec": "reload:",

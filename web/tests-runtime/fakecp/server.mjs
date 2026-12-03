@@ -189,7 +189,7 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [] };
+const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
 // test: each test starts from empty workspaces, as from a fresh browser.
@@ -323,6 +323,17 @@ async function api(req, res, url) {
     }
     if (s === null) return problem(res, 401, 'unauthenticated', 'Sign in');
     const user = USERS[s.user];
+    // The page's user, as the real CP checks it (ADR-0003 notes §H): every
+    // cookie route but GET /v1/me names it in Lem-User; none is 400,
+    // another user's 403 user_mismatch, before the route runs.
+    if (p !== '/v1/me') {
+        const named = req.headers['lem-user'];
+        if (typeof named !== 'string' || named === '') return problem(res, 400, 'bad_request', 'Bad request');
+        if (named !== user.user_id) {
+            log.user_refusals.push({ at: now(), user: s.user, named, path: p });
+            return problem(res, 403, 'user_mismatch', 'Not this user');
+        }
+    }
     try {
         if (p === '/v1/me' && req.method === 'GET') {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
@@ -350,6 +361,13 @@ async function api(req, res, url) {
         if (p === '/v1/connections') {
             validateText(SCHEMA, 'http', 'connection.create.request', text);
             const body = parseStrictJSON(text);
+            // A page built for another user than the session's (signed in
+            // as someone else in another tab): refused before the machine
+            // is looked up, nothing made.
+            if (body.user_id !== user.user_id) {
+                log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
+                return problem(res, 403, 'user_mismatch', 'Not this user');
+            }
             const m = ownMachine(s, body.machine_id);
             const r = m?.resources.find((x) => x.ref.id === body.resource);
             if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
@@ -616,6 +634,11 @@ async function testApi(req, res, url) {
         globalHooks = new Set(JSON.parse(await readBody(req)).hooks);
         return send(res, 204, '');
     }
+    if (url.pathname === '/__rt/drop-signaling' && req.method === 'POST') {
+        // A restarting control plane: every signaling socket closes with 4000.
+        for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');
+        return send(res, 204, '');
+    }
     if (url.pathname === '/__rt/workspaces/reset' && req.method === 'POST') {
         workspaces.clear();
         return send(res, 204, '');
@@ -663,7 +686,17 @@ server.on('upgrade', (req, socket) => {
         return;
     }
     const ws = accept(req, socket);
-    if (ws) signalingSocket(s, ws);
+    if (!ws) return;
+    // The page's user, in ?user= (a browser cannot set an upgrade's
+    // headers): another user's is closed at once with 4003, none with 4002.
+    const named = url.searchParams.getAll('user');
+    if (named.length !== 1 || named[0] === '') { ws.close(4002, 'no user'); return; }
+    if (named[0] !== USERS[s.user].user_id) {
+        log.user_refusals.push({ at: now(), user: s.user, named: named[0], path: url.pathname });
+        ws.close(4003, 'not this user');
+        return;
+    }
+    signalingSocket(s, ws);
 });
 server.listen(443, () => console.log(`fakecp: https on 443, build ${BUILD}`));
 

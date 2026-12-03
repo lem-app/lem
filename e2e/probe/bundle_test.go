@@ -601,6 +601,9 @@ func TestBundlePageLoad(t *testing.T) {
 		if f.host == bundleHost() && len(cookie) > 0 {
 			hdr.Set("Cookie", strings.Join(cookie, "; "))
 		}
+		if f.host == bundleHost() && strings.HasPrefix(f.path, "/v1/") && f.path != "/v1/me" {
+			hdr.Set(UserHeader, b.UserID) // as the dashboard names its user (ADR-0003 notes §H)
+		}
 		return h2Get(t, tr, f.host, f.path, hdr)
 	}
 	// The closure of each entry document, discovered once, one request at a
