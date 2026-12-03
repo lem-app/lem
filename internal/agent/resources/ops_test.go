@@ -68,7 +68,7 @@ func TestT24Idempotency(t *testing.T) {
 	if f1.State != resource.OpFailed || f1.Error.Code != resource.ErrInvalidArgument || f2.OpID != f1.OpID || f2.State != resource.OpFailed {
 		t.Fatalf("same key after failed: %+v %+v", f1, f2)
 	}
-	if f3 := e.op("key-3", resource.OpTerminalCreate, machine, args); f3.State != resource.OpSucceeded {
+	if f3 := e.op("key-3", resource.OpTerminalCreate, machine, `{"label":"t2","cols":80,"rows":24}`); f3.State != resource.OpSucceeded {
 		t.Fatalf("a new key re-runs: %+v", f3)
 	}
 }
@@ -239,7 +239,7 @@ func TestT26WriteAheadAndRestart(t *testing.T) {
 	}
 
 	e.m.hooks.beforeNewSession = func() error { return errKilled }
-	e.op("k2", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`)
+	e.op("k2", resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`)
 	e.restart()
 	st = e.m.cfg.Store.Snapshot()
 	op := st.Operations[len(st.Operations)-1]
@@ -450,11 +450,17 @@ func TestT28AdoptionAfterStateLoss(t *testing.T) {
 	if h.Degraded != "state_lost" || h.StateID == oldState {
 		t.Fatalf("hello after loss: %+v", h)
 	}
+	// Each adopted orphan gets a name of its own: recovered, recovered 2.
+	labels := map[string]bool{}
 	for _, adopted := range []string{id, stranger} {
 		r := e.row(adopted)
-		if r == nil || !r.Recovered || r.Label != "recovered" || r.Terminal.Status.State != resource.TermRunning {
+		if r == nil || !r.Recovered || r.Terminal.Status.State != resource.TermRunning {
 			t.Fatalf("%s not adopted: %+v", adopted, r)
 		}
+		labels[r.Label] = true
+	}
+	if !labels["recovered"] || !labels["recovered 2"] {
+		t.Fatalf("adopted labels %v", labels)
 	}
 	if n := len(e.m.cfg.Store.Snapshot().Resources); n != 2 {
 		t.Fatalf("adopted %d rows", n)

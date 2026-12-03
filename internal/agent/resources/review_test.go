@@ -82,7 +82,7 @@ func (a *webApp) hits() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.ori
 
 func (e *env) createApp(port int) string {
 	e.t.Helper()
-	o := e.op(randomID(), resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"web","port":%d}`, port))
+	o := e.op(randomID(), resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"web %s","port":%d}`, randomID()[:8], port))
 	if o.State != resource.OpSucceeded {
 		e.t.Fatalf("app.create: %+v %v", o, o.Error)
 	}

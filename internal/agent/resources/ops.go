@@ -88,8 +88,9 @@ type args struct {
 // state, a different hash is idempotency_mismatch, and this comes before
 // step 5 so that a resend of a stop or delete that succeeded returns that
 // operation (§3.4, review 1 S2); step 5; args validation; one active
-// operation per resource (busy); the write-ahead persist; the step; the
-// final persist. accepted, if not nil, is called once the operation runs.
+// operation per resource (busy); the write-ahead persist, in which a
+// create is refused name_taken if its name is held (names.go); the step;
+// the final persist. accepted, if not nil, is called once the operation runs.
 func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, accepted func(Outcome)) Outcome {
 	if !op.Valid() {
 		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
@@ -163,7 +164,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if active := m.active[op.Target.ID]; aerr == nil && active != "" {
 		aerr = &resource.Error{Code: resource.ErrBusy, Message: "another operation is running on this resource", Retryable: true, ActiveOp: active}
 	}
-	if aerr != nil {
+	// refuse records op as refused, so that a resend of its key gets the
+	// same answer, and ends the opMu section.
+	refuse := func(aerr *resource.Error) Outcome {
 		// Kept only as long as idempotency needs (MaxRefusedOps).
 		op.State, op.Error, op.FinishedAt, op.Refused = resource.OpFailed, aerr, &now, true
 		err := m.update(func(st *state.State) error {
@@ -178,12 +181,32 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		}
 		return outcomeOf(op)
 	}
+	if aerr != nil {
+		return refuse(aerr)
+	}
+	label := ""
+	switch kind {
+	case resource.OpTerminalCreate:
+		label = a.tc.Label
+	case resource.OpAppCreate:
+		label = a.ac.Label
+	}
 
 	// Write-ahead: the operation as running, and for terminal.create the
 	// new row as starting (so its tmux name is fixed), in one atomic write,
-	// before tmux or the network is touched (§3.4).
+	// before tmux or the network is touched (§3.4). A create's name is
+	// checked in the same write (names.go): under opMu, which orders every
+	// create, and under the store's lock, which orders every other write
+	// (adoption names its rows in its own), so of two creates of one name
+	// exactly one gets it.
 	var prev resource.TerminalState
+	var taken *resource.Error
 	err = m.update(func(st *state.State) error {
+		if kind.Creates() {
+			if taken = m.nameTaken(st, op.Target.Kind, label); taken != nil {
+				return taken
+			}
+		}
 		st.Operations = append(st.Operations, op)
 		st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 		switch kind {
@@ -209,11 +232,17 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		}
 		return nil
 	})
+	if taken != nil {
+		return refuse(taken)
+	}
 	if err != nil {
 		m.opMu.Unlock()
 		return fail(resource.AsError(err))
 	}
 	m.active[op.Target.ID] = op.ID
+	if kind == resource.OpAppCreate {
+		m.creating[op.Target.ID] = label // its row is added when it finishes
+	}
 	m.opMu.Unlock()
 	if accepted != nil {
 		accepted(outcomeOf(op))
@@ -257,6 +286,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	})
 	m.opMu.Lock()
 	delete(m.active, op.Target.ID)
+	delete(m.creating, op.Target.ID)
 	m.opMu.Unlock()
 	if kind == resource.OpAppDelete || (kind == resource.OpTerminalStop && opErr == nil) {
 		m.closeStreams(op.Target.ID, true)
