@@ -117,6 +117,49 @@ describe('enrollment approval', () => {
     expect(screen.queryByTestId('run-lem')).toBeNull();
   });
 
+  it("a new machine takes no other machine's name: said under the field, Approve waits; the CP's alias_taken says the same", async () => {
+    renderWith(
+      {
+        machines: async () => ({
+          machines: [
+            { machine_id: 'm_1', alias: 'Build-Box', status: 'active', online: false, key_version: 1 },
+            { machine_id: 'm_2', alias: 'gone', status: 'revoked', online: false, key_version: 1 },
+          ],
+        }),
+        lookupEnrollment: lookup,
+        approveEnrollment: async () => {
+          throw new ProblemError({
+            type: 'about:blank',
+            title: 'Name taken',
+            status: 409,
+            code: 'alias_taken',
+          });
+        },
+      },
+      true,
+    );
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const name = (await screen.findByLabelText('Name it')) as HTMLInputElement;
+    const approve = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+    const said =
+      'You already have a machine named build-box. Name it something else, or choose the machine it replaces.';
+    expect(screen.getByText(said)).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(approve.disabled).toBe(true);
+    // A removed machine's name is free.
+    fireEvent.change(name, { target: { value: 'gone' } });
+    expect(name.getAttribute('aria-invalid')).toBe('false');
+    expect(approve.disabled).toBe(false);
+    // The CP knows of one the list did not have.
+    fireEvent.click(approve);
+    expect(
+      await screen.findByText(
+        'You already have a machine named gone. Name it something else, or choose the machine it replaces.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('a replacement sends replaces_machine_id and no alias, and keeps the old name (review sign-in-1, S4)', async () => {
     const approved: EnrollmentApproveRequest[] = [];
     renderWith(
@@ -216,7 +259,7 @@ describe('after approving: waiting for the machine to join', () => {
   const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
   const tick = (ms = JOIN_POLL_MS) => act(() => vi.advanceTimersByTimeAsync(ms));
 
-  async function approveWith(lists: MachineSummary[][]) {
+  async function approveWith(lists: MachineSummary[][], name?: string) {
     vi.useFakeTimers();
     let calls = 0;
     const api = {
@@ -238,6 +281,7 @@ describe('after approving: waiting for the machine to join', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await flush();
+    if (name !== undefined) fireEvent.change(screen.getByLabelText('Name it'), { target: { value: name } });
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await flush();
     expect(screen.getByRole('status').textContent).toBe("Last step: type yes in the machine's terminal.");
@@ -297,7 +341,8 @@ describe('after approving: waiting for the machine to join', () => {
   });
 
   it('a machine listed before approving is not the one that joined', async () => {
-    const { calls } = await approveWith([[m('m_old', 'build-box', true)]]);
+    // Its name is the hint's: the new one is named otherwise (names are one per machine).
+    const { calls } = await approveWith([[m('m_old', 'build-box', true)]], 'build-box 2');
     await tick(JOIN_POLL_MS * 3);
     expect(calls()).toBe(4);
     expect(screen.queryByText('Connected')).toBeNull();
