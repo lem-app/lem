@@ -409,10 +409,11 @@ func publish(t *testing.T, sig *Signal, machine string) string {
 	return publishPort(t, sig, machine, appPort)
 }
 
-// publishPort publishes the test app's listener on port.
+// publishPort publishes the test app's listener on port, under a name of
+// its own: the agent refuses a second app of one name (name_taken).
 func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
 	t.Helper()
-	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp", port))
+	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp-"+ULID()[20:], port))
 	if r == nil || r.State != "succeeded" || r.Target == nil || r.Target.Kind != "app" {
 		t.Fatalf("app.create: %+v (%d %s)", r, st, code)
 	}

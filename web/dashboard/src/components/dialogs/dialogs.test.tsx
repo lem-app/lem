@@ -127,6 +127,24 @@ describe('New terminal', () => {
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
   });
 
+  it("shows the agent's name_taken message as it is (the list did not show the name taken)", async () => {
+    const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
+    ran.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: 'name_taken',
+        message: 'This machine already has a terminal named shell.',
+        retryable: false,
+      },
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    await within(dialog).findByLabelText('Run on');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
+    expect(await within(dialog).findByText('This machine already has a terminal named shell.')).toBeTruthy();
+    expect(ran).toHaveBeenCalledTimes(1);
+    expect(workspace.open).not.toHaveBeenCalled();
+  });
+
   it('the name starts as the next free "shell" on the machine chosen, and follows it until typed in', async () => {
     setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [], {
       m_a: [terminal('t1', 'shell'), terminal('t2', 'Shell 2', { state: 'exited' })],

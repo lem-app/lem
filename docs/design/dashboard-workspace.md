@@ -129,11 +129,14 @@ With no online machine, `terminal` and `app` say so and offer `Connect a machine
 machine has, stopped ones included; a new app none another app on it has (outer spaces and case
 aside). The same name on two machines is fine: the machine is always shown beside it. `terminal`
 and `app` say so under `Name` ("This machine already has a terminal named shell. Try shell 2.",
-the suggestion the next free number) and send nothing until it changes. This is the dashboard's
-courtesy, not a rule of the system (`lib/names.ts`): the agent and the control plane take any valid
-label, with no check and no error code for it, so a duplicate made by another client, or one made
-before, is shown as it is. While the machine's list has not been read, nothing is refused. There
-is no rename.
+the suggestion the next free number) and send nothing until it changes. The agent is the authority
+(ADR-0004 implementation notes, H): it refuses a taken name with the operation error `name_taken`,
+whose message ("This machine already has a terminal named shell.") the dialogs show as it is. The
+dashboard's check (`lib/names.ts`) is a courtesy that saves the round trip: it reads the inventory,
+which can be stale, and while the machine's list has not been read it refuses nothing. A pane's
+`+` that gets `name_taken` reads the machine's list again and tries the next free name once, under
+a new key; refused again, it opens the terminal dialog. An older agent does not enforce the rule,
+so a duplicate it made, or one made before the rule, is shown as it is. There is no rename.
 The words: "Connect app" replaces "Publish app" everywhere the user reads it.
 
 ## 4. Workspace
@@ -166,7 +169,8 @@ security behaviour unchanged. Changes:
   a second view of the same shell, named after the tab's with the next free number among that
   machine's terminals, stopped ones included (`shell` makes `shell 2`; `shell 3` makes the lowest
   free of `shell`, `shell 2`, …; `lib/names.ts`), so it does not read as the tab it came from;
-  if it cannot be made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
+  if the agent refuses the name (`name_taken`), the list is read again and the next free name
+  tried once; if it still cannot be made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
   while the inventory says the tab's machine is offline (or before it has said), connected tab or
   not. Opening from the rail, a card, search or `add` still shows the
   resource's tab when it has one: only a pane's `+` makes a second.

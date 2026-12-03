@@ -93,8 +93,12 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       });
     },
   });
-  // A new terminal on the tab's machine, next to it. Refused (the machine
-  // went away, the name is taken): the terminal dialog, preset to the machine.
+  // A new terminal on the tab's machine, next to it. The agent refuses a name
+  // the machine's list did not show taken (not read yet, or taken meanwhile
+  // from another device) with name_taken: the list is read again and the
+  // next free name tried once, under a new key. Refused otherwise (the
+  // machine went away, say), or again: the terminal dialog, preset to the
+  // machine.
   const fresh = (tab: Tab): BesideAction => ({
     label: `New terminal on ${tab.machineAlias}`,
     title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
@@ -106,7 +110,16 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       // A kept tab not confirmed yet has a placeholder for a name.
       const base = tab.item === null ? NEW_TERMINAL_NAME : tab.label;
       const name = nextName(base, namesOn(inv, machineId, 'terminal'));
-      void create(machineId, terminalCreate(machineId, name))
+      const make = async () => {
+        const out = await create(machineId, terminalCreate(machineId, name));
+        if (out.kind !== 'error' || out.code !== 'name_taken' || workspace.signal.aborted) return out;
+        const list = await inv.reloadMachine(machineId);
+        if (list === null) return out;
+        const taken = list.resources.filter((r) => r.ref.kind === 'terminal').map((r) => r.label);
+        // The refused name too, in case the list does not show its holder yet.
+        return create(machineId, terminalCreate(machineId, nextName(base, [...taken, name])));
+      };
+      void make()
         .then(async (out) => {
           if (workspace.signal.aborted) return;
           if (out.kind !== 'created') {

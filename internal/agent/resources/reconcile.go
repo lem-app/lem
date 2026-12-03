@@ -72,7 +72,7 @@ func (m *Manager) Reconcile(ctx context.Context) {
 				continue
 			}
 			adopted = append(adopted, state.Resource{
-				Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindTerminal, ID: id}, Label: "recovered",
+				Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindTerminal, ID: id},
 					Recovered: true, CreatedAt: now, UpdatedAt: now},
 				Terminal: &state.TerminalRecord{Status: resource.TerminalStatus{State: s.State, ExitCode: s.ExitCode}, Local: *s.Local},
 			})
@@ -98,6 +98,9 @@ func (m *Manager) Reconcile(ctx context.Context) {
 		}
 		for _, a := range adopted {
 			if st.Find(a.Ref.ID) < 0 && len(st.Resources) < resource.MaxResources {
+				// Named in this write, against the names held now, those
+				// adopted before it included (names.go).
+				a.Label = freeName(st, resource.KindTerminal, "recovered")
 				st.Resources = append(st.Resources, a)
 			}
 		}

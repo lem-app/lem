@@ -414,6 +414,8 @@ func examples() map[string][]example {
 				Error: &wire.OpError{Code: "foreign_listener", Message: "another user owns the listener", Retryable: false, Listener: &wire.OpListener{UID: 999, User: "ollama"}}}),
 			ex("listener-none", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-6", State: "failed",
 				Error: &wire.OpError{Code: "foreign_listener", Message: "no listener row", Retryable: false, Listener: &wire.OpListener{None: true}}}),
+			ex("name-taken", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
+				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}}),
 		},
 		"control/policy.revoke":      {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}})},
 		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
@@ -436,8 +438,10 @@ func examples() map[string][]example {
 		"signaling/connection.established":  {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
 		"signaling/connection.closed":       {ex("ok", wire.ConnectionClosed{Envelope: env(), CID: cid, Reason: "revoked"})},
 		"signaling/connection.client_error": {ex("ok", wire.ConnectionClientError{Envelope: env(), CID: cid, Code: "host_identity_check_failed"})},
-		"signaling/operation.result":        {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", OpID: opID, State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: termID}})},
-		"signaling/heartbeat":               {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"signaling/operation.result": {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", OpID: opID, State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
+			ex("name-taken", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
+				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}})},
+		"signaling/heartbeat": {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
 
 		// http
 		"http/enrollment.start.request":    {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: hints}), ex("no-hints", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: wire.Hints{}})},

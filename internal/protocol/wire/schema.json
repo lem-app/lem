@@ -57,14 +57,14 @@
     "principal": {"type": "object", "fields": {"iss": "origin", "sub": "str16", "ten": "str16"}},
     "op_state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
     "op_error": {"type": "object", "fields": {
-      "code": {"type": "string", "enum": ["not_found", "permission_denied", "invalid_argument", "unsupported", "unavailable", "not_resolvable", "foreign_listener", "busy", "idempotency_mismatch", "interrupted", "state_unavailable", "too_large", "internal"]},
+      "code": {"type": "string", "enum": ["not_found", "permission_denied", "invalid_argument", "unsupported", "unavailable", "not_resolvable", "foreign_listener", "busy", "idempotency_mismatch", "interrupted", "state_unavailable", "too_large", "name_taken", "internal"]},
       "message": {"type": "string", "format": "text", "min_len": 1, "max_len": 256},
       "retryable": {"type": "boolean"},
       "listener": {"one_of": [
         {"type": "object", "fields": {"uid": {"type": "integer", "min": 0, "max": 4294967295}, "user": {"type": "string", "pattern": "^[\\x21-\\x7e]{1,64}$"}}, "optional": ["user"]},
         {"const": "none"}
       ], "doc": "foreign_listener only: the listener's UID and user name, or none (ADR-0004 §4.2)"}
-    }, "optional": ["listener"]},
+    }, "optional": ["listener"], "doc": "name_taken: the create's label is already another terminal's (or app's) on that machine, compared case-insensitively after trimming; final, and message names it (ADR-0004 notes H)"},
     "inventory_item": {"one_of": [
       {"type": "object", "fields": {
         "ref": {"type": "object", "fields": {"kind": {"const": "terminal"}, "id": "terminal_id"}},

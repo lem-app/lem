@@ -68,6 +68,26 @@ func TestT12Labels(t *testing.T) {
 	}
 }
 
+// A new label must not be blank; a stored one may be (made before the rule).
+func TestValidateNewLabelRefusesBlank(t *testing.T) {
+	for _, blank := range []string{" ", "    ", " ", " 　 "} {
+		if err := ValidateNewLabel(blank); CodeOf(err) != ErrInvalidArgument {
+			t.Errorf("new label %q: %v", blank, err)
+		}
+		if err := ValidateLabel(blank); err != nil {
+			t.Errorf("stored label %q: %v", blank, err)
+		}
+	}
+	for _, ok := range []string{"a", " a ", "shell 2"} {
+		if err := ValidateNewLabel(ok); err != nil {
+			t.Errorf("new label %q: %v", ok, err)
+		}
+	}
+	if err := ValidateNewLabel("a#"); CodeOf(err) != ErrInvalidArgument {
+		t.Errorf("ValidateNewLabel skips ValidateLabel: %v", err)
+	}
+}
+
 // T16 (Validate part): only exactly 127.0.0.1 or ::1, port 1..65535.
 func TestT16ValidateUpstream(t *testing.T) {
 	for _, s := range []string{"10.0.0.1:80", "169.254.169.254:80", "0.0.0.0:80", "[::]:80", "127.0.0.2:80",

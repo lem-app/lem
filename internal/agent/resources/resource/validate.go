@@ -104,6 +104,20 @@ func ValidateLabel(s string) error {
 	return nil
 }
 
+// ValidateNewLabel is ValidateLabel for the label a create gives, which
+// must also hold something other than white space: a blank name is not a
+// name. Stored rows are checked with ValidateLabel only, so a blank label
+// made before this rule still loads.
+func ValidateNewLabel(s string) error {
+	if err := ValidateLabel(s); err != nil {
+		return err
+	}
+	if strings.TrimSpace(s) == "" {
+		return Errorf(ErrInvalidArgument, "label must not be blank", "")
+	}
+	return nil
+}
+
 // forbiddenDisplay mirrors the wire text rule beyond controls: format
 // characters (bidi, zero-width, BOM), separators other than space, tags
 // and noncharacters.

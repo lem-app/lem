@@ -94,6 +94,7 @@ type Manager struct {
 	// waiting on a provider.
 	opMu       sync.Mutex
 	active     map[string]string // resource id -> active op id
+	creating   map[string]string // app id -> label, while its app.create runs (names.go)
 	appsReady  bool              // restart reconciliation of app operations done (§3.4)
 	termsReady bool              // ... and of terminal operations (needs tmux)
 	adopt      bool              // state was lost: adopt orphans (§8)
@@ -182,6 +183,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		terminals: cfg.terminals,
 		apps:      cfg.apps,
 		active:    map[string]string{},
+		creating:  map[string]string{},
 		attached:  map[string]int{},
 		streams:   map[string]map[*liveStream]struct{}{},
 		trans:     map[string]*http.Transport{},

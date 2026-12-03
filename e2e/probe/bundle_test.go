@@ -884,7 +884,11 @@ func TestBundleRestored(t *testing.T) {
 		// The agent may take a few seconds to send its inventory again.
 		deadline := time.Now().Add(90 * time.Second)
 		for time.Now().Before(deadline) {
-			r, st, code := sig.Operation(w.Machines["a"], TerminalCreate(w.Machines["a"], "restored"))
+			// A name per attempt: machine a's terminals outlive the restores
+			// (every run of this check, and an attempt whose result was lost,
+			// leaves one holding its name), and the agent refuses a taken
+			// name (name_taken), which is not what this check is about.
+			r, st, code := sig.Operation(w.Machines["a"], TerminalCreate(w.Machines["a"], "restored-"+ULID()[20:]))
 			if r != nil && r.State == "succeeded" && r.Target != nil {
 				listed(t, b, w.Machines["a"], r.Target.ID)
 				c, err := sig.Connect(w.Machines["a"], r.Target.ID, ConnOpts{Transport: "auto"})
@@ -907,7 +911,12 @@ func TestBundleRestored(t *testing.T) {
 				lastErr = err
 				break
 			}
-			lastErr = fmt.Errorf("terminal.create: %+v %d %s", r, st, code)
+			what := fmt.Sprintf("%+v", r)
+			if r != nil && r.Error != nil {
+				// The agent's code names the cause (not_found below the epoch).
+				what = r.State + ", " + r.Error.Code + ": " + r.Error.Message
+			}
+			lastErr = fmt.Errorf("terminal.create: %s (%d %s)", what, st, code)
 			time.Sleep(3 * time.Second)
 		}
 		t.Fatalf("SECURE: no terminal on machine a after the restore (the agent refuses permits below the epoch it has seen: raise-epochs): %v", lastErr)
