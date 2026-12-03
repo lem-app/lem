@@ -160,6 +160,9 @@ export interface ResourceListResponse {
 }
 
 export interface ConnectionCreateRequest {
+  /** The user the page was built for: refused (403 user_mismatch) unless
+   * the session's. */
+  user_id: string;
   machine_id: string;
   resource: string;
   fp_b: string;

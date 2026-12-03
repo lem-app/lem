@@ -430,6 +430,17 @@
       }
     ]
   },
+  "connection-user-mismatch-ends-page": {
+    "control": "A connection refused as for another user than the session's (user_mismatch) ends the page's sign-in, as the workspace sync does",
+    "spec": "a connection it asks for is refused, and the page ends",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.d.onForeign();",
+        "replace": "void 0;"
+      }
+    ]
+  },
   "sw-reserved-network": {
     "control": "ADR-0003 §6.1 / review 1 B1: the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
     "spec": "reload:",

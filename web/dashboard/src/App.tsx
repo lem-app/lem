@@ -66,7 +66,8 @@ type Boot =
 
 /** What to tell the user when Lem never confirmed a sign-out. */
 /** Said when this page's sign-in ended because the browser's session is
- * now another user's (workspace-sync: an answer for another user). */
+ * now another user's (workspace-sync: an answer for another user; a
+ * connection refused as user_mismatch). */
 const ANOTHER_USER =
   'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
 
@@ -323,13 +324,16 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       workspace.current = ws;
       // The browser's session became another user's (signed in in another
       // tab or window): this page's sign-in has ended. Its frames go, and it
-      // says so; the other user's workspace is never shown or written here.
+      // says so; the other user's workspace is never shown or written here,
+      // nor any of their resources framed. Either the workspace sync or a
+      // connection request (user_mismatch) finds it out first.
       const ended = () => {
         if (workspace.current !== ws) return;
         ws.closeAll();
         workspace.current = null;
         if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
       };
+      ws.onForeign = ended;
       workspaceSync.current = new WorkspaceSync(ws, api, session.user.id, { onForeign: ended });
       workspaceSync.current.start();
       sessionId.current = session.session_id ?? null;

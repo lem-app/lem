@@ -58,6 +58,9 @@ export interface CpState {
   build: string;
   mutations: string[];
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
+  /** Connection requests refused as user_mismatch: the session's user,
+   * and the user the page named. */
+  connection_refusals: { user: string; named: string; machine: string; resource: string }[];
 }
 
 export async function cpState(): Promise<CpState> {

@@ -189,7 +189,7 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [] };
+const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
 // test: each test starts from empty workspaces, as from a fresh browser.
@@ -350,6 +350,13 @@ async function api(req, res, url) {
         if (p === '/v1/connections') {
             validateText(SCHEMA, 'http', 'connection.create.request', text);
             const body = parseStrictJSON(text);
+            // A page built for another user than the session's (signed in
+            // as someone else in another tab): refused before the machine
+            // is looked up, nothing made.
+            if (body.user_id !== user.user_id) {
+                log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
+                return problem(res, 403, 'user_mismatch', 'Not this user');
+            }
             const m = ownMachine(s, body.machine_id);
             const r = m?.resources.find((x) => x.ref.id === body.resource);
             if (!m || !r) return problem(res, 404, 'not_found', 'Not found');

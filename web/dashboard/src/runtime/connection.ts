@@ -20,7 +20,12 @@
  *   1. frame ready (build checked; reloaded once on a mismatch), then init
  *   2. prepare; the frame's fp is accepted only while awaited, and one
  *      prepare is in flight at a time (a connect meanwhile takes its fp)
- *   3. POST /v1/connections {machine, resource, fp_b, transport} -> permit
+ *   3. POST /v1/connections {user, machine, resource, fp_b, transport} ->
+ *      permit. user is the user the page was built for (deps.userId, the
+ *      one its origins are labelled with), never one read at call time; a
+ *      refusal as another user than the session's (user_mismatch: the
+ *      browser signed in as someone else in another tab) ends this page's
+ *      sign-in (onForeign), with no retry and no reconnect
  *   4. signaling connection.open {cid}
  *   5. connection.offer: verifyOffer (fp_H by the strict grammar, HP over
  *      M_host rebuilt from this page's own values) BEFORE the frame sees
@@ -142,6 +147,9 @@ export interface ConnectionDeps {
   host: FrameHostLike;
   limiter: ReconnectLimiter;
   transport?: Transport;
+  /** The control plane refused userId as not the session's user
+   * (user_mismatch): this page's sign-in has ended. */
+  onForeign: () => void;
 }
 
 interface Attempt {
@@ -387,6 +395,7 @@ export class ResourceConnection {
       // 3. The permit, bound to that certificate.
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
       const resp = await this.d.api.createConnection({
+        user_id: this.d.userId,
         machine_id: this.d.machineId,
         resource: id,
         fp_b: fp,
@@ -418,6 +427,14 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      if (e instanceof ProblemError && e.problem.code === 'user_mismatch') {
+        // 3. The session is another user's now: nothing is tried again;
+        // the page ends this sign-in (its frames go with it).
+        this.endAttempt('signout');
+        this.set({ status: 'closed', path: null, detail: 'Signed in as someone else.' });
+        this.d.onForeign();
+        return;
+      }
       if (retry && this.lost === null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
         // 10. The retry spent nothing; its refused permit waits as 9 does.
         this.startWaiting('Waiting to reconnect.');

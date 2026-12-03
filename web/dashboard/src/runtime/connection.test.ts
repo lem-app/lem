@@ -134,12 +134,14 @@ function setup(
     hang: false,
   };
   let listed = 0;
-  const creates: { fp_b: string; transport: string }[] = [];
+  const creates: { user_id: string; fp_b: string; transport: string }[] = [];
   // Refusals of the next permit requests, in order.
   const refuseCreate: Error[] = [];
   let n = 0;
+  let meCalls = 0;
+  let foreign = 0;
   const api = {
-    createConnection: async (req: { fp_b: string; transport: string }) => {
+    createConnection: async (req: { user_id: string; fp_b: string; transport: string }) => {
       creates.push(req);
       const refused = refuseCreate.shift();
       if (refused !== undefined) throw refused;
@@ -176,6 +178,12 @@ function setup(
         ],
       };
     },
+    // Who is signed in now: another user than the page's. A connection
+    // never asks (it names the user the page was built for).
+    me: async () => {
+      meCalls++;
+      return { user: { id: 'u_2' } };
+    },
   } as unknown as Api;
   const limiter = new ReconnectLimiter();
   const deps = {
@@ -188,6 +196,9 @@ function setup(
     signaling,
     host,
     limiter,
+    onForeign: () => {
+      foreign++;
+    },
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -214,6 +225,8 @@ function setup(
     limiter,
     refuseCreate,
     deps,
+    meCalls: () => meCalls,
+    foreign: () => foreign,
   };
 }
 
@@ -264,6 +277,7 @@ describe('ResourceConnection', () => {
     expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
     expect(s.creates).toEqual([
       {
+        user_id: 'u_1',
         machine_id: base.machine_id,
         resource: terminal.ref.id,
         fp_b: encodeBase64Url(FP),
@@ -1026,5 +1040,95 @@ describe('ResourceConnection: signaling lost, review 1 (M1, S1, S2)', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(1);
     expect(s.listed()).toBe(before + 1);
+  });
+});
+
+describe('ResourceConnection: the user the page was built for (3)', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const mismatch = () =>
+    new ProblemError({ type: 'about:blank', title: 'Not this user', status: 403, code: 'user_mismatch' });
+  const live = async () => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('open');
+    // The offer check runs on WebCrypto, outside the timers: faked only now.
+    vi.useFakeTimers();
+    return s;
+  };
+  /** Ended for good: the page told once, the connection closed, and nothing
+   * asked for again, whatever comes next. */
+  const endedHere = async (s: ReturnType<typeof setup>, creates: number) => {
+    expect(s.foreign(), '[secure] the page was not told its sign-in ended').toBe(1);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'closed',
+      path: null,
+      detail: 'Signed in as someone else.',
+    });
+    const checks = s.listed();
+    s.signalingClosed(1006, true);
+    s.signalingOpened();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS + 10 * RECHECK_MS);
+    await flush();
+    expect(s.creates.length, '[secure] a permit was asked for again').toBe(creates);
+    expect(s.listed(), 'the machine was checked again').toBe(checks);
+    expect(s.foreign()).toBe(1);
+  };
+
+  it("[secure] every permit request names the page's user, bound when the page was built, never read when sent", async () => {
+    const s = await connected(base);
+    // The browser's session is another user's by now (me() would say
+    // u_2): the reconnect still names the user the page was built for.
+    await s.conn.reconnect('relay');
+    await flush();
+    expect(s.creates.map((c) => c.user_id)).toEqual(['u_1', 'u_1']);
+    expect(s.meCalls(), '[secure] the user was read when the request was sent').toBe(0);
+  });
+
+  it('[secure] the first permit refused as for another user (user_mismatch) ends the page, with no retry', async () => {
+    const s = setup(base);
+    s.refuseCreate.push(mismatch());
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    vi.useFakeTimers();
+    expect(s.creates).toHaveLength(1);
+    expect(
+      s.sent.filter((m) => m.type === 'connection.open'),
+      'a refused cid was opened',
+    ).toHaveLength(0);
+    await endedHere(s, 1);
+  });
+
+  it('[secure] a host-close reconnect refused as for another user ends the page, with no retry', async () => {
+    const s = await live();
+    s.refuseCreate.push(mismatch());
+    s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
+    await flush();
+    expect(s.creates).toHaveLength(2);
+    await endedHere(s, 2);
+  });
+
+  it('[secure] a signaling-recovery reconnect refused as for another user ends the page and its wait', async () => {
+    const s = await live();
+    s.signalingClosed(1006, true);
+    s.refuseCreate.push(mismatch());
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
+    await flush();
+    expect(s.creates).toHaveLength(2);
+    await endedHere(s, 2);
   });
 });
