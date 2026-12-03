@@ -492,3 +492,42 @@ The rest of the table is from the browsers' documentation (MDN compatibility dat
   jar and storage, a second profile that sign-out cleanup (§9.4) neither sees nor clears, and the
   sign-in redirect leaves the app's scope. Both need a design first.
 - **Keyboard shortcut**: see decision 3.
+
+## H. A connection request names the page's user (2026-12-03)
+
+**Threat.** D is a long-lived page built for the user signed in when it loaded (A): A's inventory,
+and frames at origins labelled from A's user ID (§3; `resourceOrigin`, `AppOrigin`). The session
+cookie is the browser's, shared by every tab. Once another tab signs in as B, A's open page sent
+`POST /v1/connections` with B's cookie; the CP authorised it as B, and handed A's page a permit
+whose subject is B and TURN credentials for B. A frame at an origin labelled for A could then
+reach B's resource (opened on a signaling socket that had itself reopened under B's cookie), and
+B's app data would land in A's origin's storage. The workspace document had the same flaw, closed
+in PR #162 (`PUT /v1/workspace` names `user_id`).
+
+**Control.** `connection.create.request` carries a required `user_id`: the `me.response` user D
+loaded with, the one it labels origins with and the workspace sync is bound to, never one read
+when the request is sent. The CP compares it with the session's user right after decoding the
+body, before the machine is authorised or looked up, any limit is charged or anything is minted,
+and answers `403 user_mismatch` (the workspace's code) when they differ: no permit, no TURN
+credential, no connection record, and the same body whether the machine exists or not. A body
+without `user_id` is the schema's `400 bad_request`. On `user_mismatch` D ends the page's sign-in
+exactly as the workspace sync does when it finds the session is someone else's: its frames go and
+it says someone signed in in another tab or window. Nothing is retried and no tab reconnects,
+whether the refusal answered a first open, a host-close reconnect or a signaling recovery.
+Tests: `internal/cp/live/user_test.go`, the probe's `TestSecondAccountGetsUniformNotFound`,
+`runtime/connection.test.ts` (`[secure]`), and the runtime spec beside the workspace's in
+`workspace-kept.spec.ts` (mutation `connection-user-mismatch-ends-page`).
+
+**Compatibility.** A dashboard loaded before this change sends no `user_id`: each permit request
+it makes (a new tab, a reconnect, and the recovery after the CP restarts for the deploy) gets
+`400 bad_request`, and the tab shows "Couldn't connect · Bad request" until the page is reloaded.
+No shim: the project is alpha.
+
+**What remains.** This closes the path through D's own page. The agent still trusts that the frame
+presenting a permit lives at the origin the permit's subject labels; the deeper check, where the
+frame reports `location.origin` on its first SYN and the agent compares it with
+`AppOrigin(permit subject, machine, resource)`, is future work. Other requests D sends under the
+shared cookie without a user binding (the inventory reads, operations, machine removal, the
+notices' acknowledgement and re-read, sign-out everywhere, and the signaling socket, which binds to
+whichever session its upgrade carried and so to B's after it reopens) are listed for follow-up in
+the PR that made this change.

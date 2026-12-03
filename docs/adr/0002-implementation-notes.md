@@ -445,8 +445,9 @@ Each choice is in `schema.json`, so the catalogue shows it.
   - an unknown resource and an unauthorised one both get the one `not_found` body, and no
     `forbidden` code exists for resources;
   - `forbidden_origin` (403) is for the N-04 Origin rule;
-  - `user_mismatch` (403) refuses a workspace write (`PUT /v1/workspace`) whose `user_id` is not
-    the session's user.
+  - `user_mismatch` (403) refuses a workspace write (`PUT /v1/workspace`) or a connection request
+    (`POST /v1/connections`, 2026-12-03) whose `user_id` is not the session's user: a page built
+    for one user, left open after the browser signed in as another (ADR-0003 notes §H).
 - **Listings.** `GET /v1/machines` and `GET /v1/machines/{id}/resources`. The latter adds `unknown`,
   the resources absent since a `state_id` change (ADR-0004 T37).
 - **Text.** Labels, display names, tenant names and `reason` texts refuse C0, DEL and C1 controls,
