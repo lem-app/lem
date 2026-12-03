@@ -413,7 +413,8 @@ function workspaceConsistent(st) {
 async function workspace(req, res, s) {
     if (s.hooks.has('workspace-503')) return problem(res, 503, 'unavailable', 'Unavailable');
     const cur = workspaces.get(s.user) ?? { revision: 0, state: EMPTY_WORKSPACE };
-    if (req.method === 'GET') return json(res, 200, 'workspace.response', cur);
+    const userId = USERS[s.user].user_id;
+    if (req.method === 'GET') return json(res, 200, 'workspace.response', { user_id: userId, ...cur });
     let text;
     try {
         text = await readBody(req, 16384);
@@ -422,10 +423,13 @@ async function workspace(req, res, s) {
     }
     validateText(SCHEMA, 'http', 'workspace.put.request', text);
     const body = parseStrictJSON(text);
+    // Another user's document is never written (a page whose session
+    // became someone else's): refused, nothing stored.
+    if (body.user_id !== userId) return problem(res, 403, 'user_mismatch', 'Not this user');
     if (!workspaceConsistent(body.state)) return problem(res, 400, 'bad_request', 'Bad request');
     log.workspace_puts.push({ at: now(), user: s.user, revision: body.revision, stored: body.revision === cur.revision, tabs: body.state.tabs.length });
     if (body.revision !== cur.revision) {
-        const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', revision: cur.revision, state: cur.state };
+        const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', user_id: userId, revision: cur.revision, state: cur.state };
         validate(SCHEMA, 'http', 'workspace.conflict', conflict);
         return send(res, 409, JSON.stringify(conflict), { 'Content-Type': 'application/problem+json' });
     }

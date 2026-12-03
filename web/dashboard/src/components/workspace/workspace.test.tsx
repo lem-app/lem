@@ -23,7 +23,7 @@ import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
 import { railKey } from '@/runtime/persist';
 import type { WorkspaceDoc } from '@/runtime/workspace-doc';
-import { Workspace, type Tab } from '@/runtime/workspace';
+import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
 import { list, machine, renderSignedIn } from '@/test-utils';
 
 // The connection is faked: it mounts its frame where it is started, and its
@@ -455,6 +455,23 @@ describe('Workspace from the control plane', () => {
     fireEvent.click(within(screen.getByTestId('tab-trm_2')).getAllByRole('button')[0] as HTMLElement);
     await waitFor(() => expect(status('trm_2')).toBe('open'));
     expect(made).toEqual(['trm_1', 'trm_2']);
+  });
+});
+
+describe('A full workspace', () => {
+  it('refuses another tab, says why, and the notice can be dismissed', async () => {
+    keep(Array.from({ length: 50 }, () => ({ item: SHELL })));
+    const { ws } = setup();
+    await waitFor(() => expect(screen.getAllByTestId('tab-trm_1')).toHaveLength(50));
+    let refused: unknown = null;
+    await act(async () => {
+      await ws.open(ALPHA.machine_id, ALPHA.alias, WEB).catch((e: unknown) => (refused = e));
+    });
+    expect(refused).toBeInstanceOf(WorkspaceFull);
+    expect(screen.getByTestId('workspace-notice').textContent).toContain(FULL_NOTICE);
+    expect(screen.queryByTestId('tab-app_1')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('workspace-notice')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('workspace-notice')).toBeNull();
   });
 });
 

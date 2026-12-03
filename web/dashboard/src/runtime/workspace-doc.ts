@@ -74,7 +74,9 @@ export function sanitize(d: WorkspaceDoc): WorkspaceDoc {
  * applied again to it. Tabs this device closed since `base` stay closed; tabs
  * it opened are added, after the tab they follow here (first if none does).
  * The arrangement (layout, panes, focus) is this device's if it changed it,
- * else the stored one. The result is consistent (sanitize).
+ * else the stored one. The result is consistent (sanitize). What is stored
+ * is kept whole: a tab opened here that does not fit (MAX_TABS) is left out,
+ * and the caller says so (lostInMerge).
  */
 export function mergeDocs(base: WorkspaceDoc, local: WorkspaceDoc, remote: WorkspaceDoc): WorkspaceDoc {
   const inBase = new Set(base.tabs.map((t) => t.id));
@@ -82,7 +84,7 @@ export function mergeDocs(base: WorkspaceDoc, local: WorkspaceDoc, remote: Works
   const closedHere = (id: string) => inBase.has(id) && !inLocal.has(id);
   const tabs = remote.tabs.filter((t) => !closedHere(t.id));
   local.tabs.forEach((t, i) => {
-    if (inBase.has(t.id) || tabs.some((x) => x.id === t.id)) return;
+    if (inBase.has(t.id) || tabs.some((x) => x.id === t.id) || tabs.length >= MAX_TABS) return;
     let at = 0;
     for (let j = i - 1; j >= 0; j--) {
       const before = local.tabs[j];
@@ -97,4 +99,11 @@ export function mergeDocs(base: WorkspaceDoc, local: WorkspaceDoc, remote: Works
   const arranged = (d: WorkspaceDoc) => JSON.stringify([d.layout, d.panes, d.focus]);
   const from = arranged(local) !== arranged(base) ? local : remote;
   return sanitize({ v: 1, tabs, layout: from.layout, panes: from.panes, focus: from.focus });
+}
+
+/** The tabs opened here (since base) that a merge left out: no room. */
+export function lostInMerge(base: WorkspaceDoc, local: WorkspaceDoc, merged: WorkspaceDoc): number {
+  const inBase = new Set(base.tabs.map((t) => t.id));
+  const kept = new Set(merged.tabs.map((t) => t.id));
+  return local.tabs.filter((t) => !inBase.has(t.id) && !kept.has(t.id)).length;
 }

@@ -28,6 +28,7 @@ import {
   RES,
   SECURE,
   U1,
+  U2,
   contentFrame,
   cpState,
   go,
@@ -49,13 +50,29 @@ async function made(...rs: Res[]): Promise<number[]> {
 
 interface Stored {
   revision: number;
-  state: { tabs: { id: string; ref: string }[]; layout: string; panes: [string, string]; focus: number };
+  state: {
+    tabs: { id: string; ref: string; machine_id?: string; kind?: string }[];
+    layout: string;
+    panes: [string, string];
+    focus: number;
+  };
 }
 
-/** The document the fake CP holds for u1, or null. */
-async function stored(page: Page): Promise<Stored | null> {
+/** The document the fake CP holds for a user (u1 unless said), or null. */
+async function stored(page: Page, user: 'u1' | 'u2' = 'u1'): Promise<Stored | null> {
   const all = (await (await page.request.get(`${D}/__rt/workspaces`)).json()) as Record<string, Stored>;
-  return all.u1 ?? null;
+  return all[user] ?? null;
+}
+
+/** Writes the signed-in user's document as another device would (PUT
+ * /v1/workspace over the revision there is). */
+async function storeAs(page: Page, userId: string, state: Stored['state'] & { v: 1 }): Promise<void> {
+  const cur = (await (await page.request.get(`${D}/v1/workspace`)).json()) as { revision: number };
+  const r = await page.request.put(`${D}/v1/workspace`, {
+    headers: { Origin: D },
+    data: { user_id: userId, revision: cur.revision, state },
+  });
+  expect(r.status()).toBe(200);
 }
 /** The resources of the stored tabs, in order. */
 const storedRefs = async (page: Page) => (await stored(page))?.state.tabs.map((t) => t.ref) ?? [];
@@ -66,8 +83,29 @@ const localKeys = (page: Page) => page.evaluate(() => Object.keys(localStorage).
 /** Shows a tab: its button in the strip. */
 const show = (page: Page, r: Res) => tab(page, r).first().getByRole('button').first().click();
 
-/** The window gets focus: the dashboard reads the workspace again. */
-const focus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+/** The page is hidden and shown again (another tab of the browser, then
+ * back): the dashboard reads the workspace again, if it last did 2 s ago or
+ * more (runtime/workspace-sync.ts VISIBLE_MS). */
+const shownAgain = (page: Page) =>
+  page.evaluate(() => {
+    for (const v of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+/** Shows the page again until `done` holds (each time 2 s apart at least). */
+async function untilShown(page: Page, done: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await shownAgain(page);
+        await page.waitForTimeout(300);
+        return done();
+      },
+      { timeout: 20_000, intervals: [2100] },
+    )
+    .toBe(true);
+}
 
 test('a reload brings the workspace back as it was left, and connects only the tabs shown', async ({ page, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
@@ -141,7 +179,7 @@ test('a reload elsewhere than the workspace connects nothing until the workspace
   expect((await made(RES.termA))[0]).toBe((before[0] ?? 0) + 1);
 });
 
-test("another browser of the same user has the workspace, and each picks up the other's changes on focus", async ({ browser }) => {
+test("another browser of the same user has the workspace, and each picks up the other's changes when shown again", async ({ browser }) => {
   const one = await (await browser.newContext()).newPage();
   await signIn(one);
   await open(one, RES.a1);
@@ -159,8 +197,7 @@ test("another browser of the same user has the workspace, and each picks up the 
   await open(two, RES.a2);
   await expect.poll(() => storedRefs(two)).toEqual([RES.a1.id, RES.a2.id]);
   await expect(tab(one, RES.a2)).toHaveCount(0);
-  await focus(one);
-  await expect(tab(one, RES.a2)).toHaveCount(1);
+  await untilShown(one, async () => (await tab(one, RES.a2).count()) === 1);
   // Its pane follows the document: a2 is shown, and connects; a1 stays connected.
   await expect(tab(one, RES.a2)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect(tab(one, RES.a1)).toHaveAttribute('data-status', 'open');
@@ -168,8 +205,7 @@ test("another browser of the same user has the workspace, and each picks up the 
   // Closed in the second, it closes in the first, with its connection.
   await two.getByRole('button', { name: `Close ${RES.a2.label}` }).click();
   await expect.poll(() => storedRefs(two)).toEqual([RES.a1.id]);
-  await focus(one);
-  await expect(tab(one, RES.a2)).toHaveCount(0);
+  await untilShown(one, async () => (await tab(one, RES.a2).count()) === 0);
   const origin = await originOf(RES.a2);
   await expect.poll(() => one.frames().filter((f) => f.url() === `${origin}/__bb/start`).length).toBe(0);
   await one.context().close();
@@ -251,6 +287,62 @@ test('[secure] another user signing in never sees the first user workspace, and 
   expect(await storedRefs(p2)).toEqual([RES.termA.id]);
 });
 
+test('[secure] the session becoming another user while a page is open: that page ends, and adopts and writes nothing of theirs', async ({ context }) => {
+  const p1 = await context.newPage();
+  await signIn(p1);
+  await open(p1, RES.termA);
+  await expect.poll(() => storedRefs(p1)).toEqual([RES.termA.id]);
+  // Another user signs in in another tab of this browser (no sign-out
+  // here): the cookie is theirs now, and they have a workspace of their own.
+  const p2 = await context.newPage();
+  await signIn(p2, 'u2', '/');
+  const theirs = { v: 1 as const, tabs: [{ id: 'tab_bobbobbob', machine_id: 'm_gamma', kind: 'app', ref: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A4' }], layout: 'single', panes: ['tab_bobbobbob', ''] as [string, string], focus: 0 };
+  await storeAs(p2, U2, theirs);
+  const before = await stored(p2, 'u2');
+  // The first page reads the workspace again (shown again): an answer for
+  // another user. It ends here, and says why.
+  await untilShown(p1, async () => (await p1.getByRole('link', { name: 'Sign in' }).count()) > 0);
+  await expect(p1.getByText('Someone signed in to Lem in another tab or window')).toBeVisible();
+  await expect(p1.getByTestId('tab-app_01JDX5Q0Z8K3M4N5P6R7S8T9A4'), `${SECURE} another user's tab shown`).toHaveCount(0);
+  // Its frames are gone.
+  const origin = await originOf(RES.termA);
+  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length).toBe(0);
+  // Nothing written: their document as they left it, and the first user's too.
+  await p1.waitForTimeout(2500);
+  expect(await stored(p2, 'u2'), `${SECURE} the other user's document was written by this page`).toEqual(before);
+  expect(await storedRefs(p1)).toEqual([RES.termA.id]);
+  const puts = (await cpState()).workspace_puts.filter((p) => p.user === 'u2');
+  expect(puts, `${SECURE} a write reached the other user's document`).toHaveLength(1);
+});
+
+test('a stored workspace whose terminal has ended comes back without that tab, quietly', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await signIn(page);
+  // Stored on another device: alpha's shell, and a terminal that has ended
+  // since (no longer listed), shown in the pane.
+  const gone = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
+  await storeAs(page, U1, {
+    v: 1,
+    tabs: [
+      { id: 'tab_shellaaa', machine_id: RES.termA.machine, kind: 'terminal', ref: RES.termA.id },
+      { id: 'tab_endedzzz', machine_id: RES.termA.machine, kind: 'terminal', ref: gone },
+    ],
+    layout: 'single',
+    panes: ['tab_endedzzz', ''],
+    focus: 0,
+  });
+  await page.goto(`${D}/workspace`);
+  await expect(tab(page, RES.termA)).toHaveCount(1);
+  await expect(page.getByTestId(`tab-${gone}`)).toHaveCount(0, { timeout: 15_000 });
+  // The document follows: written without it.
+  await expect.poll(() => storedRefs(page)).toEqual([RES.termA.id]);
+  await expect(workspace(page).getByTestId('workspace-unsaved')).toHaveCount(0);
+  await expect(workspace(page).getByRole('alert')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect((await cpState()).connections.filter((c) => c.resource === gone)).toEqual([]);
+});
+
 test('Add to workspace: a picker of what there is; what is open shows its tab', async ({ page }) => {
   await signIn(page);
   await go(page, '/workspace');
@@ -292,20 +384,23 @@ test("a pane's + opens a second tab onto the app: two frames, both serve, one cl
   await open(page, RES.a1);
   const before = await made(RES.a1);
   await workspace(page).getByRole('button', { name: `Open ${RES.a1.label} in another tab` }).click();
+  // The resource's tabs and slots share its data-testid; each tab is told
+  // apart by its own ID, data-tab (docs/design/dashboard-workspace.md §5).
   const tabs = tab(page, RES.a1);
   await expect(tabs).toHaveCount(2);
-  for (const i of [0, 1]) await expect(tabs.nth(i)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  expect((await made(RES.a1))[0]).toBe((before[0] ?? 0) + 1);
   // Two tabs of one resource, each its own in the document.
   await expect.poll(() => storedRefs(page)).toEqual([RES.a1.id, RES.a1.id]);
-  const ids = (await stored(page))?.state.tabs.map((t) => t.id) ?? [];
-  expect(new Set(ids).size).toBe(2);
+  const [first, second] = (await stored(page))?.state.tabs.map((t) => t.id) ?? [];
+  if (first === undefined || second === undefined || first === second) throw new Error('two tab IDs expected');
+  const tabOf = (id: string) => workspace(page).locator(`[data-testid="tab-${RES.a1.id}"][data-tab="${id}"]`);
+  const slotOf = (id: string) => workspace(page).locator(`[data-testid="slot-${RES.a1.id}"][data-tab="${id}"]`);
+  for (const id of [first, second]) await expect(tabOf(id)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  expect((await made(RES.a1))[0]).toBe((before[0] ?? 0) + 1);
   // Side by side: the second (in the pane) on the left, the first on the right.
   await setLayout(page, 'split');
   await workspace(page).getByRole('button', { name: /^Right pane/ }).click();
-  await tabs.nth(0).getByRole('button').first().click();
-  await expect(workspace(page).getByTestId(`slot-${RES.a1.id}`)).toHaveCount(2);
-  for (const i of [0, 1]) await expect(workspace(page).getByTestId(`slot-${RES.a1.id}`).nth(i)).toBeVisible();
+  await tabOf(first).getByRole('button').first().click();
+  for (const id of [first, second]) await expect(slotOf(id)).toBeVisible();
   // Two connection frames on the app's origin, each with the app in it.
   const origin = await originOf(RES.a1);
   const conns = () => page.frames().filter((f) => f.url() === `${origin}/__bb/start`);
@@ -318,9 +413,9 @@ test("a pane's + opens a second tab onto the app: two frames, both serve, one cl
     expect(await app.evaluate(async () => (await fetch('/whoami?both')).status)).toBe(200);
   }
   // One closed: the other still serves.
-  await workspace(page).getByRole('button', { name: `Close ${RES.a1.label}` }).first().click();
-  await expect(tabs).toHaveCount(1);
-  await expect(tabs).toHaveAttribute('data-status', 'open');
+  await tabOf(first).getByRole('button', { name: `Close ${RES.a1.label}` }).click();
+  await expect(tabOf(first)).toHaveCount(0);
+  await expect(tabOf(second)).toHaveAttribute('data-status', 'open');
   await expect.poll(() => conns().length).toBe(1);
   const left = await contentFrame(page, RES.a1);
   expect(await left.evaluate(async () => (await fetch('/whoami?after-close')).status)).toBe(200);

@@ -65,6 +65,11 @@ type Boot =
   | { state: 'in'; session: MeResponse; notices: NoticesStore };
 
 /** What to tell the user when Lem never confirmed a sign-out. */
+/** Said when this page's sign-in ended because the browser's session is
+ * now another user's (workspace-sync: an answer for another user). */
+const ANOTHER_USER =
+  'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
+
 function gaveUpNotice(o: LogoutOutcome): string | undefined {
   if (o.kind !== 'gave-up') return undefined;
   const why = o.status === null ? 'no answer' : `HTTP ${o.status}`;
@@ -312,9 +317,20 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       // Another user's rail state is removed. The workspace itself is the
       // control plane's, read now (first paint does not wait for it).
       forgetWorkspaces(localStorage, session.user.id);
+      // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
+      if (!live) return;
       const ws = new Workspace(cfg, api, signaling, session.user.id);
       workspace.current = ws;
-      workspaceSync.current = new WorkspaceSync(ws, api);
+      // The browser's session became another user's (signed in in another
+      // tab or window): this page's sign-in has ended. Its frames go, and it
+      // says so; the other user's workspace is never shown or written here.
+      const ended = () => {
+        if (workspace.current !== ws) return;
+        ws.closeAll();
+        workspace.current = null;
+        if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
+      };
+      workspaceSync.current = new WorkspaceSync(ws, api, session.user.id, { onForeign: ended });
       workspaceSync.current.start();
       sessionId.current = session.session_id ?? null;
       const notices = new NoticesStore(api, {
@@ -357,6 +373,11 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     signOutRef.current = doSignOut;
     return () => {
       live = false;
+      // Unmounted (or run again): this run's workspace and its sync end.
+      workspaceSync.current?.stop();
+      workspaceSync.current = null;
+      workspace.current?.closeAll();
+      workspace.current = null;
       channel.close();
       window.removeEventListener('pageshow', resume);
       document.removeEventListener('resume', resume);

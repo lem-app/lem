@@ -23,9 +23,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
+import { stamp } from '@/lib/stamp';
 import { forgetWorkspaces, railKey } from './persist';
-import { PLACEHOLDER, Workspace, type InventoryState, type Tab } from './workspace';
-import type { WorkspaceDoc } from './workspace-doc';
+import {
+  FULL_NOTICE,
+  PLACEHOLDER,
+  Workspace,
+  WorkspaceFull,
+  type InventoryState,
+  type Tab,
+} from './workspace';
+import { EMPTY_DOC, MAX_TABS, type WorkspaceDoc } from './workspace-doc';
 
 // Every connection made, by the resource it is for.
 const { made } = vi.hoisted(() => ({ made: [] as string[] }));
@@ -80,11 +88,18 @@ const list = (items: (TerminalItem | AppItem)[]): Loaded<ResourceListResponse> =
   state: 'ok',
   value: { machine_id: 'm_1', state_id: 's', seq: 1, resources: items, unknown: [] },
 });
-/** The inventory: machine `m` (ALPHA) listing `items`. */
-const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): InventoryState => ({
-  machines: { state: 'ok', value: [m] },
-  resources: m.status === 'active' ? { m_1: list(items) } : {},
+/** An inventory read now (after any adoption so far): its stamps are new. */
+const fresh = (x: Pick<InventoryState, 'machines' | 'resources'>): InventoryState => ({
+  ...x,
+  machinesRead: stamp(),
+  read: Object.fromEntries(Object.keys(x.resources).map((k) => [k, stamp()])),
 });
+/** The inventory, read now: machine `m` (ALPHA) listing `items`. */
+const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): InventoryState =>
+  fresh({
+    machines: { state: 'ok', value: [m] },
+    resources: m.status === 'active' ? { m_1: list(items) } : {},
+  });
 const page = (user = 'u_1') => new Workspace(CFG, {} as never, {} as never, user);
 const ids = (w: Workspace) => w.snapshot.tabs.map((t) => t.ref.id);
 const idle = (w: Workspace) => w.snapshot.tabs.map((t) => t.idle);
@@ -361,8 +376,10 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     w.setShown(true);
     await flush();
     expect(made).toEqual([]);
-    w.reconcile({ machines: { state: 'loading' }, resources: {} });
-    w.reconcile({ machines: { state: 'ok', value: [ALPHA] }, resources: { m_1: { state: 'loading' } } });
+    w.reconcile(fresh({ machines: { state: 'loading' }, resources: {} }));
+    w.reconcile(
+      fresh({ machines: { state: 'ok', value: [ALPHA] }, resources: { m_1: { state: 'loading' } } }),
+    );
     await flush();
     expect(made).toEqual([]);
     expect(idle(w)).toEqual(['unchecked', 'unchecked', 'unchecked']);
@@ -399,7 +416,7 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     w.reconcile(inv([A, APP, C], { ...ALPHA, status: 'revoked', online: false }));
     expect(ids(w)).toEqual([]);
     w = await keptThree();
-    w.reconcile({ machines: { state: 'ok', value: [] }, resources: {} });
+    w.reconcile(fresh({ machines: { state: 'ok', value: [] }, resources: {} }));
     expect(ids(w)).toEqual([]);
     expect(made).toEqual([]);
   });
@@ -412,7 +429,9 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect(idle(w)).toEqual(['offline', 'offline', 'offline']);
     expect(made).toEqual([]);
     // Back, its list being read: still nothing.
-    w.reconcile({ machines: { state: 'ok', value: [ALPHA] }, resources: { m_1: { state: 'loading' } } });
+    w.reconcile(
+      fresh({ machines: { state: 'ok', value: [ALPHA] }, resources: { m_1: { state: 'loading' } } }),
+    );
     await flush();
     expect(idle(w)).toEqual(['unchecked', 'unchecked', 'unchecked']);
     expect(made).toEqual([]);
@@ -424,10 +443,12 @@ describe('Workspace restore: lazy connect and reconcile', () => {
   it("a machine whose list cannot be read: its tabs wait ('unknown'), nothing connects", async () => {
     const w = await keptThree();
     w.setShown(true);
-    w.reconcile({
-      machines: { state: 'ok', value: [ALPHA] },
-      resources: { m_1: { state: 'error', message: 'no' } },
-    });
+    w.reconcile(
+      fresh({
+        machines: { state: 'ok', value: [ALPHA] },
+        resources: { m_1: { state: 'error', message: 'no' } },
+      }),
+    );
     await flush();
     expect(idle(w)).toEqual(['unknown', 'unknown', 'unknown']);
     expect(made).toEqual([]);
@@ -551,5 +572,70 @@ describe('Workspace: two tabs on one resource', () => {
     ]);
     expect(x).toBe(y);
     expect(ws.snapshot.tabs).toHaveLength(4);
+  });
+});
+
+describe('A tab adopted after the inventory was read', () => {
+  it('is not dropped on that older read: it waits unchecked and a fresh read is asked for, once; a fresh read drops it', () => {
+    const w = page();
+    const asked: (string | null)[] = [];
+    w.setRefetch((m) => asked.push(m));
+    // The inventory, read before another device opened trm_new.
+    const old = inv([A]);
+    w.reconcile(old);
+    w.adopt({
+      ...EMPTY_DOC,
+      tabs: [
+        { ...tdoc('tab_aaaa'), ref: 'trm_a' },
+        { ...tdoc('tab_newt'), ref: 'trm_new' },
+      ],
+      panes: ['tab_aaaa', ''],
+    });
+    expect(ids(w)).toEqual(['trm_a', 'trm_new']);
+    expect(idle(w)).toEqual(['ready', 'unchecked']);
+    expect(asked).toEqual(['m_1']);
+    // That same older read again (any re-render): still kept, not asked again.
+    w.reconcile(old);
+    expect(ids(w)).toEqual(['trm_a', 'trm_new']);
+    expect(asked).toEqual(['m_1']);
+    expect(w.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a', 'trm_new']);
+    // A read made after it was adopted, without it: it goes.
+    w.reconcile(inv([A]));
+    expect(ids(w)).toEqual(['trm_a']);
+  });
+
+  it('on a machine missing from an older read of the machines: kept, and the machines are read again', () => {
+    const w = page();
+    const asked: (string | null)[] = [];
+    w.setRefetch((m) => asked.push(m));
+    w.reconcile(inv([A]));
+    // Enrolled elsewhere a moment ago: m_2 is not in the machines read.
+    w.adopt({ ...EMPTY_DOC, tabs: [{ id: 'tab_m2m2', machine_id: 'm_2', kind: 'terminal', ref: 'trm_z' }] });
+    expect(ids(w)).toEqual(['trm_z']);
+    expect(asked).toEqual([null]);
+    // Read again, still not there: it goes.
+    w.reconcile(inv([A]));
+    expect(ids(w)).toEqual([]);
+  });
+});
+
+describe('At most 50 tabs', () => {
+  it('an open past the cap is refused and said; none is dropped; closing one makes room', async () => {
+    const tabs = Array.from({ length: MAX_TABS }, (_, i) => ({
+      ...tdoc(`tab_${String(i).padStart(4, '0')}`),
+      ref: `trm_${i}`,
+    }));
+    const w = adopted({ ...EMPTY_DOC, tabs });
+    await expect(w.open('m_1', 'alpha', A)).rejects.toBeInstanceOf(WorkspaceFull);
+    const first = w.snapshot.tabs[0]?.id ?? '';
+    await expect(w.beside(first, 'm_1', 'alpha', A)).rejects.toBeInstanceOf(WorkspaceFull);
+    expect(w.snapshot.tabs).toHaveLength(MAX_TABS);
+    expect(w.snapshot.notice).toBe(FULL_NOTICE);
+    expect(w.toDoc().tabs).toHaveLength(MAX_TABS);
+    w.close(first);
+    expect(w.snapshot.notice).toBeNull();
+    await w.open('m_1', 'alpha', A);
+    expect(w.snapshot.tabs).toHaveLength(MAX_TABS);
+    expect(ids(w)).toContain('trm_a');
   });
 });

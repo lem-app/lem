@@ -16,7 +16,7 @@
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { machineUp } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
-import type { Workspace } from '@/runtime/workspace';
+import { WorkspaceFull, type Workspace } from '@/runtime/workspace';
 
 /**
  * A resource can be opened: a running terminal or a published app, on a
@@ -30,7 +30,9 @@ export function canOpen(machine: Pick<MachineSummary, 'status' | 'online'>, item
 
 /**
  * Opens a resource in the workspace (a new tab, or its tab) and goes there.
- * An open given up because this sign-in ended meanwhile is no error.
+ * An open given up because this sign-in ended meanwhile is no error. One
+ * refused because the workspace is full goes there too: it says why
+ * (Workspace notice), and which tab to close is there to choose.
  */
 export function openInWorkspace(
   workspace: Pick<Workspace, 'open'>,
@@ -40,6 +42,10 @@ export function openInWorkspace(
   return workspace.open(machine.machine_id, machine.alias, item).then(
     () => navigate('/workspace'),
     (e: unknown) => {
+      if (e instanceof WorkspaceFull) {
+        navigate('/workspace');
+        return;
+      }
       if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
     },
   );

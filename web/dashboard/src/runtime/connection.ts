@@ -236,9 +236,14 @@ export class ResourceConnection {
       if (document.visibilityState === 'visible') this.recheckIn(0);
     };
     document.addEventListener('visibilitychange', onVisible);
+    // Another tab of this resource took a reconnect: they share them.
+    const offLimit = d.limiter.onChange((id) => {
+      if (id === d.resource.ref.id && this.snap.reconnectsLeft !== d.limiter.left(id)) this.set({});
+    });
     this.offEvents = () => {
       offOpen();
       offClose();
+      offLimit();
       document.removeEventListener('visibilitychange', onVisible);
     };
   }

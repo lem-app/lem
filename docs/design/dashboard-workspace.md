@@ -144,8 +144,10 @@ security behaviour unchanged. Changes:
 - **Tab identity**: a tab is not its resource. Each tab has its own ID (`Tab.id`), frame and
   connection; panes, full screen, the `connection` dialog and the workspace document name tabs by that
   ID. What stays per resource: `data-testid` `tab-<resource id>` and `slot-<resource id>` (two tabs
-  of one app have two elements with it, told apart by `data-tab`), the rail's and the picker's open
-  mark, and the reconnect cap (ADR-0002 N-30: per resource, so two tabs of one app share it). Two
+  of one app have two elements with it, told apart by `data-tab`, the tab's own ID: kept so, as
+  every spec and helper finds a resource's tab by its resource; one that needs a given tab of two
+  uses `data-tab`), the rail's and the picker's open mark, and the reconnect cap (ADR-0002 N-30:
+  per resource, so two tabs of one app share it, and each shows what is left of it). Two
   frames of one app in one page are two clients of that origin's worker, as two browser tabs on it
   are (e2e O-19): the worker carries a request on a connected frame's connection, preferring the
   focused one (`label-sw.js` `pickConnection`), so their traffic may share a connection; closing
@@ -165,34 +167,51 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   the inventory), no permit, key or anything a frame said, not full screen. Two tabs of one app
   are two entries with their own IDs.
 - **Where**: one document per user, table `workspaces` (`user_id`, `revision`, `state`,
-  `updated_at`; migration 9). `GET /v1/workspace` answers `{"revision","state"}` (revision `0`
-  and the empty workspace when there is none). `PUT /v1/workspace` sends `{"revision","state"}`,
-  the revision it was read at: if that is still the stored one it is stored and the answer is the
-  new revision; if not, `409` with problem code `conflict` and the stored `{"revision","state"}`.
-  The shape is the wire contract's `workspace_state` (`{"v":1,"tabs":[{"id","machine_id","kind",
-  "ref"}],"layout","panes":[id|"",id|""],"focus"}`, at most 50 tabs), closed: an unknown field, a
-  pane naming no tab, a second pane in `single`, a tab ID twice, a body over 16 KB (refused before
-  it is parsed) is a `400` or `413` and changes nothing. Writes are limited to 60 a minute per
-  user (`429`). Cookie-authenticated, `Origin` checked on `PUT` like every write. IDs are only
-  checked for their form: a document may name a machine or resource the user does not (or no
-  longer) own, and opening it is refused when the dashboard asks for a connection, as for any ID.
+  `updated_at`; migration 9). `GET /v1/workspace` answers `{"user_id","revision","state"}`
+  (revision `0` and the empty workspace when there is none). `PUT /v1/workspace` sends
+  `{"user_id","revision","state"}`, the revision it was read at: if that is still the stored one
+  it is stored and the answer is the new revision; if not, `409` with problem code `conflict` and
+  the stored `{"user_id","revision","state"}`. `user_id` is always the session's user: a `PUT`
+  naming another is refused (`403`, problem code `user_mismatch`) and stores nothing. The shape
+  is the wire contract's `workspace_state` (`{"v":1,"tabs":[{"id","machine_id","kind","ref"}],
+  "layout","panes":[id|"",id|""],"focus"}`, at most 50 tabs), closed: an unknown field, a pane
+  naming no tab, a second pane in `single`, a tab ID twice, a body over 16 KB (refused before it
+  is parsed) is a `400` or `413` and changes nothing. Stored writes are limited to 60 a minute per
+  user, and every `PUT` (stored or refused) to 240 a minute (`429`). Cookie-authenticated,
+  `Origin` checked on `PUT` like every write. IDs are only checked for their form: a document may
+  name a machine or resource the user does not (or no longer) own, and opening it is refused when
+  the dashboard asks for a connection, as for any ID.
 - **Loading**: the dashboard reads it once signed in. Until the first read answers, an empty
   workspace says "Loading your workspace…", never an empty strip. Nothing is written before a
   read has succeeded, so a page that could not read cannot overwrite what is stored. A read that
   fails leaves the workspace working, says "Not saved" in the status bar, and is retried (2 s,
   5 s, 15 s, 30 s, then each minute); once it answers, what was opened meanwhile is merged into
-  what is stored (below) and written.
+  what is stored (below) and written. Signed out (`401`) it stops; a write refused as it stands
+  (`400`, `413`, `403`) says "Not saved" and is not sent again until the workspace changes.
 - **Writing**: about a second after the last change (debounced), and at once, with `keepalive`,
-  when the page is hidden or left. Only a change writes: the document is compared, not the page.
+  when the page is hidden or left, even while another write is under way (then over the revision
+  that write makes: if that is wrong, it is refused as stale and nothing is lost that a living
+  page does not merge). Only a change writes: the document is compared, not the page.
 - **Conflicts**: a `409` means another tab or device wrote first. The stored document is taken,
   this page's changes since its last read are applied to it again (tabs closed here are dropped,
   tabs opened here are added after the tab they followed; the layout, panes and focus are this
   page's if it changed them, else the stored ones) and it is written again. After two refusals in
-  a row the stored document is taken as it is.
-- **Picking up other writes**: when the page gets focus or is shown again, it reads the document;
-  if the revision moved and it has nothing waiting to be written, it takes it: new tabs appear
-  (idle until shown), tabs closed elsewhere close here with their connections, and the panes and
-  focus follow. A page never pushes its own state over a newer one.
+  a row the stored document is taken as it is. What is stored is kept whole: a tab opened here
+  that no longer fits (50) is closed, and the workspace says so.
+- **Picking up other writes**: when the page is shown again (if it last read 2 s ago or more)
+  or the window gets focus (15 s, as the inventory: focus comes back from every frame clicked
+  in), it reads the document; if the revision moved and it has nothing waiting to be written, it
+  takes it: new tabs appear (idle until shown), tabs closed elsewhere close here with their
+  connections, and the panes and focus follow. A page never pushes its own state over a newer
+  one.
+- **Bound to the user**: every answer names whose document it is. An answer for another user
+  than the page's (the browser's session became someone else's: they signed in in another tab
+  without this one signing out) is never adopted; nothing more is read or written, the page's
+  frames close, and it says "Someone signed in to Lem in another tab or window of this browser,
+  so you were signed out here."
+- **At most 50 tabs**: an open past that (a list, search, the picker, a pane's `+`, a create) is
+  refused; the workspace says "The workspace holds at most 50 tabs. Close one to open another."
+  (`workspace-notice`, dismissable). No tab is dropped quietly.
 - **Narrow screens** (below md) show one pane, the focused one; showing a tab there moves the focus
   to the pane it is in, or puts it in the focused pane. The layout and the other pane are left as
   they are, so a phone does not undo a desktop's split. The layout button is not shown there.
@@ -212,7 +231,11 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   answers, a shown tab says "Checking this tab…".
 - **Reconcile** with the inventory (each time it changes), for tabs not connected yet: a machine
   gone or removed, or a resource no longer listed or no longer openable (a terminal stopped or
-  exited, an app deleted), drops the tab quietly (and the next write drops it from the document).
+  exited, an app deleted), drops the tab quietly (and the next write drops it from the document),
+  but only on an inventory read made after the tab came from the document: a read from before
+  may predate it (opened on another device a moment ago), and a drop on it would be written over
+  that device's tab. Until then the tab stays "Checking", and the machine's list (or the
+  machines, for a machine not in the list read) is read again at once.
   A machine offline keeps the tab, as `offline` ("Machine offline", grey;
   `data-status="offline"`; its pane says "`<machine>` is offline. `<label>` connects once it is
   back." with `Check again`, which reads the inventory again); it connects when shown once the
@@ -245,7 +268,8 @@ tab`), its dialog `Add to workspace` with a `searchbox` named `Find a terminal o
 `+` is `Open <label> in another tab` (an app) or `New terminal on <alias>` (a terminal); `data-status`
 also takes `idle` and `offline` (a tab from the document not connected yet); the status bar's
 `workspace-unsaved` ("Not saved") shows while the workspace cannot be read or written; tabs and slots carry `data-tab`
-(the tab's own ID). Changed: a card's open action is a button named `Open <label>` or
+(the tab's own ID; with two tabs of one resource, `data-testid` is not unique and `data-tab` tells
+them apart). Also new: `workspace-notice` (a refused open, dismissable). Changed: a card's open action is a button named `Open <label>` or
 `Resume <label>`; its More button is `More: <label>`. `Reconnect (n)` and `Relay only` are inside the
 `connection` dialog, opened by the pane's button named `Connection: <label>`. Dialogs are `dialog`
 elements named by their title.

@@ -223,7 +223,8 @@ export type ProblemCode =
   | 'authorization_pending'
   | 'slow_down'
   | 'expired_token'
-  | 'access_denied';
+  | 'access_denied'
+  | 'user_mismatch';
 
 export interface Problem {
   type: 'about:blank';
@@ -249,6 +250,8 @@ export interface WorkspaceState {
 }
 
 export interface WorkspaceResponse {
+  /** Whose document this is: the session's user. */
+  user_id: string;
   revision: number;
   state: WorkspaceState;
 }
@@ -263,6 +266,7 @@ export interface WorkspaceConflict {
   title: string;
   status: 409;
   code: 'conflict';
+  user_id: string;
   revision: number;
   state: WorkspaceState;
 }

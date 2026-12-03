@@ -36,6 +36,7 @@ import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
+import { Alert } from '@/components/ui/card';
 import {
   ExitFull,
   FrameSlot,
@@ -53,7 +54,7 @@ import { TabStrip } from '@/components/workspace/TabStrip';
 import { useInventory } from '@/lib/inventory';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import { useKeyboardViewport, useNarrow } from '@/lib/viewport';
-import { narrowTab, type Layout, type Tab } from '@/runtime/workspace';
+import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
@@ -73,7 +74,9 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   const create = useCreateResource();
   const inv = useInventory();
   const [making, setMaking] = useState<ReadonlySet<string>>(new Set());
-  const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+  // Given up (signed out), or refused as the workspace is full (it says so).
+  const aborted = (e: unknown) =>
+    (e instanceof DOMException && e.name === 'AbortError') || e instanceof WorkspaceFull;
   const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
   // Another tab onto the same app, next to this one.
   const again = (tab: Tab): BesideAction => ({
@@ -199,6 +202,13 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   useEffect(() => {
     workspace.reconcile(inv);
   }, [inv, workspace]);
+  // A tab adopted after the inventory was read waits for a newer read
+  // before it can be dropped: this asks for one (runtime/workspace.ts).
+  const { reload, reloadMachine } = inv;
+  useEffect(() => {
+    workspace.setRefetch((m) => void (m === null ? reload() : reloadMachine(m)));
+    return () => workspace.setRefetch(null);
+  }, [workspace, reload, reloadMachine]);
   // A phone shows one pane, the focused one, and leaves the layout as it is.
   useEffect(() => {
     workspace.setNarrow(narrow);
@@ -296,6 +306,16 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
         onLayout={(l) => workspace.setLayout(l)}
         onRail={() => workspace.setRail(!rail)}
       />
+      {view.notice !== null && !full && (
+        <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1">{view.notice}</span>
+            <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+              Dismiss
+            </Button>
+          </div>
+        </Alert>
+      )}
       <div className="flex min-h-0 flex-1 gap-3">
         <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

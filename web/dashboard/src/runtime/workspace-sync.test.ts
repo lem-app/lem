@@ -22,11 +22,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
 import { ProblemError } from '@/api/client';
-import type { AppItem, WorkspaceResponse } from '@/api/types';
+import type { AppItem, TerminalItem, WorkspaceResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
-import { Workspace } from './workspace';
-import { EMPTY_DOC, mergeDocs, sanitize, type WorkspaceDoc } from './workspace-doc';
-import { DEBOUNCE_MS, MAX_CONFLICTS, RETRY_MS, WorkspaceSync } from './workspace-sync';
+import { stamp } from '@/lib/stamp';
+import { Workspace, type InventoryState } from './workspace';
+import { EMPTY_DOC, MAX_TABS, mergeDocs, sanitize, type WorkspaceDoc } from './workspace-doc';
+import { DEBOUNCE_MS, MAX_CONFLICTS, REFOCUS_MS, RETRY_MS, WorkspaceSync } from './workspace-sync';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -50,6 +51,8 @@ const doc = (ids: string[], over: Partial<WorkspaceDoc> = {}): WorkspaceDoc => (
 class FakeWs {
   doc: WorkspaceDoc = EMPTY_DOC;
   adopted: WorkspaceDoc[] = [];
+  told: string[] = [];
+  tell = (s: string) => void this.told.push(s);
   private readonly ctl = new AbortController();
   readonly signal = this.ctl.signal;
   private readonly fns = new Set<() => void>();
@@ -71,20 +74,28 @@ class FakeWs {
   }
 }
 
-/** The control plane: one document, its revision, and what was asked. */
-function cp(start: WorkspaceResponse = { revision: 0, state: EMPTY_DOC }) {
+const U = 'u_1';
+
+/** The control plane: user u_1's document, its revision, and what was asked. */
+function cp(start: { revision: number; state: WorkspaceDoc } = { revision: 0, state: EMPTY_DOC }) {
   const s = { revision: start.revision, state: start.state };
   const puts: { revision: number; state: WorkspaceDoc; keepalive: boolean }[] = [];
+  const users: string[] = [];
   const api = {
-    workspace: vi.fn(async (): Promise<WorkspaceResponse> => ({ revision: s.revision, state: s.state })),
+    workspace: vi.fn(
+      async (): Promise<WorkspaceResponse> => ({ user_id: U, revision: s.revision, state: s.state }),
+    ),
     putWorkspace: vi.fn(
       async (
+        userId: string,
         revision: number,
         state: WorkspaceDoc,
         opts: { keepalive?: boolean } = {},
       ): Promise<WorkspacePut> => {
+        users.push(userId);
         puts.push({ revision, state, keepalive: opts.keepalive === true });
-        if (revision !== s.revision) return { kind: 'conflict', revision: s.revision, state: s.state };
+        if (revision !== s.revision)
+          return { kind: 'conflict', userId: U, revision: s.revision, state: s.state };
         s.revision++;
         s.state = state;
         return { kind: 'stored', revision: s.revision };
@@ -96,7 +107,7 @@ function cp(start: WorkspaceResponse = { revision: 0, state: EMPTY_DOC }) {
     s.revision++;
     s.state = state;
   };
-  return { api, puts, s, elsewhere };
+  return { api, puts, users, s, elsewhere };
 }
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -112,7 +123,7 @@ describe('WorkspaceSync', () => {
   it('reads the document and adopts it; nothing is written for that', async () => {
     const { api, puts } = cp({ revision: 4, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
-    const sync = new WorkspaceSync(ws, api);
+    const sync = new WorkspaceSync(ws, api, U);
     expect(sync.status).toBe('loading');
     sync.start();
     await tick();
@@ -127,7 +138,7 @@ describe('WorkspaceSync', () => {
     let answer: (r: WorkspaceResponse) => void = () => {};
     api.workspace.mockImplementationOnce(() => new Promise((r) => (answer = r)));
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     // A change before the read answers (a tab opened from Home), then
     // closing it again: the page's document is empty.
     ws.set(doc(['tab_cccc']));
@@ -135,7 +146,7 @@ describe('WorkspaceSync', () => {
     await tick(10 * DEBOUNCE_MS);
     expect(puts).toEqual([]);
     expect(s.state.tabs.map((x) => x.id)).toEqual(['tab_aaaa', 'tab_bbbb']);
-    answer({ revision: 7, state: doc(['tab_aaaa', 'tab_bbbb']) });
+    answer({ user_id: U, revision: 7, state: doc(['tab_aaaa', 'tab_bbbb']) });
     await tick(10 * DEBOUNCE_MS);
     expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_aaaa', 'tab_bbbb']);
     expect(puts).toEqual([]);
@@ -146,9 +157,9 @@ describe('WorkspaceSync', () => {
     let answer: (r: WorkspaceResponse) => void = () => {};
     api.workspace.mockImplementationOnce(() => new Promise((r) => (answer = r)));
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     ws.set(doc(['tab_cccc']));
-    answer({ revision: 7, state: s.state });
+    answer({ user_id: U, revision: 7, state: s.state });
     await tick();
     expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_cccc', 'tab_aaaa']);
     await tick(DEBOUNCE_MS);
@@ -164,7 +175,7 @@ describe('WorkspaceSync', () => {
       new ProblemError({ type: 'about:blank', title: 'x', status: 503, code: 'unavailable' }),
     );
     const ws = new FakeWs();
-    const sync = new WorkspaceSync(ws, api);
+    const sync = new WorkspaceSync(ws, api, U);
     sync.start();
     await tick();
     expect(sync.status).toBe('unsaved');
@@ -189,7 +200,7 @@ describe('WorkspaceSync', () => {
     api.workspace.mockRejectedValue(
       new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' }),
     );
-    const sync = new WorkspaceSync(new FakeWs(), api);
+    const sync = new WorkspaceSync(new FakeWs(), api, U);
     sync.start();
     await tick(10 * 60_000);
     expect(api.workspace).toHaveBeenCalledTimes(1);
@@ -198,7 +209,7 @@ describe('WorkspaceSync', () => {
   it('changes are written once, DEBOUNCE_MS after the last, over the revision last known', async () => {
     const { api, puts } = cp({ revision: 2, state: EMPTY_DOC });
     const ws = new FakeWs();
-    const sync = new WorkspaceSync(ws, api);
+    const sync = new WorkspaceSync(ws, api, U);
     sync.start();
     await tick();
     ws.set(doc(['tab_aaaa']));
@@ -221,7 +232,7 @@ describe('WorkspaceSync', () => {
   it('the page going away sends what waits at once, with keepalive', async () => {
     const { api, puts } = cp();
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     ws.set(doc(['tab_aaaa']));
     window.dispatchEvent(new Event('pagehide'));
@@ -234,7 +245,7 @@ describe('WorkspaceSync', () => {
   it('a stale revision: what is stored is adopted, this change made again on it, and written', async () => {
     const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa', 'tab_bbbb']) });
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     // Another device closes b and opens d; this one opens c and closes a.
     elsewhere(doc(['tab_aaaa', 'tab_dddd']));
@@ -251,14 +262,14 @@ describe('WorkspaceSync', () => {
   it(`conflicting more than ${MAX_CONFLICTS} times in a row, the stored document is taken as it is`, async () => {
     const { api, puts, s } = cp({ revision: 1, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     // Another device writes before each of this one's writes lands.
-    api.putWorkspace.mockImplementation(async (revision: number) => {
+    api.putWorkspace.mockImplementation(async (_u: string, revision: number) => {
       puts.push({ revision, state: EMPTY_DOC, keepalive: false });
       s.revision++;
       s.state = doc(['tab_aaaa', `tab_x${s.revision}xx`]);
-      return { kind: 'conflict', revision: s.revision, state: s.state };
+      return { kind: 'conflict', userId: U, revision: s.revision, state: s.state };
     });
     ws.set(doc(['tab_aaaa', 'tab_cccc']));
     await tick(10 * DEBOUNCE_MS);
@@ -270,19 +281,23 @@ describe('WorkspaceSync', () => {
   it("another device's change is adopted when the window gets focus, unless a change of this page's waits", async () => {
     const { api, puts, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     elsewhere(doc(['tab_aaaa', 'tab_bbbb']));
+    // Focus is read on at most every REFOCUS_MS (as the inventory).
+    await tick(REFOCUS_MS);
     window.dispatchEvent(new Event('focus'));
     await tick();
     expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_aaaa', 'tab_bbbb']);
     expect(puts).toEqual([]);
     // Unchanged: nothing adopted again.
     const n = ws.adopted.length;
+    await tick(REFOCUS_MS);
     window.dispatchEvent(new Event('focus'));
     await tick();
     expect(ws.adopted).toHaveLength(n);
     // A change of this page's waits: no read; the write carries it.
+    await tick(REFOCUS_MS);
     elsewhere(doc(['tab_bbbb']));
     ws.set(doc(['tab_aaaa', 'tab_bbbb', 'tab_cccc']));
     const reads = api.workspace.mock.calls.length;
@@ -296,7 +311,7 @@ describe('WorkspaceSync', () => {
   it('stops at sign-out: nothing is read or written after', async () => {
     const { api, puts } = cp();
     const ws = new FakeWs();
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     ws.set(doc(['tab_aaaa']));
     ws.close();
@@ -306,6 +321,274 @@ describe('WorkspaceSync', () => {
     await tick();
     expect(puts).toEqual([]);
     expect(api.workspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('every write names the user', async () => {
+    const { api, users } = cp();
+    const ws = new FakeWs();
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    ws.set(doc(['tab_aaaa']));
+    await tick(DEBOUNCE_MS);
+    expect(users).toEqual([U]);
+  });
+
+  it('focus coming back from frames again and again reads the document at most every REFOCUS_MS', async () => {
+    const { api } = cp();
+    new WorkspaceSync(new FakeWs(), api, U).start();
+    await tick();
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+    // A click into a pane's frame and back, many times over.
+    for (let i = 0; i < 20; i++) {
+      window.dispatchEvent(new Event('focus'));
+      await tick(500);
+    }
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+    await tick(REFOCUS_MS);
+    for (let i = 0; i < 5; i++) window.dispatchEvent(new Event('focus'));
+    await tick();
+    expect(api.workspace).toHaveBeenCalledTimes(2);
+  });
+
+  it('a write refused as it stands (400) is not sent again until the workspace changes', async () => {
+    const { api } = cp();
+    const ws = new FakeWs();
+    const sync = new WorkspaceSync(ws, api, U);
+    sync.start();
+    await tick();
+    api.putWorkspace.mockRejectedValueOnce(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 400, code: 'bad_request' }),
+    );
+    ws.set(doc(['tab_aaaa']));
+    await tick(DEBOUNCE_MS);
+    expect(api.putWorkspace).toHaveBeenCalledTimes(1);
+    expect(sync.status).toBe('unsaved');
+    await tick(10 * 60_000);
+    window.dispatchEvent(new Event('pagehide'));
+    await tick();
+    expect(api.putWorkspace).toHaveBeenCalledTimes(1);
+    ws.set(doc(['tab_aaaa', 'tab_bbbb']));
+    await tick(DEBOUNCE_MS);
+    expect(api.putWorkspace).toHaveBeenCalledTimes(2);
+    expect(sync.status).toBe('saved');
+  });
+
+  it('a write refused as signed out (401) stops: nothing is read or written after', async () => {
+    const { api } = cp();
+    const ws = new FakeWs();
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    api.putWorkspace.mockRejectedValueOnce(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' }),
+    );
+    ws.set(doc(['tab_aaaa']));
+    await tick(DEBOUNCE_MS);
+    ws.set(doc(['tab_bbbb']));
+    await tick(10 * 60_000);
+    window.dispatchEvent(new Event('focus'));
+    await tick();
+    expect(api.putWorkspace).toHaveBeenCalledTimes(1);
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('the page going away while a write is under way still sends the latest, over the revision that write makes', async () => {
+    const { api, puts } = cp({ revision: 3, state: EMPTY_DOC });
+    const ws = new FakeWs();
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    let release: () => void = () => {};
+    const real = api.putWorkspace.getMockImplementation();
+    api.putWorkspace.mockImplementationOnce(async (...a: Parameters<typeof api.putWorkspace>) => {
+      await new Promise<void>((r) => (release = r));
+      if (real === undefined) throw new Error('no implementation');
+      return real(...a);
+    });
+    ws.set(doc(['tab_aaaa']));
+    await tick(DEBOUNCE_MS);
+    expect(puts).toHaveLength(0); // the first write waits on the network
+    // A change during it, then the page goes.
+    ws.set(doc(['tab_aaaa', 'tab_bbbb']));
+    window.dispatchEvent(new Event('pagehide'));
+    await tick();
+    release();
+    await tick();
+    expect(puts.find((p) => p.keepalive)).toEqual({
+      revision: 4,
+      state: doc(['tab_aaaa', 'tab_bbbb']),
+      keepalive: true,
+    });
+  });
+
+  it('a merge that cannot fit a tab opened here says so', async () => {
+    const many = Array.from({ length: MAX_TABS }, (_, i) => `tab_${String(i).padStart(4, '0')}`);
+    const { api, elsewhere } = cp({ revision: 1, state: EMPTY_DOC });
+    const ws = new FakeWs();
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    elsewhere(doc(many));
+    ws.set(doc(['tab_here']));
+    await tick(3 * DEBOUNCE_MS);
+    expect(ws.doc.tabs).toHaveLength(MAX_TABS);
+    expect(ws.told).toHaveLength(1);
+    expect(ws.told[0]).toContain('did not fit');
+  });
+});
+
+describe('[secure] The document is bound to this page’s user', () => {
+  it('[secure] a read answered for another user is never adopted, nothing is written, and the page is told', async () => {
+    const { api, puts } = cp({ revision: 2, state: doc(['tab_aaaa']) });
+    api.workspace.mockResolvedValueOnce({ user_id: 'u_2', revision: 9, state: doc(['tab_bbbb']) });
+    const ws = new FakeWs();
+    const ended = vi.fn();
+    new WorkspaceSync(ws, api, U, { onForeign: ended }).start();
+    await tick();
+    expect(ws.adopted).toEqual([]);
+    expect(ended).toHaveBeenCalledTimes(1);
+    ws.set(doc(['tab_cccc']));
+    await tick(10 * DEBOUNCE_MS);
+    window.dispatchEvent(new Event('pagehide'));
+    await tick(REFOCUS_MS);
+    window.dispatchEvent(new Event('focus'));
+    await tick();
+    expect(puts).toEqual([]);
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('[secure] a later read for another user (the session changed hands) is not adopted', async () => {
+    const { api, puts } = cp({ revision: 2, state: doc(['tab_aaaa']) });
+    const ws = new FakeWs();
+    const ended = vi.fn();
+    new WorkspaceSync(ws, api, U, { onForeign: ended }).start();
+    await tick();
+    const n = ws.adopted.length;
+    api.workspace.mockResolvedValueOnce({ user_id: 'u_2', revision: 9, state: doc(['tab_bbbb']) });
+    await tick(REFOCUS_MS);
+    window.dispatchEvent(new Event('focus'));
+    await tick();
+    expect(ws.adopted).toHaveLength(n);
+    expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_aaaa']);
+    expect(ended).toHaveBeenCalledTimes(1);
+    ws.set(doc([]));
+    await tick(10 * DEBOUNCE_MS);
+    expect(puts).toEqual([]);
+  });
+
+  it('[secure] a conflict answered for another user is not adopted or merged into', async () => {
+    const { api, puts, elsewhere } = cp({ revision: 2, state: doc(['tab_aaaa']) });
+    const ws = new FakeWs();
+    const ended = vi.fn();
+    new WorkspaceSync(ws, api, U, { onForeign: ended }).start();
+    await tick();
+    const n = ws.adopted.length;
+    elsewhere(doc(['tab_bbbb']));
+    api.putWorkspace.mockResolvedValueOnce({
+      kind: 'conflict',
+      userId: 'u_2',
+      revision: 3,
+      state: doc(['tab_bbbb']),
+    });
+    ws.set(doc(['tab_aaaa', 'tab_cccc']));
+    await tick(10 * DEBOUNCE_MS);
+    expect(ws.adopted).toHaveLength(n);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(puts).toEqual([]);
+  });
+
+  it('[secure] a write refused as for another user (user_mismatch) ends it here', async () => {
+    const { api } = cp();
+    const ws = new FakeWs();
+    const ended = vi.fn();
+    new WorkspaceSync(ws, api, U, { onForeign: ended }).start();
+    await tick();
+    api.putWorkspace.mockRejectedValueOnce(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 403, code: 'user_mismatch' }),
+    );
+    ws.set(doc(['tab_aaaa']));
+    await tick(DEBOUNCE_MS);
+    expect(ended).toHaveBeenCalledTimes(1);
+    ws.set(doc(['tab_bbbb']));
+    await tick(10 * 60_000);
+    expect(api.putWorkspace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('A tab another device opened is never dropped on an older inventory read', () => {
+  const CFG = { cpOrigin: 'https://app.lem.test', originSuffix: 'u.lem.test', originPort: '', build: 'b' };
+  const term = (id: string): TerminalItem => ({
+    ref: { kind: 'terminal', id },
+    label: id,
+    created_at: 0,
+    updated_at: 0,
+    state: 'running',
+    attached: 0,
+  });
+  const ALPHA = {
+    machine_id: 'm_1',
+    alias: 'alpha',
+    status: 'active',
+    online: true,
+    key_version: 1,
+  } as const;
+  /** The inventory, read now: m_1 listing these terminals. */
+  const read = (ids: string[]): InventoryState => ({
+    machines: { state: 'ok', value: [ALPHA] },
+    resources: {
+      m_1: {
+        state: 'ok',
+        value: { machine_id: 'm_1', state_id: 's', seq: 1, resources: ids.map(term), unknown: [] },
+      },
+    },
+    machinesRead: stamp(),
+    read: { m_1: stamp() },
+  });
+
+  it('adopted on focus after the last read: kept, not written away; a fresh read without it drops it and that is written', async () => {
+    const { api, puts, s, elsewhere } = cp({
+      revision: 1,
+      state: doc(['tab_aaaa'], { tabs: [t('tab_aaaa', 'trm_a')] }),
+    });
+    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const asked: (string | null)[] = [];
+    ws.setRefetch((m) => asked.push(m));
+    ws.reconcile(read(['trm_a'])); // read before trm_t existed
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    // Another device opens a new terminal trm_t and writes.
+    elsewhere({ ...s.state, tabs: [t('tab_aaaa', 'trm_a'), t('tab_tttt', 'trm_t')] });
+    await tick(REFOCUS_MS);
+    window.dispatchEvent(new Event('focus'));
+    await tick(10 * DEBOUNCE_MS);
+    expect(ws.snapshot.tabs.map((x) => x.ref.id)).toEqual(['trm_a', 'trm_t']);
+    expect(puts).toEqual([]);
+    expect(asked).toEqual(['m_1']);
+    // The read asked for lists it: confirmed, nothing written.
+    ws.reconcile(read(['trm_a', 'trm_t']));
+    await tick(10 * DEBOUNCE_MS);
+    expect(puts).toEqual([]);
+    // Ended later (a fresh read without it): dropped, and that is written.
+    ws.reconcile(read(['trm_a']));
+    await tick(DEBOUNCE_MS);
+    expect(s.state.tabs.map((x) => x.ref)).toEqual(['trm_a']);
+  });
+
+  it('on the conflict path too: merged in, kept on the older read, written with it', async () => {
+    const { api, puts, s, elsewhere } = cp({
+      revision: 1,
+      state: { ...EMPTY_DOC, tabs: [t('tab_aaaa', 'trm_a')] },
+    });
+    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    ws.setRefetch(() => {});
+    ws.reconcile(read(['trm_a']));
+    new WorkspaceSync(ws, api, U).start();
+    await tick();
+    // Another device adds trm_t; this one, not having read that, changes the layout.
+    elsewhere({ ...s.state, tabs: [t('tab_aaaa', 'trm_a'), t('tab_tttt', 'trm_t')] });
+    ws.setLayout('split');
+    await tick(10 * DEBOUNCE_MS);
+    expect(puts.map((p) => p.revision)).toEqual([1, 2]);
+    expect(s.state.tabs.map((x) => x.ref)).toEqual(['trm_a', 'trm_t']);
+    expect(s.state.layout).toBe('split');
+    expect(ws.snapshot.tabs.map((x) => x.ref.id)).toEqual(['trm_a', 'trm_t']);
   });
 });
 
@@ -332,7 +615,7 @@ describe('A narrow screen writes the tabs and the focus, never the layout it can
     const { api, s } = cp({ revision: 1, state: stored });
     const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
     ws.setNarrow(true);
-    new WorkspaceSync(ws, api).start();
+    new WorkspaceSync(ws, api, U).start();
     await tick();
     expect(ws.snapshot.layout).toBe('split');
     // The right one, shown: the focus moves, the panes stay.

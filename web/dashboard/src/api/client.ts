@@ -55,7 +55,7 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
  * stale revision, with what is stored. */
 export type WorkspacePut =
   | { kind: 'stored'; revision: number }
-  | { kind: 'conflict'; revision: number; state: WorkspaceState };
+  | { kind: 'conflict'; userId: string; revision: number; state: WorkspaceState };
 
 export interface Api {
   me(): Promise<MeResponse | null>;
@@ -75,9 +75,10 @@ export interface Api {
   relayUsage(): Promise<RelayUsageResponse | null>;
   /** The user's workspace, the same on every device (revision 0: none yet). */
   workspace(): Promise<WorkspaceResponse>;
-  /** Writes the workspace over `revision`, the one last read or written.
-   * keepalive: sent as the page goes away. */
+  /** Writes user `userId`'s workspace over `revision`, the one last read
+   * or written. keepalive: sent as the page goes away. */
   putWorkspace(
+    userId: string,
     revision: number,
     state: WorkspaceState,
     opts?: { keepalive?: boolean },
@@ -222,6 +223,7 @@ export class HttpApi implements Api {
 
   /** PUT /v1/workspace. A 409 is no error: its body says what is stored. */
   async putWorkspace(
+    userId: string,
     revision: number,
     state: WorkspaceState,
     opts: { keepalive?: boolean } = {},
@@ -231,7 +233,7 @@ export class HttpApi implements Api {
       credentials: 'same-origin',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: encodeHttp('workspace.put.request', { revision, state }),
+      body: encodeHttp('workspace.put.request', { user_id: userId, revision, state }),
     };
     if (opts.keepalive === true) init.keepalive = true;
     const res = await this.fetch('/v1/workspace', init);
@@ -241,7 +243,7 @@ export class HttpApi implements Api {
       return { kind: 'stored', revision: decodeHttp('workspace.put.response', text).revision };
     if (res.status === 409) {
       const c = decodeHttp('workspace.conflict', text);
-      return { kind: 'conflict', revision: c.revision, state: c.state };
+      return { kind: 'conflict', userId: c.user_id, revision: c.revision, state: c.state };
     }
     let problem: Problem;
     try {

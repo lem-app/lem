@@ -194,24 +194,28 @@ export type ProviderName = keyof typeof PROVIDERS;
 /** Signs in through the dashboard's sign-in button for a provider and that
  * fake's chooser (alice and bob at the OIDC issuer, alice-gh at GitHub). */
 export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
-  await page.goto(D + returnTo);
+  // The workspace is the control plane's, per user, across browsers: each
+  // test starts from an empty one (as each starts from a fresh browser), so
+  // what an earlier test left open is not restored here. Once per test (an
+  // attempt): a later sign-in in the test finds what the test left. The
+  // first one signs in to Home, where nothing of the workspace connects,
+  // empties it there, and only then goes where it was asked to.
+  const attempt = `${test.info().testId}:${test.info().retry}`;
+  const first = emptied.get(who) !== attempt;
+  const signedIn = () => expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+  await page.goto(D + (first ? '/' : returnTo));
   const link = page.getByRole('link', { name: PROVIDERS[provider] });
   await expect(link).toBeVisible();
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
-  // The workspace is the control plane's, per user, across browsers: each
-  // test starts from an empty one (as each starts from a fresh browser), so
-  // what an earlier test left open is not restored here. Once per test (an
-  // attempt): a later sign-in in the test finds what the test left.
-  const attempt = `${test.info().testId}:${test.info().retry}`;
-  if (emptied.get(who) !== attempt) {
-    emptied.set(who, attempt);
-    if (await emptyWorkspace(page)) {
-      await page.reload();
-      await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
-    }
-  }
+  await signedIn();
+  if (!first) return;
+  emptied.set(who, attempt);
+  const had = await emptyWorkspace(page);
+  if (returnTo !== '/') await page.goto(D + returnTo);
+  else if (had) await page.reload();
+  else return;
+  await signedIn();
 }
 
 const emptied = new Map<string, string>();
@@ -219,7 +223,7 @@ const emptied = new Map<string, string>();
 export const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
 /** The signed-in user's workspace document (GET /v1/workspace). */
-export async function workspaceDoc(page: Page): Promise<{ revision: number; state: { tabs: { id: string; machine_id: string; kind: string; ref: string }[]; layout: string; panes: string[]; focus: number } }> {
+export async function workspaceDoc(page: Page): Promise<{ user_id: string; revision: number; state: { tabs: { id: string; machine_id: string; kind: string; ref: string }[]; layout: string; panes: string[]; focus: number } }> {
   const r = await page.request.get(`${D}/v1/workspace`);
   expect(r.status()).toBe(200);
   return (await r.json()) as Awaited<ReturnType<typeof workspaceDoc>>;
@@ -231,7 +235,7 @@ export async function emptyWorkspace(page: Page): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     const cur = await workspaceDoc(page);
     if (cur.state.tabs.length === 0 && cur.state.layout === 'single') return false;
-    const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D }, data: { revision: cur.revision, state: EMPTY_WORKSPACE } });
+    const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D }, data: { user_id: cur.user_id, revision: cur.revision, state: EMPTY_WORKSPACE } });
     if (r.status() === 200) return true;
     expect(r.status(), 'emptying the workspace').toBe(409);
   }

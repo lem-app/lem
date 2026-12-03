@@ -22,20 +22,27 @@
  *     come idle: runtime/workspace.ts connects them lazily). Nothing is
  *     written before that first read succeeded, so a page that has not read
  *     the document can never wipe it. A read that fails leaves the workspace
- *     working here, says "not saved" and is tried again (backing off, and on
- *     focus); once it succeeds, what was done meanwhile is merged into what
- *     is stored (mergeDocs), not written over it.
+ *     working here, says "not saved" and is tried again (backing off); once
+ *     it succeeds, what was done meanwhile is merged into what is stored
+ *     (mergeDocs), not written over it.
  *   - A change here is written about DEBOUNCE_MS later, over the revision
  *     last read or written; the page going away (hidden, pagehide) sends it
- *     at once, with keepalive.
+ *     at once, with keepalive, even while another write is under way.
  *   - A stale revision (another device wrote since) comes back with what is
  *     stored: that is adopted, this page's own change is applied to it again
  *     (tabs opened or closed, the arrangement), and the result written. Past
  *     MAX_CONFLICTS in a row the stored one is kept as it is.
- *   - When the window gets focus or becomes visible, and nothing of this
- *     page's is waiting to be written, the document is read again: if
- *     another device moved it on, it is adopted (new tabs idle, tabs closed
- *     there closed here). No push, no polling.
+ *   - When the page is shown again (at most every VISIBLE_MS) or the window
+ *     gets focus (at most every REFOCUS_MS, as the inventory: focus comes
+ *     back from every frame the user clicks in), and nothing of this page's
+ *     is waiting to be written, the document is read again: if another
+ *     device moved it on, it is adopted. No push, no polling.
+ *   - Every answer names the user whose document it is. One for another
+ *     user than this page's (the browser's session became someone else's,
+ *     signed in in another tab) is never adopted, nothing is written after,
+ *     and the page is told (onForeign): this sign-in has ended here.
+ *   - Signed out (401): it stops. A write the control plane refuses as it
+ *     stands (400, 413, 403) is not sent again until the workspace changes.
  *
  * It stops when the workspace closes (sign-out): nothing is read or written
  * after. The document is the user's on the control plane; this browser
@@ -44,7 +51,16 @@
 
 import type { Api } from '@/api/client';
 import { ProblemError } from '@/api/client';
-import { EMPTY_DOC, mergeDocs, sameDoc, sanitize, type WorkspaceDoc } from './workspace-doc';
+import { REFOCUS_MS } from '@/lib/inventory';
+import {
+  EMPTY_DOC,
+  MAX_TABS,
+  lostInMerge,
+  mergeDocs,
+  sameDoc,
+  sanitize,
+  type WorkspaceDoc,
+} from './workspace-doc';
 import type { Workspace } from './workspace';
 
 export const DEBOUNCE_MS = 1000;
@@ -52,37 +68,60 @@ export const DEBOUNCE_MS = 1000;
 export const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000] as const;
 /** Conflicts in a row after which the stored document is taken as it is. */
 export const MAX_CONFLICTS = 2;
+/** Shown again: the document is read if the last read is older than this. */
+export const VISIBLE_MS = 2000;
+export { REFOCUS_MS };
 
 /**
  *   loading  the document has not been read yet
  *   saved    what is shown is what is stored
  *   saving   a change waits to be written, or is being written
- *   unsaved  reading or writing failed; tried again
+ *   unsaved  reading or writing failed (tried again, unless signed out or
+ *            refused as it stands)
  */
 export type SyncStatus = 'loading' | 'saved' | 'saving' | 'unsaved';
 
-type Doc = Pick<Workspace, 'toDoc' | 'adopt' | 'subscribe' | 'signal'>;
+type Doc = Pick<Workspace, 'toDoc' | 'adopt' | 'subscribe' | 'signal'> & Partial<Pick<Workspace, 'tell'>>;
+
+export interface SyncOptions {
+  debounceMs?: number;
+  /** An answer for another user than `userId`: this page's sign-in ended. */
+  onForeign?: () => void;
+}
+
+/** Problems a write is refused for as it stands: sending it again cannot help. */
+const AS_IT_STANDS = new Set(['bad_request', 'too_large', 'forbidden_origin']);
 
 export class WorkspaceSync {
   private readonly ws: Doc;
   private readonly api: Pick<Api, 'workspace' | 'putWorkspace'>;
+  private readonly userId: string;
   private readonly debounceMs: number;
+  private readonly onForeign: () => void;
   /** What is stored as last read or written; null before the first read. */
   private base: { revision: number; doc: WorkspaceDoc } | null = null;
   private state: SyncStatus = 'loading';
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private busy = false;
+  /** The revision the write under way was sent over; null if none is. */
+  private inflight: number | null = null;
+  /** When the last read started (Date.now()). */
+  private lastRead = 0;
+  /** The document a write was refused for as it stands (not sent again). */
+  private refused: WorkspaceDoc | null = null;
   private failures = 0;
   private conflicts = 0;
   private stopped = false;
   private readonly listeners = new Set<() => void>();
   private readonly offs: (() => void)[] = [];
 
-  constructor(ws: Doc, api: Pick<Api, 'workspace' | 'putWorkspace'>, opts: { debounceMs?: number } = {}) {
+  constructor(ws: Doc, api: Pick<Api, 'workspace' | 'putWorkspace'>, userId: string, opts: SyncOptions = {}) {
     this.ws = ws;
     this.api = api;
+    this.userId = userId;
     this.debounceMs = opts.debounceMs ?? DEBOUNCE_MS;
+    this.onForeign = opts.onForeign ?? (() => {});
   }
 
   /** Reads the document, then follows the workspace and the page. */
@@ -92,13 +131,15 @@ export class WorkspaceSync {
       return;
     }
     this.offs.push(this.ws.subscribe(this.changed));
-    const onVisibility = () => (document.visibilityState === 'hidden' ? this.flush() : this.refresh());
+    const onVisibility = () =>
+      document.visibilityState === 'hidden' ? this.flush() : this.refresh(VISIBLE_MS);
+    const onFocus = () => this.refresh(REFOCUS_MS);
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', this.refresh);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', this.flush);
     this.offs.push(() => {
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', this.refresh);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', this.flush);
     });
     const end = () => this.stop();
@@ -136,9 +177,32 @@ export class WorkspaceSync {
     return this.base !== null && !sameDoc(this.ws.toDoc(), this.base.doc);
   }
 
+  /** Not for this page's user: stop, adopt and write nothing, and say so. */
+  private foreign(userId: string): boolean {
+    if (userId === this.userId) return false;
+    this.ended();
+    return true;
+  }
+
+  /** The control plane refused this page's user (user_mismatch), or
+   * answered for another: this sign-in has ended here. */
+  private ended(): void {
+    this.stop();
+    this.set('unsaved');
+    this.onForeign();
+  }
+
+  private mismatch(e: unknown): boolean {
+    if (!(e instanceof ProblemError && e.problem.code === 'user_mismatch')) return false;
+    this.ended();
+    return true;
+  }
+
   private changed = (): void => {
     if (this.stopped || this.base === null) return;
     if (this.pending()) {
+      if (this.refused !== null && sameDoc(this.ws.toDoc(), this.refused)) return;
+      this.refused = null;
       if (this.state !== 'unsaved') this.set('saving');
       this.schedule(this.debounceMs);
     } else if (this.state === 'saving' && !this.busy) this.set('saved');
@@ -168,29 +232,50 @@ export class WorkspaceSync {
     }, ms);
   }
 
-  /** The page goes away: what waits is sent now, with keepalive. */
+  /** The page goes away: what waits is sent now, with keepalive. While a
+   * write is under way it is sent over the revision that write should make
+   * (the page may not live to hear it); if that guess is wrong the control
+   * plane refuses it as stale, and a page that lives on merges as usual. */
   private flush = (): void => {
-    if (this.stopped || this.busy || !this.pending()) return;
+    if (this.stopped || this.base === null || !this.pending()) return;
+    if (this.refused !== null && sameDoc(this.ws.toDoc(), this.refused)) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    if (this.inflight !== null) {
+      void this.api
+        .putWorkspace(this.userId, this.inflight + 1, this.ws.toDoc(), { keepalive: true })
+        .catch(() => {});
+      return;
+    }
     void this.write(true);
   };
 
-  /** Focus or visible again: read the document unless a change waits. */
-  private refresh = (): void => {
+  /** Shown again or focused: read the document unless a change waits, or
+   * it was read less than `minMs` ago. */
+  private refresh(minMs: number): void {
     if (this.stopped || this.busy) return;
+    if (this.base !== null && Date.now() - this.lastRead < minMs) return;
     if (this.base === null || !this.pending()) void this.load();
-  };
+  }
+
+  /** Signed out: nothing more is read or written. */
+  private signedOut(e: unknown): boolean {
+    if (!(e instanceof ProblemError && e.problem.code === 'unauthenticated')) return false;
+    this.stop();
+    this.set('unsaved');
+    return true;
+  }
 
   /** Reads the document; adopts it if it moved on (merging this page's
    * changes when there are any). */
   private async load(): Promise<void> {
     if (this.stopped || this.busy) return;
     this.busy = true;
+    this.lastRead = Date.now();
     let ok = false;
     try {
       const r = await this.api.workspace();
-      if (this.stopped) return;
+      if (this.stopped || this.foreign(r.user_id)) return;
       ok = true;
       this.failures = 0;
       if (this.retryTimer !== null && this.base === null) clearTimeout(this.retryTimer);
@@ -200,17 +285,16 @@ export class WorkspaceSync {
         const local = this.ws.toDoc();
         const from = base?.doc ?? EMPTY_DOC;
         this.base = { revision: r.revision, doc: remote };
-        this.ws.adopt(sameDoc(local, from) ? remote : mergeDocs(from, local, remote));
+        this.take(from, local, remote, false);
       }
     } catch (e) {
-      if (this.stopped) return;
+      if (this.stopped || this.signedOut(e) || this.mismatch(e)) return;
       if (this.base === null) {
         // Not read yet: the workspace works here, unsaved, and the read is
-        // tried again. An expired session ends with the sign-out instead.
+        // tried again.
         this.failures++;
         this.set('unsaved');
-        if (!(e instanceof ProblemError && e.problem.code === 'unauthenticated'))
-          this.retry(() => void this.load());
+        this.retry(() => void this.load());
       }
     } finally {
       this.busy = false;
@@ -220,6 +304,23 @@ export class WorkspaceSync {
       this.set('saving');
       this.schedule(0);
     } else this.set('saved');
+  }
+
+  /** Adopts what is stored, with this page's change since `from` made
+   * again on it (unless `as` says to take it as it is). A tab opened here
+   * that does not fit is said, not dropped quietly. */
+  private take(from: WorkspaceDoc, local: WorkspaceDoc, remote: WorkspaceDoc, asIs: boolean): void {
+    if (asIs || sameDoc(local, from)) {
+      this.ws.adopt(remote);
+      return;
+    }
+    const merged = mergeDocs(from, local, remote);
+    const lost = lostInMerge(from, local, merged);
+    this.ws.adopt(merged);
+    if (lost > 0)
+      this.ws.tell?.(
+        `${lost === 1 ? 'A tab' : `${lost} tabs`} opened here did not fit in the workspace (at most ${MAX_TABS} tabs, with those opened on your other devices) and ${lost === 1 ? 'was' : 'were'} closed.`,
+      );
   }
 
   /** Writes the workspace over the revision last known. */
@@ -236,10 +337,12 @@ export class WorkspaceSync {
     this.busy = true;
     const base = this.base;
     const doc = this.ws.toDoc();
+    this.inflight = base.revision;
     let again = false;
     try {
-      const r = await this.api.putWorkspace(base.revision, doc, { keepalive });
+      const r = await this.api.putWorkspace(this.userId, base.revision, doc, { keepalive });
       if (this.stopped) return;
+      if (r.kind === 'conflict' && this.foreign(r.userId)) return;
       this.failures = 0;
       if (this.retryTimer !== null) clearTimeout(this.retryTimer);
       if (r.kind === 'stored') {
@@ -251,18 +354,24 @@ export class WorkspaceSync {
         const remote = sanitize(r.state);
         this.base = { revision: r.revision, doc: remote };
         this.conflicts++;
-        this.ws.adopt(this.conflicts > MAX_CONFLICTS ? remote : mergeDocs(base.doc, this.ws.toDoc(), remote));
+        this.take(base.doc, this.ws.toDoc(), remote, this.conflicts > MAX_CONFLICTS);
         if (this.conflicts > MAX_CONFLICTS) this.conflicts = 0;
         again = true;
       }
-    } catch {
-      if (this.stopped) return;
-      this.failures++;
+    } catch (e) {
+      if (this.stopped || this.signedOut(e) || this.mismatch(e)) return;
       this.set('unsaved');
+      if (e instanceof ProblemError && AS_IT_STANDS.has(e.problem.code)) {
+        // Sending it again cannot help: not until the workspace changes.
+        this.refused = doc;
+        return;
+      }
+      this.failures++;
       this.retry(() => void this.write(false));
       return;
     } finally {
       this.busy = false;
+      this.inflight = null;
     }
     if (this.pending()) {
       this.set('saving');

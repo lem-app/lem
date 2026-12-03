@@ -33,6 +33,16 @@
  * shown, the focused one, whatever the layout, and the layout is left as it
  * is for wider screens. Only the rail's state stays in this browser
  * (runtime/persist.ts).
+ *
+ * A tab adopted from the document is closed by reconcile (its resource or
+ * machine gone) only on an inventory read made after it was adopted: one
+ * read earlier may predate the resource (opened on another device a moment
+ * ago), and a close here would be written back over that device's tab.
+ * Until a later read says, it stays unchecked, and that read is asked for
+ * (setRefetch).
+ *
+ * At most MAX_TABS tabs: an open past that is refused (WorkspaceFull) and
+ * the workspace says why (notice); none is dropped quietly.
  */
 
 import { originCore, resourceOrigin } from '@lem/runtime/lem-label.js';
@@ -48,11 +58,12 @@ import type {
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
+import { stamp } from '@/lib/stamp';
 import { recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import { pageStorage, readRail, writeRail } from './persist';
-import { newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
+import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
 
@@ -92,9 +103,22 @@ export interface IdleTab extends TabBase {
   idle: Idle;
   /** The resource as the inventory last confirmed it; null before. */
   item: InventoryItem | null;
+  /** When it was adopted (lib/stamp.ts): only an inventory read made after
+   * may close it. */
+  since: number;
   conn: null;
   host: null;
 }
+
+/** An open refused: the workspace has MAX_TABS tabs. */
+export class WorkspaceFull extends Error {
+  constructor() {
+    super(FULL_NOTICE);
+    this.name = 'WorkspaceFull';
+  }
+}
+
+export const FULL_NOTICE = `The workspace holds at most ${MAX_TABS} tabs. Close one to open another.`;
 
 export type Tab = FramedTab | IdleTab;
 
@@ -130,12 +154,19 @@ export interface WorkspaceView {
   rail: boolean;
   /** Opens waiting for lem-frames (a sign-out clean-up under way). */
   waiting: number;
+  /** Something the workspace refused or could not keep, said until
+   * dismissed (an open past MAX_TABS); null when there is none. */
+  notice: string | null;
 }
 
 /** What reconcile reads of the inventory (lib/inventory.ts). */
 export interface InventoryState {
   machines: Loaded<MachineSummary[]>;
   resources: Readonly<Record<string, Loaded<ResourceListResponse>>>;
+  /** The stamp (lib/stamp.ts) of the read the machines come from. */
+  machinesRead: number;
+  /** Likewise per machine's list. */
+  read: Readonly<Record<string, number>>;
 }
 
 export class Workspace {
@@ -147,6 +178,7 @@ export class Workspace {
     full: null,
     rail: true,
     waiting: 0,
+    notice: null,
   };
   private readonly opening = new Map<string, Promise<string>>();
   private readonly besides = new Map<string, Promise<string>>();
@@ -162,6 +194,11 @@ export class Workspace {
   private narrow = false;
   /** The inventory as reconcile last had it, for tabs adopted later. */
   private lastInv: InventoryState | null = null;
+  /** Asks the inventory to read a machine's list again (null: the machines). */
+  private refetch: ((machineId: string | null) => void) | null = null;
+  /** The newest adoption a fresh read was asked for, per machine ('' for
+   * the machines): asked once per adoption, not at every reconcile. */
+  private readonly asked = new Map<string, number>();
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
   private readonly signaling: Signaling;
@@ -218,6 +255,7 @@ export class Workspace {
     // A second click while this resource's open waits: the same open, one tab.
     const inFlight = this.opening.get(resource.ref.id);
     if (inFlight) return inFlight;
+    if (this.full()) return this.refuse();
     const p = this.openNew(machineId, machineAlias, resource, transport).finally(() =>
       this.opening.delete(resource.ref.id),
     );
@@ -234,6 +272,7 @@ export class Workspace {
   beside(tabId: string, machineId: string, machineAlias: string, resource: InventoryItem): Promise<string> {
     const inFlight = this.besides.get(tabId);
     if (inFlight) return inFlight;
+    if (this.full()) return this.refuse();
     const pane = this.view.panes.indexOf(tabId);
     if (pane === 0 || pane === 1) this.setFocus(pane);
     const p = this.openNew(machineId, machineAlias, resource, 'auto', tabId).finally(() =>
@@ -241,6 +280,32 @@ export class Workspace {
     );
     this.besides.set(tabId, p);
     return p;
+  }
+
+  /** No room for another tab: those there are and those being opened. */
+  private full(): boolean {
+    return this.view.tabs.length + this.opening.size + this.besides.size >= MAX_TABS;
+  }
+
+  /** Says why, and refuses the open. */
+  private refuse(): Promise<string> {
+    this.update({ notice: FULL_NOTICE });
+    return Promise.reject(new WorkspaceFull());
+  }
+
+  /** Says something the workspace could not do (see notice). */
+  tell(notice: string): void {
+    if (!this.signal.aborted) this.update({ notice });
+  }
+
+  /** The notice read: it goes. */
+  dismissNotice(): void {
+    if (this.view.notice !== null) this.update({ notice: null });
+  }
+
+  /** How reconcile asks for a fresh read of the inventory. */
+  setRefetch(fn: ((machineId: string | null) => void) | null): void {
+    this.refetch = fn;
   }
 
   /** The tab to show for a resource: one in the focused pane, then one in
@@ -431,7 +496,8 @@ export class Workspace {
     tab.conn?.close(reason);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
     const panes = this.view.panes.map((p) => (p === tabId ? null : p)) as [string | null, string | null];
-    this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full });
+    const notice = this.view.notice === FULL_NOTICE ? null : this.view.notice;
+    this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full, notice });
     if (!this.hasFrames()) this.dropLock();
   }
 
@@ -450,12 +516,25 @@ export class Workspace {
    * becomes 'ready', with the resource as listed. Framed tabs are left as
    * they are (a direct connection outlives its machine's control channel);
    * every tab takes its machine's alias and its resource's name as listed.
+   *
+   * A close rests on a read made after the tab was adopted: on an older one
+   * the tab stays unchecked and a fresh read is asked for.
    */
   reconcile(inv: InventoryState): void {
     this.lastInv = inv;
     if (inv.machines.state !== 'ok' || this.signal.aborted) return;
     const machines = inv.machines.value;
     const gone: string[] = [];
+    const ask = new Map<string, number>();
+    // Gone, if this read is newer than the tab; else unchecked, and read again.
+    const goneIf = (t: IdleTab, read: number, key: string): Tab => {
+      if (read > t.since) {
+        gone.push(t.id);
+        return t;
+      }
+      ask.set(key, Math.max(ask.get(key) ?? 0, t.since));
+      return t.idle === 'unchecked' ? t : { ...t, idle: 'unchecked' };
+    };
     let changed = false;
     const tabs = this.view.tabs.map((t): Tab => {
       const m = machines.find((x) => x.machine_id === t.machineId);
@@ -467,17 +546,14 @@ export class Workspace {
       const names = { machineAlias: m?.alias ?? t.machineAlias, label: listed?.label ?? t.label };
       let next: Tab;
       if (t.idle === null) next = { ...t, ...names };
-      else if (m === undefined || m.status !== 'active') {
-        gone.push(t.id);
-        return t;
-      } else if (!m.online) next = { ...t, ...names, idle: 'offline' };
+      else if (m === undefined || m.status !== 'active') next = goneIf(t, inv.machinesRead, '');
+      else if (!m.online) next = { ...t, ...names, idle: 'offline' };
       else if (list === undefined || list.state === 'loading')
         next = { ...t, ...names, idle: t.idle === 'offline' ? 'unchecked' : t.idle };
       else if (list.state === 'error') next = { ...t, ...names, idle: 'unknown' };
-      else if (listed === undefined || !canOpen(m, listed)) {
-        gone.push(t.id);
-        return t;
-      } else next = { ...t, ...names, idle: 'ready', item: listed };
+      else if (listed === undefined || !canOpen(m, listed))
+        next = goneIf({ ...t, ...names }, inv.read[t.machineId] ?? 0, t.machineId);
+      else next = { ...t, ...names, idle: 'ready', item: listed };
       if (
         next.machineAlias === t.machineAlias &&
         next.label === t.label &&
@@ -490,6 +566,11 @@ export class Workspace {
     });
     if (changed) this.update({ tabs });
     for (const id of gone) this.close(id);
+    for (const [key, since] of ask) {
+      if ((this.asked.get(key) ?? 0) >= since) continue;
+      this.asked.set(key, since);
+      this.refetch?.(key === '' ? null : key);
+    }
   }
 
   /** Frames the kept tabs that are ready and shown in a pane, while the
@@ -563,6 +644,7 @@ export class Workspace {
   adopt(doc: WorkspaceDoc): void {
     if (this.signal.aborted) return;
     const d = sanitize(doc);
+    const since = stamp();
     const have = new Map(this.view.tabs.map((t) => [t.id, t]));
     const tabs: Tab[] = d.tabs.map((k): Tab => {
       const t = have.get(k.id);
@@ -576,6 +658,7 @@ export class Workspace {
         label: PLACEHOLDER[k.kind],
         idle: 'unchecked',
         item: null,
+        since,
         conn: null,
         host: null,
       };
