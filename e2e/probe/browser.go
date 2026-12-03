@@ -92,6 +92,10 @@ type Browser struct {
 	Client *http.Client
 	Jar    *cookiejar.Jar
 	Sub    string // the user signed in, if any
+	// UserID is the signed-in user's ID as /v1/me gave it at sign-in: the
+	// user the dashboard's page is built for, which its connection
+	// requests name.
+	UserID string
 }
 
 // NewBrowser is an empty profile.
@@ -163,10 +167,11 @@ func (b *Browser) signIn(start *http.Response, sub string) {
 func (b *Browser) Login(sub string) {
 	b.T.Helper()
 	b.signIn(b.navigate(b.Top.CP+"/auth/login?issuer="+url.QueryEscape(b.Top.IdPSlug), "none"), sub)
-	if st, _ := b.Me(); st != http.StatusOK {
+	st, me := b.Me()
+	if st != http.StatusOK {
 		b.T.Fatalf("signed in as %s, but /v1/me says %d", sub, st)
 	}
-	b.Sub = sub
+	b.Sub, b.UserID = sub, me.User.ID
 }
 
 // StepUp re-authenticates the session (approval needs a fresh one).

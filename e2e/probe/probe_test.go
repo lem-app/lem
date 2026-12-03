@@ -749,7 +749,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	cmp("resources", res, res)
 	conn := func(id string) (int, []byte) {
-		body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{MachineID: id, Resource: "trm_01J0000000000000000000000A",
+		body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{UserID: b.UserID, MachineID: id, Resource: "trm_01J0000000000000000000000A",
 			FPB: protocol.Fingerprint{1}.X5tS256(), Transport: "auto"})
 		return b.APIRaw(http.MethodPost, "/v1/connections", body)
 	}
@@ -760,6 +760,19 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("operations", op, op)
+
+	// A page built for alice, left open after this browser's session became
+	// bob's: its connection request names alice and is refused as such
+	// (user_mismatch), with nothing about the machine, before it is looked up.
+	for _, id := range []string{m, ghost} {
+		body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{UserID: world.alice.UserID, MachineID: id,
+			Resource: "trm_01J0000000000000000000000A", FPB: protocol.Fingerprint{1}.X5tS256(), Transport: "auto"})
+		st, raw := b.APIRaw(http.MethodPost, "/v1/connections", body)
+		if p, err := wire.Decode(wire.ChanHTTP, "problem", raw); st != http.StatusForbidden || err != nil ||
+			p.(*wire.Problem).Code != "user_mismatch" || bytes.Contains(raw, []byte("turn:")) {
+			t.Fatalf("SECURE: bob's session, a page built for alice, machine %s: %d %s", id, st, raw)
+		}
+	}
 }
 
 // ADR-0001 #2, re-expressed: knowing a machine's ID is not enough to take
@@ -851,7 +864,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 func TestTURNCredentials(t *testing.T) {
 	setup(t)
 	anon := NewBrowser(t, top)
-	body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{MachineID: world.machines["a"], Resource: "trm_01J0000000000000000000000A",
+	body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{UserID: "u_signed_out", MachineID: world.machines["a"], Resource: "trm_01J0000000000000000000000A",
 		FPB: protocol.Fingerprint{1}.X5tS256(), Transport: "auto"})
 	if st, raw := anon.APIRaw(http.MethodPost, "/v1/connections", body); st != http.StatusUnauthorized || bytes.Contains(raw, []byte("turn:")) {
 		t.Fatalf("SECURE: an unauthenticated connection request: %d %s", st, raw)

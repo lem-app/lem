@@ -279,11 +279,17 @@ func newCert() (webrtc.Certificate, []byte, error) {
 	return webrtc.CertificateFromX509(key, cert), der, nil
 }
 
-// CreateConnection is POST /v1/connections for a fresh certificate.
+// CreateConnection is POST /v1/connections for a fresh certificate, from
+// a page built for b.UserID (a placeholder when never signed in: the
+// session check refuses it before the body is read).
 func (b *Browser) CreateConnection(machineID, resource, transport string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
 	var out wire.ConnectionCreateResponse
+	user := b.UserID
+	if user == "" {
+		user = "u_signed_out"
+	}
 	st, code := b.API(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
-		MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport,
+		UserID: user, MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport,
 	}, "connection.create.response", &out)
 	return st, code, out
 }

@@ -359,12 +359,25 @@ func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.R
 	return b.H.dial(path, hdr, wire.ChanSignaling, true)
 }
 
-// Connections returns POST /v1/connections for a resource.
+// Connections returns POST /v1/connections for a resource, from a page
+// built for the session's user (GET /v1/me; signed out, a user ID the
+// session check refuses before the body is read).
 func (b *Browser) Connections(machineID, resource, transport string) *Response {
 	b.H.T.Helper()
+	user := "u_signed_out"
+	if st, _, id := b.Me(); st == http.StatusOK {
+		user = id
+	}
+	return b.ConnectionsFor(user, machineID, resource, transport)
+}
+
+// ConnectionsFor is Connections from a page built for userID, whoever
+// the session's user is.
+func (b *Browser) ConnectionsFor(userID, machineID, resource, transport string) *Response {
+	b.H.T.Helper()
 	fp := token.Random(32)
-	return b.Do(http.MethodPost, "/v1/connections", map[string]string{"machine_id": machineID, "resource": resource,
-		"fp_b": protocol.EncodeBase64URL(fp), "transport": transport})
+	return b.Do(http.MethodPost, "/v1/connections", map[string]string{"user_id": userID, "machine_id": machineID,
+		"resource": resource, "fp_b": protocol.EncodeBase64URL(fp), "transport": transport})
 }
 
 // Env is a fresh envelope, for tests that build messages.

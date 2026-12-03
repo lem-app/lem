@@ -42,6 +42,13 @@ func (h *Hub) OpRoutes() int {
 	return len(h.ops)
 }
 
+// Conns is how many connections the hub holds (created, opened or not).
+func (h *Hub) Conns() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.conns)
+}
+
 // SlowUpgrades holds each signaling socket for d between its upgrade and
 // its handler serving it, as a busy control plane might.
 func (h *Hub) SlowUpgrades(d time.Duration) {

@@ -432,7 +432,10 @@ type EnrollmentApproveRequest struct {
 	ReplacesMachineID string `json:"replaces_machine_id,omitempty"` // a replacement only
 }
 
+// ConnectionCreateRequest is POST /v1/connections. UserID is the user the
+// page was built for (refused unless the session's: 403 user_mismatch).
 type ConnectionCreateRequest struct {
+	UserID    string `json:"user_id"`
 	MachineID string `json:"machine_id"`
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`

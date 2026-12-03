@@ -39,12 +39,23 @@ import (
 // the resource is on that machine, mint the one-resource permit bound to
 // the frame's certificate and the transport, mint TURN credentials for
 // this connection only, and keep the cid for the session's socket to open.
+//
+// The order: the body (400, a missing user_id included); the user (403
+// user_mismatch), before anything else is looked up, charged or minted: a
+// page built for another user than the session's (left open while the
+// browser signed in as someone else) gets no permit, no TURN credential and
+// no word of the machine, and frames nothing at an origin labelled for its
+// own user; then authorisation, the resource, the limits and the relay.
 func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, "connection.create.request")
 	if !ok {
 		return
 	}
 	req := v.(*wire.ConnectionCreateRequest)
+	if req.UserID != p.User.ID {
+		httpx.Problem(w, "user_mismatch")
+		return
+	}
 	ctx, now := r.Context(), time.Now()
 	t, err := h.az.Authorize(ctx, p, authz.MachineConnect, authz.Machine(req.MachineID))
 	if errors.Is(err, authz.ErrNotFound) {
