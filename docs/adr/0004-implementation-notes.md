@@ -422,3 +422,9 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   dashboard, which validates with the same bundled schema) older than this change refuses an
   `operation.result` carrying it and closes the agent's control channel (4002). Deploy the control
   plane before any agent with this change.
+- **H7. A blank label is refused.** A create whose label is only white space fails
+  `invalid_argument` ("label must not be blank"): a blank name is not a name. Only the creates
+  check it (`resource.ValidateNewLabel`). A stored row is still checked with `ValidateLabel` alone,
+  so a blank one made before loads and is not quarantined. The wire `label` format is left as it
+  is, because the control plane applies it to every inventory snapshot: tightening it would make a
+  new control plane refuse an old agent's snapshot holding a blank label (4002).

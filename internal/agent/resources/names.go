@@ -76,13 +76,10 @@ func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label string) *
 	if kind == resource.KindApp {
 		noun = "an app"
 	}
-	// The name as this request gave it, trimmed: the message says nothing
-	// of the holder but that it exists. Its ID stays in the journal.
-	msg := "This machine already has " + noun + " named " + strings.TrimSpace(label) + "."
-	if strings.TrimSpace(label) == "" {
-		msg = "This machine already has " + noun + " with that name."
-	}
-	return resource.Errorf(resource.ErrNameTaken, msg, holder)
+	// The name as this request gave it, trimmed (never blank: ValidateNewLabel):
+	// the message says nothing of the holder but that it exists. Its ID
+	// stays in the journal.
+	return resource.Errorf(resource.ErrNameTaken, "This machine already has "+noun+" named "+strings.TrimSpace(label)+".", holder)
 }
 
 // freeName is base if no row of kind in st holds that name, otherwise

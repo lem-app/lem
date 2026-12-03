@@ -75,11 +75,33 @@ func TestNameTakenTerminal(t *testing.T) {
 	}
 }
 
-// A blank name is a name too; the message then names none.
-func TestNameTakenBlank(t *testing.T) {
+// A blank label is no name: both creates refuse it as invalid_argument,
+// before anything runs. A blank row stored before the rule still loads.
+func TestBlankLabelRefused(t *testing.T) {
 	e := newEnv(t)
-	e.createTerminal(" ")
-	wantTaken(t, e.op(randomID(), resource.OpTerminalCreate, machine, termArgs("  ")), "This machine already has a terminal with that name.")
+	web := newWebApp(t)
+	for _, label := range []string{" ", "   ", " ", "　 "} {
+		for _, c := range []struct {
+			kind resource.OpKind
+			args string
+		}{{resource.OpTerminalCreate, termArgs(label)}, {resource.OpAppCreate, appArgs(label, web.port)}} {
+			o := e.op(randomID(), c.kind, machine, c.args)
+			if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrInvalidArgument || o.Error.Message != "label must not be blank" {
+				t.Fatalf("%s %q: %+v %+v", c.kind, label, o, o.Error)
+			}
+		}
+	}
+	if n := len(e.m.cfg.Store.Snapshot().Resources); n != 0 {
+		t.Fatalf("%d rows", n)
+	}
+	id := e.createTerminal("shell")
+	if err := e.m.update(func(st *state.State) error { st.Resources[st.Find(id)].Label = " "; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.restart()
+	if r := e.row(id); r == nil || r.Label != " " {
+		t.Fatalf("the blank row after a restart: %+v", r)
+	}
 }
 
 // A second app of the same name is refused; an app and a terminal may

@@ -357,12 +357,12 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *res
 	}
 	switch d := v.(type) {
 	case *wire.TerminalCreate:
-		if err := resource.ValidateLabel(d.Args.Label); err != nil {
+		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{tc: &d.Args}, nil
 	case *wire.AppCreate:
-		if err := resource.ValidateLabel(d.Args.Label); err != nil {
+		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{ac: &d.Args}, nil
