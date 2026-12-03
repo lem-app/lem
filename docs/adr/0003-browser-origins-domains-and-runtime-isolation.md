@@ -78,7 +78,7 @@ The fork's browser runtime works as follows.
    - An app gets one origin, `a<core>`. It holds upstream's connection frame, content frame and
      worker, in upstream's topology, applied per resource rather than per device.
    - A terminal gets one runtime origin, `r<core>`. It runs only Lem code and vendored xterm.js, and
-     has no worker and no storage.
+     has no worker and no storage but one preference, the font size a pinch chose (§4 table).
 2. **Fixed now, because changing them later resets every app's storage** (§3):
    - the label derivation;
    - the `a`/`r` prefixes and the length;
@@ -166,7 +166,7 @@ tab https://app.lem.gg/…                         D   session cookie, signaling
 |---|---|---|
 | `D` (`cp_origin`) | The session cookie; the signaling WSS; per connection the permit, host key, `cid` and the expected `fp_B` (ADR-0002 §3); its list of app labels opened in this profile (§9.4) | An RTCPeerConnection or RTCCertificate; host-supplied HTML or script; terminal or app bytes; a worker |
 | `A`, per app | A fresh certificate per connection, never persisted (ADR-0002 App. B); the PC and SWSP; the app's documents; the worker and jar | The session, permit or host key; anything belonging to another resource |
-| `R_t`, per terminal | A fresh certificate, the PC, SWSP and xterm | The session or permit; host-supplied script; a worker; storage |
+| `R_t`, per terminal | A fresh certificate, the PC, SWSP and xterm; in `localStorage`, one preference: the font size a pinch chose (`lem.term.font.v1`, a number checked on read; 2026-12-03) | The session or permit; host-supplied script; a worker; any other storage |
 
 **Terminals stay off `D`.**
 

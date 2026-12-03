@@ -71,7 +71,8 @@ export default defineConfig({
     { name: 'enroll', testMatch: /enroll\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     {
       name: 'chromium',
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat)\.spec\.ts$/,
+      // mobile: touch is driven through CDP, so Chromium only.
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|mobile)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {

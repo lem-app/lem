@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	"github.com/lem-app/lem/internal/agent/resources/internal/attach"
 	"github.com/lem-app/lem/internal/agent/resources/internal/loopback"
@@ -62,6 +63,9 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		Resource: ref.ID, Action: string(act), Outcome: outcome})
 }
 
+// scrollTimeout bounds one scroll of a terminal's history (one tmux call).
+const scrollTimeout = 2 * time.Second
+
 // OpenTerminalStream admits a "terminal" SYN and attaches to the
 // terminal: ADR-0004 §6.3 steps 1-6, then §4.1.3. l must be the
 // verifier's lease for this connection. cols and rows are the SYN's
@@ -100,6 +104,16 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 			return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", re.Msg)
 		}
 		return nil, resource.AsError(err)
+	}
+	if sc, ok := m.terminals.(provider.TerminalScroller); ok {
+		id := ref.ID
+		s.SetScroll(func(lines int) {
+			// A failed scroll changes nothing the user cannot retry with
+			// the next drag; it is not the stream's error.
+			ctx, cancel := context.WithTimeout(context.Background(), scrollTimeout)
+			defer cancel()
+			_ = sc.Scroll(ctx, id, lines)
+		})
 	}
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {

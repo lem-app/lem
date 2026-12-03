@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// The terminal on a phone (term.js, "Font size" and "Touch scroll"): the
+// font that fits 80 columns, pinch to size it (kept across a reload), and a
+// one-finger drag that scrolls what is under it: the program's wheel reports
+// while it tracks the mouse, xterm's scrollback in the normal screen, and in
+// the alternate screen with no tracking (tmux's, as the agent attaches) a
+// scroll for the agent to hand tmux. The fake shell's "mouse", "lines" and
+// "alt" commands set those states up.
+//
+// Touch is driven through CDP's Input.dispatchTouchEvent on Chromium (real
+// touch events, routed into the frame by the browser, multi-touch included);
+// on the other engines through synthetic touch events in the frame: a
+// TouchEvent where the engine has the Touch constructor (Firefox), otherwise
+// (Playwright's WebKit has none) a plain Event of the touch type carrying
+// the touch lists, which is all term.js reads. The synthetic events run
+// term.js's gesture code and xterm's wheel handling on that engine; they say
+// nothing about the engine's own touch dispatch, page zoom or long press.
+
+import { expect, test, type CDPSession, type Frame, type Page } from '@playwright/test';
+import { RES, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+
+const PHONE = { width: 390, height: 844 };
+
+test.use({
+  viewport: PHONE,
+  hasTouch: true,
+  deviceScaleFactor: 3,
+  // Firefox has no isMobile; hasTouch alone gives it touch events.
+  isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+});
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+/** Touches in frame coordinates, as real (CDP) or synthetic touch events. */
+class Finger {
+  private constructor(
+    private readonly page: Page,
+    private readonly f: Frame,
+    private readonly cdp: CDPSession | null,
+    private readonly origin: Pt,
+  ) {}
+
+  static async on(page: Page, f: Frame, browserName: string): Promise<Finger> {
+    const box = await (await f.frameElement()).boundingBox();
+    if (box === null) throw new Error('the frame has no box');
+    if (browserName === 'chromium') return new Finger(page, f, await page.context().newCDPSession(page), { x: box.x, y: box.y });
+    return new Finger(page, f, null, { x: box.x, y: box.y });
+  }
+
+  /** One touch event with these points (frame coordinates). */
+  async fire(type: 'start' | 'move' | 'end', pts: Pt[]): Promise<void> {
+    if (this.cdp !== null) {
+      const touchPoints = type === 'end' ? [] : pts.map((p, i) => ({ x: this.origin.x + p.x, y: this.origin.y + p.y, id: i + 1 }));
+      const cdpType = ({ start: 'touchStart', move: 'touchMove', end: 'touchEnd' } as const)[type];
+      await this.cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints });
+      return;
+    }
+    await this.f.evaluate(
+      ({ type, pts }) => {
+        const w = window as unknown as { __touchTarget?: Element; __last?: { x: number; y: number }[] };
+        const p0 = pts[0] ?? { x: 0, y: 0 };
+        if (type === 'start') w.__touchTarget = document.elementFromPoint(p0.x, p0.y) ?? document.body;
+        const target = w.__touchTarget ?? document.body;
+        let hasTouch = false;
+        try {
+          hasTouch = new Touch({ identifier: 1, target, clientX: 0, clientY: 0 }) instanceof Touch && typeof TouchEvent === 'function';
+        } catch {
+          hasTouch = false;
+        }
+        const mk = (p: { x: number; y: number }, i: number) => {
+          const init = { identifier: i + 1, target, clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y, screenX: p.x, screenY: p.y };
+          return hasTouch ? new Touch(init) : init;
+        };
+        const now = type === 'end' ? [] : pts.map(mk);
+        const changed = type === 'end' ? (w.__last ?? []).map(mk) : now;
+        w.__last = pts;
+        const lists = { touches: now, targetTouches: now, changedTouches: changed };
+        if (hasTouch) {
+          target.dispatchEvent(new TouchEvent(`touch${type}`, { ...(lists as unknown as TouchEventInit), bubbles: true, cancelable: true }));
+          return;
+        }
+        const e = new Event(`touch${type}`, { bubbles: true, cancelable: true });
+        for (const [k, v] of Object.entries(lists)) Object.defineProperty(e, k, { value: v });
+        target.dispatchEvent(e);
+      },
+      { type, pts },
+    );
+  }
+
+  /** A one-finger drag in steps; pauseMs before lifting (0: a flick, which coasts on). */
+  async drag(from: Pt, to: Pt, { steps = 12, stepMs = 16, pauseMs = 250 } = {}): Promise<void> {
+    await this.fire('start', [from]);
+    for (let i = 1; i <= steps; i++) {
+      await this.fire('move', [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }]);
+      if (stepMs > 0) await this.page.waitForTimeout(stepMs);
+    }
+    if (pauseMs > 0) await this.page.waitForTimeout(pauseMs);
+    await this.fire('end', [to]);
+  }
+
+  /** Two fingers on a horizontal line through c, from spread a to spread b. */
+  async pinch(c: Pt, a: number, b: number, steps = 8): Promise<void> {
+    const at = (s: number) => [{ x: c.x - s / 2, y: c.y }, { x: c.x + s / 2, y: c.y }];
+    await this.fire('start', [{ x: c.x - a / 2, y: c.y }]);
+    await this.fire('start', at(a));
+    for (let i = 1; i <= steps; i++) {
+      await this.fire('move', at(a + ((b - a) * i) / steps));
+      await this.page.waitForTimeout(16);
+    }
+    await this.fire('end', at(b));
+  }
+}
+
+/** The grid as the frame lays it out: the screen's box, rows, and the font size. */
+async function grid(f: Frame) {
+  return f.evaluate(() => {
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const rows = document.querySelectorAll('.xterm-rows > div').length;
+    const rowsEl = document.querySelector('.xterm-rows');
+    const font = rowsEl ? parseFloat(getComputedStyle(rowsEl).fontSize) : 0;
+    return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows, font, vw: innerWidth };
+  });
+}
+
+const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
+
+/** termA's size as the host last heard it (the SYN's, or a later resize). */
+async function hostSize(t0: number): Promise<{ cols: number; rows: number }> {
+  const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.termA.id && l.type === 'terminal');
+  const all = [...syn, ...termA(await hostLog('resize'), t0)].sort((a, b) => a.at - b.at);
+  const last = all.at(-1);
+  return { cols: Number(last?.cols ?? 0), rows: Number(last?.rows ?? 0) };
+}
+
+async function typedSince(t0: number): Promise<string> {
+  return termA(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
+}
+
+/** Signs in and opens termA at the phone size; a tap focuses it. */
+async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; finger: Finger; t0: number }> {
+  const t0 = Date.now();
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.xterm-rows')).toContainText('$');
+  const finger = await Finger.on(page, f, browserName);
+  return { f, finger, t0 };
+}
+
+/** Types a fake-shell command (focus by a tap, keys by the keyboard). */
+async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
+  await f.locator('.xterm').tap();
+  await page.keyboard.type(`${cmd}\r`);
+  await expect(f.locator('.xterm-rows')).toContainText(expectText);
+}
+
+test('a phone gets 80 columns at a legible size, 14 px once it is wide enough; a tap focuses the terminal', async ({ page, browserName }) => {
+  const { f, t0 } = await phoneShell(page, browserName);
+  const g = await grid(f);
+  const size = await hostSize(t0);
+  expect(size.cols, `columns at ${PHONE.width} px (font ${g.font} px)`).toBeGreaterThanOrEqual(80);
+  // Above the 7 px floor at this width (a frame of about 380 px fits 80
+  // columns at 7.5 to 8 px): the font is measured per size tried, not left
+  // at the floor by a stale measurement.
+  expect(g.font).toBeGreaterThan(7);
+  expect(g.font).toBeLessThan(14);
+  expect(size.cols, 'a font smaller than it needs to be').toBeLessThan(92);
+  // The page around the terminal is not zoomed or scrolled by any of this.
+  expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
+
+  await f.locator('.xterm').tap();
+  await expect.poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
+
+  // Wider (a tablet; a phone turned to landscape gets the dashboard's
+  // sidebar and list beside the pane, so its terminal is no wider): 80
+  // columns fit at 14 px, the default goes back to it, and back again.
+  const t1 = Date.now();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect.poll(async () => (await grid(f)).font).toBe(14);
+  await expect.poll(async () => (await hostSize(t1)).cols).toBeGreaterThanOrEqual(80);
+  await page.setViewportSize(PHONE);
+  await expect.poll(async () => (await grid(f)).font).toBe(g.font);
+  // A keyboard opening changes only the height: the size stays.
+  await page.setViewportSize({ width: PHONE.width, height: 500 });
+  await page.waitForTimeout(500);
+  expect((await grid(f)).font).toBe(g.font);
+  await page.setViewportSize(PHONE);
+});
+
+test('a pinch sizes the font live, refits on release, and the size comes back after a reload', async ({ page, browserName }) => {
+  const { f, finger, t0 } = await phoneShell(page, browserName);
+  const before = await grid(f);
+  const cols0 = (await hostSize(t0)).cols;
+  const c = { x: before.left + before.width / 2, y: before.top + before.height / 2 };
+  const t1 = Date.now();
+  await finger.pinch(c, 60, 120);
+  const after = await grid(f);
+  // Twice the spread, twice the size (on the half-pixel grid).
+  expect(Math.abs(after.font - before.font * 2)).toBeLessThanOrEqual(0.5);
+  await expect.poll(async () => (await hostSize(t1)).cols, { message: 'the refit reached the shell' }).toBeLessThan(cols0 * 0.6);
+  expect(await page.evaluate(() => visualViewport?.scale ?? 1), 'the page zoomed').toBe(1);
+  expect(JSON.stringify(await typedSince(t1)), 'the pinch typed something').toBe('""');
+
+  await page.reload();
+  await open(page, RES.termA);
+  const g = await resourceFrame(page, RES.termA);
+  await expect.poll(async () => (await grid(g)).font).toBe(after.font);
+
+  // Pinched back in: smaller, and kept as well.
+  const back = await Finger.on(page, g, browserName);
+  const gg = await grid(g);
+  await back.pinch({ x: gg.left + gg.width / 2, y: gg.top + gg.height / 2 }, 160, 40);
+  await expect.poll(async () => (await grid(g)).font).toBe(Math.max(6, Math.round(after.font / 4 * 2) / 2));
+  await g.evaluate(() => localStorage.removeItem('lem.term.font.v1'));
+});
+
+test('a drag over a program that tracks the mouse sends it wheel reports at the cell under the finger, one per row', async ({ page, browserName }) => {
+  const { f, finger, t0 } = await phoneShell(page, browserName);
+  await run(page, f, 'mouse', 'mouse on');
+  const g = await grid(f);
+  const { cols, rows } = await hostSize(t0);
+  expect(rows).toBe(g.rows);
+  const cw = g.width / cols;
+  const ch = g.height / rows;
+  // Column 10, from the middle of row 5 down 5.5 rows: 5 steps, wheel up
+  // (the finger brings older lines into view), SGR as the program asked.
+  const x = g.left + 9.5 * cw;
+  const y0 = g.top + 4.5 * ch;
+  let t = Date.now();
+  await finger.drag({ x, y: y0 }, { x, y: y0 + 5.5 * ch });
+  await expect.poll(async () => (await typedSince(t)).match(/\x1b\[</g)?.length ?? 0).toBe(5);
+  await page.waitForTimeout(300);
+  let reports = [...(await typedSince(t)).matchAll(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g)];
+  expect(reports.length, JSON.stringify(await typedSince(t))).toBe(5);
+  let last = 0;
+  for (const [, b, col, row, kind] of reports) {
+    expect([b, col, kind]).toEqual(['64', '10', 'M']);
+    // The cell under the finger as it moved: rows 5 to 10, in order.
+    expect(Number(row)).toBeGreaterThanOrEqual(Math.max(5, last));
+    expect(Number(row)).toBeLessThanOrEqual(10);
+    last = Number(row);
+  }
+  expect(last).toBeGreaterThanOrEqual(9);
+
+  // Up the other way, at column 30: wheel down.
+  t = Date.now();
+  const x2 = g.left + 29.5 * cw;
+  await finger.drag({ x: x2, y: g.top + 15.5 * ch }, { x: x2, y: g.top + 12 * ch });
+  await expect.poll(async () => (await typedSince(t)).match(/\x1b\[</g)?.length ?? 0).toBe(3);
+  reports = [...(await typedSince(t)).matchAll(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g)];
+  expect(reports.map((r) => [r[1], r[2], r[4]])).toEqual([['65', '30', 'M'], ['65', '30', 'M'], ['65', '30', 'M']]);
+
+  // A flick coasts on: more reports than rows travelled.
+  t = Date.now();
+  await finger.drag({ x, y: g.top + 4.5 * ch }, { x, y: g.top + 12.5 * ch }, { steps: 4, stepMs: 0, pauseMs: 0 });
+  await page.waitForTimeout(1500);
+  expect((await typedSince(t)).match(/\x1b\[<64;/g)?.length ?? 0, 'no momentum after a flick').toBeGreaterThan(8);
+
+  // Sideways: nothing.
+  t = Date.now();
+  await finger.drag({ x: g.left + 5 * cw, y: g.top + 6.5 * ch }, { x: g.left + 40 * cw, y: g.top + 7 * ch });
+  await page.waitForTimeout(500);
+  expect(JSON.stringify(await typedSince(t)), 'a sideways drag reached the program').toBe('""');
+});
+
+test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback, and types nothing', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'lines', 'line-200');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
+  await expect(f.locator('.xterm-rows')).not.toContainText('line-200');
+  await expect(f.locator('.xterm-rows')).toContainText(`line-${200 - g.rows - 10}`);
+  await finger.drag({ x, y: g.top + 20.5 * ch }, { x, y: g.top + 2.5 * ch }, { steps: 20 });
+  await expect(f.locator('.xterm-rows')).toContainText('line-200');
+  expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
+  expect(termA(await hostLog('scroll'), t), 'the normal screen is xterm\'s, not the agent\'s').toEqual([]);
+});
+
+test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the agent to scroll; typing first returns to the live screen', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  let t = Date.now();
+  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 3.5 * ch + 6.5 * ch });
+  const lines = async () => termA(await hostLog('scroll'), t).map((l) => Number(l.lines));
+  await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(6);
+  expect((await lines()).every((n) => n > 0)).toBe(true);
+  // Summed, at most one message per 50 ms: fewer than one per row where the
+  // touches come quickly (CDP; the synthetic ones each take a round trip).
+  if (browserName === 'chromium') expect((await lines()).length).toBeLessThan(6);
+  expect(JSON.stringify(await typedSince(t)), 'the drag sent cursor keys or a report').toBe('""');
+
+  // Back down 2: the agent is told -2.
+  t = Date.now();
+  await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
+  await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(-2);
+  expect((await lines()).every((n) => n < 0)).toBe(true);
+
+  // Typing: a scroll of 0 (tmux leaves copy mode), then the key.
+  t = Date.now();
+  await page.keyboard.type('x');
+  await expect.poll(() => typedSince(t)).toBe('x');
+  const zero = termA(await hostLog('scroll'), t);
+  const key = termA(await hostLog('stdin'), t);
+  expect(zero.map((l) => l.lines)).toEqual([0]);
+  expect(zero.length === 1 && key.length > 0 && Number(zero[0]?.at) <= Number(key[0]?.at), 'the scroll of 0 came after the key').toBe(true);
+  // Once back, typing sends no more scrolls.
+  t = Date.now();
+  await page.keyboard.type('y');
+  await expect.poll(() => typedSince(t)).toBe('y');
+  expect(termA(await hostLog('scroll'), t)).toEqual([]);
+});
+
+// Not a test: before and after images for review (RT_SCREENS=1), into
+// out/playwright/screens/ as screens.spec.ts does.
+test('screens: the terminal on a phone, at 14 px and at the default', async ({ page, browserName }) => {
+  test.skip(process.env.RT_SCREENS !== '1' || browserName !== 'chromium', 'screenshots only: RT_SCREENS=1, Chromium');
+  const { f } = await phoneShell(page, browserName);
+  await run(page, f, 'ruler', 'ruler done');
+  await page.screenshot({ path: './results/screens/mobile-terminal-default.png' });
+  await f.evaluate(() => localStorage.setItem('lem.term.font.v1', '14'));
+  await page.reload();
+  await open(page, RES.termA);
+  const g = await resourceFrame(page, RES.termA);
+  await run(page, g, 'ruler', 'ruler done');
+  await page.screenshot({ path: './results/screens/mobile-terminal-14px.png' });
+  await g.evaluate(() => localStorage.removeItem('lem.term.font.v1'));
+});

@@ -152,10 +152,14 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 	}
 }
 
-// The fake shell: echo, on "hostile" the O-13 payload, and on "mouse" mouse
+// The fake shell: echo, on "hostile" the O-13 payload, on "mouse" mouse
 // tracking on (X10 presses and releases, SGR-encoded), as a TUI such as herdr
-// turns it on. Every input is logged, so a terminal that answered a title
-// report would show it; a mouse report is logged and not echoed.
+// turns it on, on "lines" 200 numbered lines (scrollback to scroll), on
+// "ruler" a 120-column ruler and an 80-column box (screenshots), and on
+// "alt" the alternate screen with no mouse tracking, as tmux's attach client
+// shows a shell. Every input is logged, so a terminal that answered a title
+// report would show it; a mouse report is logged and not echoed. A scroll
+// (tag 5, what the agent hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
 	s.send(id, 0, append([]byte{1}, text...))
 }
@@ -171,6 +175,38 @@ const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\
 
 const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
+const altOutput = "\x1b[?1049h\x1b[Halt screen\r\n$ "
+
+// rulerOutput is a 120-column ruler and a box 80 columns wide, for
+// screenshots: how many columns a phone shows.
+func rulerOutput() string {
+	var b strings.Builder
+	for i := 1; i <= 120; i++ {
+		switch {
+		case i%10 == 0:
+			fmt.Fprintf(&b, "%d", (i/10)%10)
+		case i%5 == 0:
+			b.WriteByte('+')
+		default:
+			b.WriteByte('.')
+		}
+	}
+	b.WriteString("\r\n+" + strings.Repeat("-", 78) + "+\r\n")
+	for _, l := range []string{"an 80-column program", "PID USER  PR  NI    VIRT    RES  %CPU  %MEM     TIME+ COMMAND"} {
+		fmt.Fprintf(&b, "| %-76s |\r\n", l)
+	}
+	b.WriteString("+" + strings.Repeat("-", 78) + "+\r\nruler done\r\n$ ")
+	return b.String()
+}
+
+func linesOutput() string {
+	var b strings.Builder
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&b, "line-%d\r\n", i)
+	}
+	return b.String() + "$ "
+}
+
 func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) {
 	if flags&flagFIN != 0 || len(payload) < 1 {
 		return
@@ -178,6 +214,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if payload[0] == 4 && len(payload) == 5 { // resize: cols u16 LE, rows u16 LE
 		logbook.add("resize", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"cols": int(payload[1]) | int(payload[2])<<8, "rows": int(payload[3]) | int(payload[4])<<8})
+		return
+	}
+	if payload[0] == 5 && len(payload) == 3 { // scroll: lines i16 LE
+		logbook.add("scroll", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
+			"lines": int(int16(uint16(payload[1]) | uint16(payload[2])<<8))})
 		return
 	}
 	if payload[0] != 0 { // signals
@@ -200,6 +241,18 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "mouse" {
 			s.termWrite(id, echo+mouseOutput)
+			return
+		}
+		if cmd == "lines" {
+			s.termWrite(id, echo+linesOutput())
+			return
+		}
+		if cmd == "ruler" {
+			s.termWrite(id, echo+rulerOutput())
+			return
+		}
+		if cmd == "alt" {
+			s.termWrite(id, echo+altOutput)
 			return
 		}
 		s.termWrite(id, echo+"$ ")

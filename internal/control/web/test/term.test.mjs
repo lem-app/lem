@@ -15,13 +15,17 @@
 
 // node --test internal/control/web/test/term.test.mjs
 //
-// term.js's pure parts: the paste filter (ADR-0003 §9.1) and which keys are
-// left to the browser's clipboard. The browser behaviour itself is
+// term.js's pure parts: the paste filter (ADR-0003 §9.1), which keys are
+// left to the browser's clipboard, and the touch screen's font size and
+// scroll arithmetic. The browser behaviour itself is
 // web/tests-runtime/tests/specs/terminal.spec.ts.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanPaste, clipboardKey, keyBytes, menuToApp, safeLink } from '../term.js';
+import {
+    FONT, MOMENTUM, autoFont, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps, gestureAxis, keyBytes,
+    menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, storedFont,
+} from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
@@ -71,4 +75,134 @@ test('safeLink opens http and https only', () => {
     assert.equal(safeLink('javascript:alert(1)'), null);
     assert.equal(safeLink('data:text/html,x'), null);
     assert.equal(safeLink('not a url'), null);
+});
+
+test('font sizes: 14 on the desktop, a 7 to 14 default on a touch screen, a pinch from 6 to 28', () => {
+    assert.deepEqual({ ...FONT }, { desktop: 14, autoMin: 7, min: 6, max: 28, cols: 80 });
+    assert.equal(clampFont(13.26), 13.5);
+    assert.equal(clampFont(13.2), 13);
+    assert.equal(clampFont(2), 6);
+    assert.equal(clampFont(99), 28);
+    for (const bad of [NaN, Infinity, '14', null, undefined]) assert.equal(clampFont(bad), null, String(bad));
+});
+
+test('a stored font size is used only as clampFont would keep it', () => {
+    assert.equal(storedFont('9.5'), 9.5);
+    assert.equal(storedFont('28'), 28);
+    assert.equal(storedFont('6'), 6);
+    for (const bad of [null, '', '5.5', '29', '9.25', '9.50', ' 9', '1e1', '0x10', 'NaN', '-8', '10px', '{"a":1}']) {
+        assert.equal(storedFont(bad), null, String(bad));
+    }
+});
+
+// Columns that fit a frame `width` px wide with a cell 0.6 em wide, cells
+// on whole device pixels at dpr 3 (as xterm floors them).
+const colsAt = (width) => (size) => Math.floor(width / (Math.floor(size * 0.6 * 3) / 3));
+
+test('the touch default is the largest half pixel at which 80 columns fit, from 7 to 14', () => {
+    // An iPhone (390 px, less the frame's inset): 8 px, 80 columns.
+    const iphone = colsAt(374);
+    const s = autoFont(iphone);
+    assert.equal(s, 8);
+    assert.ok(iphone(s) >= 80 && iphone(s + 0.5) < 80);
+    // A small phone: the floor, even if fewer columns fit.
+    assert.equal(autoFont(colsAt(300)), 7);
+    // Landscape, a tablet: the desktop size, never more.
+    assert.equal(autoFont(colsAt(836)), 14);
+    assert.equal(autoFont(colsAt(2000)), 14);
+    // Exactly: every candidate checked is on the half-pixel grid.
+    const tried = [];
+    autoFont((size) => { tried.push(size); return colsAt(500)(size); });
+    assert.ok(tried.every((t) => t * 2 === Math.round(t * 2) && t >= 7 && t <= 14), String(tried));
+    assert.ok(tried.length <= 6, `${tried.length} measurements`);
+    for (let w = 250; w < 1200; w += 7) {
+        const f = autoFont(colsAt(w));
+        assert.ok(f === 7 || colsAt(w)(f) >= 80, `width ${w}: ${f}`);
+        assert.ok(f === 14 || colsAt(w)(f + 0.5) < 80, `width ${w}: ${f} not the largest`);
+    }
+});
+
+test('a pinch scales the size it started at by the spread, clamped', () => {
+    assert.equal(pinchFont(10, 100, 150), 15);
+    assert.equal(pinchFont(10, 100, 50), 6);
+    assert.equal(pinchFont(10, 100, 1000), 28);
+    assert.equal(pinchFont(10, 100, 103), 10.5);
+    assert.equal(pinchFont(10, 0, 50), 10);
+});
+
+test('a one-finger gesture is a tap until it moves 10 px, then a scroll or nothing by its axis', () => {
+    assert.equal(gestureAxis(3, 6), null);
+    assert.equal(gestureAxis(2, -12), 'y');
+    assert.equal(gestureAxis(12, 4), 'x');
+    assert.equal(gestureAxis(8, 8), 'y');
+});
+
+test('finger travel is one wheel step per row, the remainder carried', () => {
+    assert.deepEqual(dragSteps(0, 25, 10), { steps: 2, carry: 5 });
+    assert.deepEqual(dragSteps(5, 7, 10), { steps: 1, carry: 2 });
+    assert.deepEqual(dragSteps(2, -14, 10), { steps: -1, carry: -2 });
+    assert.deepEqual(dragSteps(0, 9, 10), { steps: 0, carry: 9 });
+    assert.deepEqual(dragSteps(4, 9, 0), { steps: 0, carry: 0 });
+    // Many small moves add up to the same steps as one long one.
+    let c = 0;
+    let n = 0;
+    for (let i = 0; i < 100; i++) {
+        const r = dragSteps(c, 1.7, 9.5);
+        c = r.carry;
+        n += r.steps;
+    }
+    assert.equal(n, Math.trunc(170 / 9.5));
+});
+
+test('momentum decays to a stop, and its travel is the integral of its speed', () => {
+    let v = 1;
+    let travel = 0;
+    let frames = 0;
+    while (Math.abs(v) >= MOMENTUM.min) {
+        const r = momentum(v, 16);
+        travel += r.dy;
+        v = r.v;
+        frames++;
+    }
+    // 1 px/ms coasts about 1/-ln(0.995) = 200 px, less the tail under min.
+    assert.ok(travel > 180 && travel < 200, String(travel));
+    assert.ok(frames < 60, String(frames));
+    // Frame rate does not change the distance.
+    const at = (dt) => {
+        let w = 1;
+        let d = 0;
+        for (let t = 0; t < 400; t += dt) {
+            const r = momentum(w, dt);
+            d += r.dy;
+            w = r.v;
+        }
+        return d;
+    };
+    assert.ok(Math.abs(at(8) - at(40)) < 1e-6);
+    assert.ok(momentum(-1, 16).dy < 0);
+    assert.ok(Math.abs(momentum(1, 0).dy) === 0);
+});
+
+test('the release velocity is over the last 100 ms only', () => {
+    assert.equal(releaseVelocity([[0, 0], [50, 50], [100, 100]], 100), 1);
+    assert.equal(releaseVelocity([[0, 0], [10, 300], [190, 300], [200, 310]], 200), 1);
+    assert.equal(releaseVelocity([[0, 0], [50, 100]], 300), 0);
+    assert.equal(releaseVelocity([[100, 5]], 100), 0);
+});
+
+test('a step is the program\'s wheel report while it tracks the mouse; tmux scrolls only its own alternate screen', () => {
+    for (const mode of ['x10', 'vt200', 'drag', 'any']) {
+        assert.equal(dragRoute(mode, 'alternate'), 'wheel', mode);
+        assert.equal(dragRoute(mode, 'normal'), 'wheel', mode);
+    }
+    assert.equal(dragRoute('none', 'normal'), 'wheel');
+    assert.equal(dragRoute('none', 'alternate'), 'tmux');
+});
+
+test('a scroll payload is a signed 16-bit line count, little-endian', () => {
+    assert.deepEqual([...scrollPayload(3)], [3, 0]);
+    assert.deepEqual([...scrollPayload(-2)], [0xfe, 0xff]);
+    assert.deepEqual([...scrollPayload(0)], [0, 0]);
+    assert.deepEqual([...scrollPayload(1e6)], [0xff, 0x7f]);
+    assert.deepEqual([...scrollPayload(-1e6)], [0, 0x80]);
 });
