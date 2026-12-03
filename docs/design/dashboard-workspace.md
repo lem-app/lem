@@ -124,7 +124,8 @@ security behaviour unchanged. Changes:
   Below md one pane is shown, the focused one, and the layout is left as it is (below).
 - **Tab strip**: tabs as today (icon, name, machine, status dot, relay mark, close; closing a tab
   leaves the resource running), then `+` (`Add to workspace`: opens `add`), then, at the right, the
-  rail toggle and the layout button.
+  rail toggle and the layout button. The strip scrolls sideways; the focused pane's tab (on a phone,
+  the one shown) is kept in view, as the phone's navigation strip keeps its page.
 - **Rail** (md and up, collapsible, the choice kept in this browser, below): "Resources", every
   app and terminal by machine, the open ones marked; activating one opens it, or shows its tab.
   Under it `Connect app` and `New terminal`.

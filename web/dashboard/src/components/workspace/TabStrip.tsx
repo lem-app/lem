@@ -31,6 +31,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -112,9 +113,21 @@ export const LAYOUT_NAME: Record<Layout, string> = {
 /** The layout button's text: the layout a press goes to. */
 const LAYOUT_ACTION: Record<Layout, string> = { single: 'Single pane', split: 'Split', stack: 'Stack' };
 
+/** Scrolls the strip sideways, and only sideways (the page stays where it
+ * is), until the tab shows (as the phone's navigation strip does). */
+function reveal(strip: HTMLElement, tabId: string): void {
+  const el = strip.querySelector(`[data-tab="${tabId}"]`);
+  if (!el) return;
+  const a = el.getBoundingClientRect();
+  const b = strip.getBoundingClientRect();
+  if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+  else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
+}
+
 export function TabStrip({
   tabs,
   active,
+  current,
   layout,
   rail,
   onSelect,
@@ -126,6 +139,8 @@ export function TabStrip({
   tabs: Tab[];
   /** Whether a tab is shown in a pane. */
   active: (id: string) => boolean;
+  /** The focused pane's tab (on a phone, the one shown): kept in view. */
+  current: string | null;
   layout: Layout;
   rail: boolean;
   onSelect: (id: string) => void;
@@ -137,9 +152,22 @@ export function TabStrip({
   const dialogs = useDialogs();
   const next = nextLayout(layout);
   const NextIcon = LAYOUT_ICON[next];
+  // The strip scrolls sideways (a phone has room for two or three tabs): the
+  // focused tab is kept in view whenever it changes, a tab comes or goes, or
+  // the strip changes size.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || current === null) return;
+    reveal(el, current);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => reveal(el, current));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [current, tabs.length]);
   return (
     <div className={cn('flex items-center gap-2', className)}>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
+      <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
         {tabs.map((t) => (
           <TabButton
             key={t.id}

@@ -288,6 +288,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
         className={cn(full && 'hidden')}
         tabs={view.tabs}
         active={(id) => paneOf(id) !== null}
+        current={shownPanes[focus] ?? null}
         layout={view.layout}
         rail={rail}
         onSelect={(id) => workspace.show(id)}

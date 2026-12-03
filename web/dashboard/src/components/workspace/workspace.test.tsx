@@ -678,3 +678,47 @@ describe('Connection dialog', () => {
     expect(screen.queryByRole('dialog', { name: 'Connection' })).toBeNull();
   });
 });
+
+describe('The tab strip', () => {
+  it('scrolls the focused tab into view, sideways only, and follows the focus', () => {
+    // jsdom lays nothing out: the strip is 0-390 wide, the tab in the pane
+    // (the fourth) sits at 400-480, the first at -100 to -20; writes to
+    // scrollLeft are recorded.
+    keep([{ item: SHELL }, { item: WEB }, { item: BUILD }, { item: OLD }], { panes: [3, null] });
+    const rect = (left: number, right: number) => ({
+      left,
+      right,
+      top: 0,
+      bottom: 36,
+      width: right - left,
+      height: 36,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.tab === 'tab_0003') return rect(400, 480);
+      if (this.dataset.tab === 'tab_0000') return rect(-100, -20);
+      return this.querySelector(':scope > [data-tab]') !== null ? rect(0, 390) : rect(0, 0);
+    });
+    const writes: number[] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+    Object.defineProperty(Element.prototype, 'scrollLeft', {
+      configurable: true,
+      get: () => 0,
+      set: (v: number) => void writes.push(v),
+    });
+    try {
+      const { ws } = setup();
+      expect(writes).toEqual([90]);
+      act(() => ws.show('tab_0000'));
+      expect(writes).toEqual([90, -100]);
+    } finally {
+      rects.mockRestore();
+      if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
+      else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
+    }
+  });
+});
