@@ -89,8 +89,8 @@ item's own state is current only while the machine is active and online. Otherwi
 "Machine offline" (a removed machine: "Machine removed") with a grey, still dot, and what it last
 reported is secondary text: "Was running · last seen 2 d ago", "Was reachable · …" ("last seen" left
 out when the machine never reported a time). Such a resource cannot be opened: `Open` / `Resume`
-is disabled (still named `Open <label>` / `Resume <label>`), the rail item is disabled and search
-goes to the machine's page; `More` and the resource dialog still open. In that dialog `Stop
+is disabled (still named `Open <label>` / `Resume <label>`), the workspace rail and the `add`
+picker leave it out (§4) and search goes to the machine's page; `More` and the resource dialog still open. In that dialog `Stop
 terminal` / `Delete app` are disabled too, with one line saying they can be used once the machine is
 back. Lists put an offline machine's resources after the online ones (otherwise in order) and dim
 them; Home's **Continue working** lists terminals on online machines only. Tabs already open are left alone: a direct
@@ -103,7 +103,7 @@ One controller (`useDialogs()`), one dialog open at a time, each on native `<dia
 | Dialog | Opened from | Content |
 |---|---|---|
 | `create` | top bar Create | choices: `New terminal`, `Connect an app`, `Connect a machine` (goes to `/enroll`) |
-| `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and every terminal and app by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both): offline machines' items disabled with their status, open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first that can be opened. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
+| `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and the terminals and apps that can be opened, by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both, §4): open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first. Nothing to open: "Nothing running to open." ("No terminals or apps yet." when there is nothing at all), apart from "Nothing matches “…”." when only the filter leaves nothing. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
 | `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default `shell`), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace |
 | `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text |
 | `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings |
@@ -126,9 +126,14 @@ security behaviour unchanged. Changes:
   leaves the resource running), then `+` (`Add to workspace`: opens `add`), then, at the right, the
   rail toggle and the layout button. The strip scrolls sideways; the focused pane's tab (on a phone,
   the one shown) is kept in view, as the phone's navigation strip keeps its page.
-- **Rail** (md and up, collapsible, the choice kept in this browser, below): "Resources", every
-  app and terminal by machine, the open ones marked; activating one opens it, or shows its tab.
-  Under it `Connect app` and `New terminal`.
+- **Rail** (md and up, collapsible, the choice kept in this browser, below): "Resources", the
+  apps and terminals that can be opened now (a running terminal, a connected app, on a machine
+  that is online), by machine, the open ones marked; activating one opens it, or shows its tab.
+  A stopped terminal and anything on an offline machine are left out, and so is a machine with
+  nothing to open; so is one open in a tab that can no longer be opened, as its tab says what
+  happened. The other lists (Home, Apps, Terminals, a machine's page, search) still show
+  everything, with its state. Nothing to open: "Nothing running to open." Under it `Connect app`
+  and `New terminal`.
 - **Pane head**: name and machine, the connection chip (state and path; a button, opens
   `connection`), `+`, `Full screen`, `More` (opens `resource`). `Reconnect` and `Relay only` live
   in the `connection` dialog; the not-connected overlay keeps `Try again`.

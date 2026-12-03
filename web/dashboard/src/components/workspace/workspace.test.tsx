@@ -284,10 +284,11 @@ describe('Workspace', () => {
     expect(current()).toEqual({ kind: 'connection', tabId: a.id });
   });
 
-  it('the rail lists resources by machine, marks the open ones, and opens one here', async () => {
+  it('the rail lists what can be opened by machine, marks the open ones, and opens one here', async () => {
     const { ws } = setup();
     const rail = screen.getByRole('complementary', { name: 'Resources' });
     const group = await within(rail).findByRole('list', { name: 'alpha' });
+    // The exited terminal is not listed: nothing of it can be opened.
     expect(
       within(group)
         .getAllByRole('button')
@@ -295,12 +296,14 @@ describe('Workspace', () => {
     ).toEqual([
       expect.stringContaining('shell'),
       expect.stringContaining('build'),
-      expect.stringContaining('old'),
       expect.stringContaining('web'),
     ]);
-    const old = within(group).getByRole('button', { name: /^old/ }) as HTMLButtonElement;
-    expect(old.disabled).toBe(true);
-    expect(old.textContent).toContain('exited');
+    expect(within(rail).queryByRole('button', { name: /^old/ })).toBeNull();
+    expect(
+      within(group)
+        .getAllByRole('button')
+        .every((b) => !(b as HTMLButtonElement).disabled),
+    ).toBe(true);
 
     await act(async () => {
       fireEvent.click(within(group).getByRole('button', { name: /^web/ }));
@@ -311,26 +314,35 @@ describe('Workspace', () => {
     expect(location.pathname).toBe('/workspace');
   });
 
-  it("the rail: an offline machine's resources come last, say so and do not open", async () => {
+  it("the rail: an offline machine's resources, and a machine with nothing to open, are not listed", async () => {
     const DOWN = machine('m_d', 'down', { online: false });
-    const { ws } = setup([SHELL], () => [DOWN, ALPHA], {
+    const IDLE = machine('m_i', 'idle');
+    const { store } = setup([SHELL], () => [DOWN, ALPHA, IDLE], {
       m_d: [term('trm_9', 'stale'), { ...WEB, ref: { kind: 'app', id: 'app_9' }, label: 'old web' }],
+      m_i: [term('trm_8', 'done', 'exited'), { ...WEB, ref: { kind: 'app', id: 'app_8' }, published: false }],
     });
     const rail = screen.getByRole('complementary', { name: 'Resources' });
-    const down = await within(rail).findByRole('list', { name: 'down' });
+    await within(rail).findByRole('list', { name: 'alpha' });
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
     expect(
       within(rail)
         .getAllByRole('list')
         .map((l) => l.getAttribute('aria-label')),
-    ).toEqual(['alpha', 'down']);
-    const stale = within(down).getByRole('button', { name: /^stale/ }) as HTMLButtonElement;
-    const web = within(down).getByRole('button', { name: /^old web/ }) as HTMLButtonElement;
-    expect([stale.disabled, web.disabled]).toEqual([true, true]);
-    expect(stale.textContent).toContain('machine offline, was running');
-    expect(web.textContent).toContain('machine offline, was reachable');
-    expect(stale.querySelector('.bg-green-600')).toBeNull();
-    fireEvent.click(stale);
-    expect(ws.snapshot.tabs).toHaveLength(0);
+    ).toEqual(['alpha']);
+    expect(within(rail).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(rail).queryByText(/stale|old web|done/)).toBeNull();
+  });
+
+  it('the rail with nothing that can be opened says so, apart from having nothing at all', async () => {
+    const DOWN = machine('m_d', 'down', { online: false });
+    setup([OLD], () => [ALPHA, DOWN], { m_d: [term('trm_9', 'stale')] });
+    const rail = screen.getByRole('complementary', { name: 'Resources' });
+    expect(await within(rail).findByText('Nothing running to open.')).toBeTruthy();
+    expect(within(rail).queryByRole('list')).toBeNull();
+    cleanup();
+    setup([], () => [ALPHA]);
+    const empty = screen.getByRole('complementary', { name: 'Resources' });
+    expect(await within(empty).findByText('No terminals or apps yet.')).toBeTruthy();
   });
 
   it('an open tab is left as it is when its machine reports offline', async () => {
@@ -343,9 +355,10 @@ describe('Workspace', () => {
     await act(async () => {
       await store.reload();
     });
-    // The rail follows the machine…
-    const item = within(rail).getByRole('button', { name: /^shell/ }) as HTMLButtonElement;
-    await waitFor(() => expect(item.querySelector('.bg-green-600')).toBeNull());
+    // The rail follows the machine: nothing on it can be opened now, its
+    // open terminal included (its tab says what there is to say)…
+    await waitFor(() => expect(within(rail).queryByRole('button', { name: /^shell/ })).toBeNull());
+    expect(within(rail).getByText('Nothing running to open.')).toBeTruthy();
     // … the tab, its pane and its connection do not: a direct connection
     // outlives the machine's control channel.
     expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([a.id]);
@@ -355,9 +368,6 @@ describe('Workspace', () => {
     expect(tab.querySelector('.bg-green-600')).not.toBeNull();
     expect(screen.getByTestId('slot-trm_1').contains(el(a))).toBe(true);
     expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Connected · direct');
-    // Showing the open tab is still allowed: it opens nothing new.
-    expect(item.disabled).toBe(false);
-    expect(item.title).toBe('Open in a tab: show it');
   });
 
   it('the rail toggle hides the rail and is remembered, with the workspace', async () => {
@@ -507,19 +517,23 @@ describe('Add to workspace', () => {
     return dialog;
   }
 
-  it('lists every terminal and app by machine, those offline disabled, and opens the one chosen', async () => {
-    const { ws } = setup([SHELL, BUILD, OLD, WEB], () => [DOWN, ALPHA], { m_d: [term('trm_9', 'stale')] });
+  it('lists what can be opened, by machine, and opens the one chosen', async () => {
+    const { ws, store } = setup([SHELL, BUILD, OLD, WEB], () => [DOWN, ALPHA], {
+      m_d: [term('trm_9', 'stale')],
+    });
     const dialog = await picker();
-    await within(dialog).findByRole('list', { name: 'down' });
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    // Not the offline machine's terminal, nor the exited one: neither can be opened.
     expect(
       within(dialog)
         .getAllByRole('list')
         .map((l) => l.getAttribute('aria-label')),
-    ).toEqual(['alpha', 'down']);
-    const stale = within(dialog).getByRole('button', { name: /^stale/ }) as HTMLButtonElement;
-    expect(stale.disabled).toBe(true);
-    expect(stale.textContent).toContain('machine offline');
-    expect((within(dialog).getByRole('button', { name: /^old/ }) as HTMLButtonElement).disabled).toBe(true);
+    ).toEqual(['alpha']);
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent?.split(',')[0]),
+    ).toEqual(['shell', 'build', 'web']);
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: /^web/ }));
     });
@@ -528,17 +542,19 @@ describe('Add to workspace', () => {
     expect(location.pathname).toBe('/workspace');
   });
 
-  it('filters as you type; Enter opens the first that can be opened', async () => {
+  it('filters as you type; Enter opens the first', async () => {
     const { ws } = setup();
     const dialog = await picker();
     const field = within(dialog).getByRole('searchbox', { name: 'Find a terminal or app' });
-    fireEvent.change(field, { target: { value: 'ol' } });
+    fireEvent.change(field, { target: { value: 'sh' } });
     expect(
       within(dialog)
         .getAllByRole('listitem')
         .map((b) => b.textContent),
-    ).toEqual([expect.stringContaining('old')]);
-    // Nothing that can be opened matches: Enter does nothing.
+    ).toEqual([expect.stringContaining('shell')]);
+    // Only the exited terminal is named so, and it is not listed: Enter does nothing.
+    fireEvent.change(field, { target: { value: 'ol' } });
+    expect(within(dialog).getByText('Nothing matches “ol”.')).toBeTruthy();
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(ws.snapshot.tabs).toHaveLength(0);
     fireEvent.change(field, { target: { value: 'nothing like it' } });
@@ -562,6 +578,23 @@ describe('Add to workspace', () => {
     });
     expect(ws.snapshot.tabs).toHaveLength(2);
     expect(ws.snapshot.panes[0]).toBe(a.id);
+  });
+
+  it('with nothing running it says so, whatever is typed, and still offers New terminal and Connect app', async () => {
+    const { store } = setup([OLD], () => [ALPHA, DOWN], { m_d: [term('trm_9', 'stale')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to workspace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add to workspace' });
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    expect(within(dialog).getByText('Nothing running to open.')).toBeTruthy();
+    expect(within(dialog).queryByRole('list')).toBeNull();
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Find a terminal or app' }), {
+      target: { value: 'stale' },
+    });
+    expect(within(dialog).getByText('Nothing running to open.')).toBeTruthy();
+    expect(within(dialog).queryByText(/Nothing matches/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Connect app' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'New terminal' }));
+    expect(current()).toEqual({ kind: 'terminal' });
   });
 
   it('New terminal and Connect app lead to their dialogs', async () => {
