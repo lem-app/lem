@@ -16,7 +16,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
 import type { DashboardConfig } from '@/lib/config';
-import { PageSignIn } from './page';
+import { PageSignIn, pageTeardown } from './page';
+import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
 
 /** A WebSocket the test opens and closes by hand. */
 class FakeWS {
@@ -134,5 +135,57 @@ describe("PageSignIn: the session became another user's", () => {
     expect(p.told()).toBe(0);
     expect(FakeWS.all[0]?.readyState).toBe(3);
     expect(p.page.workspace.signal.aborted).toBe(true);
+  });
+
+  /** The sign-out's deps, with the page's own teardown (as App wires it). */
+  const signOutDeps = (page: PageSignIn, closed: string[]): SignOutDeps => ({
+    storage: localStorage,
+    logout: async () => 204,
+    session: async () => ({ kind: 'session', id: 's1' }),
+    broadcast: () => {},
+    teardownLocal: pageTeardown(
+      () => page,
+      () => closed.push('workspace'),
+    ),
+    waitForTabs: async () => {},
+    whenNoFrames: async (run) => {
+      await run();
+      return true;
+    },
+    clearOrigin: async () => true,
+  });
+
+  /** Signed out here: the socket closed (no heartbeat after), the bound API
+   * sends nothing more, and the page is not told it is someone else's. */
+  const signedOutHere = async (p: Awaited<ReturnType<typeof built>>, closed: string[]) => {
+    expect(closed).toEqual(['workspace']);
+    expect(p.page.ended).toBe(true);
+    const ws = FakeWS.all[0];
+    expect(ws?.readyState, '[secure] the signaling socket outlived the sign-out').toBe(3);
+    const before = p.sent.length;
+    await expect(p.page.api.machines()).rejects.toThrow();
+    expect(p.sent, '[secure] the API sent a request after the sign-out').toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(ws?.sent, '[secure] the heartbeat outlived the sign-out').toEqual([]);
+    expect(p.told()).toBe(0);
+  };
+
+  it("[secure] this tab's own sign-out ends the sign-in: signaling closed, the API sends nothing", async () => {
+    localStorage.clear();
+    const p = await built();
+    const closed: string[] = [];
+    expect(await signOut(signOutDeps(p.page, closed), 's1')).toEqual({ kind: 'done' });
+    await signedOutHere(p, closed);
+    localStorage.clear();
+  });
+
+  it('[secure] a resumed sign-out (the marker found on return) ends the sign-in the same way', async () => {
+    localStorage.clear();
+    const p = await built();
+    localStorage.setItem(LOGOUT_KEY, JSON.stringify({ at: Date.now(), session: 's1', attempts: 0 }));
+    const closed: string[] = [];
+    expect((await resumeSignOut(signOutDeps(p.page, closed))).signedOut).toBe(true);
+    await signedOutHere(p, closed);
+    localStorage.clear();
   });
 });

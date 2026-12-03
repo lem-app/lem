@@ -24,6 +24,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/workspace"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -75,7 +76,9 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		{http.MethodGet, "/v1/machines", nil, http.StatusOK},
 		{http.MethodGet, "/v1/machines/" + m.ID + "/resources", nil, http.StatusOK},
 		{http.MethodGet, "/v1/workspace", nil, http.StatusOK},
-		{http.MethodPut, "/v1/workspace", map[string]any{"user_id": aliceID, "revision": 1, "state": workspace.Empty()}, http.StatusForbidden},
+		// The body names Bob, so that only the header can refuse it (the
+		// handler's own body check would refuse one naming Alice).
+		{http.MethodPut, "/v1/workspace", map[string]any{"user_id": bobID, "revision": 1, "state": workspace.Empty()}, http.StatusOK},
 		{http.MethodGet, "/v1/sessions", nil, http.StatusOK},
 		{http.MethodGet, "/v1/relay/usage", nil, http.StatusOK},
 		{http.MethodPost, "/v1/notices/ack", map[string]any{"seq": notices[0].Seq}, http.StatusNoContent},
@@ -133,10 +136,6 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 
 	// The page built for Bob: served as before.
 	for _, rt := range routes {
-		if rt.path == "/v1/workspace" && rt.method == http.MethodPut {
-			rt.body = map[string]any{"user_id": bobID, "revision": 1, "state": workspace.Empty()}
-			rt.ok = http.StatusOK
-		}
 		if r := bob.Do(rt.method, rt.path, rt.body); r.Status != rt.ok {
 			t.Fatalf("%s %s from Bob's own page: %d %s, want %d", rt.method, rt.path, r.Status, r.Body, rt.ok)
 		}
@@ -147,11 +146,18 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 // in ?user=. Another user's is closed at once with 4003, so the page can
 // tell (a refused upgrade's status is hidden from it); none, as from a
 // page older than the rule, with 4002. Either way the socket is never the
-// session's: nothing is routed to it.
+// session's: the hub never registers it, so it takes none of the session's
+// SocketsPerSession places.
 func TestSignalingBoundToThePageUser(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	_, _, aliceID := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, _, bobID := signedIn(t, h, "idp", cptest.Bob.Subject)
+	// Bob's own page holds all but one of his places while the refused
+	// upgrades are made.
+	var held []*cptest.Socket
+	for i := 0; i < live.SocketsPerSession-1; i++ {
+		held = append(held, bob.Signal())
+	}
 	for name, c := range map[string]struct {
 		path string
 		code int
@@ -175,9 +181,19 @@ func TestSignalingBoundToThePageUser(t *testing.T) {
 			t.Fatalf("SECURE: signaling naming %s user under Bob's session: close %d, want %d", name, code, c.code)
 		}
 	}
-	// Bob's own page: a socket that stays open.
-	s := bob.Signal()
-	if code := s.CloseCode(300 * time.Millisecond); code != 0 {
-		t.Fatalf("Bob's own signaling closed with %d", code)
+	// None of them took a place: Bob's last one is his, and it stays open,
+	// as do the ones he held; one more is over the limit.
+	held = append(held, bob.Signal())
+	for i, s := range held {
+		if code := s.CloseCode(300 * time.Millisecond); code != 0 {
+			t.Fatalf("Bob's own signaling socket %d closed with %d", i, code)
+		}
+	}
+	if _, resp, err := bob.DialSignal(http.Header{"Origin": {cptest.Origin}}); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		t.Fatalf("SECURE: a socket past Bob's %d: %v %d, want 429", live.SocketsPerSession, err, code)
 	}
 }

@@ -49,8 +49,9 @@ const (
 const Version = 1
 
 // Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
-// signaling channel uses three of them, with the meanings in its own table
-// of the catalogue: 4000 reconnect, 4001 the session ended, 4002 protocol.
+// signaling channel has its own four (Signaling* below, and its table in
+// the catalogue): the same numbers with their own meanings, its 4003 in
+// particular being another user than the session's, not CloseVersion.
 const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included

@@ -36,7 +36,7 @@ import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
 import type { WorkspaceSync } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
-import { PageSignIn } from '@/session/page';
+import { PageSignIn, pageTeardown } from '@/session/page';
 import { readOrigins } from '@/session/origins';
 import {
   CLEAR_KEY,
@@ -241,6 +241,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   const signingOut = useRef(false);
   const signOutRef = useRef<() => void>(() => {});
   const sessionId = useRef<string | null>(null);
+  const page = useRef<PageSignIn | null>(null);
 
   const probe = useCallback(async (): Promise<SessionProbe> => {
     try {
@@ -257,7 +258,12 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       logout: sendLogout,
       session: probe,
       broadcast: () => channel.postMessage('signout'),
-      teardownLocal: () => workspace.current?.closeAll(),
+      // This tab's own sign-out, and a resumed one: the page's sign-in ends
+      // as every other way it ends (PageSignIn.end).
+      teardownLocal: pageTeardown(
+        () => page.current,
+        () => workspace.current?.closeAll(),
+      ),
       waitForTabs: waitForFrameLocks,
       clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
     }),
@@ -278,11 +284,10 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
-    let page: PageSignIn | null = null;
     // Another tab signed out: this tab's frames go first (ADR-0003 §9.4).
     channel.onmessage = (e: MessageEvent) => {
       if (e.data !== 'signout') return;
-      page?.end();
+      page.current?.end();
       workspace.current?.closeAll();
       workspace.current = null;
       // Whatever this tab wrote before it heard (the rail's state) goes.
@@ -334,7 +339,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         if (workspace.current === p.workspace) workspace.current = null;
         if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
       });
-      page = p;
+      page.current = p;
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
       p.sync.start();
@@ -380,7 +385,8 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     return () => {
       live = false;
       // Unmounted (or run again): this run's sign-in ends here.
-      page?.end();
+      page.current?.end();
+      page.current = null;
       workspaceSync.current?.stop();
       workspaceSync.current = null;
       workspace.current?.closeAll();

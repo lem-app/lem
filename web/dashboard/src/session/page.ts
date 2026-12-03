@@ -74,3 +74,13 @@ export class PageSignIn {
     then?.();
   }
 }
+
+/** The sign-out's local teardown (SignOutDeps.teardownLocal), for this
+ * tab's own sign-out and a resumed one alike: the page's sign-in, if it
+ * has one, ends as every other way it ends (PageSignIn.end); then also. */
+export function pageTeardown(current: () => PageSignIn | null, also?: () => void): () => void {
+  return () => {
+    current()?.end();
+    also?.();
+  };
+}
