@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command fakehost is a test double of the host agent for the browser
-// runtime harness (web/tests-runtime). It is NOT the agent: it speaks the
+// Command fakehost is a test double of the engine for the browser
+// runtime harness (web/tests-runtime). It is NOT the engine: it speaks the
 // wire contract's connection messages on a control socket to the fake
 // control plane, makes pion peer connections the way ADR-0002 §9 says the
 // host does (relay-only when the permit says so, M_host signed with a device

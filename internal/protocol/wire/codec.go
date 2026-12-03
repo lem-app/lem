@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Package wire is the message contract between the control plane, the host
-// agent, the dashboard and the resource frames: Go types with explicit
+// engine, the dashboard and the resource frames: Go types with explicit
 // JSON encodings, strict decoders and size caps for every message that
 // crosses a boundary under ADR-0002, ADR-0003 and ADR-0004. The contract
 // itself is schema.json; docs/protocol/messages.md is generated from it.
@@ -56,7 +56,7 @@ const (
 	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
 	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
 	CloseProtocol   = 4002 // oversize, malformed, unknown type or member, other v
-	CloseVersion    = 4003 // no common version: the agent retries on its normal backoff, never resetting it
+	CloseVersion    = 4003 // no common version: the engine retries on its normal backoff, never resetting it
 	CloseSuperseded = 4009 // a newer session of the same machine
 	CloseRevoked    = 4010 // the machine is revoked: stop retrying
 )

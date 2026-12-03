@@ -15,7 +15,7 @@
 
 // Package release verifies a Lem release (ADR-0005 §5): the minisign
 // signature over the manifest lem-release.txt against a key set compiled
-// into the binary, the manifest's v1 grammar, and the agent tarball, which
+// into the binary, the manifest's v1 grammar, and the engine tarball, which
 // is copied into a staging directory while it is hashed and read only from
 // that copy afterwards, through a frozen allowlist of archive entries.
 //

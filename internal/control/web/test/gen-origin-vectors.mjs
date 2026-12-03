@@ -126,7 +126,7 @@ const hosts = [
 ];
 
 // Full origins, as the browser's location.origin has them in a resource's
-// frames and as the agent computes an app's own origin for the Origin rule
+// frames and as the engine computes an app's own origin for the Origin rule
 // (ADR-0003 §6.2): https, the host, and origin_port when one is configured.
 // The control plane refuses 443 and then sends no port in hello_ack.
 const origins = [];

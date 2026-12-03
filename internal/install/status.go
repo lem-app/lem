@@ -28,10 +28,10 @@ import (
 
 // Report is the installation as `lem status` shows it: read only, without
 // the lock and without running anything. Every command other than
-// install and update only reports an interrupted update (§6.7); agentPID is
+// install and update only reports an interrupted update (§6.7); enginePID is
 // status.json's pid (0 if unknown), compared with current through
 // /proc/<pid>/exe.
-func Report(l Layout, h Host, agentPID int) []string {
+func Report(l Layout, h Host, enginePID int) []string {
 	d, err := openDir(l.Lib())
 	if err != nil {
 		return []string{"installation: none (not installed with lem install)"}
@@ -57,10 +57,10 @@ func Report(l Layout, h Host, agentPID int) []string {
 			}
 		}
 	}
-	if agentPID > 0 && release.IsVersionDir(cur) {
+	if enginePID > 0 && release.IsVersionDir(cur) {
 		want := existingReal(filepath.Join(l.Lib(), cur))
-		if exe, err := h.Exe(agentPID); err == nil && !isUnder(exe, want) {
-			lines = append(lines, fmt.Sprintf("  the running agent is %s, not version %s: an update stopped between the switch and the restart; lem update --from DIR or lem install runs the pending health check", exe, cur))
+		if exe, err := h.Exe(enginePID); err == nil && !isUnder(exe, want) {
+			lines = append(lines, fmt.Sprintf("  the running engine is %s, not version %s: an update stopped between the switch and the restart; lem update --from DIR or lem install runs the pending health check", exe, cur))
 		}
 	}
 	return lines
@@ -68,18 +68,18 @@ func Report(l Layout, h Host, agentPID int) []string {
 
 // DarwinReport is what lem status adds on macOS (ADR-0008 §6.8): the two
 // jobs' rows of launchctl list (read only: loaded or not, PID, last exit
-// status), the lifetime line in place of linger, and the agent's log.
+// status), the lifetime line in place of linger, and the engine's log.
 // Report's interrupted-update check already goes through Host.Exe
 // (kern.procargs2 on macOS).
 func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	lines := []string{"launchd (gui domain of this user):"}
-	for _, u := range []string{plistAgent, plistTmux} {
+	for _, u := range []string{plistEngine, plistTmux} {
 		label := strings.TrimSuffix(u, ".plist")
 		st, err := sys.Show(ctx, u)
 		switch {
 		case err != nil:
 			lines = append(lines, fmt.Sprintf("  %s: unknown (%v)", label, err))
-		case st.LoadState != "loaded" && plistPlaced(l, u) && !(u == plistAgent && StoppedItself(l)):
+		case st.LoadState != "loaded" && plistPlaced(l, u) && !(u == plistEngine && StoppedItself(l)):
 			lines = append(lines, fmt.Sprintf("  %s: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)", label))
 		case st.LoadState != "loaded":
 			lines = append(lines, fmt.Sprintf("  %s: not loaded", label))
@@ -93,7 +93,7 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	}
 	return append(lines,
 		"  Lem runs while you are logged in to this Mac (macOS has no linger)",
-		"  agent log: "+l.AgentLog())
+		"  agent log: "+l.EngineLog())
 }
 
 // plistPlaced: u's plist is in ~/Library/LaunchAgents. Placed and not

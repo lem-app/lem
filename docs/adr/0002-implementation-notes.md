@@ -171,14 +171,14 @@ operation's `exp + 30 s`. Liveness is the `bool` of `Lease.Grant()`;
 comparing `NotAfter` with `time.Now` is wrong. Amend ADR-0004 §6.1.
 
 **C6. Revocation reaches live leases** through `PermitVerifier.PolicyChanged`,
-which the agent calls after persisting `policy.revoke` or a raised
+which the engine calls after persisting `policy.revoke` or a raised
 `hello_ack` epoch. `Lease.Grant()` also re-reads the persisted state on every
 call, which is what closes the handshake-time race (§9 host step 3).
 
 **C7. Session state.** The verifier accepts `kid`s only from the latest
 `SetSession` (anchors from `auth.ok`, CP time from `hello_ack`); before the
 first, everything rejects. The wire shapes of `permit_anchors` and
-`server_time` are not in the ADR and are not decoded here; the agent passes
+`server_time` are not in the ADR and are not decoded here; the engine passes
 `map[kid]pub` and a `time.Time`.
 
 **C8. Anchor keys** are validated like device keys (canonical, not small
@@ -202,7 +202,7 @@ PeerConnection, no candidates"). Likewise a `SetSession` during verification
 rejects the permit (`header`) rather than accept a superseded `kid`.
 
 **C11. `PolicyState` locking contract.** Its methods are called with a
-lease's lock held. The agent's state store must not call back into the
+lease's lock held. The engine's state store must not call back into the
 verifier from them, and must not hold a lock they need while calling
 `PolicyChanged`.
 
@@ -290,13 +290,13 @@ reading as "invalid".
 
 ## F. Not in this package
 
-Kept out as control-plane- or agent-local, although ADR-0002 specifies them:
+Kept out as control-plane- or engine-local, although ADR-0002 specifies them:
 `user_code` generation and normalisation, `return_to` validation, the OIDC
 claim checks (N-01), approver-detail sanitising (R2-2), rate limits and the
 enrollment state machine. The ADR-0004 types (`Principal`, `Grant`, `Lease`,
 `Verifier`, `Ref`, `Kind`) live in `internal/protocol` rather than packages
 `authz` and `resource`, so the type the verifier returns and the type the
-router takes are one; the agent's `resource` package should alias `Kind` and
+router takes are one; the engine's `resource` package should alias `Kind` and
 `Ref`.
 
 ## G. Rulings and review-1 changes
@@ -317,7 +317,7 @@ life of the process.
 
 **B16 ruling:** no canonical field encoding. The operation request is one JSON document; the CP
 hashes the raw bytes, `rqh = SHA-256(D("lem-op-request-v1") ‖ bytes)`, and relays them unchanged;
-the agent hashes what it received, compares, then parses strictly. Implemented as `RequestHash` and
+the engine hashes what it received, compares, then parses strictly. Implemented as `RequestHash` and
 `PermitVerifier.ForOperationRequest` (16 KiB cap, duplicates refused, `key` must equal `opk`), with
 vectors that include a non-ASCII label and documents differing only in whitespace, member order or
 escapes. To carry the bytes unchanged through the JSON envelope, ADR-0004 §9 now sends them as the
@@ -344,7 +344,7 @@ Go CI job (N3); `RejectError.Error()` carries the reason only, with `Detail` kep
 
 **Recorded, no code:**
 
-- **N4. Operation replay after an agent restart.** The used-permit cache is in memory, so an
+- **N4. Operation replay after an engine restart.** The used-permit cache is in memory, so an
   operation permit can be accepted again after a restart, within its ≤ 90 s window. The ADR-0004
   idempotency key makes that harmless: the same key and the same request hash return the existing
   operation.
@@ -376,7 +376,7 @@ is wanted instead; the code would then need its claim parser changed.
   window, are corrected. Tests: T9, T10, a forward glitch that must not prune (the CP-time-pruning
   mutant R3), and a fresh permit after pruning.
 - **The 30 s CP-time lag bound** that §10's 180 s revocation retention relies on is still assumed,
-  not enforced. The agent could enforce it by re-authenticating when the `auth.response` →
+  not enforced. The engine could enforce it by re-authenticating when the `auth.response` →
   `hello_ack` round trip exceeds 30 s. Nothing here does that yet.
 - **Operation documents.** `ForOperationRequest` refuses case-folded duplicate members (at every
   level, since the strict reader now folds everywhere) and members other than
@@ -438,7 +438,7 @@ Each choice is in `schema.json`, so the catalogue shows it.
     the start network before approving.
   - Pending exchange states are problems with the RFC 8628 codes. A rejecting confirm answers 204.
   - `hints` is `{hostname?, os?, agent_version?}`.
-  - The approval response repeats `replaces_machine_id`, so the agent can show "this replaces
+  - The approval response repeats `replaces_machine_id`, so the engine can show "this replaces
     machine X".
 - **Errors.** Every error body is an RFC 9457 (formerly 7807) problem:
   - `{type:"about:blank", title, status, code}`, with title and status fixed by code;
@@ -475,7 +475,7 @@ Each choice is in `schema.json`, so the catalogue shows it.
   host then:
   - lowers the prune watermark to the new CP time;
   - keeps every entry not yet pruned;
-  - reports the regression: `SetSession` returns it, and the agent logs it and sends
+  - reports the regression: `SetSession` returns it, and the engine logs it and sends
     `agent.notice{code: cp_clock_regression, value: ms}`.
 
   ADR-0002 §7.3 states the trade. A permit used and pruned before the regression is acceptable again
@@ -605,9 +605,9 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
   confirmation included, is the 600 s from start.
 - **L15.** Approval requires an explicit `tenant_id`; there is no default tenant. The alias follows
   ADR-0004's label rule and defaults to the hostname hint. The personal tenant is named `Personal`.
-- **L16.** The approver's `email_verified` reaches the agent as true only if the issuer is marked
+- **L16.** The approver's `email_verified` reaches the engine as true only if the issuer is marked
   authoritative **and** the id_token said true. `--expect-issuer`/`--expect-account` matching is in
-  the dependency-free `internal/cp/enroll/expect`, for the agent to import.
+  the dependency-free `internal/cp/enroll/expect`, for the engine to import.
 - **L17.** Replacement (§11) only targets an active machine in the approver's tenant. The confirm
   transaction also sets the machine's owner to the approver, and the new continuity token becomes
   `cur` (pending cleared).
@@ -713,7 +713,7 @@ or the contract are silent; **flagged** ones change or add to them.
   it (an unexported proof of user, tenant and sid); `Authorize` takes it and binds the `Target` to
   its user and sid; issuance refuses another principal's decision and a session no longer live at
   issue time (review 2, I2, I4).
-- **L26. Control-channel order** is the agent's (notes M.1): `auth.challenge` → `auth.response` →
+- **L26. Control-channel order** is the engine's (notes M.1): `auth.challenge` → `auth.response` →
   `auth.ok` (the next continuity token persisted first) → `continuity.ack` (everything else before
   it is dropped; none within 10 s closes with **4000**) → `hello` (within 10 s, else 4002) →
   `hello_ack` → routable. Nothing is routed before `hello_ack`, and nothing registers the session
@@ -724,12 +724,12 @@ or the contract are silent; **flagged** ones change or add to them.
   (stale challenge, unknown machine, other key, wrong `key_version`), 4010 for a revoked machine
   with a valid signature, 4002 for oversized, refused, unknown, out-of-place or over-rate
   messages and a `hello` for another machine, 4003 for no common version, 4009 for a superseded
-  session, 4000 for everything that asks the agent to come back (no ack, 24 h, a replaced key, an
+  session, 4000 for everything that asks the engine to come back (no ack, 24 h, a replaced key, an
   overloaded queue, shutdown). Every close sends `disconnect` first and completes the close
   handshake (1 s bound). The signaling close codes are now in the contract: 4000 reconnect (CP
   restart, a full send queue), 4001 the session ended (sign-out, expiry, revocation), 4002
   protocol or rate.
-- **L28. The control channel refuses any `Origin` header** (agents send none; a page must not reach
+- **L28. The control channel refuses any `Origin` header** (engines send none; a page must not reach
   it). Handshakes are limited to 30 a minute per IPv4 address or IPv6 /64, 120 a minute per /24
   or /48 (429), and 256 in progress in all (503). Until `hello_ack`, pings do not extend any read
   deadline: the challenge (30 s), the ack (10 s) and `hello` (10 s) waits are absolute, and the
@@ -742,7 +742,7 @@ or the contract are silent; **flagged** ones change or add to them.
   the first snapshot nothing can be connected, and `GET …/resources` answers 409 `not_reported`
   (a contract addition; `unavailable` means an outage). A cid opens once, from a socket of the session
   that created it, within the 30 s handshake deadline; otherwise `connection.error{rejected}`. The
-  permit goes to the agent exactly once.
+  permit goes to the engine exactly once.
 - **L31. The reconnect cap** (N-30, 3 automatic reconnects per resource per 5 minutes) is the
   dashboard's, which is **authoritative**: only it can tell an automatic reconnect from a reload or a
   click. The CP's own ceiling is **12 permits per user and resource per 5 minutes** (raised from 4
@@ -752,7 +752,7 @@ or the contract are silent; **flagged** ones change or add to them.
 - **L32. A closed signaling socket ends its connections by not extending them** (≤ 300 s, N-28), not
   by an active revoke, so a signaling blip does not kill terminals at once (R2-5). Lease extension
   every 120 s checks the session, the user, ownership and the machine; any failure revokes.
-  **An agent's control reconnect ends nothing** (S1). Connection records outlive the control
+  **An engine's control reconnect ends nothing** (S1). Connection records outlive the control
   session, because the host keeps its connections. The new session gets their `lease.extend` right
   after `hello_ack`, then every 120 s. The browser hears nothing unless the lease lapses: 300 s
   without an extension gives `connection.closed{lease}`. Only connections still in their handshake
@@ -774,9 +774,9 @@ or the contract are silent; **flagged** ones change or add to them.
   session's, with the key the CP returned; a result naming another key is dropped. The route has
   no fixed lifetime, so a long operation keeps its result (N3). *Integration (N.11): a route ends
   at a final state (`succeeded`, `failed`) for its key, which also ends the session's other routes
-  for that key, at the session's end, when the request cannot be sent to the agent, or when the
-  session's 32-route cap drops it; a page that missed a result resends.* `reason` goes to the audit only. Agent text (inventory labels,
-  `error.message`) is format-checked on intake like every agent message; the catalogue tells the
+  for that key, at the session's end, when the request cannot be sent to the engine, or when the
+  session's 32-route cap drops it; a page that missed a result resends.* `reason` goes to the audit only. Engine text (inventory labels,
+  `error.message`) is format-checked on intake like every engine message; the catalogue tells the
   dashboard to render it as text, never markup (N6).
 - **L35. Inventory** follows ADR-0004 §8 exactly; dismissing an `unknown` entry has no endpoint in
   the contract **(contract gap)**.
@@ -807,8 +807,8 @@ or the contract are silent; **flagged** ones change or add to them.
 - **L39. One "who is signed in".** `me.response` (`GET /v1/me`) stays; `session.response` and
   `GET /v1/session` are dropped (review control-live 1: the server decides `step_up_fresh`, so no
   browser clock is involved). The browser workstream must call `/v1/me`.
-- **L40. Agent interop items** (agent notes M): the CP never sends a `connection.request` near the
-  16 KiB cap, so the agent's 4002 on an oversized one cannot be caused by a well-formed CP;
+- **L40. Engine interop items** (engine notes M): the CP never sends a `connection.request` near the
+  16 KiB cap, so the engine's 4002 on an oversized one cannot be caused by a well-formed CP;
   handshake-phase ends arrive as `connection.error` and are relayed as `rejected`; the `hello_ack`
   round trip is bounded on the CP side by the 10 s `hello` wait and the 60 s handshake bound. One
   offer and one answer are relayed per cid (there is no ICE restart in the contract), and at most
@@ -820,16 +820,16 @@ or the contract are silent; **flagged** ones change or add to them.
   documentation, multicast and reserved ranges (IPv4 and IPv6), `no-multicast-peers`,
   `no-tcp-relay`, a bounded relay port range, `no-cli` and no web admin, and TLS 1.2+.
 
-## M. Agent (`internal/agent/devstate`, `enroll`, `hostagent`, `cmd/lem`)
+## M. Engine (`internal/engine/devstate`, `enroll`, `host`, `cmd/lem`)
 
-Readings taken while building the agent's half. Where the ADR and the wire contract disagree on a
+Readings taken while building the engine's half. Where the ADR and the wire contract disagree on a
 message's shape, the contract wins; those items are marked **(wire)**.
 
 **Gaps between the ADR and the contract:**
 
 1. **(wire) Order of `continuity.ack` and `hello`.** §7.1 steps 5–6 put `hello` after `auth.ok` and
-   the ack after the persist, without ordering the two; App. B R2-7 says the CP drops every agent
-   message before the ack except the ack, which would drop `hello`. The agent sends, in order:
+   the ack after the persist, without ordering the two; App. B R2-7 says the CP drops every engine
+   message before the ack except the ack, which would drop `hello`. The engine sends, in order:
    persist (file fsync, rename, directory fsync), `continuity.ack`, `hello`. Before `hello_ack` it
    accepts only `hello_ack` (and `heartbeat`, `disconnect`); anything else, a routed
    `connection.request` included, is a protocol violation (4002). The CP must therefore route
@@ -838,7 +838,7 @@ message's shape, the contract wins; those items are marked **(wire)**.
    contract's `text` format refuses control and bidi characters, so `wire.Decode` refuses an
    exchange response carrying them and the enrollment fails closed. The CP must sanitise IdP text
    with `wire.SanitizeText` (as the catalogue says). Beyond the decoder, every string from the
-   control plane or a peer passes through `display.Sanitize` (package `internal/agent/display`)
+   control plane or a peer passes through `display.Sanitize` (package `internal/engine/display`)
    before it is printed, logged or stored for printing: enrollment details, error texts (a decode
    error echoes member names), WebSocket close reasons (into `status.json` and `lem status`),
    permit refusal details (header names are read before the signature) and resource IDs from a
@@ -846,34 +846,34 @@ message's shape, the contract wins; those items are marked **(wire)**.
    S2).
 3. **(wire) Oversized `connection.request` (§8.3 item 1, N-29).** §8.3 implies a
    `connection.error{size}`. The contract's 16 KiB cap is enforced by `wire.Decode`, so the `cid` of
-   a refused message is never read: the agent drops it and closes the session with 4002, as for any
+   a refused message is never read: the engine drops it and closes the session with 4002, as for any
    refused message. Nothing is created.
 4. **`session.hello`** travels inside the data channel; the control-plane workstream adds it to the
    contract as a data-plane frame, with the rule that the browser sends nothing before it. The
-   agent sends it as the first stream-0 SWSP control frame, SYN|FIN,
+   engine sends it as the first stream-0 SWSP control frame, SYN|FIN,
    `{"type":"session.hello","cid":"<cid>"}`, and only after the post-DTLS certificate check; the
    fork's `connect`/`ready` exchange follows unchanged. A peer that sends any frame before it gets
    one stream-0 `{"type":"error","message":"protocol: frame before session.hello"}` and the
    connection closes 250 ms later (`connection.error{lease}` if not yet established, else
    `connection.closed{failed}`); nothing it sent is read (review 1, S4).
 5. **Handshake-phase ends.** The contract has `connection.error` (refusals, "closed during the
-   handshake") and `connection.closed` (established connections). The agent sends
+   handshake") and `connection.closed` (established connections). The engine sends
    `connection.error{code: rejected, reason}` for every end before establishment (deadline,
    fingerprint, revocation, ICE failure, the 100-candidate cap) and `connection.closed{reason}`
    after. The audit reasons it uses for handshake ends are `lease` and `revoked`.
 6. **`--expect-tenant`** (§6 "optional") is compared with the tenant ID, exactly. The
    `--expect-issuer`/`--expect-account` rule is `internal/cp/enroll/expect.Matches`, the same
    function the CP uses. The approver's email is about to become optional in the contract
-   (`feat/control-live`); the agent already treats an empty email as absent: it prints a warning
+   (`feat/control-live`); the engine already treats an empty email as absent: it prints a warning
    that the approving account has no email address (never a placeholder), and unattended enrollment
    rejects, whatever the matcher says. Until the contract changes, `wire.Decode` still refuses an
    exchange response without one.
 7. **The policy state** (`policy_epoch_max`, revoked IDs, ADR-0004 §6.2) is persisted in
    `policy.json`, with the same member names and write sequence, until integration moves it into
    the resource side's `state.json`.
-8. **A revocation that cannot be persisted** (ADR silent): the agent closes every connection, since
+8. **A revocation that cannot be persisted** (ADR silent): the engine closes every connection, since
    it can neither make the revocation durable nor trust the in-memory state to refuse it later.
-9. **Operations.** The agent hashes the received bytes, calls `ForOperationRequest`, then decodes
+9. **Operations.** The engine hashes the received bytes, calls `ForOperationRequest`, then decodes
    the same bytes with `wire.Decode` (the operation channel) for the typed args, and refuses the
    request (`reason: operation`) if the two readings disagree on key, kind or target. A verified
    request whose args the contract refuses gets `invalid_argument` with its `key` and no reason; every
@@ -899,7 +899,7 @@ message's shape, the contract wins; those items are marked **(wire)**.
   candidate is a relay before the connection is established (else it closes `failed`).
 - Candidates gathered before the offer is sent are held, so the offer is the first message for a
   `cid`; candidates from the browser before the answer are buffered (they count towards the cap).
-- Keepalive is a WebSocket ping every 30 s with a 90 s idle deadline; the agent ignores `heartbeat`
+- Keepalive is a WebSocket ping every 30 s with a 90 s idle deadline; the engine ignores `heartbeat`
   and sends none. 4000, 4001 and 4009 are retried on the backoff. The backoff resets only after a
   healthy session: one that stayed up 60 s after `hello_ack` on the monotonic clock and did not
   end with 4009, 4002 or 4003 (review 1, S1: a CP closing right after `hello_ack`, or a clone and
@@ -908,14 +908,14 @@ message's shape, the contract wins; those items are marked **(wire)**.
   agent run` then refuses to start with exit status 3 and tells the user to move the state
   directory aside and enrol again, so a supervisor does not authenticate into 4010 on every
   restart (`RestartPreventExitStatus=3`); `lem status` shows the machine as removed.
-- At most 16 operations are in flight on the agent; one more is answered
+- At most 16 operations are in flight on the engine; one more is answered
   `failed`/`busy` (retryable, no key). The resource side still enforces one active operation
   per resource.
 - `lem enroll` flushes typed-ahead terminal input before the "Type yes" prompt, refuses a
   verification URI that contains the user code, and accepts `key_version` 1 for a new machine,
   or at least 2 with the replaced machine's ID for a replacement (§11).
 - State files are opened with `O_NONBLOCK`, so a FIFO planted in the directory is refused instead
-  of blocking the agent's start.
+  of blocking the engine's start.
 - `lem enroll` makes a fresh device key for every attempt (a key the CP ever recorded is refused at
   start) and sends the signed confirm once; a lost confirm response means enrolling again.
 - `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
@@ -924,11 +924,11 @@ message's shape, the contract wins; those items are marked **(wire)**.
 
 ## N. Integration (`integration/alpha-slice`)
 
-Readings and changes made while joining the agent's transport and resource sides with the live
+Readings and changes made while joining the engine's transport and resource sides with the live
 control plane. **Contract** marks a change to the wire contract; each was made in schema, Go
 types, generated vectors and catalogue together.
 
-1. **Contract: `hello_ack` carries the resource-origin configuration.** The agent needs the
+1. **Contract: `hello_ack` carries the resource-origin configuration.** The engine needs the
    origin suffix, and the resource origins' explicit port if there is one, to compute an app's
    own origin for ADR-0003 §6.2's `Origin` rule; enrollment delivers neither (ADR-0004 notes
    F10's gap). `hello_ack` gains `origin_suffix` (required; the CP's own LDH rule, at most 200
@@ -936,13 +936,13 @@ types, generated vectors and catalogue together.
    smallest change that keeps the values on the authenticated channel and before anything is
    routed. `hello_ack` is frozen at v1; this amends v1 itself, which is acceptable only because
    nothing has been released: from the first release on, a change like this is a new version.
-   The agent applies them (`Manager.SetOrigins`) before it raises the epoch, so every app
+   The engine applies them (`Manager.SetOrigins`) before it raises the epoch, so every app
    stream of the session has them, and does not persist them: no connection exists before a
    session's `hello_ack`, and an established one keeps the values it had.
 2. **One derivation of an app's origin.** `resources.Origins.AppOrigin` is now
    `"https://" + protocol.OriginHost(…)` plus `:origin_port` when set, the same string as
    `lem-label.js` `resourceOrigin`. `protocol/vectors/origin-v1.json` gains full-origin cases
-   (`origins`), checked by `TestAppOriginVectors` (Go, the agent) and `lem-label.test.mjs`
+   (`origins`), checked by `TestAppOriginVectors` (Go, the engine) and `lem-label.test.mjs`
    (JavaScript, the browser), which the Go gate now runs. The `http` scheme option is gone: the
    CP refuses an `http` origin (ADR-0003 §8.4 as amended).
 3. **The policy store is `state.json`.** M.7's interim `policy.json` is gone: the verifier reads
@@ -954,7 +954,7 @@ types, generated vectors and catalogue together.
    their RequestHash). The transport no longer decodes the document a second time; args the
    contract refuses are the resource side's `invalid_argument`, with the key (ADR-0004 T12).
 5. **Streams.** The SWSP v4 framing that joins the router to the resource side is
-   `internal/agent/hostagent/streams.go`; its header comment gives the frames. Every step 1–5
+   `internal/engine/host/streams.go`; its header comment gives the frames. Every step 1–5
    refusal, the transport's or the resource side's, resets with the bytes of
    `resource.NotFound()`; step-6 codes reset with fixed text (`unavailable`, `invalid
    argument`, `permission denied` for the `Origin` rule's refusal of a WebSocket open). An HTTP
@@ -967,7 +967,7 @@ types, generated vectors and catalogue together.
    them: leases are keyed by `cid` (control-live review 2). The harness's control-channel blip
    test (`TestControlChannelBlipKeepsTheTerminal`) shows it end to end.
 7. **`lem enroll` refuses a removed machine's directory** (`ErrRevokedState`) before it makes a
-   key: the agent would refuse to start in it, and its `state.json` belongs to the removed
+   key: the engine would refuse to start in it, and its `state.json` belongs to the removed
    machine. The directory is moved aside, not cleared. `lem-agent.service` gains
    `RestartPreventExitStatus=3`, the status M's revocation rule relies on.
 8. **`display.Args`** sanitises every argument that is not a number, boolean or time value
@@ -989,8 +989,8 @@ types, generated vectors and catalogue together.
     session past the re-authentication window removes a machine.*)
 11. **Defect found: a final operation result could be lost for good.** L34 routes a result to the
     sockets the requesting session has open when it arrives and keeps nothing, and M.9 drops a
-    result the agent produces while no control session is up. So a signaling reconnect between
-    the request and the final result, or an agent control blip, left the page waiting out its
+    result the engine produces while no control session is up. So a signaling reconnect between
+    the request and the final result, or an engine control blip, left the page waiting out its
     60 s and reporting "no result from the machine" for an operation that had succeeded. No
     contract change: the fix is the resend ADR-0004 §3.4 and §9 already define. Until the final
     result arrives, the dashboard sends the same `operation.create.request` again (the same
@@ -998,11 +998,11 @@ types, generated vectors and catalogue together.
     after 10 s without a final result, each later such wait 20 s (10, 20, 20… s; a longer one
     would leave a final result lost after about 30 s unrecovered before the 60 s deadline,
     review 2). The CP signs
-    each send with a fresh permit, and the agent answers from its operation log:
+    each send with a fresh permit, and the engine answers from its operation log:
     `succeeded`/`failed` if the operation has finished, `running` if it has not (the first
     request's final result then reaches the new socket). Choices:
     - **No result store in the CP.** Keeping final results per session and replaying them when a
-      socket attaches would cover only the browser side. An agent-side loss, or a CP restart,
+      socket attaches would cover only the browser side. An engine-side loss, or a CP restart,
       would still lose the result. The resend covers all three without new state or wire.
     - **Reopening.** `SignalingSocket` reopens itself while an operation waits (and, since N.12,
       while a connection is registered), only after 4000
@@ -1028,7 +1028,7 @@ types, generated vectors and catalogue together.
       resource gone (a terminal: gone or not running) is the operation done. Otherwise it keeps
       resending until the deadline. An inventory that cannot be read is now a 500, not a 404
       (`resourceKind` returns the error).
-    - **A key-less final result** (refused before the agent read the key: all 16 operation slots
+    - **A key-less final result** (refused before the engine read the key: all 16 operation slots
       busy, or a permit the verifier refused, for example while the control session changed)
       speaks only for its own request. It ends only its own route, and it is not relayed while
       the session still holds another route for the same machine and key, since that route
@@ -1041,23 +1041,23 @@ types, generated vectors and catalogue together.
     - **The routes are bounded.** A route has no fixed lifetime (N3), but some never get a final
       result: a result dropped by M.9, or a resend answered `running`. A session holds at most
       `OpsPerSession` (32) routes. Past that, once the new request has been sent, one route is
-      dropped: the oldest resend (the agent pushes an operation's final result to its first
+      dropped: the oldest resend (the engine pushes an operation's final result to its first
       request's route), else the oldest route of another operation, else the oldest. The new
       route never is. The dropped route's permit is revoked on its host at once, since sign-out
       would no longer find it; a permit already used is spent anyway, and one still in transit
       is refused, which the page's next resend covers. A page still waiting on a dropped route
       resends and is answered from the log. A route is also dropped, and drops no other, when
-      its request cannot be sent to the agent.
+      its request cannot be sent to the engine.
     - **Who can resend.** A resend is an ordinary request. Another account gets the uniform
-      `not_found`, and nothing reaches the agent. Another session of the same account could
+      `not_found`, and nothing reaches the engine. Another session of the same account could
       resend only if it had the document's bytes, which hold a random key known to the page that
-      made it. The agent's idempotency is per principal (ADR-0004 §3.4), so that session would
+      made it. The engine's idempotency is per principal (ADR-0004 §3.4), so that session would
       get the result of its own request for the same user's operation, which is no more than it
       can already read.
     - **Not covered:** a page reload forgets the operations it was waiting on, so a failure
       (`foreign_listener`, say) is not shown after a reload; the inventory still shows the
       outcome. A first request whose 202 is lost to the network is still reported as failed,
-      although it may have run (review 1, N5). The agent-side loss has no end-to-end test, only
+      although it may have run (review 1, N5). The engine-side loss has no end-to-end test, only
       the dashboard unit test with a fake (review 1, S6).
 
     Tests that fail without the change they guard:
@@ -1096,7 +1096,7 @@ types, generated vectors and catalogue together.
       cannot see. That is a wire and ADR change to save one reconnect, so the connection
       reconnects instead: a new certificate, a new permit and every §9 check again.
     - **When.** Only once a signaling socket is open again and the machine list
-      (`GET /v1/machines`) shows the machine online: its agent reconnects on its own backoff, and
+      (`GET /v1/machines`) shows the machine online: its engine reconnects on its own backoff, and
       a permit request before then is refused `unavailable`. The list is read 1 s after the
       close, then after waits doubling to 8 s, ±20 %. It is also read within 0-2 s (random)
       after a socket opens, so that the pages and tabs of a restarted CP spread out (review
@@ -1107,7 +1107,7 @@ types, generated vectors and catalogue together.
       The reconnect is the capped automatic one (N-30), spent only then.
     - **A refused reconnect waits again** (S1). If the permit request is answered `rate_limited`
       (a burst of reconnects after a restart past the user's 30 a minute, or the machine's 60)
-      or `unavailable` (the agent not yet routable), the reconnect is refunded to the cap and the
+      or `unavailable` (the engine not yet routable), the reconnect is refunded to the cap and the
       wait goes on, within the same lease. The old frame is already closed by then: `prepare`
       replaces its certificate, so the refusal costs the old connection either way.
     - **Over the cap** (M1). No reconnect is possible, but the checks go on until the lease:
@@ -1139,7 +1139,7 @@ types, generated vectors and catalogue together.
       answers again, so about 15 s; in a visible tab. **A hidden tab** has its timers throttled
       (Chrome's intensive throttling runs them once a minute after five minutes hidden; Firefox
       and Safari throttle too), so there the bound is about 60 s, still under the lease, and
-      the tab checks at once when it is shown again. A removed machine's agent exits (4010,
+      the tab checks at once when it is shown again. A removed machine's engine exits (4010,
       status 3), which ends its connections in any case, and in practice first (see the
       `revoke` spec below).
     - **Tracked follow-up (S3), not built here:** the CP keeps a closed socket's connection
@@ -1210,7 +1210,7 @@ types, generated vectors and catalogue together.
       shell (its PID). `signout` "a signaling blip, then the session ends elsewhere" is
       `[secure]`: the kept terminal ends within seconds and no permit is asked for; it fails
       without the 401 case (review signaling-blip 1, E4). The `revoke` spec's second page, in a
-      blip when the machine is removed, asserts the same bound, but the agent's 4010 exit ends
+      blip when the machine is removed, asserts the same bound, but the engine's 4010 exit ends
       that connection before any check runs (about 300 ms, with or without the dashboard's
       machine check), so it guards the host, not the dashboard; the vitest `[secure]` test is
       the guard of the dashboard's check. The harness gains `stop control` and `start control`.

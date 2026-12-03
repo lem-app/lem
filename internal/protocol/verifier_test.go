@@ -252,7 +252,7 @@ func TestRevokeBetweenRequestAndAnswer(t *testing.T) {
 }
 
 // §10: policy.revoke closes a live lease (by jti, and by raised epoch) as
-// soon as the agent reports the change.
+// soon as the engine reports the change.
 func TestPolicyChangedClosesLeases(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

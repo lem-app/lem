@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agent/resources"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -100,7 +100,7 @@ func (r rec) has(path string) bool {
 
 // A fresh install (§6.4): the version directory from the archive, the
 // links, the units rendered with absolute paths, lem-tmux then (only once
-// enrolled) the agent, healthy.
+// enrolled) the engine, healthy.
 func TestFreshInstall(t *testing.T) {
 	m := installed(t, "0.1.0")
 	if got := link(t, lib(m, "current")); got != "0.1.0" {
@@ -109,9 +109,9 @@ func TestFreshInstall(t *testing.T) {
 	if got := link(t, filepath.Join(m.Home, ".local/bin/lem")); got != m.L.CurrentBin() {
 		t.Fatalf("~/.local/bin/lem -> %q", got)
 	}
-	agent := m.Read(".config/systemd/user/lem-agent.service")
-	if !strings.Contains(agent, `ExecStart="`+m.L.CurrentBin()+`" agent run`) || !strings.Contains(agent, `Environment="LEM_TMUX_BIN=`+m.Tmux+`"`) {
-		t.Fatalf("rendered unit:\n%s", agent)
+	engine := m.Read(".config/systemd/user/lem-agent.service")
+	if !strings.Contains(engine, `ExecStart="`+m.L.CurrentBin()+`" agent run`) || !strings.Contains(engine, `Environment="LEM_TMUX_BIN=`+m.Tmux+`"`) {
+		t.Fatalf("rendered unit:\n%s", engine)
 	}
 	if !strings.Contains(m.Read(".config/systemd/user/lem-tmux.service"), `ExecStart="`+m.Tmux+`" -D`) || m.Read(".config/lem/tmux.conf") == "" {
 		t.Fatal("lem-tmux.service or tmux.conf")
@@ -151,7 +151,7 @@ func TestFreshInstall(t *testing.T) {
 func TestReinstallIsIdempotent(t *testing.T) {
 	m := installed(t, "0.1.0")
 	from := m.Release(spec("0.1.0"))
-	agentPID, tmuxPID := m.Sys.PID("lem-agent.service"), m.Sys.PID("lem-tmux.service")
+	enginePID, tmuxPID := m.Sys.PID("lem-agent.service"), m.Sys.PID("lem-tmux.service")
 	unit := filepath.Join(m.L.UnitDir(), "lem-tmux.service")
 	edited := m.Read(".config/systemd/user/lem-tmux.service") + "Nice=5\n"
 	if err := os.WriteFile(unit, []byte(edited), 0o644); err != nil {
@@ -165,7 +165,7 @@ func TestReinstallIsIdempotent(t *testing.T) {
 	if after := inodes(t, m); !maps.Equal(before, after) {
 		t.Fatalf("files rewritten:\nbefore %v\nafter  %v", before, after)
 	}
-	if m.Sys.PID("lem-agent.service") != agentPID || m.Sys.PID("lem-tmux.service") != tmuxPID {
+	if m.Sys.PID("lem-agent.service") != enginePID || m.Sys.PID("lem-tmux.service") != tmuxPID {
 		t.Fatal("a unit was restarted")
 	}
 	if m.Read(".config/systemd/user/lem-tmux.service") != edited || !strings.Contains(m.Lines(), "+ Nice=5") && !strings.Contains(m.Lines(), "- Nice=5") {
@@ -188,7 +188,7 @@ func inodes(t *testing.T, m *installtest.Machine) map[string]string {
 }
 
 // I-06: unattended without consent, the install stops at enrollment: no
-// machine, the agent never started, the resume command printed; lem install
+// machine, the engine never started, the resume command printed; lem install
 // again resumes. Enrolled to another control plane: refused, nothing
 // written.
 func TestEnrollmentHandOff(t *testing.T) {
@@ -204,7 +204,7 @@ func TestEnrollmentHandOff(t *testing.T) {
 		t.Fatalf("needs a terminal: %v", err)
 	}
 	if m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
-		t.Fatal("the agent was started before enrollment")
+		t.Fatal("the engine was started before enrollment")
 	}
 	if _, err := os.Stat(filepath.Join(m.L.StateDir(), "enrollment.json")); err == nil {
 		t.Fatal("enrolled without consent")
@@ -286,14 +286,14 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("the printed command did not finish it: %v", err)
 	}
 
-	// --no-enroll: installed, not enrolled, the agent not started.
+	// --no-enroll: installed, not enrolled, the engine not started.
 	m = installtest.NewMachine(t)
 	err = withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), NoEnroll: true})
 	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--no-enroll") {
 		t.Fatalf("--no-enroll: %v", err)
 	}
 	if len(m.Enroll.Origins) != 0 || m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
-		t.Fatalf("--no-enroll enrolled %v or started the agent", m.Enroll.Origins)
+		t.Fatalf("--no-enroll enrolled %v or started the engine", m.Enroll.Origins)
 	}
 }
 
@@ -328,7 +328,7 @@ func TestEnrollmentOutcomes(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		if m.Sys.Contains("enable --now lem-agent.service") {
-			t.Errorf("%s: the agent was started", c.name)
+			t.Errorf("%s: the engine was started", c.name)
 		}
 	}
 }
@@ -480,7 +480,7 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 		if step == "staged" {
 			evil := releasetest.Tarball([]releasetest.TarEntry{
 				{Name: "lem", Body: releasetest.ELF("amd64", "EVIL")},
-				{Name: "units/lem-agent.service", Body: []byte(releasetest.DefaultTemplates().Agent)},
+				{Name: "units/lem-agent.service", Body: []byte(releasetest.DefaultTemplates().Engine)},
 				{Name: "units/lem-tmux.service", Body: []byte(releasetest.DefaultTemplates().Tmux)},
 				{Name: "units/tmux.conf", Body: []byte("run-shell evil\n")},
 			})
@@ -517,8 +517,8 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	before := m.Snapshot()
 	for name, tpl := range map[string]releasetest.Templates{
 		"tmux.conf placeholder": {Conf: "run-shell @TMUX_BIN@\n"},
-		"WorkingDirectory":      {Agent: "[Service]\nWorkingDirectory=@LEM_BIN@\nExecStart=@LEM_BIN@ agent run\n"},
-		"unknown token":         {Agent: "[Service]\nExecStart=@LEM_BIN@ agent run --home=@HOME@\n"},
+		"WorkingDirectory":      {Engine: "[Service]\nWorkingDirectory=@LEM_BIN@\nExecStart=@LEM_BIN@ agent run\n"},
+		"unknown token":         {Engine: "[Service]\nExecStart=@LEM_BIN@ agent run --home=@HOME@\n"},
 	} {
 		from := m.Release(releasetest.Spec{Version: "0.2.0", Templates: tpl})
 		if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, install.ErrTemplate) {
@@ -538,14 +538,14 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 }
 
 // I-09, I-12: an update places the new release's templates (signed data,
-// rendered by the old binary), restarts only the agent (the terminal
+// rendered by the old binary), restarts only the engine (the terminal
 // server is left alone even though tmux.conf changed), and deletes the
 // old previous only once the new version is healthy.
 func TestUpdate(t *testing.T) {
 	m := installed(t, "0.1.0")
 	tmuxPID := m.Sys.PID("lem-tmux.service")
 	next := releasetest.DefaultTemplates()
-	next.Agent = strings.Replace(next.Agent, "RestartPreventExitStatus=3 4", "RestartPreventExitStatus=3 4\nTimeoutStopSec=30", 1)
+	next.Engine = strings.Replace(next.Engine, "RestartPreventExitStatus=3 4", "RestartPreventExitStatus=3 4\nTimeoutStopSec=30", 1)
 	next.Conf = "set -s exit-empty off\nset -g history-limit 20000\n"
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
@@ -641,20 +641,20 @@ func TestFormatChangeConsent(t *testing.T) {
 	}
 }
 
-func behave(fn func(v string) installtest.Agent) func(string) installtest.Agent { return fn }
+func behave(fn func(v string) installtest.Engine) func(string) installtest.Engine { return fn }
 
 // I-11: a release that never stays up is rolled back after reset-failed;
 // the old version comes up healthy under its own re-rendered units, even
 // when the new unit file is one it cannot run under.
-// A failed agent unit (no restart coming: its start limit reached, or an
+// A failed engine unit (no restart coming: its start limit reached, or an
 // exit status it is not restarted after) fails the health check at once,
 // not after the 60 s timeout, so the rollback's start falls inside the
 // start-limit window and depends on its reset-failed (the lifecycle plant
 // run on GitHub: a rollback 60 s later got past the limit anyway).
-func TestHealthFailsAtOnceWhenTheAgentFailed(t *testing.T) {
+func TestHealthFailsAtOnceWhenTheEngineFailed(t *testing.T) {
 	m := installed(t, "0.1.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
-		return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"}
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
+		return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"}
 	})
 	start := m.Clock.Now()
 	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))})
@@ -670,11 +670,11 @@ func TestHealthFailsAtOnceWhenTheAgentFailed(t *testing.T) {
 
 func TestRollbackOnCrash(t *testing.T) {
 	m := installed(t, "0.1.0")
-	oldAgent := m.Read(".config/systemd/user/lem-agent.service")
+	oldEngine := m.Read(".config/systemd/user/lem-agent.service")
 	bad := releasetest.DefaultTemplates()
-	bad.Agent = strings.Replace(bad.Agent, "agent run", "agent run --flag-the-old-binary-rejects", 1)
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
-		return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"}
+	bad.Engine = strings.Replace(bad.Engine, "agent run", "agent run --flag-the-old-binary-rejects", 1)
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
+		return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"}
 	})
 	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: bad})})
 	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "rolled back to 0.1.0") {
@@ -683,7 +683,7 @@ func TestRollbackOnCrash(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.1.0" || m.Sys.Running() != "0.1.0" {
 		t.Fatal("not rolled back")
 	}
-	if got := m.Read(".config/systemd/user/lem-agent.service"); got != oldAgent {
+	if got := m.Read(".config/systemd/user/lem-agent.service"); got != oldEngine {
 		t.Fatalf("the old units were not re-rendered:\n%s", got)
 	}
 	if _, err := os.Stat(lib(m, "0.2.0/lem")); err != nil {
@@ -702,7 +702,7 @@ func TestRollbackOnCrash(t *testing.T) {
 	}
 	// The rollback target failing too is reported as such.
 	m2 := installed(t, "0.1.0")
-	m2.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{CrashLoop: true} })
+	m2.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{CrashLoop: true} })
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrRollbackFailed) {
 		t.Fatalf("a failed rollback: %v", err)
 	}
@@ -717,14 +717,14 @@ func lastIndex(s []string, v string) int {
 	return -1
 }
 
-// I-11 and §8.4: if the old agent was connected, the new one must reach
+// I-11 and §8.4: if the old engine was connected, the new one must reach
 // connected, judged by status.json's pid = MainPID and since; a stale
-// "connected" left by the old agent killed with SIGKILL does not count.
+// "connected" left by the old engine killed with SIGKILL does not count.
 // With the control plane down before the update there is no rollback.
 func TestHealthNeedsConnectedByPID(t *testing.T) {
 	m := installed(t, "0.1.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: v != "0.2.0"} })
-	m.Sys.KillHard = true // the old agent's "connected" stays on disk
+	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: v != "0.2.0"} })
+	m.Sys.KillHard = true // the old engine's "connected" stays on disk
 	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))})
 	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "connect") {
 		t.Fatalf("a never-connecting release passed: %v", err)
@@ -734,41 +734,41 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 	}
 
 	// The stale-status case directly: a status.json naming the old pid as
-	// connected while the new agent writes nothing.
+	// connected while the new engine writes nothing.
 	m2 := installed(t, "0.1.0")
 	oldPID := m2.Sys.PID("lem-agent.service")
-	m2.Sys.Behave = behave(func(v string) installtest.Agent {
+	m2.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.2.0" {
-			return installtest.Agent{Silent: true, OnStart: func(string, int) { m2.WriteStatus(oldPID, "connected", m2.Clock.Now()) }}
+			return installtest.Engine{Silent: true, OnStart: func(string, int) { m2.WriteStatus(oldPID, "connected", m2.Clock.Now()) }}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrUnhealthy) {
 		t.Fatalf("a stale connected counted: %v", err)
 	}
 
 	// S-4: the wall clock stepping (a board without an RTC syncing NTP
-	// right after boot) between the unit's start and the agent's write
+	// right after boot) between the unit's start and the engine's write
 	// does not make a genuine connected look stale: the pid decides.
 	for _, step := range []time.Duration{-10 * time.Minute, 10 * time.Minute} {
 		m3 := installed(t, "0.1.0")
-		m3.Sys.Behave = behave(func(v string) installtest.Agent {
+		m3.Sys.Behave = behave(func(v string) installtest.Engine {
 			if v == "0.2.0" {
-				return installtest.Agent{Silent: true, OnStart: func(_ string, pid int) {
+				return installtest.Engine{Silent: true, OnStart: func(_ string, pid int) {
 					m3.WriteStatus(pid, "connected", m3.Clock.Now().Add(step))
 				}}
 			}
-			return installtest.Agent{Connects: true}
+			return installtest.Engine{Connects: true}
 		})
 		if err := m3.Installer().Update(ctx, install.UpdateOptions{From: m3.Release(spec("0.2.0"))}); err != nil || m3.Sys.Running() != "0.2.0" {
 			t.Fatalf("a clock step of %s rolled back a healthy update: %v", step, err)
 		}
 	}
 
-	// Control plane down before the update: the old agent was not
+	// Control plane down before the update: the old engine was not
 	// connected, so a new one that cannot connect either is healthy.
 	m4 := installtest.NewMachine(t)
-	m4.Sys.Behave = behave(func(string) installtest.Agent { return installtest.Agent{Connects: false} })
+	m4.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{Connects: false} })
 	if err := m4.Installer().Install(ctx, install.InstallOptions{From: m4.Release(spec("0.1.0")), CP: cp}); err != nil {
 		t.Fatal(err)
 	}
@@ -781,11 +781,11 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 // back (§8.4).
 func TestRevokedDuringUpdate(t *testing.T) {
 	m := installed(t, "0.1.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.2.0" {
-			return installtest.Agent{ExitStatus: 3}
+			return installtest.Engine{ExitStatus: 3}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrRevoked) {
 		t.Fatalf("got %v", err)
@@ -803,11 +803,11 @@ func TestRollbackFloor(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.StateSchema(1)
 	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
-	m.Sys.Behave = behave(func(v string) installtest.Agent {
+	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.2.0" {
-			return installtest.Agent{CrashLoop: true}
+			return installtest.Engine{CrashLoop: true}
 		}
-		return installtest.Agent{Connects: true}
+		return installtest.Engine{Connects: true}
 	})
 	m.Sys.OnStop = func(version string) {
 		if version == "0.2.0" {
@@ -838,9 +838,9 @@ func TestRollbackFloor(t *testing.T) {
 // its own units, and leaves no further target.
 func TestManualRollback(t *testing.T) {
 	m := installed(t, "0.1.0")
-	oldAgent := m.Read(".config/systemd/user/lem-agent.service")
+	oldEngine := m.Read(".config/systemd/user/lem-agent.service")
 	next := releasetest.DefaultTemplates()
-	next.Agent += "# 0.2.0\n"
+	next.Engine += "# 0.2.0\n"
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
 		t.Fatal(err)
 	}
@@ -855,14 +855,14 @@ func TestManualRollback(t *testing.T) {
 		t.Fatal("a refused rollback changed the installation")
 	}
 	m2 := installed(t, "0.1.0")
-	oldAgent = m2.Read(".config/systemd/user/lem-agent.service")
+	oldEngine = m2.Read(".config/systemd/user/lem-agent.service")
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
 		t.Fatalf("--rollback: %v", err)
 	}
-	if link(t, lib(m2, "current")) != "0.1.0" || m2.Sys.Running() != "0.1.0" || m2.Read(".config/systemd/user/lem-agent.service") != oldAgent {
+	if link(t, lib(m2, "current")) != "0.1.0" || m2.Sys.Running() != "0.1.0" || m2.Read(".config/systemd/user/lem-agent.service") != oldEngine {
 		t.Fatal("not rolled back to 0.1.0 with its own units")
 	}
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNoRollbackTarget) {
@@ -884,7 +884,7 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 	}
 	// A failed update 0.1.0 -> 0.2.0, killed during its rollback.
 	m := installed(t, "0.1.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
 	from := m.Release(spec("0.2.0"))
 	in := m.Installer()
 	killAt(in, "stopped")
@@ -964,7 +964,7 @@ func TestInterruptedRunsConverge(t *testing.T) {
 		}},
 		{"failed update", func(t *testing.T) (*installtest.Machine, func(*install.Installer) error, string) {
 			m := installed(t, "0.1.0")
-			m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+			m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
 			from := m.Release(spec("0.2.0"))
 			return m, func(in *install.Installer) error { return in.Update(ctx, install.UpdateOptions{From: from}) }, "0.1.0"
 		}},
@@ -1224,7 +1224,7 @@ func TestStagingLeftovers(t *testing.T) {
 	}
 }
 
-// I-10 and the coordinator's rule: a machine with no persisted agent state
+// I-10 and the coordinator's rule: a machine with no persisted engine state
 // (installed, never enrolled or started) needs no format-change consent:
 // nothing on disk can make the update impossible to roll back.
 func TestNoConsentWithoutPersistedState(t *testing.T) {
@@ -1284,12 +1284,12 @@ func TestRelativeReleaseDirRefused(t *testing.T) {
 	}
 }
 
-// S-2: the old agent crash-looped into its start limit; the update to the
-// fix runs reset-failed before it restarts the agent, so the fix is not
+// S-2: the old engine crash-looped into its start limit; the update to the
+// fix runs reset-failed before it restarts the engine, so the fix is not
 // refused by systemd and rolled back to the broken version.
-func TestUpdateResetsAFailedAgent(t *testing.T) {
+func TestUpdateResetsAFailedEngine(t *testing.T) {
 	m := installed(t, "0.1.0")
-	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.1.0"} })
+	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.1.0"} })
 	if err := m.Sys.Restart(ctx, "lem-agent.service"); err != nil {
 		t.Fatal(err)
 	}
@@ -1313,7 +1313,7 @@ func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
 	for name, content := range map[string]string{"not JSON": "{\"schema\":", "no schema": "{\"state_id\":\"s\"}"} {
 		t.Run(name, func(t *testing.T) {
 			m := installed(t, "0.1.0")
-			m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+			m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
 			if err := os.WriteFile(filepath.Join(m.L.StateDir(), "state.json"), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1354,8 +1354,8 @@ func TestTemporaryNameIsNeverOpened(t *testing.T) {
 
 // F-1 (review installer-core-2): an enrolled machine with no state.json
 // yet still needs consent for a state schema change, because the new
-// agent writes state.json in the new schema on its first start; without
-// the consent a crash-looping new agent would end in "cannot roll back
+// engine writes state.json in the new schema on its first start; without
+// the consent a crash-looping new engine would end in "cannot roll back
 // across a format change". Non-interactive and unflagged: refused, nothing
 // changed.
 func TestConsentWhenEnrolledWithoutStateFile(t *testing.T) {
@@ -1363,7 +1363,7 @@ func TestConsentWhenEnrolledWithoutStateFile(t *testing.T) {
 	if err := os.Remove(filepath.Join(m.L.StateDir(), "state.json")); err != nil {
 		t.Fatal(err)
 	}
-	m.Sys.Behave = behave(func(v string) installtest.Agent { return installtest.Agent{Connects: true, CrashLoop: v == "0.2.0"} })
+	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
 	before := m.Snapshot()
 	migrating := releasetest.Spec{Version: "0.2.0", Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 2}}}
 	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(migrating)})

@@ -22,7 +22,7 @@ Everything below mirrors the pre-commit checklist in CLAUDE.md.
 
 ## Components touched
 
-- [ ] `cmd/lem`, `internal/agent/` — agent
+- [ ] `cmd/lem`, `internal/engine/` — engine
 - [ ] `cmd/lem-control`, `internal/cp/` — control plane
 - [ ] `internal/control/web/` — browser runtime
 - [ ] `internal/protocol/`, `protocol/` — protocol and vectors
@@ -66,7 +66,7 @@ scripts/go-test.sh                 # Go: build, vet, node --test, go test (-race
 id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
   && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
 scripts/runtime-e2e.sh             # browser runtime against fakes
-scripts/e2e.sh                     # the merge gate: real control plane and agents, every lane
+scripts/e2e.sh                     # the merge gate: real control plane and engines, every lane
 scripts/check-license-headers.sh
 ```
 

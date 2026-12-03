@@ -25,7 +25,7 @@
 //     same-site and cross-site (ADR-0003 §8.1), requires Origin to equal the
 //     public origin exactly on any method other than GET and HEAD
 //     (ADR-0002 §4, N-04), and then requires a live session;
-//   - an agent route (HandleAgent) is never cookie-authenticated and so is
+//   - an engine route (HandleEngine) is never cookie-authenticated and so is
 //     exempt from the Origin rule;
 //   - GET routes have no side effects beyond starting a sign-in.
 package server
@@ -99,7 +99,7 @@ type Options struct {
 	Timing *live.Timing
 	// Version is the version lem-control was built as (its -X main.version:
 	// "0.1.4" for the release v0.1.4, "dev" otherwise). A release's version
-	// is me.response's latest_agent_version (LatestAgentVersion).
+	// is me.response's latest_agent_version (LatestEngineVersion).
 	Version string
 }
 
@@ -107,13 +107,13 @@ type Options struct {
 // (scripts/release/package.sh), without its pre-release form.
 var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
-// LatestAgentVersion is the agent release the dashboard compares machines
+// LatestEngineVersion is the engine release the dashboard compares machines
 // with: "v" and the control plane's own version when it was built as a
 // release, "" for any other build (dev, untagged, a pre-release). A release
-// ships lem and lem-control at one version, so this version's agent is
+// ships lem and lem-control at one version, so this version's engine is
 // published by construction; `lem update` takes the latest release, which
 // is this one or newer. Nothing is fetched to learn it.
-func LatestAgentVersion(version string) string {
+func LatestEngineVersion(version string) string {
 	if !releaseVersion.MatchString(version) {
 		return ""
 	}
@@ -172,7 +172,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a := auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
-		LatestAgentVersion: LatestAgentVersion(o.Version),
+		LatestEngineVersion: LatestEngineVersion(o.Version),
 	})
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
@@ -273,9 +273,9 @@ func (c *Core) routes() {
 	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
 	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
 
-	c.HandleAgent("POST /v1/enrollments", c.Enroll.Start)
-	c.HandleAgent("POST /v1/enrollments/exchange", c.Enroll.Exchange)
-	c.HandleAgent("POST /v1/enrollments/confirm", c.Enroll.Confirm)
+	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)
+	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
+	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
 
 	// Anything else under an API prefix, a wrong method included, gets the
 	// problem body rather than the mux's plain-text 404 (review
@@ -432,8 +432,8 @@ func (c *Core) closeUpgrade(w http.ResponseWriter, r *http.Request, code int, re
 	_ = ws.Close()
 }
 
-// HandleAgent registers an agent route: no cookie, no Origin rule.
-func (c *Core) HandleAgent(pattern string, h http.HandlerFunc) {
+// HandleEngine registers an engine route: no cookie, no Origin rule.
+func (c *Core) HandleEngine(pattern string, h http.HandlerFunc) {
 	c.mux.HandleFunc(pattern, h)
 }
 

@@ -15,7 +15,7 @@
 
 // Package protocol holds the pure, I/O-free building blocks of ADR-0002
 // (identity, enrollment and connection permits) that the control plane and
-// the agent share: the signed byte layouts of §5, strict base64url, the SDP
+// the engine share: the signed byte layouts of §5, strict base64url, the SDP
 // fingerprint grammar, the human key fingerprint, strict Ed25519
 // verification, permits (§8), control-plane time and leases (§7.3, §10), and
 // the ADR-0004 §6.1 authorisation types with a Verifier that produces them.

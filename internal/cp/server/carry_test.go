@@ -52,7 +52,7 @@ func TestApproverWithoutEmail(t *testing.T) {
 		s.Mutate = func(_, c map[string]any) { delete(c, "email"); delete(c, "name") }
 	})
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	a := h.NewAgent("192.0.2.180")
+	a := h.NewEngine("192.0.2.180")
 	s := a.Start()
 	if r := b.Approve(s.UserCode, tenant, nil); r.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", r.Status, r.Body)
@@ -179,8 +179,8 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 func TestReplacementTakesNoAlias(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	c := cptest.Enroll(t, b, h.NewAgent("192.0.2.181"), nil)
-	s := h.NewAgent("192.0.2.182").Start()
+	c := cptest.Enroll(t, b, h.NewEngine("192.0.2.181"), nil)
+	s := h.NewEngine("192.0.2.182").Start()
 	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID, "alias": "x"}); r.Error() != "bad_request" {
 		t.Fatalf("alias with a replacement: %d %s", r.Status, r.Body)
 	}
@@ -190,8 +190,8 @@ func TestReplacementTakesNoAlias(t *testing.T) {
 func TestPruneEnrollments(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	cptest.Enroll(t, b, h.NewAgent("192.0.2.183"), nil)
-	h.NewAgent("192.0.2.184").Start()
+	cptest.Enroll(t, b, h.NewEngine("192.0.2.183"), nil)
+	h.NewEngine("192.0.2.184").Start()
 	ctx := context.Background()
 	if n, err := h.Core.DB.PruneEnrollments(ctx, h.Clock.Now()); err != nil || n != 0 {
 		t.Fatalf("pruned live rows: %d %v", n, err)

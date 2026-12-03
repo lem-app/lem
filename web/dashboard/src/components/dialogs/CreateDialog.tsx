@@ -79,7 +79,7 @@ export function CreateDialog({ close }: DialogProps<'create'>) {
         <Choice
           icon={Server}
           title="Connect a machine"
-          hint="Install the Lem agent on a Linux machine or a Mac."
+          hint="Install Lem Engine on a Linux machine or a Mac."
           onClick={() => {
             close();
             navigate('/enroll');

@@ -111,19 +111,19 @@ func platformStatus(l install.Layout) []string {
 	return install.DarwinReport(context.Background(), newSupervisor(execRunner{}, l), l)
 }
 
-// darwinStartHint is how to start the agent of a machine lem install set up,
+// darwinStartHint is how to start the engine of a machine lem install set up,
 // after lem enroll.
 func darwinStartHint(l install.Layout) (string, bool) {
-	p := filepath.Join(l.UnitDir(), install.AgentLabel+".plist")
+	p := filepath.Join(l.UnitDir(), install.EngineLabel+".plist")
 	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
-	return fmt.Sprintf("Start the agent: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
+	return fmt.Sprintf("Start Lem Engine: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
 }
 
 // selfBootout is stopRevokedJob's bootout on macOS (owner's checks
 // 2026-12-01, F9; ADR-0008 §12 Q4): launchd has no
-// RestartPreventExitStatus, so a revoked agent boots its own job out.
+// RestartPreventExitStatus, so a revoked engine boots its own job out.
 var selfBootout = bootOutJob
 
 // bootOutJob asks launchd to boot this process's own job out. bootout is

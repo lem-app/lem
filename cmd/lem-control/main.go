@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Command lem-control is Lem's control plane: OIDC sign-in, tenants,
-// device enrollment, permit signing, the agent control channel, browser
+// device enrollment, permit signing, the engine control channel, browser
 // signaling, TURN credentials, and the dashboard and resource-frame
 // runtime (internal/cp). It replaces BitBang's signaling server, whose
 // unauthenticated endpoints are gone.
@@ -135,7 +135,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 	sctx, scancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer scancel()
 	cancel()
-	core.Hub.Close() // agents get 4000 and reconnect to the next process
+	core.Hub.Close() // engines get 4000 and reconnect to the next process
 	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}

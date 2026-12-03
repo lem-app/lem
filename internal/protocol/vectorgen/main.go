@@ -472,8 +472,8 @@ func messageVectors(f *identityFile) error {
 	enrollmentID := "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN"
 
 	sign := func(m []byte) string { return hx(ed25519.Sign(deviceKey.priv, m)) }
-	agentCP := []string{"agent", "cp"}
-	agentBrowser := []string{"agent", "browser"}
+	engineCP := []string{"agent", "cp"}
+	engineBrowser := []string{"agent", "browser"}
 
 	confirm := func(id, decision, tenant, owner string) caseMessage {
 		fields := map[string]any{
@@ -483,7 +483,7 @@ func messageVectors(f *identityFile) error {
 		}
 		m := cat(dTag("lem-enroll-confirm-v1"), str16(cpOrigin), str16(enrollmentID), devPub,
 			enrollChallenge[:], str16(decision), str16(tenant), str16(owner))
-		return caseMessage{ID: id, Layout: "M_confirm", Roles: agentCP, Fields: fields, OK: true,
+		return caseMessage{ID: id, Layout: "M_confirm", Roles: engineCP, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}
 	auth := func(id string, kv uint32, token []byte) caseMessage {
@@ -493,7 +493,7 @@ func messageVectors(f *identityFile) error {
 		}
 		th := sha256.Sum256(token)
 		m := cat(dTag("lem-agent-auth-v1"), str16(cpOrigin), str16(machineID), u32(kv), authChallenge[:], th[:])
-		return caseMessage{ID: id, Layout: "M_auth", Roles: agentCP, Fields: fields, OK: true,
+		return caseMessage{ID: id, Layout: "M_auth", Roles: engineCP, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}
 	host := func(id, origin, c string, kv uint32, fp [32]byte) caseMessage {
@@ -503,7 +503,7 @@ func messageVectors(f *identityFile) error {
 		}
 		m := cat(dTag("lem-connect-host-v1"), str16(origin), str16(c), str16(machineID), u32(kv),
 			permitHash[:], []byte{0x01}, fp[:])
-		return caseMessage{ID: id, Layout: "M_host", Roles: agentBrowser, Fields: fields, OK: true,
+		return caseMessage{ID: id, Layout: "M_host", Roles: engineBrowser, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}
 	rejectCase := func(base caseMessage, id, field string, value any, note string) caseMessage {
@@ -1534,7 +1534,7 @@ func replayCases() []caseReplay {
 	}
 }
 
-// operationRequestCases: ForOperationRequest, where the agent hashes the
+// operationRequestCases: ForOperationRequest, where the engine hashes the
 // received request bytes, verifies the permit against that hash, and only
 // then parses the document strictly.
 func operationRequestCases() []casePermit {

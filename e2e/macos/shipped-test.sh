@@ -40,7 +40,7 @@
 # Steps: install.sh piped from curl -> lem install --no-enroll (exit 3, the
 # enrollment pending); the installed lem is the version, pins exactly the
 # key, carries no quarantine attribute, has the linker's ad-hoc signature and
-# runs; gg.lem.tmux runs, no agent plist; lem status; the update (and its
+# runs; gg.lem.tmux runs, no engine plist; lem status; the update (and its
 # rollback) or the checks; lem uninstall --yes, after which nothing of Lem's
 # but what uninstall keeps is left.
 #
@@ -134,7 +134,7 @@ check "lem has the Go linker's ad-hoc signature (adhoc, linker-signed), and it v
 echo "    spctl --assess (informational: it rejects ad-hoc code, and matters only for quarantined files): $(spctl --assess --type execute "$bin" 2>&1)"
 check "gg.lem.tmux is loaded and runs" bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.tmux)" "$(tmux_pid)"
 tpid="$(tmux_pid)"
-check "not enrolled: no agent plist, no agent job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
+check "not enrolled: no engine plist, no engine job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
 
 lem status >"$OUTD/status.log" 2>&1
 show "$OUTD/status.log"
@@ -155,7 +155,7 @@ if [ -n "$UMIRROR" ]; then
   check "lem update: exit 0, updated from $V to $U, current $U" bash -c '
     [ "$1" = 0 ] && grep -q "updated from $2 to $3" "$4" && [ "$(readlink "$5/current")" = "$3" ]' _ "$rc" "$V" "$U" "$OUTD/update.log" "$LIB"
   check "nothing under $LIB/$U carries com.apple.quarantine (Go's net/http sets none)" no_quarantine "$LIB/$U"
-  check "the update placed no agent plist (not enrolled) and left the terminal server alone" bash -c '
+  check "the update placed no engine plist (not enrolled) and left the terminal server alone" bash -c '
     [ ! -e "$1" ] && [ "$2" = "$3" ]' _ "$LA/gg.lem.agent.plist" "$(tmux_pid)" "$tpid"
   lem update --rollback </dev/null >"$OUTD/rollback.log" 2>&1
   rc=$?

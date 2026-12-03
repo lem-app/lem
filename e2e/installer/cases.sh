@@ -26,7 +26,7 @@
 #               R-05), its preconditions (root, no OpenSSL 3, FIPS), the
 #               minisign and wget paths, and truncation at every line (R-07)
 #   fresh       install.sh, then lem install, onto an enrolled machine:
-#               units, links, the agent healthy, nothing outside HOME (I-01)
+#               units, links, the engine healthy, nothing outside HOME (I-01)
 #   reinstall   the same version again: nothing restarted (I-03); a unit
 #               the user edited is kept; --enable-linger (I-05)
 #   chain       install over an older version, update with a changed unit
@@ -89,7 +89,7 @@ diag() {
     echo "--- the library"
     ls -la "$LIB" 2>&1
     cat "$LIB/install.json" 2>&1 | head -60
-    echo "--- the agent's state directory"
+    echo "--- the engine's state directory"
     ls -la "$H/.local/state/lem" 2>&1
     echo "--- journal of the user's processes (last 150 lines)"
     journalctl --no-pager _UID="$UIDN" -n 150 2>&1
@@ -117,9 +117,9 @@ as_user_stdin() { su -l "$U" -c "$(printf '%q ' "$@")" >"$OUT" 2>&1; }
 said() { grep -qF -- "$1" "$OUT"; }
 show() { su -l "$U" -c "systemctl --user show $1 --property=$2 --value" </dev/null 2>/dev/null; }
 # As the user: root in the container has no CAP_SYS_PTRACE, so it cannot read
-# another user's /proc/PID/exe (the first GitHub run's "agent active" failures).
+# another user's /proc/PID/exe (the first GitHub run's "engine active" failures).
 exe_of() { runuser -u "$U" -- readlink "/proc/$1/exe" 2>/dev/null; }
-agent_pid() { show lem-agent.service MainPID; }
+engine_pid() { show lem-agent.service MainPID; }
 tmux_pid() { show lem-tmux.service MainPID; }
 home_list() { find "$H" -printf '%P %y\n' | LC_ALL=C sort; }
 # Everything the user owns outside HOME and the user manager's runtime
@@ -143,10 +143,10 @@ tree_sum() { # a digest of the installation: library, units, config
 }
 current() { readlink "$LIB/current" 2>/dev/null; }
 previous() { readlink "$LIB/previous" 2>/dev/null; }
-agent_on() { # VERSION: active, its MainPID's executable inside VERSION/
+engine_on() { # VERSION: active, its MainPID's executable inside VERSION/
   local pid
   [ "$(show lem-agent.service ActiveState)" = active ] || return 1
-  pid="$(agent_pid)"
+  pid="$(engine_pid)"
   [ "${pid:-0}" -gt 0 ] && case "$(exe_of "$pid")" in "$LIB/$1/lem") return 0 ;; esac
   return 1
 }
@@ -304,7 +304,7 @@ fi
 check "fresh: install.sh verified the release before the hand-over" said "verified release 0.1.0 (2025-11-29), signed by key 2D44DC0FC8A4922B"
 check "fresh: current -> 0.1.0, no previous" test "$(current)" = 0.1.0 -a -z "$(previous)"
 check "fresh: lem-tmux.service active" test "$(show lem-tmux.service ActiveState)" = active
-check "fresh: lem-agent.service active, running $LIB/0.1.0/lem" agent_on 0.1.0
+check "fresh: lem-agent.service active, running $LIB/0.1.0/lem" engine_on 0.1.0
 check "fresh: ~/.local/bin/lem -> current/lem, which says it is 0.1.0 and a test build" bash -c \
   "test \"\$(readlink $H/.local/bin/lem)\" = $LIB/current/lem && su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'lem 0.1.0' &&
    su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'TEST BUILD'"
@@ -315,8 +315,8 @@ check "fresh: the units are rendered with absolute paths (lem, tmux)" bash -c \
 check "fresh: the staging directory is gone" bash -c "! ls -d $LIB/.staging-* 2>/dev/null"
 check "fresh: the library is 0700" test "$(stat -c %a "$LIB")" = 700
 check "fresh: linger was not enabled without consent (I-05)" bash -c "test ! -e /var/lib/systemd/linger/$U && grep -q 'Linger left off' $OUT"
-pid="$(agent_pid)"
-check "fresh: the agent runs with NoNewPrivs (S-04)" grep -qx $'NoNewPrivs:\t1' "/proc/$pid/status"
+pid="$(engine_pid)"
+check "fresh: the engine runs with NoNewPrivs (S-04)" grep -qx $'NoNewPrivs:\t1' "/proc/$pid/status"
 check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: nothing outside HOME changed (I-01)" test "$(outside)" = "$base_outside"
@@ -326,14 +326,14 @@ check "fresh: ~/.tmux.conf was not read: the server runs Lem's config (S-08)" ba
 
 # ==== reinstall ===================================================================================
 echo "==> reinstall"
-a0="$(agent_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"
+a0="$(engine_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "reinstall: lem install of the same version"; else bad "reinstall: lem install of the same version"; dump; fi
-check "reinstall: nothing restarted, nothing rewritten (I-03)" test "$(agent_pid)" = "$a0" -a "$(tmux_pid)" = "$t0" -a "$(tree_sum)" = "$s0"
-# S-2 (review installer-core-1): an agent that crash-looped into its start
+check "reinstall: nothing restarted, nothing rewritten (I-03)" test "$(engine_pid)" = "$a0" -a "$(tmux_pid)" = "$t0" -a "$(tree_sum)" = "$s0"
+# S-2 (review installer-core-1): an engine that crash-looped into its start
 # limit before the user runs lem install again recovers. Not a test of
 # reset-failed: `systemctl --user enable --now` reloads the manager first,
 # and a reload rebuilds every unit with fresh start-limit counters
-# (systemd 249 and 252; notes §P). The agent is made to crash by a broken
+# (systemd 249 and 252; notes §P). The engine is made to crash by a broken
 # enrollment.json, then the file is put back. The copy is root's (no -p):
 # a file of the user's outside HOME would break I-01's whole-run check.
 ENR="$H/.local/state/lem/enrollment.json"
@@ -341,13 +341,13 @@ cp "$ENR" /var/tmp/lemt-enrollment.json
 su -l "$U" -c "printf '{}\n' >$ENR" </dev/null
 su -l "$U" -c 'systemctl --user restart lem-agent.service' </dev/null 2>/dev/null
 for _ in $(seq 1 60); do [ "$(show lem-agent.service ActiveState)" = failed ] && break; sleep 1; done
-check "reinstall: the broken agent crash-looped into its start limit [$(show lem-agent.service ActiveState), restarts=$(show lem-agent.service NRestarts)]" \
+check "reinstall: the broken engine crash-looped into its start limit [$(show lem-agent.service ActiveState), restarts=$(show lem-agent.service NRestarts)]" \
   test "$(show lem-agent.service ActiveState)" = failed
 cat /var/tmp/lemt-enrollment.json >"$ENR" && rm -f /var/tmp/lemt-enrollment.json
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then
-  check "reinstall: an agent failed at its start limit is started again (S-2)" agent_on 0.1.0
+  check "reinstall: an engine failed at its start limit is started again (S-2)" engine_on 0.1.0
 else
-  bad "reinstall: an agent failed at its start limit is started again (S-2)"
+  bad "reinstall: an engine failed at its start limit is started again (S-2)"
   dump 20
 fi
 cp "$UNITS/lem-tmux.service" /var/tmp/lem-tmux.orig
@@ -372,20 +372,20 @@ t0="$(tmux_pid)"
 alive() { kill -0 "$shell_pid" 2>/dev/null && [ "$(tmux_pid)" = "$t0" ]; }
 
 if as_user env LEM_DOWNLOAD_URL="$URL/v0.2.0" sh "$REL/install.sh"; then ok "chain: install.sh over 0.1.0 installs 0.2.0 (an update, D1)"; else bad "chain: install.sh over 0.1.0 installs 0.2.0"; dump 30; fi
-check "chain: current 0.2.0, previous 0.1.0, the agent healthy on 0.2.0" bash -c \
-  "test \"\$(readlink $LIB/current)\" = 0.2.0 -a \"\$(readlink $LIB/previous)\" = 0.1.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
+check "chain: current 0.2.0, previous 0.1.0, the engine healthy on 0.2.0" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.2.0 -a \"\$(readlink $LIB/previous)\" = 0.1.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
 check "chain: the shell and the terminal server survived (I-12)" alive
 
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.3.0"; then ok "chain: lem update to 0.3.0"; else bad "chain: lem update to 0.3.0"; dump 30; fi
-check "chain: 0.3.0's changed agent unit is placed (I-09)" grep -q 'this release changed its agent unit' "$UNITS/lem-agent.service"
+check "chain: 0.3.0's changed engine unit is placed (I-09)" grep -q 'this release changed its engine unit' "$UNITS/lem-agent.service"
 check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health check" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
-check "chain: the agent healthy on 0.3.0" agent_on 0.3.0
+check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
 check "chain: the shell survived (I-12)" alive
 
 if as_user "$H/.local/bin/lem" update --rollback; then ok "chain: lem update --rollback"; else bad "chain: lem update --rollback"; dump 30; fi
-check "chain: rolled back: current 0.2.0, the agent healthy on 0.2.0" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
-check "chain: the rollback re-rendered 0.2.0's units over 0.3.0's" bash -c "! grep -q 'this release changed its agent unit' $UNITS/lem-agent.service"
+check "chain: rolled back: current 0.2.0, the engine healthy on 0.2.0" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
+check "chain: the rollback re-rendered 0.2.0's units over 0.3.0's" bash -c "! grep -q 'this release changed its engine unit' $UNITS/lem-agent.service"
 check "chain: 0.3.0 is kept, marked failed" bash -c "test -x $LIB/0.3.0/lem && grep -A1 '\"0.3.0\"' $LIB/install.json | grep -q '\"failed\": true'"
 check "chain: the shell survived (I-12)" alive
 
@@ -404,22 +404,22 @@ else
 fi
 check "chain: ... within the start-limit window, not after the 60 s health timeout ($((SECONDS - crash_start)) s)" \
   test "$((SECONDS - crash_start))" -lt 50
-check "chain: after the crash, current 0.2.0 and the old agent healthy" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" agent_on 0.2.0
+check "chain: after the crash, current 0.2.0 and the old engine healthy" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
 check "chain: lem status reports the failed update" bash -c \
   "su -l $U -c '~/.local/bin/lem status' </dev/null | grep -q 'update to 0.4.0 failed'"
 check "chain: the shell survived the crash and the rollback (I-12)" alive
 
-s0="$(tree_sum)" a0="$(agent_pid)"
+s0="$(tree_sum)" a0="$(engine_pid)"
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0"; then bad "chain: an older release is refused (I-08)"; else check "chain: an older release is refused (I-08)" said "older"; fi
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0" --allow-downgrade; then bad "chain: --allow-downgrade without a terminal is refused (I-08)"; else ok "chain: --allow-downgrade without a terminal is refused (I-08)"; fi
-check "chain: the refusals changed nothing" test "$(tree_sum)" = "$s0" -a "$(agent_pid)" = "$a0"
+check "chain: the refusals changed nothing" test "$(tree_sum)" = "$s0" -a "$(engine_pid)" = "$a0"
 
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.5.0-format"; then
   bad "chain: a format change without consent is refused (I-10)"
 else
   check "chain: a format change without consent is refused (I-10)" said "persisted format"
 fi
-check "chain: ... before anything changed" test "$(tree_sum)" = "$s0" -a "$(agent_pid)" = "$a0"
+check "chain: ... before anything changed" test "$(tree_sum)" = "$s0" -a "$(engine_pid)" = "$a0"
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.5.0-format" --accept-format-change; then
   bad "chain: the migrating 0.5.0 crashes and cannot be rolled back"
 else
@@ -444,7 +444,7 @@ for _ in $(seq 1 60); do case "$(s05)" in failed\ *) break ;; esac; sleep 1; don
 first="$(s05)"
 sleep 6
 second="$(s05)"
-check "chain: the crash-looping agent stops at its start limit and stays stopped (S-05) [$first, then $second]" \
+check "chain: the crash-looping engine stops at its start limit and stays stopped (S-05) [$first, then $second]" \
   bash -c "case '$first' in failed\ *) test '$second' = '$first' ;; *) false ;; esac"
 check "chain: the shell survived (I-12)" alive
 
@@ -460,7 +460,7 @@ check "uninstall: the canaries survive (I-04)" bash -c \
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
 check "uninstall: linger disabled, as Lem had enabled it (I-05)" test ! -e "/var/lib/systemd/linger/$U"
 left="$(comm -13 <(echo "$base_home") <(home_list) | grep -v '^\.local/state/lem/' || true)"
-check "uninstall: nothing of Lem is left in HOME (only the agent's state)" test -z "$left"
+check "uninstall: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
 [ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
 gone="$(comm -23 <(echo "$base_home") <(home_list) || true)"
 check "uninstall: nothing that was there before the install is gone" test -z "$gone"
@@ -541,7 +541,7 @@ case_onecommand() {
   resume="$(sed -n 's|^    \(/.*/lem install --from /.*\)$|\1|p' "$OUT" | head -n 1)"
   check "one command: without a terminal, installed and waiting, exit 3, not a failure (rc $rc)" bash -c \
     "test $rc = 3 && grep -qF 'Lem is installed. One step is left' $OUT && grep -qF 'one step is left, the command printed above' $OUT && ! grep -q 'failed (status' $OUT"
-  check "one command: ... the agent is not started before enrollment" test "$(show lem-agent.service ActiveState)" != active
+  check "one command: ... the engine is not started before enrollment" test "$(show lem-agent.service ActiveState)" != active
   check "one command: ... the printed command is absolute, names this staging directory and the --cp ($resume)" bash -c '
     case "$1" in "$2/current/lem install --from $2/.staging-"*" --cp $3") d="${1#* --from }"; test -d "${d%% --cp *}" ;; *) false ;; esac' _ "$resume" "$LIB" "$cpo"
 
@@ -562,7 +562,7 @@ case_onecommand() {
     "test $rc != 0 && test \"\$(grep -c 'enroll decision reject' $LOG)\" = $((rej0 + 1)) && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $acc0 && test ! -e $H/.local/state/lem/enrollment.json"
 
   # (c) The printed command, pasted verbatim at a terminal: enrols (yes
-  # typed), starts the agent, asks about linger (answered no here),
+  # typed), starts the engine, asks about linger (answered no here),
   # finishes the install.
   if [ -n "$resume" ] && on_tty "$resume" "$CONSENT" yes "$LINGER" n; then
     ok "one command: the printed command, pasted at a terminal, finishes the install"
@@ -570,9 +570,9 @@ case_onecommand() {
     bad "one command: the printed command, pasted at a terminal, finishes the install"
     dump 30
   fi
-  check "one command: ... enrolled to the harness control plane, accepted on the terminal, agent running 0.1.0" bash -c \
+  check "one command: ... enrolled to the harness control plane, accepted on the terminal, engine running 0.1.0" bash -c \
     "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
-  check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
+  check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
   check "one command: ... the linger question came after yes on the same terminal; answered no, linger stays off" bash -c \
     "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
   check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
@@ -591,9 +591,9 @@ case_onecommand() {
   fi
   check "one command: ... the code and the approver were shown on the terminal, and it says Lem is running" bash -c \
     "grep -q 'BCDF-GHJK\|BCDFGHJK' $OUT && grep -qF 'approver@lem-installer-test.invalid' $OUT && grep -qF 'Lem 0.1.0 is installed and running' $OUT"
-  check "one command: ... accepted once more, agent running" bash -c \
+  check "one command: ... accepted once more, engine running" bash -c \
     "test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2))"
-  check "one command: ... the agent runs 0.1.0" agent_on 0.1.0
+  check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
   check "one command: ... the linger question, answered with Enter: linger on, recorded as Lem's" bash -c \
     "grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U && grep -q '\"linger_enabled_by_lem\": true' $LIB/install.json"
   check "one command: ... the consent question names the control plane" bash -c "grep -qF '$CONSENT $cpo:' $OUT"

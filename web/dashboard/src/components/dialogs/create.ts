@@ -17,7 +17,7 @@
  * Creating a terminal or connecting an app (operations terminal.create and
  * app.create), for the dialogs that do it: the operation runs to its final
  * result, then the machine's list is read until it shows the new resource
- * (awaitInventory: the agent reports it a moment after the result), and the
+ * (awaitInventory: the engine reports it a moment after the result), and the
  * shared inventory is refreshed with it.
  *
  * A port served by another user's program is not an error but a question
@@ -37,7 +37,7 @@ import { useInventory } from '@/lib/inventory';
 export type CreateOutcome =
   | { kind: 'created'; item: InventoryItem }
   | { kind: 'approval'; listener: ListenerApproval }
-  /** code: the agent's, when it refused the operation (name_taken, say). */
+  /** code: the engine's, when it refused the operation (name_taken, say). */
   | { kind: 'error'; message: string; code?: OpError['code'] };
 
 export interface CreateDeps {

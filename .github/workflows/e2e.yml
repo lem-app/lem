@@ -109,7 +109,7 @@ jobs:
       - name: The clean script's guards (scripts/e2e-clean-test.sh)
         run: ./scripts/e2e-clean-test.sh
 
-      # On failure only: compose logs, the agents', enrolment and DNS logs,
+      # On failure only: compose logs, the engines', enrolment and DNS logs,
       # each phase's output, and Playwright's traces and screenshots.
       - name: Upload logs
         if: failure()

@@ -711,9 +711,9 @@ type Machine struct {
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
 	LastSeenAt            *time.Time
-	// AgentVersion is the agent_version of the machine's last hello
+	// EngineVersion is the agent_version of the machine's last hello
 	// (printable ASCII, at most 64 bytes): display text only. "" before one.
-	AgentVersion string
+	EngineVersion string
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
@@ -727,7 +727,7 @@ func scanMachine(row rowScanner) (Machine, error) {
 	var revoked, seen sql.NullInt64
 	err := row.Scan(&m.ID, &m.TenantID, &m.OwnerUserID, &m.Alias, &m.PublicKey, &m.KeyVersion, &m.Status,
 		&m.PolicyEpoch, &m.ContinuityCurHash, &m.ContinuityPendingHash, &m.EnrollmentID, &enrolled, &revoked, &seen,
-		&m.AgentVersion)
+		&m.EngineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, ErrNotFound
 	}
@@ -739,7 +739,7 @@ func scanMachine(row rowScanner) (Machine, error) {
 }
 
 // MachineDirectory looks machines up; the next task's control channel
-// authenticates an agent through it (ADR-0002 §7.1: by machine_id, then
+// authenticates an engine through it (ADR-0002 §7.1: by machine_id, then
 // the signature with the current key).
 type MachineDirectory interface {
 	MachineByID(ctx context.Context, id string) (Machine, error)
@@ -920,7 +920,7 @@ type Enrollment struct {
 	EnrollChallenge   []byte
 	HintHostname      string
 	HintOS            string
-	HintAgentVersion  string
+	HintEngineVersion string
 	StartIP           string
 	StartNet          string
 	Status            string
@@ -946,7 +946,7 @@ func scanEnrollment(row *sql.Row) (Enrollment, error) {
 	var interval, created, expires int64
 	var lastPoll, approved, consumed sql.NullInt64
 	err := row.Scan(&e.ID, &e.DeviceCodeHash, &e.UserCodeHash, &e.DevicePub, &e.EnrollChallenge,
-		&e.HintHostname, &e.HintOS, &e.HintAgentVersion, &e.StartIP, &e.StartNet, &e.Status, &e.TenantID,
+		&e.HintHostname, &e.HintOS, &e.HintEngineVersion, &e.StartIP, &e.StartNet, &e.Status, &e.TenantID,
 		&e.ApproverUserID, &e.Alias, &e.ReplacesMachineID, &interval, &lastPoll, &created, &expires,
 		&approved, &consumed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -995,7 +995,7 @@ func (d *DB) CreateEnrollment(ctx context.Context, e Enrollment, maxPending int,
 			 hint_agent_version, start_ip, start_net, status, poll_interval, created_at, expires_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
 			e.ID, e.DeviceCodeHash, e.UserCodeHash, e.DevicePub, e.EnrollChallenge, e.HintHostname,
-			e.HintOS, e.HintAgentVersion, e.StartIP, e.StartNet, int64(e.PollInterval/time.Second), unix(e.CreatedAt),
+			e.HintOS, e.HintEngineVersion, e.StartIP, e.StartNet, int64(e.PollInterval/time.Second), unix(e.CreatedAt),
 			unix(e.ExpiresAt)); err != nil {
 			return err
 		}
@@ -1035,7 +1035,7 @@ func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error)
 }
 
 // RecordPoll stores the time of an exchange poll and the interval the
-// agent must now keep.
+// engine must now keep.
 func (d *DB) RecordPoll(ctx context.Context, id string, now time.Time, interval time.Duration) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE enrollments SET last_poll_at = ?, poll_interval = ? WHERE id = ?`,
 		unix(now), int64(interval/time.Second), id)
@@ -1096,7 +1096,7 @@ var consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'co
 type Confirmation struct {
 	EnrollmentID   string
 	NewMachineID   string // used when the enrollment replaces nothing
-	ContinuityHash []byte // hash of the continuity token returned to the agent
+	ContinuityHash []byte // hash of the continuity token returned to the engine
 	Now            time.Time
 }
 

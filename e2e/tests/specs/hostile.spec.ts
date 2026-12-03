@@ -14,9 +14,9 @@
 // Public License for more details.
 
 // A hostile app against the real control plane (serve.go), the real
-// worker and frames, and the real agent (ADR-0003 §7, §11.1). Evaluating in
+// worker and frames, and the real engine (ADR-0003 §7, §11.1). Evaluating in
 // the content frame is acting as the app's own script. What reached the
-// app is the test app's own record (/_seen); what the agent admitted is its
+// app is the test app's own record (/_seen); what the engine admitted is its
 // log.
 
 import type { Frame, Page } from '@playwright/test';
@@ -342,7 +342,7 @@ test('the shim enters apps with a strict CSP (nonce, self), and frame-busting he
   expect((await at('/xfo')).shim).toBe('BitBangWebSocket');
 });
 
-test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or overridden one is refused by the agent', async ({ page }) => {
+test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or overridden one is refused by the engine', async ({ page }) => {
   await signIn(page);
   const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
@@ -354,10 +354,10 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
     await fetch('/whoami?origin-get');
     return post.status;
   });
-  expect(status, `${SECURE} the agent refused the app's own POST`).toBe(200);
+  expect(status, `${SECURE} the engine refused the app's own POST`).toBe(200);
   const got = await seen(a1, t0);
   const post = got.find((s) => s.query === 'origin' && s.path === '/post-target');
-  expect(post?.origin, `${SECURE} the agent did not rewrite the app's own Origin`).toBe('http://127.0.0.1:8080');
+  expect(post?.origin, `${SECURE} the engine did not rewrite the app's own Origin`).toBe('http://127.0.0.1:8080');
   expect(post?.referer ?? '', SECURE).toMatch(/^http:\/\/127\.0\.0\.1:8080\//);
   expect(got.find((s) => s.query === 'origin-get')?.origin, 'a GET carries no Origin').toBe('');
   const ws = await a1.evaluate(

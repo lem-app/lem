@@ -99,12 +99,12 @@ With your own CA add `--ca-file ca.pem`, which `lem install` accepts only togeth
 machine already enrolled to your control plane stays there when `lem install` runs again without
 `--cp` (an existing enrollment wins; a different `--cp` is refused). A fork whose default is its
 own control plane changes the one constant `DefaultCPOrigin` in
-`internal/agent/enroll/enroll.go`.
+`internal/engine/enroll/enroll.go`.
 
 ## What is not covered
 
 - A port other than 443 for the dashboard (ADR-0006 R-7, the `selfhost` lane: not built).
 - A LAN-only install with your own CA: lego needs a public ACME server. Put your own certificate
   and key in `/var/lib/lem/lego/certificates/cp.crt`, `cp.key` (0600, owner 64101) and `turn.crt`,
-  `turn.key` (0600, owner 64534), skip `lem-renew`, and give the agents `LEM_CA_FILE`.
+  `turn.key` (0600, owner 64534), skip `lem-renew`, and give the engines `LEM_CA_FILE`.
 - "Upstream domains blocked" (P7's gate, ADR-0006 §8.2): the lab instance's measurement.

@@ -745,7 +745,7 @@ func checkFormat(format, s string) error {
 // separators, invisible characters (soft hyphen, zero-width space, joiners
 // and the word joiner, invisible operators, the Mongolian vowel separator,
 // the BOM, tag characters) and noncharacters. Display text from the CP is
-// printed by the agent and shown by the dashboard, and approver names are
+// printed by the engine and shown by the dashboard, and approver names are
 // a spoofing surface; none of these belong in it (ADR-0002 R2-2). The cost:
 // emoji sequences built with the zero-width joiner or tag characters are
 // refused.

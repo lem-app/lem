@@ -40,7 +40,7 @@ func newHost() install.Host { return install.ProcHost{} }
 // lines).
 func platformStatus(install.Layout) []string { return nil }
 
-// selfBootout is nil: systemd needs nothing, the agent unit has
+// selfBootout is nil: systemd needs nothing, the engine unit has
 // RestartPreventExitStatus=3 (stopRevokedJob).
 var selfBootout func(label string, stderr io.Writer) error
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Go gate for the module at the repository root (the agent and control plane
+# Go gate for the module at the repository root (the engine and control plane
 # forked from BitBang; see docs/fork/UPSTREAM.md).
 #
 # The job runs scripts/go-test.sh, the same command contributors run

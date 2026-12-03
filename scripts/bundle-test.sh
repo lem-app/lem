@@ -669,7 +669,7 @@ verdict() {
 
 say "the machines enrol; the main probe run"
 check_images machines
-"${WORLDC[@]}" --profile machines up --detach --quiet-pull a-tmux a-agent a-app b-tmux b-agent b-app
+"${WORLDC[@]}" --profile machines up --detach --quiet-pull a-tmux a-engine a-app b-tmux b-engine b-app
 MAIN='^(TestSignIn|TestEnrollmentAndMachinesOnline|TestTerminals|TestBundleTLS|TestBundleHeaders|TestBundleSignUp|TestBundleRelayDeniesInward)$'
 probe main -- -test.run "$MAIN" || fail "the main probe run (probe-main.log)"
 grep -E -- '--- (PASS|FAIL|SKIP)' "$OUT/probe-main.log" | sed 's/^/    /'

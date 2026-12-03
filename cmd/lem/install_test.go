@@ -28,8 +28,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lem-app/lem/internal/agent/devstate"
-	"github.com/lem-app/lem/internal/agent/enroll"
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -203,7 +203,7 @@ func TestInstallDeclinedEnrollment(t *testing.T) {
 // ADR-0005 §8.3: given a newer enrollment.json, lem agent run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.
-func TestAgentRunExits4OnANewerEnrollment(t *testing.T) {
+func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestAgentRunExits4OnANewerEnrollment(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "state.json")); err == nil {
 		t.Fatal("state.json was created")
 	}
-	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "newer agent") {
+	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "newer engine") {
 		t.Fatalf("status: %d %q", code, out)
 	}
 }

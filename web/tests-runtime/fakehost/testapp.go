@@ -159,7 +159,7 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // "alt" the alternate screen with no mouse tracking, as tmux's attach client
 // shows a shell. Every input is logged, so a terminal that answered a title
 // report would show it; a mouse report is logged and not echoed. A scroll
-// (tag 5, what the agent hands tmux) is logged as "scroll".
+// (tag 5, what the engine hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
 	s.send(id, 0, append([]byte{1}, text...))
 }
@@ -342,7 +342,7 @@ func main() {
 	log.Fatal(http.ListenAndServe(":8091", mux))
 }
 
-// The agent's Origin rule (the coordinator's ruling on ADR-0003 §6.2): the
+// The engine's Origin rule (the coordinator's ruling on ADR-0003 §6.2): the
 // resource's own origin, computed from the permit's user and the machine,
 // is rewritten to the upstream's; an unsafe request or WebSocket open whose
 // Origin is present and anything else ("null" included) is refused. A

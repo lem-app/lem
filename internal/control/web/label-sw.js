@@ -15,7 +15,7 @@
  *   - §6.2 (as amended) an unattributed frame navigation is GET only, with
  *     no cookies and no Origin, and its Set-Cookie is not kept; an
  *     attributed unsafe request carries the page's real origin (set by the
- *     connection frame), which the agent rewrites to the upstream's;
+ *     connection frame), which the engine rewrites to the upstream's;
  *   - §6.3 the keepalive is carried;
  *   - §6.4 a cross-origin Location becomes an "open in a new tab" page, and a
  *     Location naming the upstream's literal address becomes a path;
@@ -1087,7 +1087,7 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
-    // A same-origin referrer goes on as Referer, which the agent rewrites to
+    // A same-origin referrer goes on as Referer, which the engine rewrites to
     // the upstream's origin; any other is dropped (the app's pages carry
     // Referrer-Policy: same-origin anyway).
     try {

@@ -87,7 +87,7 @@
  *   - in the normal screen, the same WheelEvent: xterm's own scrollback;
  *   - otherwise, in the alternate screen with no tracking: that is tmux's,
  *     and a wheel there would be cursor keys (shell history), so the step
- *     goes to the agent as a scroll (tag 5), and tmux scrolls the pane's own
+ *     goes to the engine as a scroll (tag 5), and tmux scrolls the pane's own
  *     history in copy mode (or sends a full-screen program cursor keys).
  *     Steps are sent at most every 50 ms; typed input first returns tmux to
  *     the live screen (a scroll of 0), as xterm's scrollOnUserInput would.
@@ -246,7 +246,7 @@ export function releaseVelocity(samples, now) {
 
 /**
  * Where a drag step goes: 'wheel' (xterm's: the program's mouse report, or
- * xterm's own scrollback) or 'tmux' (the agent scrolls the pane's history:
+ * xterm's own scrollback) or 'tmux' (the engine scrolls the pane's history:
  * tmux's alternate screen, nothing tracking the mouse).
  */
 export function dragRoute(mouseTrackingMode, bufferType) {

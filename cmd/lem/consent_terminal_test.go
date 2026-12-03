@@ -36,8 +36,8 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/lem-app/lem/internal/agent/devstate"
-	"github.com/lem-app/lem/internal/agent/tlstrust"
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -497,7 +497,7 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 }
 
 // After lem enroll, the next step works verbatim: on an installed machine
-// (its agent unit is in place), start that unit.
+// (its engine unit is in place), start that unit.
 func TestAfterEnrollHint(t *testing.T) {
 	home := t.TempDir()
 	l := install.LayoutFrom(map[string]string{"HOME": home})
@@ -510,7 +510,7 @@ func TestAfterEnrollHint(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(l.UnitDir(), "lem-agent.service"), []byte("[Unit]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if h := afterEnrollHint(l); h != "Start the agent: systemctl --user enable --now lem-agent.service" {
+	if h := afterEnrollHint(l); h != "Start Lem Engine: systemctl --user enable --now lem-agent.service" {
 		t.Fatalf("installed: %q", h)
 	}
 }

@@ -47,19 +47,19 @@ func init() {
 	}
 }
 
-// Agent is how a fake agent of one version behaves once started.
-type Agent struct {
+// Engine is how a fake engine of one version behaves once started.
+type Engine struct {
 	Connects   bool // writes a connected status.json with its pid
 	Silent     bool // writes no status.json at all
 	CrashLoop  bool // never stays up
 	ExitStatus int  // exits at once with this status (3: revoked)
-	// BootsOut (Launchd only, with ExitStatus): the agent boots its own
-	// job out as it exits, as a revoked agent does (F9): no row is left.
+	// BootsOut (Launchd only, with ExitStatus): the engine boots its own
+	// job out as it exits, as a revoked engine does (F9): no row is left.
 	BootsOut bool
 	// OnStart runs when it starts, with the state directory and its pid
 	// (to migrate files, or plant a status).
 	OnStart func(state string, pid int)
-	// RespawnEvery (Launchd only): the agent exits and KeepAlive respawns
+	// RespawnEvery (Launchd only): the engine exits and KeepAlive respawns
 	// it under a new PID this often, so a look every second sees a PID
 	// almost always, but never the same one for long.
 	RespawnEvery time.Duration
@@ -71,14 +71,14 @@ type unit struct {
 	pid        int
 	start      time.Time
 	restarts   int
-	respawn    time.Duration // Agent.RespawnEvery of the running version
+	respawn    time.Duration // Engine.RespawnEvery of the running version
 	code, exit int
 	version    string
 	crashes    int  // failed starts since the last good start or reset-failed
 	limitHit   bool // the start limit tripped: starts refused until reset-failed
 }
 
-// StartLimitBurst is the fake's start limit, as the agent unit sets it.
+// StartLimitBurst is the fake's start limit, as the engine unit sets it.
 const StartLimitBurst = 5
 
 // Systemd is a fake user manager.
@@ -90,14 +90,14 @@ type Systemd struct {
 
 	State     string            // is-system-running; default "running"
 	Env       map[string]string // show-environment; default the machine's
-	Behave    func(version string) Agent
+	Behave    func(version string) Engine
 	VerifyErr error
 	LingerOn  bool
 	LingerErr error
-	// KillHard makes the next stop of the agent leave its status.json as
+	// KillHard makes the next stop of the engine leave its status.json as
 	// it was (a SIGKILL after TimeoutStopSec: a stale "connected").
 	KillHard bool
-	// OnStop runs when the agent unit is stopped, with the version it ran
+	// OnStop runs when the engine unit is stopped, with the version it ran
 	// (a restart systemd had in flight that completes first).
 	OnStop    func(version string)
 	Calls     []string
@@ -111,7 +111,7 @@ type Systemd struct {
 	// current/lem; Stop and Restart boot the job out (Restart bootstraps it
 	// again, re-reading the plist); EnableNow leaves a loaded job alone;
 	// there is no "failed", no start limit, no restart counter, and
-	// reset-failed and daemon-reload do nothing. An agent that exits is a
+	// reset-failed and daemon-reload do nothing. An engine that exits is a
 	// row without a PID: "inactive" after status 0, "activating" otherwise
 	// (KeepAlive respawns it).
 	Launchd bool
@@ -242,18 +242,18 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 	return nil
 }
 
-// isAgent: the agent's unit, or on a darwin layout its LaunchAgent plist.
-func isAgent(name string) bool { return name == "lem-agent.service" || name == "gg.lem.agent.plist" }
+// isEngine: the engine's unit, or on a darwin layout its LaunchAgent plist.
+func isEngine(name string) bool { return name == "lem-agent.service" || name == "gg.lem.agent.plist" }
 
 func (s *Systemd) stop(name string) {
 	u := s.u(name)
-	if isAgent(name) && s.OnStop != nil && u.active != "inactive" {
+	if isEngine(name) && s.OnStop != nil && u.active != "inactive" {
 		s.OnStop(u.version)
 	}
-	if u.active == "active" && isAgent(name) && !s.KillHard {
+	if u.active == "active" && isEngine(name) && !s.KillHard {
 		s.m.WriteStatus(u.pid, "stopped", s.m.Clock.Now())
 	}
-	if isAgent(name) {
+	if isEngine(name) {
 		s.KillHard = false
 	}
 	if u.pid != 0 {
@@ -262,7 +262,7 @@ func (s *Systemd) stop(name string) {
 	u.active, u.pid = "inactive", 0
 }
 
-// start runs a unit: the agent runs whatever current/lem points at now.
+// start runs a unit: the engine runs whatever current/lem points at now.
 func (s *Systemd) start(name string) error {
 	u := s.u(name)
 	if u.limitHit {
@@ -270,7 +270,7 @@ func (s *Systemd) start(name string) error {
 	}
 	s.nextPID++
 	u.pid, u.start, u.active, u.code, u.exit = 1000+s.nextPID, s.m.Clock.Now(), "active", 0, 0
-	if !isAgent(name) {
+	if !isEngine(name) {
 		return nil
 	}
 	exe := ""
@@ -292,7 +292,7 @@ func (s *Systemd) start(name string) error {
 	}
 	cur := u.version
 	s.m.Host.Exes[u.pid] = exe
-	b := Agent{Connects: true}
+	b := Engine{Connects: true}
 	if s.Behave != nil {
 		b = s.Behave(cur)
 	}
@@ -410,7 +410,7 @@ func (s *Systemd) PID(name string) int {
 	return s.u(name).pid
 }
 
-// Running is the version the agent unit runs ("" if none).
+// Running is the version the engine unit runs ("" if none).
 func (s *Systemd) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -701,9 +701,9 @@ func (m *Machine) stateFile(name string, v any) {
 	}
 }
 
-// writeState is what a real agent does on start once enrolled: state.json
+// writeState is what a real engine does on start once enrolled: state.json
 // at its version's schema (from that version's manifest) when absent or
-// older; a newer or unreadable one is left as it is (the agent runs
+// older; a newer or unreadable one is left as it is (the engine runs
 // degraded, or renames a corrupt file aside, which the fake does not model).
 func (m *Machine) writeState(version string) {
 	sd := m.L.StateDir()
@@ -743,7 +743,7 @@ func (m *Machine) StateSchema(schema int) {
 	m.stateFile("state.json", map[string]any{"schema": schema, "state_id": "s", "resources": []any{}})
 }
 
-// WriteStatus writes the agent's status.json.
+// WriteStatus writes the engine's status.json.
 func (m *Machine) WriteStatus(pid int, control string, since time.Time) {
 	m.stateFile("status.json", map[string]any{"pid": pid, "control": control, "since": since.UnixMilli(), "connections": 0})
 }

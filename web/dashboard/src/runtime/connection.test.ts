@@ -779,7 +779,7 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
     s.machine.online = true;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(s.creates.length, 'no reconnect while signaling is down').toBe(1);
-    // Signaling is back but the machine is not yet (its agent reconnects).
+    // Signaling is back but the machine is not yet (its engine reconnects).
     s.machine.online = false;
     s.signalingOpened();
     await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);

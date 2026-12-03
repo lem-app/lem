@@ -53,7 +53,7 @@ classic store only, and nothing here relies on it.
 
 `--release` builds `deploy/control/Dockerfile.release`: `lem-release verify -pinned` over the whole
 directory (the manifest and `install.sh` signed by a pinned key with the release's trusted comments,
-every file with its signed size and hash, every agent tarball pinning that key), then the release's
+every file with its signed size and hash, every engine tarball pinning that key), then the release's
 own `lem-control` and `share/` copied into the image, unchanged; the image's labels and
 `/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
 wrongly signed or altered release fails the build and nothing is written; so does a release not
@@ -114,7 +114,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    for a few seconds, far under the 60 s after which it fails closed. Check as deploy.md "The relay
    allowance" step 3 does. Do both hosts in one window.
 
-The CP upgrades first; agents may lag one release (ADR-0005 §4.2).
+The CP upgrades first; engines may lag one release (ADR-0005 §4.2).
 
 ## Rolling back
 

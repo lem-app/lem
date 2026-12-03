@@ -23,7 +23,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # What the test builds or runs: the Go module (lem-control, the agent on
+    # What the test builds or runs: the Go module (lem-control, the engine on
     # the machines, the fakes, the probe and the test release are built from
     # cmd/ and internal/), the dashboard and protocol files the images hold,
     # the e2e images it reuses, deploy/ (the bundle and the test), the

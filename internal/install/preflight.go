@@ -85,7 +85,7 @@ func (in *Installer) checkControlPlane(cp string) error {
 		}
 		if have != "" && have != cp {
 			return refuse(ErrOtherControlPlane, fmt.Sprintf("this machine is enrolled to %s, not %s", have, cp),
-				"to change control plane: stop the agent, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
+				"to change control plane: stop the engine, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
 		}
 	}
 	return nil
@@ -182,7 +182,7 @@ func compareEnv(shell, manager Layout) error {
 var networkFS = regexp.MustCompile(`^(nfs[0-9]*|cifs|smb3?|smbfs|afs|ceph|glusterfs|lustre|gpfs|beegfs|ocfs2|gfs2|9p|fuse\.(sshfs|rclone|s3fs|gcsfuse|glusterfs|cephfs|davfs2?|smbnetfs|curlftpfs))$`)
 
 // checkLocalFS refuses a network file system under HOME or any directory
-// the installer writes or the agent keeps state in (S-9).
+// the installer writes or the engine keeps state in (S-9).
 func (in *Installer) checkLocalFS() error {
 	mi, err := in.Host.Mountinfo()
 	if err != nil {
@@ -389,7 +389,7 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 			}
 		}
 		for _, part := range strings.Split(path, "/") {
-			if part == unitTmux || part == unitAgent {
+			if part == unitTmux || part == unitEngine {
 				return true
 			}
 		}

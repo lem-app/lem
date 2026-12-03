@@ -165,7 +165,7 @@ gone). About 30 minutes.
       snapshot held and raises every epoch by 1. Then `check`: SQLite's `integrity_check`, which
       must say `ok`;
    3. `revoke-sessions --all`: every session the snapshot held is dead;
-   4. `raise-epochs --by 1000`: agents refuse permits below the highest epoch they have seen, and
+   4. `raise-epochs --by 1000`: engines refuse permits below the highest epoch they have seen, and
       the CP raised epochs after the snapshot, so the restored CP could otherwise sign below a
       machine's floor; 1000 is more than any day's raises;
    5. `revoke-machine` for each `--revoke-machine`;
@@ -308,7 +308,7 @@ machine, and restores twice. The hosted restore goes through the gate: a new ins
 (the gate check, then the containers' restart), nginx and lem-control seen to stay down, then
 `lem-restore`. After each restore, through the production nginx: the session signed out after the
 snapshot is refused, alice's account and machine a are back with their ids, machine b (removed after
-the snapshot) stays removed, a terminal opens on machine a (its agent has seen higher epochs), carol
+the snapshot) stays removed, a terminal opens on machine a (its engine has seen higher epochs), carol
 is still refused, the active key's id differs from the snapshot's, and `lem-admin check` says `ok`.
 With each of steps 2-5 left out of `lem-restore` in turn, and with the gate's check left out of
 `lem-gate-boot`, the matching check fails. It cannot test AWS's snapshots, the weekly copy, or the

@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	swsp "github.com/lem-app/lem/internal/agent/protocol"
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 

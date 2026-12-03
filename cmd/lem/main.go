@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command lem is the Lem host agent and its installer:
+// Command lem is the Lem engine and its installer:
 //
 //	lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
 //	lem agent run
@@ -27,7 +27,7 @@
 // (enroll.DefaultCPOrigin, https://app.lem.gg); self-hosters pass --cp.
 //
 // State lives in $XDG_STATE_HOME/lem (default ~/.local/state/lem). The
-// agent and the installer refuse to run as root.
+// engine and the installer refuse to run as root.
 package main
 
 import (
@@ -36,7 +36,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/lem-app/lem/internal/agent/display"
+	"github.com/lem-app/lem/internal/engine/display"
 )
 
 // version and commit are set at build time with
@@ -78,7 +78,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		return runEnroll(args[1:], stdin, stdout, stderr)
 	case "agent":
 		if len(args) == 2 && args[1] == "run" {
-			code := runAgent(stderr)
+			code := runEngine(stderr)
 			if code == exitRevoked {
 				stopRevokedJob(stderr) // launchd: no respawn every 30 s (F9)
 			}
@@ -107,7 +107,7 @@ func sayTo(w io.Writer, format string, args ...any) {
 	_, _ = io.WriteString(w, display.Sprintf(format, args...))
 }
 
-// say is sayTo for the agent's logger.
+// say is sayTo for the engine's logger.
 func say(l *log.Logger, format string, args ...any) {
 	l.Print(display.Sprintf(format, args...))
 }

@@ -39,7 +39,7 @@ func stopDoc(key string) []byte {
 	return []byte(`{"key":"` + key + `","kind":"terminal.stop"` + opTarget)
 }
 
-// post sends doc as b and returns the operation.request the agent got.
+// post sends doc as b and returns the operation.request the engine got.
 func post(t *testing.T, w *world, b *cptest.Browser, doc []byte) *wire.OperationRequestMsg {
 	t.Helper()
 	r := b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)})
@@ -49,7 +49,7 @@ func post(t *testing.T, w *world, b *cptest.Browser, doc []byte) *wire.Operation
 	return cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
 }
 
-func agentResult(w *world, req *wire.OperationRequestMsg, key, state string) {
+func engineResult(w *world, req *wire.OperationRequestMsg, key, state string) {
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, Key: key,
 		OpID: "op_01JDX5Q0Z8K3M4N5P6R7S8T9A0", State: state, Target: &wire.Ref{Kind: "terminal", ID: trm}})
 }
@@ -63,17 +63,17 @@ func closeSignal(t *testing.T, w *world, s *cptest.Socket) {
 }
 
 // The browser's socket drops between the request and the final result,
-// which goes nowhere. The page reconnects and resends: the agent gets the
+// which goes nowhere. The page reconnects and resends: the engine gets the
 // same bytes under a fresh permit, and its answer reaches the new socket.
 func TestResendAfterSignalingReconnect(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	doc := stopDoc("op-r")
 	first := post(t, w, w.b, doc)
-	agentResult(w, first, "op-r", "running")
+	engineResult(w, first, "op-r", "running")
 	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
 	closeSignal(t, w, sig)
-	agentResult(w, first, "op-r", "succeeded") // lost: no socket open
+	engineResult(w, first, "op-r", "succeeded") // lost: no socket open
 	// The hub has taken the lost result (a final result ends its route)
 	// before the new socket opens; otherwise it could still land there.
 	eventually(t, "the lost result taken", func() bool { return w.h.Core.Hub.OpRoutes() == 0 })
@@ -88,7 +88,7 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	if jti(t, resend.Permit) == jti(t, first.Permit) {
 		t.Fatal("the resend reused the spent permit")
 	}
-	agentResult(w, resend, "op-r", "succeeded") // the agent, from its log
+	engineResult(w, resend, "op-r", "succeeded") // the engine, from its log
 	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-r" || r.State != "succeeded" ||
 		r.Target == nil || r.Target.ID != trm {
 		t.Fatalf("result %+v", r)
@@ -104,7 +104,7 @@ func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
 	w.h.Core.Hub.SlowUpgrades(500 * time.Millisecond)
 	sig := w.b.Signal()
 	req := post(t, w, w.b, stopDoc("op-o"))
-	agentResult(w, req, "op-o", "succeeded")
+	engineResult(w, req, "op-o", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-o" || r.State != "succeeded" {
 		t.Fatalf("result %+v", r)
 	}
@@ -121,15 +121,15 @@ func TestResendWhileRunning(t *testing.T) {
 	closeSignal(t, w, sig)
 	again := w.b.Signal()
 	resend := post(t, w, w.b, doc)
-	agentResult(w, resend, "op-w", "running")
+	engineResult(w, resend, "op-w", "running")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.State != "running" {
 		t.Fatalf("result %+v", r)
 	}
-	agentResult(w, first, "op-w", "succeeded")
+	engineResult(w, first, "op-w", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-w" || r.State != "succeeded" {
 		t.Fatalf("result %+v", r)
 	}
-	agentResult(w, resend, "op-w", "succeeded")
+	engineResult(w, resend, "op-w", "succeeded")
 	again.Quiet(300 * time.Millisecond)
 }
 
@@ -158,8 +158,8 @@ func TestResendIsolation(t *testing.T) {
 	closeSignal(t, w, sig)
 	again := w.b.Signal()
 	resend := post(t, w, w.b, doc)
-	agentResult(w, resend, "op-i", "succeeded")
-	agentResult(w, first, "op-i", "succeeded")
+	engineResult(w, resend, "op-i", "succeeded")
+	engineResult(w, first, "op-i", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-i" {
 		t.Fatalf("result %+v", r)
 	}
@@ -169,7 +169,7 @@ func TestResendIsolation(t *testing.T) {
 }
 
 // The bound: a session holds at most OpsPerSession routes. With no resend
-// among them the oldest goes (it might never get a final result: the agent
+// among them the oldest goes (it might never get a final result: the engine
 // drops results produced with no control session up), and its permit is
 // revoked on the host, since sign-out would no longer find it. Another
 // session's routes are not touched.
@@ -186,54 +186,54 @@ func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 		reqs[i] = post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
 	}
 	revokes(t, w.ctl, jti(t, reqs[0].Permit))
-	agentResult(w, reqs[0], "op-0", "succeeded")
+	engineResult(w, reqs[0], "op-0", "succeeded")
 	sig.Quiet(300 * time.Millisecond) // the oldest route was dropped
 	for _, i := range []int{1, live.OpsPerSession} {
 		key := fmt.Sprintf("op-%d", i)
-		agentResult(w, reqs[i], key, "succeeded")
+		engineResult(w, reqs[i], key, "succeeded")
 		if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != key {
 			t.Fatalf("result %+v, want %s", r, key)
 		}
 	}
-	agentResult(w, theirs, "theirs", "succeeded")
+	engineResult(w, theirs, "theirs", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, osig, wait); r.Key != "theirs" {
 		t.Fatalf("result %+v", r)
 	}
 }
 
-// Past the cap a resend's route goes before any first route: the agent
+// Past the cap a resend's route goes before any first route: the engine
 // pushes an operation's final result to its first request's route.
 func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	first := post(t, w, w.b, stopDoc("op-long"))
 	resend := post(t, w, w.b, stopDoc("op-long"))
-	agentResult(w, resend, "op-long", "running") // answered from the log
+	engineResult(w, resend, "op-long", "running") // answered from the log
 	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
 	for i := 0; i < live.OpsPerSession-1; i++ {
 		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
 	}
 	revokes(t, w.ctl, jti(t, resend.Permit))
-	agentResult(w, first, "op-long", "succeeded")
+	engineResult(w, first, "op-long", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-long" || r.State != "succeeded" {
 		t.Fatalf("result %+v", r)
 	}
 }
 
-// M1 (review 1): with every slot busy the agent refuses a resend before it
+// M1 (review 1): with every slot busy the engine refuses a resend before it
 // reads the key. That refusal speaks for the resend only: it is not
 // relayed, and the first request's route still carries the outcome.
 func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	first := post(t, w, w.b, stopDoc("op-k"))
-	agentResult(w, first, "op-k", "running")
+	engineResult(w, first, "op-k", "running")
 	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
 	resend := post(t, w, w.b, stopDoc("op-k"))
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: resend.ID, State: "failed",
 		Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
 	sig.Quiet(300 * time.Millisecond)
-	agentResult(w, first, "op-k", "succeeded")
+	engineResult(w, first, "op-k", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-k" || r.State != "succeeded" {
 		t.Fatalf("result %+v", r)
 	}
@@ -252,7 +252,7 @@ func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
 	}
 }
 
-// A request that could not be queued for the agent leaves no route, and
+// A request that could not be queued for the engine leaves no route, and
 // drops none of the session's others to make room for itself.
 func TestUnsentRequestLeavesNoRoute(t *testing.T) {
 	w := setup(t)

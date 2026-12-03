@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-out against the real control plane and agents (ADR-0002 §10,
+// Sign-out against the real control plane and engines (ADR-0002 §10,
 // ADR-0003 §9.4): the live terminal is closed by the host within seconds,
 // O-15 (two tabs), O-15b (tab closed at 100 ms), O-16 (another user on the
 // same profile), and the clear frame obeying only D.
@@ -32,13 +32,13 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   const t = await createTerminal(page, await machineId(page, 'b'));
   await open(page, t);
   await typeIn(page, await resourceFrame(page, t), 'echo before-signout\r', 'before-signout');
-  const before = log('b-agent.log').length;
+  const before = log('b-engine.log').length;
   const start = Date.now();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // The terminal's attachment on the host ended (the probe suite shows the
   // host closing on policy.revoke with no browser teardown at all).
-  await expect.poll(() => log('b-agent.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
+  await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
     /Shell exited/,
   );
   expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), SECURE).toEqual([]);
@@ -63,11 +63,11 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
   sig.drop();
   await typeIn(page, f, 'echo in-blip\r', 'in-blip');
   expect(permits, 'precondition: the blip alone reconnects nothing while signaling is held').toEqual([]);
-  const before = log('a-agent.log').length;
+  const before = log('a-engine.log').length;
   const start = Date.now();
   expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
   await expect(tab(page, t), `${SECURE} the terminal outlived the session`).not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
-  await expect.poll(() => log('a-agent.log').slice(before), { timeout: 20_000, message: `${SECURE} the host kept the attachment` }).toMatch(
+  await expect.poll(() => log('a-engine.log').slice(before), { timeout: 20_000, message: `${SECURE} the host kept the attachment` }).toMatch(
     /Shell exited/,
   );
   console.log(`the kept terminal ended ${Date.now() - start} ms after the session did`);

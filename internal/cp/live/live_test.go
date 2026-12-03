@@ -61,7 +61,7 @@ func setup(t *testing.T, opts ...func(*cptest.Setup)) *world {
 	h := cptest.New(t, opts...)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, b, h.NewAgent("192.0.2.10"))
+	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10"))
 	ctl := m.Connect(t, h)
 	m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
 	return &world{h: h, b: b, m: m, ctl: ctl}
@@ -88,7 +88,7 @@ func audits(t *testing.T, w *world, typ audit.Type) int {
 }
 
 // connect runs POST /v1/connections and connection.open, and returns the
-// cid and the connection.request the agent got.
+// cid and the connection.request the engine got.
 func connect(t *testing.T, w *world, sig *cptest.Socket) (wire.ConnectionCreateResponse, *wire.ConnectionRequest) {
 	t.Helper()
 	resp := w.b.Connections(w.m.ID, trm, "auto")
@@ -118,7 +118,7 @@ func TestEndToEnd(t *testing.T) {
 
 	sig := w.b.Signal()
 	cr, req := connect(t, w, sig)
-	// The permit is the one the agent's verifier accepts: one resource,
+	// The permit is the one the engine's verifier accepts: one resource,
 	// bound to the frame's certificate, for this machine and owner.
 	parts := strings.Split(req.Permit, ".")
 	payload, _ := protocol.DecodeBase64URL(parts[1])
@@ -280,11 +280,11 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 		t.Fatalf("error %+v", e)
 	}
 	w.ctl.Quiet(300 * time.Millisecond)
-	// Alice opens it; another machine's agent sends an offer for it.
+	// Alice opens it; another machine's engine sends an offer for it.
 	sig := w.b.Signal()
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
-	other := cptest.EnrollMachine(t, w.b, w.h.NewAgent("192.0.2.11"))
+	other := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.11"))
 	octl := other.Connect(t, w.h)
 	octl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
 	octl.Send(&wire.AgentConnectionError{Envelope: cptest.Env(), CID: cr.CID, Code: "rejected", Reason: "binding"})
@@ -477,12 +477,12 @@ func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
 func TestTURNHandlePerUser(t *testing.T) {
 	w := setup(t, withTURN)
 	_, _, aliceID := w.b.Me()
-	m2 := cptest.EnrollMachine(t, w.b, w.h.NewAgent("192.0.2.12"))
+	m2 := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12"))
 	m2.Snapshot(t, m2.Connect(t, w.h), 1, cptest.Terminal(trm))
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	_, _, bobID := bob.Me()
-	bm := cptest.EnrollMachine(t, bob, w.h.NewAgent("192.0.2.11"))
+	bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
 	bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
 	if aliceID == "" || bobID == "" || aliceID == bobID {
 		t.Fatalf("precondition: users %q and %q", aliceID, bobID)
@@ -522,7 +522,7 @@ func TestTURNHandlePerUser(t *testing.T) {
 }
 
 // Nothing is routed to a session before hello_ack: a connection to a
-// machine whose agent has not finished the handshake is refused.
+// machine whose engine has not finished the handshake is refused.
 func TestNothingBeforeHelloAck(t *testing.T) {
 	w := setup(t)
 	w.ctl.Close()
@@ -541,7 +541,7 @@ func TestNothingBeforeHelloAck(t *testing.T) {
 // Machine replacement ends the session holding the old key.
 func TestReplacementEndsOldSession(t *testing.T) {
 	w := setup(t)
-	cptest.Enroll(t, w.b, w.h.NewAgent("192.0.2.12"), map[string]string{"replaces_machine_id": w.m.ID})
+	cptest.Enroll(t, w.b, w.h.NewEngine("192.0.2.12"), map[string]string{"replaces_machine_id": w.m.ID})
 	if code := w.ctl.CloseCode(wait); code != wire.CloseReauth {
 		t.Fatalf("old session close %d", code)
 	}

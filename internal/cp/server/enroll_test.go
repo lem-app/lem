@@ -47,7 +47,7 @@ func signedIn(t *testing.T, h *cptest.Harness, issuer string, sub string) (*cpte
 func TestEnrollmentHappyPath(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-	a := h.NewAgent("192.0.2.1")
+	a := h.NewEngine("192.0.2.1")
 	s := a.Start()
 
 	// Codes: 32-byte device code, 8 characters of the RFC 8628 alphabet.
@@ -66,7 +66,7 @@ func TestEnrollmentHappyPath(t *testing.T) {
 	lk := cptest.Body[wire.EnrollmentLookupResponse](t, resp, "enrollment.lookup.response")
 	fp, _ := protocol.HumanFingerprint(a.Pub)
 	if lk.EnrollmentID != s.EnrollmentID || lk.KeyFingerprint != fp || lk.StartNetwork != "192.0.2.0/24" ||
-		lk.Hints != (wire.Hints{Hostname: "box", OS: "linux", AgentVersion: "0.1.0"}) ||
+		lk.Hints != (wire.Hints{Hostname: "box", OS: "linux", EngineVersion: "0.1.0"}) ||
 		lk.ExpiresAt != h.Clock.Now().Add(enroll.Lifetime).UnixMilli() {
 		t.Fatalf("lookup: %+v", lk)
 	}
@@ -124,13 +124,13 @@ func TestPhishingDirections(t *testing.T) {
 	t.Run("stolen user_code approved into the thief's tenant", func(t *testing.T) {
 		h := cptest.New(t)
 		thief, thiefTenant, thiefID := signedIn(t, h, "idp", cptest.Bob.Subject)
-		victimAgent := h.NewAgent("192.0.2.2")
-		s := victimAgent.Start()
+		victimEngine := h.NewEngine("192.0.2.2")
+		s := victimEngine.Start()
 		if resp := thief.Approve(s.UserCode, thiefTenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve: %d", resp.Status)
 		}
-		// The agent learns who approved, and into which tenant: not Alice.
-		ex := victimAgent.Approved(s.DeviceCode)
+		// The engine learns who approved, and into which tenant: not Alice.
+		ex := victimEngine.Approved(s.DeviceCode)
 		if ex.OwnerUserID != thiefID || ex.Approver.Email != cptest.Bob.Email || ex.Tenant.ID != thiefTenant {
 			t.Fatalf("exchange hid the approver: %+v", ex)
 		}
@@ -138,9 +138,9 @@ func TestPhishingDirections(t *testing.T) {
 			h.IdP.Issuer(), cptest.Alice.Email) {
 			t.Fatal("--expect-account alice matched Bob")
 		}
-		// The agent rejects; nothing is created and the approver is told.
-		sig := cptest.SignConfirm(t, victimAgent.Priv, s, victimAgent.Pub, protocol.DecisionReject, ex.Tenant.ID, ex.OwnerUserID)
-		if resp := victimAgent.Confirm(s.DeviceCode, protocol.DecisionReject, sig); resp.Status != http.StatusNoContent {
+		// The engine rejects; nothing is created and the approver is told.
+		sig := cptest.SignConfirm(t, victimEngine.Priv, s, victimEngine.Pub, protocol.DecisionReject, ex.Tenant.ID, ex.OwnerUserID)
+		if resp := victimEngine.Confirm(s.DeviceCode, protocol.DecisionReject, sig); resp.Status != http.StatusNoContent {
 			t.Fatalf("reject: %d %s", resp.Status, resp.Body)
 		}
 		if h.MachineCount() != 0 {
@@ -151,14 +151,14 @@ func TestPhishingDirections(t *testing.T) {
 			t.Fatalf("approver not notified: %+v", evs)
 		}
 		h.Clock.Advance(10 * time.Second)
-		if resp := victimAgent.Exchange(s.DeviceCode); resp.Error() != "access_denied" {
+		if resp := victimEngine.Exchange(s.DeviceCode); resp.Error() != "access_denied" {
 			t.Fatalf("exchange after reject: %s", resp.Body)
 		}
 	})
 	t.Run("victim lured into approving an attacker's machine", func(t *testing.T) {
 		h := cptest.New(t)
 		victim, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		resp := h.NewAgent("198.51.100.7").StartWith(mustKey(t))
+		resp := h.NewEngine("198.51.100.7").StartWith(mustKey(t))
 		// No pre-filled link: the URI carries no code, and the response has
 		// no verification_uri_complete.
 		if bytes.Contains(resp.Body, []byte("verification_uri_complete")) {
@@ -198,7 +198,7 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 	approveAs := func(t *testing.T, issuer, sub string) wire.EnrollmentExchangeResponse {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, issuer, sub)
-		a := h.NewAgent("192.0.2.3")
+		a := h.NewEngine("192.0.2.3")
 		s := a.Start()
 		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve: %d", resp.Status)
@@ -212,7 +212,7 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 		return expect.Matches(expect.Approver{Issuer: ex.Approver.Issuer, Email: ex.Approver.Email,
 			EmailVerified: ex.Approver.EmailVerified}, iss, account)
 	}
-	t.Run("B approves an agent expecting A", func(t *testing.T) {
+	t.Run("B approves an engine expecting A", func(t *testing.T) {
 		if ex := approveAs(t, "idp", cptest.Bob.Subject); match(ex, "IDP", cptest.Alice.Email) {
 			t.Fatal("matched")
 		}
@@ -248,7 +248,7 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 // bound at start, over the tenant and approver the CP recorded.
 func TestN08ConfirmBinding(t *testing.T) {
 	type tc struct {
-		sign func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string
+		sign func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, user string) string
 	}
 	other := func(t *testing.T) ed25519.PrivateKey {
 		_, k, err := ed25519.GenerateKey(rand.Reader)
@@ -258,20 +258,20 @@ func TestN08ConfirmBinding(t *testing.T) {
 		return k
 	}
 	cases := map[string]tc{
-		"signed by another key": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
+		"signed by another key": {func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, user string) string {
 			return cptest.SignConfirm(t, other(t), s, a.Pub, protocol.DecisionAccept, tenant, user)
 		}},
-		"key swapped after start": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
+		"key swapped after start": {func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, user string) string {
 			k := other(t)
 			return cptest.SignConfirm(t, k, s, k.Public().(ed25519.PublicKey), protocol.DecisionAccept, tenant, user)
 		}},
-		"names another tenant": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, _, user string) string {
+		"names another tenant": {func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, _, user string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, "t_01ATTACKERTENANT0000000000", user)
 		}},
-		"names another approver": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, _ string) string {
+		"names another approver": {func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, _ string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, tenant, "u_01SOMEONEELSE00000000000000")
 		}},
-		"signed as reject, sent as accept": {func(t *testing.T, a *cptest.Agent, s wire.EnrollmentStartResponse, tenant, user string) string {
+		"signed as reject, sent as accept": {func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, user string) string {
 			return cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionReject, tenant, user)
 		}},
 	}
@@ -279,7 +279,7 @@ func TestN08ConfirmBinding(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := cptest.New(t)
 			b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-			a := h.NewAgent("192.0.2.4")
+			a := h.NewEngine("192.0.2.4")
 			s := a.Start()
 			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 				t.Fatalf("approve: %d", resp.Status)
@@ -306,21 +306,21 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 	t.Run("key ever recorded: active, replaced, revoked → 409", func(t *testing.T) {
 		h := cptest.New(t)
 		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		first := h.NewAgent("192.0.2.5")
+		first := h.NewEngine("192.0.2.5")
 		c := cptest.Enroll(t, b, first, nil)
-		if resp := h.NewAgent("192.0.2.6").StartWith(first.Pub); resp.Status != http.StatusConflict {
+		if resp := h.NewEngine("192.0.2.6").StartWith(first.Pub); resp.Status != http.StatusConflict {
 			t.Fatalf("active key: %d", resp.Status)
 		}
 		// Replace the machine; the first key is now "replaced".
-		second := h.NewAgent("192.0.2.7")
+		second := h.NewEngine("192.0.2.7")
 		cptest.Enroll(t, b, second, map[string]string{"replaces_machine_id": c.MachineID})
-		if resp := h.NewAgent("192.0.2.8").StartWith(first.Pub); resp.Status != http.StatusConflict {
+		if resp := h.NewEngine("192.0.2.8").StartWith(first.Pub); resp.Status != http.StatusConflict {
 			t.Fatalf("replaced key: %d", resp.Status)
 		}
 		if _, err := h.Core.DB.SQL().Exec(`UPDATE machines SET status = 'revoked'`); err != nil {
 			t.Fatal(err)
 		}
-		if resp := h.NewAgent("192.0.2.9").StartWith(second.Pub); resp.Status != http.StatusConflict {
+		if resp := h.NewEngine("192.0.2.9").StartWith(second.Pub); resp.Status != http.StatusConflict {
 			t.Fatalf("revoked machine's key: %d", resp.Status)
 		}
 	})
@@ -329,17 +329,17 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		identity := append([]byte{1}, make([]byte, 31)...) // the neutral point, order 1
 		order8, _ := hex.DecodeString("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a")
 		for name, k := range map[string][]byte{"identity": identity, "order 8": order8, "short": make([]byte, 31)} {
-			if resp := h.NewAgent("192.0.2.30").StartWith(k); resp.Status != http.StatusBadRequest {
+			if resp := h.NewEngine("192.0.2.30").StartWith(k); resp.Status != http.StatusBadRequest {
 				t.Errorf("%s: %d", name, resp.Status)
 			}
 		}
-		if resp := h.NewAgent("192.0.2.31").Post("/v1/enrollments", map[string]any{"device_pub": protocol.EncodeBase64URL(mustKey(t)) + "="}); resp.Status != http.StatusBadRequest {
+		if resp := h.NewEngine("192.0.2.31").Post("/v1/enrollments", map[string]any{"device_pub": protocol.EncodeBase64URL(mustKey(t)) + "="}); resp.Status != http.StatusBadRequest {
 			t.Errorf("padded base64: %d", resp.Status)
 		}
 	})
 	t.Run("11th start from one IPv4 address in an hour → 429", func(t *testing.T) {
 		h := cptest.New(t)
-		a := h.NewAgent("203.0.113.1")
+		a := h.NewEngine("203.0.113.1")
 		for i := 0; i < 10; i++ {
 			// Invalid starts count too; only three may be pending.
 			if resp := a.StartWith(make([]byte, 5)); resp.Status != http.StatusBadRequest {
@@ -349,7 +349,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		if resp := a.StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests {
 			t.Fatalf("11th start: %d", resp.Status)
 		}
-		if resp := h.NewAgent("203.0.113.2").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
+		if resp := h.NewEngine("203.0.113.2").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
 			t.Fatalf("another address: %d", resp.Status)
 		}
 		h.Clock.Advance(time.Hour + time.Second)
@@ -360,35 +360,35 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 	t.Run("IPv6 addresses in one /64 share the limit", func(t *testing.T) {
 		h := cptest.New(t)
 		for i := 0; i < 10; i++ {
-			a := h.NewAgent(fmt.Sprintf("2001:db8:1:2::%x", i+1))
+			a := h.NewEngine(fmt.Sprintf("2001:db8:1:2::%x", i+1))
 			if resp := a.StartWith(make([]byte, 5)); resp.Status != http.StatusBadRequest {
 				t.Fatalf("start %d: %d", i+1, resp.Status)
 			}
 		}
-		if resp := h.NewAgent("2001:db8:1:2:ffff::1").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests {
+		if resp := h.NewEngine("2001:db8:1:2:ffff::1").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests {
 			t.Fatalf("11th start in the /64: %d", resp.Status)
 		}
-		if resp := h.NewAgent("2001:db8:1:3::1").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
+		if resp := h.NewEngine("2001:db8:1:3::1").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
 			t.Fatalf("another /64: %d", resp.Status)
 		}
 	})
 	t.Run("4th pending start → 429", func(t *testing.T) {
 		h := cptest.New(t)
 		for i := 0; i < 3; i++ {
-			h.NewAgent("203.0.113.9").Start()
+			h.NewEngine("203.0.113.9").Start()
 		}
-		if resp := h.NewAgent("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests || resp.Error() != "rate_limited" {
+		if resp := h.NewEngine("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusTooManyRequests || resp.Error() != "rate_limited" {
 			t.Fatalf("4th pending: %d %s", resp.Status, resp.Body)
 		}
 		h.Clock.Advance(enroll.Lifetime + time.Second)
-		if resp := h.NewAgent("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
+		if resp := h.NewEngine("203.0.113.9").StartWith(mustKey(t)); resp.Status != http.StatusCreated {
 			t.Fatalf("after the others expired: %d", resp.Status)
 		}
 	})
 	t.Run("11th wrong user_code in 10 min → locked", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		s := h.NewAgent("192.0.2.40").Start()
+		s := h.NewEngine("192.0.2.40").Start()
 		for i := 0; i < 10; i++ {
 			if resp := b.Approve("BBBBBBBB", tenant, nil); resp.Status != http.StatusNotFound {
 				t.Fatalf("wrong code %d: %d", i+1, resp.Status)
@@ -416,7 +416,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		}
 		h.Clock.Advance(enroll.CodeFailureWindow + time.Second)
 		b.StepUp(cptest.Alice.Subject) // same session, a fresh callback
-		s2 := h.NewAgent("192.0.2.41").Start()
+		s2 := h.NewEngine("192.0.2.41").Start()
 		if resp := b.Approve(s2.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("after the window: %d %s", resp.Status, resp.Body)
 		}
@@ -425,10 +425,10 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		h := cptest.New(t)
 		alice, aliceTenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-		c := cptest.Enroll(t, alice, h.NewAgent("192.0.2.50"), nil)
+		c := cptest.Enroll(t, alice, h.NewEngine("192.0.2.50"), nil)
 
 		// Bob cannot replace Alice's machine, into either tenant.
-		s := h.NewAgent("192.0.2.51").Start()
+		s := h.NewEngine("192.0.2.51").Start()
 		for _, tenant := range []string{bobTenant, aliceTenant} {
 			if resp := bob.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNotFound {
 				t.Fatalf("Bob replacing Alice's machine into %s: %d", tenant, resp.Status)
@@ -441,7 +441,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 		}
 		// A replaces_machine_id in the URL is ignored: this enrolls a new machine.
 		alice.Login("idp", cptest.Alice.Subject)
-		a := h.NewAgent("192.0.2.52")
+		a := h.NewEngine("192.0.2.52")
 		s2 := a.Start()
 		eid := cptest.Body[wire.EnrollmentLookupResponse](t, alice.Lookup(s2.UserCode), "enrollment.lookup.response").EnrollmentID
 		resp := alice.Do(http.MethodPost, "/v1/enrollments/approve?replaces_machine_id="+c.MachineID,
@@ -466,9 +466,9 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 	t.Run("replacement keeps the machine, bumps key and epoch, resets continuity", func(t *testing.T) {
 		h := cptest.New(t)
 		b, _, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-		first := cptest.Enroll(t, b, h.NewAgent("192.0.2.60"), map[string]string{"alias": "nas"})
+		first := cptest.Enroll(t, b, h.NewEngine("192.0.2.60"), map[string]string{"alias": "nas"})
 		before, _ := h.Core.DB.MachineByID(context.Background(), first.MachineID)
-		a := h.NewAgent("192.0.2.61")
+		a := h.NewEngine("192.0.2.61")
 		second := cptest.Enroll(t, b, a, map[string]string{"replaces_machine_id": first.MachineID})
 		m, _ := h.Core.DB.MachineByID(context.Background(), first.MachineID)
 		tok, _ := protocol.DecodeBase64URL(second.ContinuityToken)
@@ -485,7 +485,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 	t.Run("replayed, expired and consumed codes", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-		a := h.NewAgent("192.0.2.70")
+		a := h.NewEngine("192.0.2.70")
 		s := a.Start()
 		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatal(resp.Status)
@@ -511,14 +511,14 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 			t.Fatal("expired enrollment created a machine")
 		}
 		// An expired pending code cannot be approved.
-		s2 := h.NewAgent("192.0.2.71").Start()
+		s2 := h.NewEngine("192.0.2.71").Start()
 		h.Clock.Advance(enroll.Lifetime)
 		b.Login("idp", cptest.Alice.Subject)
 		if resp := b.Approve(s2.UserCode, tenant, nil); resp.Status != http.StatusNotFound {
 			t.Fatalf("approve after expiry: %d", resp.Status)
 		}
 		// Confirming before approval is refused.
-		a3 := h.NewAgent("192.0.2.72")
+		a3 := h.NewEngine("192.0.2.72")
 		s3 := a3.Start()
 		if resp := a3.Confirm(s3.DeviceCode, protocol.DecisionAccept, cptest.SignConfirm(t, a3.Priv, s3, a3.Pub, protocol.DecisionAccept, tenant, user)); resp.Error() != "bad_request" {
 			t.Fatalf("confirm while pending: %s", resp.Body)
@@ -526,12 +526,12 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 	})
 	t.Run("polling faster than the interval → slow_down, +5 s", func(t *testing.T) {
 		h := cptest.New(t)
-		a := h.NewAgent("192.0.2.80")
+		a := h.NewEngine("192.0.2.80")
 		s := a.Start()
 		if resp := a.Exchange(s.DeviceCode); resp.Error() != "authorization_pending" {
 			t.Fatalf("first poll: %s", resp.Body)
 		}
-		// The problem carries no interval: the agent adds 5 s itself, and
+		// The problem carries no interval: the engine adds 5 s itself, and
 		// the CP now expects 10 s between polls.
 		if resp := a.Exchange(s.DeviceCode); resp.Error() != "slow_down" {
 			t.Fatalf("fast poll: %s", resp.Body)
@@ -556,7 +556,7 @@ func TestUserCodes(t *testing.T) {
 	h := cptest.New(t)
 	seen := map[string]bool{}
 	for i := 0; i < 20; i++ {
-		s := h.NewAgent(fmt.Sprintf("192.0.2.%d", 100+i)).Start()
+		s := h.NewEngine(fmt.Sprintf("192.0.2.%d", 100+i)).Start()
 		code, err := wire.NormalizeUserCode(s.UserCode)
 		if err != nil || code != s.UserCode {
 			t.Fatalf("code %q", s.UserCode)

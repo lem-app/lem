@@ -140,11 +140,11 @@ services:
     command: ["lem-e2e-userd", "lem-tmux.service"]
     volumes: ["a-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.41" } }
-  a-agent:
+  a-engine:
     <<: *machine-side
     network_mode: service:a-tmux
     pid: service:a-tmux
-    command: ["machine-agent.sh"]
+    command: ["machine-engine.sh"]
     environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
     volumes: ["a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
     depends_on: { a-tmux: { condition: service_started } }
@@ -163,11 +163,11 @@ services:
     command: ["lem-e2e-userd", "lem-tmux.service"]
     volumes: ["b-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.42" } }
-  b-agent:
+  b-engine:
     <<: *machine-side
     network_mode: service:b-tmux
     pid: service:b-tmux
-    command: ["machine-agent.sh"]
+    command: ["machine-engine.sh"]
     environment:
       MACHINE: b
       ENROLL: unattended

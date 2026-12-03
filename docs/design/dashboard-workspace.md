@@ -63,21 +63,21 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
   and a machine filter (`All machines`). Primary action `Connect app` / `New terminal`. A machine
   whose list cannot be read is named in one line, never silently dropped.
 - **Machines**: the machine list, primary action `Add machine`. Each row (here and on Home) shows
-  the agent's version under the alias, "Agent v0.1.3" (the raw text when it is not a release
-  version; nothing before the agent has said one), and an outline badge "Update available" when
+  the engine's version under the alias, "Engine v0.1.3" (the raw text when it is not a release
+  version; nothing before the engine has said one), and an outline badge "Update available" when
   it is known to be older than the latest release (below).
-- **Machine detail**: back link, alias, status and agent version, `Refresh`. When the agent is
-  behind: a region `Agent update`, "Update available: agent vX.Y.Z", "<alias> runs agent vA.B.C.
+- **Machine detail**: back link, alias, status and engine version, `Refresh`. When the engine is
+  behind: a region `Engine update`, "Update available: Lem Engine vX.Y.Z", "<alias> runs Lem Engine vA.B.C.
   To update it, run this in a terminal on <alias>:" and `lem update` in the copyable command box.
-  Only an instruction: nothing in the dashboard updates an agent (ADR-0005 §8.5). Sections **Apps**
+  Only an instruction: nothing in the dashboard updates an engine (ADR-0005 §8.5). Sections **Apps**
   (action `Connect app`) and **Terminals** (action `New terminal`) as cards, each preset to this
   machine. At the bottom, `Remove machine` (destructive, confirmed in a dialog that names the
   machine and says it is final).
-- **Agent versions** (`lib/agent-version.ts`): the version is the agent's last hello
+- **Engine versions** (`lib/engine-version.ts`): the version is the engine's last hello
   (`machine.list.response`'s `agent_version`), the latest release is `me.response`'s
   `latest_agent_version` (the release the control plane is). "Behind" only when both parse as
-  release versions and the agent's is strictly lower; otherwise nothing is said. Features that
-  need a newer agent are listed by version in `lib/agent-features.ts`; today one, touch scrollback
+  release versions and the engine's is strictly lower; otherwise nothing is said. Features that
+  need a newer engine are listed by version in `lib/engine-features.ts`; today one, touch scrollback
   at the prompt (v0.1.4), hinted in a terminal's `resource` dialog.
 - **Connect a machine** (`/enroll`): the existing flow under a three-step indicator: `Get a code`,
   `Verify`, `Confirm on the machine`. When the machine has joined: "What next?" with `Open a
@@ -118,7 +118,7 @@ One controller (`useDialogs()`), one dialog open at a time, each on native `<dia
 | `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and the terminals and apps that can be opened, by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both, §4): open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first. Nothing to open: "Nothing running to open." ("No terminals or apps yet." when there is nothing at all), apart from "Nothing matches “…”." when only the filter leaves nothing. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
 | `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default the next free `shell` on the machine chosen: `shell`, else `shell 2`, …; it follows the machine until typed in), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace. A name taken on that machine is refused (below) |
 | `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text. A name taken on that machine is refused (below) |
-| `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings. A terminal on an agent known to be older than v0.1.4: "Scrolling back with touch at the prompt needs agent v0.1.4 or newer. Run lem update on <alias>." |
+| `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings. A terminal on an engine known to be older than v0.1.4: "Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. Run lem update on <alias>." |
 | `connection` | a pane's connection chip, the workspace status bar | state, path (direct, relayed, relay only), detail text, `Reconnect (n)`, `Relay only` / `Allow direct`. One sentence: direct or relayed is the route; the connection is end-to-end encrypted and the host's identity is checked either way |
 | `search` | top bar Search, ⌘K / Ctrl+K | a field and a list of every app, terminal and machine; Enter or click opens it |
 | `activity` | top bar Security activity | the newest machine changes and sign-ins, the notice's advice line, link to Settings & security |
@@ -129,13 +129,13 @@ With no online machine, `terminal` and `app` say so and offer `Connect a machine
 machine has, stopped ones included; a new app none another app on it has (outer spaces and case
 aside). The same name on two machines is fine: the machine is always shown beside it. `terminal`
 and `app` say so under `Name` ("This machine already has a terminal named shell. Try shell 2.",
-the suggestion the next free number) and send nothing until it changes. The agent is the authority
+the suggestion the next free number) and send nothing until it changes. The engine is the authority
 (ADR-0004 implementation notes, H): it refuses a taken name with the operation error `name_taken`,
 whose message ("This machine already has a terminal named shell.") the dialogs show as it is. The
 dashboard's check (`lib/names.ts`) is a courtesy that saves the round trip: it reads the inventory,
 which can be stale, and while the machine's list has not been read it refuses nothing. A pane's
 `+` that gets `name_taken` reads the machine's list again and tries the next free name once, under
-a new key; refused again, it opens the terminal dialog. An older agent does not enforce the rule,
+a new key; refused again, it opens the terminal dialog. An older engine does not enforce the rule,
 so a duplicate it made, or one made before the rule, is shown as it is. There is no rename.
 The words: "Connect app" replaces "Publish app" everywhere the user reads it.
 
@@ -169,7 +169,7 @@ security behaviour unchanged. Changes:
   a second view of the same shell, named after the tab's with the next free number among that
   machine's terminals, stopped ones included (`shell` makes `shell 2`; `shell 3` makes the lowest
   free of `shell`, `shell 2`, …; `lib/names.ts`), so it does not read as the tab it came from;
-  if the agent refuses the name (`name_taken`), the list is read again and the next free name
+  if the engine refuses the name (`name_taken`), the list is read again and the next free name
   tried once; if it still cannot be made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
   while the inventory says the tab's machine is offline (or before it has said), connected tab or
   not. Opening from the rail, a card, search or `add` still shows the

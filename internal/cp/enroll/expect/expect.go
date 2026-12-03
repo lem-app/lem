@@ -15,7 +15,7 @@
 
 // Package expect is the non-interactive enrollment rule of ADR-0002 §6:
 // --expect-issuer and --expect-account against the approver the control
-// plane reports. It has no dependencies, so the agent can import it
+// plane reports. It has no dependencies, so the engine can import it
 // without the control plane's.
 package expect
 

@@ -23,13 +23,13 @@ import (
 	"syscall"
 )
 
-// AgentLabel is the agent's launchd label (ADR-0008 §6.2); its plist is
-// AgentLabel + ".plist" in UnitDir. launchd gives a job its label in
+// EngineLabel is the engine's launchd label (ADR-0008 §6.2); its plist is
+// EngineLabel + ".plist" in UnitDir. launchd gives a job its label in
 // XPC_SERVICE_NAME.
-const AgentLabel = "gg.lem.agent"
+const EngineLabel = "gg.lem.agent"
 
 // stoppedName is the "Lem stopped itself" marker in Lib (owner's checks
-// 2026-12-01, F9). On macOS a revoked agent boots its own job out, which
+// 2026-12-01, F9). On macOS a revoked engine boots its own job out, which
 // leaves the plist placed and the job not loaded: the same state as the
 // user turning Lem off in Login Items (F7). The marker tells the two apart.
 // It lives in Lib, not the state directory, because re-enrolment moves
@@ -39,8 +39,8 @@ const stoppedName = "agent-stopped-itself"
 // StoppedItselfFile is the marker's path.
 func (l Layout) StoppedItselfFile() string { return filepath.Join(l.Lib(), stoppedName) }
 
-// StoppedItself reports that the agent's job is not loaded because the
-// agent booted it out itself (revoked), not because the user turned Lem
+// StoppedItself reports that the engine's job is not loaded because the
+// engine booted it out itself (revoked), not because the user turned Lem
 // off: a regular file at StoppedItselfFile. Starting the job is then
 // right; without the marker, a placed plist whose job is not loaded is the
 // user's choice.
@@ -49,7 +49,7 @@ func StoppedItself(l Layout) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// MarkStoppedItself records that the agent is about to boot its own job
+// MarkStoppedItself records that the engine is about to boot its own job
 // out. Lib must exist (an installed Lem); the file is never written
 // through a symlink.
 func MarkStoppedItself(l Layout) error {
@@ -62,8 +62,8 @@ func MarkStoppedItself(l Layout) error {
 }
 
 // ClearStoppedItself removes the marker, if any, before something starts
-// the agent's job again (lem enroll, install, update, rollback). A
-// revoked agent writes it again.
+// the engine's job again (lem enroll, install, update, rollback). A
+// revoked engine writes it again.
 func ClearStoppedItself(l Layout) error {
 	if err := os.Remove(l.StoppedItselfFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -71,10 +71,10 @@ func ClearStoppedItself(l Layout) error {
 	return nil
 }
 
-// agentStarting runs before the installer starts the agent's job (install,
-// update, rollback): the marker goes first, so a revoked agent that boots
+// engineStarting runs before the installer starts the engine's job (install,
+// update, rollback): the marker goes first, so a revoked engine that boots
 // itself out again writes a fresh one.
-func (s *session) agentStarting() {
+func (s *session) engineStarting() {
 	if s.in.Layout.darwin() {
 		if err := ClearStoppedItself(s.in.Layout); err != nil {
 			s.in.say("note: %v", err)

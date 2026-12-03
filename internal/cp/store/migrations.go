@@ -294,8 +294,8 @@ CREATE TABLE workspaces (
 	{10, "machines: the agent version of the last hello", `
 -- The agent_version of the machine's most recent hello (the wire contract's
 -- printable64, checked on intake): display text for the dashboard, kept so
--- an offline machine still shows it. Empty until the machine's agent says
--- hello after this step, and again after a re-key until the new key's agent
+-- an offline machine still shows it. Empty until the machine's engine says
+-- hello after this step, and again after a re-key until the new key's engine
 -- does. Shown, never acted on: updating stays the owner's lem update
 -- (ADR-0005 §8.5).
 ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT '';

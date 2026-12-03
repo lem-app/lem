@@ -32,15 +32,15 @@ the deviations from the checklist and the follow-ups. The summary is in
 | 1 | as expected: `headSha` matches, one kit directory, `v0.1.0/` and `v0.2.0/` complete, `fixture-darwin-arm64` present, quarantine 0 |
 | 2 | as expected once the fixture could run (D1, D2) |
 | 3 | as expected: `verified release 0.1.0 (2025-11-29), signed by key 2D44DC0FC8A4922B`; enrollment approved and confirmed; no Gatekeeper dialog; `TEST BUILD`; quarantine 0; `flags=0x20002(adhoc,linker-signed)`, `Signature=adhoc`, `TeamIdentifier=not set`, **`Identifier=a.out`**; `spctl` rejected; both jobs with a PID; control channel connected. Notification: see F2 |
-| 4 | Login Items & Extensions lists `lem` and `tmux` (generic "exec" icon; `tmux` with an alias badge, its path is Homebrew's symlink `/opt/homebrew/bin/tmux`), each "Item from unidentified developer.", both on. BTM: two `legacy agent` entries for `lemcheck`, `Developer Name: (null)`, `Disposition: [enabled, allowed, notified] (0xb)`: **no `visible`**, unlike "Expect". The agent's `Executable Path` is versioned (`…/lem/0.1.0/lem`) |
+| 4 | Login Items & Extensions lists `lem` and `tmux` (generic "exec" icon; `tmux` with an alias badge, its path is Homebrew's symlink `/opt/homebrew/bin/tmux`), each "Item from unidentified developer.", both on. BTM: two `legacy agent` entries for `lemcheck`, `Developer Name: (null)`, `Disposition: [enabled, allowed, notified] (0xb)`: **no `visible`**, unlike "Expect". The engine's `Executable Path` is versioned (`…/lem/0.1.0/lem`) |
 | 5 | **differs: F1.** A quarantined copy run from zsh is not blocked; from Finder it is |
 | 6 | terminal from the phone runs as `lemcheck`, survives closing and reopening the tab. Dialogs: **"“tmux” would like to access files in your Desktop folder."** and the same for Downloads, answered **Allow** (not Don't Allow as the checklist asks). Documents: no dialog seen, readable. All three readable afterwards (`ls` exit 0; Downloads listed a real file) |
 | 7 | the app shows `lem check …` (relay only). **No Local Network question at publish**: it had been asked at install (F4). Local Network pane lists **"lem"**, on |
-| 8 | after D5: update 0.1.0 → 0.2.0 in 21 s, exit 0; rollback in 22 s, exit 0; `gg.lem.tmux` kept pid 7946 through both; agent reconnected each time; quarantine 0; no new Local Network prompt (nehelper log, 00:20 onwards). **"App Background Activity" shown again for the update and for the rollback** (F3). A first attempt was interrupted (F5, F6) |
-| 9 | **differs: F7.** Turning `lem` off stopped the agent (job unloaded, process gone; `tmux` untouched), but `print-disabled` has **no** `gg.lem` line; BTM says `[enabled, disallowed, not notified]`. `lem update` while off **succeeded** (0.1.0 → 0.2.0, exit 0), started the agent again and left Login Items showing `lem` off. Turned back on: no notification; `lem update --rollback` 0.2.0 → 0.1.0 in 22 s, exit 0 (D9). `lem status` printed a dead agent PID (F10) |
-| 10 | as expected: offline on the phone at once on logout; after login both jobs back with new PIDs, agent connected, clean log; the step 6 terminal's tmux session gone, shown as **"lost"** in the dashboard; no notification at login; Login Items lists both, on. Log noise: `lease.extend … no live lease` ×2 after the restart |
-| 11 | as expected (owner: offline until `lemcheck` logged in, then online): new `kern.bootsessionuuid`, new `run/tmux.sock`, both jobs running, agent connected, clean start; **Create terminal** works (`whoami` → `lemcheck`) |
-| 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the agent **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (Q4: see F9) |
+| 8 | after D5: update 0.1.0 → 0.2.0 in 21 s, exit 0; rollback in 22 s, exit 0; `gg.lem.tmux` kept pid 7946 through both; engine reconnected each time; quarantine 0; no new Local Network prompt (nehelper log, 00:20 onwards). **"App Background Activity" shown again for the update and for the rollback** (F3). A first attempt was interrupted (F5, F6) |
+| 9 | **differs: F7.** Turning `lem` off stopped the engine (job unloaded, process gone; `tmux` untouched), but `print-disabled` has **no** `gg.lem` line; BTM says `[enabled, disallowed, not notified]`. `lem update` while off **succeeded** (0.1.0 → 0.2.0, exit 0), started the engine again and left Login Items showing `lem` off. Turned back on: no notification; `lem update --rollback` 0.2.0 → 0.1.0 in 22 s, exit 0 (D9). `lem status` printed a dead engine PID (F10) |
+| 10 | as expected: offline on the phone at once on logout; after login both jobs back with new PIDs, engine connected, clean log; the step 6 terminal's tmux session gone, shown as **"lost"** in the dashboard; no notification at login; Login Items lists both, on. Log noise: `lease.extend … no live lease` ×2 after the restart |
+| 11 | as expected (owner: offline until `lemcheck` logged in, then online): new `kern.bootsessionuuid`, new `run/tmux.sock`, both jobs running, engine connected, clean start; **Create terminal** works (`whoami` → `lemcheck`) |
+| 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the engine **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (Q4: see F9) |
 | 13 | as expected, with D10: `Lem is uninstalled.`; no jobs, plists, `~/.local/lib/lem`, `~/.local/bin/lem`; state kept; Lem's tmux server gone; Login Items no longer lists `lem` or `tmux`, at once (no new login) |
 | 14 | report packed: `/Users/Shared/lem-check-report.tgz` (652 KB) |
 | 15 | as expected, with D12: `id lemcheck` → no such user; no Lem files, LaunchAgents or logs in the owner's account; **BTM `gg.lem` count 0** (macOS did not keep the deleted user's background items, §6.7); `/etc/lem-installer-test` removed. `sysadminctl -deleteUser` left part of the home folder behind (D12). Full Disk Access had nothing of Lem's; the dashboard check was not reported |
@@ -62,11 +62,11 @@ the deviations from the checklist and the follow-ups. The summary is in
   one notification, for `lem`; none for `tmux`. The installer's text ("macOS may now say
   "Background Items Added" … Login Items") is out of date.
 - **F3 Re-notification on every update and rollback (§6.7, §6.11).** Each update and each rollback
-  shows "App Background Activity" again, presumably because the agent's executable path is
+  shows "App Background Activity" again, presumably because the engine's executable path is
   versioned (`…/lem/<version>/lem`). A stable path (`…/lem/current/lem`) would likely avoid it.
   (Step 9 did not settle it: no notification was reported when `lem` was turned back on, but
   whether its update and rollback showed one was not recorded.)
-- **F4 Local Network (§6.11, Q9).** Asked when the agent first started during the install, not at
+- **F4 Local Network (§6.11, Q9).** Asked when the engine first started during the install, not at
   the first app. nehelper: `Local network allowed by preference for lem (a.out), but received
   prompt`. The permission is keyed on the code-signing identifier **`a.out`** (the linker's default
   for an ad-hoc binary) and shown as **"lem"**. Q9: users see "lem". It survived the 0.1.0 → 0.2.0 →
@@ -75,7 +75,7 @@ the deviations from the checklist and the follow-ups. The summary is in
   `internal/install/health.go`). The first attempt printed nothing after `an update is available`,
   was interrupted (probably Control-C), and ended `update to 0.2.0 failed (context canceled);
   rolled back to 0.1.0, which is running` (via the resume in the next run). A progress line would
-  prevent that. Recovery itself was correct: tmux kept, agent connected.
+  prevent that. Recovery itself was correct: tmux kept, engine connected.
 - **F6 Resume message names the wrong direction.** After F5 the next run said `an earlier rollback
   from 0.1.0 to 0.2.0 was interrupted (restarted); finishing it first`: it was an update
   0.1.0 → 0.2.0 being rolled back (`internal/install/install.go`, `resume`).
@@ -83,25 +83,25 @@ the deviations from the checklist and the follow-ups. The summary is in
   toggle unloads `gg.lem.agent` and marks its BTM entry `disallowed`, but writes nothing that
   `launchctl print-disabled` shows. Phase 2's assumption (update fails its start, says the job is
   turned off in Login Items, rolls back) does not hold: `lem update` bootstraps the plist again and
-  the agent runs while System Settings shows it off. The user's choice is silently undone by the
+  the engine runs while System Settings shows it off. The user's choice is silently undone by the
   next update. Detecting it means reading BTM, or treating "plist present, job not loaded" as off.
-- **F8 A revoked agent with an attached terminal never exits (blocker for "revoked → exit 3").**
-  At revocation a terminal from the phone was attached. The agent logged `removed by its owner` and
+- **F8 A revoked engine with an attached terminal never exits (blocker for "revoked → exit 3").**
+  At revocation a terminal from the phone was attached. The engine logged `removed by its owner` and
   then hung for 7 minutes in `resources.(*Manager).Close` (`manager.go:524`), which waits for
   `ShellHandler.waitAndFinish` (`shell.go:959`) → `shellSession.wait` → `wait4` on the
-  `tmux attach` child. That child was stuck exiting (`ps` state `?Es`, not reaped); the agent still
+  `tmux attach` child. That child was stuck exiting (`ps` state `?Es`, not reaped); the engine still
   held `/dev/ptmx` and the tty. `waitAndFinish` keeps the PTY master open until the child exits (by
   design); on macOS the child's exit waits for its tty output to drain, which nobody reads any
   more. So each waits for the other. Fix direction: close (or keep draining) the PTY master on
   shutdown before waiting, or bound the wait and kill the child. Stack dump:
-  `report/12-sigquit-stacks.txt`. Not checked: whether the same hang happens on any agent
+  `report/12-sigquit-stacks.txt`. Not checked: whether the same hang happens on any engine
   shutdown with an attached terminal (e.g. an update), not only on revocation.
-- **F9 Revoked-agent respawn noise (§12 Q4).** Every 30 s, 2 log lines (`tls: system pool…`,
+- **F9 Revoked-engine respawn noise (§12 Q4).** Every 30 s, 2 log lines (`tls: system pool…`,
   `this machine was removed…`) and exit 3: about 5,800 lines a day in `agent.log`, with no bound.
   No notification or crash dialog. Acceptable short term; consider `RestartPreventExitStatus`-like
-  behaviour (launchd has none) by having the revoked agent `launchctl bootout` itself, or rate-limit
+  behaviour (launchd has none) by having the revoked engine `launchctl bootout` itself, or rate-limit
   the log.
-- **F10 `lem status` reports a dead agent PID (nit).** With the agent unloaded (step 9) or exited
+- **F10 `lem status` reports a dead engine PID (nit).** With the engine unloaded (step 9) or exited
   (step 12), `lem status` still printed `agent: pid <old>` from `status.json`, next to
   `gg.lem.agent: not loaded` / `not running`. It should say the PID is stale.
 
@@ -137,9 +137,9 @@ the deviations from the checklist and the follow-ups. The summary is in
 - **D10 (step 13).** Typed by Claude Code with `tmux send-keys` into a new session on Lem's
   socket (no screen). The pane and Lem's whole tmux server were gone before `capture-pane`, so
   the "continues outside this terminal, detached" text was **not** observed; only the log
-  (`Lem is uninstalled.`). Step 13 ran with the agent revoked and stopped (after step 12), and with
+  (`Lem is uninstalled.`). Step 13 ran with the engine revoked and stopped (after step 12), and with
   an orphaned terminal session left from F8.
-- **D11 (step 12).** Not in the checklist: `kill -QUIT` on the hung agent, to get its stacks and to
+- **D11 (step 12).** Not in the checklist: `kill -QUIT` on the hung engine, to get its stacks and to
   let launchd show the respawn behaviour the step expects.
 
 - **D12 (step 15).** `sudo sysadminctl -deleteUser lemcheck` logged "Removing lemcheck's home" but
@@ -151,7 +151,7 @@ the deviations from the checklist and the follow-ups. The summary is in
 
 ## Follow-ups
 
-- Turn F7 and F8 into issues: F8 blocks the revoked-agent behaviour ADR-0008 relies on; F7 decides
+- Turn F7 and F8 into issues: F8 blocks the revoked-engine behaviour ADR-0008 relies on; F7 decides
   how the Login Items toggle is handled (N4). F1 to F6, F9 and F10 are smaller.
 - Fix `manual-checks.md` with D1 to D12.
 - Not covered by this run: LAN-direct connections (the phone was on mobile data), the "Don't

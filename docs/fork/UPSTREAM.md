@@ -1,6 +1,6 @@
 # The BitBang fork: upstream tracking and patch ledger
 
-Lem's Go agent (`cmd/lem`, `internal/agent/`), control plane (`cmd/lem-control`,
+Lem Engine (`cmd/lem`, `internal/engine/`), the control plane (`cmd/lem-control`,
 `internal/control/`) and browser runtime (`internal/control/web/`) are a fork
 of BitBang (ADR-0001). This file says how to compare them with upstream, and
 records every change Lem makes to an imported file. Licences and the path
@@ -33,7 +33,7 @@ git clone https://github.com/richlegrand/bitbang-server "$HOME/dev/lem-upstream/
 ```bash
 scripts/fork-upstream.sh map                 # every imported file: repo, sha, upstream path, Lem path
 scripts/fork-upstream.sh status              # which imported files differ from upstream at HEAD
-scripts/fork-upstream.sh diff internal/agent/peer/connection.go   # one file vs upstream
+scripts/fork-upstream.sh diff internal/engine/session/session.go   # one file vs upstream
 scripts/fork-upstream.sh verify <rev>        # all imported files byte-identical at <rev>
 ```
 
@@ -388,6 +388,36 @@ release, so `main` hands its build version to the core. `cmd/lem-control/main.go
 
 No other imported file changes.
 
+### `refactor: move internal/agent to internal/engine (Lem Engine rename, part A)`
+
+Reason: the software Lem runs on each machine is renamed Lem Engine (owner decision,
+2026-12-03; the glossary in `docs/reorientation/PLAN.md`). `scripts/fork-upstream.sh` now maps
+bitbang-cli's `internal/X` to `internal/engine/X`, and `third_party/bitbang/imported-paths.txt`
+is regenerated from it. **The entries above name paths as they were when written:** read
+`internal/agent/X` as `internal/engine/X`, and `internal/agent/hostagent` as
+`internal/engine/host`.
+
+| Files | Change |
+|---|---|
+| `internal/engine/session/{access_test,control,flow,flow_test,session,session_test,video}.go`, `internal/engine/streamtype/shell.go`, `cmd/lem/main.go` | Import paths `github.com/lem-app/lem/internal/agent/X` → `github.com/lem-app/lem/internal/engine/X` (`git diff -M` of the commit). Nothing else. |
+| `internal/engine/auth/`, `bytestream/`, `protocol/` and the other `streamtype/` files | Moved with the directory; content unchanged (`status` still reports them `same`). |
+
+### `refactor: rename agent identifiers and comments to engine (Lem Engine rename, part A)`
+
+Reason: the same rename. The rule for imported files: rename only what Lem wrote in them (the
+identifiers Lem added and Lem's own comments); upstream-authored identifiers and comments are
+left alone, so upstream diffs stay readable. Every line below was Lem's (`scripts/fork-upstream.sh
+diff` shows each as an addition). No behaviour change.
+
+| Files | Change |
+|---|---|
+| `internal/engine/session/session.go` | Lem's field `Session.Agent` → `Session.Engine` (gofmt realigns the field block); its comment names `EngineMaxStreams`, `EngineMaxQueuedBytes` (renamed in the Lem file `limits.go`); `runStream`'s `budgets{… engine: s.Engine}`. |
+| `internal/engine/session/flow.go` | One Lem comment: "the engine's queued-bytes budgets". |
+| `cmd/lem/main.go` | `runAgent` → `runEngine`; the doc comment and two comments say "engine". |
+| `cmd/lem-control/main.go` | Two comments: "the engine control channel", "engines get 4000". |
+| `internal/control/web/connection.js` | Lem's comments on the Origin rule and hop-by-hop headers (lines 170, 582, 587, 875): "the engine". |
+| `internal/control/web/label-sw.js` | Lem's comments on the Origin rule and `Referer` (lines 18, 1090): "the engine". |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
@@ -395,11 +425,11 @@ carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
 it needs logic changes. Remove each with the change that replaces it, and
 list the removal above.
 
-Agent side (everything else listed here before is removed; see the two
+Engine side (everything else listed here before is removed; see the two
 ledger entries above):
 
-- `internal/agent/auth` (the SWSP PIN) — the session still calls it; the
-  host agent passes no PIN.
+- `internal/engine/auth` (the SWSP PIN) — the session still calls it; the
+  engine passes no PIN.
 
 Control-plane side: none left. Everything listed here before was removed by
 `fork: retire the upstream control-plane surface`.
@@ -417,21 +447,21 @@ file anywhere still needs the header:
   `third_party/vendored.sha256`, and only while each still matches its
   hash. A mismatch (an edited vendored file) fails the gate.
 
-## Agent TLS trust
+## Engine TLS trust
 
-Every outbound TLS connection the agent makes (signaling as listener or
+Every outbound TLS connection the engine makes (signaling as listener or
 connector, HTTPS/WSS proxy targets) verifies the peer's chain and host
 name. There is no option that turns this off. Trust is the system store
 plus, when set, `LEM_CA_FILE`: a PEM file of extra CA certificates, for a
 self-hosted control plane with a private CA or a home device with a
-self-signed certificate (`internal/agent/tlstrust`). When `LEM_CA_FILE` is
+self-signed certificate (`internal/engine/tlstrust`). When `LEM_CA_FILE` is
 unset, `$XDG_CONFIG_HOME/lem/ca.pem` (which `lem install --ca-file`
 places) is used if it exists (ADR-0005 §12). If the file in use is
 unreadable or holds no certificate, connections fail with that error
 instead of falling back to the system store. The signaling dialers
 read it on every dial; the proxy's shared transport reads it once per
 process. Go's own `SSL_CERT_FILE`/`SSL_CERT_DIR` still work, but replace
-the system store rather than add to it. The e2e harness gives its agents
+the system store rather than add to it. The e2e harness gives its engines
 the run's CA through `LEM_CA_FILE` and leaves `agent-untrusted` and the
 connector's second attempt without it.
 
@@ -450,9 +480,9 @@ connector's second attempt without it.
   way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
   assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
   belongs with the code that replaces `share` (ADR-0004 §4.1). Lem's
-  terminal provider (`internal/agent/resources/internal/tmux`, a new Lem package)
+  terminal provider (`internal/engine/resources/internal/tmux`, a new Lem package)
   does both, and `TestObserveFormatSurvivesNoLocale` checks it.
-  It imports `internal/agent/streamtype.ShellHandler` unmodified; no
+  It imports `internal/engine/streamtype.ShellHandler` unmodified; no
   imported file is changed by it.
   *Since `agent: lem enroll, lem agent run, lem status; remove the retired
   protocol` the affected `share` code and its five skipping tests are gone.*
@@ -519,7 +549,7 @@ protocol`** (`feat/agent-transport`, merged with trunk's control core):
 **488 pass, 0 fail, 1 skip** (top-level tests of `go test ./...`; the skip
 is `TestEveryPluginComesUpAgainstTheRealWeb`). The removed packages took
 their tests, the tmux-locale skips and `TestIntegration_RealServer_Connect`
-with them; the agent's 69 new tests replace them, and run under `-race`
+with them; the engine's 69 new tests replace them, and run under `-race`
 too. The flake above is gone with its cause: the host now runs
 `AcceptAnswer` before `SetRemoteDescription`, and a session exists only
 after the post-DTLS certificate check, so no data-channel event can find

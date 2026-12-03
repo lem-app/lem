@@ -81,7 +81,7 @@ WAL, the permit key: what a Lightsail snapshot holds) and a `lem-backup` tar; af
 signs out and machine b is removed. Then the CP is lost and restored, from the snapshot (hosted) and
 from the tar (`lem-restore --from`, self-hosted), and each time: the old session is refused, the
 accounts and machine a are back with their ids, machine b stays removed, a terminal opens on
-machine a (its agent has seen epochs above the snapshot's), carol is still refused, the permit key
+machine a (its engine has seen epochs above the snapshot's), carol is still refused, the permit key
 is new, `lem-admin check` says `ok`. With each of `lem-restore`'s steps left out in turn, the
 matching check fails, and passes again after a full `lem-restore`; after those restores only that
 step's check runs (the permit key's from the CP's log, without the probe).

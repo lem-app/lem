@@ -13,13 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package live is the control plane's live side: the agent control channel
+// Package live is the control plane's live side: the engine control channel
 // (ADR-0002 §7, ADR-0004 §9), the browser signaling channel and the HTTP
 // calls that feed them (ADR-0002 §9), lease extension and revocation
 // (§10). Every message is a wire-contract message (internal/protocol/wire),
 // decoded strictly and encoded through wire.Encode.
 //
-// The hub holds only in-memory routing state: which machine's agent is
+// The hub holds only in-memory routing state: which machine's engine is
 // connected, which signaling socket opened which connection (cid), which
 // session asked for which operation. A restart loses it, which ends every
 // connection within its lease (300 s) and nothing else.
@@ -102,17 +102,17 @@ const (
 	SocketsPerSession     = 8
 	// OpsPerSession caps the operation routes one session holds. A route
 	// lasts until its final result (N3), and some never get one: a result
-	// the agent produced with no control session up, or a resend answered
+	// the engine produced with no control session up, or a resend answered
 	// "running" while the first request still runs. Past the cap a route
 	// goes (capOps); a page that still waits on it resends and is
-	// answered from the agent's operation log (ADR-0004 §3.4).
+	// answered from the engine's operation log (ADR-0004 §3.4).
 	OpsPerSession = 32
 )
 
 // Router is where the hub registers its routes (server.Core implements it).
 type Router interface {
 	HandleCookie(pattern string, h func(http.ResponseWriter, *http.Request, auth.Principal))
-	HandleAgent(pattern string, h http.HandlerFunc)
+	HandleEngine(pattern string, h http.HandlerFunc)
 	OriginAllowed(r *http.Request) bool
 }
 
@@ -148,17 +148,17 @@ type Hub struct {
 	handshakes       atomic.Int32
 
 	mu       sync.Mutex
-	agents   map[string]*agentSession // machine ID → its routable session
+	engines  map[string]*engineSession // machine ID → its routable session
 	browsers map[*browserSession]bool
 	conns    map[string]*conn     // cid
 	ops      map[string]*op       // machine ID + "/" + request id
 	opSeq    uint64               // orders ops, oldest first
-	pending  map[string][]revoked // machine ID → revocations its agent has not been sent
+	pending  map[string][]revoked // machine ID → revocations its engine has not been sent
 	live     map[*peer]bool       // every socket a handler is serving, authenticated or not
 	closing  bool                 // Close has run: no new socket is served
 	// beforeOpSend, if set (tests), runs just before an operation.request
-	// is queued for the agent.
-	beforeOpSend atomic.Pointer[func(*agentSession)]
+	// is queued for the engine.
+	beforeOpSend atomic.Pointer[func(*engineSession)]
 	// afterUpgrade, if set (tests), runs once a signaling socket is
 	// upgraded, before its handler serves it.
 	afterUpgrade atomic.Pointer[func()]
@@ -166,7 +166,7 @@ type Hub struct {
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
-// agent's control session: the host keeps its connections across control
+// engine's control session: the host keeps its connections across control
 // reconnects, so the record stays until the opening socket closes, the
 // connection ends, or its lease lapses (review control-live 1, S1).
 type conn struct {
@@ -178,11 +178,11 @@ type conn struct {
 	created                          time.Time
 	extended                         time.Time // connection.request or the last lease.extend sent
 	established                      bool
-	agentICE, browserICE             int
+	engineICE, browserICE            int
 	offers, answers                  int
 }
 
-// revoked is a permit ID the machine's agent must still be told about.
+// revoked is a permit ID the machine's engine must still be told about.
 type revoked struct {
 	jti string
 	at  time.Time
@@ -215,7 +215,7 @@ func New(o Options) *Hub {
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
-		agents:           map[string]*agentSession{},
+		engines:          map[string]*engineSession{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
 		ops:              map[string]*op{},
@@ -226,7 +226,7 @@ func New(o Options) *Hub {
 
 // Mount registers the live routes.
 func (h *Hub) Mount(r Router) {
-	r.HandleAgent("GET /v1/agent/control", h.agentControl)
+	r.HandleEngine("GET /v1/agent/control", h.engineControl)
 	r.HandleCookie("GET /v1/signaling", h.signaling(r.OriginAllowed))
 	r.HandleCookie("POST /v1/connections", h.createConnection)
 	r.HandleCookie("POST /v1/operations", h.createOperation)
@@ -236,7 +236,7 @@ func (h *Hub) Mount(r Router) {
 	// The relay allowance (ADR-0006 Appendix C): the meter's reports, and
 	// the user's usage. Without an allowance neither exists (not_found).
 	if h.relay.Enabled() {
-		r.HandleAgent("POST /v1/relay/report", h.relay.Report)
+		r.HandleEngine("POST /v1/relay/report", h.relay.Report)
 		r.HandleCookie("GET /v1/relay/usage", h.relay.Usage)
 	}
 }
@@ -302,7 +302,7 @@ func (h *Hub) leave(p *peer) {
 // closeGrace bounds how long Close waits for the handlers to return.
 const closeGrace = 5 * time.Second
 
-// Close ends every socket (on shutdown): agents get 4000 and reconnect.
+// Close ends every socket (on shutdown): engines get 4000 and reconnect.
 // It serves no socket afterwards and returns once every handler has
 // returned, so that the caller may close the database: a handler writes
 // presence and audit records on its way out. A handler that has not
@@ -393,7 +393,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 			h.revokeConns(ctx, []*conn{c}, "revoked")
 			continue
 		}
-		if a := h.agent(c.machineID); a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
+		if a := h.engine(c.machineID); a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
 			h.mu.Lock()
 			c.extended = time.Now()
 			h.mu.Unlock()
@@ -419,10 +419,10 @@ func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
 	return err == nil && role == "owner"
 }
 
-func (h *Hub) agent(machineID string) *agentSession {
+func (h *Hub) engine(machineID string) *engineSession {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	a := h.agents[machineID]
+	a := h.engines[machineID]
 	if a == nil || !a.routable() {
 		return nil
 	}
@@ -467,7 +467,7 @@ func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
 }
 
 // revokePermits sends policy.revoke with the machine's current epoch. If
-// the machine has no routable session (its agent is reconnecting), the IDs
+// the machine has no routable session (its engine is reconnecting), the IDs
 // wait for the next one, which gets them right after hello_ack
 // (review control-live 1, S5); a lease is the backstop.
 func (h *Hub) revokePermits(machineID string, ids []string) {
@@ -478,7 +478,7 @@ func (h *Hub) revokePermits(machineID string, ids []string) {
 	// IDs: either they are queued before it takes them, or it has made the
 	// session routable and they are sent to it.
 	h.mu.Lock()
-	a := h.agents[machineID]
+	a := h.engines[machineID]
 	if a == nil || !a.routable() {
 		h.queueRevoked(machineID, ids)
 		h.mu.Unlock()
@@ -551,7 +551,7 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 		return
 	}
 	h.mu.Lock()
-	a := h.agents[machineID]
+	a := h.engines[machineID]
 	var cs []*conn
 	for _, c := range h.conns {
 		if c.machineID == machineID {
@@ -579,5 +579,5 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	}
 }
 
-// Online reports whether a machine's agent has a routable session.
-func (h *Hub) Online(machineID string) bool { return h.agent(machineID) != nil }
+// Online reports whether a machine's engine has a routable session.
+func (h *Hub) Online(machineID string) bool { return h.engine(machineID) != nil }

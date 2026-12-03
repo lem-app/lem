@@ -42,7 +42,7 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 	bobB := w.h.NewBrowser()
 	bobB.Login("idp", cptest.Bob.Subject)
 	_, _, bob := bobB.Me()
-	bm := cptest.EnrollMachine(t, bobB, w.h.NewAgent("192.0.2.11"))
+	bm := cptest.EnrollMachine(t, bobB, w.h.NewEngine("192.0.2.11"))
 	bctl := bm.Connect(t, w.h)
 	bm.Snapshot(t, bctl, 1, cptest.Terminal(trm))
 	if alice == "" || bob == "" || alice == bob {
@@ -116,7 +116,7 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 	}
 }
 
-// permitSub is the sub claim of a permit (the signature is the agent's to
+// permitSub is the sub claim of a permit (the signature is the engine's to
 // check; the claims are what the CP put in).
 func permitSub(t *testing.T, permit string) string {
 	t.Helper()

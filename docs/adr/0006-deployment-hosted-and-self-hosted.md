@@ -7,7 +7,7 @@
   ADR-0001; ADR-0002 §3, §4, §7, §10-§12, Q1, Q6; ADR-0003 §7, §8, §11.2, §12; ADR-0004 §9; ADR-0005
   (proposed, branch `adr/0005-install-release`). ADR-0005 §4.1 defines the release artifacts deployed
   here: `lem-control_V_*.tar.gz` and the signed manifest (ADR-0005 publishes no image, its Q7: R1.31). How they
-  are built and signed, and how the agent is installed, is ADR-0005's subject.
+  are built and signed, and how the engine is installed, is ADR-0005's subject.
 
 Scope: a **closed alpha** for a handful of allowlisted users. Anything that serves only public
 sign-up is collected in §11.3.
@@ -109,7 +109,7 @@ ADR-0002 §3 counts the TURN path as a signaling-only attacker: one that can dro
 does not hold: Docker's default set includes `NET_RAW`, and with host networking a packet socket
 sees the host's loopback and bridges. Code execution in coturn **plus root inside the container**
 can then capture the plain-HTTP hop between nginx and `lem-control`, which carries every session
-cookie and every agent's control channel: a control-channel position, CP-equivalent under ADR-0002
+cookie and every engine's control channel: a control-channel position, CP-equivalent under ADR-0002
 §3. The upstream image runs `turnserver` as `nobody` with only `CAP_NET_BIND_SERVICE` [W17], so
 in-container root is needed first, which is easier than an escape. Without `NET_RAW`, coturn can
 still reach the CP and forge `X-Real-IP`. An escape from the container reads the permit key, the
@@ -126,7 +126,7 @@ would also have to listen on a Unix socket, which needs code.
 
 ### 3.4 One CP process
 
-HA would need a shared database **and** a shared hub, because an agent's control socket and a
+HA would need a shared database **and** a shared hub, because an engine's control socket and a
 browser's signaling socket must meet in one process. Neither exists. A restart drops every live
 connection's routing, and every open tab reconnects once it is back (§9.2). Losing the instance means a restore (§9.1), with an RPO of 24 h or less and
 an RTO of about 30 minutes [E] (Q7).
@@ -247,7 +247,7 @@ pool for new accounts, an allowance after an account age or a verified email, or
 | H1 | Allocations per relayed connection. One user's 2 forced-relay connections work, a 3rd fails cleanly, another user's works. A CP restart with 2 relayed tabs | A relay-only connection holds **4** with pion at both ends (2 ends × 2 URLs); a Chromium relay-only tab 5 (it opens two `turns:` allocations). An `auto` connection holds the browser end's only: pion 2, Firefox 1 (UDP; it cannot trust the harness CA for `turns:`), Chromium none logged for tabs that went direct; the host none (STUN only). A browser on relay only reaches a STUN-only host. One user's relay-only connections at once: **4** (pion), the 5th failed cleanly (`connection.error` after 32 s), the 4 kept working; a credential freshly minted for the user at quota: 486; another user meanwhile got all 16. Across a CP restart, 2 relayed connections kept working, the handle unchanged. Peaks in the final gate's browser lanes: Chromium **14** (its CP-restart spec: 2 relay-only tabs at 5 each, old and new overlapping), Firefox 11, WebKit 8; no 486 and no expiry in any lane. Before (one URL, 8, the host on TURN for every connection): an `auto` connection held 2, the Chromium lane hit 8 and failed. `TestRelayQuotaPerUser` (`SECURE:`), `relay.spec.ts` |
 | H2 | Whether a closed tab frees its allocations at once or at expiry, under each `max-allocate-lifetime`. Also: a CP restart with one user's 2 relayed tabs open: does each tab's automatic reconnect get relay (the dashboard closes the old connection first; pion sends a zero-lifetime Refresh on close), or is the second refused until the old allocations expire (§11.2) | Closed by either end: given back within 4 s. **A page closed** with a relay-only tab: every allocation given back within about 1.5 s (spec: 5 s), now that the frame closes its connection on `pagehide`; without it Chromium kept 3 for 2-10 min and the host its own until ICE gave up (20-30 s). Abandoned allocations (one URL, `TestRelayAbandoned`): closed after 1 min 58 s with no Refresh, 2 min after a Refresh granted 120 s, **10 min** after one granted 600 s; pion's Refreshes alternate. **CP restart with 2 relay-only tabs:** the old connections are deallocated at once by both ends (Chromium on `close()` too), but counted off a second later while the reconnects allocate; at 16 both tabs reconnected relayed in all three browsers, with no 486 (Chromium peaked at 14 of 16). At 8 Chromium's second tab was refused and stayed failed; a refused relay-only reconnect is now tried once more after 2 s (`connection.ts`) |
 | H3 | Expiry checked only at the first allocation. If at Refresh, relayed sessions fail at `turn.ttl` and renewal blocks relay | Checked only at the first allocation, as on 4.6.2: on 1-minute credentials a relayed terminal still worked after 13 min, across Refreshes and a stale nonce (438) at 10 min (`TestTURNExpiry`) |
-| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs | 100 MiB relay-only, probe to agent: 203 s up, 199 s down, **0.52 MB/s** each way (83 % of `max-bps`; direct 46-51 MB/s). About 4 Mbit/s: fine for terminals, slow for bulk |
+| H4 | The throughput of one relayed connection, which sizes the timeouts in the relayed specs | 100 MiB relay-only, probe to engine: 203 s up, 199 s down, **0.52 MB/s** each way (83 % of `max-bps`; direct 46-51 MB/s). About 4 Mbit/s: fine for terminals, slow for bulk |
 | H5 | What rotating the secret without a restart ends | Not measured. A rotation changes every handle; allocations made before it keep running under the old ones (key and expiry are checked once), so a user can briefly hold up to twice the quota |
 | H6 | One user's harvested credentials: ≤ 16 allocations together, 4 × `max-bps` each, by `turnutils_uclient` both ways | 16 allocations offered 40 MB/s in (2 × `max-bps` per socket, pion clients rather than `turnutils_uclient`): 9.80 MB/s out to the peer, 9.96 MB/s out to the clients, **19.77 MB/s out**, 1.24 MB/s per allocation. `SECURE:` `TestRelayEgressPerUser` (≤ 1.2 × 20 MB/s; 39.77 MB/s without `max-bps`) |
 | H7 | Step 8: the byte-stop counter compared with Lightsail's own transfer figure over the same days | Step 8 |
@@ -260,8 +260,8 @@ the three cost fixes above and `user-quota` 16 (`total-quota` 160). **Follow-ups
 relay URL for `auto` (`turns:` only for relay only or a TLS retry); a "relay limit reached" message
 for a 486 instead of `connection.error` after about 30 s; relay only after a direct attempt fails
 (STUN-only first, as the upstream does; needs a second connection, as Lem never restarts ICE,
-Appendix C.1); a coturn pin Dependabot can see (§3.7). The extra agent allocation the review saw on
-every agent connection (new, released a second later, new again) was the specs' auto-then-relay-only
+Appendix C.1); a coturn pin Dependabot can see (§3.7). The extra engine allocation the review saw on
+every engine connection (new, released a second later, new again) was the specs' auto-then-relay-only
 switch: the auto connection's host allocation, released when the dashboard closed that connection;
 with the host on STUN for `auto` it is gone.
 
@@ -381,10 +381,10 @@ break there.
 ### 5.2 What is fixed now, and what stays replaceable
 
 **`cp_origin` (`https://app.lem.gg`) is permanent from the first enrollment.** It is signed into
-`M_confirm`, `M_auth`, `M_host` and every permit's `iss`, and stored in each agent's
+`M_confirm`, `M_auth`, `M_host` and every permit's `iss`, and stored in each engine's
 `enrollment.json` (ADR-0002 §3, §5). Both answers to the domain question keep it.
 
-**The suffix can change without touching an agent.** Agents get it in `hello_ack` and do not persist
+**The suffix can change without touching an engine.** Engines get it in `hello_ack` and do not persist
 it (ADR-0002 notes N.1), and the label `core` excludes it (ADR-0003 §3). Nothing bookmarkable lives
 on a label host: at top level it returns the refusal page (ADR-0003 §6.1), and dashboard routes name
 IDs, not hosts [V `web/dashboard/src/App.tsx:147-151`]. A move therefore costs app storage only.
@@ -523,8 +523,8 @@ bring: **A domain.** A dashboard name plus a wildcard one level below a dedicate
 IPv4 address with TCP 443, UDP 3478 and the relay range open inbound. **An OIDC provider** whose
 confidential client returns `auth_time` on `max_age=0` and re-authenticates (Q6) (*superseded by
 ADR-0007 §3.3: any OIDC confidential client will do; `auth_time` is not needed*). **For a LAN-only
-setup**, their own CA, plus `LEM_CA_FILE` on the agents [V
-`internal/agent/tlstrust/tlstrust.go:34`].
+setup**, their own CA, plus `LEM_CA_FILE` on the engines [V
+`internal/engine/tlstrust/tlstrust.go:34`].
 
 Co-locating coturn is the self-hoster's choice; the runbook states the consequence and §3.3's
 hardening. Without a `turn` section, relay-only connections are refused. Ports other than 443 work,
@@ -570,8 +570,8 @@ the services masked (the cloud-init restore flag), and copy the secrets in by SS
 fresh permit-key file.** L21 then withdraws whatever key the snapshot held, including one withdrawn
 later as suspect. Every connection is down already, so this costs nothing. (3) `revoke-sessions
 --all`. (4) `raise-epochs --by 1000`. L21 raises the epoch by only 1 [V `store.go:1043`], and that
-is not enough: agents refuse epochs below the highest they have seen [V
-`internal/agent/resources/admit.go:43`]; the CP raises by 1 per removal, replacement or withdrawal
+is not enough: engines refuse epochs below the highest they have seen [V
+`internal/engine/resources/admit.go:43`]; the CP raises by 1 per removal, replacement or withdrawal
 [V `store.go:670`, `:944`, `:1043`]; so a restored CP could otherwise sign below a machine's floor.
 1000 exceeds any day's raises. (5) `revoke-machine` for every removal **or key replacement** the
 owner knows of after the snapshot, because the restored database holds the old key. A replaced
@@ -595,7 +595,7 @@ would race production's renewals.
 `main.go:106-111`, `hub.go:281-299`]. (2) The dashboard keeps every frame: the data channel is peer
 to peer, and each host keeps its connections until their leases lapse (≤ 300 s). Terminals and
 apps keep working while the CP is down. (3) The dashboard reopens signaling with backoff (0.5 s
-doubling to 8 s), and agents reconnect with theirs. (4) Once signaling is open and a connection's
+doubling to 8 s), and engines reconnect with theirs. (4) Once signaling is open and a connection's
 machine is listed online (checked within 0-2 s of the socket opening, so tabs spread out), that
 connection reconnects once, without a click, spending one of its capped automatic reconnects; a
 permit refused `rate_limited` or `unavailable` is not spent, and the connection waits again. A
@@ -613,7 +613,7 @@ rate-limit windows (L11); handshakes in progress.
 Take a snapshot. (3) Run `docker compose up -d lem-control`, with a `stop_grace_period` of at least
 20 s [V `main.go:55-56`, `hub.go:274`].
 
-The CP upgrades first; agents may lag one release (ADR-0005 §4.2). Rolling back past a migration
+The CP upgrades first; engines may lag one release (ADR-0005 §4.2). Rolling back past a migration
 means restoring the pre-upgrade snapshot (L22).
 
 ### 9.3 Logs, audit, monitoring and alerting
@@ -640,7 +640,7 @@ bound; §2 item 4 bounds relayed bytes only.
 
 **Abuse controls.** Already in code, all in memory (L11): sign-in attempts, 20 per address (L6);
 enrollment limits (L11); handshakes, 30 a minute per /64 and 120 per /24 or /48, ahead of a global
-256 [V `agent.go:104-114`, `hub.go:97-99`]; connection, operation, message and socket caps [V
+256 [V `engine.go:104-114`, `hub.go:97-99`]; connection, operation, message and socket caps [V
 `hub.go:92-101`]; TURN mints [V `turn.go:50`], coturn's per-user quotas (§3.6).
 
 For the closed alpha, the allowlist is the control that matters. One /64 holds about 30-60 of the
@@ -895,7 +895,7 @@ ADRs are silent.
   check ends any connection at its next tick, as §7.2 says. A server that is not running sweeps when
   it starts. In `open` mode, `disallow` of a user who has no entry is a ban. An enrollment the user
   approved before the `disallow` is not confirmed after it: the confirm's transaction checks that
-  the approver is still active, and the agent gets `access_denied` (review signup-allowlist-1, S3).
+  the approver is still active, and the engine gets `access_denied` (review signup-allowlist-1, S3).
   `disallow <provider> <email>` that disables nobody (the entry was unbound, or there is none) lists
   the accounts at that issuer whose stored address it is, each with the
   `lem-control admin disallow <provider> <issuer> <subject>` line to run; display only, never a
@@ -915,7 +915,7 @@ ADRs are silent.
 - **R2.7. The restore commands write the database directly** and the running server is not told:
   after `revoke-sessions --all` its connections end at the lease check (within about 120 s) and the
   sessions are refused at once; after `revoke-machine`, the machine's connections end at the lease
-  check and its agent is refused at its next connect; after `raise-epochs`, a connected agent keeps
+  check and its engine is refused at its next connect; after `raise-epochs`, a connected engine keeps
   the epoch it got at authentication until it next connects (up to the 24 h session close), and
   open connections keep running. Each command says so in its output (`raise-epochs` since review
   signup-allowlist-1, S1). §9.1 runs them with the services masked, which is what they are for; on
@@ -1318,7 +1318,7 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
 - **R8.3. Deviation: the mint trigger is an alert, not a fail-closed.** C.7's "≥ 5 mints in 5
   minutes with `allocs` = 0" is read with `allocs` = the `allocation new` lines in the report's
   interval (a gauge of open allocations reads 0 between short connections), and with only
-  **relay-only** mints counted: the host end of a relay-only connection always allocates (the agent
+  **relay-only** mints counted: the host end of a relay-only connection always allocates (the engine
   is given the relay alone), while a browser on an `auto` connection that goes direct need not (the
   first harness run counted every mint, and the WebKit lane failed closed twice in 10 minutes with
   no meter fault). Mints count only once older than 30 s. **It refuses no one** (review

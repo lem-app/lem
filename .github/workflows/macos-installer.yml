@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Lem
 #
 # The installer half of ADR-0008 phase 1's macOS job (P1.9's install step),
-# separate from macos.yml (the agent runtime's darwin tests):
+# separate from macos.yml (the engine runtime's darwin tests):
 #
 # - release (ubuntu): the TEST releases v0.1.0 and v0.2.0 through the real
 #   pipeline (scripts/release/package.sh, docker/macos-test-release.
@@ -13,7 +13,7 @@
 #   §9.2), writes the guard's boot-bound marker, runs the installer's
 #   darwin tests natively, serves the releases over HTTPS on 127.0.0.1 and
 #   runs e2e/macos/install-test.sh: install.sh's macOS refusals, install.sh
-#   -> lem install --no-enroll with gg.lem.tmux running and no agent plist,
+#   -> lem install --no-enroll with gg.lem.tmux running and no engine plist,
 #   a repair run, an update of that machine (install.sh of v0.2.0), lem
 #   uninstall typed in a Lem terminal (the detached re-run), install and
 #   uninstall again at once; then, with the fixture's enrollment, lem
@@ -43,7 +43,7 @@ on:
       - 'cmd/lem/**'
       - 'internal/install/**'
       - 'internal/release/**'
-      - 'internal/agent/resources/internal/tmux/units/**'
+      - 'internal/engine/resources/internal/tmux/units/**'
       - 'scripts/release/**'
       - 'e2e/macos/**'
       - 'e2e/installer/fixture/**'

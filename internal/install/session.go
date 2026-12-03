@@ -88,7 +88,7 @@ type session struct {
 	lib  *dir
 	lock *os.File
 	rec  *record
-	// offSaid: this run has said that the agent is off in Login Items.
+	// offSaid: this run has said that the engine is off in Login Items.
 	offSaid bool
 }
 
@@ -574,7 +574,7 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 			rd.close()
 			return err
 		}
-		for _, n := range []string{s.in.Layout.agentUnit(), s.in.Layout.tmuxUnit()} {
+		for _, n := range []string{s.in.Layout.engineUnit(), s.in.Layout.tmuxUnit()} {
 			if err := rd.unlink(n); err != nil {
 				rd.close()
 				return err

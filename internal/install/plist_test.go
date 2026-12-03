@@ -24,7 +24,7 @@ import (
 )
 
 // The real templates, as the darwin tarball carries them.
-const templateDir = "../agent/resources/internal/tmux/units"
+const templateDir = "../engine/resources/internal/tmux/units"
 
 func readTemplate(t *testing.T, name string) []byte {
 	t.Helper()
@@ -37,18 +37,18 @@ func readTemplate(t *testing.T, name string) []byte {
 
 // A home with "&" in it: the rendering escapes it.
 var goldenValues = plistValues{
-	LemBin:   "/Users/u & co/.local/lib/lem/0.2.0/lem",
-	TmuxBin:  "/opt/homebrew/bin/tmux",
-	TmuxSock: "/Users/u & co/.local/lib/lem/run/tmux.sock",
-	TmuxConf: "/Users/u & co/.config/lem/tmux.conf",
-	AgentLog: "/Users/u & co/.local/state/lem/agent.log",
+	LemBin:    "/Users/u & co/.local/lib/lem/0.2.0/lem",
+	TmuxBin:   "/opt/homebrew/bin/tmux",
+	TmuxSock:  "/Users/u & co/.local/lib/lem/run/tmux.sock",
+	TmuxConf:  "/Users/u & co/.config/lem/tmux.conf",
+	EngineLog: "/Users/u & co/.local/state/lem/agent.log",
 }
 
 // ADR-0008 §6.2, R-13's darwin case: the real templates render to the
 // golden files (testdata/plist), byte for byte, and what they render
-// decodes with the agent's three variables and the versioned binary.
+// decodes with the engine's three variables and the versioned binary.
 func TestPlistGolden(t *testing.T) {
-	for _, n := range []string{plistAgent, plistTmux} {
+	for _, n := range []string{plistEngine, plistTmux} {
 		got, err := renderPlist(n, readTemplate(t, n), goldenValues)
 		if err != nil {
 			t.Fatalf("%s: %v", n, err)
@@ -68,21 +68,21 @@ func TestPlistGolden(t *testing.T) {
 			t.Errorf("%s: Label %q", n, p.strings["Label"])
 		}
 	}
-	p, _ := parsePlist(must(renderPlist(plistAgent, readTemplate(t, plistAgent), goldenValues)))
+	p, _ := parsePlist(must(renderPlist(plistEngine, readTemplate(t, plistEngine), goldenValues)))
 	if args := p.arrays["ProgramArguments"]; len(args) != 3 || args[0] != goldenValues.LemBin || args[1] != "agent" || args[2] != "run" {
-		t.Fatalf("agent ProgramArguments %q", args)
+		t.Fatalf("engine ProgramArguments %q", args)
 	}
 	tm, _ := parsePlist(must(renderPlist(plistTmux, readTemplate(t, plistTmux), goldenValues)))
 	if args := tm.arrays["ProgramArguments"]; strings.Join(args, " ") != "/opt/homebrew/bin/tmux -D -S "+goldenValues.TmuxSock+" -f "+goldenValues.TmuxConf {
 		t.Fatalf("tmux ProgramArguments %q", args)
 	}
-	// The agent reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
+	// The engine reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
 	// else of launchd's (the runtime half, ADR-0008 §15): all three present.
-	a := string(readTemplate(t, plistAgent))
+	a := string(readTemplate(t, plistEngine))
 	for _, k := range []string{"<key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>", "<key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>",
 		"<key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>", "<string>@LEM_BIN@</string><string>agent</string><string>run</string>"} {
 		if !strings.Contains(a, k) {
-			t.Errorf("the agent template lacks %s", k)
+			t.Errorf("the engine template lacks %s", k)
 		}
 	}
 	// tmux.conf takes no placeholder, on macOS as on Linux.
@@ -101,7 +101,7 @@ func must(b []byte, err error) []byte {
 // The frozen placeholder rule: each refusal is seen.
 func TestPlistRenderRefuses(t *testing.T) {
 	good := "<dict><key>A</key><string>@LEM_BIN@</string></dict>"
-	if out, err := renderPlist(plistAgent, []byte(good), goldenValues); err != nil || string(out) != "<dict><key>A</key><string>/Users/u &amp; co/.local/lib/lem/0.2.0/lem</string></dict>" {
+	if out, err := renderPlist(plistEngine, []byte(good), goldenValues); err != nil || string(out) != "<dict><key>A</key><string>/Users/u &amp; co/.local/lib/lem/0.2.0/lem</string></dict>" {
 		t.Fatalf("%q %v", out, err)
 	}
 	for name, tmpl := range map[string]string{
@@ -116,7 +116,7 @@ func TestPlistRenderRefuses(t *testing.T) {
 		"a carriage return":           "<string>@LEM_BIN@</string>\r\n",
 		"a NUL":                       "<string>x</string>\x00",
 	} {
-		if _, err := renderPlist(plistAgent, []byte(tmpl), goldenValues); !errors.Is(err, ErrTemplate) {
+		if _, err := renderPlist(plistEngine, []byte(tmpl), goldenValues); !errors.Is(err, ErrTemplate) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -124,20 +124,20 @@ func TestPlistRenderRefuses(t *testing.T) {
 		t.Errorf("a placeholder in tmux.conf: %v", err)
 	}
 	for name, v := range map[string]plistValues{
-		"a relative path":     {LemBin: "lem", TmuxBin: "/t", TmuxSock: "/s", TmuxConf: "/c", AgentLog: "/l"},
-		"a newline":           {LemBin: "/a\nb", TmuxBin: "/t", TmuxSock: "/s", TmuxConf: "/c", AgentLog: "/l"},
-		"a control character": {LemBin: "/a", TmuxBin: "/t\x1b[0m", TmuxSock: "/s", TmuxConf: "/c", AgentLog: "/l"},
-		"a placeholder":       {LemBin: "/a", TmuxBin: "/t", TmuxSock: "/@TMUX_CONF@", TmuxConf: "/c", AgentLog: "/l"},
+		"a relative path":     {LemBin: "lem", TmuxBin: "/t", TmuxSock: "/s", TmuxConf: "/c", EngineLog: "/l"},
+		"a newline":           {LemBin: "/a\nb", TmuxBin: "/t", TmuxSock: "/s", TmuxConf: "/c", EngineLog: "/l"},
+		"a control character": {LemBin: "/a", TmuxBin: "/t\x1b[0m", TmuxSock: "/s", TmuxConf: "/c", EngineLog: "/l"},
+		"a placeholder":       {LemBin: "/a", TmuxBin: "/t", TmuxSock: "/@TMUX_CONF@", TmuxConf: "/c", EngineLog: "/l"},
 		"an empty value":      {LemBin: "/a", TmuxBin: "/t", TmuxSock: "/s", TmuxConf: "/c"},
 	} {
-		if _, err := renderPlist(plistAgent, []byte(good), v); !errors.Is(err, ErrTemplate) {
+		if _, err := renderPlist(plistEngine, []byte(good), v); !errors.Is(err, ErrTemplate) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// < and > are escaped too: a value cannot close the element.
 	v := goldenValues
 	v.LemBin = "/x</string><string>/bin/sh"
-	out, err := renderPlist(plistAgent, []byte(good), v)
+	out, err := renderPlist(plistEngine, []byte(good), v)
 	if err != nil || strings.Count(string(out), "<string>") != 1 || !strings.Contains(string(out), "&lt;/string&gt;") {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -161,7 +161,7 @@ func TestCheckPlist(t *testing.T) {
 	ok := "<key>Label</key><string>gg.lem.agent</string><key>ProgramArguments</key><array><string>" + exe + "</string><string>agent</string></array>" +
 		"<key>EnvironmentVariables</key><dict><key>A</key><string>b</string></dict><key>RunAtLoad</key><true/><key>ThrottleInterval</key><integer>30</integer>" +
 		"<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"
-	if err := checkPlist(plistAgent, doc(ok)); err != nil {
+	if err := checkPlist(plistEngine, doc(ok)); err != nil {
 		t.Fatal(err)
 	}
 	for name, b := range map[string][]byte{
@@ -181,7 +181,7 @@ func TestCheckPlist(t *testing.T) {
 		"markup in a string":        doc(strings.Replace(ok, "<string>agent</string>", "<string>a<b/>c</string>", 1)),
 		"unclosed":                  doc(ok)[:len(doc(ok))-10],
 	} {
-		if err := checkPlist(plistAgent, b); err == nil {
+		if err := checkPlist(plistEngine, b); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

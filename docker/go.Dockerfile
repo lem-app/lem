@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Build-and-test image for the Go module at the repository root (the agent
+# Build-and-test image for the Go module at the repository root (the engine
 # and control plane forked from BitBang). Used by scripts/go-test.sh, locally
 # and in CI.
 #
@@ -77,4 +77,4 @@ RUN go build ./...
 # From here on, nothing may come from the network.
 ENV GOPROXY=off
 
-CMD ["sh", "-c", "go build ./... && go vet ./... && node --test \"internal/control/web/test/*.test.mjs\" && go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/agent/resources/... && go test -count=1 ./..."]
+CMD ["sh", "-c", "go build ./... && go vet ./... && node --test \"internal/control/web/test/*.test.mjs\" && go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... && go test -count=1 ./..."]

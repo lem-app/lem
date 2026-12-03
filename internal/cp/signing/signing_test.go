@@ -68,7 +68,7 @@ func TestGenerateThenReload(t *testing.T) {
 		t.Fatalf("anchors %v", anchors)
 	}
 	if _, err := protocol.NewAnchorSet(anchors); err != nil {
-		t.Fatalf("the agent would refuse these anchors: %v", err)
+		t.Fatalf("the engine would refuse these anchors: %v", err)
 	}
 	keys, _ := db.SigningKeys(context.Background())
 	if len(keys) != 1 || keys[0].KID != s.KID() || keys[0].State != "active" {
@@ -199,13 +199,13 @@ func resources(protocol.Ref) bool     { return true }
 
 const term = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0"
 
-// What the CP issues, the agent's verifier accepts; claims come from the
+// What the CP issues, the engine's verifier accepts; claims come from the
 // decision and the authenticated principal, never from the request.
 func TestPermitsVerifyOnTheHost(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	c := cptest.Enroll(t, b, h.NewAgent("192.0.2.1"), nil)
+	c := cptest.Enroll(t, b, h.NewEngine("192.0.2.1"), nil)
 	p := b.Principal()
 	ctx := context.Background()
 	s := h.Core.Signer

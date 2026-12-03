@@ -45,7 +45,7 @@ test('the control plane stops and starts: the open terminal works throughout, re
     await ask('start control');
   }
 
-  // Back: signaling reopens, the machine's agent reconnects, and only then
+  // Back: signaling reopens, the machine's engine reconnects, and only then
   // does the dashboard spend its reconnect.
   await expect.poll(() => permits.length, { timeout: 120_000, message: 'the terminal reconnected on its own' }).toBeGreaterThanOrEqual(1);
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });

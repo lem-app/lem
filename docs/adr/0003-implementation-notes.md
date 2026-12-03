@@ -8,7 +8,7 @@
 
 Where ADR-0003 is silent, or disagrees with the wire contract, the wire contract wins for message
 shapes. Each such place is listed here. Items marked **contract change** edit
-`internal/protocol/wire/schema.json` on this branch and need the CP and agent workstreams' agreement.
+`internal/protocol/wire/schema.json` on this branch and need the CP and engine workstreams' agreement.
 
 ## A. Gaps between ADR-0003 and the wire contract
 
@@ -34,7 +34,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
    tags). The CP must replace **every** occurrence (upstream's `buildStamp` replaces one). An
    unspliced file fails closed: the placeholders fail validation and the frame stays inert.
 5. **Stream 0 after the data channel opens.** ADR-0002 §9 names only `session.hello {cid}`. The
-   frame expects, and the agent must send: host → `{type:"session.hello",cid}` as the first stream-0
+   frame expects, and the engine must send: host → `{type:"session.hello",cid}` as the first stream-0
    frame (SYN flag), browser → `{type:"connect",version:4}`, host → `{type:"ready",negotiated_version}`
    (2–4), then SWSP v4 `window_update`/`stream_reset`. Anything else first closes the connection.
 6. **SYN payloads** (ADR-0004 §6.3): `http` `{type,resource,method,pathname,headers[,contentLength]}`
@@ -170,7 +170,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 - **The existing e2e harness (`e2e/`, `scripts/e2e.sh`) targets the old bitba.ng flow**
   (`bootstrap.js`, per-device labels, fragment routing). This branch replaces the runtime that flow
   ran, so those specs no longer describe it; the integration task rewrites them. Not run here.
-  (Done in the alpha-slice integration: `e2e/tests` now drives the real dashboard, CP and agents;
+  (Done in the alpha-slice integration: `e2e/tests` now drives the real dashboard, CP and engines;
   `e2e/README.md`.)
 - **`internal/control/handler/label.go`** (upstream's label host) still serves upstream's 16-character
   labels and its own asset list; the new CP replaces it. Its Go tests still pass against the edited
@@ -184,7 +184,7 @@ For `LEM_PUBLIC_ORIGIN` = D (e.g. `https://app.lem.gg`) and `LEM_ORIGIN_SUFFIX` 
 1), and the text below is checked against both. Where the fake still differs: it has no OIDC (sign-in
 is one redirect), no database and no signed permits; its build stamp hashes file contents only; it
 has test hooks under `/__rt/`. It applies no Origin rule of its own: the fake **host** applies the
-agent's (rewrite exact, refuse unsafe-and-foreign).
+engine's (rewrite exact, refuse unsafe-and-foreign).
 
 **D host:** `web/dashboard/dist` (a file if there is one; else `index.html`, spliced, for a path with
 no extension, 404 for one with; `/assets/*` immutable), with `Content-Security-Policy: default-src
@@ -238,7 +238,7 @@ an attributed unsafe HTTP request and every WebSocket open carry the page's real
 (`https://a<core>.<suffix>`, the connection frame's `location.origin`; the frames keep
 `allow-same-origin`, so it is never `null`); GETs and unattributed requests carry none (nothing is
 synthesised: the worker never sees the browser's own `Origin`); a same-origin referrer is forwarded
-as `Referer`. The agent rewrites both to the upstream's origin and refuses an unsafe method or
+as `Referer`. The engine rewrites both to the upstream's origin and refuses an unsafe method or
 WebSocket open whose `Origin` is present and different. The fake host applies the same rule, and
 the `Origin:` spec (with mutation `true-origin`) checks it. This replaces this branch's first
 reading (the frame sent the upstream's literal authority, and `null` for unattributed requests).
@@ -247,7 +247,7 @@ reading (the frame sent the upstream's literal authority, and `null` for unattri
 `X-HTTP-Method-Override`, `X-Method-Override` or `X-HTTP-Method` as unsafe, so it carries `Origin`
 like any other unsafe request (spec `Origin:`, mutation `method-override-unsafe`).
 
-## E. What the agent must do
+## E. What the engine must do
 
 Speak the contract's `connection.*` messages; build the PC only after the permit checks, relay-only
 when `trn` or `transport` says `relay`; sign `M_host` over the offer's single sha-256 fingerprint;
@@ -273,7 +273,7 @@ against the lease (only the permit's resource, kind and action); reply to a webs
   integration). The real CP's `session_id` is not the store's session ID but a discriminator: a
   truncated SHA-256 of the session's SID under a domain tag (`sd_` + 20 characters,
   `auth.SessionDiscriminator`), stable for the session, different across sessions. The SID is what
-  the session's permits carry, so anyone holding one (the host agent included) can compute it: it
+  the session's permits carry, so anyone holding one (the engine included) can compute it: it
   is not a secret. It is not in the cookie, and nothing looks a session up by it. The marker alone did not
   keep a newer session safe: a logout carries whatever cookie is in the jar when it leaves, so one
   decided for S1 that leaves after a sign-in of the same user (a request held or late, or a retry
@@ -370,27 +370,27 @@ frame (`parent === top`, offer once), and D (ICE cap toward signaling, the `/v1/
 
 Left for integration, with what each needs. The alpha-slice integration runs O-07 (host half),
 O-08, O-09, O-10, O-12, O-15, O-15b, O-16, O-18, O-19, O-21, the reload spec and the Origin rule
-against the real CP and agents (`e2e/tests/specs/hostile.spec.ts`, `signout.spec.ts`,
+against the real CP and engines (`e2e/tests/specs/hostile.spec.ts`, `signout.spec.ts`,
 `long.spec.ts`; `e2e/README.md`); O-14's egress half is the probe's `TestZZEgress`. O-17's host
 closes, O-20 and B-1 to B-12 remain open.
 
-- **O-07, host half:** the real agent's per-SYN admission (ADR-0004 T1/T2, ADR-0002 N-18) behind
+- **O-07, host half:** the real engine's per-SYN admission (ADR-0004 T1/T2, ADR-0002 N-18) behind
   the same frame; the fake host only checks the permit's resource.
 - **O-08, O-09, O-10, O-12 against the real CP:** `serve.go` itself behind the real binary; the
   fake mirrors its rules (§D), so only wiring is left.
 - **O-14 end to end:** the real CP's CSP on every response, and egress checked on the whole
   topology (the e2e harness's DNS log).
 - **O-15/O-15b/O-16 with real revocation:** `POST /auth/logout` revoking the session and the CP
-  sending `policy.revoke` so the real agent closes the connections (the fake host closes on it).
-- **O-17 with real host closes** (lease end, revocation): the agent's `connection.closed` reasons.
-- **O-18:** a 10-minute SSE stream and a 2 GB download through the real agent's HTTP handler
+  sending `policy.revoke` so the real engine closes the connections (the fake host closes on it).
+- **O-17 with real host closes** (lease end, revocation): the engine's `connection.closed` reasons.
+- **O-18:** a 10-minute SSE stream and a 2 GB download through the real engine's HTTP handler
   (keepalive), Firefox and Chromium.
-- **O-19:** two tabs on one app, a tab closed mid-download, through the real agent.
+- **O-19:** two tabs on one app, a tab closed mid-download, through the real engine.
 - **O-20:** 700 KB of `Domain=` cookies against the real CP's header limits and cookie stripping;
   the CP's startup refusals (public-suffix suffix, dashboard host matching the regex). The regex
   itself is in the origin vectors.
 - **ADR-0002 N-20/N-22** (host side of fingerprint substitution, post-DTLS certificate check) with
-  the agent; **B-1 to B-12** and profile X (`*.lemuc.test`) across engines; iOS by hand.
+  the engine; **B-1 to B-12** and profile X (`*.lemuc.test`) across engines; iOS by hand.
 
 ## G. Full screen for terminals and apps (2026-12-02)
 
@@ -571,8 +571,8 @@ fixes all of it. No shim: the project is alpha.
 | `POST /auth/logout` | Not a `HandleCookie` route: bound by `?session=` (409 for another session) | Nothing | Closed before |
 | `/auth/login`, `/auth/callback/{slug}`, `/auth/step-up`, `/__lem/clear-cookies` | Navigations, which carry no header; they start or end a sign-in, never act as a page's user | Nothing | n/a |
 
-**What remains.** This closes every path through D's own page. The agent still trusts that the
+**What remains.** This closes every path through D's own page. The engine still trusts that the
 frame presenting a permit lives at the origin the permit's subject labels; the deeper check, where
-the frame reports `location.origin` on its first SYN and the agent compares it with
+the frame reports `location.origin` on its first SYN and the engine compares it with
 `AppOrigin(permit subject, machine, resource)`, is future work. A page from before the deploy
 fails as above until it is reloaded.

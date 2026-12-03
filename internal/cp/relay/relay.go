@@ -161,7 +161,7 @@ func (l *Ledger) Decide(ctx context.Context, userID string) (State, error) {
 // meter's reports reach the user, before the credential leaves the CP; and,
 // for a relay-only connection, the time, for the allocation trigger. Only
 // relay-only mints count there: the host end of a relay-only connection
-// always allocates (the agent's pion is given the relay alone), while a
+// always allocates (the engine's pion is given the relay alone), while a
 // browser on an auto connection that goes direct may never allocate
 // (WebKit in the harness did not: implementation note R8.3).
 func (l *Ledger) Minted(ctx context.Context, userID string, relayOnly bool) error {

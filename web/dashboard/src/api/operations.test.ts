@@ -29,7 +29,7 @@ import type { OperationResult, Signaling } from './signaling';
 import type { OperationDoc } from './types';
 
 /**
- * A fake CP and agent: results(doc, n) are the states answered to the n-th
+ * A fake CP and engine: results(doc, n) are the states answered to the n-th
  * request (0-based); a state left out is a result that went nowhere.
  * reopen() announces a new signaling socket, as SignalingSocket does.
  */
@@ -123,7 +123,7 @@ const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 
 describe('runOperation', () => {
   it('does not send the request until the signaling socket is open', async () => {
-    // First CI run, 2026-11-28: the agent answered before the socket had
+    // First CI run, 2026-11-28: the engine answered before the socket had
     // opened, the result went nowhere, and the page waited on "Publishing…".
     const h = harness(() => ['succeeded'], undefined, { holdSocket: true });
     const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
@@ -191,9 +191,9 @@ describe('runOperation', () => {
 });
 
 // The control plane keeps no result: one routed while the signaling socket
-// was reconnecting, or produced while the agent's control session was down,
+// was reconnecting, or produced while the engine's control session was down,
 // is lost. The page resends the same bytes under the same key and is
-// answered from the agent's operation log (ADR-0004 §3.4).
+// answered from the engine's operation log (ADR-0004 §3.4).
 describe('runOperation: a lost result', () => {
   it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
     const h = harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
@@ -215,7 +215,7 @@ describe('runOperation: a lost result', () => {
     expect(seen).toEqual(['running', 'succeeded']);
   });
 
-  it('no final result for resendMs (the agent dropped it): the same bytes go again, the wait doubling once', async () => {
+  it('no final result for resendMs (the engine dropped it): the same bytes go again, the wait doubling once', async () => {
     const h = harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
     expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
     expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
@@ -371,7 +371,7 @@ describe('awaitInventory', () => {
     expect(a.reads()).toBe(3);
   });
 
-  // The agent writes a new terminal as "starting" before tmux and as
+  // The engine writes a new terminal as "starting" before tmux and as
   // "running" after; a snapshot sent in between (its debounce timer fired
   // then) lists the row half-done. Seen in PR #131's chromium lane: the CP
   // served the row as "starting", the list stopped being read, and the row

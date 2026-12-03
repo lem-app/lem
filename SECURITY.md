@@ -7,9 +7,9 @@ vulnerability.
 
 Include:
 
-- the affected part: agent, control plane, dashboard, browser runtime, installer, or the hosted
+- the affected part: engine, control plane, dashboard, browser runtime, installer, or the hosted
   service at app.lem.gg
-- the version: `lem version` for the agent, the release tag, or the commit if you built from
+- the version: `lem version` for the engine, the release tag, or the commit if you built from
   source
 - your OS and, for anything in the browser, the browser and its version
 - what the issue is and what an attacker gains
@@ -26,7 +26,7 @@ published.
 ## Supported versions
 
 Only the [latest release](https://github.com/lem-app/lem/releases/latest) gets security fixes.
-Update the agent with `lem update`; a self-hosted control plane is upgraded as in
+Update the engine with `lem update`; a self-hosted control plane is upgraded as in
 [docs/operations/upgrade.md](./docs/operations/upgrade.md).
 
 ## Verifying releases

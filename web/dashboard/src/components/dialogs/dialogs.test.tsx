@@ -127,7 +127,7 @@ describe('New terminal', () => {
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
   });
 
-  it("shows the agent's name_taken message as it is (the list did not show the name taken)", async () => {
+  it("shows the engine's name_taken message as it is (the list did not show the name taken)", async () => {
     const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
     ran.mockResolvedValueOnce({
       ok: false,
@@ -323,7 +323,7 @@ describe('Connect an app', () => {
     });
     const dialog = await fill('fwd', '8080');
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      'no listener the agent can identify',
+      'no listener the engine can identify',
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(within(dialog).queryByRole('alert')).toBeNull();

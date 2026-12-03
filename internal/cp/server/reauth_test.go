@@ -56,10 +56,10 @@ func TestR01FreshnessWindow(t *testing.T) {
 	t.Run("inside the window, approve and replace", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewAgent("192.0.2.60"), nil)
+		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.60"), nil)
 		// Exactly N after the sign-in's callback: still allowed.
 		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(auth.StepUpMaxAge).Sub(h.Clock.Now()))
-		s := h.NewAgent("192.0.2.61").Start()
+		s := h.NewEngine("192.0.2.61").Start()
 		if resp := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNoContent {
 			t.Fatalf("replace at N: %d %s", resp.Status, resp.Body)
 		}
@@ -67,7 +67,7 @@ func TestR01FreshnessWindow(t *testing.T) {
 	t.Run("past the window, approve and replace", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewAgent("192.0.2.62"), nil)
+		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.62"), nil)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 		reauthRequired(t, "approve", b.Approve("BCDFGHJK", tenant, noLookup))
 		extra := map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": noLookup["enrollment_id"]}
@@ -80,7 +80,7 @@ func TestR01FreshnessWindow(t *testing.T) {
 		if me := meOf(t, b); !me.StepUpFresh {
 			t.Fatal("me.response not fresh after a step-up")
 		}
-		s := h.NewAgent("192.0.2.63").Start()
+		s := h.NewEngine("192.0.2.63").Start()
 		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 			t.Fatalf("approve after step-up: %d %s", resp.Status, resp.Body)
 		}
@@ -200,7 +200,7 @@ func TestR03CallbackTimeIsFreshness(t *testing.T) {
 			if st, _, _ := old.Me(); st != http.StatusUnauthorized {
 				t.Fatalf("SECURE: the pre-step-up cookie still works: %d", st)
 			}
-			s := h.NewAgent("192.0.2.70").Start()
+			s := h.NewEngine("192.0.2.70").Start()
 			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 				t.Fatalf("approve after a step-up with %s: %d %s", name, resp.Status, resp.Body)
 			}

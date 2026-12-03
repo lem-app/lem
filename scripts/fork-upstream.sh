@@ -56,7 +56,7 @@ map_cli() {
     LICENSE) echo 'third_party/bitbang/LICENSE.bitbang-cli' ;;
     cmd/bitbang/*) echo "cmd/lem/${1#cmd/bitbang/}" ;;
     cmd/bitbangbench/*) echo "$1" ;;
-    internal/*) echo "internal/agent/${1#internal/}" ;;
+    internal/*) echo "internal/engine/${1#internal/}" ;;
     tests/*) echo "$1" ;;
     # Not imported: repository meta, docs, release tooling, README images,
     # and go.mod/go.sum (merged into the root go.mod/go.sum instead).

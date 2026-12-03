@@ -31,7 +31,7 @@ body:
       label: Component
       description: Where would this live? Pick the closest match.
       options:
-        - "Agent (cmd/lem, internal/agent)"
+        - "Lem Engine (cmd/lem, internal/engine)"
         - "Control plane (cmd/lem-control, internal/cp)"
         - "Browser runtime (internal/control/web)"
         - "Dashboard (web/dashboard)"

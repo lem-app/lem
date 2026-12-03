@@ -28,7 +28,7 @@ import { useLem } from '@/app-context';
 import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useListNotice } from '@/components/dialogs/operate';
-import { AgentVersion, MachineStatus } from '@/components/MachineRows';
+import { EngineVersion, MachineStatus } from '@/components/MachineRows';
 import { CardsLoading, ResourceList } from '@/components/pages/ResourceList';
 import { Section } from '@/components/pages/Section';
 import { Button } from '@/components/ui/button';
@@ -42,7 +42,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
-import { agentStanding, agentVersionText } from '@/lib/agent-version';
+import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 
@@ -87,7 +87,7 @@ function RemoveMachineDialog({
       </DialogHeader>
       <DialogBody>
         <DialogDescription className="text-foreground">
-          Its open terminals and apps close now, its agent stops, and this cannot be undone: to use it again
+          Its open terminals and apps close now, its engine stops, and this cannot be undone: to use it again
           it must enroll as a new machine.
         </DialogDescription>
         {error !== null && <Alert variant="destructive">{error}</Alert>}
@@ -110,16 +110,16 @@ function RemoveMachineDialog({
 }
 
 /**
- * The machine's agent is older than the latest release: how its owner
- * updates it. Only an instruction: Lem never updates an agent itself, and
+ * The machine's engine is older than the latest release: how its owner
+ * updates it. Only an instruction: Lem never updates an engine itself, and
  * the control plane cannot ask one to (ADR-0005 §8.5).
  */
-function AgentUpdate({ alias, from, to }: { alias: string; from: string; to: string }) {
+function EngineUpdate({ alias, from, to }: { alias: string; from: string; to: string }) {
   return (
-    <Alert icon={CircleArrowUp} role="region" aria-label="Agent update">
-      <p className="font-medium">Update available: agent {to}</p>
+    <Alert icon={CircleArrowUp} role="region" aria-label="Engine update">
+      <p className="font-medium">Update available: Lem Engine {to}</p>
       <p className="mt-0.5 text-secondary-foreground">
-        {alias} runs agent {from}. To update it, run this in a terminal on {alias}:
+        {alias} runs Lem Engine {from}. To update it, run this in a terminal on {alias}:
       </p>
       <CommandBox command="lem update" className="mt-2 sm:max-w-sm" />
     </Alert>
@@ -158,8 +158,8 @@ export function MachineView({ machineId }: { machineId: string }) {
     present &&
     machine !== undefined &&
     latest !== undefined &&
-    agentStanding(machine.agent_version, latest) === 'behind'
-      ? { from: agentVersionText(machine.agent_version) ?? '', to: latest }
+    engineStanding(machine.agent_version, latest) === 'behind'
+      ? { from: engineVersionText(machine.agent_version) ?? '', to: latest }
       : null;
 
   const resources = res?.state === 'ok' ? res.value.resources : [];
@@ -195,7 +195,7 @@ export function MachineView({ machineId }: { machineId: string }) {
             machine !== undefined ? (
               <div className="flex flex-col gap-1">
                 <MachineStatus m={machine} className="text-sm" />
-                <AgentVersion m={machine} className="text-sm" />
+                <EngineVersion m={machine} className="text-sm" />
               </div>
             ) : undefined
           }
@@ -216,11 +216,11 @@ export function MachineView({ machineId }: { machineId: string }) {
       </div>
       {revoked && (
         <Alert icon={ServerOff}>
-          This machine was removed. Its agent stopped, and it can only come back by enrolling again.
+          This machine was removed. Its engine stopped, and it can only come back by enrolling again.
         </Alert>
       )}
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
-      {update !== null && <AgentUpdate alias={alias} from={update.from} to={update.to} />}
+      {update !== null && <EngineUpdate alias={alias} from={update.from} to={update.to} />}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
@@ -304,7 +304,7 @@ export function MachineView({ machineId }: { machineId: string }) {
             <div className="flex flex-col gap-0.5">
               <h2 className="text-sm font-semibold">Remove this machine</h2>
               <p className="text-sm text-muted-foreground">
-                Its agent stops and it leaves your account. It can only come back by enrolling again.
+                Its engine stops and it leaves your account. It can only come back by enrolling again.
               </p>
             </div>
             <Button

@@ -66,10 +66,10 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 }
 
 // renderUnits renders version v's templates for this machine: on Linux
-// with lem at lemBin; on macOS the plists (ADR-0008 §6.2), whose agent
+// with lem at lemBin; on macOS the plists (ADR-0008 §6.2), whose engine
 // always runs V/lem itself (launchd reports the path it was given, so the
 // health check needs the version in it), with the socket, tmux.conf and
-// the agent's log at their fixed places.
+// the engine's log at their fixed places.
 func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (map[string][]byte, error) {
 	l := s.in.Layout
 	if !l.darwin() {
@@ -77,7 +77,7 @@ func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (
 	}
 	vals := plistValues{
 		LemBin: filepath.Join(s.lib.path, v, "lem"), TmuxBin: tmux,
-		TmuxSock: l.TmuxSock(), TmuxConf: filepath.Join(l.ConfDir(), tmuxConf), AgentLog: l.AgentLog(),
+		TmuxSock: l.TmuxSock(), TmuxConf: filepath.Join(l.ConfDir(), tmuxConf), EngineLog: l.EngineLog(),
 	}
 	out := map[string][]byte{}
 	for _, n := range darwinTemplateNames {
@@ -111,7 +111,7 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	}
 	defer rd.close()
 	var paths []string
-	for _, n := range []string{plistTmux, plistAgent} {
+	for _, n := range []string{plistTmux, plistEngine} {
 		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
 			return err
 		}
@@ -119,7 +119,7 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	}
 	verr := s.in.Systemd.Verify(s.ctx, "", paths)
 	if verr == nil {
-		for _, n := range []string{plistTmux, plistAgent} {
+		for _, n := range []string{plistTmux, plistEngine} {
 			if verr = checkPlist(n, r[n]); verr != nil {
 				break
 			}
@@ -162,7 +162,7 @@ func (s *session) verifyUnits(st *staging, v, tmux string) error {
 	}
 	defer rd.close()
 	var paths []string
-	for _, n := range []string{unitTmux, unitAgent} {
+	for _, n := range []string{unitTmux, unitEngine} {
 		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
 			return err
 		}
@@ -219,7 +219,7 @@ func removeVerifyRuntime(rd *dir) error {
 type placed map[string]bool
 
 func (p placed) any() bool {
-	return p[unitAgent] || p[unitTmux] || p[tmuxConf] || p[plistAgent] || p[plistTmux]
+	return p[unitEngine] || p[unitTmux] || p[tmuxConf] || p[plistEngine] || p[plistTmux]
 }
 
 // terminalsPending: a changed lem-tmux.service (gg.lem.tmux.plist) or
@@ -268,15 +268,15 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	out := placed{}
 	names := s.in.Layout.templateNames()
 	if s.in.Layout.darwin() {
-		// The agent's plist is placed by startAgent, once the machine is
+		// The engine's plist is placed by startEngine, once the machine is
 		// enrolled: on macOS a placed plist is an enabled one, which launchd
 		// starts at the next login (review macos-installer-1, S2), where on
-		// Linux the agent unit is placed but enabled only then.
+		// Linux the engine unit is placed but enabled only then.
 		names = []string{plistTmux, tmuxConf}
-		if s.agentPlistPlaced() {
+		if s.enginePlistPlaced() {
 			// Once placed it is re-rendered with the rest: it names V/lem,
 			// so an update or a rollback changes it (ADR-0008 §6.7).
-			names = []string{plistTmux, plistAgent, tmuxConf}
+			names = []string{plistTmux, plistEngine, tmuxConf}
 		}
 	}
 	for _, n := range names {
@@ -293,10 +293,10 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	return out, nil
 }
 
-// placeAgentPlist renders version v's gg.lem.agent.plist and puts it in
-// ~/Library/LaunchAgents (macOS only): the step that enables the agent,
+// placeEnginePlist renders version v's gg.lem.agent.plist and puts it in
+// ~/Library/LaunchAgents (macOS only): the step that enables the engine,
 // taken once the machine is enrolled. It reports whether it wrote.
-func (s *session) placeAgentPlist(v, tmux string) (bool, error) {
+func (s *session) placeEnginePlist(v, tmux string) (bool, error) {
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return false, err
@@ -310,7 +310,7 @@ func (s *session) placeAgentPlist(v, tmux string) (bool, error) {
 		return false, err
 	}
 	defer d.close()
-	return s.put(d, plistAgent, r[plistAgent], 0o644, keep, nil)
+	return s.put(d, plistEngine, r[plistEngine], 0o644, keep, nil)
 }
 
 // unplace removes a LaunchAgent plist this installer wrote (its recorded

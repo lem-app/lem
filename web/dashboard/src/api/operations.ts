@@ -16,21 +16,21 @@
 /**
  * Operations (ADR-0004 §3.4, §9; ADR-0002 §8.2): the dashboard builds one
  * JSON document, sends its exact bytes base64url-encoded in
- * POST /v1/operations, and hears the agent's results as signaling
+ * POST /v1/operations, and hears the engine's results as signaling
  * operation.result for the document's key (the socket is opened first).
  *
  * The control plane relays a result to the sockets the session has open
- * when it arrives and keeps nothing; the agent drops a result it produces
+ * when it arrives and keeps nothing; the engine drops a result it produces
  * while its own control session is down. So until the final result
  * arrives, the same bytes are sent again under the same key whenever a
  * signaling socket reopens and after `resendMs` without one (then twice
  * that, and no longer), never two requests within `minGapMs`: a
  * transport-level resend, which the CP signs with a fresh permit and the
- * agent answers from its operation log (ADR-0004 §3.4).
+ * engine answers from its operation log (ADR-0004 §3.4).
  *
  * A retry is not a resend: the listener-owner approval re-submits
  * app.create as a new document with a new key and listener_uid set to the
- * UID the agent reported (ADR-0004 §4.2).
+ * UID the engine reported (ADR-0004 §4.2).
  */
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
@@ -193,14 +193,14 @@ export async function runOperation(
 
 /**
  * Waits until the machine's inventory, as the CP has it, reflects a
- * finished operation: the agent sends its snapshot after the result
+ * finished operation: the engine sends its snapshot after the result
  * (debounced, about a second), so a list read at once is stale. A created
  * resource must be listed; a deleted app gone; a stopped terminal no
  * longer running. Resolves true once it does, false after `tries` reads
  * without it: the caller must then not present the list as current.
  *
  * A terminal still "starting" or "stopping" is not the result yet: the
- * agent writes that state ahead of tmux and the final one after it, and a
+ * engine writes that state ahead of tmux and the final one after it, and a
  * snapshot its debounce timer sends in between lists the row half-done.
  * The list the caller then shows would keep that state, as nothing reads
  * it again (the e2e createTerminal stall, PR #131's chromium lane).

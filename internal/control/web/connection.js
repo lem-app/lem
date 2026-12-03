@@ -167,7 +167,7 @@ function isMethod(m) {
 // Lem: the request headers an http SYN carries. The worker has already
 // replaced Cookie with the jar's (or removed it for an unattributed
 // request); Origin is set by ProxyRequests from the worker's attribution.
-// Hop-by-hop and forwarding headers are the agent's to strip (ADR-0004
+// Hop-by-hop and forwarding headers are the engine's to strip (ADR-0004
 // §4.2); these are refused here too, so nothing the page names reaches the
 // SYN unless it is a plain header with a plain value.
 const DROPPED_HEADERS = new Set(['origin', 'host', 'connection', 'upgrade', 'forwarded', 'te', 'trailer',
@@ -579,12 +579,12 @@ export class ProxyRequests {
         // Origin is the page's real one (ADR-0003 §6.2 as amended): the worker
         // never sees the browser's Origin header, but an attributed request
         // came from a page of this origin, so an attributed unsafe method
-        // carries location.origin, which the agent rewrites to the upstream's
+        // carries location.origin, which the engine rewrites to the upstream's
         // own; it refuses an unsafe method whose Origin is anything else. A
         // GET carries none, as a browser's would; an unattributed request
         // (GET only, no cookies) carries none either, since its true origin
         // is unknown and nothing is synthesised.
-        // Unsafe as the agent's rule counts it (ADR-0003 §6.2): any method but
+        // Unsafe as the engine's rule counts it (ADR-0003 §6.2): any method but
         // GET, HEAD and OPTIONS, or any request with a method-override header.
         const synHeaders = filterRequestHeaders(headers);
         const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method)
@@ -872,7 +872,7 @@ export class SocketBridge {
         if (this.debug) console.log(`[Connection] ws_open ${msg.pathname}, streamId=${streamId}`);
         // ADR-0004 §6.3 as amended: cookie from the jar, origin the page's
         // real one (this origin: only this frame's content can reach this
-        // listener), which the agent rewrites to the upstream's, and the
+        // listener), which the engine rewrites to the upstream's, and the
         // page's subprotocols.
         const headers = { origin: location.origin };
         if (cookies) headers.cookie = cookies;

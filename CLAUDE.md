@@ -10,7 +10,7 @@
 
 | Path | What | Language |
 |---|---|---|
-| `cmd/lem`, `internal/agent/` | the agent | Go |
+| `cmd/lem`, `internal/engine/` | Lem Engine (the engine) | Go |
 | `cmd/lem-control`, `internal/cp/` | the control plane | Go |
 | `internal/control/web/` | browser runtime for resource frames | JavaScript (ES modules) |
 | `internal/protocol/`, `protocol/` | protocol code and shared test vectors | Go, JSON |
@@ -131,7 +131,7 @@ automatically. Moving a pin is its own reviewed change.
 - [ ] Tests for new code; a failing-without-it test for every security control
 - [ ] Run locally only what the change touches: `scripts/go-test.sh` for Go, the dashboard checks
       for `web/dashboard`, `scripts/runtime-e2e.sh` for the runtime, and the relevant e2e lane
-      (`E2E_LANES=chromium scripts/e2e.sh`, say) when the agent, runtime or control plane changed.
+      (`E2E_LANES=chromium scripts/e2e.sh`, say) when the engine, runtime or control plane changed.
       The PR's CI runs the full gate on every lane. Don't rerun all four lanes locally first.
 - [ ] Nothing left running; no images outside the per-checkout tags
 

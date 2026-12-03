@@ -70,11 +70,11 @@ type pending struct {
 	OldConnected bool   `json:"old_connected"`
 	Reason       string `json:"reason,omitempty"`
 	Manual       bool   `json:"manual,omitempty"` // a --rollback, not a failed update
-	// AgentOff (macOS): the agent was off in Login Items when the operation
-	// began (agentOff), so it is not started. Read then, before anything of
+	// EngineOff (macOS): the engine was off in Login Items when the operation
+	// began (engineOff), so it is not started. Read then, before anything of
 	// this run's boots the job out, so that a resumed run decides as the
 	// first did (owner's checks 2026-12-01, F7).
-	AgentOff bool `json:"agent_off,omitempty"`
+	EngineOff bool `json:"agent_off,omitempty"`
 }
 
 // what names the interrupted operation in the direction it was going. A
@@ -95,7 +95,7 @@ func (p *pending) what() string {
 const (
 	stepSwitching = "switching" // nothing switched yet
 	stepSwitched  = "switched"  // current names To; units may be placed
-	stepRestarted = "restarted" // the agent was restarted on To
+	stepRestarted = "restarted" // the engine was restarted on To
 )
 
 func newRecord() *record {

@@ -124,7 +124,7 @@ func (l *launchd) IsSystemRunning(ctx context.Context) (string, error) {
 }
 
 // Environment is what a LaunchAgent sees of HOME and the XDG variables:
-// HOME from the account (id -P, as the agent reads it), each XDG_* from
+// HOME from the account (id -P, as the engine reads it), each XDG_* from
 // `launchctl getenv` (launchd sets none by default), and launchd's PATH.
 func (l *launchd) Environment(ctx context.Context) (map[string]string, error) {
 	out, errOut, code, err := l.r.Run(ctx, []string{idPath, "-P", strconv.Itoa(l.uid)})
@@ -200,7 +200,7 @@ func (l *launchd) bootstrap(ctx context.Context, label, unit string) error {
 }
 
 // disabled reports whether `launchctl print-disabled gui/<uid>` lists the
-// label as disabled (review macos-phase2-1, N4): an agent turned off in
+// label as disabled (review macos-phase2-1, N4): an engine turned off in
 // Login Items is not bootstrapped, and the failure should say why. Read
 // only, and only to word an error: an unreadable or unknown answer is "not
 // disabled". The output is not API; the lines read are
@@ -301,7 +301,7 @@ func (l *launchd) Stop(ctx context.Context, u string) error {
 }
 
 // Restart is Stop, then bootstrap: it always re-reads the plist (an
-// update changes the agent's), which kickstart -k would not.
+// update changes the engine's), which kickstart -k would not.
 func (l *launchd) Restart(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {

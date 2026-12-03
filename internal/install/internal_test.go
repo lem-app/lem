@@ -110,7 +110,7 @@ func TestLayoutFrom(t *testing.T) {
 // that breaks it, before anything is switched.
 func TestRender(t *testing.T) {
 	v := renderValues{LemBin: "/home/u/.local/lib/lem/current/lem", TmuxBin: "/opt/my tmux/100%/$x/tmux"}
-	out, err := render(unitAgent, []byte("[Service]\nExecStart=@LEM_BIN@ agent run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\n"), v)
+	out, err := render(unitEngine, []byte("[Service]\nExecStart=@LEM_BIN@ agent run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\n"), v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,25 +124,25 @@ func TestRender(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ file, tmpl string }{
 		"tmux.conf":            {tmuxConf, "run-shell @TMUX_BIN@\n"},
-		"WorkingDirectory":     {unitAgent, "WorkingDirectory=@LEM_BIN@\n"},
-		"a comment":            {unitAgent, "# runs @LEM_BIN@\n"},
-		"part of a word":       {unitAgent, "ExecStart=@LEM_BIN@x agent run\n"},
-		"prefixed word":        {unitAgent, "ExecStart=-@LEM_BIN@ agent run\n"},
-		"unknown token":        {unitAgent, "ExecStart=@LEM_BIN@ --x=@HOME_DIR@\n"},
-		"unknown alone":        {unitAgent, "ExecStart=@FOO@\n"},
-		"quoted ExecStart":     {unitAgent, "ExecStart=@LEM_BIN@ \"agent run\"\n"},
-		"Environment prefixed": {unitAgent, "Environment=X=a@TMUX_BIN@\n"},
-		"Environment two":      {unitAgent, "Environment=X=@TMUX_BIN@ Y=1\n"},
-		"Environment name":     {unitAgent, "Environment=1X=@TMUX_BIN@\n"},
-		"indented":             {unitAgent, " ExecStart=@LEM_BIN@\n"},
-		"CR":                   {unitAgent, "ExecStart=@LEM_BIN@ agent run\r\n"},
+		"WorkingDirectory":     {unitEngine, "WorkingDirectory=@LEM_BIN@\n"},
+		"a comment":            {unitEngine, "# runs @LEM_BIN@\n"},
+		"part of a word":       {unitEngine, "ExecStart=@LEM_BIN@x agent run\n"},
+		"prefixed word":        {unitEngine, "ExecStart=-@LEM_BIN@ agent run\n"},
+		"unknown token":        {unitEngine, "ExecStart=@LEM_BIN@ --x=@HOME_DIR@\n"},
+		"unknown alone":        {unitEngine, "ExecStart=@FOO@\n"},
+		"quoted ExecStart":     {unitEngine, "ExecStart=@LEM_BIN@ \"agent run\"\n"},
+		"Environment prefixed": {unitEngine, "Environment=X=a@TMUX_BIN@\n"},
+		"Environment two":      {unitEngine, "Environment=X=@TMUX_BIN@ Y=1\n"},
+		"Environment name":     {unitEngine, "Environment=1X=@TMUX_BIN@\n"},
+		"indented":             {unitEngine, " ExecStart=@LEM_BIN@\n"},
+		"CR":                   {unitEngine, "ExecStart=@LEM_BIN@ agent run\r\n"},
 	} {
 		if _, err := render(c.file, []byte(c.tmpl), v); !errors.Is(err, ErrTemplate) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	for _, bad := range []string{"relative/lem", "/a\"b/lem", "/a\\b/lem", "/a\nb/lem", "/x/@LEM_BIN@/lem"} {
-		if _, err := render(unitAgent, []byte("ExecStart=@LEM_BIN@\n"), renderValues{LemBin: bad, TmuxBin: "/usr/bin/tmux"}); !errors.Is(err, ErrTemplate) {
+		if _, err := render(unitEngine, []byte("ExecStart=@LEM_BIN@\n"), renderValues{LemBin: bad, TmuxBin: "/usr/bin/tmux"}); !errors.Is(err, ErrTemplate) {
 			t.Errorf("path %q: %v", bad, err)
 		}
 	}
@@ -172,7 +172,7 @@ func TestSystemctlAdapter(t *testing.T) {
 		t.Fatalf("is-system-running: %q %v (the exit status must not matter)", st, err)
 	}
 	r.out, r.code = "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nMainPID=4242\nNRestarts=3\nExecMainCode=0\nExecMainStatus=0\n", 0
-	u, err := s.Show(ctx, unitAgent)
+	u, err := s.Show(ctx, unitEngine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,12 +192,12 @@ func TestSystemctlAdapter(t *testing.T) {
 	_ = s.Verify(ctx, "/s/runtime", []string{"/s/lem-tmux.service", "/s/lem-agent.service"})
 	_ = s.RunTransient(ctx, "lem-uninstall-1", []string{"/l/lem", "uninstall", "--yes"})
 	_ = s.SetLinger(ctx, true)
-	_ = s.EnableNow(ctx, unitAgent)
+	_ = s.EnableNow(ctx, unitEngine)
 	want := [][]string{
 		{"env", "XDG_RUNTIME_DIR=/s/runtime", "systemd-analyze", "--user", "verify", "/s/lem-tmux.service", "/s/lem-agent.service"},
 		{"systemd-run", "--user", "--collect", "--quiet", "--unit=lem-uninstall-1", "--", "/l/lem", "uninstall", "--yes"},
 		{"loginctl", "enable-linger"},
-		{"systemctl", "--user", "enable", "--now", unitAgent},
+		{"systemctl", "--user", "enable", "--now", unitEngine},
 	}
 	for i := range want {
 		if !slices.Equal(r.argv[i], want[i]) {

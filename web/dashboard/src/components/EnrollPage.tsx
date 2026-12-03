@@ -308,8 +308,8 @@ export function EnrollPage() {
                 <p className="font-medium">Approving adds this machine to your account:</p>
                 <ul className="flex flex-col gap-1.5 text-secondary-foreground">
                   <Point>
-                    you will be able to open terminals and apps on it, which run as the user that started the
-                    agent.
+                    you will be able to open terminals and apps on it, which run as the user that started Lem
+                    Engine.
                   </Point>
                   <Point>The machine gets no access to your account or your other machines.</Point>
                   <Point>

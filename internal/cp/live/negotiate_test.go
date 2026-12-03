@@ -25,7 +25,7 @@ import (
 
 // Version negotiation: the highest common version, or none (4003). The
 // contract makes every hello list 1, so with a v1-only control plane the
-// "none" case is reached only by a future agent that drops 1.
+// "none" case is reached only by a future engine that drops 1.
 func TestNegotiate(t *testing.T) {
 	if v, ok := negotiate([]int{1}); !ok || v != 1 {
 		t.Fatal(v, ok)

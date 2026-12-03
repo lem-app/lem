@@ -64,8 +64,8 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	la := filepath.Join(m.Home, "Library", "LaunchAgents")
-	// S2: no agent plist before enrollment. On macOS a placed plist is an
-	// enabled one: launchd would start (and respawn) the agent at the next
+	// S2: no engine plist before enrollment. On macOS a placed plist is an
+	// enabled one: launchd would start (and respawn) the engine at the next
 	// login. Linux places the unit but enables it only once enrolled.
 	if _, err := os.Lstat(filepath.Join(la, "gg.lem.agent.plist")); err == nil {
 		t.Fatal("--no-enroll placed gg.lem.agent.plist")
@@ -90,7 +90,7 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) || !contains(r.Dirs, la) || !r.has(filepath.Join(la, "gg.lem.tmux.plist")) {
 		t.Fatalf("record: %+v", r)
 	}
-	// tmux is started, the agent not (no enrollment), nothing about linger.
+	// tmux is started, the engine not (no enrollment), nothing about linger.
 	if !m.Sys.Contains("enable --now gg.lem.tmux.plist") || m.Sys.Contains("enable --now gg.lem.agent.plist") || m.Sys.Contains("linger") {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
@@ -176,7 +176,7 @@ func TestMacUninstallKeepsANonSocket(t *testing.T) {
 	}
 }
 
-// SECURE: run/ holds the tmux socket, which the agent trusts only in a
+// SECURE: run/ holds the tmux socket, which the engine trusts only in a
 // directory of the user's with mode 0700 (PR #123): a run/ that is group-
 // or other-writable, or a symlink, made by someone else beforehand, is
 // refused, not adopted, and nothing is bootstrapped.
@@ -230,7 +230,7 @@ func TestSECUREMacRun(t *testing.T) {
 	}
 }
 
-// With enrollment the agent job is started and health-checked: the fake
+// With enrollment the engine job is started and health-checked: the fake
 // runs V/lem, which is what the plist names.
 func TestMacInstallEnrolled(t *testing.T) {
 	m, in := macMachine(t)
@@ -244,43 +244,43 @@ func TestMacInstallEnrolled(t *testing.T) {
 	if !strings.Contains(m.Lines(), "macOS has no linger") || m.Sys.Contains("linger") {
 		t.Errorf("lifetime text, or a linger call:\n%s\n%v", m.Lines(), m.Sys.Calls)
 	}
-	// The agent's plist, placed now: V/lem and the three variables.
-	agent := m.Read("Library/LaunchAgents/gg.lem.agent.plist")
+	// The engine's plist, placed now: V/lem and the three variables.
+	engine := m.Read("Library/LaunchAgents/gg.lem.agent.plist")
 	vlem := filepath.Join(m.L.Lib(), "0.2.0", "lem")
 	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
 	for _, want := range []string{"<string>" + vlem + "</string><string>agent</string>", "<key>LEM_TMUX_SOCK</key><string>" + sock + "</string>",
 		"<key>LEM_TMUX_BIN</key><string>" + m.Tmux + "</string>", "<key>LEM_LOG_FILE</key><string>" + filepath.Join(m.Home, ".local/state/lem/agent.log") + "</string>"} {
-		if !strings.Contains(agent, want) {
-			t.Errorf("gg.lem.agent.plist lacks %s:\n%s", want, agent)
+		if !strings.Contains(engine, want) {
+			t.Errorf("gg.lem.agent.plist lacks %s:\n%s", want, engine)
 		}
 	}
-	if strings.Contains(agent, "current/lem") {
-		t.Error("the agent plist names current/lem, not V/lem (ADR-0008 §6.2)")
+	if strings.Contains(engine, "current/lem") {
+		t.Error("the engine plist names current/lem, not V/lem (ADR-0008 §6.2)")
 	}
 	if !record(t, m).has(filepath.Join(m.Home, "Library/LaunchAgents/gg.lem.agent.plist")) {
-		t.Error("the agent plist is not recorded")
+		t.Error("the engine plist is not recorded")
 	}
 }
 
 // S2: an enrolled run (after a --no-enroll one, as a user who stops at the
-// consent does) whose agent never becomes healthy takes the agent plist
+// consent does) whose engine never becomes healthy takes the engine plist
 // back and boots the job out, so that nothing respawns from the next login.
-func TestMacUnhealthyAgentLeavesNoPlist(t *testing.T) {
+func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	m, in := macMachine(t)
 	from := macRelease(m, "0.2.0")
 	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
 		t.Fatal(err)
 	}
-	m.Sys.Behave = func(string) installtest.Agent { return installtest.Agent{ExitStatus: 1} }
+	m.Sys.Behave = func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} }
 	err := in.Install(ctx, install.InstallOptions{From: from, CP: cp})
 	if !errors.Is(err, install.ErrUnhealthy) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	if _, err := os.Lstat(filepath.Join(m.Home, "Library/LaunchAgents/gg.lem.agent.plist")); err == nil {
-		t.Fatal("an unhealthy agent's plist was left to the next login")
+		t.Fatal("an unhealthy engine's plist was left to the next login")
 	}
 	if !m.Sys.Contains("stop gg.lem.agent.plist") {
-		t.Fatalf("the agent job was not booted out: %v", m.Sys.Calls)
+		t.Fatalf("the engine job was not booted out: %v", m.Sys.Calls)
 	}
 	if m.Read("Library/LaunchAgents/gg.lem.tmux.plist") == "" {
 		t.Fatal("the terminal server's plist went too")

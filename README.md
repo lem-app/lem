@@ -33,18 +33,18 @@ Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or late
 
 ## How it works
 
-Lem puts one agent on each machine. You sign in to a control plane from a browser, and it
+Each machine runs Lem Engine. You sign in to a control plane from a browser, and it
 introduces your browser to the machine. Terminals and apps then flow over WebRTC: directly,
 peer to peer, where the network allows it, and through a TURN relay that sees only encrypted
 bytes where it does not. The data plane is a fork of
 [BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem
 ([ADR-0001](./docs/adr/0001-transport-fork-bitbang.md)).
 
-- **Persistent terminals** (tmux) that survive a closed tab and an agent restart.
+- **Persistent terminals** (tmux) that survive a closed tab and an engine restart.
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
   other ([ADR-0003](./docs/adr/0003-browser-origins-domains-and-runtime-isolation.md)). Cookies,
   WebSocket, SSE and large transfers work, direct or relayed.
-- **Signed, short-lived permits** for every connection, checked by the agent
+- **Signed, short-lived permits** for every connection, checked by the engine
   ([ADR-0002](./docs/adr/0002-identity-enrollment-and-connection-permits.md)), and per-connection
   TURN credentials. Each account sees only its own machines.
 - **Revoke a machine** from the dashboard at any time.
@@ -52,7 +52,7 @@ bytes where it does not. The data plane is a fork of
   [Release key](#release-key)).
 
 The end-to-end gate (`scripts/e2e.sh`) proves all of this on Chromium, Firefox and WebKit
-against the real control plane, coturn and agents on an isolated Docker network, including
+against the real control plane, coturn and engines on an isolated Docker network, including
 hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
 machines.
 
@@ -63,7 +63,7 @@ items are tracked in [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md
 ## macOS
 
 Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta),
-installed per user like on Linux ([ADR-0008](./docs/adr/0008-macos-agent.md)). Install the two
+installed per user like on Linux ([ADR-0008](./docs/adr/0008-macos-engine.md)). Install the two
 prerequisites with [Homebrew](https://brew.sh), then the same command:
 
 ```sh
@@ -77,7 +77,7 @@ What is different on a Mac:
   in your login session: a locked screen or fast user switching keeps them running, logging out
   stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
   stay reachable after a reboot needs automatic login, which needs FileVault off.
-- **Background Items Added:** macOS lists the two agents under System Settings > General > Login
+- **Background Items Added:** macOS lists the two LaunchAgents under System Settings > General > Login
   Items as `tmux` and `lem`. Turning them off there stops Lem.
 - **Local Network:** the first connection from a device on your LAN may make macOS ask whether
   Lem may use the local network; until you allow it, such connections go over the Internet
@@ -95,9 +95,9 @@ What is different on a Mac:
 ## Layout
 
 ```
-cmd/lem/            the agent
+cmd/lem/            the engine
 cmd/lem-control/    the control plane (one static binary)
-internal/agent/     agent packages (part forked from bitbang-cli)
+internal/engine/    engine packages (part forked from bitbang-cli)
 internal/cp/        control plane: OIDC sign-in, sessions, enrollment, permits, signaling, TURN
 internal/control/web/  browser runtime for resource frames (forked from bitbang-server)
 internal/protocol/  identity, permit and wire protocol
@@ -130,7 +130,7 @@ not, and its disk use.
 
 - [Plan and status](./docs/reorientation/PLAN.md)
 - [Architecture decisions](./docs/adr/) (transport; identity, enrollment and permits; browser
-  origins; agent resources and execution)
+  origins; engine resources and execution)
 - [Wire messages](./docs/protocol/messages.md)
 - [The BitBang fork: upstream pins and patch ledger](./docs/fork/UPSTREAM.md)
 - [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)

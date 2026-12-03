@@ -39,7 +39,7 @@ type ConnectionRequest struct {
 
 // OperationRequest is what a browser may choose about an operation permit:
 // the resource, the action, the idempotency key and the exact request bytes
-// the agent will receive (ADR-0002 §8.2).
+// the engine will receive (ADR-0002 §8.2).
 type OperationRequest struct {
 	Resource string
 	Action   protocol.Action // terminal.create, terminal.stop, app.create, app.delete

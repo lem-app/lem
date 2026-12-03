@@ -100,7 +100,7 @@ if [ "$GATE" = 1 ]; then
 else
   ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz unreleased/lem_0.1.0_darwin_arm64.tar.gz "
 fi
-check "R-08: they hold the agent tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
+check "R-08: they hold the engine tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
   test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "$ASSETS"
 check "R-08: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
 if release_compare "$T/outA" "$T/outC" >"$T/cmp.log" 2>&1; then
@@ -145,7 +145,7 @@ check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c 
 check "tarball: units/ are the source tree's templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1" -C "$d" units && cmp -s "$d/units/lem-agent.service" "$2/lem-agent.service" &&
   cmp -s "$d/units/lem-tmux.service" "$2/lem-tmux.service" && cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ \
-  "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/agent/resources/internal/tmux/units"
+  "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/engine/resources/internal/tmux/units"
 host="$(go env GOHOSTARCH)"
 mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SOURCE
 check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID (R-11)" bash -c '
@@ -259,7 +259,7 @@ refuses "gate: binaries that pin another key than the signing one, though instal
       install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz ${11} &&
     minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
-  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/agent/resources/internal/tmux/units" "$PINKEY" \
+  _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/engine/resources/internal/tmux/units" "$PINKEY" \
   "$([ "$GATE" = 1 ] && echo lem_0.1.0_darwin_arm64.tar.gz)"
 TK="$SRC/internal/release/testdata/minisign"
 TKEY="$(sed -n 2p "$TK/test-a.pub")"
@@ -336,7 +336,7 @@ check "darwin: the tarball holds exactly the darwin allowlist, no directory entr
 check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
   cmp -s "$d/units/gg.lem.agent.plist" "$2/gg.lem.agent.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
-  cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/agent/resources/internal/tmux/units"
+  cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/engine/resources/internal/tmux/units"
 check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x0100000c), mode 0755" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
   test "$(od -An -v -tx1 -N8 "$d/lem" | tr -d " \n")" = cffaedfe0c000001 &&
@@ -384,7 +384,7 @@ if [ "$GATE" = 0 ]; then
   refuses "flip: today's lem-release (the gate closed) refuses that release" "the darwin gate" lem-release verify -pub "$PUB" "$FO"
   check "flip: the flipped tree's own darwin gate tests pass (TestDarwinGate*, TestVerify*)" bash -c '
     cd "$1" && go test -count=1 -run "DarwinGate|Verify" ./internal/release/cmd/lem-release/ >"$2" 2>&1' _ "$F" "$T/flip-go-test.log"
-  check "flip: the Linux agent and control-plane tarballs are the ceremony build's byte for byte; install.sh differs in its macos_builds line only" bash -c '
+  check "flip: the Linux engine and control-plane tarballs are the ceremony build's byte for byte; install.sh differs in its macos_builds line only" bash -c '
     for n in lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz lem-control_0.1.0_linux_amd64.tar.gz; do cmp -s "$1/$n" "$2/$n" || exit 1; done &&
     diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$FO" "$CER"
 fi

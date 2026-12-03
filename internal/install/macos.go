@@ -26,7 +26,7 @@ import (
 )
 
 // makeRunDir makes ~/.local/lib/lem/run, the tmux socket's directory
-// (ADR-0008 §6.4), recorded as made, and checks it as the agent checks the
+// (ADR-0008 §6.4), recorded as made, and checks it as the engine checks the
 // socket's parent: a real directory (never a symlink: openat O_NOFOLLOW),
 // owned by this user, mode 0700. A directory that was already there and is
 // not exactly that is refused, never repaired: something else made it.
@@ -53,7 +53,7 @@ func (s *session) makeRunDir() error {
 var ErrNotOnMacOS = errors.New("not on macOS")
 
 // darwinLifetime replaces the linger question on macOS (ADR-0008 §6.3).
-const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a locked screen or a sleeping display is fine, a logout or a reboot stops the agent and ends every terminal until you log in again (macOS has no linger).\n" +
+const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a locked screen or a sleeping display is fine, a logout or a reboot stops the engine and ends every terminal until you log in again (macOS has no linger).\n" +
 	"  A Mac that must come back by itself after a reboot needs automatic login for this user (System Settings > Users & Groups; macOS disables it while FileVault is on), and must not sleep.\n" +
 	"  Reading ~/Documents, ~/Desktop or ~/Downloads from a Lem terminal may need Full Disk Access for tmux (System Settings > Privacy & Security), again after brew upgrade tmux; LAN-direct connections may wait for the Local Network question."
 
@@ -65,32 +65,32 @@ func (in *Installer) darwinTerminalsPending() string {
 	return "terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal): lem update --restart-terminals"
 }
 
-// agentOff reports, on macOS, an agent the user turned off in System
+// engineOff reports, on macOS, an engine the user turned off in System
 // Settings > General > Login Items & Extensions (ADR-0008 §6.11, N4): its
 // plist is in ~/Library/LaunchAgents, and the job is not loaded in the gui
 // domain (u is its launchctl list row). The toggle unloads the job and
 // marks its Background Task Management entry disallowed, and nothing that
 // launchctl print-disabled shows; reading BTM needs an administrator
 // (sfltool), so the plist and the row are what decide (owner's checks
-// 2026-12-01, F7). A crashed or revoked agent stays loaded (KeepAlive
-// respawns it); a fresh install, or a machine never enrolled, has no agent
+// 2026-12-01, F7). A crashed or revoked engine stays loaded (KeepAlive
+// respawns it); a fresh install, or a machine never enrolled, has no engine
 // plist; gg.lem.tmux is not looked at. What it cannot tell apart is a job
 // booted out some other way (launchctl bootout by hand, or a lem install
 // killed between its bootout and its bootstrap): that reads as off too, and
-// the message says what to do then. An agent that booted its own job out
+// the message says what to do then. An engine that booted its own job out
 // (revoked, F9) left its marker (StoppedItself): that is not off, and the
 // job is started (which clears the marker, after this was read).
-func (s *session) agentOff(u UnitStatus) bool {
-	return s.in.Layout.darwin() && u.LoadState != "loaded" && s.agentPlistPlaced() && !StoppedItself(s.in.Layout)
+func (s *session) engineOff(u UnitStatus) bool {
+	return s.in.Layout.darwin() && u.LoadState != "loaded" && s.enginePlistPlaced() && !StoppedItself(s.in.Layout)
 }
 
-// darwinAgentOff says that the agent was left off, once per run.
-func (s *session) darwinAgentOff(v string) {
+// darwinEngineOff says that the engine was left off, once per run.
+func (s *session) darwinEngineOff(v string) {
 	if s.offSaid {
 		return
 	}
 	s.offSaid = true
-	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the agent was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
+	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the engine was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
 		"  If \"lem\" is already on there, the job was stopped another way (launchctl bootout): log out and in again, or turn \"lem\" off and on.", v)
 }
 
@@ -108,7 +108,7 @@ type Ancestry interface {
 }
 
 // insideLemDarwin: this process is a command typed in a Lem terminal, or
-// run by the agent, so that booting gg.lem.tmux or gg.lem.agent out would
+// run by the engine, so that booting gg.lem.tmux or gg.lem.agent out would
 // end it half-way. That is so when tmux's TMUX names the Lem socket, or
 // when an ancestor is either job's PID (the launchctl list row): TMUX can
 // be unset or rewritten, ancestry cannot (review macos-installer-1, N5).
@@ -128,7 +128,7 @@ func (in *Installer) insideLemDarwin(ctx context.Context) bool {
 		return false
 	}
 	jobs := map[int]bool{}
-	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.agentUnit()} {
+	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.engineUnit()} {
 		st, err := in.Systemd.Show(ctx, u)
 		if err != nil {
 			return true

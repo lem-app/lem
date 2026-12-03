@@ -427,7 +427,7 @@ func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
 	_, tenant, _ := b.Me()
-	a := h.NewAgent("192.0.2.10")
+	a := h.NewEngine("192.0.2.10")
 	s := a.Start()
 	if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
@@ -516,7 +516,7 @@ func TestRestoreCommands(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, b, h.NewAgent("192.0.2.10"))
+	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10"))
 	before, err := h.Core.DB.MachineByID(t.Context(), m.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -638,7 +638,7 @@ func TestNewPermitKey(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, b, h.NewAgent("192.0.2.10"))
+	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10"))
 	ctx := t.Context()
 	before, err := h.Core.DB.MachineByID(ctx, m.ID)
 	if err != nil {

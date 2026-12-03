@@ -24,7 +24,7 @@
 #   src/        the ceremony tree, a git repository at the release's commit
 #               (what an operator's clean checkout of the tag is)
 #   good/       the signed release: lem-release.txt and .minisig, install.sh
-#               and .minisig, the agent, source and control-plane tarballs
+#               and .minisig, the engine, source and control-plane tarballs
 #   other-key/  lem-release.txt.minisig and install.sh.minisig made by a
 #               second throwaway key (a release signed by another key)
 #

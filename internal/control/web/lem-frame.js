@@ -37,7 +37,7 @@
  * (reconnects are D's decision), and it never holds the permit or host key.
  *
  * Stream 0, after the data channel opens (Lem's handshake, which the host
- * agent must speak; docs/adr/0003-implementation-notes.md):
+ * engine must speak; docs/adr/0003-implementation-notes.md):
  *   host -> browser  {type:"session.hello", cid}   the first frame, or close
  *   browser -> host  {type:"connect", version:4}
  *   host -> browser  {type:"ready", negotiated_version}

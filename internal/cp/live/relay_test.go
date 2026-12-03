@@ -177,7 +177,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	// Another user relays.
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
-	bm := cptest.EnrollMachine(t, bob, w.h.NewAgent("192.0.2.11"))
+	bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
 	bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
 	r := bob.Connections(bm.ID, trm, "relay")
 	if r.Status != http.StatusCreated {
@@ -379,7 +379,7 @@ func TestRelayFailClosed(t *testing.T) {
 		}
 		bob := w.h.NewBrowser()
 		bob.Login("idp", cptest.Bob.Subject)
-		bm := cptest.EnrollMachine(t, bob, w.h.NewAgent("192.0.2.11"))
+		bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
 		bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
 		if r := bob.Connections(bm.ID, trm, "relay"); r.Status != http.StatusCreated {
 			t.Fatalf("SECURE: alice's relay-only mints closed relay for bob: %d %s", r.Status, r.Body)

@@ -19,7 +19,7 @@ package main
 
 import "os"
 
-// flushInput does nothing off Linux and darwin: the agent runs on Linux
+// flushInput does nothing off Linux and darwin: the engine runs on Linux
 // (and WSL2) and macOS; another platform needs its own flush before it
 // ships.
 func flushInput(*os.File) {}

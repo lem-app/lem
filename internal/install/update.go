@@ -45,12 +45,12 @@ type updateFlags struct {
 // Update is `lem update` (ADR-0005 §8), entirely in the installed (old)
 // binary under its lock: verify with its pinned keys, the downgrade rule,
 // the format-change consent, stage V/, render and verify V's units, switch
-// current, place the units, restart the agent, health-check, and roll
+// current, place the units, restart the engine, health-check, and roll
 // back automatically on failure.
 //
 // On macOS the sequence is the same through the launchd Systemd (ADR-0008
-// §6.7): the agent's plist is re-rendered (it names V/lem) and placed, and
-// the agent's "restart" is a bootout, waited for, then a bootstrap; the
+// §6.7): the engine's plist is re-rendered (it names V/lem) and placed, and
+// the engine's "restart" is a bootout, waited for, then a bootstrap; the
 // tmux job is never restarted without --restart-terminals.
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Rollback {
@@ -179,10 +179,10 @@ func orNone(s string) string {
 	return s
 }
 
-// formatChanges lists the persisted agent files whose schema differs
+// formatChanges lists the persisted engine files whose schema differs
 // between the installed release and the new one (§8.3), counting a file
 // as present when it exists, cannot be read, or the machine is enrolled:
-// an enrolled agent writes every file it owns on its first start, inside
+// an enrolled engine writes every file it owns on its first start, inside
 // the health window, so a state.json absent now is written in the new
 // schema before the rollback's floor reads it (review installer-core-2,
 // F-1). A machine never enrolled has none of them, so a first install (or
@@ -263,11 +263,11 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			}
 		}
 	}
-	agent, err := in.Systemd.Show(s.ctx, in.Layout.agentUnit())
+	engine, err := in.Systemd.Show(s.ctx, in.Layout.engineUnit())
 	if err != nil {
 		return err
 	}
-	oldConnected := in.connected(agent)
+	oldConnected := in.connected(engine)
 	st, err := s.stage(rel, from)
 	if err != nil {
 		return err
@@ -291,7 +291,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
-	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected, AgentOff: s.agentOff(agent)}
+	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected, EngineOff: s.engineOff(engine)}
 	if err := s.save(); err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	return s.finishUpdate(f, fl.restartTerminals, fl.force)
 }
 
-// finishUpdate places the new units, restarts the agent and checks health;
+// finishUpdate places the new units, restarts the engine and checks health;
 // on failure it rolls back (§8.4). It also finishes an interrupted update.
 func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	in := s.in
@@ -329,29 +329,29 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	if err := in.step("placed"); err != nil {
 		return err
 	}
-	agentUnit := in.Layout.agentUnit()
-	u, err := in.Systemd.Show(s.ctx, agentUnit)
+	engineUnit := in.Layout.engineUnit()
+	u, err := in.Systemd.Show(s.ctx, engineUnit)
 	if err != nil {
 		return err
 	}
 	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating"
 	if in.Layout.darwin() {
-		// On macOS a placed agent plist is the enabled agent (it is placed
+		// On macOS a placed engine plist is the enabled engine (it is placed
 		// only once the machine is enrolled, S2), and placeUnits has just
 		// re-rendered it to name p.To's lem. launchd's "restart" is a
-		// bootout, waited for, then a bootstrap that reads it. An agent
-		// turned off in Login Items (p.AgentOff, read before this run
+		// bootout, waited for, then a bootstrap that reads it. An engine
+		// turned off in Login Items (p.EngineOff, read before this run
 		// touched the job) is left off, with the plist updated (F7).
-		enabled = s.agentPlistPlaced()
+		enabled = s.enginePlistPlaced()
 	}
-	off := enabled && p.AgentOff
+	off := enabled && p.EngineOff
 	if enabled && !off {
-		// Start limits apply to manual starts too: an old agent that hit
+		// Start limits apply to manual starts too: an old engine that hit
 		// its limit would make the restart onto the fix fail (S-2).
-		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
-		s.agentStarting()
-		if err := in.Systemd.Restart(s.ctx, agentUnit); err != nil {
-			return s.rollback(f, "restarting "+agentUnit+" failed: "+err.Error(), false)
+		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
+		s.engineStarting()
+		if err := in.Systemd.Restart(s.ctx, engineUnit); err != nil {
+			return s.rollback(f, "restarting "+engineUnit+" failed: "+err.Error(), false)
 		}
 		p.Step = stepRestarted
 		if err := s.save(); err != nil {
@@ -387,7 +387,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	if off {
 		// Off in Login Items (F7): the user's choice stands. The plist
 		// names p.To's lem, which is what runs once it is turned on.
-		s.darwinAgentOff(p.To)
+		s.darwinEngineOff(p.To)
 	}
 	if pl.terminalsPending() {
 		return s.restartTerminals(restartTerminals)
@@ -395,10 +395,10 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	return nil
 }
 
-// agentPlistPlaced reports a gg.lem.agent.plist in ~/Library/LaunchAgents
-// (macOS): the agent is enabled.
-func (s *session) agentPlistPlaced() bool {
-	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistAgent))
+// enginePlistPlaced reports a gg.lem.agent.plist in ~/Library/LaunchAgents
+// (macOS): the engine is enabled.
+func (s *session) enginePlistPlaced() bool {
+	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))
 	return err == nil
 }
 
@@ -428,7 +428,7 @@ func (s *session) restartTerminals(flag bool) error {
 // pruneUnits keeps, for each placed file, only its current content's hash.
 func (s *session) pruneUnits() {
 	for _, p := range []string{
-		filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.agentUnit()), filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.tmuxUnit()),
+		filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.engineUnit()), filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.tmuxUnit()),
 		filepath.Join(s.in.Layout.ConfDir(), tmuxConf),
 	} {
 		d, err := openDir(filepath.Dir(p))
@@ -451,7 +451,7 @@ func reasonOf(err error) string {
 }
 
 // rollback is §8.4's rollback sequence, in this (old) binary: stop the
-// agent, so nothing migrates a file after the next step; check the floor
+// engine, so nothing migrates a file after the next step; check the floor
 // on the files now on disk; mark the failed version and switch back;
 // re-render the previous version's own templates over the files the update
 // wrote; reset-failed, start and health-check the rollback too.
@@ -459,22 +459,22 @@ func reasonOf(err error) string {
 // On macOS (ADR-0008 §6.7) the same five steps: (1) bootout gg.lem.agent,
 // waited for; (2) the floor; (3) mark V failed, switch current back; (4)
 // re-render the previous version's plist, which names its own lem; (5)
-// bootstrap and health-check. With no agent plist placed (never enrolled)
-// there is no agent to start, as there was none to restart; nor with the
-// agent off in Login Items when the operation began (pending.AgentOff, F7).
+// bootstrap and health-check. With no engine plist placed (never enrolled)
+// there is no engine to start, as there was none to restart; nor with the
+// engine off in Login Items when the operation began (pending.EngineOff, F7).
 // Only a --rollback can be both off and here: a failed update rolls back
-// only an agent it started.
+// only an engine it started.
 func (s *session) rollback(f *facts, reason string, manual bool) error {
 	in := s.in
 	p := s.rec.Pending
 	target, failed := p.From, p.To
-	agentUnit := in.Layout.agentUnit()
+	engineUnit := in.Layout.engineUnit()
 	p.Op, p.Reason, p.Manual = "rollback", reason, manual
 	if err := s.save(); err != nil {
 		return err
 	}
-	if err := in.Systemd.Stop(s.ctx, agentUnit); err != nil {
-		return fmt.Errorf("install: stopping %s for the rollback: %w", agentUnit, err)
+	if err := in.Systemd.Stop(s.ctx, engineUnit); err != nil {
+		return fmt.Errorf("install: stopping %s for the rollback: %w", engineUnit, err)
 	}
 	if err := in.step("stopped"); err != nil {
 		return err
@@ -486,10 +486,10 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			return err
 		}
 		var startErr error
-		if (!in.Layout.darwin() || s.agentPlistPlaced()) && !p.AgentOff {
-			_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
-			s.agentStarting()
-			startErr = in.Systemd.Start(s.ctx, agentUnit)
+		if (!in.Layout.darwin() || s.enginePlistPlaced()) && !p.EngineOff {
+			_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
+			s.engineStarting()
+			startErr = in.Systemd.Start(s.ctx, engineUnit)
 		}
 		what := s.rec.Result + " (" + reasonOf(err) + ")"
 		if startErr != nil {
@@ -525,10 +525,10 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		return err
 	}
 	var herr error
-	if (!in.Layout.darwin() || s.agentPlistPlaced()) && !p.AgentOff {
-		_ = in.Systemd.ResetFailed(s.ctx, agentUnit)
-		s.agentStarting()
-		if err := in.Systemd.Start(s.ctx, agentUnit); err != nil {
+	if (!in.Layout.darwin() || s.enginePlistPlaced()) && !p.EngineOff {
+		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
+		s.engineStarting()
+		if err := in.Systemd.Start(s.ctx, engineUnit); err != nil {
 			return err
 		}
 		if err := in.step("rollback started"); err != nil {
@@ -542,7 +542,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		_ = s.save()
 		hint := "see journalctl --user -u lem-agent.service"
 		if in.Layout.darwin() {
-			hint = "see the agent's log, " + in.Layout.AgentLog()
+			hint = "see the engine's log, " + in.Layout.EngineLog()
 		}
 		return refuse(ErrRollbackFailed, s.rec.Result, hint)
 	}
@@ -552,9 +552,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		if err := s.save(); err != nil {
 			return err
 		}
-		if p.AgentOff {
+		if p.EngineOff {
 			in.say("rolled back from %s to %s", failed, target)
-			s.darwinAgentOff(target)
+			s.darwinEngineOff(target)
 			return nil
 		}
 		in.say("rolled back from %s to %s, which is running", failed, target)
@@ -567,7 +567,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	return refuse(ErrUnhealthy, s.rec.Result, fmt.Sprintf("version %s is kept in %s for diagnosis", failed, s.lib.join(failed)))
 }
 
-// floor is the rollback floor, read from disk after the agent is stopped
+// floor is the rollback floor, read from disk after the engine is stopped
 // (§8.3): a target whose manifest does not read the schema of a persisted
 // file now on disk is refused, and so is a persisted file that exists but
 // cannot be read (fail closed). Unknown kinds are not this binary's
@@ -625,11 +625,11 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 	if err := s.checkVersion(prev); err != nil {
 		return err
 	}
-	agent, err := in.Systemd.Show(ctx, in.Layout.agentUnit())
+	engine, err := in.Systemd.Show(ctx, in.Layout.engineUnit())
 	if err != nil {
 		return err
 	}
-	s.rec.Pending = &pending{Op: "rollback", From: prev, To: cur, Step: stepSwitched, OldConnected: in.connected(agent), Manual: true, AgentOff: s.agentOff(agent)}
+	s.rec.Pending = &pending{Op: "rollback", From: prev, To: cur, Step: stepSwitched, OldConnected: in.connected(engine), Manual: true, EngineOff: s.engineOff(engine)}
 	if err := s.save(); err != nil {
 		return err
 	}
