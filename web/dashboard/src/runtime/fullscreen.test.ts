@@ -177,7 +177,7 @@ async function twoTabs() {
 describe('Workspace full screen', () => {
   it('shows one tab full screen, and restores the layout as it was', async () => {
     const { ws, t, a } = await twoTabs();
-    ws.toggleSplit();
+    ws.setLayout('split');
     ws.setFocus(1);
     ws.show(t);
     const before = ws.snapshot;
@@ -187,7 +187,7 @@ describe('Workspace full screen', () => {
     expect(ws.snapshot.panes).toEqual(before.panes);
     ws.restore();
     expect(ws.snapshot.full).toBeNull();
-    expect(ws.snapshot.split).toBe(true);
+    expect(ws.snapshot.layout).toBe('split');
     expect(ws.snapshot.panes).toEqual(before.panes);
   });
 
