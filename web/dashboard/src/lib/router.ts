@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 
 /** The dashboard's routes. The control plane serves index.html for each. */
 export type Route =
@@ -26,14 +26,6 @@ export type Route =
   | { name: 'enroll' }
   | { name: 'settings' }
   | { name: 'not-found' };
-
-export type RouteName = Route['name'];
-
-/** Old addresses, kept working: shown as their new page, and the address
- * bar is corrected (history.replaceState, no new history entry). */
-export const REDIRECTS: Readonly<Record<string, string>> = {
-  '/sessions': '/settings',
-};
 
 const PAGES: Readonly<Record<string, Route>> = {
   '/': { name: 'home' },
@@ -48,7 +40,7 @@ const PAGES: Readonly<Record<string, Route>> = {
 const MACHINE_RE = /^\/machines\/([\x21-\x2e\x30-\x7e]{1,255})$/;
 
 export function parseRoute(path: string): Route {
-  const page = PAGES[REDIRECTS[path] ?? path];
+  const page = PAGES[path];
   if (page !== undefined) return page;
   const m = MACHINE_RE.exec(path);
   if (m?.[1] !== undefined) {
@@ -81,21 +73,11 @@ const notify = (): void => {
 };
 
 export function navigate(path: string): void {
-  const to = REDIRECTS[path] ?? path;
-  if (to === location.pathname) return;
-  history.pushState(null, '', to);
+  if (path === location.pathname) return;
+  history.pushState(null, '', path);
   notify();
 }
 
 export function useRoute(): Route {
-  const path = useSyncExternalStore(subscribe, () => location.pathname);
-  // An old address (a bookmark, the back button): the page shown is already
-  // the new one; the address bar follows.
-  useLayoutEffect(() => {
-    const to = REDIRECTS[path];
-    if (to === undefined) return;
-    history.replaceState(history.state, '', to + location.search + location.hash);
-    notify();
-  }, [path]);
-  return parseRoute(path);
+  return parseRoute(useSyncExternalStore(subscribe, () => location.pathname));
 }

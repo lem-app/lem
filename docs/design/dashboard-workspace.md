@@ -35,7 +35,7 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
 | `/machines` | Machines | `/` |
 | `/machines/:id` | Machine detail | same |
 | `/enroll` | Connect a machine (stays a page: the installer's link and step-up return here) | same |
-| `/settings` | Settings & security (`/sessions` redirects here) | Sign-ins |
+| `/settings` | Settings & security | Sign-ins (`/sessions`) |
 
 ### Shell
 
