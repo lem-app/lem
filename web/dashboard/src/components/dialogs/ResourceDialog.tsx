@@ -41,6 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { newerAgentNeeded } from '@/lib/agent-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
@@ -97,6 +98,19 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
         <MachineStatus m={machine} />
       </Row>
     </dl>
+  );
+}
+
+/** A terminal on an agent known to be older than touch scrollback needs
+ * (lib/agent-features.ts): what to run. Nothing when it cannot tell. */
+function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
+  const need = newerAgentNeeded('touchScrollback', machine.agent_version);
+  if (need === null || machine.status === 'revoked') return null;
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="agent-hint">
+      Scrolling back with touch at the prompt needs agent {need} or newer. Run{' '}
+      <code className="font-mono text-[12px]">lem update</code> on {machine.alias}.
+    </p>
   );
 }
 
@@ -160,7 +174,13 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const loading = inv.machines.state === 'loading' || list === undefined || list.state === 'loading';
 
   let body: ReactNode;
-  if (item !== undefined && machine !== undefined) body = <Details machine={machine} item={item} />;
+  if (item !== undefined && machine !== undefined)
+    body = (
+      <>
+        <Details machine={machine} item={item} />
+        {'state' in item && <TouchScrollbackHint machine={machine} />}
+      </>
+    );
   else if (inv.machines.state === 'error') body = <Alert variant="destructive">{inv.machines.message}</Alert>;
   else if (removed) body = <p className="text-sm text-muted-foreground">Its machine was removed.</p>;
   else if (list?.state === 'error')

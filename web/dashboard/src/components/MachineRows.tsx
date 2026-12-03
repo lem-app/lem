@@ -17,13 +17,16 @@
  * The machine list (docs/design/dashboard-workspace.md §2, §5): a list
  * named "Machines" whose rows read as a table on wide screens (machine,
  * status, View) and stack below sm. Each row is one link to the machine's
- * page, and holds the alias and "online" or "offline".
+ * page, and holds the alias, "online" or "offline", and the agent's
+ * version ("Update available" when it is behind the latest release).
  */
 
 import { ChevronRight, Server, ServerOff } from 'lucide-react';
 import type { MachineSummary } from '@/api/types';
+import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { Badge } from '@/components/ui/card';
+import { agentStanding, agentVersionText } from '@/lib/agent-version';
 import { machinePath, navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
 
@@ -46,6 +49,23 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
       {!m.online && (
         <span>· {m.last_seen !== undefined ? `last seen ${since(m.last_seen)}` : 'never seen'}</span>
       )}
+    </span>
+  );
+}
+
+/** The machine's agent version, as its last hello said it, and "Update
+ * available" when it is known to be older than the latest release (only
+ * shown: the owner updates it with lem update on the machine). Nothing for
+ * a removed machine or one that has not said it. */
+export function AgentVersion({ m, className }: { m: MachineSummary; className?: string }) {
+  const { session } = useLem();
+  const text = agentVersionText(m.agent_version);
+  if (m.status === 'revoked' || text === null) return null;
+  const behind = agentStanding(m.agent_version, session.latest_agent_version) === 'behind';
+  return (
+    <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
+      <span className="truncate">Agent {text}</span>
+      {behind && <Badge variant="outline">Update available</Badge>}
     </span>
   );
 }
@@ -105,6 +125,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
                       {m.alias}
                     </span>
                     <MachineStatus m={m} className="sm:hidden" />
+                    <AgentVersion m={m} />
                   </span>
                 </span>
                 <MachineStatus m={m} className="max-sm:hidden" />

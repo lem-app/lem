@@ -102,6 +102,9 @@ export interface MeResponse {
   notices?: MachineNotice[];
   /** There were more notices than given (the newest are). */
   notices_more?: boolean;
+  /** The release this control plane is (vX.Y.Z), whose agent is out;
+   * absent for any other build. */
+  latest_agent_version?: string;
 }
 
 export interface MachineNotice {
@@ -139,6 +142,9 @@ export interface MachineSummary {
   online: boolean;
   key_version: number;
   last_seen?: number;
+  /** The agent version of its last hello (printable ASCII, display text);
+   * absent before one. */
+  agent_version?: string;
 }
 
 export interface MachineListResponse {
