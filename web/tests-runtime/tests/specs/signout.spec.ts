@@ -338,6 +338,10 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
+    // An empty workspace on the control plane, so that A2 is opened from its
+    // machine page below, not restored as the tab it was (a restored tab
+    // waits for lem-frames the same way, in Workspace.frame).
+    expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
     await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
     // The load-time pass holds lem-frames on A2 (its refused clear takes 5 s):
