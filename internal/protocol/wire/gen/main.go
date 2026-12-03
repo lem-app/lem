@@ -346,6 +346,22 @@ type example struct {
 
 func ex(id string, v any) example { return example{id: id, v: v} }
 
+// The workspace examples: none stored, and a split with a terminal and two
+// tabs of one app, the second app tab in the right pane.
+var (
+	emptyWorkspace = wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{}, Layout: "single", Panes: []string{"", ""}, Focus: 0}
+	splitWorkspace = wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{
+		{ID: "tab_Kq2mVbX1", MachineID: machineID, Kind: "terminal", Ref: termID},
+		{ID: "tab_rT0aYpL3", MachineID: machineID, Kind: "app", Ref: appID},
+		{ID: "tab_nW9sKq2m", MachineID: machineID, Kind: "app", Ref: appID},
+	}, Layout: "split", Panes: []string{"tab_Kq2mVbX1", "tab_nW9sKq2m"}, Focus: 1}
+)
+
+func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
+	p := mustProblem("conflict")
+	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, Revision: rev, State: st}
+}
+
 func examples() map[string][]example {
 	termItem := wire.InventoryItem{
 		Ref: wire.Ref{Kind: "terminal", ID: termID}, Label: "build", CreatedAt: now - 60000, UpdatedAt: now,
@@ -479,7 +495,19 @@ func examples() map[string][]example {
 			{Seq: 1042, Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
 			{Seq: 977, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 30*86400000},
 		}})},
-		"http/notice.ack.request":      {ex("ok", wire.NoticeAckRequest{Seq: 1042})},
+		"http/notice.ack.request": {ex("ok", wire.NoticeAckRequest{Seq: 1042})},
+		"http/workspace.response": {
+			ex("none", wire.WorkspaceResponse{Revision: 0, State: emptyWorkspace}),
+			ex("split", wire.WorkspaceResponse{Revision: 7, State: splitWorkspace}),
+		},
+		"http/workspace.put.request": {
+			ex("first", wire.WorkspacePutRequest{Revision: 0, State: wire.WorkspaceState{V: 1,
+				Tabs:   []wire.WorkspaceTab{{ID: "tab_Kq2mVbX1", MachineID: machineID, Kind: "terminal", Ref: termID}},
+				Layout: "single", Panes: []string{"tab_Kq2mVbX1", ""}, Focus: 0}}),
+			ex("split", wire.WorkspacePutRequest{Revision: 7, State: splitWorkspace}),
+		},
+		"http/workspace.put.response":  {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
+		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace))},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
@@ -609,6 +637,20 @@ func handRejects(channel string) []Case {
 			rj("notice-ack-empty", "notice.ack.request", `{}`, "an acknowledgement names the newest notice shown"),
 			rj("notice-ack-machine", "notice.ack.request", `{"seq":1,"machine_id":"m"}`, "notices are acknowledged by seq, all of them up to it"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
+			rj("workspace-state-unknown", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0,"rail":true}}`, "the rail is a device preference, never stored"),
+			rj("workspace-tab-label", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[{"id":"tab_Kq2mVbX1","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`","label":"build"}],"layout":"single","panes":["",""],"focus":0}}`, "no names: they come from the inventory"),
+			rj("workspace-tab-nested-ref", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[{"id":"tab_Kq2mVbX1","machine_id":"`+machineID+`","kind":"terminal","ref":{"kind":"terminal","id":"`+termID+`"}}],"layout":"single","panes":["",""],"focus":0}}`, "ref is the resource ID, flat"),
+			rj("workspace-kind-ref-mismatch", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[{"id":"tab_Kq2mVbX1","machine_id":"`+machineID+`","kind":"terminal","ref":"`+appID+`"}],"layout":"single","panes":["",""],"focus":0}}`, "an app ID under kind terminal"),
+			rj("workspace-tab-id-short", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[{"id":"t1","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`"}],"layout":"single","panes":["",""],"focus":0}}`, "tab IDs are 8 to 32 characters"),
+			rj("workspace-51-tabs", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[`+strings.TrimSuffix(strings.Repeat(`{"id":"tab_Kq2mVbX1","machine_id":"m","kind":"terminal","ref":"`+termID+`"},`, 51), ",")+`],"layout":"single","panes":["",""],"focus":0}}`, "at most 50 tabs"),
+			rj("workspace-one-pane", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":[""],"focus":0}}`, "two panes, always"),
+			rj("workspace-focus-2", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":2}}`, "focus is pane 0 or 1"),
+			rj("workspace-layout-grid", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"grid","panes":["",""],"focus":0}}`, ""),
+			rj("workspace-v2", "workspace.put.request", `{"revision":0,"state":{"v":2,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "a new shape is a new version"),
+			rj("workspace-pane-null", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":[null,null],"focus":0}}`, "an empty pane is the empty string"),
+			rj("workspace-negative-revision", "workspace.put.request", `{"revision":-1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, ""),
+			rj("workspace-oversize", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[`+strings.TrimSuffix(strings.Repeat(`{"id":"tab_Kq2mVbX1","machine_id":"`+strings.Repeat("m", 255)+`","kind":"terminal","ref":"`+termID+`"},`, 50), ",")+`],"layout":"single","panes":["",""],"focus":0}}`, "50 tabs of the longest machine IDs: every member valid, but the body is capped at 16 KiB"),
+			rj("workspace-conflict-other-code", "workspace.conflict", `{"type":"about:blank","title":"Not found","status":404,"code":"not_found","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the 409 conflict only"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),
 			rj("problem-forbidden", "problem", `{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}`, "there is no forbidden code for resources: not_found"),

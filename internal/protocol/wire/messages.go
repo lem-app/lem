@@ -507,6 +507,59 @@ type NoticeAckRequest struct {
 	Seq uint64 `json:"seq"`
 }
 
+// WorkspaceTab is one tab of the user's workspace: its own ID (made by
+// the dashboard, so one app can have two tabs) and the resource it shows.
+// MachineID and Ref are checked for format only: a connection is
+// authorised when it is asked for, so naming another user's resource here
+// gains nothing.
+type WorkspaceTab struct {
+	ID        string `json:"id"`
+	MachineID string `json:"machine_id"`
+	Kind      string `json:"kind"`
+	Ref       string `json:"ref"`
+}
+
+// WorkspaceState is the user's workspace, the same on every device: its
+// tabs in order, the layout, the tab in each pane ("" for none) and the
+// pane tabs open in. No names: the dashboard takes them from the inventory.
+type WorkspaceState struct {
+	V      int            `json:"v"`
+	Tabs   []WorkspaceTab `json:"tabs"`
+	Layout string         `json:"layout"`
+	Panes  []string       `json:"panes"`
+	Focus  int            `json:"focus"`
+}
+
+// WorkspaceResponse is GET /v1/workspace: the stored revision and state
+// (revision 0 and an empty state when there is none).
+type WorkspaceResponse struct {
+	Revision uint64         `json:"revision"`
+	State    WorkspaceState `json:"state"`
+}
+
+// WorkspacePutRequest is PUT /v1/workspace: the whole state, and the
+// revision the dashboard last read or wrote.
+type WorkspacePutRequest struct {
+	Revision uint64         `json:"revision"`
+	State    WorkspaceState `json:"state"`
+}
+
+// WorkspacePutResponse is PUT /v1/workspace's 200: the stored revision.
+type WorkspacePutResponse struct {
+	Revision uint64 `json:"revision"`
+}
+
+// WorkspaceConflict is PUT /v1/workspace's 409: the conflict problem with
+// the stored revision and state as extension members (RFC 9457).
+type WorkspaceConflict struct {
+	Type     string         `json:"type"`
+	Title    string         `json:"title"`
+	Status   int            `json:"status"`
+	Code     string         `json:"code"`
+	Revision uint64         `json:"revision"`
+	State    WorkspaceState `json:"state"`
+}
+
 // MachineNotice is one banner line: machine X approved (added) or
 // re-keyed at, from the approving browser's network.
 type MachineNotice struct {
