@@ -19,7 +19,8 @@
  * deleting asks first, inside the dialog: an alertdialog named "Stop
  * <label>" / "Delete <label>" with that button and Cancel (Cancel has the
  * focus; Escape cancels). Done, the machine's list is read again and the
- * dialog closes; a refusal shows here.
+ * dialog closes; a refusal shows here. While the machine is not up, Stop
+ * and Delete are disabled and say why.
  */
 
 import { CircleStop, LoaderCircle, Trash2 } from 'lucide-react';
@@ -29,7 +30,7 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { MachineStatus } from '@/components/MachineRows';
-import { loopback, REACHABILITY, TERMINAL_TONE } from '@/components/ResourceCard';
+import { loopback } from '@/components/ResourceCard';
 import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import {
@@ -42,6 +43,7 @@ import {
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
+import { machineUp, resourceStatus } from '@/lib/resource-status';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -55,36 +57,38 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
+/** The state, by the one rule (lib/resource-status.ts): for an offline
+ * machine, "Machine offline" and what it last reported. */
+function State({ machine, item }: { machine: MachineSummary; item: InventoryItem }) {
+  const status = resourceStatus(machine, item);
+  return (
+    <Row term="State">
+      <Dot tone={status.tone} pulse={status.pulse} />
+      <span className="first-letter:uppercase">{status.text}</span>
+      {'state' in item && item.exit_code !== undefined && (
+        <span className="text-muted-foreground">· exit code {item.exit_code}</span>
+      )}
+      {status.detail !== undefined && (
+        <span className="basis-full text-muted-foreground first-letter:uppercase">{status.detail}</span>
+      )}
+    </Row>
+  );
+}
+
 function Details({ machine, item }: { machine: MachineSummary; item: InventoryItem }) {
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2.5 text-sm">
       {'state' in item ? (
         <>
           <Row term="Type">Terminal session</Row>
-          <Row term="State">
-            <Dot
-              tone={TERMINAL_TONE[item.state]}
-              pulse={item.state === 'starting' || item.state === 'stopping'}
-            />
-            <span className="capitalize">{item.state}</span>
-            {item.exit_code !== undefined && (
-              <span className="text-muted-foreground">· exit code {item.exit_code}</span>
-            )}
-          </Row>
+          <State machine={machine} item={item} />
         </>
       ) : (
         <>
           <Row term="Type">Web app</Row>
-          <Row term="State">
-            <Dot tone={item.published ? 'green' : 'grey'} />
-            {item.published ? 'Connected' : 'Not connected'}
-          </Row>
+          <State machine={machine} item={item} />
           <Row term="Address">
             <code className="font-mono text-[13px]">{loopback(item)}</code>
-          </Row>
-          <Row term="Reachability">
-            <Dot tone={item.reachability === 'reachable' ? 'green' : 'amber'} />
-            <span className="first-letter:uppercase">{REACHABILITY[item.reachability]}</span>
           </Row>
         </>
       )}
@@ -191,7 +195,16 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const ready = item !== undefined && machine !== undefined;
   const label = item?.label ?? (terminal ? 'Terminal' : 'App');
   const name = `${terminal ? 'Stop' : 'Delete'} ${label}`;
-  const canAct = ready && (!('state' in item) || item.state === 'running');
+  // Stop and Delete need the machine: while it is not up they are disabled,
+  // with the reason, and the question cannot be asked (a machine that goes
+  // offline meanwhile takes the question away; one already sent stays).
+  const up = machine !== undefined && machineUp(machine);
+  const canAct = ready && up && (!('state' in item) || item.state === 'running');
+  const asking = step === 'busy' || (step === 'confirm' && canAct);
+  const waitId = `${questionId}-wait`;
+  useEffect(() => {
+    if (step === 'confirm' && !canAct) setStep('details');
+  }, [step, canAct]);
 
   return (
     <Dialog
@@ -206,15 +219,17 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
           {machine?.alias ?? machineId} · {terminal ? 'Terminal' : 'Web app'}
         </DialogDescription>
       </DialogHeader>
-      <DialogBody className={ready && step === 'details' ? undefined : 'pb-5'}>
+      <DialogBody className={ready && !asking ? undefined : 'pb-5'}>
         {body}
-        {ready && !machine.online && step === 'details' && (
-          <p className="text-xs text-muted-foreground">
-            The machine is offline: this is the last state it reported.
+        {error !== null && <Alert variant="destructive">{error}</Alert>}
+        {ready && !asking && !up && (
+          <p id={waitId} className="text-xs text-muted-foreground">
+            {terminal
+              ? 'The machine is offline: you can stop this terminal once it is back.'
+              : 'The machine is offline: you can delete this app once it is back.'}
           </p>
         )}
-        {error !== null && <Alert variant="destructive">{error}</Alert>}
-        {ready && step !== 'details' && (
+        {ready && asking && (
           <Alert
             variant="destructive"
             icon={terminal ? CircleStop : Trash2}
@@ -265,14 +280,16 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
           </Alert>
         )}
       </DialogBody>
-      {ready && step === 'details' && (
+      {ready && !asking && (
         <DialogFooter>
           <Button
             ref={askButton}
             variant="destructive-outline"
             className="sm:mr-auto"
             disabled={!canAct}
+            aria-describedby={up ? undefined : waitId}
             onClick={() => {
+              if (!canAct) return;
               setError(null);
               setStep('confirm');
             }}
@@ -281,7 +298,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             {terminal ? 'Stop terminal' : 'Delete app'}
           </Button>
           <Button
-            disabled={!canOpen(item)}
+            disabled={!canOpen(machine, item)}
             data-autofocus
             onClick={() => {
               close();

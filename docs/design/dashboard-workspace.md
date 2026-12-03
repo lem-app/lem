@@ -56,9 +56,9 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
 
 - **Home**: title "Your environment", line "Open your apps or pick up where you left off.". The
   machine notices banner (existing `MachineNotices`, with Review). Sections: **Continue working**
-  (terminals, most recently attached first, up to 3, link "Open workspace"), **Your apps** (up to 3,
-  link "View all"), **Your machines** (the machine list, action "Add machine"). With no machine: the
-  existing "Add your first machine" card instead of the sections.
+  (terminals on online machines, most recently attached first, up to 3, link "Open workspace"),
+  **Your apps** (up to 3, link "View all"), **Your machines** (the machine list, action "Add
+  machine"). With no machine: the existing "Add your first machine" card instead of the sections.
 - **Apps**, **Terminals**: every app or terminal on every active machine, as cards. A search field
   and a machine filter (`All machines`). Primary action `Connect app` / `New terminal`. A machine
   whose list cannot be read is named in one line, never silently dropped.
@@ -81,6 +81,20 @@ Terminal", a status line, and a footer action: `Open` (app) or `Resume` (termina
 card opens the resource in the workspace and goes there. A `More` button opens the resource dialog.
 A resource that cannot be opened (terminal not running, app not published) shows its state and its
 card does not open.
+
+**Status rule** (one function, `web/dashboard/src/lib/resource-status.ts`, used by cards, the
+workspace rail, search and the resource dialog). A resource's status depends on its machine as well
+as on itself: the control plane keeps answering an offline machine's last reported list, so the
+item's own state is current only while the machine is active and online. Otherwise the status is
+"Machine offline" (a removed machine: "Machine removed") with a grey, still dot, and what it last
+reported is secondary text: "Was running · last seen 2 d ago", "Was reachable · …" ("last seen" left
+out when the machine never reported a time). Such a resource cannot be opened: `Open` / `Resume`
+is disabled (still named `Open <label>` / `Resume <label>`), the rail item is disabled and search
+goes to the machine's page; `More` and the resource dialog still open. In that dialog `Stop
+terminal` / `Delete app` are disabled too, with one line saying they can be used once the machine is
+back. Lists put an offline machine's resources after the online ones (otherwise in order) and dim
+them; Home's **Continue working** lists terminals on online machines only. Tabs already open are left alone: a direct
+connection can outlive the machine's control channel, so only new opens are gated.
 
 ## 3. Dialogs
 

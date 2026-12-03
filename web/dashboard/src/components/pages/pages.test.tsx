@@ -194,6 +194,75 @@ describe('Apps', () => {
   });
 });
 
+describe('a machine offline', () => {
+  const day = 24 * 3600_000;
+  // Listed first: its resources still come after the online machine's.
+  const DOWN = machine('m_d', 'down', { online: false, last_seen: Date.now() - 2 * day - 60_000 });
+  const lists = {
+    m_d: [
+      terminal('t9', 'stale', { last_attached_at: 99 }),
+      app('a9', 'Old app', 9000),
+      terminal('t8', 'gone', { state: 'exited' }),
+    ],
+    m_a: [terminal('t1', 'shell', { last_attached_at: 1 }), app('a1', 'Grafana', 3000)],
+  };
+  const card = (name: 'Apps' | 'Terminals', label: string) => {
+    const li = within(screen.getByRole('list', { name }))
+      .getAllByRole('listitem')
+      .find((x) => x.querySelector('h3')?.textContent === label);
+    if (li === undefined) throw new Error(`no card ${label}`);
+    return li;
+  };
+
+  it('a terminal says "machine offline" and what it last reported, grey, and cannot be resumed', async () => {
+    show(<TerminalsPage />, [DOWN, ALPHA], lists);
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(cards('Terminals')).toEqual(['shell', 'stale', 'gone']);
+    const stale = card('Terminals', 'stale');
+    expect(stale.textContent).toContain('machine offline');
+    expect(stale.textContent).toContain('was running · last seen 2 d ago');
+    expect(within(stale).queryByText('running')).toBeNull();
+    expect(stale.querySelector('.bg-green-600')).toBeNull();
+    expect(stale.querySelector('.animate-ping')).toBeNull();
+    expect(card('Terminals', 'gone').textContent).toContain('had exited');
+    const resume = within(stale).getByRole('button', { name: 'Resume stale' }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(true);
+    // Details stay one click away.
+    fireEvent.click(within(stale).getByRole('button', { name: 'More: stale' }));
+    expect(await screen.findByRole('dialog', { name: 'stale' })).toBeTruthy();
+    // The online one is as it was.
+    expect(card('Terminals', 'shell').textContent).not.toContain('offline');
+    expect((screen.getByRole('button', { name: 'Resume shell' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('an app says "machine offline", "was reachable", and cannot be opened', async () => {
+    const { workspace } = show(<AppsPage />, [DOWN, ALPHA], lists);
+    await screen.findByRole('list', { name: 'Apps' });
+    expect(cards('Apps')).toEqual(['Grafana', 'Old app']);
+    const old = card('Apps', 'Old app');
+    expect(old.textContent).toContain('machine offline');
+    expect(old.textContent).toContain('was reachable · last seen 2 d ago');
+    expect(old.querySelector('.bg-green-600')).toBeNull();
+    const open = within(old).getByRole('button', { name: 'Open Old app' }) as HTMLButtonElement;
+    expect(open.disabled).toBe(true);
+    fireEvent.click(open);
+    expect(workspace.open).not.toHaveBeenCalled();
+  });
+
+  it('Home: Continue working leaves its terminals out; its apps come after', async () => {
+    show(<HomePage />, [DOWN, ALPHA], lists);
+    await screen.findByRole('list', { name: 'Apps' });
+    expect(cards('Terminals')).toEqual(['shell']);
+    expect(cards('Apps')).toEqual(['Grafana', 'Old app']);
+  });
+
+  it('Home: with only offline terminals, Continue working says so', async () => {
+    show(<HomePage />, [DOWN], lists);
+    expect(await screen.findByText('No terminals on a machine that is online.')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Terminals' })).toBeNull();
+  });
+});
+
 describe('Terminals', () => {
   it('every terminal, the list named Terminals; New terminal opens its dialog', async () => {
     show(<TerminalsPage />, [ALPHA, BETA], {

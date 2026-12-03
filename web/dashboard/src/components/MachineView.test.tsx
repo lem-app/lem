@@ -66,6 +66,25 @@ describe('the machine page', () => {
     expect(screen.getByRole('link', { name: 'Machines' }).getAttribute('href')).toBe('/machines');
   });
 
+  it('offline: its last reported cards say "machine offline" and cannot be opened', async () => {
+    const { workspace } = renderView({
+      machines: async () => ({ machines: [machine('m_1', 'alpha', { online: false })] }),
+    });
+    const apps = within(await screen.findByRole('list', { name: 'Apps' })).getAllByRole('listitem');
+    expect(apps[0]?.textContent).toContain('machine offline');
+    expect(apps[0]?.textContent).toContain('was reachable');
+    const terminals = within(screen.getByRole('list', { name: 'Terminals' })).getAllByRole('listitem');
+    expect(terminals[0]?.textContent).toContain('machine offline');
+    // Never seen: no "last seen".
+    expect(terminals[0]?.textContent).toContain('was running');
+    expect(terminals[0]?.textContent).not.toContain('last seen');
+    const resume = screen.getByRole('button', { name: 'Resume shell' }) as HTMLButtonElement;
+    const open = screen.getByRole('button', { name: 'Open ollama' }) as HTMLButtonElement;
+    expect([resume.disabled, open.disabled]).toEqual([true, true]);
+    fireEvent.click(resume);
+    expect(workspace.open).not.toHaveBeenCalled();
+  });
+
   it('loading, then empty sections say so', async () => {
     renderView({ resources: async (id: string) => list(id, []) });
     expect(screen.getByRole('status', { name: 'Loading apps' })).toBeTruthy();

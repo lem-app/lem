@@ -24,7 +24,8 @@
  * - A removed (revoked) machine still answers its last stored list; it is
  *   not read here, as nothing on it can be opened.
  * - An offline machine answers its last stored list (the CP's cache); its
- *   entries carry the machine, whose `online` says so.
+ *   entries carry the machine, whose `online` says so, and come after the
+ *   online machines' (lib/resource-status.ts says how they are shown).
  * - A machine that never reported answers 409 not_reported; an unknown or
  *   foreign one 404 not_found. Either is that machine's error, never the
  *   others': each machine loads (and fails) on its own.
@@ -42,6 +43,7 @@ import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { ProblemError, type Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
+import { upFirst } from '@/lib/resource-status';
 
 /** Resource lists read at once, at most. */
 export const CONCURRENCY = 4;
@@ -61,7 +63,8 @@ export interface InventorySnapshot {
   active: MachineSummary[];
   /** Per active machine, by machine_id: its list, loading, or its error. */
   resources: Readonly<Record<string, Loaded<ResourceListResponse>>>;
-  /** Every app on every active machine whose list was read, in machine order. */
+  /** Every app on every active machine whose list was read, in machine
+   * order, those of online machines first (upFirst). */
   apps: InventoryEntry<AppItem>[];
   /** Every terminal, likewise. */
   terminals: InventoryEntry<TerminalItem>[];
@@ -109,7 +112,15 @@ function derive(
       else if (isApp(item)) apps.push({ machine, item });
     }
   }
-  return { machines, active, resources, apps, terminals, unreadable, loading };
+  return {
+    machines,
+    active,
+    resources,
+    apps: upFirst(apps),
+    terminals: upFirst(terminals),
+    unreadable,
+    loading,
+  };
 }
 
 function message(e: unknown): string {

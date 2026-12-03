@@ -18,7 +18,9 @@
  * terminal, app and machine in the inventory, and the pages, filtered as
  * you type. A combobox and its listbox: ArrowUp / ArrowDown move, Enter or
  * a click opens. A terminal or app opens in the workspace (one that cannot
- * open goes to its machine's page); a machine or a page is gone to.
+ * open, its machine offline among the reasons, goes to its machine's page);
+ * a machine or a page is gone to. Those of offline machines come last,
+ * dimmed.
  */
 
 import {
@@ -34,13 +36,13 @@ import {
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { resourceStatus } from '@/components/ResourceCard';
 import { Input } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
+import { machineUp, resourceStatus } from '@/lib/resource-status';
 import type { DialogProps } from './controller';
 
 type Target =
@@ -54,6 +56,8 @@ interface Entry {
   icon: LucideIcon;
   label: string;
   detail: string;
+  /** A resource on a machine that is not up: shown dimmed. */
+  dim?: boolean;
   /** What the query is matched against, lower case. */
   text: string;
   target: Target;
@@ -86,7 +90,8 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
           group: 'Terminals',
           icon: SquareTerminal,
           label: item.label,
-          detail: `${machine.alias} · ${resourceStatus(item).text}`,
+          detail: `${machine.alias} · ${resourceStatus(machine, item).text}`,
+          dim: !machineUp(machine),
           target: { kind: 'resource', machine, item },
         }),
       );
@@ -97,7 +102,8 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
           group: 'Apps',
           icon: AppWindow,
           label: item.label,
-          detail: `${machine.alias} · ${resourceStatus(item).text}`,
+          detail: `${machine.alias} · ${resourceStatus(machine, item).text}`,
+          dim: !machineUp(machine),
           target: { kind: 'resource', machine, item },
         }),
       );
@@ -163,7 +169,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
     const t = e.target;
     if (t.kind === 'page') navigate(t.path);
     else if (t.kind === 'machine') navigate(machinePath(t.machine.machine_id));
-    else if (canOpen(t.item)) void openInWorkspace(workspace, t.machine, t.item);
+    else if (canOpen(t.machine, t.item)) void openInWorkspace(workspace, t.machine, t.item);
     else navigate(machinePath(t.machine.machine_id));
   };
 
@@ -262,7 +268,14 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
                       onClick={() => activate(e)}
                     >
                       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate font-medium">{e.label}</span>
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate font-medium',
+                          e.dim === true && 'text-muted-foreground',
+                        )}
+                      >
+                        {e.label}
+                      </span>
                       <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
                         {e.detail}
                       </span>

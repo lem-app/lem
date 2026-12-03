@@ -13,7 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Home (/): what to pick up, the apps, the machines (spec §2 "Home"). */
+/** Home (/): what to pick up (terminals on online machines only), the apps,
+ * the machines (spec §2 "Home"). */
 
 import { Plus } from 'lucide-react';
 import type { TerminalItem } from '@/api/types';
@@ -22,6 +23,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
+import { machineUp } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
@@ -78,9 +80,11 @@ export function HomePage() {
           <Section title="Continue working" action={<SeeAll to="/workspace">Open workspace</SeeAll>}>
             <ResourceList
               label="Terminals"
-              entries={recentTerminals(inv.terminals)}
+              entries={recentTerminals(inv.terminals.filter((e) => machineUp(e.machine)))}
               loading={inv.loading}
-              empty="No terminals yet."
+              empty={
+                inv.terminals.length > 0 ? 'No terminals on a machine that is online.' : 'No terminals yet.'
+              }
               emptyAction={
                 <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
                   <Plus aria-hidden="true" />

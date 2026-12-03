@@ -120,6 +120,28 @@ describe('search', () => {
     expect(location.pathname).toBe('/machines/m_1');
   });
 
+  it("an offline machine's terminal and app come last, say so, and go to the machine instead of opening", async () => {
+    const { workspace } = renderSignedIn(<OpenDialog request={SEARCH} />, {
+      api: {
+        // beta, offline, listed first.
+        machines: async () => ({ machines: [BETA, ALPHA] }),
+        resources: async (id: string) =>
+          list(id, id === 'm_1' ? [SHELL, GRAFANA] : [terminal('t_9', 'stale'), app('a_9', 'Old', 9000)]),
+      },
+    });
+    const { box, listbox } = await ready();
+    expect(names(listbox).slice(0, 4)).toEqual(['shell', 'stale', 'Grafana', 'Old']);
+    const stale = within(listbox).getByRole('option', { name: /stale/ });
+    expect(stale.textContent).toContain('beta · machine offline');
+    expect(within(listbox).getByRole('option', { name: /Old/ }).textContent).toContain(
+      'beta · machine offline',
+    );
+    fireEvent.change(box, { target: { value: 'stale' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(workspace.open).not.toHaveBeenCalled();
+    expect(location.pathname).toBe('/machines/m_2');
+  });
+
   it('a click on a machine goes to its page', async () => {
     setup();
     const { listbox } = await ready();
