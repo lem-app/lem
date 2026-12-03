@@ -14,11 +14,17 @@
 // Public License for more details.
 
 import type { InventoryItem, MachineSummary } from '@/api/types';
+import { machineUp } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import type { Workspace } from '@/runtime/workspace';
 
-/** A resource can be opened: a running terminal, a published app. */
-export function canOpen(item: InventoryItem): boolean {
+/**
+ * A resource can be opened: a running terminal or a published app, on a
+ * machine that is active and online. An offline machine's list is the last
+ * it reported (lib/resource-status.ts): an open of it could only fail.
+ */
+export function canOpen(machine: Pick<MachineSummary, 'status' | 'online'>, item: InventoryItem): boolean {
+  if (!machineUp(machine)) return false;
   return 'state' in item ? item.state === 'running' : item.published;
 }
 

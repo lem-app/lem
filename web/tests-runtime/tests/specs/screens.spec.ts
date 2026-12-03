@@ -50,6 +50,7 @@ async function shot(page: Page, name: string, { full = true, sizes = ['desktop',
   await page.setViewportSize(VIEWPORTS.desktop);
 }
 const dialogShot = (page: Page, name: string) => shot(page, name, { full: false });
+const banner = (page: Page) => page.getByRole('banner');
 
 const jsonBody = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: status < 300 ? 'application/json' : 'application/problem+json', body: JSON.stringify(body) });
@@ -295,6 +296,63 @@ test('screens: workspace', async ({ page }) => {
   await expect(tab(page, RES.a3)).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
   await page.waitForTimeout(500);
   await shot(page, '38-workspace-failed', { full: false });
+});
+
+// An offline machine's last reported terminal and app (beta in MIXED):
+// "Machine offline", what they last reported, no Open or Resume, after the
+// online machine's, dimmed. Then alpha too reports offline while its
+// terminal is open: the tab stays as it is.
+test('screens: offline machine', async ({ page }) => {
+  await securityAnswers(page);
+  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
+  await signIn(page);
+  await expect(page.getByRole('list', { name: 'Apps' }).getByText('Machine offline').first()).toBeVisible();
+  await shot(page, '50-offline-home');
+
+  await go(page, '/terminals');
+  await expect(page.getByRole('list', { name: 'Terminals' }).getByText('Machine offline')).toBeVisible();
+  await shot(page, '51-offline-terminals');
+  await go(page, '/apps');
+  await expect(page.getByRole('list', { name: 'Apps' }).getByText('Machine offline')).toBeVisible();
+  await shot(page, '52-offline-apps');
+  await go(page, '/machines/m_beta');
+  await expect(page.getByRole('list', { name: 'Terminals' }).getByText('Machine offline')).toBeVisible();
+  await shot(page, '53-offline-machine');
+
+  const escape = async () => {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  await page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `More: ${RES.termB.label}` }).click();
+  await expect(page.getByRole('dialog', { name: RES.termB.label }).getByText('machine offline')).toBeVisible();
+  await dialogShot(page, '54-offline-dialog-terminal');
+  await escape();
+  await page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: `More: ${RES.a3.label}` }).click();
+  await expect(page.getByRole('dialog', { name: RES.a3.label }).getByText('machine offline')).toBeVisible();
+  await dialogShot(page, '55-offline-dialog-app');
+  await escape();
+
+  await banner(page).getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('dialog', { name: 'Search' }).getByRole('combobox', { name: 'Search' }).fill('a');
+  await expect(page.getByRole('option').filter({ hasText: 'machine offline' }).first()).toBeVisible();
+  await dialogShot(page, '56-offline-search');
+  await escape();
+
+  await open(page, RES.termA);
+  await page.waitForTimeout(1000);
+  await shot(page, '57-offline-workspace-rail', { full: false });
+
+  // alpha reports offline too; its open terminal keeps its tab and pane.
+  await page.unroute(`${D}/v1/machines`);
+  const allDown = { machines: MIXED.machines.map((m) => (m.machine_id === 'm_alpha' ? { ...m, online: false, last_seen: Date.now() - 2 * min } : m)) };
+  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, allDown));
+  // The inventory is read again on focus, at most every 15 s.
+  await page.waitForTimeout(15_500);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const rail = page.getByRole('complementary', { name: 'Resources' });
+  await expect(rail.getByRole('list', { name: 'alpha' }).getByRole('button', { name: /^app one/ })).toBeDisabled();
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
+  await shot(page, '58-offline-workspace-open-tab', { full: false });
 });
 
 test('screens: enrollment', async ({ page }) => {

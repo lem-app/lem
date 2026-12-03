@@ -99,6 +99,24 @@ describe('InventoryStore', () => {
     expect(store.getSnapshot().loading).toBe(false);
   });
 
+  it("an offline machine's terminals and apps come after the online machines', in order otherwise", async () => {
+    const resources = async (id: string) =>
+      list(id, [term(`t_${id}_1`, `${id} one`), app(`a_${id}`, `${id} app`), term(`t_${id}_2`, `${id} two`)]);
+    const store = new InventoryStore({ machines: async () => ({ machines: [B, A, C] }), resources });
+    await store.reload();
+    const s = store.getSnapshot();
+    expect(s.active.map((m) => m.alias)).toEqual(['beta', 'alpha', 'gamma']);
+    expect(s.terminals.map((e) => e.item.label)).toEqual([
+      'm_a one',
+      'm_a two',
+      'm_c one',
+      'm_c two',
+      'm_b one',
+      'm_b two',
+    ]);
+    expect(s.apps.map((e) => e.item.label)).toEqual(['m_a app', 'm_c app', 'm_b app']);
+  });
+
   it('reads one machine again, keeping the others, and notifies', async () => {
     let items = [term('t_1', 'shell')];
     const resources = vi.fn(async (id: string) => (id === 'm_a' ? list(id, items) : list(id, [])));

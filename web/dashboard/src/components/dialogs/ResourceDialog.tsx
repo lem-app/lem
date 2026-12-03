@@ -29,7 +29,7 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { MachineStatus } from '@/components/MachineRows';
-import { loopback, REACHABILITY, TERMINAL_TONE } from '@/components/ResourceCard';
+import { loopback } from '@/components/ResourceCard';
 import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import {
@@ -42,6 +42,7 @@ import {
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
+import { resourceStatus } from '@/lib/resource-status';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -55,36 +56,38 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
+/** The state, by the one rule (lib/resource-status.ts): for an offline
+ * machine, "Machine offline" and what it last reported. */
+function State({ machine, item }: { machine: MachineSummary; item: InventoryItem }) {
+  const status = resourceStatus(machine, item);
+  return (
+    <Row term="State">
+      <Dot tone={status.tone} pulse={status.pulse} />
+      <span className="first-letter:uppercase">{status.text}</span>
+      {'state' in item && item.exit_code !== undefined && (
+        <span className="text-muted-foreground">· exit code {item.exit_code}</span>
+      )}
+      {status.detail !== undefined && (
+        <span className="basis-full text-muted-foreground first-letter:uppercase">{status.detail}</span>
+      )}
+    </Row>
+  );
+}
+
 function Details({ machine, item }: { machine: MachineSummary; item: InventoryItem }) {
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2.5 text-sm">
       {'state' in item ? (
         <>
           <Row term="Type">Terminal session</Row>
-          <Row term="State">
-            <Dot
-              tone={TERMINAL_TONE[item.state]}
-              pulse={item.state === 'starting' || item.state === 'stopping'}
-            />
-            <span className="capitalize">{item.state}</span>
-            {item.exit_code !== undefined && (
-              <span className="text-muted-foreground">· exit code {item.exit_code}</span>
-            )}
-          </Row>
+          <State machine={machine} item={item} />
         </>
       ) : (
         <>
           <Row term="Type">Web app</Row>
-          <Row term="State">
-            <Dot tone={item.published ? 'green' : 'grey'} />
-            {item.published ? 'Connected' : 'Not connected'}
-          </Row>
+          <State machine={machine} item={item} />
           <Row term="Address">
             <code className="font-mono text-[13px]">{loopback(item)}</code>
-          </Row>
-          <Row term="Reachability">
-            <Dot tone={item.reachability === 'reachable' ? 'green' : 'amber'} />
-            <span className="first-letter:uppercase">{REACHABILITY[item.reachability]}</span>
           </Row>
         </>
       )}
@@ -208,11 +211,6 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       </DialogHeader>
       <DialogBody className={ready && step === 'details' ? undefined : 'pb-5'}>
         {body}
-        {ready && !machine.online && step === 'details' && (
-          <p className="text-xs text-muted-foreground">
-            The machine is offline: this is the last state it reported.
-          </p>
-        )}
         {error !== null && <Alert variant="destructive">{error}</Alert>}
         {ready && step !== 'details' && (
           <Alert
@@ -281,7 +279,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             {terminal ? 'Stop terminal' : 'Delete app'}
           </Button>
           <Button
-            disabled={!canOpen(item)}
+            disabled={!canOpen(machine, item)}
             data-autofocus
             onClick={() => {
               close();

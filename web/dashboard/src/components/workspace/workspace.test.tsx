@@ -15,7 +15,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppItem, InventoryItem, TerminalItem } from '@/api/types';
+import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
@@ -93,7 +93,13 @@ function Current() {
 }
 const current = (): unknown => JSON.parse(screen.getByTestId('dialog').textContent ?? 'null');
 
-function setup(items: InventoryItem[] = [SHELL, BUILD, OLD, WEB]) {
+/** The workspace over `machines()` (read at each reload), each listing
+ * `items` unless `lists` has its own. */
+function setup(
+  items: InventoryItem[] = [SHELL, BUILD, OLD, WEB],
+  machines: () => MachineSummary[] = () => [ALPHA],
+  lists: Record<string, InventoryItem[]> = {},
+) {
   const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
   const r = renderSignedIn(
     <>
@@ -102,8 +108,8 @@ function setup(items: InventoryItem[] = [SHELL, BUILD, OLD, WEB]) {
     </>,
     {
       api: {
-        machines: async () => ({ machines: [ALPHA] }),
-        resources: async (id: string) => list(id, items),
+        machines: async () => ({ machines: machines() }),
+        resources: async (id: string) => list(id, lists[id] ?? items),
       },
       lem: { workspace: ws },
     },
@@ -262,6 +268,55 @@ describe('Workspace', () => {
     expect(within(group).getByRole('button', { name: /^web/ }).textContent).toContain('open in a tab');
     expect(within(group).getByRole('button', { name: /^shell/ }).textContent).not.toContain('open in a tab');
     expect(location.pathname).toBe('/workspace');
+  });
+
+  it("the rail: an offline machine's resources come last, say so and do not open", async () => {
+    const DOWN = machine('m_d', 'down', { online: false });
+    const { ws } = setup([SHELL], () => [DOWN, ALPHA], {
+      m_d: [term('trm_9', 'stale'), { ...WEB, ref: { kind: 'app', id: 'app_9' }, label: 'old web' }],
+    });
+    const rail = screen.getByRole('complementary', { name: 'Resources' });
+    const down = await within(rail).findByRole('list', { name: 'down' });
+    expect(
+      within(rail)
+        .getAllByRole('list')
+        .map((l) => l.getAttribute('aria-label')),
+    ).toEqual(['alpha', 'down']);
+    const stale = within(down).getByRole('button', { name: /^stale/ }) as HTMLButtonElement;
+    const web = within(down).getByRole('button', { name: /^old web/ }) as HTMLButtonElement;
+    expect([stale.disabled, web.disabled]).toEqual([true, true]);
+    expect(stale.textContent).toContain('machine offline, was running');
+    expect(web.textContent).toContain('machine offline, was reachable');
+    expect(stale.querySelector('.bg-green-600')).toBeNull();
+    fireEvent.click(stale);
+    expect(ws.snapshot.tabs).toHaveLength(0);
+  });
+
+  it('an open tab is left as it is when its machine reports offline', async () => {
+    let online = true;
+    const { ws, store } = setup([SHELL], () => [{ ...ALPHA, online }]);
+    const a = await open(ws, SHELL);
+    const rail = screen.getByRole('complementary', { name: 'Resources' });
+    await within(rail).findByRole('list', { name: 'alpha' });
+    online = false;
+    await act(async () => {
+      await store.reload();
+    });
+    // The rail follows the machine…
+    const item = within(rail).getByRole('button', { name: /^shell/ }) as HTMLButtonElement;
+    await waitFor(() => expect(item.querySelector('.bg-green-600')).toBeNull());
+    // … the tab, its pane and its connection do not: a direct connection
+    // outlives the machine's control channel.
+    expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([a.id]);
+    expect(fake(a).close).not.toHaveBeenCalled();
+    const tab = screen.getByTestId('tab-trm_1');
+    expect(tab.getAttribute('data-status')).toBe('open');
+    expect(tab.querySelector('.bg-green-600')).not.toBeNull();
+    expect(screen.getByTestId('slot-trm_1').contains(a.host.el)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Connected · direct');
+    // Showing the open tab is still allowed: it opens nothing new.
+    expect(item.disabled).toBe(false);
+    expect(item.title).toBe('Open in a tab: show it');
   });
 
   it('the rail toggle hides the rail and is remembered', async () => {

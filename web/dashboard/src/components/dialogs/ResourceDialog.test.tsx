@@ -34,8 +34,8 @@ const SHELL = terminal('t_1', 'shell');
 const OLLAMA = app('a_1', 'ollama', 11434);
 const ALPHA = machine('m_1', 'alpha');
 
-/** The resource dialog for `ref` on alpha, whose list is `items` until an operation ran, then `after`. */
-function setup(ref: DialogRequest & { kind: 'resource' }, items: InventoryItem[], after = items) {
+/** The resource dialog for `ref` on alpha (as `on` has it), whose list is `items` until an operation ran, then `after`. */
+function setup(ref: DialogRequest & { kind: 'resource' }, items: InventoryItem[], after = items, on = ALPHA) {
   let done = false;
   ran.mockImplementation(async () => {
     done = true;
@@ -43,7 +43,7 @@ function setup(ref: DialogRequest & { kind: 'resource' }, items: InventoryItem[]
   });
   const resources = vi.fn(async (id: string) => list(id, done ? after : items));
   const r = renderSignedIn(<OpenDialog request={ref} />, {
-    api: { machines: async () => ({ machines: [ALPHA] }), resources },
+    api: { machines: async () => ({ machines: [on] }), resources },
   });
   return { ...r, resources };
 }
@@ -153,8 +153,45 @@ describe('an app', () => {
     setup(ollamaRequest, [app('a_1', 'ollama', 11434, { reachability: 'unreachable' })]);
     const dialog = await screen.findByRole('dialog', { name: 'ollama' });
     expect(await within(dialog).findByText('127.0.0.1:11434')).toBeTruthy();
-    expect(dialog.textContent).toContain('Connected');
-    expect(dialog.textContent).toContain('not reachable');
+    // One state line, by the status rule: reachable or not once connected.
+    expect(within(dialog).getByText('not reachable')).toBeTruthy();
+  });
+
+  it('one not connected says so', async () => {
+    setup(ollamaRequest, [app('a_1', 'ollama', 11434, { published: false })]);
+    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
+    expect(await within(dialog).findByText('not connected')).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('on an offline machine', () => {
+  const day = 24 * 3600_000;
+  const OFF = machine('m_1', 'alpha', { online: false, last_seen: Date.now() - 2 * day - 60_000 });
+
+  it('a running terminal: "machine offline", what it last reported, no Open; still Stop terminal', async () => {
+    setup(shellRequest, [SHELL], [SHELL], OFF);
+    const dialog = await screen.findByRole('dialog', { name: 'shell' });
+    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
+    expect(dialog.textContent).toContain('was running · last seen 2 d ago');
+    expect(within(dialog).queryByText('running')).toBeNull();
+    expect(dialog.querySelector('.bg-green-600')).toBeNull();
+    expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
+    // Stopping is left as it was: the control plane refuses it while the
+    // machine is away, and the refusal shows here.
+    expect(
+      (within(dialog).getByRole('button', { name: 'Stop terminal' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it('a reachable app: "machine offline", "was reachable", no Open', async () => {
+    setup(ollamaRequest, [OLLAMA], [OLLAMA], { ...OFF, last_seen: undefined });
+    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
+    expect(await within(dialog).findByText('machine offline')).toBeTruthy();
+    expect(dialog.textContent).toContain('was reachable');
+    expect(dialog.textContent).not.toContain('was reachable · last seen');
+    expect(dialog.querySelector('.bg-green-600')).toBeNull();
+    expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('Delete app asks first, in the words of connecting', async () => {
