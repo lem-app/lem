@@ -556,6 +556,10 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	alias := req.Alias // a label, already checked by the contract
+	if req.ReplacesMachineID == "" && strings.TrimSpace(alias) == "" {
+		httpx.Problem(w, "bad_request") // a blank name is no name
+		return
+	}
 	if req.ReplacesMachineID != "" {
 		mt, err := h.authz.Authorize(ctx, p, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
 		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
@@ -579,6 +583,12 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 	})
 	if errors.Is(err, store.ErrConflict) {
 		httpx.Problem(w, "conflict")
+		return
+	}
+	if errors.Is(err, store.ErrAliasTaken) {
+		// Another of the tenant's machines has that name: the approver
+		// chooses another; the enrollment stays pending.
+		httpx.Problem(w, "alias_taken")
 		return
 	}
 	if err != nil {

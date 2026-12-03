@@ -15,9 +15,13 @@
 
 // Package audit defines the control plane's audit events: a closed set of
 // event types, each recorded with identifiers and a fixed reason code only.
-// An event has no field that can carry a payload, a secret or user-typed
-// text, and Validate refuses anything outside the identifier grammar, so a
-// token or a display name cannot reach the log by mistake.
+// An event has no field that can carry a payload or a secret, and Validate
+// refuses anything outside the identifier grammar, so a token or a display
+// name cannot reach the log by mistake. The one user-typed text is a
+// machine's alias, in its own two fields and only there (Alias,
+// PreviousAlias), held to the wire label grammar: a machine confirmed or
+// renamed records the name it had then, so the machine notices and the
+// trail say what the owner saw at the time, whatever it is called later.
 //
 // The store implements Recorder; the next task's control channel records
 // the machine events listed here through the same interface.
@@ -27,6 +31,8 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Type is an audit event type.
@@ -51,6 +57,7 @@ const (
 	MachineEnrolled      Type = "machine.enrolled"
 	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key" (§11)
 	MachineRevoked       Type = "machine.revoked"
+	MachineRenamed       Type = "machine.renamed"           // Alias the new name, PreviousAlias the old
 	MachineCloneAlert    Type = "machine.clone_or_rollback" // §7.2
 	MachineDuplicate     Type = "machine.duplicate_session" // §7.2
 	MachineAuthFailed    Type = "machine.auth_failed"       // §7.1
@@ -81,7 +88,7 @@ var known = map[Type]bool{
 	StepUpFailed: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
 	EnrollmentDenied: true, EnrollmentCodeLocked: true, EnrollmentBadConfirm: true,
 	EnrollmentCodeFlood: true, EnrollmentStartFlood: true,
-	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineCloneAlert: true,
+	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineRenamed: true, MachineCloneAlert: true,
 	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
@@ -102,6 +109,11 @@ type Event struct {
 	Entry      string // a sign-up allowlist entry's id
 	ClientIP   string
 	Reason     string
+	// Alias is the machine's alias at the event (machine.enrolled,
+	// machine.key_replaced, machine.renamed: the new one); PreviousAlias
+	// the one a rename replaced. Wire labels, never other text.
+	Alias         string
+	PreviousAlias string
 }
 
 var (
@@ -128,6 +140,11 @@ func (e Event) Validate() error {
 	}
 	if e.ClientIP != "" && !ipRE.MatchString(e.ClientIP) {
 		return fmt.Errorf("audit: client IP is not an address")
+	}
+	for name, v := range map[string]string{"alias": e.Alias, "previous alias": e.PreviousAlias} {
+		if v != "" && wire.ValidLabel(v) != nil {
+			return fmt.Errorf("audit: %s is not a label", name)
+		}
 	}
 	return nil
 }

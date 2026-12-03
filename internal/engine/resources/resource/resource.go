@@ -170,6 +170,8 @@ const (
 	OpTerminalStop   OpKind = "terminal.stop"
 	OpAppCreate      OpKind = "app.create"
 	OpAppDelete      OpKind = "app.delete"
+	OpTerminalRename OpKind = "terminal.rename"
+	OpAppRename      OpKind = "app.rename"
 )
 
 // Action is the permit action an operation kind needs (§6.3 step 4).
@@ -177,6 +179,10 @@ func (k OpKind) Action() protocol.Action { return protocol.Action(k) }
 
 // Creates reports whether the kind targets the machine and makes a new ID.
 func (k OpKind) Creates() bool { return k == OpTerminalCreate || k == OpAppCreate }
+
+// Renames reports whether the kind changes a resource's label and nothing
+// else.
+func (k OpKind) Renames() bool { return k == OpTerminalRename || k == OpAppRename }
 
 // OpState is an operation's state (§3.4).
 type OpState string

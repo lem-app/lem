@@ -583,9 +583,12 @@ type MachineNotice struct {
 	Seq       uint64 `json:"seq"`
 	Kind      string `json:"kind"`
 	MachineID string `json:"machine_id"`
-	Alias     string `json:"alias"`
-	At        int64  `json:"at"`
-	Network   string `json:"network,omitempty"`
+	// Alias is the machine's alias at the confirmation; CurrentAlias its
+	// alias now, set only when it was renamed since.
+	Alias        string `json:"alias"`
+	CurrentAlias string `json:"current_alias,omitempty"`
+	At           int64  `json:"at"`
+	Network      string `json:"network,omitempty"`
 }
 
 // SessionListResponse is GET /v1/sessions: the user's live sign-ins
@@ -625,6 +628,11 @@ type ResourceListResponse struct {
 
 // MachineRevokeRequest is the empty body of POST /v1/machines/{id}/revoke.
 type MachineRevokeRequest struct{}
+
+// MachineRenameRequest is POST /v1/machines/{id}/rename: the new alias.
+type MachineRenameRequest struct {
+	Alias string `json:"alias"`
+}
 
 // LogoutRequest is the empty body of POST /auth/logout.
 type LogoutRequest struct{}
@@ -725,6 +733,11 @@ type AppCreateArgs struct {
 // EmptyArgs is the args of terminal.stop and app.delete.
 type EmptyArgs struct{}
 
+// RenameArgs is the args of terminal.rename and app.rename: the new name.
+type RenameArgs struct {
+	Label string `json:"label"`
+}
+
 // ListenerUID is a UID, or "none": no listener row may exist (ADR-0004 §4.2).
 type ListenerUID struct {
 	None bool
@@ -777,6 +790,20 @@ type AppDelete struct {
 	Kind   string    `json:"kind"`
 	Target Ref       `json:"target"`
 	Args   EmptyArgs `json:"args"`
+}
+
+type TerminalRename struct {
+	Key    string     `json:"key"`
+	Kind   string     `json:"kind"`
+	Target Ref        `json:"target"`
+	Args   RenameArgs `json:"args"`
+}
+
+type AppRename struct {
+	Key    string     `json:"key"`
+	Kind   string     `json:"kind"`
+	Target Ref        `json:"target"`
+	Args   RenameArgs `json:"args"`
 }
 
 var _ json.Marshaler = ListenerUID{}

@@ -45,6 +45,7 @@ const (
 	MachineConnect Action = "machine.connect"
 	MachineOperate Action = "machine.operate"
 	MachineRemove  Action = "machine.remove"
+	MachineRename  Action = "machine.rename" // its alias, the control plane's own (not the engine's)
 )
 
 // Kind is a resource kind the control plane stores.
@@ -114,6 +115,7 @@ var actions = map[Action]struct {
 	MachineConnect: {KindMachine, true},
 	MachineOperate: {KindMachine, true},
 	MachineRemove:  {KindMachine, false}, // idempotent: removing a removed machine answers as the first time
+	MachineRename:  {KindMachine, true},  // a removed machine keeps the name it had
 }
 
 // Store is what Owner reads.

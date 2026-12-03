@@ -57,8 +57,15 @@ type VerifierConfig struct {
 	Owner      Principal // {cp_origin, user_id, tenant_id}, pinned at enrollment
 	Policy     PolicyState
 	Resources  ResourceExists
-	Replay     OperationReplay // optional; nil means no replay is recognised
-	Clock      Clock
+	// Named is item 8 for the two rename actions: ref names a resource of
+	// that kind on this machine in any state, one that holds a name (a
+	// stopped terminal can be renamed, though it can no longer be
+	// attached or stopped). Optional: nil means Resources, so a rename
+	// then needs an active resource. It must not call back into the
+	// verifier.
+	Named  ResourceExists
+	Replay OperationReplay // optional; nil means no replay is recognised
+	Clock  Clock
 }
 
 // Session is what the current control session provides: the permit anchors
@@ -462,7 +469,11 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	if rerr != nil {
 		return Grant{}, "", rerr
 	}
-	if scope.Resource.Kind != KindMachine && !v.cfg.Resources(scope.Resource) &&
+	exists := v.cfg.Resources
+	if v.cfg.Named != nil && (c.Action == ActTerminalRename || c.Action == ActAppRename) {
+		exists = v.cfg.Named
+	}
+	if scope.Resource.Kind != KindMachine && !exists(scope.Resource) &&
 		(v.cfg.Replay == nil || !v.cfg.Replay(Principal{c.Issuer, c.Subject, c.Tenant}, c.OpKey, reqHash, scope.Resource)) {
 		return Grant{}, "", reject(ReasonResource, "no such resource")
 	}

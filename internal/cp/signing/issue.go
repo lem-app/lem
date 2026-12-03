@@ -42,7 +42,7 @@ type ConnectionRequest struct {
 // the engine will receive (ADR-0002 §8.2).
 type OperationRequest struct {
 	Resource string
-	Action   protocol.Action // terminal.create, terminal.stop, app.create, app.delete
+	Action   protocol.Action // terminal.create, terminal.stop, terminal.rename, app.create, app.delete, app.rename
 	OpKey    string
 	Request  []byte
 }
@@ -61,8 +61,8 @@ var ErrNotAllowed = errors.New("signing: decision does not allow this permit")
 var (
 	connActions = map[protocol.Action]bool{protocol.ActTerminalAttach: true, protocol.ActAppOpen: true}
 	opActions   = map[protocol.Action]bool{
-		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true,
-		protocol.ActAppCreate: true, protocol.ActAppDelete: true,
+		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
+		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
 	}
 )
 

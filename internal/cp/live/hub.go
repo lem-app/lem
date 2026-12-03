@@ -233,6 +233,7 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("GET /v1/machines", h.listMachines)
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
+	r.HandleCookie("POST /v1/machines/{machine_id}/rename", h.renameMachine)
 	// The relay allowance (ADR-0006 Appendix C): the meter's reports, and
 	// the user's usage. Without an allowance neither exists (not_found).
 	if h.relay.Enabled() {

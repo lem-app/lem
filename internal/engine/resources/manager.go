@@ -402,6 +402,19 @@ func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind && active(st.Resources[i])
 }
 
+// ResourceNamed is VerifierConfig.Named: ref names a resource of its kind
+// in any state, one that holds a name (a stopped or exited terminal
+// included; a quarantined row is not one). While degraded it answers as
+// ResourceExists, and the rename then fails state_unavailable.
+func (m *Manager) ResourceNamed(ref protocol.Ref) bool {
+	st := m.cfg.Store.Snapshot()
+	if st == nil {
+		return resource.ValidRef(ref)
+	}
+	i := st.Find(ref.ID)
+	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind
+}
+
 // OperationReplay is VerifierConfig.Replay (S2): true only when the
 // enrolled owner p resends exactly a finished operation it made, with
 // the same key, the same RequestHash and the same target, so that the

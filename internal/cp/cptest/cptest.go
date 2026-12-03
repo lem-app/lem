@@ -24,12 +24,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,6 +102,10 @@ type Harness struct {
 	Core   *server.Core
 	CP     *httptest.Server
 	Dir    string
+
+	// approvals numbers the default aliases Approve gives (box, box 2,
+	// ...): a tenant's active machines have aliases of their own.
+	approvals atomic.Int64
 }
 
 // Setup is what an option may adjust before the core starts.
@@ -593,12 +599,18 @@ func (b *Browser) Lookup(userCode string) *Response {
 // Approve approves a user code into a tenant as the approval page does:
 // a lookup first, whose enrollment_id the approval echoes (a failed lookup
 // is returned as is). extra adds or overrides members (alias defaults to
-// "box"; "enrollment_id" skips the lookup).
+// "box", then "box 2", "box 3", ... in the harness, as aliases are unique
+// among a tenant's machines; "enrollment_id" skips the lookup).
 func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
 	b.H.T.Helper()
 	body := map[string]string{"user_code": userCode, "tenant_id": tenantID}
 	if _, replacing := extra["replaces_machine_id"]; !replacing {
-		body["alias"] = "box" // a replacement keeps its alias and sends none
+		// A replacement keeps its alias and sends none.
+		if n := b.H.approvals.Add(1); n == 1 {
+			body["alias"] = "box"
+		} else {
+			body["alias"] = fmt.Sprintf("box %d", n)
+		}
 	}
 	for k, v := range extra {
 		body[k] = v

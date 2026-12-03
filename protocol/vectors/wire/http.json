@@ -741,7 +741,7 @@
     {
       "id": "me.response-notices",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://github.com\",\"name\":\"ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"notices\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":1041,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1795713610000}]}",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://github.com\",\"name\":\"ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":false,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"notices\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":1001,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9ME\",\"alias\":\"studio\",\"current_alias\":\"workstation\",\"at\":1795713610000},{\"seq\":1041,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1795713610000}]}",
       "ok": true
     },
     {
@@ -754,6 +754,38 @@
       "id": "machine.revoke.request-ok",
       "name": "machine.revoke.request",
       "json": "",
+      "ok": true
+    },
+    {
+      "id": "machine.rename.request-ok",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"workstation\"}",
+      "ok": true
+    },
+    {
+      "id": "machine.rename.request-unknown-member",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"workstation\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "machine.rename.request-missing-alias",
+      "name": "machine.rename.request",
+      "json": "{}",
+      "ok": false
+    },
+    {
+      "id": "machine.rename.request-case-folded-duplicate",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"workstation\",\"Alias\":\"workstation\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "machine.rename.request-unicode",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"Ada’s laptop\"}",
       "ok": true
     },
     {
@@ -803,7 +835,7 @@
     {
       "id": "session.list.response-machine-changes",
       "name": "session.list.response",
-      "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"machine_changes\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":977,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1793208010000}]}",
+      "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"machine_changes\":[{\"seq\":1042,\"kind\":\"rekeyed\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"at\":1795800010000,\"network\":\"2001:db8:1::/48\"},{\"seq\":1001,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9ME\",\"alias\":\"studio\",\"current_alias\":\"workstation\",\"at\":1795713610000},{\"seq\":977,\"kind\":\"added\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"at\":1793208010000}]}",
       "ok": true
     },
     {
@@ -1077,6 +1109,12 @@
       "ok": true
     },
     {
+      "id": "problem-alias-taken",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Name taken\",\"status\":409,\"code\":\"alias_taken\"}",
+      "ok": true
+    },
+    {
       "id": "unknown-body",
       "name": "enrollment.bypass",
       "json": "{}",
@@ -1187,6 +1225,55 @@
       "json": "{\"machine_id\":\"m\"}",
       "ok": false,
       "note": "the machine is in the path; the body is empty"
+    },
+    {
+      "id": "rename-empty",
+      "name": "machine.rename.request",
+      "json": "{}",
+      "ok": false,
+      "note": "a rename names the new alias"
+    },
+    {
+      "id": "rename-alias-empty",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"\"}",
+      "ok": false,
+      "note": "a label is 1 to 64 bytes"
+    },
+    {
+      "id": "rename-alias-65",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "a label is 1 to 64 bytes"
+    },
+    {
+      "id": "rename-alias-hash",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"box #2\"}",
+      "ok": false,
+      "note": "no # in a label"
+    },
+    {
+      "id": "rename-alias-bidi",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"box\\u202e\"}",
+      "ok": false,
+      "note": "no bidi controls in a label"
+    },
+    {
+      "id": "rename-machine-in-body",
+      "name": "machine.rename.request",
+      "json": "{\"alias\":\"box\",\"machine_id\":\"m\"}",
+      "ok": false,
+      "note": "the machine is in the path"
+    },
+    {
+      "id": "notice-current-alias-empty",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"notices\":[{\"seq\":1,\"kind\":\"added\",\"machine_id\":\"m\",\"alias\":\"x\",\"current_alias\":\"\",\"at\":1}]}",
+      "ok": false,
+      "note": "absent unless renamed since, never empty"
     },
     {
       "id": "workspace-state-unknown",

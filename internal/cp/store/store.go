@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite" // registers "sqlite"
@@ -190,10 +191,12 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 		return err
 	}
 	_, err := ex.ExecContext(ctx, `INSERT INTO audit_events
-		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason,
+		 alias, previous_alias)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		unix(at), string(e.Type), nullStr(e.ActorID), nullStr(e.TenantID), nullStr(e.MachineID),
-		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.Entry), nullStr(e.ClientIP), nullStr(e.Reason))
+		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.Entry), nullStr(e.ClientIP), nullStr(e.Reason),
+		nullStr(e.Alias), nullStr(e.PreviousAlias))
 	if err != nil {
 		return fmt.Errorf("store: audit: %w", err)
 	}
@@ -213,7 +216,7 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 	rows, err := d.db.QueryContext(ctx, `SELECT id, at, type,
 		coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
 		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''), coalesce(allowlist_id,''),
-		coalesce(client_ip,''), coalesce(reason,'')
+		coalesce(client_ip,''), coalesce(reason,''), coalesce(alias,''), coalesce(previous_alias,'')
 		FROM audit_events WHERE ? = '' OR type = ? ORDER BY id`, string(typ), string(typ))
 	if err != nil {
 		return nil, err
@@ -225,7 +228,7 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 		var at int64
 		var t string
 		if err := rows.Scan(&r.ID, &at, &t, &r.ActorID, &r.TenantID, &r.MachineID,
-			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason); err != nil {
+			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason, &r.Alias, &r.PreviousAlias); err != nil {
 			return nil, err
 		}
 		r.At, r.Type = fromUnix(at), audit.Type(t)
@@ -806,15 +809,98 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 	return changed, err
 }
 
+// ErrAliasTaken is returned when another of the tenant's machines holds
+// the alias asked for (sameAlias).
+var ErrAliasTaken = errors.New("store: alias taken")
+
+// SameAlias reports whether two aliases are the same name: equal under
+// Unicode simple case folding once leading and trailing white space is
+// trimmed, the rule the engine applies to terminal and app names.
+func SameAlias(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// aliasHolder returns the ID of what holds alias's name in the tenant, or
+// "": an active machine other than except, or a new machine approved and
+// not yet confirmed (its approval chose the alias, and confirming it
+// inserts the machine without another look). A removed machine holds no
+// name, and neither does a replacement's enrollment (the machine it
+// replaces keeps its own alias). Run it in the transaction that writes
+// the alias: every writing transaction takes the database's write lock at
+// BEGIN (_txlock=immediate), so the check and the write are one step for
+// every other writer. Duplicates made before the rule are left alone.
+func aliasHolder(ctx context.Context, tx *sql.Tx, tenantID, alias, except string, now time.Time) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, alias FROM machines WHERE tenant_id = ? AND status = 'active' AND id != ?
+		UNION ALL SELECT id, alias FROM enrollments WHERE tenant_id = ? AND status = 'approved'
+			AND consumed_at IS NULL AND expires_at > ? AND replaces_machine_id IS NULL AND alias IS NOT NULL`,
+		tenantID, except, tenantID, unix(now))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, a string
+		if err := rows.Scan(&id, &a); err != nil {
+			return "", err
+		}
+		if SameAlias(a, alias) {
+			return id, nil
+		}
+	}
+	return "", rows.Err()
+}
+
+// RenameMachine sets an active machine's alias (POST /v1/machines/{id}/
+// rename) and records ev (machine.renamed, with the old and the new
+// alias), in one transaction. The machine must be active and in tenantID
+// (ErrNotFound otherwise, as for an unknown one). Another's alias is
+// ErrAliasTaken; the machine's own, recased or respaced, is not. It
+// reports whether the alias changed: the same alias, byte for byte,
+// changes nothing and records nothing.
+func (d *DB) RenameMachine(ctx context.Context, id, tenantID, alias string, now time.Time, ev audit.Event) (changed bool, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		var old string
+		err := tx.QueryRowContext(ctx, `SELECT alias FROM machines WHERE id = ? AND tenant_id = ? AND status = 'active'`,
+			id, tenantID).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if old == alias {
+			return nil
+		}
+		if !SameAlias(old, alias) {
+			holder, err := aliasHolder(ctx, tx, tenantID, alias, id, now)
+			if err != nil {
+				return err
+			}
+			if holder != "" {
+				return ErrAliasTaken
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE machines SET alias = ? WHERE id = ? AND status = 'active'`,
+			alias, id); err != nil {
+			return err
+		}
+		changed = true
+		ev.MachineID, ev.TenantID, ev.Alias, ev.PreviousAlias = id, tenantID, alias, old
+		return insertAudit(ctx, tx, now, ev)
+	})
+	return changed, err
+}
+
 // MachineNotice is a machine added to a tenant, or re-keyed (a
 // replacement), as the audit recorded its confirmation (ADR-0007 §3.4).
 type MachineNotice struct {
-	Seq        int64 // the confirmation's audit event id: the acknowledgement cursor
-	MachineID  string
-	Alias      string // the machine's alias now
-	At         time.Time
-	Rekeyed    bool
-	ApproverIP string // the approving request's address; "" if unknown
+	Seq          int64 // the confirmation's audit event id: the acknowledgement cursor
+	MachineID    string
+	Alias        string // the machine's alias at the confirmation (migration 11)
+	CurrentAlias string // the machine's alias now
+	At           time.Time
+	Rekeyed      bool
+	ApproverIP   string // the approving request's address; "" if unknown
 }
 
 // machineNoticesSQL reads only the window: the outer rows through
@@ -822,7 +908,7 @@ type MachineNotice struct {
 // its type and time there too, so /v1/me never walks a tenant's whole audit
 // history. A confirmation's events share its transaction's time; the
 // approval came before it.
-var machineNoticesSQL = `SELECT c.id, c.machine_id, m.alias, c.at,
+var machineNoticesSQL = `SELECT c.id, c.machine_id, coalesce(c.alias, m.alias), m.alias, c.at,
 	EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
 		AND k.type = 'machine.key_replaced' AND k.at = c.at AND k.enrollment_id = c.enrollment_id),
 	coalesce((SELECT a.client_ip FROM audit_events a WHERE a.tenant_id = c.tenant_id
@@ -847,7 +933,7 @@ func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Tim
 	for rows.Next() {
 		var n MachineNotice
 		var at int64
-		if err := rows.Scan(&n.Seq, &n.MachineID, &n.Alias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
+		if err := rows.Scan(&n.Seq, &n.MachineID, &n.Alias, &n.CurrentAlias, &at, &n.Rekeyed, &n.ApproverIP); err != nil {
 			return nil, err
 		}
 		n.At = fromUnix(at)
@@ -1053,9 +1139,21 @@ type Approval struct {
 }
 
 // ApproveEnrollment moves a pending, unexpired enrollment to approved.
-// Anything else is ErrConflict.
+// Anything else is ErrConflict. A new machine's alias must be free in the
+// tenant (aliasHolder: no active machine and no other approved new
+// machine has it), else ErrAliasTaken; a replacement keeps the alias of
+// the machine it replaces and is not checked.
 func (d *DB) ApproveEnrollment(ctx context.Context, a Approval, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
+		if a.ReplacesMachineID == "" {
+			holder, err := aliasHolder(ctx, tx, a.TenantID, a.Alias, "", a.Now)
+			if err != nil {
+				return err
+			}
+			if holder != "" && holder != a.EnrollmentID {
+				return ErrAliasTaken
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE enrollments SET status = 'approved', tenant_id = ?,
 			approver_user_id = ?, alias = ?, replaces_machine_id = ?, approved_at = ?
 			WHERE id = ? AND status = 'pending' AND expires_at > ?`,
@@ -1168,14 +1266,19 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 				return err
 			}
 		}
+		m, err = scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		// The alias it has now, at its confirmation: what the machine
+		// notices name it by, whatever it is renamed to later.
 		for _, ev := range evs {
-			ev.MachineID = id
+			ev.MachineID, ev.Alias = id, m.Alias
 			if err := insertAudit(ctx, tx, c.Now, ev); err != nil {
 				return err
 			}
 		}
-		m, err = scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE id = ?`, id))
-		return err
+		return nil
 	})
 	if isUniqueViolation(err) {
 		return Machine{}, ErrConflict

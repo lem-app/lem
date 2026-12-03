@@ -75,6 +75,7 @@ func outcomeOf(op resource.Operation) Outcome {
 type args struct {
 	tc *wire.TerminalCreateArgs
 	ac *wire.AppCreateArgs
+	rn *wire.RenameArgs
 }
 
 // ApplyOperation runs an operation the verifier verified
@@ -91,6 +92,9 @@ type args struct {
 // operation per resource (busy); the write-ahead persist, in which a
 // create is refused name_taken if its name is held (names.go); the step;
 // the final persist. accepted, if not nil, is called once the operation runs.
+//
+// A rename (terminal.rename, app.rename) has no step: its name check, the
+// new label and the operation, finished, are one write (rename).
 func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, accepted func(Outcome)) Outcome {
 	if !op.Valid() {
 		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
@@ -106,9 +110,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	switch kind {
 	case resource.OpTerminalCreate, resource.OpAppCreate:
 		targetKind = resource.KindMachine
-	case resource.OpTerminalStop:
+	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
-	case resource.OpAppDelete:
+	case resource.OpAppDelete, resource.OpAppRename:
 		targetKind = resource.KindApp
 	default:
 		return fail(resource.NotFound())
@@ -132,7 +136,12 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		}
 		return outcomeOf(o)
 	}
-	_, err := m.admitResource(req.Target, targetKind)
+	var err error
+	if kind.Renames() {
+		err = m.admitNamed(req.Target, targetKind)
+	} else {
+		_, err = m.admitResource(req.Target, targetKind)
+	}
 	if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
 		err = nil // §5: a quarantined app can still be deleted
 	}
@@ -143,7 +152,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	// Restart reconciliation must be complete for the kind's resources: app
 	// operations need no tmux (review 1 N1).
-	if ready := m.appsReady && (m.termsReady || kind == resource.OpAppCreate || kind == resource.OpAppDelete); !ready {
+	if ready := m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
@@ -184,6 +193,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if aerr != nil {
 		return refuse(aerr)
 	}
+	if kind.Renames() {
+		return m.rename(op, a.rn.Label, req.Args, refuse)
+	}
 	label := ""
 	switch kind {
 	case resource.OpTerminalCreate:
@@ -203,7 +215,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	var taken *resource.Error
 	err = m.update(func(st *state.State) error {
 		if kind.Creates() {
-			if taken = m.nameTaken(st, op.Target.Kind, label); taken != nil {
+			if taken = m.nameTaken(st, op.Target.Kind, label, ""); taken != nil {
 				return taken
 			}
 		}
@@ -301,6 +313,54 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	return outcomeOf(op)
 }
 
+// rename is terminal.rename and app.rename, called with opMu held (it
+// ends the section). One write checks the name, sets the label and
+// records the operation as succeeded: nothing outside state.json changes,
+// so there is no step for a write-ahead to cover, and a rename is never
+// left running. The check is in the same write as the label, under opMu
+// (which orders it with every create and rename) and the store's lock
+// (adoption), so of two that want one name exactly one gets it, as for
+// creates (names.go). A name only this resource holds is free for it,
+// and a rename that keeps the name (case or outer spaces) is never
+// refused. Only the label and updated_at change: the terminal's tmux
+// session, the app's route, its origin (derived from IDs, origin.go) and
+// every open stream are left as they are. A refusal (name_taken) is
+// recorded, so a resend of its key gets the same answer.
+func (m *Manager) rename(op resource.Operation, label string, rawArgs json.RawMessage, refuse func(*resource.Error) Outcome) Outcome {
+	now := op.CreatedAt
+	var taken *resource.Error
+	done := op
+	done.State, done.FinishedAt = resource.OpSucceeded, &now
+	err := m.update(func(st *state.State) error {
+		i := st.Find(op.Target.ID)
+		if i < 0 || st.Resources[i].Ref.Kind != op.Target.Kind {
+			return resource.NotFound() // pruned since it was admitted
+		}
+		r := &st.Resources[i]
+		if !sameName(r.Label, label) {
+			if taken = m.nameTaken(st, op.Target.Kind, label, op.Target.ID); taken != nil {
+				return taken
+			}
+		}
+		if r.Label != label {
+			r.Label, r.UpdatedAt = label, now
+		}
+		st.Operations = append(st.Operations, done)
+		st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
+		return nil
+	})
+	if taken != nil {
+		return refuse(taken)
+	}
+	m.opMu.Unlock()
+	if err != nil {
+		return Outcome{Key: op.Key, State: resource.OpFailed, Error: resource.AsError(err)}
+	}
+	m.journalOp(done, rawArgs)
+	log.Printf("resources: %s %s %s: %s", done.Kind, done.ID, done.Target.ID, done.State)
+	return outcomeOf(done)
+}
+
 func (m *Manager) journalOp(op resource.Operation, rawArgs json.RawMessage) {
 	e := state.Entry{Event: "operation", Principal: op.Principal, Resource: op.Target.ID, Action: string(op.Kind),
 		Outcome: string(op.State), OpID: op.ID, Args: rawArgs}
@@ -366,6 +426,16 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *res
 			return args{}, resource.AsError(err)
 		}
 		return args{ac: &d.Args}, nil
+	case *wire.TerminalRename:
+		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
+			return args{}, resource.AsError(err)
+		}
+		return args{rn: &d.Args}, nil
+	case *wire.AppRename:
+		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
+			return args{}, resource.AsError(err)
+		}
+		return args{rn: &d.Args}, nil
 	}
 	return args{}, nil
 }

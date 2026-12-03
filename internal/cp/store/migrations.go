@@ -307,6 +307,28 @@ CREATE TABLE workspaces (
 -- (ADR-0005 §8.5).
 ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT '';
 `},
+	{11, "audit_events: the machine's alias at the event", `
+-- A machine's alias can be changed (POST /v1/machines/{id}/rename). Its
+-- confirmation (machine.enrolled, machine.key_replaced) records the alias
+-- the machine had then, and a rename (machine.renamed) the new one, with
+-- the one it replaced in previous_alias: the machine notices name the
+-- machine as it was called when it was added or re-keyed, so a rename
+-- cannot change what the security trail says. Wire labels only (the audit
+-- package checks them); NULL on every other event.
+--
+-- The confirmations recorded before this step get the machine's alias
+-- now, which is the alias they had: there was no rename before it. A
+-- confirmation whose machine row is missing stays NULL (the notice joins
+-- the machine, so it shows none). Only adds columns and fills them: no
+-- constraint, so no existing row can make it fail. The uniqueness of
+-- aliases is checked in the writing transactions, not by an index (the
+-- comparison folds case as Go does, and existing tenants may hold
+-- duplicates from before the rule).
+ALTER TABLE audit_events ADD COLUMN alias TEXT;
+ALTER TABLE audit_events ADD COLUMN previous_alias TEXT;
+UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = audit_events.machine_id)
+	WHERE type IN ('machine.enrolled', 'machine.key_replaced') AND machine_id IS NOT NULL;
+`},
 }
 
 func checksum(m migration) []byte {

@@ -37,7 +37,7 @@
 //		EngineUID:  uint32(os.Getuid()),          // tmux and its socket default to PATH and %t/lem-tmux/tmux.sock
 //	})                                           // Origins: from each hello_ack, through SetOrigins
 //	v, err = protocol.NewPermitVerifier(protocol.VerifierConfig{
-//		..., Policy: store, Resources: m.ResourceExists, Replay: m.OperationReplay, Clock: protocol.SystemClock(),
+//		..., Policy: store, Resources: m.ResourceExists, Named: m.ResourceNamed, Replay: m.OperationReplay, Clock: protocol.SystemClock(),
 //	})
 //	go m.Run(ctx)
 //

@@ -77,6 +77,18 @@ func (m *Manager) admitResource(target resource.Ref, kind resource.Kind) (*state
 	return &r, nil
 }
 
+// admitNamed is step 5 for a rename: the resource exists, of the kind,
+// in any state, since a stopped or exited terminal still holds its name.
+// A quarantined row is not one (it is not in Resources).
+func (m *Manager) admitNamed(target resource.Ref, kind resource.Kind) error {
+	st := m.cfg.Store.Snapshot()
+	i := st.Find(target.ID)
+	if target.Kind != kind || i < 0 || st.Resources[i].Ref.Kind != kind {
+		return resource.NotFound()
+	}
+	return nil
+}
+
 func inScope(g protocol.Grant, target resource.Ref, act protocol.Action) bool {
 	for _, s := range g.Scopes {
 		if s.Resource != target {

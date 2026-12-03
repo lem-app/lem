@@ -197,6 +197,100 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "terminal.rename-ok",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"}}",
+      "ok": true
+    },
+    {
+      "id": "terminal.rename-unknown-member",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "terminal.rename-missing-key",
+      "name": "terminal.rename",
+      "json": "{\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"}}",
+      "ok": false
+    },
+    {
+      "id": "terminal.rename-missing-kind",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"}}",
+      "ok": false
+    },
+    {
+      "id": "terminal.rename-missing-target",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"args\":{\"label\":\"build logs\"}}",
+      "ok": false
+    },
+    {
+      "id": "terminal.rename-missing-args",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}}",
+      "ok": false
+    },
+    {
+      "id": "terminal.rename-case-folded-duplicate",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"},\"Args\":{\"label\":\"build logs\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "terminal.rename-unicode",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"opkey-10\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"café ☕\"}}",
+      "ok": true
+    },
+    {
+      "id": "app.rename-ok",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"}}",
+      "ok": true
+    },
+    {
+      "id": "app.rename-unknown-member",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "app.rename-missing-key",
+      "name": "app.rename",
+      "json": "{\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"}}",
+      "ok": false
+    },
+    {
+      "id": "app.rename-missing-kind",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"}}",
+      "ok": false
+    },
+    {
+      "id": "app.rename-missing-target",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"args\":{\"label\":\"grafana\"}}",
+      "ok": false
+    },
+    {
+      "id": "app.rename-missing-args",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}}",
+      "ok": false
+    },
+    {
+      "id": "app.rename-case-folded-duplicate",
+      "name": "app.rename",
+      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"},\"Args\":{\"label\":\"grafana\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "unknown-kind",
       "name": "",
       "json": "{\"key\":\"k\",\"kind\":\"terminal.exec\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"argv\":[\"sh\"]}}",
@@ -274,6 +368,69 @@
       "json": "{\"key\":\"k\",\"Key\":\"other\",\"kind\":\"terminal.stop\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{}}",
       "ok": false,
       "note": "case-folded duplicate"
+    },
+    {
+      "id": "rename-on-machine",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"x\"}}",
+      "ok": false,
+      "note": "a rename targets the terminal"
+    },
+    {
+      "id": "rename-app-as-terminal",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"x\"}}",
+      "ok": false,
+      "note": "terminal.rename names a terminal"
+    },
+    {
+      "id": "rename-terminal-as-app",
+      "name": "app.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"x\"}}",
+      "ok": false,
+      "note": "app.rename names an app"
+    },
+    {
+      "id": "rename-no-label",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{}}",
+      "ok": false,
+      "note": "a rename names the new label"
+    },
+    {
+      "id": "rename-label-empty",
+      "name": "app.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"\"}}",
+      "ok": false,
+      "note": "a label is 1 to 64 bytes"
+    },
+    {
+      "id": "rename-label-65",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "ok": false,
+      "note": "a label is 1 to 64 bytes"
+    },
+    {
+      "id": "rename-label-control",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"a\\u001b[31m\"}}",
+      "ok": false,
+      "note": "no control characters in a label"
+    },
+    {
+      "id": "rename-label-hash",
+      "name": "app.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"a #1\"}}",
+      "ok": false,
+      "note": "no # in a label"
+    },
+    {
+      "id": "rename-extra-args",
+      "name": "terminal.rename",
+      "json": "{\"key\":\"k\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"x\",\"session\":\"lem-x\"}}",
+      "ok": false,
+      "note": "a rename changes the label only"
     },
     {
       "id": "oversize",

@@ -153,6 +153,7 @@ func New(cfg Config) (*Engine, error) {
 		Owner:      e.Principal(),
 		Policy:     cfg.Policy,
 		Resources:  cfg.Resources.Exists,
+		Named:      cfg.Resources.Named,
 		Replay:     cfg.Resources.Replay,
 		Clock:      cfg.Clock,
 	})

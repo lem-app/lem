@@ -168,8 +168,13 @@ func (s *Service) machineChanges(ctx context.Context, tenantID string, since tim
 		if n.Rekeyed {
 			kind = "rekeyed"
 		}
+		// The name it had then; and, if it was renamed since, its name now.
+		now := ""
+		if n.CurrentAlias != n.Alias {
+			now = n.CurrentAlias
+		}
 		out = append(out, wire.MachineNotice{Seq: uint64(n.Seq), Kind: kind, MachineID: n.MachineID, Alias: n.Alias,
-			At: n.At.UnixMilli(), Network: httpx.Network(n.ApproverIP, 24, 48)})
+			CurrentAlias: now, At: n.At.UnixMilli(), Network: httpx.Network(n.ApproverIP, 24, 48)})
 	}
 	return out, more, nil
 }
