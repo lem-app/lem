@@ -23,12 +23,16 @@
  * frame and connection (beside()). Opening a resource from a list still
  * shows its tab when it has one (open()).
  *
- * Kept across reloads (runtime/persist.ts): the tabs, the panes, the layout,
- * the focus and the rail, written on every change. Kept tabs come back
+ * The same on every device: the control plane keeps the tabs, the panes,
+ * the layout and the focus as one document per user (toDoc, adopt;
+ * runtime/workspace-sync.ts reads and writes it). Tabs adopted from it come
  * without a frame ("idle"), and nothing connects until the inventory has
  * confirmed the resource (reconcile) and the tab is shown in a pane while
  * the workspace page is shown (setShown): a reload costs one connection per
- * pane, not one per tab.
+ * pane shown, not one per tab. On a narrow screen (setNarrow) one pane is
+ * shown, the focused one, whatever the layout, and the layout is left as it
+ * is for wider screens. Only the rail's state stays in this browser
+ * (runtime/persist.ts).
  */
 
 import { originCore, resourceOrigin } from '@lem/runtime/lem-label.js';
@@ -47,7 +51,8 @@ import { canOpen } from '@/lib/open-resource';
 import { recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
-import { MAX_TABS, pageStorage, readSaved, workspaceKey, type SavedWorkspace } from './persist';
+import { pageStorage, readRail, writeRail } from './persist';
+import { newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
 
@@ -57,9 +62,10 @@ interface TabBase {
   /** Creation order: the order of the frame slots, which never changes. */
   seq: number;
   machineId: string;
-  /** As last known (the inventory updates it). */
+  /** As last known (the inventory updates it); a placeholder until it has. */
   machineAlias: string;
   ref: ResourceRef;
+  /** As last known (the inventory updates it); a placeholder until it has. */
   label: string;
 }
 
@@ -81,7 +87,7 @@ export interface FramedTab extends TabBase {
  */
 export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown';
 
-/** A tab kept from an earlier page, not connected yet. */
+/** A tab from the stored workspace, not connected yet. */
 export interface IdleTab extends TabBase {
   idle: Idle;
   /** The resource as the inventory last confirmed it; null before. */
@@ -94,6 +100,15 @@ export type Tab = FramedTab | IdleTab;
 
 /** One pane, two side by side, or two one above the other. */
 export type Layout = 'single' | 'split' | 'stack';
+
+/** What a tab adopted from the document is called until the inventory says. */
+export const PLACEHOLDER = { alias: '…', terminal: 'Terminal', app: 'App' } as const;
+
+/** The tab a narrow screen shows: the focused pane's, else the other's. */
+export function narrowTab(v: Pick<WorkspaceView, 'panes' | 'focus' | 'layout'>): string | null {
+  if (v.layout === 'single') return v.panes[0];
+  return v.panes[v.focus] ?? v.panes[v.focus === 0 ? 1 : 0];
+}
 
 /** The layout after `l` in the layout button's cycle. */
 export function nextLayout(l: Layout): Layout {
@@ -144,8 +159,9 @@ export class Workspace {
   private framing = 0;
   private seq = 0;
   private shown = false;
-  /** The value last written, so an unchanged one is not written again. */
-  private written: string | null = null;
+  private narrow = false;
+  /** The inventory as reconcile last had it, for tabs adopted later. */
+  private lastInv: InventoryState | null = null;
   private readonly cfg: DashboardConfig;
   private readonly api: Api;
   private readonly signaling: Signaling;
@@ -167,9 +183,7 @@ export class Workspace {
     this.signaling = signaling;
     this.userId = userId;
     this.store = store;
-    const saved = store === null ? null : readSaved(store, userId);
-    if (saved !== null) this.restoreSaved(saved);
-    this.written = this.serialize();
+    this.view = { ...this.view, rail: readRail(store, userId) };
   }
 
   get snapshot(): WorkspaceView {
@@ -183,7 +197,6 @@ export class Workspace {
 
   private update(v: Partial<WorkspaceView>): void {
     this.view = { ...this.view, ...v };
-    this.save();
     for (const fn of this.listeners) fn();
     this.wake();
   }
@@ -249,10 +262,10 @@ export class Workspace {
     const framed = await this.frame(machineId, resource, transport);
     // Never: an open always wants its frame.
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
-    const id = `tab-${++this.seq}`;
+    const id = newTabId();
     const tab: FramedTab = {
       id,
-      seq: this.seq,
+      seq: ++this.seq,
       machineId,
       machineAlias,
       ref: resource.ref,
@@ -336,6 +349,14 @@ export class Workspace {
   }
 
   show(tabId: string): void {
+    const v = this.view;
+    const away = v.focus === 0 ? 1 : 0;
+    // A narrow screen shows the focused pane only: a tab in the other pane
+    // takes the focus there, and the arrangement stays as wider screens have it.
+    if (this.narrow && v.layout !== 'single' && v.panes[away] === tabId) {
+      this.update({ focus: away, full: v.full === null ? null : tabId });
+      return;
+    }
     const panes: [string | null, string | null] = [...this.view.panes];
     const other = this.view.focus === 0 ? 1 : 0;
     if (panes[other] === tabId) panes[other] = panes[this.view.focus] ?? null;
@@ -384,9 +405,18 @@ export class Workspace {
     this.setLayout(nextLayout(this.view.layout));
   }
 
-  /** Shows or hides the resources rail. */
+  /** Shows or hides the resources rail; kept in this browser only. */
   setRail(rail: boolean): void {
-    if (rail !== this.view.rail) this.update({ rail });
+    if (rail === this.view.rail) return;
+    if (!this.signal.aborted) writeRail(this.store, this.userId, rail);
+    this.update({ rail });
+  }
+
+  /** A narrow screen: one pane shown (narrowTab), the layout kept. */
+  setNarrow(narrow: boolean): void {
+    if (narrow === this.narrow) return;
+    this.narrow = narrow;
+    this.wake();
   }
 
   /** Whether the workspace page is shown: kept tabs connect only then. */
@@ -422,6 +452,7 @@ export class Workspace {
    * every tab takes its machine's alias and its resource's name as listed.
    */
   reconcile(inv: InventoryState): void {
+    this.lastInv = inv;
     if (inv.machines.state !== 'ok' || this.signal.aborted) return;
     const machines = inv.machines.value;
     const gone: string[] = [];
@@ -466,7 +497,8 @@ export class Workspace {
   private wake(): void {
     if (!this.shown || this.signal.aborted) return;
     const v = this.view;
-    const shownIds = v.full !== null ? [v.full] : v.layout === 'single' ? [v.panes[0]] : v.panes;
+    const shownIds =
+      v.full !== null ? [v.full] : v.layout === 'single' || this.narrow ? [narrowTab(v)] : v.panes;
     for (const id of shownIds) {
       const t = v.tabs.find((x) => x.id === id);
       if (t !== undefined && t.idle === 'ready' && !this.activating.has(t.id)) void this.activate(t);
@@ -501,71 +533,61 @@ export class Workspace {
     return this.framing > 0 || this.view.tabs.some((t) => t.idle === null);
   }
 
-  private restoreSaved(s: SavedWorkspace): void {
-    const tabs: IdleTab[] = s.tabs.map((k) => {
-      const seq = ++this.seq;
+  /**
+   * The document the control plane keeps: the tabs in order (at most
+   * MAX_TABS), the layout, the tab in each pane and the focus. No names and
+   * nothing of the connections; not full screen.
+   */
+  toDoc(): WorkspaceDoc {
+    const v = this.view;
+    return sanitize({
+      v: 1,
+      tabs: v.tabs.map((t) =>
+        t.ref.kind === 'app'
+          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id }
+          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id },
+      ),
+      layout: v.layout,
+      panes: [v.panes[0] ?? '', v.panes[1] ?? ''],
+      focus: v.focus,
+    });
+  }
+
+  /**
+   * Takes the stored document as the workspace: its tabs in its order, its
+   * layout, panes and focus. A tab this page has keeps its frame and
+   * connection; a new one comes idle, not connected (named by a
+   * placeholder until the inventory says); a tab the document lacks is
+   * closed here, its connection ended. Nothing once the workspace is closed.
+   */
+  adopt(doc: WorkspaceDoc): void {
+    if (this.signal.aborted) return;
+    const d = sanitize(doc);
+    const have = new Map(this.view.tabs.map((t) => [t.id, t]));
+    const tabs: Tab[] = d.tabs.map((k): Tab => {
+      const t = have.get(k.id);
+      if (t !== undefined && t.ref.id === k.ref && t.machineId === k.machine_id) return t;
       return {
-        id: `tab-${seq}`,
-        seq,
-        machineId: k.machine,
-        machineAlias: k.alias,
-        ref: k.kind === 'app' ? { kind: 'app', id: k.id } : { kind: 'terminal', id: k.id },
-        label: k.label,
+        id: k.id,
+        seq: ++this.seq,
+        machineId: k.machine_id,
+        machineAlias: PLACEHOLDER.alias,
+        ref: k.kind === 'app' ? { kind: 'app', id: k.ref } : { kind: 'terminal', id: k.ref },
+        label: PLACEHOLDER[k.kind],
         idle: 'unchecked',
         item: null,
         conn: null,
         host: null,
       };
     });
-    const pane = (i: number | null) => (i === null ? null : (tabs[i]?.id ?? null));
-    this.view = {
-      ...this.view,
-      tabs,
-      panes: [pane(s.panes[0]), pane(s.panes[1])],
-      layout: s.layout,
-      focus: s.focus,
-      rail: s.rail,
-    };
-  }
-
-  /** The kept value of the view (at most MAX_TABS tabs). */
-  private serialize(): string {
-    const v = this.view;
-    const kept = v.tabs.slice(0, MAX_TABS);
-    const index = (id: string | null) => {
-      const i = id === null ? -1 : kept.findIndex((t) => t.id === id);
-      return i < 0 ? null : i;
-    };
-    const saved: SavedWorkspace = {
-      v: 1,
-      tabs: kept.map((t) => ({
-        machine: t.machineId,
-        alias: t.machineAlias,
-        kind: t.ref.kind,
-        id: t.ref.id,
-        label: t.label,
-      })),
-      panes: [index(v.panes[0]), v.layout === 'single' ? null : index(v.panes[1])],
-      layout: v.layout,
-      focus: v.focus,
-      rail: v.rail,
-    };
-    return JSON.stringify(saved);
-  }
-
-  /** Writes the view when it changed; never once the workspace is closed
-   * (sign-out removes what was written). Several dashboard tabs each write
-   * theirs: the last change wins, whole. */
-  private save(): void {
-    if (this.store === null || this.signal.aborted) return;
-    const text = this.serialize();
-    if (text === this.written) return;
-    try {
-      this.store.setItem(workspaceKey(this.userId), text);
-      this.written = text;
-    } catch {
-      // Not kept (storage full or refused); this page still follows it.
-    }
+    const kept = new Set(tabs);
+    const gone = this.view.tabs.filter((t) => !kept.has(t));
+    const panes: [string | null, string | null] = [d.panes[0] || null, d.panes[1] || null];
+    const full = this.view.full !== null && panes.includes(this.view.full) ? this.view.full : null;
+    this.update({ tabs, panes, layout: d.layout, focus: d.focus, full });
+    for (const t of gone) t.conn?.close('user');
+    if (gone.length > 0 && !this.hasFrames()) this.dropLock();
+    if (this.lastInv !== null) this.reconcile(this.lastInv);
   }
 
   /** Resolves once the shared lock is held (at once if it already is). */

@@ -21,7 +21,8 @@ import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
 import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
-import { workspaceKey, type SavedWorkspace } from '@/runtime/persist';
+import { railKey } from '@/runtime/persist';
+import type { WorkspaceDoc } from '@/runtime/workspace-doc';
 import { Workspace, type Tab } from '@/runtime/workspace';
 import { list, machine, renderSignedIn } from '@/test-utils';
 
@@ -107,6 +108,7 @@ function setup(
   lists: Record<string, InventoryItem[]> = {},
 ) {
   const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  if (stored !== null) ws.adopt(stored);
   const r = renderSignedIn(
     <>
       <WorkspaceView visible />
@@ -142,34 +144,36 @@ const el = (t: Tab): HTMLIFrameElement => {
 const slots = () => screen.getAllByTestId(/^slot-/);
 const classes = (el: Element) => el.className.split(/\s+/);
 
+/** The document the control plane has for u_1, adopted by the next setup. */
+let stored: WorkspaceDoc | null = null;
+
 beforeEach(() => {
+  stored = null;
   localStorage.clear();
   made.length = 0;
   create.mockReset();
   history.replaceState(null, '', '/workspace');
 });
 
-/** A workspace kept by an earlier page of user u_1, on ALPHA unless said. */
+/** The workspace u_1 has on the control plane (tab i's ID is `tab_000i`),
+ * on ALPHA unless said; panes by tab index. */
 function keep(
   tabs: { item: InventoryItem; machine?: MachineSummary }[],
-  rest: Partial<Omit<SavedWorkspace, 'tabs'>> = {},
+  rest: { layout?: WorkspaceDoc['layout']; panes?: [number | null, number | null]; focus?: 0 | 1 } = {},
 ): void {
-  const saved: SavedWorkspace = {
+  const id = (i: number | null) => (i === null ? '' : `tab_000${i}`);
+  const [p0, p1] = rest.panes ?? [0, null];
+  stored = {
     v: 1,
-    tabs: tabs.map(({ item, machine: m = ALPHA }) => ({
-      machine: m.machine_id,
-      alias: m.alias,
-      kind: item.ref.kind,
-      id: item.ref.id,
-      label: item.label,
-    })),
-    panes: [0, null],
-    layout: 'single',
-    focus: 0,
-    rail: true,
-    ...rest,
+    tabs: tabs.map(({ item, machine: m = ALPHA }, i) =>
+      item.ref.kind === 'app'
+        ? { id: id(i), machine_id: m.machine_id, kind: 'app', ref: item.ref.id }
+        : { id: id(i), machine_id: m.machine_id, kind: 'terminal', ref: item.ref.id },
+    ),
+    layout: rest.layout ?? 'single',
+    panes: [id(p0), id(p1)],
+    focus: rest.focus ?? 0,
   };
-  localStorage.setItem(workspaceKey('u_1'), JSON.stringify(saved));
 }
 const status = (id: string) => screen.getByTestId(`tab-${id}`).getAttribute('data-status');
 afterEach(cleanup);
@@ -366,7 +370,7 @@ describe('Workspace', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(classes(rail)).toContain('hidden');
-    expect(JSON.parse(localStorage.getItem(workspaceKey('u_1')) ?? '{}')).toMatchObject({ rail: false });
+    expect(localStorage.getItem(railKey('u_1'))).toBe('hidden');
     cleanup();
     setup();
     await screen.findByRole('list', { name: 'alpha' });
@@ -384,7 +388,7 @@ describe('Workspace', () => {
   });
 });
 
-describe('Workspace kept across reloads', () => {
+describe('Workspace from the control plane', () => {
   it('comes back as it was left: its tabs not connected yet, and only the ones shown connect, once confirmed', async () => {
     keep([{ item: SHELL }, { item: WEB }, { item: BUILD }], { layout: 'split', panes: [0, 2], focus: 1 });
     const { ws } = setup();
@@ -393,7 +397,9 @@ describe('Workspace kept across reloads', () => {
     expect(screen.getByTestId('tab-trm_1').textContent).toContain('not connected yet');
     expect(screen.getByRole('region', { name: 'Workspace' }).dataset.layout).toBe('split');
     expect(screen.getByRole('button', { name: 'Right pane (tabs open here)' })).toBeTruthy();
-    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Checking shell on alpha…');
+    // No names before the inventory says them.
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Checking this tab…');
+    expect(screen.getByTestId('tab-trm_1').textContent).toContain('Terminal');
     expect(made).toEqual([]);
     // The inventory confirms them: the two shown connect, the third waits.
     await waitFor(() => expect(status('trm_1')).toBe('open'));
@@ -413,7 +419,7 @@ describe('Workspace kept across reloads', () => {
     expect(screen.getByTestId('slot-app_1').contains(el(app))).toBe(true);
   });
 
-  it('a kept tab whose resource is gone or ended is dropped', async () => {
+  it('a tab whose resource is gone or ended is dropped', async () => {
     keep([{ item: SHELL }, { item: OLD }, { item: term('trm_9', 'gone') }], { panes: [2, null] });
     const { ws } = setup();
     expect(screen.getAllByTestId(/^tab-/)).toHaveLength(3);
@@ -423,7 +429,7 @@ describe('Workspace kept across reloads', () => {
     expect(made).toEqual([]);
   });
 
-  it('a kept tab on an offline machine says so, connects nothing, and connects once the machine is back', async () => {
+  it('a tab on an offline machine says so, connects nothing, and connects once the machine is back', async () => {
     let online = false;
     keep([{ item: SHELL }]);
     setup([SHELL], () => [{ ...ALPHA, online, last_seen: Date.now() - 60_000 }]);
@@ -441,7 +447,7 @@ describe('Workspace kept across reloads', () => {
     expect(made).toEqual(['trm_1']);
   });
 
-  it('a kept tab not shown connects when it is shown', async () => {
+  it('a tab not shown connects when it is shown', async () => {
     keep([{ item: SHELL }, { item: BUILD }]);
     setup();
     await waitFor(() => expect(status('trm_1')).toBe('open'));

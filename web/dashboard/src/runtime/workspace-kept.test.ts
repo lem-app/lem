@@ -13,17 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspace kept across reloads (runtime/persist.ts): what is written,
-// what is read back and what is refused; restored tabs connect only when
-// shown, once the inventory has confirmed them; and two tabs on one
-// resource, each with its own identity, frame and connection.
+// The workspace as the control plane keeps it (toDoc, adopt): what goes in
+// the document and what is adopted from it; adopted tabs connect only when
+// shown, once the inventory has confirmed them; a narrow screen shows one
+// pane and keeps the layout; two tabs on one resource, each with its own
+// identity, frame and connection. The rail's state stays in this browser.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
-import { forgetWorkspaces, parseSaved, workspaceKey, type SavedWorkspace } from './persist';
-import { Workspace, type InventoryState, type Tab } from './workspace';
+import { forgetWorkspaces, railKey } from './persist';
+import { PLACEHOLDER, Workspace, type InventoryState, type Tab } from './workspace';
+import type { WorkspaceDoc } from './workspace-doc';
 
 // Every connection made, by the resource it is for.
 const { made } = vi.hoisted(() => ({ made: [] as string[] }));
@@ -83,10 +85,6 @@ const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): Inve
   machines: { state: 'ok', value: [m] },
   resources: m.status === 'active' ? { m_1: list(items) } : {},
 });
-const kept = (user = 'u_1') => {
-  const text = localStorage.getItem(workspaceKey(user));
-  return text === null ? null : parseSaved(text);
-};
 const page = (user = 'u_1') => new Workspace(CFG, {} as never, {} as never, user);
 const ids = (w: Workspace) => w.snapshot.tabs.map((t) => t.ref.id);
 const idle = (w: Workspace) => w.snapshot.tabs.map((t) => t.idle);
@@ -100,6 +98,13 @@ const itemOf = (w: Workspace, id: string) => {
   if (item == null) throw new Error('no item');
   return item;
 };
+/** A page that has adopted `doc`, as one reading it from the control plane. */
+const adopted = (doc: WorkspaceDoc) => {
+  const w = page();
+  w.adopt(doc);
+  return w;
+};
+const tdoc = (id: string) => ({ id, machine_id: 'm_1', kind: 'terminal' as const, ref: `trm_${id}` });
 
 /** A workspace with three tabs, opened in this order: a, the app, c. */
 async function three() {
@@ -110,7 +115,7 @@ async function three() {
   return { ws, a, b, c };
 }
 
-/** Kept by an earlier page: a, the app, c; split, c left and a right; read by a new page. */
+/** Stored by another page: a, the app, c; split, c left and a right; adopted by a new page. */
 async function keptThree() {
   const { ws, a, c } = await three();
   ws.setLayout('split');
@@ -120,7 +125,7 @@ async function keptThree() {
   ws.show(c);
   expect(ws.snapshot.panes).toEqual([c, a]);
   made.length = 0;
-  return page();
+  return adopted(ws.toDoc());
 }
 
 beforeEach(() => {
@@ -128,125 +133,150 @@ beforeEach(() => {
   made.length = 0;
 });
 
-describe('Workspace kept across reloads', () => {
-  it('writes the tabs, panes, layout, focus and rail on each change; a new page restores them', async () => {
-    const { ws, a, c } = await three();
+describe('The workspace document', () => {
+  it('holds the tabs (own ID and resource), the panes, the layout and the focus; nothing else', async () => {
+    const { ws, a, b, c } = await three();
     ws.setLayout('split');
     ws.setFocus(1);
     ws.show(a);
     ws.setRail(false);
-    expect(kept()).toEqual({
+    ws.maximize(a);
+    expect(ws.toDoc()).toEqual({
       v: 1,
       tabs: [
-        { machine: 'm_1', alias: 'alpha', kind: 'terminal', id: 'trm_a', label: 'trm_a' },
-        { machine: 'm_1', alias: 'alpha', kind: 'app', id: 'app_1', label: 'web' },
-        { machine: 'm_1', alias: 'alpha', kind: 'terminal', id: 'trm_c', label: 'trm_c' },
+        { id: a, machine_id: 'm_1', kind: 'terminal', ref: 'trm_a' },
+        { id: b, machine_id: 'm_1', kind: 'app', ref: 'app_1' },
+        { id: c, machine_id: 'm_1', kind: 'terminal', ref: 'trm_c' },
       ],
-      panes: [2, 0],
       layout: 'split',
+      panes: [c, a],
       focus: 1,
-      rail: false,
-    } satisfies SavedWorkspace);
-    expect(ws.snapshot.panes).toEqual([c, a]);
-    made.length = 0;
+    } satisfies WorkspaceDoc);
+    // A tab's own ID: 16 random bytes, base64url, one per tab.
+    for (const id of [a, b, c]) expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(JSON.stringify(ws.toDoc())).not.toContain('alpha');
+    expect(JSON.stringify(ws.toDoc())).not.toContain('web');
+  });
 
-    const again = page();
+  it('adopted by a new page: the same tabs, by their IDs, idle and named by placeholders; nothing connects', async () => {
+    const { ws, a, c } = await three();
+    ws.setLayout('split');
+    ws.setFocus(1);
+    ws.show(a);
+    made.length = 0;
+    const again = adopted(ws.toDoc());
     const v = again.snapshot;
+    expect(v.tabs.map((t) => t.id)).toEqual(ws.snapshot.tabs.map((t) => t.id));
     expect(ids(again)).toEqual(['trm_a', 'app_1', 'trm_c']);
     expect(v.tabs.map((t) => [t.idle, t.conn, t.host, t.label, t.machineAlias])).toEqual([
-      ['unchecked', null, null, 'trm_a', 'alpha'],
-      ['unchecked', null, null, 'web', 'alpha'],
-      ['unchecked', null, null, 'trm_c', 'alpha'],
+      ['unchecked', null, null, PLACEHOLDER.terminal, PLACEHOLDER.alias],
+      ['unchecked', null, null, PLACEHOLDER.app, PLACEHOLDER.alias],
+      ['unchecked', null, null, PLACEHOLDER.terminal, PLACEHOLDER.alias],
     ]);
-    expect(v.panes).toEqual([v.tabs[2]?.id, v.tabs[0]?.id]);
-    expect(v).toMatchObject({ layout: 'split', focus: 1, rail: false, full: null });
-    // Restoring connects nothing, and rewrites nothing.
+    expect(v).toMatchObject({ panes: [c, a], layout: 'split', focus: 1, full: null });
     expect(made).toEqual([]);
-    expect(kept()?.panes).toEqual([2, 0]);
+    expect(again.toDoc()).toEqual(ws.toDoc());
   });
 
-  it('closing a tab takes it out of what is kept', async () => {
-    const { ws, b } = await three();
+  it('closing a tab takes it out of the document', async () => {
+    const { ws, a, b, c } = await three();
     ws.close(b);
-    expect(kept()?.tabs.map((t) => t.id)).toEqual(['trm_a', 'trm_c']);
-    ws.close(ws.snapshot.tabs[0]?.id ?? '');
-    ws.close(ws.snapshot.tabs[0]?.id ?? '');
-    expect(kept()).toMatchObject({ tabs: [], panes: [null, null] });
+    expect(ws.toDoc().tabs.map((t) => t.id)).toEqual([a, c]);
+    ws.close(a);
+    ws.close(c);
+    expect(ws.toDoc()).toEqual({ v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 });
   });
 
-  it('full screen is not kept', async () => {
-    const { ws, a } = await three();
-    ws.maximize(a);
-    expect(page().snapshot.full).toBeNull();
+  it('adopting a newer document: tabs closed there close here, new ones come idle, the rest follows', async () => {
+    const { ws, a, b, c } = await three();
+    const elsewhere = adopted(ws.toDoc());
+    elsewhere.close(a);
+    const fresh = 'NEWTAB_from_another_device';
+    elsewhere.adopt({
+      ...elsewhere.toDoc(),
+      tabs: [{ id: fresh, machine_id: 'm_1', kind: 'app', ref: 'app_9' }, ...elsewhere.toDoc().tabs],
+      layout: 'stack',
+      panes: [b, fresh],
+      focus: 1,
+    });
+    const closedA = ws.snapshot.tabs.find((t) => t.id === a);
+    const keptB = ws.snapshot.tabs.find((t) => t.id === b);
+    ws.adopt(elsewhere.toDoc());
+    expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([fresh, b, c]);
+    expect(conn(closedA).close).toHaveBeenCalledWith('user');
+    // A tab this page has keeps its frame and connection.
+    expect(ws.snapshot.tabs.find((t) => t.id === b)).toBe(keptB);
+    expect(conn(keptB).close).not.toHaveBeenCalled();
+    expect(ws.snapshot.tabs[0]).toMatchObject({
+      idle: 'unchecked',
+      conn: null,
+      ref: { kind: 'app', id: 'app_9' },
+    });
+    expect(ws.snapshot).toMatchObject({ layout: 'stack', panes: [b, fresh], focus: 1 });
   });
 
-  it('is kept per user: another user starts empty, and the first keeps theirs', async () => {
-    await three();
-    const other = page('u_2');
-    expect(other.snapshot.tabs).toEqual([]);
-    other.setRail(false);
-    expect(kept('u_2')).toMatchObject({ tabs: [], rail: false });
-    expect(ids(page('u_1'))).toEqual(['trm_a', 'app_1', 'trm_c']);
+  it('a document that is not consistent is made so: no tab twice, panes only of its tabs, one pane in single', () => {
+    const w = adopted({
+      v: 1,
+      tabs: [tdoc('tab_one_1'), tdoc('tab_one_1'), tdoc('tab_two_2'), { ...tdoc('bad'), id: 'x' }],
+      layout: 'single',
+      panes: ['tab_two_2', 'tab_one_1'],
+      focus: 1,
+    });
+    expect(w.snapshot.tabs.map((x) => x.id)).toEqual(['tab_one_1', 'tab_two_2']);
+    expect(w.snapshot).toMatchObject({ panes: ['tab_two_2', null], focus: 0 });
+    const s = adopted({
+      v: 1,
+      tabs: [tdoc('tab_one_1')],
+      layout: 'split',
+      panes: ['tab_one_1', 'tab_one_1'],
+      focus: 0,
+    });
+    expect(s.snapshot.panes).toEqual(['tab_one_1', null]);
+    const u = adopted({
+      v: 1,
+      tabs: [tdoc('tab_one_1')],
+      layout: 'split',
+      panes: ['gone_tab_9', 'tab_one_1'],
+      focus: 0,
+    });
+    expect(u.snapshot.panes).toEqual([null, 'tab_one_1']);
   });
 
-  it("forgetWorkspaces removes every user's, or every one but the user's", async () => {
-    await three();
+  it('nothing is adopted once the workspace is closed', async () => {
+    const { ws } = await three();
+    const doc = ws.toDoc();
+    ws.closeAll();
+    ws.adopt(doc);
+    expect(ws.snapshot.tabs).toEqual([]);
+  });
+});
+
+describe("The rail's state: this browser's, per user", () => {
+  it('kept per user, and shown unless hidden', () => {
+    const w = page();
+    expect(w.snapshot.rail).toBe(true);
+    w.setRail(false);
+    expect(localStorage.getItem(railKey('u_1'))).toBe('hidden');
+    expect(page().snapshot.rail).toBe(false);
+    expect(page('u_2').snapshot.rail).toBe(true);
+    page().setRail(true);
+    expect(localStorage.getItem(railKey('u_1'))).toBeNull();
+  });
+
+  it("forgetWorkspaces removes every user's, or every one but the user's, and nothing else", () => {
+    page('u_1').setRail(false);
     page('u_2').setRail(false);
     localStorage.setItem('lem.origins.v1', '[]');
     forgetWorkspaces(localStorage, 'u_2');
-    expect(kept('u_1')).toBeNull();
-    expect(kept('u_2')).not.toBeNull();
+    expect(localStorage.getItem(railKey('u_1'))).toBeNull();
+    expect(localStorage.getItem(railKey('u_2'))).toBe('hidden');
     forgetWorkspaces(localStorage);
-    expect(kept('u_2')).toBeNull();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace'))).toEqual([]);
     expect(localStorage.getItem('lem.origins.v1')).toBe('[]');
   });
 
-  it('a value that is not exactly what this dashboard writes is dropped whole', async () => {
-    await three();
-    const good = localStorage.getItem(workspaceKey('u_1')) ?? '';
-    const base = JSON.parse(good) as Record<string, unknown>;
-    const tab = { machine: 'm_1', alias: 'a', kind: 'app', id: 'x', label: 'x' };
-    const bad = [
-      'not json',
-      'null',
-      '[]',
-      JSON.stringify({ ...base, v: 2 }),
-      JSON.stringify({ ...base, extra: 1 }),
-      JSON.stringify({ ...base, panes: [0] }),
-      JSON.stringify({ ...base, panes: [3, null] }),
-      JSON.stringify({ ...base, panes: [-1, null] }),
-      JSON.stringify({ ...base, panes: [1.5, null] }),
-      JSON.stringify({ ...base, layout: 'split', panes: [1, 1] }),
-      JSON.stringify({ ...base, panes: [0, 1] }), // one pane has no second
-      JSON.stringify({ ...base, focus: 1 }),
-      JSON.stringify({ ...base, focus: 2, layout: 'split' }),
-      JSON.stringify({ ...base, layout: 'grid' }),
-      JSON.stringify({ ...base, rail: 'yes' }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, kind: 'vm' }] }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, machine: 'm/1' }] }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, id: 'x'.repeat(129) }] }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, alias: '' }] }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, label: 7 }] }),
-      JSON.stringify({ ...base, tabs: [{ ...tab, permit: 'p' }] }),
-      JSON.stringify({ ...base, tabs: [tab, null] }),
-      JSON.stringify({
-        ...base,
-        panes: [null, null],
-        tabs: Array.from({ length: 51 }, (_, i) => ({ ...tab, id: `x${i}` })),
-      }),
-    ];
-    expect(parseSaved(good)).not.toBeNull();
-    for (const text of bad) {
-      expect(parseSaved(text), text).toBeNull();
-      localStorage.setItem(workspaceKey('u_1'), text);
-      const w = page();
-      expect(w.snapshot.tabs, text).toEqual([]);
-      expect(w.snapshot.layout).toBe('single');
-      expect(localStorage.getItem(workspaceKey('u_1')), text).toBeNull();
-    }
-  });
-
-  it('a storage that refuses keeps nothing and breaks nothing', async () => {
+  it('a storage that refuses keeps nothing and breaks nothing', () => {
     const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError');
     });
@@ -255,7 +285,7 @@ describe('Workspace kept across reloads', () => {
     });
     try {
       const ws = page();
-      expect(ws.snapshot.tabs).toEqual([]);
+      expect(ws.snapshot.rail).toBe(true);
       ws.setRail(false);
       expect(ws.snapshot.rail).toBe(false);
     } finally {
@@ -264,13 +294,31 @@ describe('Workspace kept across reloads', () => {
     }
   });
 
-  it('nothing is written once the workspace is closed (sign-out removes what was)', async () => {
-    const { ws } = await three();
+  it('nothing is written once the workspace is closed (sign-out removes what was)', () => {
+    const ws = page();
     ws.closeAll();
-    expect(kept()?.tabs).toHaveLength(3);
     ws.setRail(false);
-    ws.setLayout('split');
-    expect(kept()).toMatchObject({ rail: true, layout: 'single' });
+    expect(localStorage.getItem(railKey('u_1'))).toBeNull();
+  });
+});
+
+describe('A narrow screen', () => {
+  it('connects and shows only the focused pane, moves the focus rather than the tabs, and keeps the layout', async () => {
+    const w = await keptThree(); // split: c left (focused), a right
+    const [ta, tb, tc] = w.snapshot.tabs.map((t) => t.id);
+    w.setNarrow(true);
+    w.reconcile(inv([A, APP, C]));
+    w.setShown(true);
+    await flush();
+    expect(made).toEqual(['trm_c']);
+    // The tab in the right pane: the focus goes there, the panes stay.
+    w.show(ta ?? '');
+    await flush();
+    expect(w.snapshot).toMatchObject({ layout: 'split', panes: [tc, ta], focus: 1 });
+    expect(made).toEqual(['trm_c', 'trm_a']);
+    // A tab in no pane goes into the focused one; the layout stays split.
+    w.show(tb ?? '');
+    expect(w.toDoc()).toMatchObject({ layout: 'split', panes: [tc, tb], focus: 1 });
   });
 });
 
@@ -298,7 +346,7 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     const { ws } = await three();
     expect(ws.snapshot.layout).toBe('single');
     made.length = 0;
-    const w = page();
+    const w = adopted(ws.toDoc());
     w.reconcile(inv([A, APP, C]));
     w.setShown(true);
     await flush();
@@ -334,7 +382,7 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect(made).not.toContain('app_1');
   });
 
-  it('a resource gone or ended is dropped quietly, and no longer kept', async () => {
+  it('a resource gone or ended is dropped quietly, and leaves the document', async () => {
     const w = await keptThree();
     w.setShown(true);
     // trm_c exited, the app was deleted.
@@ -343,7 +391,7 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect(ids(w)).toEqual(['trm_a']);
     expect(w.snapshot.panes).toEqual([null, w.snapshot.tabs[0]?.id]);
     expect(made).toEqual(['trm_a']);
-    expect(kept()?.tabs.map((t) => t.id)).toEqual(['trm_a']);
+    expect(w.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a']);
   });
 
   it('a removed or unknown machine drops its tabs', async () => {
@@ -399,18 +447,21 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     for (const t of w.snapshot.tabs) expect(conn(t).close).not.toHaveBeenCalled();
   });
 
-  it('takes the alias and the name as listed now, and keeps them', async () => {
+  it('takes the alias and the name as listed now, in place of the placeholders', async () => {
     const w = await keptThree();
+    expect(w.snapshot.tabs[0]).toMatchObject({
+      label: PLACEHOLDER.terminal,
+      machineAlias: PLACEHOLDER.alias,
+    });
     w.reconcile(inv([{ ...A, label: 'renamed' }, APP, C], { ...ALPHA, alias: 'alpha-2' }));
     expect(w.snapshot.tabs.map((t) => `${t.label}@${t.machineAlias}`)).toEqual([
       'renamed@alpha-2',
       'web@alpha-2',
       'trm_c@alpha-2',
     ]);
-    expect(kept()?.tabs[0]).toMatchObject({ alias: 'alpha-2', label: 'renamed' });
   });
 
-  it('opening a kept resource from a list shows its tab: no second tab', async () => {
+  it('opening a resource of the document from a list shows its tab: no second tab', async () => {
     const w = await keptThree();
     w.reconcile(inv([A, APP, C]));
     const app = w.snapshot.tabs[1]?.id;
@@ -462,11 +513,11 @@ describe('Workspace: two tabs on one resource', () => {
     expect(new Set(two.map((t) => t.host)).size).toBe(2);
     expect(made.filter((r) => r === 'app_1')).toHaveLength(2);
     expect(Math.max(...ws.snapshot.tabs.map((t) => t.seq))).toBe(ws.snapshot.tabs[2]?.seq);
-    // Both kept, in the strip's order.
-    expect(kept()?.tabs.map((t) => t.id)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
-    expect(kept()?.panes).toEqual([3, 2]);
+    // Both in the document, in the strip's order, each by its own ID.
+    expect(ws.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
+    expect(ws.toDoc().panes).toEqual([c, d]);
     // And both come back, each its own tab.
-    const again = page();
+    const again = adopted(ws.toDoc());
     expect(ids(again)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
     expect(new Set(again.snapshot.tabs.map((t) => t.id)).size).toBe(4);
   });

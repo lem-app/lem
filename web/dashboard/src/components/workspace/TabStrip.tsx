@@ -16,8 +16,8 @@
 /**
  * The workspace's tab strip: the tabs, `+` (Add to workspace: a picker of
  * the terminals and apps there are), and at the right the rail toggle and
- * the layout button. Below md there is one pane and no rail: the layout
- * button only offers going back to one pane.
+ * the layout button. Below md there is one pane and no rail, and no layout
+ * button: the layout stays as wider screens have it.
  */
 
 import {
@@ -173,27 +173,18 @@ export function TabStrip({
         <span className="max-lg:hidden">Resources</span>
       </Button>
       {tabs.length > 0 && (
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            className="max-md:hidden"
-            aria-label={`${LAYOUT_ACTION[next]} (layout now: ${LAYOUT_NAME[layout]})`}
-            title={`Layout now: ${LAYOUT_NAME[layout]}. Press for ${LAYOUT_NAME[next]}.`}
-            data-layout={layout}
-            onClick={() => onLayout(next)}
-          >
-            <NextIcon aria-hidden="true" />
-            {LAYOUT_ACTION[next]}
-          </Button>
-          {layout !== 'single' && (
-            // Below md one pane fits: the way back to it.
-            <Button size="sm" variant="outline" className="md:hidden" onClick={() => onLayout('single')}>
-              <Square aria-hidden="true" />
-              Single pane
-            </Button>
-          )}
-        </>
+        <Button
+          size="sm"
+          variant="outline"
+          className="max-md:hidden"
+          aria-label={`${LAYOUT_ACTION[next]} (layout now: ${LAYOUT_NAME[layout]})`}
+          title={`Layout now: ${LAYOUT_NAME[layout]}. Press for ${LAYOUT_NAME[next]}.`}
+          data-layout={layout}
+          onClick={() => onLayout(next)}
+        >
+          <NextIcon aria-hidden="true" />
+          {LAYOUT_ACTION[next]}
+        </Button>
       )}
     </div>
   );

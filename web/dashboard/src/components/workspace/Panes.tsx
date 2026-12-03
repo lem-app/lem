@@ -218,7 +218,9 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   const where = `${tab.label} on ${tab.machineAlias}`;
   // A kept tab: checked against the inventory first, then connected as shown.
-  if (tab.idle === 'unchecked') return <Waiting at={at}>{`Checking ${where}…`}</Waiting>;
+  // Its names come from the inventory: until then, no names at all.
+  if (tab.idle === 'unchecked')
+    return <Waiting at={at}>{tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}</Waiting>;
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
   const Icon = STATE_ICON[s.status] ?? Unplug;
   const conn = tab.conn;

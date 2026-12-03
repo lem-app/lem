@@ -34,6 +34,7 @@ import { NoticesStore } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { Workspace } from '@/runtime/workspace';
+import { WorkspaceSync } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
 import { readOrigins } from '@/session/origins';
 import {
@@ -228,6 +229,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   const signaling = useMemo(() => new SignalingSocket(cfg.cpOrigin), [cfg.cpOrigin]);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
   const workspace = useRef<Workspace | null>(null);
+  const workspaceSync = useRef<WorkspaceSync | null>(null);
   const signingOut = useRef(false);
   const signOutRef = useRef<() => void>(() => {});
   const sessionId = useRef<string | null>(null);
@@ -273,7 +275,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       if (e.data !== 'signout') return;
       workspace.current?.closeAll();
       workspace.current = null;
-      // Whatever this tab wrote before it heard: the kept workspace goes.
+      // Whatever this tab wrote before it heard (the rail's state) goes.
       forgetWorkspaces(localStorage);
       if (live) setBoot({ state: 'signed-out' });
     };
@@ -307,9 +309,13 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
-      // Another user's kept workspace is removed; this user's is restored.
+      // Another user's rail state is removed. The workspace itself is the
+      // control plane's, read now (first paint does not wait for it).
       forgetWorkspaces(localStorage, session.user.id);
-      workspace.current = new Workspace(cfg, api, signaling, session.user.id);
+      const ws = new Workspace(cfg, api, signaling, session.user.id);
+      workspace.current = ws;
+      workspaceSync.current = new WorkspaceSync(ws, api);
+      workspaceSync.current.start();
       sessionId.current = session.session_id ?? null;
       const notices = new NoticesStore(api, {
         notices: session.notices ?? [],
@@ -411,6 +417,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         signaling,
         session: boot.session,
         workspace: ws,
+        workspaceSync: workspaceSync.current ?? undefined,
         machineNotices: boot.notices,
         signOut: () => signOutRef.current(),
         // The CP revokes every session first; this tab then runs its own

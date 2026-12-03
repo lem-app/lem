@@ -29,7 +29,7 @@
  * too. Only the dashboard starts or ends it: no frame message can.
  */
 
-import { AppWindow, Plus, SquareTerminal } from 'lucide-react';
+import { AppWindow, LoaderCircle, Plus, SquareTerminal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
@@ -52,8 +52,9 @@ import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
 import { useInventory } from '@/lib/inventory';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
-import { useKeyboardViewport } from '@/lib/viewport';
-import type { Tab } from '@/runtime/workspace';
+import { useKeyboardViewport, useNarrow } from '@/lib/viewport';
+import { narrowTab, type Layout, type Tab } from '@/runtime/workspace';
+import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
 /** The name a terminal made by a pane's `+` gets (the terminal dialog's default). */
@@ -120,6 +121,26 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   return (tab) => (tab.ref.kind === 'app' ? again(tab) : fresh(tab));
 }
 
+const noSubscribe = () => () => {};
+
+/** Where the workspace is with the control plane (saved when no sync runs). */
+function useSyncStatus(): SyncStatus {
+  const sync = useLem().workspaceSync;
+  return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
+}
+
+/** Until the workspace is read: never an empty one that is then filled. */
+function LoadingWorkspace() {
+  return (
+    <div className="flex flex-1 items-center justify-center p-4">
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        Loading your workspace…
+      </p>
+    </div>
+  );
+}
+
 function EmptyWorkspace() {
   const dialogs = useDialogs();
   return (
@@ -157,6 +178,8 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   const layer = useMemo(() => new FullscreenLayer(document, keyboardLockOf(navigator)), []);
   const browserFull = useSyncExternalStore(layer.subscribe, () => layer.active);
   const kb = useKeyboardViewport();
+  const narrow = useNarrow();
+  const status = useSyncStatus();
   const rail = view.rail;
   const inv = useInventory();
   const fullTab = view.full === null ? undefined : view.tabs.find((t) => t.id === view.full);
@@ -176,6 +199,10 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   useEffect(() => {
     workspace.reconcile(inv);
   }, [inv, workspace]);
+  // A phone shows one pane, the focused one, and leaves the layout as it is.
+  useEffect(() => {
+    workspace.setNarrow(narrow);
+  }, [narrow, workspace]);
   useEffect(() => {
     if (!full) void layer.exit();
   }, [full, layer]);
@@ -207,18 +234,22 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
     void layer.exit();
   };
 
-  const two = view.layout !== 'single';
-  const place = full ? 'full' : view.layout;
+  // What is shown: on a narrow screen one pane, whatever the layout.
+  const layout: Layout = narrow ? 'single' : view.layout;
+  const shownPanes: readonly [string | null, string | null] = narrow ? [narrowTab(view), null] : view.panes;
+  const focus = narrow ? 0 : view.focus;
+  const two = layout !== 'single';
+  const place = full ? 'full' : layout;
   const paneOf = (id: string): 0 | 1 | null => {
     if (full) return id === view.full ? 0 : null;
-    return view.panes[0] === id ? 0 : two && view.panes[1] === id ? 1 : null;
+    return shownPanes[0] === id ? 0 : two && shownPanes[1] === id ? 1 : null;
   };
   const bodyOf = (id: string): string => {
     const p = paneOf(id);
     return p === null ? 'hidden' : PLACE[place].body[p];
   };
   const tabIn = (i: 0 | 1): Tab | undefined => {
-    const id = view.panes[i];
+    const id = shownPanes[i];
     return id === null ? undefined : view.tabs.find((t) => t.id === id);
   };
   const beside = useBeside(setSaid);
@@ -226,6 +257,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
   // a tab opened next to another goes there in the strip, not in the DOM.
   const slots = useMemo(() => [...view.tabs].sort((a, b) => a.seq - b.seq), [view.tabs]);
   const empty = view.tabs.length === 0;
+  const loading = empty && status === 'loading';
   const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
   return (
     <section
@@ -266,12 +298,12 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       <div className="flex min-h-0 flex-1 gap-3">
         <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {empty && <EmptyWorkspace />}
+          {loading ? <LoadingWorkspace /> : empty && <EmptyWorkspace />}
           {/* The frames' container: its children never change order. */}
           <div className={cn('grid min-h-0 flex-1', GRID[place], empty && 'hidden')} data-testid="panes">
             {([0, 1] as const).map((i) => {
               const tab = tabIn(i);
-              const focused = two && view.focus === i;
+              const focused = two && focus === i;
               return (
                 <div
                   key={`head-${i}`}
@@ -281,9 +313,9 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                     focused ? 'border-foreground/60' : 'border-border',
                   )}
                 >
-                  {view.layout !== 'single' && (
+                  {layout !== 'single' && (
                     <PaneFocus
-                      name={PANE_NAME[view.layout][i]}
+                      name={PANE_NAME[layout][i]}
                       focused={focused}
                       onFocus={() => workspace.setFocus(i)}
                     />
@@ -312,7 +344,11 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
           </div>
         </div>
       </div>
-      <StatusBar tab={tabIn(view.focus)} className={cn((empty || full) && 'hidden')} />
+      <StatusBar
+        tab={empty ? null : tabIn(focus)}
+        unsaved={status === 'unsaved'}
+        className={cn(((empty && status !== 'unsaved') || full) && 'hidden')}
+      />
     </section>
   );
 }

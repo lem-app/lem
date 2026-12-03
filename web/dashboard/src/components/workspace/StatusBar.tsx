@@ -14,7 +14,10 @@
 // Public License for more details.
 
 /** Under the panes: the focused pane's connection in words (a button: the
- * connection dialog), and that closing a tab stops nothing. */
+ * connection dialog), that closing a tab stops nothing, and, quietly, when
+ * the workspace could not be saved to the control plane. */
+
+import { CloudOff } from 'lucide-react';
 
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -41,18 +44,39 @@ function FocusedConn({ tab }: { tab: Tab }) {
   );
 }
 
-export function StatusBar({ tab, className }: { tab: Tab | undefined; className?: string }) {
+export function StatusBar({
+  tab,
+  unsaved = false,
+  className,
+}: {
+  /** The focused pane's tab; null: no tabs at all, nothing to say. */
+  tab: Tab | undefined | null;
+  unsaved?: boolean;
+  className?: string;
+}) {
   return (
     <div
       className={cn('flex min-w-0 shrink-0 items-center gap-3 px-1 text-xs text-muted-foreground', className)}
       data-testid="workspace-status"
     >
-      {tab !== undefined ? (
+      {tab === null ? null : tab !== undefined ? (
         <FocusedConn key={tab.id} tab={tab} />
       ) : (
         <span className="px-1.5 py-0.5">No tab in this pane.</span>
       )}
-      <span className="ml-auto shrink-0 max-sm:hidden">Closing a tab does not stop what runs in it.</span>
+      {unsaved && (
+        <span
+          className="ml-auto flex shrink-0 items-center gap-1"
+          data-testid="workspace-unsaved"
+          title="Your workspace could not be saved to Lem, so other devices do not have these changes yet. Lem keeps trying."
+        >
+          <CloudOff className="size-3.5" aria-hidden="true" />
+          Not saved
+        </span>
+      )}
+      <span className={cn('shrink-0 max-sm:hidden', !unsaved && 'ml-auto')}>
+        Closing a tab does not stop what runs in it.
+      </span>
     </div>
   );
 }

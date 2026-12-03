@@ -35,6 +35,8 @@ import type {
   MeResponse,
   SessionListResponse,
   RelayUsageResponse,
+  WorkspaceResponse,
+  WorkspaceState,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -48,6 +50,12 @@ export class ProblemError extends Error {
 }
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** What PUT /v1/workspace did: stored (the new revision), or refused for a
+ * stale revision, with what is stored. */
+export type WorkspacePut =
+  | { kind: 'stored'; revision: number }
+  | { kind: 'conflict'; revision: number; state: WorkspaceState };
 
 export interface Api {
   me(): Promise<MeResponse | null>;
@@ -65,6 +73,15 @@ export interface Api {
   ackNotices(seq: number): Promise<void>;
   /** This month's relay usage; null when the deployment sets no allowance. */
   relayUsage(): Promise<RelayUsageResponse | null>;
+  /** The user's workspace, the same on every device (revision 0: none yet). */
+  workspace(): Promise<WorkspaceResponse>;
+  /** Writes the workspace over `revision`, the one last read or written.
+   * keepalive: sent as the page goes away. */
+  putWorkspace(
+    revision: number,
+    state: WorkspaceState,
+    opts?: { keepalive?: boolean },
+  ): Promise<WorkspacePut>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -197,6 +214,42 @@ export class HttpApi implements Api {
       name: 'notice.ack.request',
       value: { seq },
     });
+  }
+
+  async workspace(): Promise<WorkspaceResponse> {
+    return must(await this.call('GET', '/v1/workspace', 'workspace.response', 200));
+  }
+
+  /** PUT /v1/workspace. A 409 is no error: its body says what is stored. */
+  async putWorkspace(
+    revision: number,
+    state: WorkspaceState,
+    opts: { keepalive?: boolean } = {},
+  ): Promise<WorkspacePut> {
+    const init: RequestInit = {
+      method: 'PUT',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: encodeHttp('workspace.put.request', { revision, state }),
+    };
+    if (opts.keepalive === true) init.keepalive = true;
+    const res = await this.fetch('/v1/workspace', init);
+    const text = await res.text();
+    if (text.length > MAX_BODY) throw new Error('response too large');
+    if (res.status === 200)
+      return { kind: 'stored', revision: decodeHttp('workspace.put.response', text).revision };
+    if (res.status === 409) {
+      const c = decodeHttp('workspace.conflict', text);
+      return { kind: 'conflict', revision: c.revision, state: c.state };
+    }
+    let problem: Problem;
+    try {
+      problem = decodeHttp('problem', text);
+    } catch {
+      throw new Error(`unexpected ${res.status} from /v1/workspace`);
+    }
+    throw new ProblemError(problem);
   }
 
   /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */
