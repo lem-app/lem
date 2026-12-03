@@ -14,9 +14,10 @@
 // Public License for more details.
 
 /**
- * The workspace's rail (md and up): every terminal and app, by machine
- * (ResourceList.tsx); activating one opens it here. Whether the rail is
- * shown is part of the workspace (runtime/workspace.ts), kept with it.
+ * The workspace's rail (md and up): the terminals and apps that can be
+ * opened, by machine (ResourceList.tsx); activating one opens it here.
+ * Whether the rail is shown is part of the workspace (runtime/workspace.ts),
+ * kept with it.
  */
 
 import { Plus } from 'lucide-react';
@@ -25,7 +26,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { openInWorkspace } from '@/lib/open-resource';
 import { cn } from '@/lib/utils';
-import { ResourceGroups, useOpenIds, useResourceGroups } from './ResourceList';
+import { emptyText, ResourceGroups, useOpenIds, useResourceGroups } from './ResourceList';
 
 export function Rail({
   actions,
@@ -36,7 +37,8 @@ export function Rail({
   className?: string;
 }) {
   const { workspace } = useLem();
-  const { groups, loading, unreadable } = useResourceGroups();
+  const listing = useResourceGroups();
+  const { groups, loading, unreadable } = listing;
   const openIds = useOpenIds();
   const dialogs = useDialogs();
   return (
@@ -51,9 +53,7 @@ export function Rail({
         Resources
       </h2>
       {groups.length === 0 && (
-        <p className="px-2 text-sm text-muted-foreground">
-          {loading ? 'Loading…' : 'No terminals or apps yet.'}
-        </p>
+        <p className="px-2 text-sm text-muted-foreground">{loading ? 'Loading…' : emptyText(listing)}</p>
       )}
       <ResourceGroups
         groups={groups}

@@ -326,7 +326,9 @@ test('screens: workspace kept, the picker, a second tab of an app', async ({ pag
 
   await wb.getByRole('button', { name: 'Add to workspace' }).click();
   const picker = page.getByRole('dialog', { name: 'Add to workspace' });
-  await expect(picker.getByRole('list', { name: 'beta' })).toBeVisible();
+  // Only what can be opened: beta is offline, so only alpha is listed.
+  await expect(picker.getByRole('list', { name: 'alpha' })).toBeVisible();
+  await expect(picker.getByRole('list', { name: 'beta' })).toHaveCount(0);
   await shot(page, '61-dialog-add-to-workspace', { full: false, sizes: ['desktop', 'phone', 'small'] });
   await picker.getByRole('searchbox').fill('app');
   await page.waitForTimeout(300);
@@ -349,8 +351,9 @@ test('screens: workspace kept, the picker, a second tab of an app', async ({ pag
 
 // An offline machine's last reported terminal and app (beta in MIXED):
 // "Machine offline", what they last reported, no Open or Resume, after the
-// online machine's, dimmed. Then alpha too reports offline while its
-// terminal is open: the tab stays as it is.
+// online machine's, dimmed; the workspace rail leaves them out. Then alpha
+// too reports offline while its terminal is open: the tab stays as it is,
+// and the rail has nothing to open.
 test('screens: offline machine', async ({ page }) => {
   await securityAnswers(page);
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
@@ -399,7 +402,8 @@ test('screens: offline machine', async ({ page }) => {
   await page.waitForTimeout(15_500);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const rail = page.getByRole('complementary', { name: 'Resources' });
-  await expect(rail.getByRole('list', { name: 'alpha' }).getByRole('button', { name: /^app one/ })).toBeDisabled();
+  await expect(rail.getByText('Nothing running to open.')).toBeVisible();
+  await expect(rail.getByRole('list')).toHaveCount(0);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   await shot(page, '58-offline-workspace-open-tab', { full: false });
 });

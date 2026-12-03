@@ -14,12 +14,15 @@
 // Public License for more details.
 
 /**
- * Every terminal and app, by machine, as the workspace rail and the "Add to
- * workspace" picker list them: machines that are up first
- * (lib/resource-status.ts), terminals then apps, those open in a tab marked.
- * Activating one opens it in the workspace, or shows its tab. One that
- * cannot be opened (its machine offline among the reasons) shows its state
- * and is disabled; one open in a tab can always be shown.
+ * What the workspace rail and the "Add to workspace" picker list: the
+ * terminals and apps that can be opened now (canOpen: a running terminal
+ * or a connected app, on a machine that is online), by machine, terminals
+ * then apps, those open in a tab marked. Nothing else: a stopped terminal,
+ * or anything on an offline machine, is left out, and so is a machine with
+ * nothing to open. One open in a tab that can no longer be opened goes too:
+ * its tab says what happened. The other lists (Home, Terminals, Apps, a
+ * machine's page, search) still show everything, with its state.
+ * Activating one opens it in the workspace, or shows its tab.
  */
 
 import { AppWindow, SquareTerminal } from 'lucide-react';
@@ -28,9 +31,9 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { matches } from '@/components/dialogs/SearchDialog';
-import { useInventory } from '@/lib/inventory';
+import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { canOpen } from '@/lib/open-resource';
-import { machineUp, resourceStatus, upFirst } from '@/lib/resource-status';
+import { resourceStatus } from '@/lib/resource-status';
 import { cn } from '@/lib/utils';
 
 export interface ResourceGroup {
@@ -38,11 +41,22 @@ export interface ResourceGroup {
   items: InventoryItem[];
 }
 
+export interface ResourceListing {
+  /** By machine, filtered by the query; a machine with none left is not here. */
+  groups: ResourceGroup[];
+  /** Terminals and apps that can be opened, whatever the query. */
+  openable: number;
+  /** Terminals and apps the inventory lists, openable or not. */
+  known: number;
+  loading: boolean;
+  unreadable: { machine: MachineSummary; message: string }[];
+}
+
 /** The groups, filtered by `query` (every word in the name, the machine's
  * alias or the kind), and what the inventory says of its reading. */
-export function useResourceGroups(query = '') {
+export function useResourceGroups(query = ''): ResourceListing {
   const inv = useInventory();
-  const groups = useMemo(() => {
+  return useMemo(() => {
     const q = query.trim();
     const hit = (m: MachineSummary, item: InventoryItem) =>
       q === '' ||
@@ -50,19 +64,32 @@ export function useResourceGroups(query = '') {
         { text: `${item.label} ${m.alias} ${item.ref.kind === 'app' ? 'app' : 'terminal'}`.toLowerCase() },
         q,
       );
-    return upFirst(inv.active.map((m) => ({ machine: m })))
-      .map(
-        ({ machine: m }): ResourceGroup => ({
-          machine: m,
-          items: [
-            ...inv.terminals.filter((e) => e.machine.machine_id === m.machine_id).map((e) => e.item),
-            ...inv.apps.filter((e) => e.machine.machine_id === m.machine_id).map((e) => e.item),
-          ].filter((item) => hit(m, item)),
-        }),
-      )
+    let openable = 0;
+    const groups = inv.active
+      .map((m): ResourceGroup => {
+        const on = (es: readonly InventoryEntry[]) =>
+          es.filter((e) => e.machine.machine_id === m.machine_id && canOpen(m, e.item)).map((e) => e.item);
+        const items = [...on(inv.terminals), ...on(inv.apps)];
+        openable += items.length;
+        return { machine: m, items: items.filter((item) => hit(m, item)) };
+      })
       .filter((g) => g.items.length > 0);
+    return {
+      groups,
+      openable,
+      known: inv.terminals.length + inv.apps.length,
+      loading: inv.loading,
+      unreadable: inv.unreadable,
+    };
   }, [inv, query]);
-  return { groups, loading: inv.loading, unreadable: inv.unreadable };
+}
+
+/** What an empty list says, once read: nothing at all, nothing that can be
+ * opened, or nothing that matches `query`. */
+export function emptyText(r: Pick<ResourceListing, 'openable' | 'known'>, query = ''): string {
+  if (r.known === 0) return 'No terminals or apps yet.';
+  if (r.openable === 0) return 'Nothing running to open.';
+  return `Nothing matches “${query.trim()}”.`;
 }
 
 /** The resource IDs open in a tab of the workspace; re-renders when they change. */
@@ -85,47 +112,33 @@ function ResourceItem({
 }) {
   const terminal = item.ref.kind === 'terminal';
   const Icon = terminal ? SquareTerminal : AppWindow;
-  // One open in a tab is shown, whatever its machine says now: showing a
-  // tab opens nothing (a direct connection outlives the machine's control
-  // channel). A new open needs canOpen.
-  const openable = isOpen || canOpen(machine, item);
   const status = resourceStatus(machine, item);
-  const said = status.detail !== undefined ? `${status.text}, ${status.detail}` : status.text;
   return (
     <li>
       <button
         type="button"
-        disabled={!openable}
         className={cn(
-          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          openable ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground',
-          !machineUp(machine) && 'text-muted-foreground',
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           isOpen && 'bg-muted font-medium',
         )}
-        title={openable ? (isOpen ? 'Open in a tab: show it' : 'Open in a new tab') : `Cannot open: ${said}`}
+        title={isOpen ? 'Open in a tab: show it' : 'Open in a new tab'}
         onClick={() => onOpen(machine, item)}
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
         {/* Seen here, said by the sr-only line below. */}
-        {isOpen ? (
+        {isOpen && (
           <span
             aria-hidden="true"
             className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-muted-foreground"
           >
             open
           </span>
-        ) : (
-          !openable && (
-            <span aria-hidden="true" className="shrink-0 truncate text-xs">
-              {status.text}
-            </span>
-          )
         )}
         <Dot tone={status.tone} pulse={status.pulse} />
         <span className="sr-only">
           {terminal ? ', terminal' : ', app'}
-          {isOpen ? ', open in a tab' : `, ${said}`}
+          {isOpen ? ', open in a tab' : `, ${status.text}`}
         </span>
       </button>
     </li>

@@ -15,11 +15,11 @@
 
 /**
  * Add to workspace (the tab strip's `+`): a terminal or app there already
- * is, picked from the list the rail shows (workspace/ResourceList.tsx),
- * filtered as you type. Choosing one opens it as a tab, or shows its tab.
- * Enter in the field opens the first that can be. Under the list, "New
- * terminal" and "Connect app" lead to their dialogs: on a phone there is no
- * rail to find them in.
+ * is and that can be opened, picked from the list the rail shows
+ * (workspace/ResourceList.tsx), filtered as you type. Choosing one opens it
+ * as a tab, or shows its tab. Enter in the field opens the first. Under the
+ * list, "New terminal" and "Connect app" lead to their dialogs: on a phone
+ * there is no rail to find them in.
  */
 
 import { AppWindow, Plus } from 'lucide-react';
@@ -36,15 +36,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { ResourceGroups, useOpenIds, useResourceGroups } from '@/components/workspace/ResourceList';
-import { canOpen, openInWorkspace } from '@/lib/open-resource';
+import {
+  emptyText,
+  ResourceGroups,
+  useOpenIds,
+  useResourceGroups,
+} from '@/components/workspace/ResourceList';
+import { openInWorkspace } from '@/lib/open-resource';
 import { useDialogs, type DialogProps } from './controller';
 
 export function AddDialog({ close }: DialogProps<'add'>) {
   const { workspace } = useLem();
   const dialogs = useDialogs();
   const [query, setQuery] = useState('');
-  const { groups, loading, unreadable } = useResourceGroups(query);
+  const listing = useResourceGroups(query);
+  const { groups, loading, unreadable } = listing;
   const openIds = useOpenIds();
 
   const choose = (machine: MachineSummary, item: InventoryItem) => {
@@ -54,10 +60,9 @@ export function AddDialog({ close }: DialogProps<'add'>) {
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const first = groups
-      .flatMap((g) => g.items.map((item) => ({ machine: g.machine, item })))
-      .find(({ machine, item }) => openIds.has(item.ref.id) || canOpen(machine, item));
-    if (first !== undefined) choose(first.machine, first.item);
+    const first = groups[0];
+    const item = first?.items[0];
+    if (first !== undefined && item !== undefined) choose(first.machine, item);
   };
   const nothing = groups.length === 0 && !loading;
 
@@ -85,9 +90,7 @@ export function AddDialog({ close }: DialogProps<'add'>) {
       </div>
       <DialogBody className="max-h-[min(24rem,50dvh)] gap-3 border-t border-border px-3 py-3">
         {nothing && (
-          <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-            {query.trim() === '' ? 'No terminals or apps yet.' : `Nothing matches “${query.trim()}”.`}
-          </p>
+          <p className="px-2 py-4 text-center text-sm text-muted-foreground">{emptyText(listing, query)}</p>
         )}
         <ResourceGroups groups={groups} openIds={openIds} onOpen={choose} />
         {unreadable.map((u) => (
