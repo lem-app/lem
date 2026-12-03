@@ -15,8 +15,9 @@
 
 /**
  * The workspace: the resources open in this tab, each in its own frame, as
- * tabs with an optional two-pane split. While it has frames, the tab holds
- * the shared Web Lock lem-frames (ADR-0003 §9.4), which sign-out waits on.
+ * tabs in one pane or two (side by side or one above the other). While it
+ * has frames, the tab holds the shared Web Lock lem-frames (ADR-0003 §9.4),
+ * which sign-out waits on.
  */
 
 import { originCore, resourceOrigin } from '@lem/runtime/lem-label.js';
@@ -39,10 +40,20 @@ export interface Tab {
   host: FrameHost;
 }
 
+/** One pane, two side by side, or two one above the other. */
+export type Layout = 'single' | 'split' | 'stack';
+
+/** The layout after `l` in the layout button's cycle. */
+export function nextLayout(l: Layout): Layout {
+  return l === 'single' ? 'split' : l === 'split' ? 'stack' : 'single';
+}
+
 export interface WorkspaceView {
   tabs: Tab[];
+  /** The tab in each pane; the second is always null in 'single'. */
   panes: [string | null, string | null];
-  split: boolean;
+  layout: Layout;
+  /** The pane tabs open in ("tabs open here"); always 0 in 'single'. */
   focus: 0 | 1;
   /** The tab shown full screen, alone and without the dashboard's chrome
    * (docs/adr/0003-implementation-notes.md §G), or null. In memory only, as
@@ -56,7 +67,7 @@ export class Workspace {
   private view: WorkspaceView = {
     tabs: [],
     panes: [null, null],
-    split: false,
+    layout: 'single',
     focus: 0,
     full: null,
     waiting: 0,
@@ -199,16 +210,32 @@ export class Workspace {
     if (this.view.full !== null) this.update({ full: null });
   }
 
+  /** The pane tabs open in; one pane has only pane 0. */
   setFocus(focus: 0 | 1): void {
+    if (this.view.layout === 'single' && focus !== 0) return;
     this.update({ focus });
   }
 
-  toggleSplit(): void {
-    const split = !this.view.split;
-    const panes: [string | null, string | null] = split
-      ? this.view.panes
-      : [this.view.panes[0] ?? this.view.panes[1], null];
-    this.update({ split, panes, focus: 0 });
+  /**
+   * Changes the layout. From one pane to two, the tab stays in the first
+   * pane and the second starts empty; between two-pane layouts the panes
+   * and the focus stay; back to one pane, the tab of the focused pane stays
+   * (the full-screen tab, if any, as full screen never shows a tab in no
+   * pane), or the other pane's if the focused one is empty.
+   */
+  setLayout(layout: Layout): void {
+    const v = this.view;
+    if (layout === v.layout) return;
+    if (layout === 'single') {
+      const kept = v.full ?? v.panes[v.focus] ?? v.panes[v.focus === 0 ? 1 : 0];
+      this.update({ layout, panes: [kept, null], focus: 0 });
+    } else if (v.layout === 'single') this.update({ layout, focus: 0 });
+    else this.update({ layout });
+  }
+
+  /** Single, then split, then stack, then single again. */
+  cycleLayout(): void {
+    this.setLayout(nextLayout(this.view.layout));
   }
 
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {

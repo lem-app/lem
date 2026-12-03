@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/** The main navigation's links: the sidebar's (md and up) and the strip's (below). */
+
+import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { navigate } from '@/lib/router';
+import { cn } from '@/lib/utils';
+
+export function NavLink({
+  path,
+  current,
+  icon: Icon,
+  variant,
+  children,
+}: {
+  path: string;
+  current: boolean;
+  icon: LucideIcon;
+  /** side: a row of the sidebar; strip: a tab of the mobile strip. */
+  variant: 'side' | 'strip';
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={path}
+      aria-current={current ? 'page' : undefined}
+      className={cn(
+        'relative flex shrink-0 items-center gap-2.5 rounded-lg text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted hover:text-foreground',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        variant === 'side' ? 'h-9 px-2.5' : 'h-9 gap-2 px-3',
+        current && 'bg-muted text-foreground',
+        current &&
+          (variant === 'side'
+            ? 'before:absolute before:inset-y-2 before:-left-3 before:w-0.5 before:rounded-full before:bg-brand'
+            : 'after:absolute after:inset-x-3 after:-bottom-[5px] after:h-0.5 after:rounded-full after:bg-brand'),
+      )}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(path);
+      }}
+    >
+      <Icon className={cn('size-4 shrink-0', variant === 'strip' && 'max-sm:hidden')} aria-hidden="true" />
+      {children}
+    </a>
+  );
+}
+
+/** The number of open workspace tabs, read out as "(n open)". */
+export function OpenCount({ n, className }: { n: number; className?: string }) {
+  if (n === 0) return null;
+  return (
+    <span
+      className={cn(
+        'rounded-full bg-foreground px-1.5 text-[11px] leading-4 font-semibold text-background tabular-nums',
+        className,
+      )}
+    >
+      <span className="sr-only">(</span>
+      {n}
+      <span className="sr-only"> open)</span>
+    </span>
+  );
+}

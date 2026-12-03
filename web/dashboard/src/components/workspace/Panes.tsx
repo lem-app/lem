@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * The panes: one grid holds, in this order, a head per pane, every tab's
+ * frame slot (in the order the tabs were opened) and the state cards over
+ * the panes. A layout is only where each of them is placed in the grid
+ * (PLACE): a slot is never moved in the DOM, as moving an iframe reloads it.
+ */
+
+import {
+  Ellipsis,
+  LoaderCircle,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  ShieldAlert,
+  Square,
+  Unplug,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { Dot } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import type { ConnSnapshot } from '@/runtime/connection';
+import type { Layout, Tab } from '@/runtime/workspace';
+import { chipTone, connecting, statusLabel, tone, useConn } from './conn';
+import { kindIcon } from './TabStrip';
+
+/** One tab full screen, or the workspace's layout. */
+export type Placement = Layout | 'full';
+
+/** The grid's tracks. A pane's body row is minmax(0, 1fr): the frame gets
+ * what is left, and nothing in it can push the page past the viewport. */
+export const GRID: Record<Placement, string> = {
+  single: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
+  split: 'grid-cols-2 grid-rows-[auto_minmax(0,1fr)] gap-x-3',
+  stack: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]',
+  full: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
+};
+
+/** Where pane 0 and pane 1 go: their head, and their body (a frame slot,
+ * the state card over it). 'hidden': not shown in this placement. */
+export const PLACE: Record<Placement, { head: readonly [string, string]; body: readonly [string, string] }> =
+  {
+    single: {
+      head: ['row-start-1 col-start-1', 'hidden'],
+      body: ['row-start-2 col-start-1', 'hidden'],
+    },
+    split: {
+      head: ['row-start-1 col-start-1', 'row-start-1 col-start-2'],
+      body: ['row-start-2 col-start-1', 'row-start-2 col-start-2'],
+    },
+    stack: {
+      head: ['row-start-1 col-start-1', 'row-start-3 col-start-1 mt-3'],
+      body: ['row-start-2 col-start-1', 'row-start-4 col-start-1'],
+    },
+    full: {
+      head: ['hidden', 'hidden'],
+      body: ['row-start-2 col-start-1', 'hidden'],
+    },
+  };
+
+/** The two panes' names, in the layouts that have two. */
+export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
+  split: ['Left pane', 'Right pane'],
+  stack: ['Top pane', 'Bottom pane'],
+};
+
+/** A pane's head: what is in it, its connection (a button: the connection
+ * dialog), Full screen and More (the resource dialog). */
+export function PaneHead({ tab, onFull }: { tab: Tab; onFull: () => void }) {
+  const s = useConn(tab);
+  const dialogs = useDialogs();
+  const Icon = kindIcon(tab);
+  const t = tone(s);
+  const label = tab.resource.label;
+  return (
+    <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
+      <span className="flex min-w-0 items-center gap-2">
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate">
+          <span className="font-medium">{label}</span>
+          {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
+          <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
+        </span>
+      </span>
+      <button
+        type="button"
+        aria-label={`Connection: ${label}`}
+        title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
+        className={cn(
+          'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          chipTone[t],
+        )}
+        onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+      >
+        <Dot tone={t} pulse={connecting(s)} />
+        <span className="truncate">{statusLabel(s)}</span>
+      </button>
+      <span className="ml-auto flex shrink-0 gap-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={onFull}
+          aria-label={`Full screen: ${label}`}
+          title="Full screen: this pane fills the screen. Exit with the button at its top right."
+        >
+          <Maximize2 aria-hidden="true" />
+          <span className="max-sm:hidden">Full screen</span>
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`More: ${label}`}
+          title="More"
+          onClick={() => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.resource.ref })}
+        >
+          <Ellipsis aria-hidden="true" />
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+/** In two panes: which pane tabs open in, and the button that moves it. */
+export function PaneFocus({
+  name,
+  focused,
+  onFocus,
+}: {
+  name: string;
+  focused: boolean;
+  onFocus: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex w-full items-center gap-1.5 border-b border-border px-3 py-1 text-left font-mono text-[11px] uppercase tracking-wide focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        focused ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+      )}
+      aria-pressed={focused}
+      onClick={onFocus}
+    >
+      {focused && <span aria-hidden="true" className="size-1.5 rounded-full bg-brand" />}
+      {name}
+      {focused ? ' (tabs open here)' : ': choose to open tabs here'}
+    </button>
+  );
+}
+
+const STATE_ICON: Partial<Record<ConnSnapshot['status'], LucideIcon>> = {
+  failed: Unplug,
+  closed: Unplug,
+  identity_failed: ShieldAlert,
+  limited: Square,
+  stale: RotateCw,
+};
+
+/** Over a pane that is not connected: what happened, and what to do. */
+export function PaneState({ tab, place }: { tab: Tab; place: string }) {
+  const s = useConn(tab);
+  if (s.status === 'open') return null;
+  const at = cn(place, 'z-10 min-h-0 overflow-hidden');
+  if (connecting(s))
+    return (
+      <div className={cn(at, 'pointer-events-none flex justify-center p-4')}>
+        <p
+          role="status"
+          className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
+        >
+          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+          Connecting to {tab.resource.label} on {tab.machineAlias}…
+        </p>
+      </div>
+    );
+  const Icon = STATE_ICON[s.status] ?? Unplug;
+  return (
+    <div className={cn(at, 'flex items-center justify-center bg-background/80 p-4 backdrop-blur-[2px]')}>
+      <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'grid size-10 place-items-center rounded-full',
+            s.status === 'closed' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
+          )}
+        >
+          <Icon className="size-5" />
+        </span>
+        <div className="flex flex-col gap-1">
+          <p className="font-medium">{statusLabel(s)}</p>
+          <p className="text-sm text-muted-foreground">
+            {s.detail !== '' ? s.detail : `${tab.resource.label} on ${tab.machineAlias} is not connected.`}
+          </p>
+        </div>
+        {s.status === 'stale' ? (
+          <Button size="sm" onClick={() => location.reload()}>
+            <RotateCw aria-hidden="true" />
+            Reload page
+          </Button>
+        ) : (
+          s.status !== 'identity_failed' && (
+            <Button size="sm" onClick={() => void tab.conn.reconnect()} disabled={s.reconnectsLeft === 0}>
+              <RotateCw aria-hidden="true" />
+              Try again
+            </Button>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A tab's frame. Mounted once, where the tab's slot is; only its classes
+ * change after that. */
+export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el !== null && tab.host.el.parentElement === null) void tab.conn.start(el);
+  }, [tab]);
+  return (
+    <div
+      className={cn(
+        'flex min-h-0 flex-col overflow-hidden bg-surface',
+        !bare && 'rounded-b-xl border border-t-0 border-border',
+        place,
+      )}
+      data-testid={`slot-${tab.resource.ref.id}`}
+    >
+      <div ref={ref} className="min-h-0 flex-1" />
+    </div>
+  );
+}
+
+/** The button that ends full screen: small, at the top right, over the pane. */
+export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
+  return (
+    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20">
+      <Button
+        size="icon-sm"
+        variant="outline"
+        className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
+        aria-label={`Exit full screen: ${tab.resource.label} on ${tab.machineAlias}`}
+        title="Exit full screen"
+        onClick={onExit}
+        data-testid="exit-full"
+      >
+        <Minimize2 aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}

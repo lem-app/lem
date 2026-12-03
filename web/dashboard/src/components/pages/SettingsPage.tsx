@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * Settings & security (/settings; spec §2): the account, its sign-ins, the
+ * machines added or re-keyed, and the relay allowance.
+ *
+ * Sign-ins (ADR-0007 §3.4): every live session of this account, by its
+ * public ID, with when, from which network and in what it signed in, "this
+ * session" marked. There is no per-session sign-out: the list shows what is
+ * there, and signing out everywhere ends all of it, this tab included.
+ * Machine changes: every machine added or re-keyed in the last 90 days, the
+ * machine banner's history, which dismissing the banner does not shorten.
+ */
+
+import { LoaderCircle, LogOut, ShieldCheck } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import type { MachineNotice } from '@/api/types';
+import { useLem, useLoad } from '@/app-context';
+import { PageHeader } from '@/components/brand';
+import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
+import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
+import { initials } from '@/components/shell/Sidebar';
+import { Button } from '@/components/ui/button';
+import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
+
+/** A titled part of the page, a line under the title, an action at the right. */
+function Section({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby={id}>
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h2 id={id} className="text-base font-semibold tracking-tight">
+            {title}
+          </h2>
+          {description !== undefined && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Loading({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col gap-2" role="status" aria-label={label}>
+      <Skeleton className="h-16 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const { api, session, signOut, signOutEverywhere } = useLem();
+  const [list] = useLoad(() => api.sessions(), 'sessions');
+  const relay = useRelayUsage();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { user } = session;
+
+  const everywhere = () => {
+    setBusy(true);
+    setError(null);
+    signOutEverywhere().catch((e: unknown) => {
+      setBusy(false);
+      setError(e instanceof Error ? e.message : 'Failed.');
+    });
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+      <PageHeader
+        title="Settings & security"
+        description="Your account, where it is signed in, and the machines added to it."
+      />
+
+      <Section title="Account">
+        <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+          <span
+            aria-hidden="true"
+            className="grid size-10 shrink-0 place-items-center rounded-full bg-highlight text-sm font-semibold text-foreground"
+          >
+            {initials(user.name)}
+          </span>
+          {/* At least 12rem: on a phone the button wraps below, not the details beside it. */}
+          <dl className="flex min-w-48 flex-1 flex-col gap-0.5 text-sm">
+            <dt className="sr-only">Name</dt>
+            <dd className="truncate font-medium">{user.name}</dd>
+            {user.email !== undefined && (
+              <>
+                <dt className="sr-only">Email</dt>
+                <dd className="truncate text-muted-foreground">{user.email}</dd>
+              </>
+            )}
+            {list.state === 'ok' && (
+              <>
+                <dt className="sr-only">Sign-in provider</dt>
+                <dd className="flex items-center gap-1.5 text-muted-foreground">
+                  <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Signed in with {list.value.provider}.</span>
+                </dd>
+              </>
+            )}
+          </dl>
+          <Button variant="outline" size="sm" onClick={signOut}>
+            <LogOut aria-hidden="true" />
+            Sign out of this browser
+          </Button>
+        </Card>
+      </Section>
+
+      <Section
+        title="Sign-ins"
+        description="Every browser signed in to your Lem account."
+        action={
+          !asking && (
+            <Button variant="destructive-outline" size="sm" onClick={() => setAsking(true)}>
+              <LogOut aria-hidden="true" />
+              Sign out everywhere
+            </Button>
+          )
+        }
+      >
+        {asking && (
+          <Alert variant="destructive" icon={LogOut} role="alertdialog" aria-label="Sign out everywhere">
+            <p className="font-medium">Sign out of Lem in every browser, this one included?</p>
+            <p className="mt-1">
+              Open terminals and apps close everywhere. Anyone using this account elsewhere must sign in
+              again.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="destructive" disabled={busy} onClick={everywhere}>
+                {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {busy ? 'Signing out…' : 'Sign out of every session'}
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+            </div>
+          </Alert>
+        )}
+        {error !== null && <Alert variant="destructive">{error}</Alert>}
+        {list.state === 'loading' && <Loading label="Loading sign-ins" />}
+        {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
+        {list.state === 'ok' && (
+          <Card>
+            <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
+              <p className="text-sm text-secondary-foreground">Active sessions</p>
+              <Badge variant="muted">{list.value.sessions.length} active</Badge>
+            </div>
+            <SessionList sessions={list.value.sessions} label="Sessions" />
+          </Card>
+        )}
+      </Section>
+
+      <Section title="Machine changes" description="Machines added or re-keyed in the last 90 days.">
+        {list.state === 'loading' && <Loading label="Loading machine changes" />}
+        {list.state === 'error' && (
+          <p className="text-sm text-muted-foreground">Not shown: the list could not be read.</p>
+        )}
+        {list.state === 'ok' && (
+          <MachineChanges
+            changes={list.value.machine_changes ?? []}
+            more={list.value.machine_changes_more === true}
+          />
+        )}
+      </Section>
+
+      {relay !== null && (
+        <Section title="Relay usage" description="Traffic relayed when a direct connection is not possible.">
+          <Card className="p-5">
+            <RelayUsage usage={relay} />
+          </Card>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+/** The whole history: dismissing the banner hides none of it. The CP gives
+ * the newest 50; `more` says there were others. */
+function MachineChanges({ changes, more }: { changes: MachineNotice[]; more: boolean }) {
+  return (
+    <>
+      {changes.length === 0 ? (
+        <p className="text-sm text-muted-foreground">None.</p>
+      ) : (
+        <Card>
+          <MachineChangeList changes={changes} label="Machine changes" />
+        </Card>
+      )}
+      {more && <p className="text-xs text-muted-foreground">The {changes.length} most recent.</p>}
+      <p className="text-xs text-muted-foreground">{NOT_YOU}</p>
+    </>
+  );
+}

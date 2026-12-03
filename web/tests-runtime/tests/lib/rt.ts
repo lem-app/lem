@@ -129,19 +129,68 @@ export async function setGlobalHooks(hooks: string[]): Promise<void> {
   expect(r.status).toBe(204);
 }
 
+/** The card button that opens a resource: "Resume <label>" (terminal) or
+ * "Open <label>" (app), on its machine page. */
+export function openButton(page: Page, r: Res) {
+  const terminal = r.id.startsWith('trm_');
+  return page
+    .getByRole('list', { name: terminal ? 'Terminals' : 'Apps' })
+    .getByRole('button', { name: `${terminal ? 'Resume' : 'Open'} ${r.label}`, exact: true });
+}
+
+/** Goes to the resource's machine page and presses its open button; returns at once. */
+export async function openFromMachine(page: Page, r: Res): Promise<void> {
+  await go(page, `/machines/${r.machine}`);
+  await openButton(page, r).click();
+}
+
+/** The workspace: the tab strip, the panes and their frames. */
+export function workspace(page: Page) {
+  return page.getByRole('region', { name: 'Workspace' });
+}
+
 /** Opens a resource from its machine page; resolves once the tab says connected. */
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
-  await go(page, `/machines/${r.machine}`);
-  const list = page.getByRole('list', { name: r.id.startsWith('trm_') ? 'Terminals' : 'Apps' });
-  await list.getByRole('listitem').filter({ hasText: r.label }).getByRole('button', { name: 'Open' }).click();
+  await openFromMachine(page, r);
   await expect(page).toHaveURL(`${D}/workspace`);
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   } catch (e) {
-    const bar = await page.getByRole('region', { name: 'Workspace' }).innerText().catch(() => '');
+    const bar = await workspace(page).innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nworkspace says: ${bar}`);
   }
+}
+
+/** The connection dialog of r's pane (its pane head's "Connection: <label>"). */
+export async function openConnection(page: Page, r: Res) {
+  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connection' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Reconnects r through the relay only (the connection dialog's "Relay only"). */
+export async function relayOnly(page: Page, r: Res): Promise<void> {
+  const dialog = await openConnection(page, r);
+  await dialog.getByRole('button', { name: 'Relay only', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Reconnects r with the transport it has (the connection dialog's "Reconnect (n)"). */
+export async function reconnect(page: Page, r: Res): Promise<void> {
+  const dialog = await openConnection(page, r);
+  await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** The workspace's layout, by its layout button, which cycles single, split, stack. */
+export async function setLayout(page: Page, layout: 'single' | 'split' | 'stack'): Promise<void> {
+  const wb = workspace(page);
+  for (let i = 0; i < 3 && (await wb.getAttribute('data-layout')) !== layout; i++) {
+    await wb.getByRole('button', { name: /\(layout now: / }).click();
+  }
+  await expect(wb).toHaveAttribute('data-layout', layout);
 }
 
 /** In-app navigation: a page load would drop the open frames. */

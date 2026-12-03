@@ -18,6 +18,7 @@ import type { Api } from '@/api/client';
 import type { Signaling } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
+import type { NoticesStore } from '@/lib/notices';
 import type { Workspace } from '@/runtime/workspace';
 
 export interface Lem {
@@ -26,6 +27,8 @@ export interface Lem {
   signaling: Signaling;
   session: MeResponse;
   workspace: Workspace;
+  /** The undismissed machine notices, shared by the banner and the top bar. */
+  machineNotices: NoticesStore;
   signOut: () => void;
   /** Revokes every session of the user, then signs this tab out (ADR-0007 §3.4). */
   signOutEverywhere: () => Promise<void>;

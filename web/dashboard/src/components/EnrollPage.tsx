@@ -24,10 +24,11 @@
  * The page starts with the command that installs Lem, shown before any
  * step-up, since a code comes only after it has run. After the approval it
  * waits for the machine to join (the person types yes there) by polling the
- * machine list.
+ * machine list. Once it has joined: what next, a terminal or an app on it.
  */
 
 import {
+  AppWindow,
   Check,
   CircleCheck,
   Fingerprint,
@@ -35,7 +36,9 @@ import {
   LoaderCircle,
   ShieldAlert,
   ShieldCheck,
+  SquareTerminal,
   UserRound,
+  type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
@@ -43,8 +46,10 @@ import { normaliseUserCode, ProblemError, stepUpUrl, type Api } from '@/api/clie
 import type { EnrollmentLookupResponse, MachineSummary } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { CommandBox, Eyebrow, MacNote } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, Input, Label, Select } from '@/components/ui/card';
+import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 
@@ -207,7 +212,7 @@ export function EnrollPage() {
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Add a machine</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Connect a machine</h1>
           <p className="text-sm text-muted-foreground">
             Run Lem on the new machine, then approve it here so you can reach it from this browser.
           </p>
@@ -406,7 +411,8 @@ function RunLem({ command }: { command: string | null }) {
   );
 }
 
-/** After the approval: the last step on the machine, then the machine. */
+/** After the approval: the last step on the machine, then the machine and
+ * what to do on it. */
 function Done({ alias, join }: { alias: string; join: JoinState }) {
   const name = alias === '' ? 'the machine' : alias;
   return (
@@ -430,12 +436,15 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
         </div>
       )}
       {join.name === 'connected' && (
-        <div className="flex flex-col gap-1">
-          <p className="text-lg font-semibold">Connected</p>
-          <p role="status" className="text-sm text-secondary-foreground">
-            {join.machine.alias} has joined and is online.
-          </p>
-        </div>
+        <>
+          <div className="flex flex-col gap-1">
+            <p className="text-lg font-semibold">Connected</p>
+            <p role="status" className="text-sm text-secondary-foreground">
+              {join.machine.alias} has joined and is online.
+            </p>
+          </div>
+          <WhatNext machine={join.machine} />
+        </>
       )}
       {join.name === 'timeout' && (
         <div className="flex flex-col gap-1">
@@ -446,17 +455,67 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
           <p className="text-xs text-muted-foreground">It shows in your machines once it has joined.</p>
         </div>
       )}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row">
-        <Button variant="outline" onClick={() => navigate('/')}>
-          Back to machines
+      <div className="flex flex-col-reverse gap-2 self-stretch sm:flex-row sm:justify-center">
+        <Button variant="outline" onClick={() => navigate('/machines')}>
+          View machines
         </Button>
         {join.name === 'connected' && (
-          <Button onClick={() => navigate(`/machines/${encodeURIComponent(join.machine.machine_id)}`)}>
+          <Button
+            variant="outline"
+            onClick={() => navigate(`/machines/${encodeURIComponent(join.machine.machine_id)}`)}
+          >
             Open machine
           </Button>
         )}
       </div>
     </div>
+  );
+}
+
+/** The machine has joined: a terminal or an app on it, in the dialogs
+ * preset to it. The shared inventory is read first if it does not have the
+ * machine online yet, so the dialog can offer it. */
+function WhatNext({ machine }: { machine: MachineSummary }) {
+  const dialogs = useDialogs();
+  const inv = useInventory();
+  const [busy, setBusy] = useState<'terminal' | 'app' | null>(null);
+  const open = async (kind: 'terminal' | 'app') => {
+    setBusy(kind);
+    if (inv.machine(machine.machine_id)?.online !== true) await inv.reload();
+    setBusy(null);
+    dialogs.open({ kind, machineId: machine.machine_id });
+  };
+  const choice = (kind: 'terminal' | 'app', Icon: LucideIcon, label: string, line: string) => (
+    <Button
+      variant="outline"
+      className="h-auto justify-start gap-3 whitespace-normal p-3.5 text-left"
+      disabled={busy !== null}
+      onClick={() => void open(kind)}
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-subtle"
+      >
+        {busy === kind ? <LoaderCircle className="animate-spin" /> : <Icon />}
+      </span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span>{label}</span>
+        <span className="text-xs font-normal text-muted-foreground" aria-hidden="true">
+          {line}
+        </span>
+      </span>
+    </Button>
+  );
+  return (
+    <section className="flex flex-col gap-2.5 self-stretch text-left" aria-labelledby="what-next">
+      <h2 id="what-next" className="text-sm font-medium">
+        What next?
+      </h2>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {choice('terminal', SquareTerminal, 'Open a terminal', 'A shell on this machine.')}
+        {choice('app', AppWindow, 'Connect a running app', 'A web app already listening on it.')}
+      </div>
+    </section>
   );
 }
 
@@ -469,7 +528,9 @@ function Point({ children }: { children: ReactNode }) {
   );
 }
 
-const STEPS = ['Get a code', 'Check and approve', 'Type yes on the machine'] as const;
+/** The flow's steps: 0 the command and the code (and the step-up before
+ * it), 1 checking and approving, 2 the yes on the machine; 3 is all done. */
+const STEPS = ['Get a code', 'Verify', 'Confirm on the machine'] as const;
 
 function Steps({ current }: { current: number }) {
   return (

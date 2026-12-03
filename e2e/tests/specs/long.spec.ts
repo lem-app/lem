@@ -26,7 +26,7 @@
 // assertions hold over both at once, only shorter.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { FULL, contentFrame, download, machineId, open, publishApp, signIn, sseUntil, tab } from '../lib/lem.ts';
+import { FULL, contentFrame, download, machineId, open, connectApp, signIn, sseUntil, tab } from '../lib/lem.ts';
 
 const SEED = 0x0181;
 const TICKS = FULL ? 600 : 90;
@@ -36,7 +36,7 @@ test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, 
   test.setTimeout(20 * 60_000);
   test.info().annotations.push({ type: 'O-18 stream', description: `${TICKS} s${FULL ? '' : ' (short run: E2E_FULL=1 for 600 s)'}` });
   await signIn(page);
-  const app = await publishApp(page, await machineId(page, 'b'));
+  const app = await connectApp(page, await machineId(page, 'b'));
   await open(page, app);
   await expect(tab(page, app)).toHaveAttribute('data-path', 'direct', { timeout: 30_000 });
   const f = await contentFrame(page, app);
@@ -61,7 +61,7 @@ test('O-19: two tabs on one app; one closed mid-download, the other carries on',
   test.setTimeout(10 * 60_000);
   const t1 = await context.newPage();
   await signIn(t1);
-  const app = await publishApp(t1, await machineId(t1, 'a'));
+  const app = await connectApp(t1, await machineId(t1, 'a'));
   await open(t1, app);
   const f1 = await contentFrame(t1, app);
   const t2 = await context.newPage();

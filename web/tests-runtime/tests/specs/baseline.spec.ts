@@ -17,7 +17,7 @@
 // in their own frames, direct and relay-only, sign out.
 
 import { expect, test } from '@playwright/test';
-import { D, RES, contentFrame, cpState, hostLog, open, originOf, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { D, RES, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 // Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
@@ -82,7 +82,7 @@ test('an app: documents, cookies in the jar, WebSocket with subprotocol', async 
 test('relay only: the path is the relay, and only relay candidates leave the browser', async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
-  await page.getByRole('button', { name: 'Relay only' }).click();
+  await relayOnly(page, RES.termA);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
   const conn = (await cpState()).connections.filter((c) => c.resource === RES.termA.id).at(-1);
   expect(conn?.transport).toBe('relay');

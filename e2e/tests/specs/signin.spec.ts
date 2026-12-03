@@ -72,7 +72,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   const pa = await alice.newPage();
   await signIn(pa, 'alice');
 
-  await p1.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Sign-ins' }).click();
+  await p1.getByRole('link', { name: 'Settings & security' }).click();
   const list = p1.getByRole('list', { name: 'Sessions' });
   // Both of this test's sessions are listed (another spec may have left
   // more of bob's: the count is not asserted, so the order does not matter).

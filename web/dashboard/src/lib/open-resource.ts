@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import type { InventoryItem, MachineSummary } from '@/api/types';
+import { navigate } from '@/lib/router';
+import type { Workspace } from '@/runtime/workspace';
+
+/** A resource can be opened: a running terminal, a published app. */
+export function canOpen(item: InventoryItem): boolean {
+  return 'state' in item ? item.state === 'running' : item.published;
+}
+
+/**
+ * Opens a resource in the workspace (a new tab, or its tab) and goes there.
+ * An open given up because this sign-in ended meanwhile is no error.
+ */
+export function openInWorkspace(
+  workspace: Pick<Workspace, 'open'>,
+  machine: Pick<MachineSummary, 'machine_id' | 'alias'>,
+  item: InventoryItem,
+): Promise<void> {
+  return workspace.open(machine.machine_id, machine.alias, item).then(
+    () => navigate('/workspace'),
+    (e: unknown) => {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+    },
+  );
+}

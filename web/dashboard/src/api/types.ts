@@ -218,6 +218,7 @@ export type ProblemCode =
   | 'rate_limited'
   | 'internal'
   | 'unavailable'
+  | 'not_reported'
   | 'relay_exhausted'
   | 'authorization_pending'
   | 'slow_down'

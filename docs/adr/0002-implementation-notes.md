@@ -777,7 +777,7 @@ or the contract are silent; **flagged** ones change or add to them.
   the contract **(contract gap)**.
 - **L36. TURN.** coturn REST credentials, username `<expiry>:<cid>`, default 10 minutes, at most an
   hour (the harness caps 600 s), minted only in `POST /v1/connections` after the permit, the same
-  servers to both ends; 60 mints per user and 120 per machine per 10 minutes. `relay` without a
+  servers to both ends; 90 mints per user and 120 per machine per 10 minutes. `relay` without a
   configured relay is refused (`unavailable`) rather than silently direct. **Open:** see the item at
   the top of this file.
 - **L37. Serving.** Label hosts must match the Host regex exactly and carry the configured origin

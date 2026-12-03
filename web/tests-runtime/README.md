@@ -11,6 +11,7 @@ RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every e
 scripts/runtime-mutations.sh                             # each control removed: its spec must fail
 scripts/runtime-e2e.sh --project=chromium -g O-08
 RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08   # must fail
+RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never

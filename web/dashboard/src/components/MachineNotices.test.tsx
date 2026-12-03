@@ -17,82 +17,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
-import type { MachineNotice, MeResponse, SessionListResponse } from '@/api/types';
-import { MachineNotices, REFRESH_MS, noticeSummary, noticeText } from './MachineNotices';
-import { SessionsPage } from './SessionsPage';
-
-const NOW = Date.now();
-
-const LIST: SessionListResponse = {
-  provider: 'GitHub',
-  sessions: [
-    {
-      session_id: 'sd_AAAAAAAAAAAAAAAAAAAA',
-      signed_in_at: NOW - 60_000,
-      network: '203.0.113.0/24',
-      current: false,
-    },
-    {
-      session_id: 'sd_BBBBBBBBBBBBBBBBBBBB',
-      signed_in_at: NOW - 3_600_000,
-      agent: 'Firefox on Linux',
-      current: true,
-    },
-  ],
-};
-
-function renderWith(signOutEverywhere: () => Promise<void>) {
-  const lem = { api: { sessions: async () => LIST } as unknown as Api, signOutEverywhere } as unknown as Lem;
-  return render(
-    <LemContext.Provider value={lem}>
-      <SessionsPage />
-    </LemContext.Provider>,
-  );
-}
+import type { MachineNotice, MeResponse } from '@/api/types';
+import { NoticesStore, REFRESH_MS } from '@/lib/notices';
+import { MachineNotices, noticeSummary, noticeText } from './MachineNotices';
 
 afterEach(cleanup);
-
-describe('recent sign-ins (ADR-0007 §3.4)', () => {
-  it('lists every live session by its public ID, marks this one, and offers no per-session sign-out', async () => {
-    renderWith(async () => {});
-    const list = await screen.findByRole('list', { name: 'Sessions' });
-    const items = within(list).getAllByRole('listitem');
-    expect(items).toHaveLength(2);
-    expect(items[0]?.textContent).toMatch(/Unknown browser, from 203\.0\.113\.0\/24/);
-    expect(items[0]?.textContent).toContain('sd_AAAAAAAAAAAAAAAAAAAA');
-    expect(within(items[0] as HTMLElement).queryByText('This session')).toBeNull();
-    expect(items[1]?.textContent).toMatch(/Firefox on Linux, from an unknown network/);
-    expect(within(items[1] as HTMLElement).getByText('This session')).toBeTruthy();
-    expect(within(list).queryAllByRole('button')).toHaveLength(0);
-    expect(screen.getByText('Signed in with GitHub.')).toBeTruthy();
-  });
-
-  it('signs out everywhere only after it is confirmed, and says why it failed', async () => {
-    const calls: string[] = [];
-    renderWith(async () => {
-      calls.push('everywhere');
-      throw new Error('Sign out everywhere failed: 500');
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }));
-    expect(calls).toEqual([]);
-    const dialog = screen.getByRole('alertdialog', { name: 'Sign out everywhere' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out of every session' }));
-    await waitFor(() => expect(calls).toEqual(['everywhere']));
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('failed: 500'));
-  });
-
-  it('logoutAll posts an empty body to /auth/logout-all and expects 204', async () => {
-    const seen: { url: string; init?: RequestInit }[] = [];
-    const api = new HttpApi(async (url, init) => {
-      seen.push({ url, init });
-      return new Response(null, { status: 204 });
-    });
-    await api.logoutAll();
-    expect(seen[0]?.url).toBe('/auth/logout-all');
-    expect(seen[0]?.init?.method).toBe('POST');
-    expect(seen[0]?.init?.body).toBeUndefined();
-  });
-});
 
 describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
   const at = Date.UTC(2026, 10, 28, 12, 0);
@@ -111,10 +40,11 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
     api: { ackNotices?: (seq: number) => Promise<void>; me?: () => Promise<MeResponse | null> } = {},
     more = false,
   ) {
-    const lem = { api: { ackNotices: async () => {}, ...api } as unknown as Api } as unknown as Lem;
+    const full = { ackNotices: async () => {}, me: async () => null, ...api } as unknown as Api;
+    const lem = { api: full, machineNotices: new NoticesStore(full, { notices, more }) } as unknown as Lem;
     return render(
       <LemContext.Provider value={lem}>
-        <MachineNotices notices={notices} more={more} />
+        <MachineNotices />
       </LemContext.Provider>,
     );
   }
@@ -168,11 +98,11 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
     );
   });
 
-  it('Review opens the sign-ins page', () => {
+  it('Review opens Settings & security', () => {
     history.replaceState(null, '', '/');
     banner([REKEYED]);
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    expect(location.pathname).toBe('/sessions');
+    expect(location.pathname).toBe('/settings');
   });
 
   it('is absent when there is nothing to show', () => {
@@ -238,24 +168,6 @@ describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
       expect(calls).toHaveLength(0);
       hidden.mockRestore();
     });
-  });
-
-  it('the sign-ins page lists every machine change, dismissed or not', async () => {
-    const lem = {
-      api: {
-        sessions: async () => ({ ...LIST, machine_changes: [REKEYED, ADDED], machine_changes_more: true }),
-      } as unknown as Api,
-    } as unknown as Lem;
-    render(
-      <LemContext.Provider value={lem}>
-        <SessionsPage />
-      </LemContext.Provider>,
-    );
-    const items = within(await screen.findByRole('list', { name: 'Machine changes' })).getAllByRole(
-      'listitem',
-    );
-    expect(items.map((i) => i.textContent)).toEqual([noticeText(REKEYED), noticeText(ADDED)]);
-    expect(screen.getByText('The 2 most recent.')).toBeTruthy();
   });
 
   it('ackNotices posts notice.ack.request to /v1/notices/ack and expects 204', async () => {

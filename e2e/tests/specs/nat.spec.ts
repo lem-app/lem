@@ -29,41 +29,26 @@
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
+  D,
   MACHINES,
   ask,
   createTerminal,
   machineId,
   machines,
-  open,
   relayHandle,
   relayHeld,
   relayIdle,
+  relayOnly,
   resourceFrame,
   signIn,
   tab,
   typeIn,
-  type Res,
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
 /** How long an 'auto' tab may take to open on a machine only the relay
  * reaches: the fallback's 15 s, and the relay-only attempt. */
 const AUTO_OPEN_MS = 25_000;
-
-/** Opens t from its machine page and returns how long the tab took to say
- * open, and over which path; fails after limitMs with what the workspace said. */
-async function timeToOpen(page: Page, t: Res, limitMs: number): Promise<{ ms: number; path: string | null }> {
-  const start = Date.now();
-  await open(page, t, { expectOpen: false });
-  try {
-    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: limitMs });
-  } catch (e) {
-    const status = await tab(page, t).getAttribute('data-status').catch(() => null);
-    const bar = await page.getByRole('region', { name: 'Workspace' }).innerText().catch(() => '');
-    throw new Error(`${(e as Error).message}\nafter ${Date.now() - start} ms the tab is ${status}; the workspace says: ${bar}`);
-  }
-  return { ms: Date.now() - start, path: await tab(page, t).getAttribute('data-path') };
-}
 
 /** Machine c's UDP out again, only once the page is gone and the user's
  * allocations given back: an Allocate the machine's turn: client was still
@@ -99,9 +84,18 @@ for (const udp of ['open', 'blocked'] as const) {
     const m = await onlineC(page);
     if (udp === 'blocked') await ask('udp-block c');
     try {
-      const t = await createTerminal(page, m);
-      const { ms, path } = await timeToOpen(page, t, AUTO_OPEN_MS);
+      // Creating it opens its tab ('auto'), timed from when the tab is in
+      // the workspace: an open of its own would cost the lane a second
+      // permit and TURN credential (see created() in lib/lem.ts).
+      const making = createTerminal(page, m);
+      making.catch(() => {});
+      await expect(page).toHaveURL(`${D}/workspace`, { timeout: 45_000 });
+      const start = Date.now();
+      const t = await making;
+      const ms = Date.now() - start;
+      const path = await tab(page, t).getAttribute('data-path');
       console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
+      expect(ms, `the auto tab opened within ${AUTO_OPEN_MS} ms`).toBeLessThanOrEqual(AUTO_OPEN_MS);
       expect(path, 'no direct path exists to machine c').toBe('relay');
       await tab(page, t).getByRole('button').first().click();
       await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
@@ -120,10 +114,10 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
   const m = await onlineC(page);
   await ask('udp-block c');
   try {
-    const t = await createTerminal(page, m);
-    await open(page, t, { expectOpen: false });
+    // Relay only at once, as the 'auto' open creating it starts.
+    const t = await createTerminal(page, m, undefined, { wait: false });
     const start = Date.now();
-    await page.getByRole('button', { name: 'Relay only' }).click();
+    await relayOnly(page, t);
     await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
     console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);

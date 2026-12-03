@@ -16,17 +16,18 @@
 import type { RelayUsageResponse } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
 import { Alert } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
 
 const GB = 1_000_000_000;
 
 /** Bytes as GB with one decimal, or none when whole: "3.2", "20". */
-function gb(n: number): string {
+export function gb(n: number): string {
   const v = Math.floor((n / GB) * 10) / 10;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
 
 /** The UTC day a month starts: "1 December". */
-function day(ms: number): string {
+export function resetDay(ms: number): string {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(ms);
 }
 
@@ -34,26 +35,51 @@ function day(ms: number): string {
 export function relayUsageText(u: RelayUsageResponse): { text: string; exhausted: boolean } {
   if (u.used >= u.allowance)
     return {
-      text: `Direct only: relay allowance used up. It resets ${day(u.resets_at)}.`,
+      text: `Direct only: relay allowance used up. It resets ${resetDay(u.resets_at)}.`,
       exhausted: true,
     };
   return {
-    text: `Relay this month: ${gb(u.used)} of ${gb(u.allowance)} GB, resets ${day(u.resets_at)}`,
+    text: `Relay this month: ${gb(u.used)} of ${gb(u.allowance)} GB, resets ${resetDay(u.resets_at)}`,
     exhausted: false,
   };
 }
 
-/** This month's relay usage; nothing when the deployment sets no
- * allowance, or the usage cannot be read. */
-export function RelayUsage() {
+/** This month's relay usage, or null when the deployment sets no
+ * allowance, or while it loads, or when it cannot be read. */
+export function useRelayUsage(): RelayUsageResponse | null {
   const { api } = useLem();
   const [u] = useLoad(() => api.relayUsage(), 'relay-usage');
-  if (u.state !== 'ok' || u.value === null) return null;
-  const { text, exhausted } = relayUsageText(u.value);
-  if (exhausted) return <Alert variant="warning">{text}</Alert>;
+  return u.state === 'ok' ? u.value : null;
+}
+
+/** The used part of the allowance as a bar, read out as "3.2 of 20 GB". */
+export function RelayBar({ usage, className }: { usage: RelayUsageResponse; className?: string }) {
   return (
-    <p className="text-xs text-muted-foreground" aria-label="Relay usage">
-      {text}
-    </p>
+    <Progress
+      value={usage.used}
+      max={usage.allowance}
+      tone={usage.used >= usage.allowance ? 'warning' : 'default'}
+      aria-label="Relay allowance used"
+      aria-valuetext={`${gb(usage.used)} of ${gb(usage.allowance)} GB`}
+      className={className}
+    />
+  );
+}
+
+/** The allowance as a sentence and a bar (Settings & security); a warning
+ * when it is used up. */
+export function RelayUsage({ usage }: { usage: RelayUsageResponse }) {
+  const { text, exhausted } = relayUsageText(usage);
+  return (
+    <div className="flex flex-col gap-3">
+      {exhausted ? (
+        <Alert variant="warning">{text}</Alert>
+      ) : (
+        <p className="text-sm text-secondary-foreground" data-testid="relay-usage">
+          {text}.
+        </p>
+      )}
+      <RelayBar usage={usage} />
+    </div>
   );
 }

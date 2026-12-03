@@ -17,20 +17,31 @@ import { useSyncExternalStore } from 'react';
 
 /** The dashboard's routes. The control plane serves index.html for each. */
 export type Route =
+  | { name: 'home' }
+  | { name: 'apps' }
+  | { name: 'terminals' }
+  | { name: 'workspace' }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
   | { name: 'enroll' }
-  | { name: 'workspace' }
-  | { name: 'sessions' }
+  | { name: 'settings' }
   | { name: 'not-found' };
+
+const PAGES: Readonly<Record<string, Route>> = {
+  '/': { name: 'home' },
+  '/apps': { name: 'apps' },
+  '/terminals': { name: 'terminals' },
+  '/workspace': { name: 'workspace' },
+  '/machines': { name: 'machines' },
+  '/enroll': { name: 'enroll' },
+  '/settings': { name: 'settings' },
+};
 
 const MACHINE_RE = /^\/machines\/([\x21-\x2e\x30-\x7e]{1,255})$/;
 
 export function parseRoute(path: string): Route {
-  if (path === '/' || path === '/machines') return { name: 'machines' };
-  if (path === '/enroll') return { name: 'enroll' };
-  if (path === '/workspace') return { name: 'workspace' };
-  if (path === '/sessions') return { name: 'sessions' };
+  const page = PAGES[path];
+  if (page !== undefined) return page;
   const m = MACHINE_RE.exec(path);
   if (m?.[1] !== undefined) {
     try {
@@ -40,6 +51,11 @@ export function parseRoute(path: string): Route {
     }
   }
   return { name: 'not-found' };
+}
+
+/** A machine's page. */
+export function machinePath(machineId: string): string {
+  return `/machines/${encodeURIComponent(machineId)}`;
 }
 
 const listeners = new Set<() => void>();
@@ -52,13 +68,16 @@ const subscribe = (fn: () => void): (() => void) => {
   };
 };
 
+const notify = (): void => {
+  for (const fn of listeners) fn();
+};
+
 export function navigate(path: string): void {
   if (path === location.pathname) return;
   history.pushState(null, '', path);
-  for (const fn of listeners) fn();
+  notify();
 }
 
 export function useRoute(): Route {
-  const path = useSyncExternalStore(subscribe, () => location.pathname);
-  return parseRoute(path);
+  return parseRoute(useSyncExternalStore(subscribe, () => location.pathname));
 }
