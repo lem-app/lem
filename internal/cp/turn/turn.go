@@ -59,7 +59,7 @@ import (
 
 // Limits on mints (this implementation's numbers; the ADRs give none).
 const (
-	MintsPerUser    = 60 // per MintWindow
+	MintsPerUser    = 90 // per MintWindow; creating a resource opens it, so each creation costs one
 	MintsPerMachine = 120
 	MintWindow      = 10 * time.Minute
 )
