@@ -23,6 +23,11 @@
  * (copy_ask, which carries no text and grants nothing); it learns the
  * decision from init's copy and copy messages, which it takes from its
  * parent at the dashboard's origin only.
+ *
+ * The key holds 'allow', or 'asked' once a frame here has asked for the
+ * machine: the machine's page shows the setting only then (a program copy
+ * reaches a frame only where the engine lets one out; until one has, the
+ * setting would promise nothing).
  */
 
 export const COPY_KEY = 'lem.workspace.copy.v1.';
@@ -45,7 +50,8 @@ export class ProgramCopy {
   private readonly listeners = new Set<(machineId: string | null) => void>();
   /** A decision (or a frame to be told it again): the connections. */
   private readonly deciders = new Set<(machineId: string | null) => void>();
-  /** Where the browser keeps no storage: this page's decisions. */
+  /** Where the browser keeps no storage: this page's decisions (a key:
+   * the machine was asked for). */
   private readonly memo = new Map<string, boolean>();
   private readonly onStorage: (e: StorageEvent) => void;
 
@@ -56,7 +62,10 @@ export class ProgramCopy {
     this.onStorage = (e: StorageEvent) => {
       const prefix = copyKey(userId, '');
       if (e.key === null) this.decided(null);
-      else if (e.key.startsWith(prefix)) this.decided(e.key.slice(prefix.length));
+      else if (!e.key.startsWith(prefix)) return;
+      else if ((e.oldValue === 'allow') !== (e.newValue === 'allow'))
+        this.decided(e.key.slice(prefix.length));
+      else this.changed(e.key.slice(prefix.length));
     };
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage);
   }
@@ -71,6 +80,17 @@ export class ProgramCopy {
     return this.memo.get(machineId) ?? false;
   }
 
+  /** Whether a frame here has asked for the machine (or it is allowed):
+   * whether its page shows the setting. */
+  asked(machineId: string): boolean {
+    try {
+      if ((this.store?.getItem(copyKey(this.userId, machineId)) ?? null) !== null) return true;
+    } catch {
+      // Storage refused: this page's.
+    }
+    return this.memo.has(machineId);
+  }
+
   /** Whether this pane shows the question. */
   asking(c: CopyAsker): boolean {
     return this.asks.has(c);
@@ -80,6 +100,7 @@ export class ProgramCopy {
    * shown, unless the machine is allowed already (the frame is told again)
    * or Not now was chosen in this page (the frame is told no again). */
   ask(c: CopyAsker): void {
+    if (!this.asked(c.machineId)) this.mark(c.machineId, false);
     if (this.allowed(c.machineId) || this.dismissed.has(c.machineId)) {
       this.decided(c.machineId);
       return;
@@ -104,13 +125,7 @@ export class ProgramCopy {
 
   /** The machine's page: Allowed or Ask. */
   set(machineId: string, allowed: boolean): void {
-    this.memo.set(machineId, allowed);
-    try {
-      if (allowed) this.store?.setItem(copyKey(this.userId, machineId), 'allow');
-      else this.store?.removeItem(copyKey(this.userId, machineId));
-    } catch {
-      // Not kept: this page still follows it (memo).
-    }
+    this.mark(machineId, allowed);
     if (allowed) this.dismissed.delete(machineId);
     this.drop(machineId);
     this.decided(machineId);
@@ -139,6 +154,16 @@ export class ProgramCopy {
     this.asks.clear();
     this.listeners.clear();
     this.deciders.clear();
+  }
+
+  /** Kept: 'allow', or 'asked' (Ask). */
+  private mark(machineId: string, allowed: boolean): void {
+    this.memo.set(machineId, allowed);
+    try {
+      this.store?.setItem(copyKey(this.userId, machineId), allowed ? 'allow' : 'asked');
+    } catch {
+      // Not kept: this page still follows it (memo).
+    }
   }
 
   private drop(machineId: string): void {

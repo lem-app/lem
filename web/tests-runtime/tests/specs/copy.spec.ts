@@ -93,15 +93,34 @@ const ask = (page: Page) => page.getByTestId('copy-ask');
 const note = (f: Frame) => f.locator('.lem-note');
 const COPIED = 'Copied by a program in this terminal';
 
-/** Allows termA's machine on its page (the setting), then opens the terminal. */
+/** The decisions this browser keeps: only 'allow' grants. */
+const allows = (page: Page) =>
+  page.evaluate(() => Object.entries(localStorage).filter(([k, v]) => k.startsWith('lem.workspace.copy') && v === 'allow'));
+
+/** Opens the terminal; a program in it asks once (Not now), so the machine's
+ * page shows the setting; allows the machine there; back to the terminal. */
 async function allowed(page: Page): Promise<Frame> {
   await signIn(page);
+  const f = await shell(page);
+  await run(page, f, 'copy', 'copy done');
+  await ask(page).getByRole('button', { name: 'Not now' }).click();
+  await expect(ask(page)).toBeHidden();
   await go(page, `/machines/${RES.termA.machine}`);
   const setting = page.getByRole('region', { name: 'Program copy' });
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Ask");
   await setting.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Allowed");
-  return shell(page);
+  await go(page, '/workspace');
+  await expect(f.locator('.xterm-rows')).toContainText('copy done');
+  // The keys go to the terminal again (a click as the workspace comes back
+  // can land before it takes focus).
+  await expect
+    .poll(async () => {
+      await f.locator('.xterm').click();
+      return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+    })
+    .toBe(true);
+  return f;
 }
 
 /** What this browser did with one honoured write: written (and the note
@@ -142,7 +161,19 @@ test('[secure] without the machine allowed a program writes nothing, and the das
   await page.waitForTimeout(500);
   await expect(ask(page)).toBeHidden();
   expect((await spied(f)).writes).toEqual([]);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.copy')))).toEqual([]);
+  expect(await allows(page)).toEqual([]);
+});
+
+test('the machine page shows no program-copy setting until a program in a terminal there has asked in this browser', async ({ page }) => {
+  await signIn(page);
+  await go(page, `/machines/${RES.termA.machine}`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting that promises nothing').toHaveCount(0);
+  const f = await shell(page);
+  await run(page, f, 'copy', 'copy done');
+  await expect(ask(page)).toBeVisible();
+  await go(page, `/machines/${RES.termA.machine}`);
+  await expect(page.getByRole('region', { name: 'Program copy' })).toContainText("Programs can copy to this device's clipboard: Ask");
 });
 
 test('Allow for this machine writes the copy that asked; later copies write at once, and each says so', async ({ page, browserName }) => {
@@ -265,13 +296,48 @@ test('[secure] the question cannot be clicked by timing: its buttons take nothin
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForTimeout(200);
   await expect(ask(page), `${SECURE} a click on the question as it appeared answered it`).toBeVisible();
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.copy'))), `${SECURE} a timed click allowed the machine`).toEqual([]);
+  expect(await allows(page), `${SECURE} a timed click allowed the machine`).toEqual([]);
   expect((await spied(f)).writes, `${SECURE} a timed click let the copy through`).toEqual([]);
+  // "Keep clicking here": clicks on Allow's place every 300 ms, past the
+  // 800 ms from the bar appearing; each starts the wait again.
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(300);
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  }
+  await page.waitForTimeout(200);
+  await expect(ask(page), `${SECURE} a click in a run of clicks answered the question`).toBeVisible();
+  expect(await allows(page), `${SECURE} a click in a run of clicks allowed the machine`).toEqual([]);
+  expect((await spied(f)).writes, `${SECURE} a click in a run of clicks let the copy through`).toEqual([]);
   // Then, a deliberate click: the answer.
   await page.waitForTimeout(900);
   await allow.click();
   await expect(ask(page)).toBeHidden();
   await expect.poll(async () => (await spied(f)).writes.map((w) => w.text)).toEqual(['copied by a program']);
+});
+
+test('[secure] Ask first while a copy waits out the 250 ms between writes: it is not written', async ({ page, browserName }) => {
+  test.skip(browserName === 'firefox', 'the dashboard message is made in the frame; Firefox\'s MessageEvent takes no cross-origin parent as its source');
+  const f = await allowed(page);
+  const origin = new URL(page.url()).origin;
+  // The dashboard's Ask first (its copy message, as the frame takes it from
+  // its parent) arrives as the first write goes: inside the 250 ms the
+  // second then waits.
+  await f.evaluate((origin) => {
+    const clip = navigator.clipboard;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      if (t === 'first copy') {
+        window.dispatchEvent(new MessageEvent('message', { data: { v: 1, t: 'copy', allow: false }, origin, source: window.parent }));
+      }
+      return write(t);
+    };
+  }, origin);
+  await page.waitForTimeout(300);
+  const n = (await spied(f)).writes.length;
+  await run(page, f, 'copy2', 'copy2 done');
+  await expect.poll(async () => (await spied(f)).writes.slice(n).map((w) => w.text)).toEqual(['first copy']);
+  await page.waitForTimeout(600);
+  expect((await spied(f)).writes.slice(n).map((w) => w.text), `${SECURE} a held copy was written after Ask first`).toEqual(['first copy']);
 });
 
 test('[secure] Allow writes the copy that asked, never one that came while asking', async ({ page }) => {

@@ -16,7 +16,9 @@
 /**
  * A machine's page: whether programs on it may copy to this device's
  * clipboard (runtime/program-copy.ts), to review and change. This browser's
- * decision, so it says so.
+ * decision, so it says so. Shown only once a terminal frame here has asked
+ * for the machine (or it is allowed): until then no program copy has
+ * reached this browser from it, and the setting would promise nothing.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -27,6 +29,8 @@ export function ProgramCopySetting({ machineId }: { machineId: string }) {
   const { workspace } = useLem();
   const copy = workspace.copy;
   const allowed = useSyncExternalStore(copy.subscribe, () => copy.allowed(machineId));
+  const asked = useSyncExternalStore(copy.subscribe, () => copy.asked(machineId));
+  if (!asked) return null;
   return (
     <section
       aria-label="Program copy"

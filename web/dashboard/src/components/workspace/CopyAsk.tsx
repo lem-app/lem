@@ -19,11 +19,14 @@
  * draw, click or answer it. Allow hands the frame the keys first, so the
  * copy that asked can go on.
  *
- * A program can still time a lure: "double-click here" drawn where Allow
- * will appear, the first click (input) making it ask, the second landing on
- * Allow. So the buttons take nothing for ARM_MS after the bar appears, and
- * a click counts only when its press began on that button after that (a
- * press held from before the bar, released on it, does not).
+ * A program can still time a lure: "double-click here", or "keep clicking
+ * here", drawn where Allow will appear, a click (input) making it ask, a
+ * later one landing on Allow. So the buttons take nothing until ARM_MS
+ * after the later of the bar appearing and the last press: any press in
+ * the dashboard (one on the bar, where such a lure's clicks land once it is
+ * up) or focus going into a frame (a press in a pane). A click counts only
+ * when its press began on that button while armed (a press held from
+ * before, released on it, does not); a key's, while armed.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
@@ -34,6 +37,8 @@ import type { ResourceConnection } from '@/runtime/connection';
 import type { Tab } from '@/runtime/workspace';
 
 const ARM_MS = 800;
+
+type Which = 'allow' | 'not-now';
 
 export function CopyAsk({ tab }: { tab: Tab }) {
   const { workspace } = useLem();
@@ -46,23 +51,47 @@ export function CopyAsk({ tab }: { tab: Tab }) {
 
 function AskBar({ tab, copy, conn }: { tab: Tab; copy: ProgramCopy; conn: ResourceConnection }) {
   const [armed, setArmed] = useState(false);
-  const pressed = useRef<'allow' | 'not-now' | null>(null);
+  // The same, for the listeners (no render between a press and its click).
+  const armedNow = useRef(false);
+  const pressed = useRef<Which | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const t = setTimeout(() => setArmed(true), ARM_MS);
-    return () => clearTimeout(t);
+    let timer = 0;
+    const wait = () => {
+      armedNow.current = false;
+      setArmed(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        armedNow.current = true;
+        setArmed(true);
+      }, ARM_MS);
+    };
+    // Which button a press began on, if the bar was armed as it began.
+    const record = (e: PointerEvent) => {
+      const b = e.target instanceof Element ? e.target.closest('[data-copy-ask]') : null;
+      const which = b !== null && bar.current?.contains(b) === true ? b.getAttribute('data-copy-ask') : null;
+      pressed.current = armedNow.current && (which === 'allow' || which === 'not-now') ? which : null;
+    };
+    wait();
+    // In this order: a press is judged, then the wait starts again.
+    document.addEventListener('pointerdown', record, true);
+    document.addEventListener('pointerdown', wait, true);
+    window.addEventListener('blur', wait);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', record, true);
+      document.removeEventListener('pointerdown', wait, true);
+      window.removeEventListener('blur', wait);
+    };
   }, []);
-  // A pointer's click (detail > 0) counts only when its press began on this
-  // button once armed; a key's (detail 0) once armed.
-  const act = (which: 'allow' | 'not-now', run: () => void) => (e: MouseEvent) => {
-    const ok = armed && (e.detail === 0 || pressed.current === which);
+  const act = (which: Which, run: () => void) => (e: MouseEvent) => {
+    const ok = e.detail === 0 ? armedNow.current : pressed.current === which;
     pressed.current = null;
     if (ok) run();
   };
-  const press = (which: 'allow' | 'not-now') => () => {
-    pressed.current = armed ? which : null;
-  };
   return (
     <div
+      ref={bar}
       role="group"
       aria-label={`Clipboard: ${tab.label}`}
       className="absolute inset-x-2 top-2 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-sm"
@@ -76,16 +105,16 @@ function AskBar({ tab, copy, conn }: { tab: Tab; copy: ProgramCopy; conn: Resour
         <Button
           size="sm"
           variant="outline"
-          disabled={!armed}
-          onPointerDown={press('not-now')}
+          aria-disabled={!armed}
+          data-copy-ask="not-now"
           onClick={act('not-now', () => copy.notNow(tab.machineId))}
         >
           Not now
         </Button>
         <Button
           size="sm"
-          disabled={!armed}
-          onPointerDown={press('allow')}
+          aria-disabled={!armed}
+          data-copy-ask="allow"
           onClick={act('allow', () => {
             conn.focusFrame();
             copy.allow(tab.machineId);

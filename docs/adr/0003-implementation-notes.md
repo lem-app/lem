@@ -112,8 +112,17 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     left and a single query after a copy gets nothing, but the flooding pane still read 70 to 350
     texts (the hook is queued; queries read in the same turn of the event loop come first).
 
-  So `set-clipboard` stays off on every version (ADR-0003 §7), and the frame's and dashboard's
-  rules wait for the engine to carry a copy out of tmux another way. Option-drag on a Mac is not
+  - DCS passthrough (`ESC P tmux; ESC ]52;c;... BEL ESC \`) with `set-clipboard off`: on 3.2a
+    (no `allow-passthrough` option; it is always on) the wrapped set and query reached the client
+    attached to that session, not a client attached to another session, and no buffer was kept;
+    on 3.3a and 3.5a nothing passed with `allow-passthrough` at its default (off), and both
+    passed with it on (again only to that session's client, no buffer).
+
+  So `set-clipboard` stays off on every version (ADR-0003 §7). A program that wraps its copy
+  reaches the frame on 3.2a, under the frame's and dashboard's rules; otherwise those rules wait
+  for the engine to carry a copy out of tmux another way (`allow-passthrough on` from 3.3 is one
+  such way, for programs that wrap: no buffer, no answer, that terminal's clients only; not
+  turned on, the owner's decision). Option-drag on a Mac is not
   broken: with `macOptionClickForcesSelection`, xterm 5.5.0 makes it a line selection (not a
   block) and sends no mouse reports while it lasts; `copy.spec.ts` checks it, and it is the way
   to copy over herdr today (or `mouse_capture = false` in herdr). Browsers: Chromium writes when

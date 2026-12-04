@@ -37,8 +37,28 @@ describe('program copy', () => {
     expect(c.allowed('m_b')).toBe(false);
     c.set('m_a', false);
     expect(c.allowed('m_a')).toBe(false);
-    expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBeNull();
+    expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBe('asked');
     c.close();
+  });
+
+  it('the setting shows once a frame here has asked for the machine, in this browser', () => {
+    const c = new ProgramCopy(localStorage, 'u_1');
+    expect(c.asked('m_a')).toBe(false);
+    c.ask(pane('m_a'));
+    expect(c.asked('m_a')).toBe(true);
+    expect(c.allowed('m_a')).toBe(false);
+    expect(c.asked('m_b')).toBe(false);
+    expect(new ProgramCopy(localStorage, 'u_1').asked('m_a')).toBe(true);
+    expect(new ProgramCopy(localStorage, 'u_2').asked('m_a')).toBe(false);
+    c.set('m_b', true);
+    expect(c.asked('m_b')).toBe(true);
+    const bare = new ProgramCopy(null, 'u_1');
+    expect(bare.asked('m_a')).toBe(false);
+    bare.ask(pane('m_a'));
+    expect(bare.asked('m_a')).toBe(true);
+    expect(bare.allowed('m_a')).toBe(false);
+    c.close();
+    bare.close();
   });
 
   it('Not now: no question for that machine again in this page; the next page asks', () => {
@@ -65,7 +85,8 @@ describe('program copy', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
     for (let i = 0; i < 5; i++) c.ask(pane('m_a'));
     expect(c.allowed('m_a')).toBe(false);
-    expect(localStorage.length).toBe(0);
+    expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBe('asked');
+    expect(localStorage.length).toBe(1);
     c.close();
   });
 
@@ -73,7 +94,9 @@ describe('program copy', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
     const seen: (string | null)[] = [];
     c.subscribe((m) => seen.push(m));
-    window.dispatchEvent(new StorageEvent('storage', { key: copyKey('u_1', 'm_a') }));
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: copyKey('u_1', 'm_a'), oldValue: 'allow', newValue: 'asked' }),
+    );
     window.dispatchEvent(new StorageEvent('storage', { key: copyKey('u_2', 'm_a') }));
     window.dispatchEvent(new StorageEvent('storage', { key: railKey('u_1') }));
     expect(seen).toEqual(['m_a']);

@@ -585,7 +585,7 @@
     ]
   },
   "term-copy-clean": {
-    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1 or bidi controls)",
+    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi or zero-width controls)",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -662,17 +662,35 @@
     ]
   },
   "copy-ask-armed": {
-    "control": "ADR-0003 §7: the copy question's buttons take nothing for 800 ms after it appears, and only a press begun on them after that",
+    "control": "ADR-0003 §7: the copy question's buttons take nothing until 800 ms after the later of it appearing and the last press, and only a press begun on them while armed counts",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
       {
-        "find": "disabled: !armed",
-        "replace": "disabled: false"
-      },
-      {
-        "find": "const ok = armed && (e.detail === 0 || pressed.current === which);",
+        "find": "const ok = e.detail === 0 ? armedNow.current : pressed.current === which;",
         "replace": "const ok = true;"
+      }
+    ]
+  },
+  "copy-ask-rearm": {
+    "control": "ADR-0003 §7: every press starts the copy question's 800 ms again (a 'keep clicking here' lure)",
+    "spec": "cannot be clicked by timing",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "document.addEventListener(\"pointerdown\", wait, true);",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "term-copy-held-recheck": {
+    "control": "ADR-0003 §7: a write held for the rate limit is checked again as it goes (the machine allowed, the frame focused and shown)",
+    "spec": "Ask first while a copy waits out the 250 ms between writes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            if (t === null || !copyAllowed || !document.hasFocus() || document.visibilityState !== 'visible') return;",
+        "replace": "            if (t === null) return;"
       }
     ]
   }

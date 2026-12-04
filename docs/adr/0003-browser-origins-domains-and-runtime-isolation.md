@@ -452,13 +452,20 @@ may write the device's clipboard when it reaches the frame, on these conditions 
   meanwhile can write, a `tail -f`, a `cat` of a file, another pane of a multiplexer, or a host
   the user connected to from it;
 - the text is strict base64 of at most 100 KB of UTF-8, then cleaned as text to paste: line ends
-  as LF, no C0 control but TAB and LF, no DEL or C1 (the 8-bit CSI among them), and no bidi
-  embedding, override or isolate (U+202A-202E, U+2066-2069);
-- at most one write every 250 ms (the last one waiting wins), and every write shows "Copied by a
-  program in this terminal" (`role="status"`);
-- the question's buttons take nothing for 800 ms after it appears, and a click counts only when
-  its press began on the button after that: a program cannot time a "double-click here" onto
-  Allow. Allow writes the copy that asked, and only if no other came while asking.
+  as LF, no C0 control but TAB and LF, no DEL or C1 (the 8-bit CSI among them), no bidi
+  embedding, override, isolate or mark (U+202A-202E, U+2066-2069, U+200E-200F, U+061C), and no
+  zero-width space, joiner or non-joiner (U+200B-200D);
+- at most one write every 250 ms (the last one waiting wins); a write held for that is checked
+  again as it goes (the machine still allowed, the frame still focused and shown); every write
+  shows "Copied by a program in this terminal" (`role="status"`);
+- the question's buttons take nothing until 800 ms after the later of the question appearing and
+  the last press (any press in the dashboard, which is where a lure's clicks on Allow's place land
+  once the question is up, or focus moving into a frame), and a click counts only when its press
+  began on the button while armed: a program cannot time a "double-click here" or a "keep
+  clicking here" onto Allow. Allow writes the copy that asked, and only if no other came while
+  asking;
+- the question, and the machine's setting, appear only once a copy has reached a frame for that
+  machine in this browser: no setting promises what the engine does not deliver.
 
 What this allows once a copy reaches the frame: anything printed in a terminal on an allowed
 machine, including hosts connected to from it, can replace the clipboard, visibly, while the user
@@ -467,9 +474,16 @@ is using that terminal. What stays impossible: reading the clipboard (no `clipbo
 write while the user works elsewhere (another pane, another tab, another app) or long after their
 input, and a silent write.
 
-**No copy leaves tmux (2026-12-04).** Every Lem terminal runs in the engine's tmux, which keeps
-`set-clipboard off` (`tmux.conf`): a program's OSC 52 ends there, so today none reaches the frame,
-and the conditions above apply to no Lem terminal yet. With `set-clipboard on` tmux would forward it,
+**No copy leaves tmux, but a wrapped one on tmux 3.2 (2026-12-04).** Every Lem terminal runs in
+the engine's tmux, which keeps `set-clipboard off` (`tmux.conf`): a program's plain OSC 52 ends
+there. One way through remains, on tmux before 3.3 (Ubuntu 22.04 and AlmaLinux 9 ship 3.2a): DCS
+passthrough is always on there, so a program that wraps its OSC 52 in `ESC P tmux; ... ESC \` (as
+some do when they see `$TMUX`) reaches the frame, a set and a query alike, and only the clients
+attached to that terminal (measured in containers: the wrapped set and query reached the client of
+that session, not one attached to another session, and tmux kept no paste buffer). There the
+conditions above apply as written: the frame never answers the query, and the set writes only once
+allowed. From 3.3 (Debian 12's 3.3a, 3.5a) `allow-passthrough` is off by default and Lem leaves it
+off: nothing passes. With `set-clipboard on` tmux would forward it,
 but also keep it as a paste buffer and answer any pane's OSC 52 query from its newest buffer
 (server-wide). A query needs only to reach pane output: the far end of an `ssh` or `mosh`, a
 container, a sandboxed process or a serial console in another Lem terminal could read what was

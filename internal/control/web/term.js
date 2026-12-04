@@ -180,7 +180,7 @@ export function cleanPaste(text) {
 export function cleanCopy(text) {
     return String(text)
         .replace(/\r\n?/g, '\n')
-        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
+        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
 /**
@@ -690,12 +690,15 @@ function main() {
         writeNext = text;
         if (writeTimer !== 0) return;
         const wait = lastWrite + PROGRAM_COPY.every - performance.now();
+        // Checked again as a held write goes: the machine still allowed,
+        // this frame still focused and shown.
         const go = () => {
             writeTimer = 0;
             const t = writeNext;
             writeNext = null;
             lastWrite = performance.now();
-            if (t !== null) writeNow(t);
+            if (t === null || !copyAllowed || !document.hasFocus() || document.visibilityState !== 'visible') return;
+            writeNow(t);
         };
         if (wait <= 0) go();
         else writeTimer = setTimeout(go, wait);
