@@ -44,6 +44,7 @@ import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
+import { CopyAsk } from './CopyAsk';
 import { kindIcon } from './TabStrip';
 
 /** One tab full screen, or the workspace's layout. */
@@ -310,7 +311,7 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
   return (
     <div
       className={cn(
-        'flex min-h-0 flex-col overflow-hidden bg-surface',
+        'relative flex min-h-0 flex-col overflow-hidden bg-surface',
         !bare && 'rounded-b-xl border border-t-0 border-border',
         place,
       )}
@@ -318,6 +319,7 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
       data-tab={tab.id}
     >
       <div ref={ref} className="min-h-0 flex-1" />
+      {tab.ref.kind === 'terminal' && <CopyAsk tab={tab} />}
     </div>
   );
 }

@@ -334,10 +334,10 @@ test('[secure] the session becoming another user while a page is open: a connect
   // The first page reconnects its terminal: the request names the user it
   // was built for (Lem-User), under the other user's cookie.
   await reconnect(p1, RES.termA);
-  await expect(p1.getByText('Someone signed in to Lem in another tab or window')).toBeVisible();
+  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), `${SECURE} the page did not end`).toBeVisible();
   await expect(p1.getByRole('link', { name: 'Sign in' }).first()).toBeVisible();
   const origin = await originOf(RES.termA);
-  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length).toBe(0);
+  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, `${SECURE} the frames outlived the page`).toBe(0);
   // Refused once, as for the first user, before the route ran; no permit
   // for the second; and nothing asked again.
   await p1.waitForTimeout(2500);
@@ -371,10 +371,10 @@ test('[secure] the session becoming another user, then signaling drops: the page
   // first user, closes; it is opened again under the second user's cookie,
   // naming the first user (?user=), and its terminal checks its machine.
   await dropSignaling();
-  await expect(p1.getByText('Someone signed in to Lem in another tab or window')).toBeVisible();
+  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), `${SECURE} the page did not end`).toBeVisible();
   await expect(p1.getByRole('link', { name: 'Sign in' }).first()).toBeVisible();
   const origin = await originOf(RES.termA);
-  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length).toBe(0);
+  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, `${SECURE} the frames outlived the page`).toBe(0);
   const said = await p1.evaluate(() => (window as unknown as { __said: string[] }).__said.join('\n'));
   expect(said, `${SECURE} the page said access was revoked`).not.toContain('Access was revoked.');
   // Refused as for the first user (the socket, or the machine check); no

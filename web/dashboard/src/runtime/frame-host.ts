@@ -38,7 +38,7 @@ export const ALLOW: Record<FrameKind, string> = {
 };
 export const ENTRY: Record<FrameKind, string> = { terminal: '/__bb/term', app: '/__bb/start' };
 
-const F_TO_D = new Set(['ready', 'fp', 'answer', 'ice', 'state']);
+const F_TO_D = new Set(['ready', 'fp', 'answer', 'ice', 'state', 'copy_ask']);
 
 /** What a connection needs of its frame; tests use a fake. */
 export interface FrameHostLike {
@@ -46,6 +46,8 @@ export interface FrameHostLike {
   post(msg: FrameOut): void;
   reload(): void;
   unmount(): void;
+  /** Hands the keys to the frame (optional: tests' fakes). */
+  focus?(): void;
   onMessage: ((m: FrameIn) => void) | null;
 }
 
@@ -98,6 +100,10 @@ export class FrameHost implements FrameHostLike {
 
   reload(): void {
     this.el.src = this.origin + ENTRY[this.kind];
+  }
+
+  focus(): void {
+    this.el.focus();
   }
 
   unmount(): void {

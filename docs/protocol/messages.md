@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 28 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 12 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 14 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 6 | 16 KiB | the carrying channel's |
-| **total** | **78** | | |
+| **total** | **80** | | |
 
 ## control
 
@@ -119,15 +119,17 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3) | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed (ADR-0003 §9.1) | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — | ADR-0003 §5 |
 | `offer` | D→frame | only after D verified HP | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport` | — | ADR-0003 §5 |
 | `ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0003 §5 |
 | `close` | D→frame | D ends the connection | `cid` `id16`; `reason` `"user"` \| `"host"` \| `"revoked"` \| `"signout"` \| `"error"` | — | ADR-0003 §5 |
+| `copy` | D→frame | a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. The frame takes it only as it takes every D message (source window.parent, origin D) | `allow` boolean | — | ADR-0003 §9.1 |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — | ADR-0003 §5 |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — | ADR-0003 §5 |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — | ADR-0003 §5 |
 | `state` | frame→D | display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate) | `cid` `id16`; `s` `"open"` \| `"closed"` \| `"failed"`; `path?` `"direct"` \| `"relay"` | — | ADR-0003 §5; path: 0003-implementation-notes.md |
+| `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — | ADR-0003 §9.1 |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — | ADR-0003 §9.4 |
 | `cleared` | clear page→D | the origin's storage was cleared: caches and IndexedDB read back empty | none | — | ADR-0003 §9.4 |
 | `clear_failed` | clear page→D | a deletion timed out or storage did not read back empty; D keeps the origin pending | none | — | ADR-0003 §9.4 |

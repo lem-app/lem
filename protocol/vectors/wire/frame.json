@@ -72,6 +72,12 @@
       "ok": true
     },
     {
+      "id": "init-terminal-copy",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"copy\":true}",
+      "ok": true
+    },
+    {
       "id": "init-app",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"}}",
@@ -282,6 +288,57 @@
       "note": "one version per channel"
     },
     {
+      "id": "copy-allow",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true}",
+      "ok": true
+    },
+    {
+      "id": "copy-unknown-member",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "copy-missing-v",
+      "name": "copy",
+      "json": "{\"t\":\"copy\",\"allow\":true}",
+      "ok": false
+    },
+    {
+      "id": "copy-missing-t",
+      "name": "copy",
+      "json": "{\"v\":1,\"allow\":true}",
+      "ok": false
+    },
+    {
+      "id": "copy-missing-allow",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\"}",
+      "ok": false
+    },
+    {
+      "id": "copy-case-folded-duplicate",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"Allow\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "copy-other-version",
+      "name": "copy",
+      "json": "{\"v\":2,\"t\":\"copy\",\"allow\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "copy-ask",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":false}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -480,6 +537,45 @@
       "ok": true
     },
     {
+      "id": "copy_ask-ok",
+      "name": "copy_ask",
+      "json": "{\"v\":1,\"t\":\"copy_ask\"}",
+      "ok": true
+    },
+    {
+      "id": "copy_ask-unknown-member",
+      "name": "copy_ask",
+      "json": "{\"v\":1,\"t\":\"copy_ask\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "copy_ask-missing-v",
+      "name": "copy_ask",
+      "json": "{\"t\":\"copy_ask\"}",
+      "ok": false
+    },
+    {
+      "id": "copy_ask-missing-t",
+      "name": "copy_ask",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "copy_ask-case-folded-duplicate",
+      "name": "copy_ask",
+      "json": "{\"v\":1,\"t\":\"copy_ask\",\"T\":\"copy_ask\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "copy_ask-other-version",
+      "name": "copy_ask",
+      "json": "{\"v\":2,\"t\":\"copy_ask\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -664,6 +760,34 @@
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"scroll\":true}",
       "ok": false,
       "note": "scroll is a terminal's only"
+    },
+    {
+      "id": "init-app-copy",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"copy\":true}",
+      "ok": false,
+      "note": "copy is a terminal's only"
+    },
+    {
+      "id": "copy-allow-string",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":\"true\"}",
+      "ok": false,
+      "note": "allow is a boolean"
+    },
+    {
+      "id": "copy-no-allow",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\"}",
+      "ok": false,
+      "note": "allow is required"
+    },
+    {
+      "id": "copy-ask-text",
+      "name": "copy_ask",
+      "json": "{\"v\":1,\"t\":\"copy_ask\",\"text\":\"pwned\"}",
+      "ok": false,
+      "note": "copy_ask carries no text"
     },
     {
       "id": "init-scroll-string",

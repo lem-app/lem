@@ -26,6 +26,12 @@ async function hostile(page: Page): Promise<Frame> {
   await f.locator('.xterm').click();
   await page.keyboard.type('hostile\r');
   await expect(f.locator('.xterm-rows')).toContainText('hostile done');
+  // Its OSC 52 asks (copy.spec.ts): answered, so the question no longer
+  // covers the top rows, and the keys go back to the terminal.
+  const ask = page.getByTestId('copy-ask');
+  await ask.getByRole('button', { name: 'Not now' }).click();
+  await expect(ask).toBeHidden();
+  await f.locator('.xterm').click();
   return f;
 }
 
@@ -165,13 +171,15 @@ test.describe('keyboard paste and copy', () => {
     });
   }
 
-  test('[secure] the terminal frame cannot read the clipboard, and its output (OSC 52) cannot write it', async ({ page }) => {
+  test('[secure] the terminal frame cannot read the clipboard, and its output (OSC 52) cannot write it without the machine allowed', async ({ page }) => {
     await signIn(page);
     await clipboard(page, 'before');
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
     await f.locator('.xterm').click();
-    // The hostile output carries OSC 52 writing "pwned".
+    // The hostile output carries OSC 52 writing "pwned", right after the
+    // user's input in a focused frame: only the grant is missing (the
+    // dashboard asks instead; copy.spec.ts).
     await page.keyboard.type('hostile\r');
     await expect(f.locator('.xterm-rows')).toContainText('hostile done');
     await page.waitForTimeout(500);

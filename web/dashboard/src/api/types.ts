@@ -346,6 +346,7 @@ export type FrameIn =
   | { v: 1; t: 'answer'; cid: string; sdp: string }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
+  | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
@@ -360,6 +361,9 @@ export type FrameInit =
       /** Whether the machine's engine takes touch scroll, by its version;
        * absent when the version cannot tell (ADR-0004 §4.1.3). */
       scroll?: boolean;
+      /** Whether this browser lets programs on the machine copy to its
+       * clipboard (OSC 52; ADR-0003 §9.1). */
+      copy?: boolean;
     }
   | {
       v: 1;
@@ -377,6 +381,7 @@ export type FrameOut =
   | { v: 1; t: 'offer'; cid: string; sdp: string; ice_servers: IceServer[]; transport: Transport }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
+  | { v: 1; t: 'copy'; allow: boolean }
   | { v: 1; t: 'clear' };
 
 // ---- operation documents ----

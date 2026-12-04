@@ -23,12 +23,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, LONG_PRESS, MOMENTUM, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
-    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, selectRange,
+    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     storedFont, synScroll, touchScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
+
+test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bidi or zero-width controls', () => {
+    assert.equal(cleanCopy('a\r\nb\rc\nd\te'), 'a\nb\nc\nd\te');
+    assert.equal(cleanCopy('x\x00\x07\x08\x0b\x0c\x1b[2J\x7f\x80\x9b\x9fy'), 'x[2Jy');
+    for (const c of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069',
+        '\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\u061c']) {
+        assert.equal(cleanCopy(`ls${c}-la`), 'ls-la', JSON.stringify(c));
+    }
+    assert.equal(cleanCopy('héllo 中文 \u00a0 \u2060'), 'héllo 中文 \u00a0 \u2060');
+});
 
 test('cleanPaste removes ESC and the 8-bit CSI, and nothing else', () => {
     assert.equal(cleanPaste('a\x1b[201~b\x9bc\r\n\x07'), 'a[201~bc\r\n\x07');
@@ -274,4 +284,42 @@ test('a scroll payload is a signed 16-bit line count, little-endian', () => {
     assert.deepEqual([...scrollPayload(0)], [0, 0]);
     assert.deepEqual([...scrollPayload(1e6)], [0xff, 0x7f]);
     assert.deepEqual([...scrollPayload(-1e6)], [0, 0x80]);
+});
+
+const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+test('program copy: the clipboard and the default selection, as programs send them', () => {
+    for (const pc of ['c', '', 's', '0', 's0', 'pc', 'cs']) {
+        assert.deepEqual(programCopy(`${pc};${b64('héllo 中文')}`), { kind: 'text', text: 'héllo 中文' }, pc);
+    }
+    // Primary and the cut buffers alone are not the clipboard.
+    for (const pc of ['p', 'q', '1', '7', 'pq']) assert.deepEqual(programCopy(`${pc};${b64('x')}`), { kind: 'invalid' }, pc);
+    assert.deepEqual(programCopy(`x;${b64('x')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(b64('x')), { kind: 'invalid' });
+});
+
+test('[secure] program copy: a query is a query, never text to write', () => {
+    assert.deepEqual(programCopy('c;?'), { kind: 'query' });
+    assert.deepEqual(programCopy(';?'), { kind: 'query' });
+});
+
+test('[secure] program copy: strict base64 and UTF-8 only, ESC removed, at most 100 KB', () => {
+    assert.equal(PROGRAM_COPY.maxBytes, 100 * 1024);
+    for (const pd of ['', 'aGVsbG8', 'aGVs bG8=', 'aGVsbG8=\n', 'aGV-bG8=', 'a===', '====', '!!!!']) {
+        assert.deepEqual(programCopy(`c;${pd}`), { kind: 'invalid' }, JSON.stringify(pd));
+    }
+    // Not UTF-8: a lone continuation byte, an overlong form.
+    assert.deepEqual(programCopy(`c;${Buffer.from([0x61, 0x80]).toString('base64')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(`c;${Buffer.from([0xc0, 0xaf]).toString('base64')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(`c;${b64('rm\x1b[201~ -rf\x9b\r\n')}`), { kind: 'text', text: 'rm[201~ -rf\n' });
+    assert.deepEqual(programCopy(`c;${b64('\x1b')}`), { kind: 'invalid' });
+    const max = 'a'.repeat(PROGRAM_COPY.maxBytes);
+    assert.deepEqual(programCopy(`c;${b64(max)}`), { kind: 'text', text: max });
+    assert.deepEqual(programCopy(`c;${b64(max + 'a')}`), { kind: 'big' });
+    assert.deepEqual(programCopy(`c;${b64('abcd')}`, 3), { kind: 'big' });
+    assert.deepEqual(programCopy(`c;${b64('abc')}`, 3), { kind: 'text', text: 'abc' });
+});
+
+test('program copy: the window covers a release and a relayed round trip, not later output', () => {
+    assert.ok(PROGRAM_COPY.window >= 1000 && PROGRAM_COPY.window <= 5000);
 });

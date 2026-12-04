@@ -24,11 +24,13 @@
  *           offer    the host's offer, already checked by D (HP, fp_H)
  *           ice      remote candidates, single m-line, <= 100 per cid
  *           close    end the connection
+ *           copy     a terminal: the machine's program-copy decision (term.js)
  *   F -> D  ready    on load, with the build stamp
  *           fp       answer to prepare
  *           answer   the answer made with that certificate
  *           ice      local candidates, <= 100 per cid
  *           state    display only: open (with the path) | closed | failed
+ *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *
  * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
  * exactly window.parent, origin exactly the configured dashboard origin, no
@@ -52,7 +54,7 @@ import { FLAG_SYN, SWSP_VERSION, SwspChannel } from './connection.js';
 export const MAX_ICE_PER_CID = 100;
 const HELLO_TIMEOUT_MS = 30000;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -66,6 +68,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close']);
  *   onStreamFrame(frame)    a frame on a stream other than 0
  *   onStreamReset(id, why)  the host reset a stream
  *   onSessionEnd()          the session's channel is gone
+ *   onCopy(msg)             a terminal: D's program-copy decision
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {} }) {
@@ -149,6 +152,7 @@ export class ResourceFrame {
         else if (t === 'offer') void this.onOffer(msg);
         else if (t === 'ice') this.onRemoteIce(msg);
         else if (t === 'close') this.onClose(msg);
+        else if (t === 'copy' && this.kind === 'terminal') this.hooks.onCopy?.(msg);
         return undefined;
     }
 

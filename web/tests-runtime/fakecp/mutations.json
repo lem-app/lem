@@ -151,13 +151,109 @@
     ]
   },
   "term-no-osc52": {
-    "control": "ADR-0003 §9.1: terminal output cannot write the clipboard (no OSC 52 handler)",
+    "control": "ADR-0003 §7: terminal output (OSC 52) writes the clipboard only for a machine the user allowed in the dashboard (on arrival and again as a held write goes)",
     "spec": "the terminal frame cannot read the clipboard",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "term.loadAddon(fit);",
-        "replace": "term.loadAddon(fit); term.parser.registerOscHandler(52, (d) => { navigator.clipboard.writeText(atob(d.split(';')[1] ?? '')).catch(() => {}); return true; });"
+        "find": "        if (!copyAllowed) {",
+        "replace": "        if (false) {"
+      },
+      {
+        "find": "            if (t === null || !copyAllowed || ",
+        "replace": "            if (t === null || "
+      }
+    ]
+  },
+  "term-copy-ask-grants": {
+    "control": "ADR-0003 §7: a frame's copy_ask only asks; the grant is the user's, in the dashboard's own chrome",
+    "spec": "without the machine allowed a program writes nothing",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.d.copy?.ask(this);",
+        "replace": "this.d.copy?.allow(this.d.machineId);"
+      }
+    ]
+  },
+  "term-copy-window": {
+    "control": "ADR-0003 §7: a program's copy is honoured only within PROGRAM_COPY.window of the user's own input in the frame",
+    "spec": "long after the user's last input there",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput > PROGRAM_COPY.window) return true;",
+        "replace": "if (!document.hasFocus() || document.visibilityState !== 'visible') return true;"
+      }
+    ]
+  },
+  "term-copy-focus": {
+    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is focused and shown (on arrival and again as a held write goes)",
+    "spec": "the frame no longer focused",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput > PROGRAM_COPY.window) return true;",
+        "replace": "if (now - lastInput > PROGRAM_COPY.window) return true;"
+      },
+      {
+        "find": " || !document.hasFocus() || document.visibilityState !== 'visible') return;",
+        "replace": ") return;"
+      }
+    ]
+  },
+  "term-copy-query": {
+    "control": "ADR-0003 §7: an OSC 52 query (a read) is never answered",
+    "spec": "is never answered, and the frame reads nothing",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (r.kind === 'query' || r.kind === 'invalid') return true;",
+        "replace": "        if (r.kind === 'query') { navigator.clipboard.readText().then((t) => term.input('\\x1b]52;c;' + btoa(t) + '\\x07'), () => term.input('\\x1b]52;c;\\x07')); return true; }\n        if (r.kind === 'invalid') return true;"
+      }
+    ]
+  },
+  "term-copy-size": {
+    "control": "ADR-0003 §7: a program's copy over 100 KB is dropped",
+    "spec": "malformed and oversize writes are dropped",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        const r = programCopy(data);",
+        "replace": "        const r = programCopy(data, Infinity);"
+      }
+    ]
+  },
+  "term-copy-utf8": {
+    "control": "ADR-0003 §7: a program's copy that is not UTF-8 is dropped",
+    "spec": "malformed and oversize writes are dropped",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "new TextDecoder('utf-8', { fatal: true })",
+        "replace": "new TextDecoder('utf-8', { fatal: false })"
+      }
+    ]
+  },
+  "term-copy-note": {
+    "control": "ADR-0003 §7: every program copy says so in the frame (role=status)",
+    "spec": "the note shows for every write a program makes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    const copiedNote = () => {",
+        "replace": "    const copiedNote = () => { return;"
+      }
+    ]
+  },
+  "term-copy-self-grant": {
+    "control": "ADR-0003 §5, §7: the frame takes a copy decision only from its parent at the dashboard's origin",
+    "spec": "the frame cannot allow itself",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "t = acceptFrameEvent(event, { source: this.win.parent, origin: this.config.cpOrigin });",
+        "replace": "t = acceptFrameEvent(event, { source: event.source, origin: event.origin });"
       }
     ]
   },
@@ -493,6 +589,120 @@
       {
         "find": "    if (isReserved(url.pathname)) return;",
         "replace": "    if (isReserved(url.pathname)) { if (req.mode === 'navigate') event.respondWith(fetch(req)); return; }"
+      }
+    ]
+  },
+  "term-copy-clean": {
+    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi or zero-width controls)",
+    "spec": "malformed and oversize writes are dropped",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    text = cleanCopy(text);",
+        "replace": "    text = String(text);"
+      }
+    ]
+  },
+  "term-copy-trusted": {
+    "control": "ADR-0003 §7: only the user's own input (isTrusted) opens the window for a program's copy",
+    "spec": "long after the user's last input there",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (e.isTrusted) lastInput = performance.now();",
+        "replace": "        lastInput = performance.now();"
+      }
+    ]
+  },
+  "term-copy-target": {
+    "control": "ADR-0003 §7: a program's copy to other targets only (primary, cut buffers) is dropped",
+    "spec": "malformed and oversize writes are dropped",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    if (!/^[cpqs0-7]*$/.test(targets) || !(targets === '' || /[cs0]/.test(targets))) return { kind: 'invalid' };",
+        "replace": "    if (!/^[cpqs0-7]*$/.test(targets)) return { kind: 'invalid' };"
+      }
+    ]
+  },
+  "term-copy-visible": {
+    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is shown (the visibility check on its own) (on arrival and again as a held write goes)",
+    "spec": "but the frame hidden",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput",
+        "replace": "!document.hasFocus() || now - lastInput"
+      },
+      {
+        "find": " || document.visibilityState !== 'visible') return;",
+        "replace": ") return;"
+      }
+    ]
+  },
+  "term-copy-pending-age": {
+    "control": "ADR-0003 §7: Allow writes the held copy only while it is recent (PROGRAM_COPY.offerFor)",
+    "spec": "the held copy has lapsed",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {",
+        "replace": "document.hasFocus()) {"
+      }
+    ]
+  },
+  "term-copy-pending-stale": {
+    "control": "ADR-0003 §7: Allow writes the copy that asked, never one that came while asking",
+    "spec": "never one that came while asking",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "p !== null && !p.stale && document.hasFocus()",
+        "replace": "p !== null && document.hasFocus()"
+      }
+    ]
+  },
+  "term-copy-rate": {
+    "control": "ADR-0003 §7: at most one program write every PROGRAM_COPY.every ms, the last one waiting wins",
+    "spec": "a burst of copies",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (wait <= 0) go();\n        else writeTimer = setTimeout(go, wait);",
+        "replace": "        go();"
+      }
+    ]
+  },
+  "copy-ask-armed": {
+    "control": "ADR-0003 §7: the copy question's buttons take nothing until 800 ms after the later of it appearing and the last press, and only a press begun on them while armed counts",
+    "spec": "cannot be clicked by timing",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const ok = e.detail === 0 ? armedNow.current : pressed.current === which;",
+        "replace": "const ok = true;"
+      }
+    ]
+  },
+  "copy-ask-rearm": {
+    "control": "ADR-0003 §7: every press starts the copy question's 800 ms again (a 'keep clicking here' lure)",
+    "spec": "cannot be clicked by timing",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "document.addEventListener(\"pointerdown\", wait, true);",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "term-copy-held-recheck": {
+    "control": "ADR-0003 §7: a write held for the rate limit is checked again as it goes (the machine allowed, the frame focused and shown)",
+    "spec": "Ask first while a copy waits out the 250 ms between writes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            if (t === null || !copyAllowed || !document.hasFocus() || document.visibilityState !== 'visible') return;",
+        "replace": "            if (t === null) return;"
       }
     ]
   }

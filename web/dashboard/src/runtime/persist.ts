@@ -14,12 +14,15 @@
 // Public License for more details.
 
 /**
- * The one part of the workspace this browser keeps: whether the resources
- * rail is shown, a preference of this device (a phone has no rail), per
- * user. Everything else about the workspace is the control plane's (GET and
+ * What of the workspace this browser keeps: whether the resources rail is
+ * shown, a preference of this device (a phone has no rail), per user; and
+ * which machines' programs may copy to this device's clipboard
+ * (program-copy.ts). Everything else about the workspace is the control plane's (GET and
  * PUT /v1/workspace, runtime/workspace-sync.ts), the same on every device.
  * Removed at sign-out, and a sign-in removes every other user's.
  */
+
+import { copyKey } from './program-copy';
 
 export const RAIL_KEY = 'lem.workspace.rail.v1.';
 
@@ -44,14 +47,15 @@ export function writeRail(storage: Storage | null, userId: string, shown: boolea
 }
 
 /** Removes everything of the workspace this browser holds (any lem.workspace
- * key): every user's but `keep`'s rail preference, all of it without. */
+ * key): every user's but `keep`'s rail preference and program-copy
+ * decisions (program-copy.ts), all of it without. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
   try {
     const gone: string[] = [];
     for (let i = 0; i < storage.length; i++) {
       const k = storage.key(i);
-      if (k !== null && k.startsWith('lem.workspace') && (keep === undefined || k !== railKey(keep)))
-        gone.push(k);
+      const kept = keep !== undefined && (k === railKey(keep) || k?.startsWith(copyKey(keep, '')) === true);
+      if (k !== null && k.startsWith('lem.workspace') && !kept) gone.push(k);
     }
     for (const k of gone) storage.removeItem(k);
   } catch {

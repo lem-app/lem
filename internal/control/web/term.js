@@ -22,7 +22,17 @@
  *
  *   - links (OSC 8) open only http: and https: URLs, on click, with
  *     noopener,noreferrer; javascript:, data: and the rest do nothing;
- *   - no clipboard addon, so OSC 52 writes nothing;
+ *   - OSC 52 (a program's copy: herdr's copy on select, neovim's "+y) is
+ *     this file's, not a clipboard addon's, and writes only (programCopy):
+ *     with the machine allowed by the user in the dashboard's own chrome
+ *     (init's copy, then copy messages: this frame can ask, never grant),
+ *     with this frame focused and shown, within PROGRAM_COPY.window of the
+ *     user's own key, press, release or touch here, at most 100 KB of
+ *     strict base64 UTF-8, cleaned (cleanCopy), at most one write every
+ *     PROGRAM_COPY.every ms, and every write says so in the note. A query ('?') is never answered; nothing here reads the
+ *     clipboard. Without the grant the write is held while the dashboard
+ *     asks (copy_ask); where the browser refuses a write outside a gesture
+ *     (Safari), a Copy button offers it;
  *   - windowOptions all false, so CSI 21 t and friends report no title;
  *   - a title the shell sets (OSC 0/2) goes nowhere: the dashboard shows no
  *     frame-supplied title;
@@ -158,6 +168,66 @@ export function safeLink(uri) {
 /** Pasted text without ESC (or the 8-bit CSI), so it cannot end a bracket. */
 export function cleanPaste(text) {
     return String(text).replace(/[\x1b\x9b]/g, '');
+}
+
+/**
+ * A program's copy as text to paste: line ends as LF (CR LF and a lone CR
+ * too), and no control a paste could act on or hide behind: C0 but TAB and
+ * LF, DEL, C1 (the 8-bit CSI among them), and the bidi embeddings,
+ * overrides and isolates (U+202A-202E, U+2066-2069), which can make a line
+ * read differently from what it runs.
+ */
+export function cleanCopy(text) {
+    return String(text)
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
+/**
+ * Program copy (OSC 52; header comment). window: how long after the user's
+ * own input (a key, a press, a release, a touch's end) in this frame a
+ * program's write is honoured: a herdr drag's release, the report's round
+ * trip to the engine (relayed: a few hundred ms) and the program's answer
+ * fit well inside it. Anything printed in the terminal meanwhile can write
+ * too (a tail -f, a remote host): the window bounds when, not who.
+ * maxBytes: the most decoded text taken; every: at most one write this
+ * often (the last wins); askEvery: how often the frame asks the dashboard
+ * to ask the user; offerFor: how long a Copy offer, or a write held while
+ * the dashboard asks, stays.
+ */
+export const PROGRAM_COPY = Object.freeze({ window: 3000, maxBytes: 100 * 1024, every: 250, askEvery: 1000, offerFor: 15000 });
+
+/**
+ * One OSC 52 payload ("Pc;Pd", what follows "52;"), parsed as a write:
+ *   { kind: 'text', text }  a write to the clipboard ('c'), or to the
+ *                           default selection ('', 's', '0'), as programs
+ *                           send them, cleaned (cleanCopy: a paste
+ *                           anywhere stays inert)
+ *   { kind: 'query' }       Pd is '?': a read, which is never answered
+ *   { kind: 'big' }         over PROGRAM_COPY.maxBytes decoded
+ *   { kind: 'invalid' }     anything else: other targets only (primary,
+ *                           cut buffers), Pd that is not strict base64 or
+ *                           not UTF-8, or empty (xterm's "clear")
+ */
+export function programCopy(data, maxBytes = PROGRAM_COPY.maxBytes) {
+    const s = String(data);
+    const semi = s.indexOf(';');
+    if (semi < 0) return { kind: 'invalid' };
+    const targets = s.slice(0, semi);
+    const pd = s.slice(semi + 1);
+    if (!/^[cpqs0-7]*$/.test(targets) || !(targets === '' || /[cs0]/.test(targets))) return { kind: 'invalid' };
+    if (pd === '?') return { kind: 'query' };
+    if (pd === '' || pd.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(pd)) return { kind: 'invalid' };
+    if ((pd.length / 4) * 3 - (pd.endsWith('==') ? 2 : pd.endsWith('=') ? 1 : 0) > maxBytes) return { kind: 'big' };
+    let text;
+    try {
+        const bin = atob(pd);
+        text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+    } catch (e) {
+        return { kind: 'invalid' };
+    }
+    text = cleanCopy(text);
+    return text === '' ? { kind: 'invalid' } : { kind: 'text', text };
 }
 
 /**
@@ -466,8 +536,9 @@ function main() {
         e.stopImmediatePropagation();   // xterm's own would write it again
         copied = copying !== null;
     }, true);
-    function copySelection() {
-        const text = term.getSelection();
+    const copySelection = () => copyText(term.getSelection());
+    // Text to the clipboard, in a user gesture's own handler.
+    function copyText(text) {
         if (text === '') return false;
         copying = text;
         copied = false;
@@ -536,6 +607,130 @@ function main() {
         clearTimeout(noteTimer);
         noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
     };
+
+    // Program copy (header comment). lastInput: when the user last pressed a
+    // key, pressed or released a button, or lifted a finger here (trusted
+    // events only). copyAllowed: the dashboard's word for this machine (init,
+    // then copy messages); copyPending: a write held while the dashboard asks.
+    let lastInput = -Infinity;
+    const inputAt = (e) => {
+        if (e.isTrusted) lastInput = performance.now();
+    };
+    for (const type of ['keydown', 'pointerdown', 'pointerup', 'touchend']) {
+        window.addEventListener(type, inputAt, { capture: true, passive: true });
+    }
+    let copyAllowed = false;
+    // { text, at, stale }: stale once a later write came while asking, so
+    // Allow never writes a text other than the one that asked.
+    let copyPending = null;
+    let lastAsk = -Infinity;
+    const COPIED = 'Copied by a program in this terminal';
+    // Every write says so; while the line already says it, a write only
+    // keeps it up, so a noisy program cannot make it flicker or be read out
+    // again and again.
+    const copiedNote = () => {
+        if (!note.hidden && note.textContent === COPIED) {
+            clearTimeout(noteTimer);
+            noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
+        } else {
+            say(COPIED);
+        }
+    };
+    // Where the browser refuses a write outside a user gesture (Safari;
+    // Firefox once its activation has lapsed): the text is offered, and the
+    // tap on Copy writes it.
+    const offer = document.createElement('div');
+    offer.className = 'lem-copy-offer';
+    offer.setAttribute('role', 'status');
+    offer.hidden = true;
+    const offerLine = document.createElement('span');
+    offerLine.textContent = 'A program in this terminal copied text.';
+    const offerButton = document.createElement('button');
+    offerButton.type = 'button';
+    offerButton.textContent = 'Copy';
+    offer.append(offerLine, offerButton);
+    document.body.append(offer);
+    let offered = null;
+    let offerTimer = 0;
+    const hideOffer = () => {
+        offered = null;
+        offer.hidden = true;
+        clearTimeout(offerTimer);
+    };
+    const offerCopy = (text) => {
+        offered = text;
+        offer.hidden = false;
+        clearTimeout(offerTimer);
+        offerTimer = setTimeout(hideOffer, PROGRAM_COPY.offerFor);
+    };
+    offerButton.addEventListener('mousedown', (e) => e.preventDefault());
+    offerButton.addEventListener('click', () => {
+        const text = offered;
+        hideOffer();
+        if (text !== null && copyText(text)) say(COPIED);
+        if (!coarse()) term.focus();
+    });
+    const writeNow = (text) => {
+        const done = navigator.clipboard?.writeText(text);
+        if (done === undefined) {
+            offerCopy(text);
+            return;
+        }
+        done.then(() => {
+            hideOffer();
+            copiedNote();
+        }, () => offerCopy(text));
+    };
+    // At most one write every PROGRAM_COPY.every ms; the last one waiting wins.
+    let lastWrite = -Infinity;
+    let writeTimer = 0;
+    let writeNext = null;
+    const programWrite = (text) => {
+        copyPending = null;
+        writeNext = text;
+        if (writeTimer !== 0) return;
+        const wait = lastWrite + PROGRAM_COPY.every - performance.now();
+        // Checked again as a held write goes: the machine still allowed,
+        // this frame still focused and shown.
+        const go = () => {
+            writeTimer = 0;
+            const t = writeNext;
+            writeNext = null;
+            lastWrite = performance.now();
+            if (t === null || !copyAllowed || !document.hasFocus() || document.visibilityState !== 'visible') return;
+            writeNow(t);
+        };
+        if (wait <= 0) go();
+        else writeTimer = setTimeout(go, wait);
+    };
+    // OSC 52 from the program: written only with the machine allowed, this
+    // frame focused and shown, and the user's own input here moments ago;
+    // otherwise dropped without a word. A read ('?') is never answered:
+    // nothing here reads the clipboard (the frame's allow is clipboard-write
+    // alone). Always handled (true), so xterm does nothing more with it.
+    term.parser.registerOscHandler(52, (data) => {
+        const r = programCopy(data);
+        if (r.kind === 'query' || r.kind === 'invalid') return true;
+        const now = performance.now();
+        if (!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput > PROGRAM_COPY.window) return true;
+        if (r.kind === 'big') {
+            say('A program tried to copy more than 100 KB: nothing was copied.');
+            return true;
+        }
+        if (!copyAllowed) {
+            // The question is the dashboard's, in its own chrome: this frame
+            // can ask for it, never answer it.
+            if (copyPending === null || now - copyPending.at > PROGRAM_COPY.offerFor) copyPending = { text: r.text, at: now, stale: false };
+            else copyPending.stale = true;
+            if (now - lastAsk >= PROGRAM_COPY.askEvery) {
+                lastAsk = now;
+                frame.post({ v: 1, t: 'copy_ask' });
+            }
+            return true;
+        }
+        programWrite(r.text);
+        return true;
+    });
 
     // Touch scroll's steps (header comment). To tmux: summed, one scroll in
     // flight (scrollWait, its timer, until the engine's output answers it);
@@ -963,6 +1158,19 @@ function main() {
             // between sending scrolls the engine may drop and showing a note.
             onInit(init) {
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
+                copyAllowed = init.copy === true;
+            },
+            // The dashboard's decision for this machine. After Allow (a click
+            // in the dashboard, which then hands this frame the focus) the
+            // write that asked goes on, if it is recent and no other write
+            // came after it; Not now and Ask drop it.
+            onCopy(m) {
+                copyAllowed = m.allow === true;
+                const p = copyPending;
+                copyPending = null;
+                if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
+                    programWrite(p.text);
+                }
             },
             onSession(session) {
                 const swsp = session.swsp;

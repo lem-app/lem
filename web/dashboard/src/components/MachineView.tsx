@@ -56,6 +56,7 @@ import { engineUpdateWay, type EngineUpdateWay } from '@/lib/engine-features';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
+import { ProgramCopySetting } from './ProgramCopySetting';
 
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
@@ -353,6 +354,8 @@ export function MachineView({ machineId }: { machineId: string }) {
       {present && machine !== undefined && (
         <>
           <Separator className="mt-2" />
+          <ProgramCopySetting machineId={machineId} />
+          <Separator />
           <section
             aria-label="Remove machine"
             className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"

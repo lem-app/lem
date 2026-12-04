@@ -25,6 +25,7 @@ import { useDialogs, type DialogRequest } from '@/components/dialogs/controller'
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
+import { ProgramCopy } from '@/runtime/program-copy';
 
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
   return { machine_id: id, alias, status: 'active', online: true, key_version: 1, ...over };
@@ -41,6 +42,7 @@ export function fakeWorkspace() {
     snapshot: { waiting: 0, tabs: [], full: null },
     open: vi.fn(async () => 'tab-1'),
     signal: new AbortController().signal,
+    copy: new ProgramCopy(null, 'u_1'),
   };
 }
 

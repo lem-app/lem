@@ -63,6 +63,7 @@ import { recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import { pageStorage, readRail, writeRail } from './persist';
+import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
@@ -214,6 +215,8 @@ export class Workspace {
   private readonly ended = new AbortController();
   /** Aborted by closeAll (sign-out): operations of this sign-in stop. */
   readonly signal: AbortSignal = this.ended.signal;
+  /** Program copy: this browser's decision per machine (program-copy.ts). */
+  readonly copy: ProgramCopy;
 
   constructor(
     cfg: DashboardConfig,
@@ -228,6 +231,7 @@ export class Workspace {
     this.userId = userId;
     this.store = store;
     this.view = { ...this.view, rail: readRail(store, userId) };
+    this.copy = new ProgramCopy(store, userId);
   }
 
   get snapshot(): WorkspaceView {
@@ -436,6 +440,7 @@ export class Workspace {
         host,
         limiter: this.limiter,
         transport,
+        copy: this.copy,
       });
       return { conn, host };
     } finally {
@@ -536,6 +541,7 @@ export class Workspace {
     this.ended.abort();
     for (const t of [...this.view.tabs]) this.close(t.id, 'signout');
     this.dropLock();
+    this.copy.close();
   }
 
   /**

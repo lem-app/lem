@@ -437,6 +437,67 @@ a terminal on another machine. Multi-line paste confirmation is LATER. The termi
 program drew there concealed (SGR 8) or in the background's colour is copied with the rest; the
 touch Copy copies nothing if those cells changed after the selection was made.
 
+**Program copy (OSC 52, 2026-12-04).** A program's own copy (herdr's copy on select, neovim's `"+y`)
+may write the device's clipboard when it reaches the frame, on these conditions together (`term.js`
+`programCopy`, the dashboard's `runtime/program-copy.ts`):
+
+- the user allowed programs on that machine to copy, in this browser, with a click in the
+  dashboard's own chrome (the question over the pane, or the machine's page). The frame cannot
+  grant itself: it can only ask (`copy_ask`, no text), and it takes the decision (`init.copy`,
+  `copy`) only from its parent at `D`'s origin, as it takes every message (§5). The decision is
+  removed at sign-out;
+- the frame is focused and shown, and the user pressed a key, pressed or released a button, or
+  lifted a finger in it within the last 3 s (a drag's release, the report's round trip and the
+  program's answer fit). The window bounds when, not who: anything printed in that terminal
+  meanwhile can write, a `tail -f`, a `cat` of a file, another pane of a multiplexer, or a host
+  the user connected to from it;
+- the text is strict base64 of at most 100 KB of UTF-8, then cleaned as text to paste: line ends
+  as LF, no C0 control but TAB and LF, no DEL or C1 (the 8-bit CSI among them), no bidi
+  embedding, override, isolate or mark (U+202A-202E, U+2066-2069, U+200E-200F, U+061C), and no
+  zero-width space, joiner or non-joiner (U+200B-200D);
+- at most one write every 250 ms (the last one waiting wins); a write held for that is checked
+  again as it goes (the machine still allowed, the frame still focused and shown); every write
+  shows "Copied by a program in this terminal" (`role="status"`);
+- the question's buttons take nothing until 800 ms after the later of the question appearing and
+  the last press (any press in the dashboard, which is where a lure's clicks on Allow's place land
+  once the question is up, or focus moving into a frame), and a click counts only when its press
+  began on the button while armed: a program cannot time a "double-click here" or a "keep
+  clicking here" onto Allow. Allow writes the copy that asked, and only if no other came while
+  asking;
+- the question, and the machine's setting, appear only once a copy has reached a frame for that
+  machine in this browser: no setting promises what the engine does not deliver.
+
+What this allows once a copy reaches the frame: anything printed in a terminal on an allowed
+machine, including hosts connected to from it, can replace the clipboard, visibly, while the user
+is using that terminal. What stays impossible: reading the clipboard (no `clipboard-read` in
+`allow`; an OSC 52 query is never answered by the frame), a write for a machine not allowed, a
+write while the user works elsewhere (another pane, another tab, another app) or long after their
+input, and a silent write.
+
+**No copy leaves tmux, but a wrapped one on tmux 3.2 (2026-12-04).** Every Lem terminal runs in
+the engine's tmux, which keeps `set-clipboard off` (`tmux.conf`): a program's plain OSC 52 ends
+there. One way through remains, on tmux before 3.3 (Ubuntu 22.04 and AlmaLinux 9 ship 3.2a): DCS
+passthrough is always on there, so a program that wraps its OSC 52 in `ESC P tmux; ... ESC \` (as
+some do when they see `$TMUX`) reaches the frame, a set and a query alike, and only the clients
+attached to that terminal (measured in containers: the wrapped set and query reached the client of
+that session, not one attached to another session, and tmux kept no paste buffer). There the
+conditions above apply as written: the frame never answers the query, and the set writes only once
+allowed. From 3.3 (Debian 12's 3.3a, 3.5a) `allow-passthrough` is off by default and Lem leaves it
+off: nothing passes. With `set-clipboard on` tmux would forward it,
+but also keep it as a paste buffer and answer any pane's OSC 52 query from its newest buffer
+(server-wide). A query needs only to reach pane output: the far end of an `ssh` or `mosh`, a
+container, a sandboxed process or a serial console in another Lem terminal could read what was
+copied in this one, with no access to tmux's socket. A `pane-set-clipboard` hook that deletes the
+buffer does not close it: the hook is queued and runs after the event loop's turn, and a pane that
+floods queries read 70 to 350 copies' texts out of 300 made in another pane, on tmux 3.2a (Ubuntu
+22.04, AlmaLinux 9), 3.3a and 3.5a (measured in containers, 2026-12-04). So the engine leaves it
+off on every version (`TestTerminalCopyQueryUnanswered`, SECURE), and a program's copy needs the
+engine to carry it out of tmux by another path (the owner's decision). The residual pastejack, for
+when it does: text a hostile program on an allowed machine put there is pasted into a terminal on
+another machine. A paste into a Lem terminal is inert as an escape (ESC removed, the bracket
+kept), but a multi-line paste still runs each line at a shell prompt: multi-line paste
+confirmation, LATER until now, is recommended next.
+
 **A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no
 access to `D` or to other machines.
 
@@ -564,7 +625,7 @@ in `THIRD_PARTY_NOTICES.md`.
 **xterm settings:**
 
 - `linkHandler` opens only `http:`/`https:` URLs, on click, with `noopener,noreferrer`;
-- no clipboard addon, so OSC 52 does nothing;
+- no clipboard addon: OSC 52 is `term.js`'s, a write only, under the rules of **Program copy** (§7);
 - `windowOptions` all false, so there are no title reports;
 - every paste is the browser's `paste` event, its text without ESC and 8-bit CSI, so no clipboard-read
   is needed. Off a Mac, Ctrl+V pastes (xterm would send `^V`) and Ctrl+C with a selection copies it,
@@ -695,7 +756,7 @@ the other check must fail.
 | O-10 | A2 frames A1's `/__bb/start`, an app path and `/__bb/clear`, and frames `R_t`'s `/__bb/term` → nothing renders; A1's canaries survive. In profile S, A1's `/__bb/clear` opened top-level → inert, canaries survive | `frame-ancestors` lists; `clear`'s parent/top/origin check |
 | O-11 | App content navigates its frame to `evil.test`, redirects there via `Location`, and is navigated by an external popup holding `opener` → the frame stays on A1; the redirect shows the "new tab" page | `frame-src 'self'`; the worker's external-`Location` page |
 | O-12 | App registers `/evil-sw.js`, `/__bitbang__/connection.js` (scope `/__bitbang__/`), `/__bitbang__/label-sw.js?x` and `label-sw.js` at scope `/x/`, and plants runtime files in Cache → after reload, only Lem's worker at `/`, with the build stamp from the network | Each separately: the `Service-Worker: script` refusal; the query refusal; the scope check; never-from-cache |
-| O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged, no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
+| O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged (the machine not allowed for program copy, §7), no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
 | O-14 | Egress blocked, CSP reports collected, the full alpha flow → zero violations and zero external requests. A hook-injected inline script in `D` does not run | Vendoring; `D`'s CSP |
 | O-15 | Tabs T1 and T2 both show A1; T2 keeps writing to its jar and IndexedDB in a loop; sign out in T1 → T2's frames are gone first; within 5 s A1 has no jar, Cache, IndexedDB, `localStorage` or worker; T2's PC is closed | Cross-tab teardown (BroadcastChannel and lock); `clear` |
 | O-15b | The tab is closed 100 ms after "Sign out" → the session is revoked server-side (the old cookie gets 401 on `D`'s API). The next `D` load finds the marker and finishes clearing | Logout sent first, with `keepalive`; the pending marker |

@@ -23,7 +23,7 @@ import type { Frame, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
-  signIn, storageOf, expectProbeSees, type Res,
+  signIn, storageOf, expectProbeSees, typeIn, type Res,
 } from '../lib/lem.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
@@ -394,4 +394,34 @@ test('O-21: a document the app isolates with a CSP sandbox is never attributed: 
   await expect.poll(async () => (await seen(a1, t0)).filter((s) => s.path === '/sandboxed').length, { timeout: 15_000 }).toBeGreaterThan(0);
   await page.waitForTimeout(2500);
   expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
+});
+
+// Program copy through the real engine and tmux (ADR-0003 §7 "Program
+// copy"): tmux keeps set-clipboard off, since with it on tmux answers any
+// pane's OSC 52 query from its paste buffer (what another terminal copied).
+// So a program's copy inside tmux goes nowhere: the dashboard does not ask,
+// nothing is written; and a query in the terminal gets no answer.
+test('[secure] program copy: inside the real tmux an OSC 52 neither writes the clipboard nor answers a query', async ({ page, context }) => {
+  await context.addInitScript(() => {
+    const w = window as unknown as { __writes: string[] };
+    w.__writes = [];
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip === undefined) return;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      w.__writes.push(t);
+      return write(t);
+    };
+  });
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  const f = await resourceFrame(page, t);
+  await typeIn(page, f, `printf '\\033]52;c;%s\\007' "$(printf %s first-copy | base64)"; echo one-$((40+2))\r`, 'one-42');
+  await page.waitForTimeout(1000);
+  await expect(page.getByTestId('copy-ask'), `${SECURE} a program's copy left tmux`).toBeHidden();
+  expect(await f.evaluate(() => (window as unknown as { __writes: string[] }).__writes), `${SECURE} a program wrote the clipboard through tmux`).toEqual([]);
+  // The query, raw so a reply is read as it comes; whatever came back within
+  // 2 s, as base64, between the brackets.
+  await typeIn(page, f, `stty raw -echo; printf '\\033]52;c;?\\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\\n'); stty sane; echo "q[$r]-$((1+1))"\r`, /q\[[A-Za-z0-9+/=]*\]-2/);
+  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.xterm-rows').innerText())?.[1], `${SECURE} tmux answered an OSC 52 query`).toBe('');
 });
