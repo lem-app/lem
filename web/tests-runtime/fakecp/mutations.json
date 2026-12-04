@@ -5,8 +5,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
-        "replace": "t = acceptFrameEvent(e, { source: e.source, origin: this.origin });"
+        "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
+        "replace": "acceptFrameEvent(e2, { source: e2.source, origin: this.origin });"
       }
     ]
   },
@@ -16,8 +16,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "t = acceptFrameEvent(e, { source: w, origin: this.origin });",
-        "replace": "t = acceptFrameEvent(e, { source: w, origin: e.origin });"
+        "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
+        "replace": "acceptFrameEvent(e2, { source: w, origin: e2.origin });"
       }
     ]
   },
@@ -322,8 +322,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {",
-        "replace": "if (false) {"
+        "find": "if (readOrigins(localStorage).some((o",
+        "replace": "if (false && readOrigins(localStorage).some((o"
       }
     ]
   },
@@ -532,8 +532,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "if (n > 0) loop.kick();",
-        "replace": "if (n > 0) void 0;"
+        "find": " > 0) loop.kick();",
+        "replace": " > 0) void 0;"
       }
     ]
   },
@@ -679,8 +679,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "const ok = e.detail === 0 ? armedNow.current : pressed.current === which;",
-        "replace": "const ok = true;"
+        "find": ".detail === 0 ? armedNow.current : pressed.current === which;",
+        "replace": ".detail === 0 ? true : true;"
       }
     ]
   },
