@@ -156,9 +156,10 @@
  * on the desktop is xterm's, as before.
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
- *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
- *        reply: {"scroll":true[,"history":true]} where the engine takes
- *        tag 5 (and 6), else empty
+ *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows
+ *         [, copy:false]}: copy:false declines program copies (synCopyMember)
+ *        reply: {"scroll":true[,"history":true][,"copy":true]} where the
+ *        engine takes tag 5 (and 6, and carries copies), else empty
  *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)
  *              | 5 scroll (lines i16 LE: > 0 back into history, 0 live)
  *              | 6 history (op u8, snap u32, from u32, lines u16; LE)][bytes]
@@ -301,6 +302,39 @@ export function synScroll(payload) {
     } catch (e) {
         return false;
     }
+}
+
+/** A terminal's SYN reply: whether its engine carries program copies
+ * ({"copy":true}), so the dashboard offers the machine's setting. */
+export function synCopy(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.copy === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * Whether the engine watches this terminal's programs for copies on this
+ * frame's behalf while the machine is at "Ask first" (neither Allowed nor
+ * Off). true: it does, so the first copy reaches the frame and the
+ * dashboard can ask. false would make program copy opt-in: only Allowed
+ * watches, and the question never comes (the machine's page then is the
+ * only way to turn it on).
+ */
+export const WATCH_WHEN_ASKING = true;
+
+/**
+ * The terminal SYN's copy member: {copy:false} when this frame takes no
+ * program copies (the machine is Off, or Ask first with WATCH_WHEN_ASKING
+ * false), so the engine starts no watch for it; else nothing (an engine
+ * reads an absent member as taking them, as before the member existed).
+ */
+export function synCopyMember(allowed, off, watchWhenAsking = WATCH_WHEN_ASKING) {
+    if (off) return { copy: false };
+    if (allowed || watchWhenAsking) return {};
+    return { copy: false };
 }
 
 /** A terminal's SYN reply: whether its engine takes tag 6, the history view. */
@@ -926,6 +960,9 @@ function main() {
         window.addEventListener(type, inputAt, { capture: true, passive: true });
     }
     let copyAllowed = false;
+    // copyOff: this browser has program copy Off for the machine (init's
+    // copy_off, then copy messages' off); the next SYN declines copies.
+    let copyOff = false;
     // { text, at, stale }: stale once a later write came while asking, so
     // Allow never writes a text other than the one that asked.
     let copyPending = null;
@@ -1850,6 +1887,7 @@ function main() {
             onInit(init) {
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
                 copyAllowed = init.copy === true;
+                copyOff = init.copy_off === true;
             },
             // The dashboard's decision for this machine. After Allow (a click
             // in the dashboard, which then hands this frame the focus) the
@@ -1857,6 +1895,9 @@ function main() {
             // came after it; Not now and Ask drop it.
             onCopy(m) {
                 copyAllowed = m.allow === true;
+                // Off takes effect at the next attachment (a reconnect):
+                // the engine reads the SYN once.
+                copyOff = m.off === true;
                 const p = copyPending;
                 copyPending = null;
                 if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
@@ -1880,6 +1921,7 @@ function main() {
                 swsp.openCredit(id);
                 swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: 'control', cols: term.cols, rows: term.rows,
+                    ...synCopyMember(copyAllowed, copyOff),
                 }));
                 term.reset();
                 term.focus();
@@ -1890,6 +1932,9 @@ function main() {
                 if (f.flags & FLAG_SYN) {
                     canScroll = touchScroll(synScroll(f.payload), byVersion);
                     canHistory = synHistory(f.payload);
+                    // The dashboard shows the machine's setting once an
+                    // engine says it carries copies. It grants nothing.
+                    if (synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
                     return;
                 }
                 const view = new Uint8Array(f.payload);

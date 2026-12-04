@@ -31,6 +31,8 @@
  *           ice      local candidates, <= 100 per cid
  *           state    display only: open (with the path) | closed | failed
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
+ *           copy_supported  a terminal: its engine carries program copies
+ *                    (the SYN reply said so); D shows the machine's setting
  *
  * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
  * exactly window.parent, origin exactly the configured dashboard origin, no

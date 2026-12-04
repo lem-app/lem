@@ -465,8 +465,12 @@ may write the device's clipboard when it reaches the frame, on these conditions 
   began on the button while armed: a program cannot time a "double-click here" or a "keep
   clicking here" onto Allow. Allow writes the copy that asked, and only if no other came while
   asking;
-- the question, and the machine's setting, appear only once a copy has reached a frame for that
-  machine in this browser: no setting promises what the engine does not deliver.
+- the question appears only once a copy has reached a frame for that machine in this browser, and
+  the machine's setting (Ask first, Allowed, Off) only once its engine said in a terminal's SYN
+  reply that it carries copies (`copy_supported`, which grants nothing), or a copy asked: no
+  setting promises what the engine does not deliver. Off answers a frame's ask with no, shows no
+  question, and makes the frame's terminal SYN decline copies (below). Not now holds for the page
+  only.
 
 What this allows once a copy reaches the frame: anything printed in a terminal on an allowed
 machine, including hosts connected to from it, can replace the clipboard, visibly, while the user
@@ -488,8 +492,10 @@ stays off on every version (`TestTerminalCopyQueryUnanswered`, SECURE), and the 
 program's copy out of tmux by another path (implementation notes §C, "Program copy through the
 engine"):
 
-- while a terminal has at least one attachment admitted under `terminal.attach`, the engine runs
-  one tmux control-mode client on that terminal's session, with a fixed argv (`-N -u -S <sock> -C
+- while a terminal has at least one attachment admitted under `terminal.attach` that takes copies,
+  the engine runs one tmux control-mode client on that terminal's session (tmux 3.2 or later, which
+  has `pause-after`; on an older tmux the engine carries no copies and does not advertise them),
+  with a fixed argv (`-N -u -S <sock> -C
   attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, the ID validated), and reads the raw
   output of the session's panes from it (`%output`: a pane's bytes verbatim, before tmux parses
   them). It sends that client nothing but `refresh-client -A '%N:continue'` for a pane tmux itself
@@ -499,10 +505,27 @@ engine"):
   clipboard, the selection or cut buffer 0), strict base64 of at most 100 KB of UTF-8. A query
   (`?`) is never taken, nothing else of a pane's output goes anywhere by this path, and a set
   inside a DCS (the passthrough wrapper) is not taken;
-- each set is put into the output of that terminal's open attachments, and of no other terminal,
-  session or user, as `ESC ] 52 ; c ; <base64> BEL`, at a point where the frame's parser is between
-  sequences: the frame's rules above then decide, as for any OSC 52 it parses;
-- nothing is kept: with no attachment there is no client, and a copy made then is gone; a copy
+- a set is carried only from a pane the terminal's viewers see: one in the session's current
+  window, not hidden by another pane's zoom (one `list-panes -t =lem-<id>: -F '#{pane_id}
+  #{pane_active} #{window_zoomed_flag}'` per copy, within the rate below). `status` is off, so a
+  window made with prefix-c is invisible: without this, a background `ssh` or `tail -f` there could
+  replace the clipboard while the user types in the window shown, more than tmux's own
+  `set-clipboard` would carry. The window shown at the check decides: a copy made just before the
+  user switches away is dropped, one made just before they switch to its window goes;
+- each set is put into the output of that terminal's open attachments that take copies, and of no
+  other attachment, terminal, session or user, as `ESC ] 52 ; c ; <base64> BEL`, at a point where
+  the frame's parser is in its ground state (the engine follows the output with a port of the
+  frame's own parser, xterm.js 5.5.0's transition table and UTF-8 decoder, tested against the
+  vendored copy): the frame's rules above then decide, as for any OSC 52 it parses;
+- an attachment takes copies unless its SYN says `"copy":false`, which the frame sends when this
+  browser has program copy Off for the machine (the machine's page: Ask first, the default;
+  Allowed; Off). Ask first must take them, since the question appears only when a copy reaches the
+  frame; one constant in the frame (`WATCH_WHEN_ASKING`) makes program copy opt-in instead, Allowed
+  alone taking copies. The engine says it carries copies in its SYN reply (`"copy":true`), and the
+  dashboard shows the machine's setting from then on;
+- nothing is kept: with no attachment that takes copies there is no client (an attachment that
+  ends, by FIN, stop or the lease's revocation, leaves the watch at once), and a copy made then is
+  gone; a copy
   that cannot go in within 1 s (the output mid-sequence that long), or that finds an attachment's
   unread output over 1 MiB, is dropped;
 - bounds: four copies a second per terminal (a burst of four); the client read at 2 MiB/s, tmux

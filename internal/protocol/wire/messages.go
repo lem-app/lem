@@ -662,13 +662,19 @@ type FrameInit struct {
 	Upstream   *FrameUpstream `json:"upstream,omitempty"`
 	Scroll     *bool          `json:"scroll,omitempty"`
 	Copy       *bool          `json:"copy,omitempty"`
+	CopyOff    *bool          `json:"copy_off,omitempty"`
 }
 
 // FrameCopy is D's decision on program copy (OSC 52) for the machine.
 type FrameCopy struct {
 	FrameEnvelope
-	Allow bool `json:"allow"`
+	Allow bool  `json:"allow"`
+	Off   *bool `json:"off,omitempty"`
 }
+
+// FrameCopySupported is a terminal frame's word that the engine carries
+// program copies (its SYN reply said so).
+type FrameCopySupported struct{ FrameEnvelope }
 
 // FrameCopyAsk is a terminal frame's request that D ask the user.
 type FrameCopyAsk struct{ FrameEnvelope }

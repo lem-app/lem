@@ -76,6 +76,9 @@ type Stream struct {
 	scroll func(lines int)
 	// history reads the terminal's history (SetHistory), or is nil.
 	history func(ctx context.Context) (text []byte, alt, cut bool, err error)
+	// copies: the engine can carry the terminal's program copies to this
+	// attachment (SetCopies); wants: the attachment asked for them.
+	copies, wants bool
 
 	closeOnce sync.Once
 }
@@ -202,6 +205,20 @@ const (
 // attachment is closed or its reader is behind). Nothing is kept past
 // CopyHold, and nothing at all once the attachment closes.
 func (st *Stream) Copy(seq []byte) bool { return st.s.copy(seq, time.Now()) }
+
+// SetCopies records, before the stream is handed out, whether the engine
+// can carry program copies on this terminal (can) and whether this
+// attachment asked for them (wants: its SYN did not say "copy":false).
+func (st *Stream) SetCopies(can, wants bool) { st.copies, st.wants = can, wants }
+
+// CarriesCopies reports whether the engine can carry program copies on
+// this terminal: the SYN reply says "copy":true then, whether or not this
+// attachment asked for them.
+func (st *Stream) CarriesCopies() bool { return st.copies }
+
+// WantsCopies reports whether this attachment takes the terminal's
+// program copies (it can, and its SYN did not decline them).
+func (st *Stream) WantsCopies() bool { return st.copies && st.wants }
 
 // Exit returns the attach client's exit trailer, the fork's FIN payload
 // {"exit_code":N[,"signal":S]}, once the client has exited by itself. After

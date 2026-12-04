@@ -17,6 +17,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -26,11 +27,13 @@ import (
 )
 
 // Program copy (ADR-0003 §7, the engine's part). While a terminal has at
-// least one admitted attachment, the provider watches its panes for OSC 52
-// sets (provider.TerminalCopies: tmux's control mode); each set is handed
-// to that terminal's open attachments and to nothing else, as an OSC 52 in
-// its output (attach.Stream.Copy), where the frame's own rules decide
-// whether anything is written. With no attachment there is no watch, so a
+// least one admitted attachment that takes copies (its SYN did not say
+// "copy":false), the provider watches its panes for OSC 52 sets
+// (provider.TerminalCopies: tmux's control mode); each set from a pane in
+// the session's current window is handed to those attachments of that
+// terminal and to nothing else, as an OSC 52 in their output
+// (attach.Stream.Copy), where the frame's own rules decide whether
+// anything is written. With no such attachment there is no watch, so a
 // copy made then goes nowhere: nothing is kept for later.
 const (
 	// CopyRate and CopyBurst bound the copies handed on per terminal: a
@@ -46,6 +49,12 @@ const (
 	// again after copyRetry, doubling to copyRetryMax.
 	copyRetry    = 2 * time.Second
 	copyRetryMax = 30 * time.Second
+
+	// copyLogEvery: a watch that keeps ending is logged once in this long.
+	copyLogEvery = 10 * time.Minute
+
+	// copyVisibleTimeout bounds the check of a copy's pane (one tmux call).
+	copyVisibleTimeout = 2 * time.Second
 )
 
 // copyWatch is one terminal's watch and the attachments it hands to.
@@ -99,16 +108,26 @@ func (m *Manager) removeCopySink(id string, s *attach.Stream) {
 
 func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch) {
 	wait := copyRetry
+	var logged time.Time
+	quiet := 0
 	for {
 		t0 := time.Now()
-		err := tc.WatchCopies(ctx, id, func(b64 []byte) { m.deliverCopy(id, w, b64) })
-		if ctx.Err() != nil {
+		err := tc.WatchCopies(ctx, id, func(pane string, b64 []byte) { m.deliverCopy(ctx, tc, id, w, pane, b64) })
+		if ctx.Err() != nil || errors.Is(err, provider.ErrCopiesUnsupported) {
 			return
 		}
 		if time.Since(t0) > copyRetryMax {
 			wait = copyRetry
 		}
-		log.Printf("resources: program copy watch on %s ended: %v; again in %v", id, err, wait)
+		// One line per copyLogEvery per watch: a watch that keeps ending
+		// (a stalled client's write deadline, tmux restarting) does not
+		// fill the journal.
+		if now := time.Now(); logged.IsZero() || now.Sub(logged) >= copyLogEvery {
+			log.Printf("resources: program copy watch on %s ended: %v; again in %v (%d more ends not logged)", id, err, wait, quiet)
+			logged, quiet = now, 0
+		} else {
+			quiet++
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -119,9 +138,11 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 }
 
 // deliverCopy hands one set to the terminal's attachments, within the
-// terminal's rate. It runs on the watch's goroutine and never blocks on an
-// attachment (Copy only appends to what the attachment's reader reads).
-func (m *Manager) deliverCopy(id string, w *copyWatch, b64 []byte) {
+// terminal's rate, if the pane that wrote it is one they see (the
+// session's current window; one tmux call, so at most CopyRate a second).
+// It runs on the watch's goroutine and never blocks on an attachment (Copy
+// only appends to what the attachment's reader reads).
+func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch, pane string, b64 []byte) {
 	if _, ok := osc52.Text(b64); !ok {
 		return
 	}
@@ -140,6 +161,21 @@ func (m *Manager) deliverCopy(id string, w *copyWatch, b64 []byte) {
 		return
 	}
 	w.tokens--
+	m.cpMu.Unlock()
+	// A copy from a pane no viewer sees (another window, or behind a
+	// zoom) is dropped. Should the window change between the copy and
+	// this check, the copy is judged by the window shown at the check.
+	vctx, cancel := context.WithTimeout(ctx, copyVisibleTimeout)
+	visible, err := tc.PaneVisible(vctx, id, pane)
+	cancel()
+	if err != nil || !visible {
+		return
+	}
+	m.cpMu.Lock()
+	if m.copies[id] != w {
+		m.cpMu.Unlock()
+		return
+	}
 	sinks := make([]*attach.Stream, 0, len(w.sinks))
 	for s := range w.sinks {
 		sinks = append(sinks, s)

@@ -35,7 +35,7 @@ describe('program copy', () => {
     expect(new ProgramCopy(localStorage, 'u_1').allowed('m_a')).toBe(true);
     expect(new ProgramCopy(localStorage, 'u_2').allowed('m_a')).toBe(false);
     expect(c.allowed('m_b')).toBe(false);
-    c.set('m_a', false);
+    c.set('m_a', 'ask');
     expect(c.allowed('m_a')).toBe(false);
     expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBe('asked');
     c.close();
@@ -43,22 +43,57 @@ describe('program copy', () => {
 
   it('the setting shows once a frame here has asked for the machine, in this browser', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
-    expect(c.asked('m_a')).toBe(false);
+    expect(c.known('m_a')).toBe(false);
     c.ask(pane('m_a'));
-    expect(c.asked('m_a')).toBe(true);
+    expect(c.known('m_a')).toBe(true);
     expect(c.allowed('m_a')).toBe(false);
-    expect(c.asked('m_b')).toBe(false);
-    expect(new ProgramCopy(localStorage, 'u_1').asked('m_a')).toBe(true);
-    expect(new ProgramCopy(localStorage, 'u_2').asked('m_a')).toBe(false);
-    c.set('m_b', true);
-    expect(c.asked('m_b')).toBe(true);
+    expect(c.known('m_b')).toBe(false);
+    expect(new ProgramCopy(localStorage, 'u_1').known('m_a')).toBe(true);
+    expect(new ProgramCopy(localStorage, 'u_2').known('m_a')).toBe(false);
+    c.set('m_b', 'allow');
+    expect(c.known('m_b')).toBe(true);
     const bare = new ProgramCopy(null, 'u_1');
-    expect(bare.asked('m_a')).toBe(false);
+    expect(bare.known('m_a')).toBe(false);
     bare.ask(pane('m_a'));
-    expect(bare.asked('m_a')).toBe(true);
+    expect(bare.known('m_a')).toBe(true);
     expect(bare.allowed('m_a')).toBe(false);
     c.close();
     bare.close();
+  });
+
+  it('the setting shows once an engine of the machine says it carries copies, at Ask first', () => {
+    const c = new ProgramCopy(localStorage, 'u_1');
+    const seen: (string | null)[] = [];
+    c.subscribe((m) => seen.push(m));
+    c.supported('m_a');
+    expect(c.known('m_a')).toBe(true);
+    expect(c.mode('m_a')).toBe('ask');
+    expect(seen).toEqual(['m_a']);
+    // A mode already set is kept.
+    c.set('m_b', 'off');
+    c.supported('m_b');
+    expect(c.mode('m_b')).toBe('off');
+    c.close();
+  });
+
+  it('[secure] Off: kept per user and machine; a frame asking gets no question, only no', () => {
+    const c = new ProgramCopy(localStorage, 'u_1');
+    const told: (string | null)[] = [];
+    c.onDecision((m) => told.push(m));
+    c.set('m_a', 'off');
+    expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBe('off');
+    expect(c.off('m_a')).toBe(true);
+    expect(c.allowed('m_a')).toBe(false);
+    expect(new ProgramCopy(localStorage, 'u_1').off('m_a')).toBe(true);
+    expect(new ProgramCopy(localStorage, 'u_2').off('m_a')).toBe(false);
+    const p = pane('m_a');
+    c.ask(p);
+    expect(c.asking(p)).toBe(false);
+    expect(c.off('m_a')).toBe(true);
+    expect(told).toEqual(['m_a', 'm_a']);
+    c.set('m_a', 'ask');
+    expect(c.off('m_a')).toBe(false);
+    c.close();
   });
 
   it('Not now: no question for that machine again in this page; the next page asks', () => {

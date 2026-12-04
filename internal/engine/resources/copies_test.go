@@ -17,6 +17,7 @@ package resources
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"io"
 	"regexp"
@@ -27,8 +28,122 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
 )
+
+// typed waits until a pane shows mark-42: the command it was sent ran
+// (for a pane no attachment shows).
+func typed(t *testing.T, e *env, target, cmd, mark string) {
+	t.Helper()
+	e.srv.Must(t, "send-keys", "-t", target, strings.TrimSuffix(cmd, "\r"), "Enter")
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		return strings.Contains(e.srv.Must(t, "capture-pane", "-p", "-t", target), mark+"-42")
+	}) {
+		t.Fatalf("%s did not run in %s", mark, target)
+	}
+}
+
+// SECURE: an attachment whose SYN said "copy":false starts no watch (no
+// control client on the session) and is handed no copy, even while
+// another attachment of the terminal takes them; with only it left, the
+// watch ends.
+func TestTerminalProgramCopyDeclined(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	l := e.lease(trm(a), protocol.ActTerminalAttach)
+	s, err := e.m.openTerminalCopies(context.Background(), l, trm(a), provider.AttachControl, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, a, 1, 3*time.Second)
+	if !s.CarriesCopies() || s.WantsCopies() {
+		t.Fatalf("carries %v wants %v", s.CarriesCopies(), s.WantsCopies())
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := e.srv.ControlClients(t, "lem-"+a); n != 0 || e.m.CopyWatches() != 0 {
+		t.Fatalf("SECURE: an attachment that declined copies started a watch (%d control clients, %d watches)", n, e.m.CopyWatches())
+	}
+	if _, err := s.Write([]byte(printfSet("declined", "one"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("one-42") }) {
+		t.Fatal("no marker")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out.has(osc("declined")) || copied(a) != 0 {
+		t.Fatal("SECURE: a copy reached an attachment that declined copies")
+	}
+	s2, _ := e.attach(a)
+	out2 := collect(s2)
+	waitWatch(t, e, a, 1)
+	if _, err := s2.Write([]byte(printfSet("to the taker", "two"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out2.has(osc("to the taker")) }) {
+		t.Fatal("the attachment that takes copies got none")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out.has(osc("to the taker")) {
+		t.Fatal("SECURE: another attachment's watch handed a copy to one that declined")
+	}
+	_ = s2.Close()
+	waitWatch(t, e, a, 0)
+}
+
+// SECURE: a copy is handed on only from a pane the terminal's viewers see:
+// one from a window not shown (status is off, so nothing says it is there)
+// reaches nothing; one from a split in the window shown does.
+func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	s, _ := e.attach(a)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	pa := "=lem-" + a + ":"
+	hidden := e.srv.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	split := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	typed(t, e, hidden, printfSet("from a hidden window", "hid"), "hid")
+	typed(t, e, split, printfSet("from a split", "spl"), "spl")
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc("from a split")) }) {
+		t.Fatal("the copy from a split in the window shown did not arrive")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out.has(osc("from a hidden window")) || copied(a) != 1 {
+		t.Fatalf("SECURE: a copy from a window not shown was handed on (%d copies)", copied(a))
+	}
+}
+
+// SECURE: once the attachment's lease is revoked (its stream closed), no
+// control client remains on the session and a copy made afterwards
+// reaches nothing.
+func TestTerminalProgramCopyRevoked(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	s, l := e.attach(a)
+	out := collect(s)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	l.end()
+	if !tmuxtest.Eventually(3*time.Second, func() bool {
+		return clients(e, a) == 0 && e.srv.ControlClients(t, "lem-"+a) == 0 && e.m.CopyWatches() == 0
+	}) {
+		t.Fatalf("SECURE: after revocation %d attach clients, %d control clients, %d watches", clients(e, a), e.srv.ControlClients(t, "lem-"+a), e.m.CopyWatches())
+	}
+	typed(t, e, "=lem-"+a+":", printfSet("after revocation", "rev"), "rev")
+	time.Sleep(300 * time.Millisecond)
+	if copied(a) != 0 || out.has(osc("after revocation")) {
+		t.Fatal("SECURE: a copy made after revocation was handed on")
+	}
+}
 
 func b64s(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 

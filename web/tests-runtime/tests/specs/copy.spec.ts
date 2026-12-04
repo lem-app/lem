@@ -108,7 +108,7 @@ async function allowed(page: Page): Promise<Frame> {
   await go(page, `/machines/${RES.termA.machine}`);
   const setting = page.getByRole('region', { name: 'Program copy' });
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Ask");
-  await setting.getByRole('button', { name: 'Allow', exact: true }).click();
+  await setting.getByRole('button', { name: 'Allowed', exact: true }).click();
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Allowed");
   await go(page, '/workspace');
   await expect(f.locator('.xterm-rows')).toContainText('copy done');
@@ -164,16 +164,58 @@ test('[secure] without the machine allowed a program writes nothing, and the das
   expect(await allows(page)).toEqual([]);
 });
 
-test('the machine page shows no program-copy setting until a program in a terminal there has asked in this browser', async ({ page }) => {
+test("the machine page shows the program-copy setting once the machine's engine says it carries copies, not before", async ({ page }) => {
   await signIn(page);
   await go(page, `/machines/${RES.termA.machine}`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting that promises nothing').toHaveCount(0);
-  const f = await shell(page);
-  await run(page, f, 'copy', 'copy done');
-  await expect(ask(page)).toBeVisible();
+  // m_alpha's engine replies "copy":true: no copy needed for the setting.
+  await shell(page);
   await go(page, `/machines/${RES.termA.machine}`);
-  await expect(page.getByRole('region', { name: 'Program copy' })).toContainText("Programs can copy to this device's clipboard: Ask");
+  await expect(page.getByRole('region', { name: 'Program copy' })).toContainText("Programs can copy to this device's clipboard: Ask first");
+  // m_beta's engine says nothing of copies (as v0.1.4): no setting there.
+  await open(page, RES.termB);
+  await expect((await resourceFrame(page, RES.termB)).locator('.xterm-rows')).toContainText('$');
+  await go(page, `/machines/${RES.termB.machine}`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting for an engine without program copy').toHaveCount(0);
+});
+
+/** The last terminal SYN termA's host received since t0. */
+async function lastSyn(t0: number): Promise<Record<string, unknown> | undefined> {
+  return (await hostLog('syn')).filter((l) => l.at >= t0 && l.type === 'terminal' && l.resource === RES.termA.id).at(-1);
+}
+
+test('[secure] program copy Off: the terminal SYN declines copies, so the engine watches nothing for this browser; Ask first takes them again', async ({ page }) => {
+  await signIn(page);
+  let t0 = Date.now();
+  await shell(page);
+  const first = await lastSyn(t0);
+  expect(first, 'no terminal SYN').toBeDefined();
+  expect(first, `${SECURE} Ask first declined copies: the first copy could never ask`).not.toHaveProperty('copy');
+  await go(page, `/machines/${RES.termA.machine}`);
+  const setting = page.getByRole('region', { name: 'Program copy' });
+  await setting.getByRole('button', { name: 'Off', exact: true }).click();
+  await expect(setting).toContainText("Programs can copy to this device's clipboard: Off");
+  t0 = Date.now();
+  await page.reload();
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect.poll(async () => (await lastSyn(t0))?.copy, { message: `${SECURE} the SYN after Off did not decline copies` }).toBe(false);
+  // An engine that ignored it (v0.1.4) and sent a copy anyway: no question, no write.
+  await f.locator('.xterm').click();
+  await run(page, f, 'copy', 'copy done');
+  await expect(ask(page), `${SECURE} Off still asked`).toBeHidden();
+  expect((await spied(f)).writes, `${SECURE} Off still wrote`).toEqual([]);
+  await go(page, `/machines/${RES.termA.machine}`);
+  await page.getByRole('region', { name: 'Program copy' }).getByRole('button', { name: 'Ask first' }).click();
+  t0 = Date.now();
+  await page.reload();
+  await open(page, RES.termA);
+  await expect((await resourceFrame(page, RES.termA)).locator('.xterm-rows')).toContainText('$');
+  await expect.poll(async () => lastSyn(t0)).toBeDefined();
+  expect(await lastSyn(t0), 'Ask first again still declined copies').not.toHaveProperty('copy');
 });
 
 test('Allow for this machine writes the copy that asked; later copies write at once, and each says so', async ({ page, browserName }) => {

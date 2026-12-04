@@ -200,11 +200,47 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   fed forgotten first, 1 MiB of base64 in progress across them, each set at most 136 536 bytes of
   base64; a scanner outside a set holds nothing), `tmux.WatchCopies` (the client, its line reader:
   a line longer than 64 KiB is read in pieces, never whole), the Manager's per-terminal watch and
-  delivery (`copies.go`: four a second, a burst of four; ended with the last attachment, at
-  `terminal.stop` and at Close), and `attach.Stream.Copy` (a VT state tracker over the attach
-  client's output, so a copy goes in between sequences; one copy held at most, for 1 s; none past
-  1 MiB of unread output). The frame is unchanged: it already took an OSC 52 under its rules, and
-  the wire is unchanged (the copy is an OSC 52 in the terminal's output, tag 1).
+  delivery (`copies.go`: four a second, a burst of four; ended with the last attachment that takes
+  copies, at `terminal.stop`, at the lease's revocation and at Close), and `attach.Stream.Copy` (a
+  VT state tracker over the attach client's output, so a copy goes in between sequences; one copy
+  held at most, for 1 s; none past 1 MiB of unread output). The copy itself is an OSC 52 in the
+  terminal's output, tag 1.
+
+  Review of PR #181 (2026-12-04), and what changed:
+  - *Everyone paid for the watch.* Every attachment started one, whatever its browser decided, so a
+    machine whose user never wanted program copies paid the flood cost above. Now a terminal SYN
+    may say `"copy":false` (the frame sends it when this browser has program copy Off for the
+    machine), and the engine watches a terminal only while one of its attachments takes copies; the
+    others are handed none (`TestTerminalProgramCopyDeclined`, SECURE: no control client). Ask first
+    still takes them: the question only appears once a copy reaches the frame. `WATCH_WHEN_ASKING`
+    in `term.js` is the one constant that would make it opt-in. The machine page's setting is
+    three-way, in the same per-user, per-machine key (`'asked'`, `'allow'`, `'off'`), and shows once
+    an engine says `"copy":true` in its SYN reply (the frame tells the dashboard,
+    `copy_supported`). Off answers a frame's ask with no (an engine that ignores the member, v0.1.4,
+    can still send copies) and takes effect for the watch at the next attachment.
+  - *Copies from panes no one sees.* Every pane of the session was watched, but with `status` off a
+    window made with prefix-c is invisible: a background `ssh` or `tail -f` there could replace the
+    clipboard while the user typed in the window shown. Now each copy, after the rate, costs one
+    `list-panes -t =lem-<id>: -F '#{pane_id} #{pane_active} #{window_zoomed_flag}'` (fixed argv;
+    the pane ID tmux named, validated) and goes only if its pane is in the current window and not
+    behind another's zoom (`TestPaneVisible`, `TestTerminalProgramCopyVisibleOnly`, SECURE). The
+    window shown at the check decides (a switch between the copy and the check goes either way; a
+    dropped copy is the safe side). Tracking `%session-window-changed` and `%layout-change` instead
+    would need a parse of tmux's layout strings and still race the same way. The note above that a
+    linked or hidden window's `%output` arrives stands: the engine now drops their copies.
+  - *Revocation.* The attachment's end (FIN, stop, revocation: the lease's Done) removes it from
+    the watch, and the last removes the client (`TestTerminalProgramCopyRevoked`, SECURE).
+  - *Before tmux 3.2* there is no `pause-after`; the engine reads `tmux -V` once (the provider's
+    cached version), carries no copies there and does not advertise them, instead of retrying a
+    client that fails forever.
+  - *The VT tracker* was a reduction of xterm.js's parser; it is now a port of xterm.js 5.5.0's
+    `VT500_TRANSITION_TABLE` (states, the C1 "anywhere" transitions from every state, ESC DEL
+    ignored in an escape, OSC and DCS ended by ESC going on to ESCAPE) and of its UTF-8 decoder
+    (overlong forms, surrogates, U+FEFF dropped; a broken sequence's byte read afresh).
+    `TestVTMatchesXterm` reads the table out of the vendored `lib/xterm.js` and compares every
+    state and code (SECURE), so a later xterm.js that changes it fails the test.
+  - *The log* of a watch that keeps ending (a stalled client's write deadline, tmux restarting) is
+    one line per 10 minutes per terminal, with a count of the ends not logged.
 - **The fit addon sizes the grid to its parent's computed box**, padding included under
   `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
   The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner

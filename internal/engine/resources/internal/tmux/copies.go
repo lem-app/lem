@@ -24,6 +24,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,12 +88,15 @@ var errWrongSession = errors.New("tmux: copy client left its session")
 
 // WatchCopies implements provider.TerminalCopies: it runs one control
 // client on the terminal's session until ctx ends or the client does, and
-// calls emit with the base64 of each OSC 52 set any of the session's panes
-// writes (osc52.Scanner's rules). It never starts a server (-N), and holds
+// calls emit with the pane and the base64 of each OSC 52 set any of the
+// session's panes writes (osc52.Scanner's rules). It never starts a server (-N), and holds
 // no copy: what emit is not given is gone.
-func (p *Provider) WatchCopies(ctx context.Context, id string, emit func(b64 []byte)) error {
+func (p *Provider) WatchCopies(ctx context.Context, id string, emit func(pane string, b64 []byte)) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if !p.CopiesSupported(ctx) {
+		return provider.ErrCopiesUnsupported
 	}
 	cmd := exec.Command(p.cfg.Bin, copyArgs(p.cfg.Sock, id)...)
 	cmd.Env = AttachEnv(p.cfg.Env)
@@ -199,9 +204,10 @@ func (rr *rateReader) Read(p []byte) (int, error) {
 // %begin/%end blocks of command replies. Nothing it reads is logged or
 // kept beyond the Extractor's bounded state.
 type ctlReader struct {
-	session string
-	emit    func([]byte)
-	send    func(string) error
+	session  string
+	emit     func(pane string, b64 []byte)
+	send     func(string) error
+	emitHere func(b64 []byte) // emit for the pane being read
 
 	x       *osc52.Extractor
 	ready   bool // a %session-changed has named this session
@@ -214,8 +220,10 @@ type ctlReader struct {
 	out  []byte
 }
 
-func newCtlReader(session string, emit func([]byte), send func(string) error) *ctlReader {
-	return &ctlReader{session: session, emit: emit, send: send, x: osc52.NewExtractor(), out: make([]byte, 0, ctlLineBuf)}
+func newCtlReader(session string, emit func(pane string, b64 []byte), send func(string) error) *ctlReader {
+	cr := &ctlReader{session: session, emit: emit, send: send, x: osc52.NewExtractor(), out: make([]byte, 0, ctlLineBuf)}
+	cr.emitHere = func(b64 []byte) { cr.emit(cr.pane, b64) }
+	return cr
 }
 
 func (cr *ctlReader) run(r io.Reader) error {
@@ -335,12 +343,79 @@ func (cr *ctlReader) data(b []byte) {
 			out = append(out, c)
 		}
 		if len(out) == cap(out) {
-			cr.x.Feed(cr.pane, out, cr.emit)
+			cr.x.Feed(cr.pane, out, cr.emitHere)
 			out = out[:0]
 		}
 	}
 	if len(out) > 0 {
-		cr.x.Feed(cr.pane, out, cr.emit)
+		cr.x.Feed(cr.pane, out, cr.emitHere)
 	}
 	cr.out = out[:0]
+}
+
+// CopiesSupported implements provider.TerminalCopies: false on a tmux
+// older than 3.2, whose control mode has no pause-after (without it tmux
+// holds up to 300 s of a pane's output for the client). The version is
+// read once per process, as Capabilities reads it (a failure is not kept).
+// A version it cannot read (a build from source) is tried: a client that
+// fails is retried with backoff, as any failure.
+func (p *Provider) CopiesSupported(ctx context.Context) bool {
+	p.mu.Lock()
+	v := p.version
+	p.mu.Unlock()
+	if v == "" {
+		var err error
+		if v, err = p.cfg.Runner.Version(ctx); err != nil {
+			return false
+		}
+		p.mu.Lock()
+		p.version = v
+		p.mu.Unlock()
+	}
+	return copiesVersionOK(v)
+}
+
+func copiesVersionOK(v string) bool {
+	m := versionRe.FindStringSubmatch(v)
+	if m == nil {
+		return true
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 3 || major == 3 && minor >= 2
+}
+
+// visibleFormat is list-panes' line for each pane of the current window.
+const visibleFormat = "#{pane_id} #{pane_active} #{window_zoomed_flag}"
+
+// PaneVisible implements provider.TerminalCopies: one list-panes of the
+// session's current window (the exact session, then ":"), with a fixed
+// argv; pane is visible if it is listed there and no other pane of the
+// window is zoomed. A pane ID not in tmux's form is refused.
+func (p *Provider) PaneVisible(ctx context.Context, id, pane string) (bool, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return false, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if got, rest, ok := paneID([]byte(pane)); !ok || got != pane || len(rest) != 0 {
+		return false, resource.Errorf(resource.ErrInvalidArgument, "bad pane id", "")
+	}
+	out, err := p.cfg.Runner.Run(ctx, visibleArgs(id)...)
+	if err != nil {
+		return false, err
+	}
+	return paneVisible(out, pane), nil
+}
+
+func visibleArgs(id string) []string {
+	return []string{"list-panes", "-t", exact(id) + ":", "-F", visibleFormat}
+}
+
+func paneVisible(out, pane string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && f[0] == pane {
+			return f[2] == "0" || f[1] == "1"
+		}
+	}
+	return false
 }

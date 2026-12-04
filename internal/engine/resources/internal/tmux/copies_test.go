@@ -29,6 +29,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
 // The control client's argv is fixed but for the exact session of a
@@ -40,7 +41,7 @@ func TestCopyArgs(t *testing.T) {
 		t.Fatalf("argv %q", got)
 	}
 	p := New(Config{Runner: &ExecRunner{Bin: "/bin/false"}, Bin: "/bin/false", Supervisor: func() error { return nil }})
-	if err := p.WatchCopies(context.Background(), "trm_x;kill-server", func([]byte) {}); err == nil {
+	if err := p.WatchCopies(context.Background(), "trm_x;kill-server", func(string, []byte) {}); err == nil {
 		t.Fatal("a bad terminal ID was accepted")
 	}
 }
@@ -68,7 +69,7 @@ func runCtl(t *testing.T, session string, in string, chunks ...int) (emits []str
 	if len(chunks) == 0 {
 		chunks = []int{1 << 20}
 	}
-	cr := newCtlReader(session, func(b []byte) { emits = append(emits, string(b)) }, func(s string) error { sent = append(sent, s); return nil })
+	cr := newCtlReader(session, func(_ string, b []byte) { emits = append(emits, string(b)) }, func(s string) error { sent = append(sent, s); return nil })
 	err = cr.run(&chunkReader{b: []byte(in), n: chunks})
 	if errors.Is(err, io.EOF) {
 		err = nil
@@ -143,11 +144,25 @@ func TestCtlReaderLongLines(t *testing.T) {
 }
 
 type copies struct {
-	mu  sync.Mutex
-	got []string
+	mu    sync.Mutex
+	got   []string
+	panes map[string]string // base64 -> the pane named
 }
 
-func (c *copies) emit(b []byte) { c.mu.Lock(); c.got = append(c.got, string(b)); c.mu.Unlock() }
+func (c *copies) emit(pane string, b []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.got = append(c.got, string(b))
+	if c.panes == nil {
+		c.panes = map[string]string{}
+	}
+	c.panes[string(b)] = pane
+}
+func (c *copies) pane(b64 string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.panes[b64]
+}
 func (c *copies) has(s string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -195,6 +210,9 @@ func TestWatchCopies(t *testing.T) {
 		if !tmuxtest.Eventually(5*time.Second, func() bool { return got.has(b64(want)) }) {
 			t.Fatalf("%q not seen; got %q", want, got.list())
 		}
+	}
+	if pn := got.pane(b64("from a split")); pn != split {
+		t.Fatalf("the split's copy named pane %q, want %q", pn, split)
 	}
 	time.Sleep(300 * time.Millisecond)
 	for _, c := range got.list() {
@@ -251,13 +269,91 @@ func TestWatchCopiesSwitchedAway(t *testing.T) {
 	}
 }
 
+// SECURE: a copy is handed on only from a pane the terminal's viewers see:
+// the session's current window, not hidden by another pane's zoom. The
+// check is one list-panes with a fixed argv, and takes only a pane ID in
+// tmux's own form.
+func TestPaneVisible(t *testing.T) {
+	if got, want := visibleArgs("trm_X"), []string{"list-panes", "-t", "=lem-trm_X:", "-F", "#{pane_id} #{pane_active} #{window_zoomed_flag}"}; !slices.Equal(got, want) {
+		t.Fatalf("argv %q", got)
+	}
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	a, b := newID(), newID()
+	create(t, p, a)
+	create(t, p, b)
+	ctx := context.Background()
+	pa := "=lem-" + a + ":"
+	first := s.Must(t, "display-message", "-p", "-t", pa, "#{pane_id}")
+	split := s.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	hidden := s.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	other := s.Must(t, "display-message", "-p", "-t", "=lem-"+b+":", "#{pane_id}")
+	check := func(pane string, want bool, why string) {
+		t.Helper()
+		got, err := p.PaneVisible(ctx, a, pane)
+		if err != nil || got != want {
+			t.Fatalf("SECURE: %s (%s): visible %v err %v, want %v", why, pane, got, err, want)
+		}
+	}
+	check(first, true, "the current window's first pane")
+	check(split, true, "a split in the current window")
+	check(hidden, false, "a window not shown")
+	check(other, false, "another terminal's pane")
+	check("%999999", false, "no such pane")
+	s.Must(t, "resize-pane", "-Z", "-t", first)
+	check(first, true, "the zoomed pane")
+	check(split, false, "a pane hidden by another's zoom")
+	s.Must(t, "resize-pane", "-Z", "-t", first)
+	s.Must(t, "select-window", "-t", hidden)
+	check(hidden, true, "the window now shown")
+	check(first, false, "the window no longer shown")
+	for _, bad := range []string{"", "%", "1", "%1;kill-server", "%1 ", "%12345678901"} {
+		if _, err := p.PaneVisible(ctx, a, bad); err == nil {
+			t.Fatalf("SECURE: pane %q was accepted", bad)
+		}
+	}
+	if _, err := p.PaneVisible(ctx, "trm_x;kill-server", first); err == nil {
+		t.Fatal("SECURE: a bad terminal ID was accepted")
+	}
+}
+
+// Program copy needs tmux's pause-after (3.2): an older tmux is not watched.
+func TestCopiesVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"tmux 3.1c": false, "tmux 2.9a": false, "tmux 3.2": true, "tmux 3.2a": true,
+		"tmux 3.3a": true, "tmux 3.5a": true, "tmux 4.0": true, "tmux next-3.6": true, "tmux master": true,
+	} {
+		if got := copiesVersionOK(v); got != want {
+			t.Errorf("%q: %v, want %v", v, got, want)
+		}
+	}
+	p := New(Config{Runner: fixedVersion("tmux 3.1c"), Bin: "/bin/false", Supervisor: func() error { return nil }})
+	if p.CopiesSupported(context.Background()) {
+		t.Fatal("tmux 3.1c: supported")
+	}
+	if err := p.WatchCopies(context.Background(), newID(), func(string, []byte) {}); !errors.Is(err, provider.ErrCopiesUnsupported) {
+		t.Fatalf("tmux 3.1c: WatchCopies %v", err)
+	}
+}
+
+// fixedVersion is a Runner that only answers -V.
+type fixedVersion string
+
+func (v fixedVersion) Run(context.Context, ...string) (string, error) {
+	return "", errors.New("not run")
+}
+func (v fixedVersion) RunTail(context.Context, int, ...string) ([]byte, bool, error) {
+	return nil, false, errors.New("not run")
+}
+func (v fixedVersion) Version(context.Context) (string, error) { return string(v), nil }
+
 // A watch on a terminal that is gone ends at once, with an error.
 func TestWatchCopiesNoSession(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := p.WatchCopies(ctx, newID(), func([]byte) {}); err == nil || ctx.Err() != nil {
+	if err := p.WatchCopies(ctx, newID(), func(string, []byte) {}); err == nil || ctx.Err() != nil {
 		t.Fatalf("err %v ctx %v", err, ctx.Err())
 	}
 }
