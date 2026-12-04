@@ -152,6 +152,7 @@ automatically. Moving a pin is its own reviewed change.
 
 ---
 
-and dont forget, YAGNI: no scheduler, plugin system, public edge, native QUIC or own IdP.
+and dont forget, YAGNI: no scheduler, plugin system, native QUIC or own IdP; a public edge only as
+[ADR-0011](./docs/adr/0011-publishing-apps.md) §2 bounds it.
 
 **End of Coding Standards** — Keep it short, keep it scanned.

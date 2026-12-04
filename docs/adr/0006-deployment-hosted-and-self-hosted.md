@@ -102,6 +102,8 @@ coturn needs UDP, a stable address and a relay port range; SQLite needs a local 
 | ALB, CloudFront, any managed TLS edge | A TLS terminator is CP-equivalent (ADR-0002 §3). PLAN rules out a public edge |
 | RDS | The code is SQLite-only (L22) |
 
+*Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §2, §16):* "PLAN rules out a public edge" no longer holds: PLAN now allows a public edge only as ADR-0011 bounds it, for publications on `lemhosted.app`. The rejection of a managed TLS edge in front of the CP stands on its other ground (a TLS terminator is CP-equivalent).
+
 ### 3.3 coturn and the trust model
 
 ADR-0002 §3 counts the TURN path as a signaling-only attacker: one that can drop, delay and observe
@@ -265,6 +267,8 @@ every engine connection (new, released a second later, new again) was the specs'
 switch: the auto connection's host allocation, released when the dashboard closed that connection;
 with the host on STUN for `auto` it is gone.
 
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.4, [ADR-0011](0011-publishing-apps.md) §10.2):* a grantee spends the grantee's own allowance, as above; visitors to a publication spend the publisher's separate visitor pool (Appendix C), never the publisher's own.
+
 ### 3.7 Versions and patching
 
 **coturn 4.19.2.** Debian lists 19 open CVEs against 4.6.1, all fixed in its 4.18.0-1 package
@@ -294,6 +298,8 @@ without reboots; Docker runs with `live-restore: true`, so a `docker-ce` upgrade
 running. The instance reboots in a weekly window when `/var/run/reboot-required` exists (Q7).
 
 ## 4. DNS and TLS
+
+*Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §7.3, §14):* a second zone, `lemhosted.app` (publications), gets its own wildcard certificate by DNS-01, CAA, the IAM policy extended to `_acme-challenge.lemhosted.app`, and its own nginx `server` block with its own rate limits; from ADR-0011's phase 2, nginx `stream` with `ssl_preread` and Caddy for custom domains. The frame domain `lemhost.app` (§5) gets the same treatment as `*.u.lem.gg` when frames move.
 
 ### 4.1 Records (zone `lem.gg`)
 
@@ -430,6 +436,8 @@ the hybrid there (not measured). What `turns:` protects is the TURN exchange its
 addresses); the relayed media and data are DTLS, end to end.*
 
 ## 5. The second registrable domain
+
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4, §14 item 3):* decided: **`lemhost.app`**, already owned. §5.3's measurement still decides when frames move, and the move gates app sharing (ADR-0010 phase 1b). Publications go on a different domain, `lemhosted.app`, never on this one ([ADR-0011](0011-publishing-apps.md) §7.1).
 
 ### 5.1 What it buys
 
@@ -681,6 +689,8 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2). Rolling bac
 means restoring the pre-upgrade snapshot (L22).
 
 ### 9.3 Logs, audit, monitoring and alerting
+
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §9, [ADR-0011](0011-publishing-apps.md) §10.1, §12):* sharing and publishing add per-account limits (one table, ADR-0011 §10.1, read through `entitlements.For`), a `reports` table read with `lem-control admin reports`, `lem-control admin takedown|restore|publishing|suspend-publishing|entitle`, and logs on `lemhosted.app` with no path or query and truncated client addresses (ADR-0011 §12.4).
 
 **Logs and audit.** `lem-control`'s JSON log, nginx's access log (no query strings) and coturn's log
 stay local, in `json-file` rotation for 14 days; stage 2 adds coturn's `log-file` (Appendix C). The
@@ -1591,6 +1601,8 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
 option (d), stage 1 now, is the default (§3.6, Q6); `turn.go:122`.
 
 ## Appendix C. Stage 2: the per-user monthly allowance (R-8)
+
+*Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §10.2-§10.3):* each user gets a second relay handle and pool for visitors to their publications (5 GB a month on the free plan), metered by the same meter; a grantee on a share relays on the grantee's own allowance (§3.6, unchanged). Every allowance is read through `entitlements.For(user)`.
 
 Ready to build; it answers `adr-0006-3.md` M1-M3 and its notes. coturn 4.19.2 [W27]: usage deltas
 every 4,096 packets and at close, none skipped under `no-tcp-relay`

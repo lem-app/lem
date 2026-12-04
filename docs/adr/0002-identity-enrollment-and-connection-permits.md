@@ -71,6 +71,9 @@ connection. The host must verify a key-bound permit itself.
    N-01 apply to OIDC issuers; GitHub, an OAuth 2.0 issuer of kind `github`, has its own controls
    (`state` bound to the preauth cookie, PKCE S256, the per-issuer callback path, Lem's own code
    exchange).*
+   *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §2, [ADR-0011](0011-publishing-apps.md) §4.1):* after the alpha, authorisation is the owner's, or
+   an active grant's on one resource: a share to a named Lem user, or a publication to visitors
+   without a Lem account. Tenants stay personal.
 2. **Enrollment:** RFC 8628-style codes with the device key bound at start.
    - A signed-in human approves.
    - The **engine then displays who approved and into which tenant, and requires local confirmation**
@@ -121,6 +124,11 @@ browsers are given.
 | Browser, resource origin (runtime frame, ADR-0003) | The RTCCertificate (non-extractable private key) and the RTCPeerConnection | Permit, cookie |
 | CP | `User`, `Identity(iss,sub)`, `Tenant`, `Membership`, `Machine` (pub, `key_version`, all keys it ever held, status, continuity tokens), `Enrollment`, `Connection`, `Session` (cookie hash plus an independent random `sid`), audit records. Permit-signing key in a file outside the DB *(provisional)* | Device private keys, payloads |
 | Engine (`$XDG_STATE_HOME/lem/`, ADR-0004 §8 rules) | `identity.key` (PKCS#8, 0600, permissions checked on load). `enrollment.json`: `machine_id`, `cp_origin`, owner principal, `key_version`, permit anchors, continuity token. ADR-0004 `state.json`: `policy_epoch_max`, revoked permits. In memory: the clock offset, the `jti` cache, connections with leases | Any human credential |
+
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.1, [ADR-0011](0011-publishing-apps.md) §6.3):* the engine also holds the **grant list** (shares and
+publications), the authority for every non-owner. A new party, the **visitor** browser on a
+publication's origin, holds a visitor session cookie for that one publication and, per
+connection, a visitor permit; never a Lem session, a private key or a provider token.
 
 ## 4. Users, sessions, tenants
 
@@ -512,6 +520,12 @@ the earlier `scp` list. `scp` in any form, or `res`/`act` as an array or object,
 - `iat ≤ nbf < exp`. The CP mints both permit types with `iat = nbf = now` and `exp = now + 60 s`.
   The host accepts `exp − iat ≤ 120 s` for a connection permit and `≤ 60 s` for an operation permit.
 
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.2, [ADR-0011](0011-publishing-apps.md) §8.1):* a **guest permit** is this permit with `grt` (the
+grant that admits a non-owner) and the action `terminal.view`, at the next free `pv`; ADR-0009's
+`hpk` competes for the same number, and whichever lands second takes the next one. A third type,
+`lem-visit+jwt`, carries **visitors** to a publication: `act: "app.visit"`, `grt`, and no `sub`,
+`ten` or `sid`. ADR-0010 §6.2 tabulates the family.
+
 **Transport:** `trn` is `auto` or `relay`. With `relay`, the host gathers and sends only relay
 candidates, whatever the unsigned request says.
 
@@ -593,6 +607,10 @@ code to the CP for audit.
      existing operation. This is `VerifierConfig.Replay`, consulted only when the resource check
      fails; the `jti` replay cache still applies.
 9. ADR-0004 §6.3 admission: `Principal == Owner()`.
+   *Amended 2026-12-04 (ADR-0010 §6.3, ADR-0011 §8.2):* or a non-owner whose `grt` names a live
+   grant in the engine's own list for that user, resource and action. A visitor permit has no
+   `ten`, so item 5's tenant binding does not apply to it, and the publication checks replace this
+   item.
 
 ## 9. Connect and peer binding
 
@@ -742,6 +760,12 @@ from either message.
 - During a CP outage there are no new connections, because signaling goes through the CP.
 - A compromised CP is unbounded.
 
+*Amended 2026-12-04 (ADR-0010 §6.4-§6.5):* for a grantee, `lease.extend` also requires an active,
+unexpired grant, an active owner and no block between the two users. `policy.revoke` gains `grants`
+(stop sharing, leave, block, unpublish, takedown). On `hello` the CP reconciles the engine's grants
+with its own before routing any connection, so a revocation made while the machine was offline
+lands first.
+
 ```mermaid
 sequenceDiagram
     participant B as Owner browser
@@ -842,6 +866,12 @@ machine, after its state directory is moved aside.*
 Out of scope, by owner: sharing, invites and guests (§14). Relay credentials (ADR-0001). Installer
 and update signing (P2/P7).
 
+*Amended 2026-12-04 (ADR-0010 §6.6, ADR-0011 §2, §8.2):* sharing and publishing are now designed. A
+database write no longer equals granting access, because grants live on the engine and only an
+owner operation adds one. A new party, the **visitor** (a browser without a Lem session, on a
+publication's origin on `lemhosted.app`), is authenticated by the CP and bounded by the engine to
+published apps; the bootstrap Lem serves there joins "malicious bootstrap origin".
+
 ## 13. Required tests
 
 Each row plants the attack and must fail when the named control is removed. Where two controls
@@ -900,6 +930,10 @@ overlap, the row says how each is tested alone.
 
   The host-side ceiling is ADR-0004's concern. A shell can rewrite it, so it bounds nothing once
   shell operations are allowed.
+
+  *Amended 2026-12-04:* decided by ADR-0010 (§6.1): grants are engine-held state, added only by an
+  owner operation permit (`share.grant`) minted at the owner's re-authenticated request; the CP
+  can revoke, never grant. Owner-signed grants stay LATER (below).
 - **Planned key rotation.** If it is added, all of these hold:
   - the key on file signs the specific replacement;
   - the continuity check runs first;
