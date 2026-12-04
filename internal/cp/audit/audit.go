@@ -149,6 +149,19 @@ func (e Event) Validate() error {
 	return nil
 }
 
+// RecordableAlias returns alias when Validate accepts it (a wire label),
+// else "". A machine's stored alias may predate today's label grammar (too
+// long, or a character labels no longer allow); an event that records
+// such an alias as the one a machine had records no alias (NULL) instead
+// of failing, so that the re-key or the rename to a valid name that
+// carries it still goes through.
+func RecordableAlias(alias string) string {
+	if wire.ValidLabel(alias) != nil {
+		return ""
+	}
+	return alias
+}
+
 // Recorder records audit events.
 type Recorder interface {
 	Record(ctx context.Context, e Event) error

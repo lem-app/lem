@@ -885,7 +885,9 @@ func (d *DB) RenameMachine(ctx context.Context, id, tenantID, alias string, now 
 			return err
 		}
 		changed = true
-		ev.MachineID, ev.TenantID, ev.Alias, ev.PreviousAlias = id, tenantID, alias, old
+		// The old alias may predate the label grammar: recorded as
+		// none, so such a machine can always be renamed to a valid one.
+		ev.MachineID, ev.TenantID, ev.Alias, ev.PreviousAlias = id, tenantID, alias, audit.RecordableAlias(old)
 		return insertAudit(ctx, tx, now, ev)
 	})
 	return changed, err
@@ -1271,9 +1273,12 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			return err
 		}
 		// The alias it has now, at its confirmation: what the machine
-		// notices name it by, whatever it is renamed to later.
+		// notices name it by, whatever it is renamed to later. A
+		// re-keyed machine's alias may predate the label grammar: it is
+		// recorded as none (the notice then shows the current alias)
+		// rather than failing the re-key.
 		for _, ev := range evs {
-			ev.MachineID, ev.Alias = id, m.Alias
+			ev.MachineID, ev.Alias = id, audit.RecordableAlias(m.Alias)
 			if err := insertAudit(ctx, tx, c.Now, ev); err != nil {
 				return err
 			}

@@ -517,7 +517,8 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 // active machine's alias, compared as the engine compares names, is 409
 // alias_taken and changes nothing. A rename is audited (machine.renamed,
 // with the old and the new alias); the machine notices keep the alias the
-// machine had at its confirmation. It answers 204.
+// machine had at its confirmation. Renames count against the user's
+// operation rate (opsUser): past it, 429 rate_limited. It answers 204.
 func (h *Hub) renameMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, "machine.rename.request")
 	if !ok {
@@ -538,8 +539,15 @@ func (h *Hub) renameMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
+	// Renames share the user's operation budget: each one is an audit
+	// row, so two names in turn cannot grow the trail without bound.
+	now := h.now()
+	if !h.opsUser.Allow(p.User.ID, now) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	_, err = h.db.RenameMachine(ctx, id, t.Tenant.ID, alias, h.now(), audit.Event{Type: audit.MachineRenamed,
+	_, err = h.db.RenameMachine(ctx, id, t.Tenant.ID, alias, now, audit.Event{Type: audit.MachineRenamed,
 		ActorID: p.User.ID, SessionSID: p.Session.SID, ClientIP: ip})
 	switch {
 	case errors.Is(err, store.ErrNotFound):

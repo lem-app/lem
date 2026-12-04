@@ -211,6 +211,42 @@ func TestMachineRenameTaken(t *testing.T) {
 	}
 }
 
+// A user's renames are rate-limited with their operations (60 a minute):
+// two names in turn are refused once past it, 429 rate_limited, with the
+// alias unchanged and nothing audited, so they cannot grow the audit
+// without bound. Another user's budget is their own.
+func TestMachineRenameRateLimited(t *testing.T) {
+	w := setup(t)
+	ok, limited := 0, false
+	for i := 0; i < 200 && !limited; i++ {
+		name := []string{"left", "right"}[i%2]
+		r := rename(w.b, w.m.ID, name)
+		switch {
+		case r.Status == http.StatusNoContent:
+			ok++
+		case r.Status == http.StatusTooManyRequests && r.Error() == "rate_limited":
+			limited = true
+			if want := []string{"left", "right"}[(i+1)%2]; aliasOf(t, w, w.m.ID) != want {
+				t.Fatalf("a refused rename changed the alias to %q", aliasOf(t, w, w.m.ID))
+			}
+		default:
+			t.Fatalf("rename %d: %d %s", i, r.Status, r.Body)
+		}
+	}
+	if !limited || ok != 60 {
+		t.Fatalf("%d renames went through before the limit (limited: %v), want 60", ok, limited)
+	}
+	if n := audits(t, w, audit.MachineRenamed); n != ok {
+		t.Fatalf("%d machine.renamed events for %d renames", n, ok)
+	}
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	bobs := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.13"))
+	if r := rename(bob, bobs.ID, "bobs"); r.Status != http.StatusNoContent {
+		t.Fatalf("another user's rename: %d %s", r.Status, r.Body)
+	}
+}
+
 // Two machines renamed to one alias at once: exactly one gets it.
 func TestMachineRenameConcurrent(t *testing.T) {
 	w := setup(t)

@@ -1236,10 +1236,17 @@ types, generated vectors and catalogue together.
 - **O3. The audit.** A rename records `machine.renamed` with the actor, session, address, and the
   old and new alias (`audit_events.previous_alias`, `alias`): the one exception to "no user text in
   the audit", as a name is what the user reads in the notices. Renaming to the same alias records
-  nothing.
+  nothing. Renames share the user's operation rate (60 a minute, then 429 `rate_limited`), so two
+  names in turn cannot grow the audit without bound. An alias stored before today's label grammar
+  (over 64 bytes, or with a `#`) is recorded as none (NULL) where it is the old name or a re-key's
+  name, rather than failing: such a machine can always be renamed to a valid name.
 - **O4. Notices keep the name at the time (migration 11).** The machine notices (ADR-0007 §3.4)
   read the machine's alias as it was at the confirmation: migration 11 adds `audit_events.alias`,
   filled from the machine row for every existing confirmation (`machine.enrolled`,
   `machine.key_replaced`), and each new confirmation records it. Renamed since, a notice carries
   `current_alias` too, and the dashboard says "Machine studio (now workstation) approved …": a
   rename never makes a notice read as another machine's.
+- **O5. Tabs open across the deploy.** The wire schema is closed, and a dashboard loaded before
+  the deploy does not know `current_alias` or `alias_taken`: in such a tab the notices' refresh
+  and the security lists fail until it is reloaded. Nothing else in it breaks, and a reload fixes
+  it; at alpha this is accepted rather than versioning the schema.

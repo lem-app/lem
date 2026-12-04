@@ -446,3 +446,90 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 		t.Fatal("without Named, a stopped terminal's rename passed item 8")
 	}
 }
+
+// An app.create still running holds its name (m.creating): a rename of
+// another app to that name, recased, is name_taken while it runs, and the
+// create then gets the name. A terminal may take it: names are per kind.
+func TestRenameWhileAppCreateRuns(t *testing.T) {
+	e := newEnv(t)
+	web := newWebApp(t)
+	other := e.op(randomID(), resource.OpAppCreate, machine, appArgs("other", web.port))
+	if other.State != resource.OpSucceeded {
+		t.Fatalf("app.create: %+v", other)
+	}
+	term := e.createTerminal("shell")
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.m.hooks.running = func(k resource.OpKind) {
+		if k == resource.OpAppCreate {
+			close(entered)
+			<-release
+		}
+	}
+	var created Outcome
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		created = e.op(randomID(), resource.OpAppCreate, machine, appArgs("Wanted", web.port))
+	}()
+	<-entered
+	if o := e.rename(*other.Target, "wanted"); o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrNameTaken {
+		t.Fatalf("a rename to a running create's name: %+v %+v", o, o.Error)
+	}
+	wantRenamed(t, e, e.rename(trm(term), "wanted"), term, "wanted")
+	close(release)
+	wg.Wait()
+	e.m.hooks.running = nil
+	if created.State != resource.OpSucceeded || e.row(created.Target.ID).Label != "Wanted" || e.row(other.Target.ID).Label != "other" {
+		t.Fatalf("the create after the refused rename: %+v %+v", created, created.Error)
+	}
+}
+
+// A rename of a resource another operation is running on is busy, naming
+// that operation, and changes nothing; once it has finished the rename
+// goes through.
+func TestRenameWhileBusy(t *testing.T) {
+	e := newEnv(t)
+	web := newWebApp(t)
+	term := e.createTerminal("shell")
+	a := e.op(randomID(), resource.OpAppCreate, machine, appArgs("web", web.port))
+	if a.State != resource.OpSucceeded {
+		t.Fatalf("app.create: %+v", a)
+	}
+	for _, c := range []struct {
+		ref  resource.Ref
+		kind resource.OpKind
+	}{
+		{trm(term), resource.OpTerminalStop},
+		{*a.Target, resource.OpAppDelete},
+	} {
+		entered, release := make(chan struct{}), make(chan struct{})
+		e.m.hooks.running = func(k resource.OpKind) {
+			if k == c.kind {
+				close(entered)
+				<-release
+			}
+		}
+		var first Outcome
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() { defer wg.Done(); first = e.op(randomID(), c.kind, c.ref, `{}`) }()
+		<-entered
+		before := e.row(c.ref.ID).Label
+		o := e.rename(c.ref, "renamed")
+		if o.Error == nil || o.Error.Code != resource.ErrBusy || o.Error.ActiveOp == "" {
+			t.Fatalf("a rename during %s: %+v %+v", c.kind, o, o.Error)
+		}
+		if r := e.row(c.ref.ID); r == nil || r.Label != before {
+			t.Fatalf("a busy rename changed the row: %+v", r)
+		}
+		close(release)
+		wg.Wait()
+		e.m.hooks.running = nil
+		if first.State != resource.OpSucceeded || o.Error.ActiveOp != first.OpID {
+			t.Fatalf("%s: %+v; busy named %q", c.kind, first, o.Error.ActiveOp)
+		}
+	}
+	// The stopped terminal can be renamed now.
+	wantRenamed(t, e, e.rename(trm(term), "renamed"), term, "renamed")
+}

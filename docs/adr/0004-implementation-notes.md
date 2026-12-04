@@ -461,4 +461,11 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   to engines it cannot tell are older than v0.1.4 (`lib/engine-features.ts`), and words a
   `not_found` from one whose version cannot tell as "needs Lem Engine v0.1.4 or newer". The new
   wire kinds are added to v1 as other pre-1.0 amendments were: deploy the control plane before
-  the dashboard uses them (the CP's schema must know them to relay them).
+  the dashboard uses them (the CP's schema must know them to relay them). A dashboard tab loaded
+  before the control plane's deploy does not know `alias_taken` or `current_alias` either (ADR-0002
+  implementation notes, O5): it works again once reloaded.
+- **R7. No control-plane audit.** A resource rename leaves no control-plane audit row; the
+  engine's journal records it, as it does every operation. That is acceptable: the control plane
+  audits no other resource operation either (a create or a stop), a label grants nothing and is
+  not shown to anyone but the owner, and a rename permit the engine refuses is audited like any
+  other (`permit.rejected_by_host`).
