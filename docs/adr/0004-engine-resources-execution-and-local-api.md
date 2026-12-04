@@ -514,9 +514,12 @@ keeps SGR only, drops every other escape, every control character and the bidi c
 direction marks (U+202A-202E, U+2066-2069, U+200E-200F, U+061C, and U+200B), shows each line in cell
 order (`unicode-bidi: isolate-override`, as xterm shows it), and puts the text in as text. An open
 unanswered after 3 s falls back to tag 5. Output while the view is open: at the view's bottom
-(nothing selected) the view closes, since it would look like the live screen it no longer is;
-elsewhere Live is marked, and the next key only goes live and is not sent (nor a paste). An engine
-without it (v0.1.4 and older) ignores the tag and never advertises it.
+(nothing selected) the view closes, since it would look like the live screen it no longer is (so
+with a program printing steadily, a view at its bottom closes on the next output); elsewhere Live
+is marked, and the next input only goes live and is not sent: a key, a paste (whatever it is aimed
+at), an IME's commit or a phone keyboard's text, dropped where xterm hands input on (onData), with
+xterm's own replies (ESC first) still going. An engine without it (v0.1.4 and older) ignores the
+tag and never advertises it.
 
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 

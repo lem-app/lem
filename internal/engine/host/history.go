@@ -258,24 +258,26 @@ func (hs *historyServer) open(lines uint16) wire.HistoryAnswer {
 }
 
 func newHistorySnap(text []byte, cut bool, maxLines int) *historySnap {
-	lines := bytes.SplitAfter(text, []byte("\n"))
-	if n := len(lines); n > 0 && len(lines[n-1]) == 0 {
-		lines = lines[:n-1]
-	}
-	if n := len(lines); n > 0 && lines[n-1][len(lines[n-1])-1] != '\n' {
-		lines[n-1] = append(lines[n-1], '\n')
-	}
+	lines := splitLines(text)
 	if len(lines) > maxLines {
 		lines = lines[len(lines)-maxLines:]
 		cut = true
-		// The kept lines in their own buffer: what is counted is what is
-		// held (not the whole capture behind them).
-		kept := bytes.Clone(bytes.Join(lines, nil))
-		lines = bytes.SplitAfter(kept, []byte("\n"))
-		if n := len(lines); n > 0 && len(lines[n-1]) == 0 {
-			lines = lines[:n-1]
-		}
 	}
+	// The kept lines, last one ended, in a buffer of their own: what the
+	// budget counts is what is held, not the capture behind them (all of
+	// it, or the tail the provider kept, or the lines past maxLines).
+	n := 1
+	for _, l := range lines {
+		n += len(l)
+	}
+	kept := make([]byte, 0, n)
+	for _, l := range lines {
+		kept = append(kept, l...)
+	}
+	if len(kept) > 0 && kept[len(kept)-1] != '\n' {
+		kept = append(kept, '\n')
+	}
+	lines = splitLines(kept)
 	snap := &historySnap{lines: lines, states: make([]string, len(lines)), cut: cut}
 	var st sgrState
 	for i, l := range lines {
@@ -284,6 +286,15 @@ func newHistorySnap(text []byte, cut bool, maxLines int) *historySnap {
 		snap.size += int64(len(l)) + 48
 	}
 	return snap
+}
+
+// splitLines is text's lines, each with its "\n" (the last may lack one).
+func splitLines(text []byte) [][]byte {
+	lines := bytes.SplitAfter(text, []byte("\n"))
+	if n := len(lines); n > 0 && len(lines[n-1]) == 0 {
+		lines = lines[:n-1]
+	}
+	return lines
 }
 
 // page answers the lines older than the newest from: as many of the lines

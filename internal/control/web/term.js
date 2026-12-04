@@ -881,11 +881,13 @@ function main() {
         stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
     };
     term.onData((data) => {
+        if (swallowed(data)) return;
         closeHistory();
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
     });
     term.onBinary((data) => {
+        if (swallowed(data)) return;
         closeHistory();
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
@@ -1392,9 +1394,12 @@ function main() {
         histSend(HISTORY.page, hist.snap, hist.from, HIST_PAGE);
     };
     hv.addEventListener('scroll', aheadCheck, { passive: true });
-    // Opens sent and not answered yet: the engine answers in order, so
-    // only the last one's answer is the open now (an open closed while in
-    // flight is answered all the same).
+    // Opens sent and not answered yet. The engine answers every open once
+    // (one it cannot queue at once, unavailable, which may come before the
+    // answers to opens queued ahead of it), and its snapshot is the last
+    // capture it answered: so the last answer to arrive is the open now,
+    // and the ones before it are dropped, whatever their order. The count
+    // is never reset, so a late answer is never taken for a newer open's.
     let histOpens = 0;
     let histWait = 0;
     const openHistory = (pending) => {
@@ -1406,9 +1411,7 @@ function main() {
         // No answer (an engine that lost it): scroll the old way, not wait
         // for a key.
         histWait = setTimeout(() => {
-            if (hist !== h || h.state !== 'opening') return;
-            histOpens = 0;
-            historyFallback();
+            if (hist === h && h.state === 'opening') historyFallback();
         }, HISTORY.openWait);
     };
     function closeHistory() {
@@ -1481,6 +1484,13 @@ function main() {
     // it is not sent to a screen the owner has not seen. Output while the
     // open is in flight may be newer than the snapshot: the same, once open.
     const stale = () => liveButton.classList.contains('lem-new');
+    // The key that only went live may start more input that reaches xterm
+    // without a keydown of its own: an IME's commit, a phone keyboard's
+    // word. That is dropped too, until the key is up (a second at most), or
+    // until a composition it began has ended.
+    let swallowUntil = 0;
+    let swallowComp = false;
+    const swallowing = () => swallowComp || performance.now() < swallowUntil;
     const newOutput = () => {
         if (hist?.state === 'opening') hist.newer = true;
         if (hist?.state !== 'open' || stale()) return;
@@ -1606,6 +1616,7 @@ function main() {
             e.stopImmediatePropagation();
             closeHistory();
             term.focus();
+            swallowUntil = performance.now() + 1000;
             return;
         }
         if (!mine) return;
@@ -1616,17 +1627,49 @@ function main() {
         e.preventDefault();
         term.input(bytes);
     }, true);
-    // A paste in the view (the browser's menu, or Cmd+V): the shell's, as
-    // xterm's own (the listener on el), unless the view is stale.
+    document.addEventListener('keyup', (e) => {
+        if (!swallowComp && !e.isComposing && e.keyCode !== 229) swallowUntil = 0;
+    }, true);
+    term.textarea?.addEventListener('compositionstart', () => {
+        if (performance.now() < swallowUntil) swallowComp = true;
+    });
+    // xterm sends a composition's text just after compositionend.
+    const compositionDone = () => {
+        if (swallowComp) setTimeout(() => { swallowComp = false; swallowUntil = 0; }, 50);
+    };
+    term.textarea?.addEventListener('compositionend', compositionDone);
+    term.textarea?.addEventListener('blur', compositionDone);
+    // A paste while the view is stale goes live and no further, whatever it
+    // is aimed at (the view, or xterm's textarea by a menu or a phone).
+    // Otherwise a paste in the view (the browser's menu, or Cmd+V) is the
+    // shell's, as xterm's own (the listener on el).
     document.addEventListener('paste', (e) => {
-        if (hist === null || el.contains(e.target)) return;
+        if (hist === null && !swallowing()) return;
+        if (swallowing() || (hist?.state === 'open' && stale())) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeHistory();
+            term.focus();
+            return;
+        }
+        if (el.contains(e.target)) return;
         e.preventDefault();
         const text = e.clipboardData?.getData('text/plain');
-        const was = stale();
         closeHistory();
         term.focus();
-        if (!was && typeof text === 'string') term.paste(cleanPaste(text));
+        if (typeof text === 'string') term.paste(cleanPaste(text));
     }, true);
+    // The sink, for what xterm sends: input while the view is stale, or
+    // while the key that took it live is being swallowed, is dropped (and
+    // the view goes live). xterm's own replies start with ESC (a cursor
+    // report, the terminal's attributes) and still go: a program waits for
+    // them, and keys that send ESC were judged at keydown.
+    function swallowed(data) {
+        if (data.charCodeAt(0) === 0x1b) return false;
+        if (!swallowing() && !(hist?.state === 'open' && stale())) return false;
+        closeHistory();
+        return true;
+    }
     term.onResize(() => {
         if (hist?.state === 'open') layoutHistory();
     });

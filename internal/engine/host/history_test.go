@@ -338,26 +338,44 @@ func TestHistoryNoAnswerAfterClose(t *testing.T) {
 	}
 }
 
-// A capture over historyMaxLines keeps its last lines in a buffer of their
-// own: the budget counts what is held, not the whole capture behind it.
+// A snapshot keeps its lines in a buffer of its own, whether the capture
+// was cut by lines (over historyMaxLines), by bytes (the provider's tail of
+// a larger read) or not at all: the budget counts what is held, and
+// nothing holds the capture behind it.
 func TestHistorySnapOwnBuffer(t *testing.T) {
-	text := []byte(numbered(300))
-	sn := newHistorySnap(text, false, 10)
-	if len(sn.lines) != 10 || !sn.cut || string(sn.lines[9]) != "line 300\n" {
-		t.Fatalf("cut: %d lines, %q", len(sn.lines), sn.lines[len(sn.lines)-1])
-	}
-	for i := range text {
-		text[i] = 'x'
-	}
-	if string(sn.lines[0]) != "line 291\n" {
-		t.Fatalf("the kept lines share the capture's buffer: %q", sn.lines[0])
-	}
-	held := 0
-	for _, l := range sn.lines {
-		held += cap(l)
-	}
-	if held > 2*len(numbered(300))/10+64 {
-		t.Fatalf("the kept lines hold %d bytes of capacity", held)
+	big := []byte(numbered(300))
+	tail := big[len(big)-len("line 299\nline 300\n"):] // the provider's byte cut
+	for _, c := range []struct {
+		name  string
+		text  []byte
+		cut   bool
+		lines int
+		first string
+	}{
+		{"cut by lines", big, false, 10, "line 291\n"},
+		{"cut by bytes", tail, true, 100, "line 299\n"},
+		{"not cut", big[:len(big)-1], false, 1000, "line 1\n"},
+	} {
+		sn := newHistorySnap(c.text, c.cut, c.lines)
+		last := string(sn.lines[len(sn.lines)-1])
+		if !sn.cut != (c.name == "not cut") || last != "line 300\n" || string(sn.lines[0]) != c.first {
+			t.Fatalf("%s: cut %v, %q .. %q", c.name, sn.cut, sn.lines[0], last)
+		}
+		held := 0
+		for _, l := range sn.lines {
+			held += len(l)
+		}
+		if int64(held) > sn.size {
+			t.Fatalf("%s: %d bytes held, %d counted", c.name, held, sn.size)
+		}
+		saved := bytes.Clone(big)
+		for i := range big {
+			big[i] = 'x'
+		}
+		if string(sn.lines[0]) != c.first || string(sn.lines[len(sn.lines)-1]) != "line 300\n" {
+			t.Fatalf("%s: the snapshot shares the capture's buffer: %q", c.name, sn.lines[0])
+		}
+		copy(big, saved)
 	}
 }
 

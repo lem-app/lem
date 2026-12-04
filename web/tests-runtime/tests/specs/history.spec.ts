@@ -251,13 +251,84 @@ test('[secure] output while the view was open: at its bottom, the first key only
   });
   await page.waitForTimeout(100);
   await expect(view(f)).toBeVisible();
-  await page.keyboard.press('y');
+  // Up: what the shell would take as its history (a key that sends ESC,
+  // which only the keydown guard stops; the input sink lets ESC by).
+  await page.keyboard.press('ArrowUp');
   await expect(view(f)).toBeHidden();
   await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
   await page.waitForTimeout(300);
   expect(await typedSince(t0), `${SECURE} a key typed on a stale view reached the shell`).toBe('redraw\r');
   await page.keyboard.press('y');
   await expect.poll(() => typedSince(t0)).toBe('redraw\ry');
+});
+
+test('[secure] while the view is stale, a paste at the terminal, an IME commit and a phone keyboard\'s text reach nothing', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'IME and text insertion are driven through CDP');
+  const { f, t0 } = await prompt(page);
+  const m = await middle(f);
+  const cdp = await page.context().newCDPSession(page);
+  let sent = '';
+  const staleAgain = async () => {
+    await page.keyboard.type('redraw\r');
+    sent += 'redraw\r';
+    await expect.poll(() => typedSince(t0)).toBe(sent);
+    await page.waitForTimeout(200);
+    await page.mouse.move(m.x, m.y);
+    await page.mouse.wheel(0, -200);
+    await expect(view(f)).toBeVisible();
+    await expect(f.locator('.lem-live')).toHaveClass(/lem-new/, { timeout: 5000 });
+  };
+
+  // A paste aimed at xterm's textarea (a menu's, a phone's): no keydown.
+  await staleAgain();
+  await f.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'pasted-while-stale');
+    document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(view(f)).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(await typedSince(t0), `${SECURE} a paste on a stale view reached the shell`).toBe(sent);
+
+  // A desktop IME: its key (229) only goes live; the commit that follows is dropped.
+  await staleAgain();
+  const ime = { windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229, key: 'Process', code: 'KeyK' };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ime });
+  await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: 'か' });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...ime });
+  await expect(view(f)).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(await typedSince(t0), `${SECURE} an IME commit on a stale view reached the shell`).toBe(sent);
+
+  // A phone keyboard's text, with no keydown at all.
+  await staleAgain();
+  await cdp.send('Input.insertText', { text: 'yes' });
+  await expect(view(f)).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(await typedSince(t0), `${SECURE} a keyboard's text on a stale view reached the shell`).toBe(sent);
+
+  // Live now: the next key is the shell's.
+  await page.waitForTimeout(1100);
+  await page.keyboard.press('y');
+  await expect.poll(() => typedSince(t0)).toBe(`${sent}y`);
+});
+
+test('an open answered out of order (unavailable first, the one queued before it after): the last answer opens the view, and pages follow', async ({ page }) => {
+  const { f, t0 } = await prompt(page);
+  await page.keyboard.type('histlate\r');
+  await expect.poll(() => typedSince(t0)).toBe('histlate\r');
+  const m = await middle(f);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 1).length).toBe(1);
+  // Closed while that open is in flight (its answer is held), then opened again.
+  await page.keyboard.press('x');
+  await expect.poll(() => typedSince(t0)).toBe('histlate\rx');
+  await page.mouse.wheel(0, -120);
+  await expect(view(f)).toBeVisible();
+  await toStart(f);
+  expect(mine(await hostLog('scroll'), t0), 'the open fell back to tag 5').toEqual([]);
 });
 
 test('[secure] at the view\'s bottom, new output goes live', async ({ page }) => {

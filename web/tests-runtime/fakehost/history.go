@@ -33,8 +33,11 @@ import (
 // full-screen program in the pane: the answer is alt (no history), and the
 // frame scrolls with tag 5. "histbad" answers the next open outside the
 // rules (a line more than its count says): the frame must refuse it, and
-// fall back to tag 5 once the open goes unanswered. Every request is logged
-// as "history".
+// fall back to tag 5 once the open goes unanswered. "histlate" holds the
+// next open's answer until another open comes, then answers that one
+// unavailable first and the held one after, as an engine whose queue is
+// full answers a dropped open ahead of the one queued before it. Every
+// request is logged as "history".
 
 // historyLen is the planted history's length.
 const historyLen = 1500
@@ -83,6 +86,8 @@ type histState struct {
 	rows       int
 	fullscreen bool
 	bad        bool // the next open's answer is outside the rules
+	late       bool // the next open's answer waits for another open
+	held       *wire.HistoryAnswer
 	snap       uint32
 	lines      []string
 }
@@ -128,6 +133,12 @@ func historyResized(st *stream, rows int) {
 	histOf(st).rows = rows
 }
 
+func historyLate(st *stream) {
+	histMu.Lock()
+	defer histMu.Unlock()
+	histOf(st).late = true
+}
+
 func historyBad(st *stream) {
 	histMu.Lock()
 	defer histMu.Unlock()
@@ -165,6 +176,13 @@ func (s *session) historyRequest(id uint32, st *stream, p []byte) {
 	var a wire.HistoryAnswer
 	switch r.Op {
 	case wire.HistoryOpen:
+		if held := h.held; held != nil {
+			h.held = nil
+			histMu.Unlock()
+			s.send(id, 0, wire.EncodeHistoryAnswer(wire.HistoryAnswer{Op: wire.HistoryOpen, Flags: wire.HistoryUnavailable}))
+			s.send(id, 0, wire.EncodeHistoryAnswer(*held))
+			return
+		}
 		h.lines = nil
 		if h.fullscreen {
 			a = wire.HistoryAnswer{Op: wire.HistoryOpen, Flags: wire.HistoryAlt}
@@ -176,6 +194,12 @@ func (s *session) historyRequest(id uint32, st *stream, p []byte) {
 		if h.bad {
 			h.bad = false
 			a = wire.HistoryAnswer{Op: wire.HistoryOpen, Snap: h.snap, Total: 3, Count: 1, Text: []byte("malformed-answer\nmalformed-answer-2\n")}
+		}
+		if h.late {
+			h.late = false
+			h.held = &a
+			histMu.Unlock()
+			return
 		}
 	case wire.HistoryPage:
 		if h.lines == nil || r.Snap != h.snap {

@@ -161,7 +161,8 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // "alt" the alternate screen with no mouse tracking, as tmux's attach client
 // shows a shell (its pane's history is history.go's), on "fullscreen" a
 // full-screen program in that pane (no history: tag 5), on "histbad" an
-// answer outside the rules to the next history open, on "more" two
+// answer outside the rules to the next history open, on "histlate" the
+// next open answered after the one that follows it, on "more" two
 // lines of output, and on "redraw" a line that the program draws over 1.5 s
 // later (other text in the same cells, as a full-screen program would).
 // Every input is logged, so a terminal that answered a title report would
@@ -232,7 +233,8 @@ func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 
 const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
-const altOutput = "\x1b[?1049h\x1b[Halt screen\r\n$ "
+// altOutput turns bracketed paste on, as a shell's line editor does.
+const altOutput = "\x1b[?1049h\x1b[?2004h\x1b[Halt screen\r\n$ "
 
 // rulerOutput is a 120-column ruler and a box 80 columns wide, for
 // screenshots: how many columns a phone shows.
@@ -327,6 +329,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			if later != "" {
 				time.AfterFunc(after, func() { s.termWrite(id, later) })
 			}
+			return
+		}
+		if cmd == "histlate" {
+			historyLate(st)
+			s.termWrite(id, echo+"$ ")
 			return
 		}
 		if cmd == "histbad" {

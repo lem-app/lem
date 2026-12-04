@@ -546,11 +546,14 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
     (the open's answer says alt) gets tag 5 for a second, then the view is asked for again.
   - *Back to live.* Typing (the key goes to the shell; a paste key pastes, cleaned), Live, a pull of
     72 px or a wheel of three rows past the bottom. Output meanwhile goes to the live screen below
-    and marks Live with a dot; then the next key only goes live and is not sent, since it could
-    answer a prompt the owner never saw ("Overwrite? [y/N]"). At the view's bottom the view is
+    and marks Live with a dot; then the next input (a key, a paste, an IME's commit, a phone
+    keyboard's text) only goes live and is not sent, since it could answer a prompt the owner never
+    saw ("Overwrite? [y/N]"). At the view's bottom the view is
     pixel for pixel the screen it was, so new output there closes it instead.
   - *Never stuck opening.* An open the engine cannot queue is answered unavailable, and an open
-    unanswered after 3 s scrolls the old way (tag 5); only the last open's answer opens the view.
+    unanswered after 3 s scrolls the old way (tag 5). The engine answers every open once, an
+    unavailable for a dropped one possibly ahead of answers queued before it, so the frame counts
+    answers and takes the last to arrive (the engine's snapshot), never resetting the count.
   - *Release impact.* The frame and dashboard ship with the deploy; tag 6 needs the next engine. On
     a v0.1.4 engine (no `history` in its SYN reply) a drag is tag 5, tmux's copy mode, as before;
     after upgrading, the history view. v0.1.3 keeps its note.
