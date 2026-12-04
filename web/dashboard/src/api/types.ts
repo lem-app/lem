@@ -350,7 +350,17 @@ export type FrameIn =
   | { v: 1; t: 'clear_failed' };
 
 export type FrameInit =
-  | { v: 1; t: 'init'; kind: 'terminal'; user_id: string; machine_id: string; resource_id: string }
+  | {
+      v: 1;
+      t: 'init';
+      kind: 'terminal';
+      user_id: string;
+      machine_id: string;
+      resource_id: string;
+      /** Whether the machine's engine takes touch scroll, by its version;
+       * absent when the version cannot tell (ADR-0004 §4.1.3). */
+      scroll?: boolean;
+    }
   | {
       v: 1;
       t: 'init';

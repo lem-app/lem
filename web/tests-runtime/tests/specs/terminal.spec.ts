@@ -149,6 +149,149 @@ test.describe('keyboard paste and copy', () => {
     await page.keyboard.press('Control+C');
     await expect.poll(() => typedSince(t0)).toBe('\x03');
   });
+
+  for (const [keys, mac] of [['Control+Shift+C', false], ['Meta+C', true]] as const) {
+    test(`${keys}${mac ? ' on a Mac' : ''} puts the selection on the clipboard and keeps it selected`, async ({ page }) => {
+      if (mac) await onMac(page);
+      const f = await hostile(page);
+      await clipboard(page, 'before');
+      await selectWord(f);
+      const t0 = Date.now();
+      await page.keyboard.press(keys);
+      await page.waitForTimeout(300);
+      expect(JSON.stringify(await typedSince(t0))).toBe('""');
+      await page.locator('header').click({ position: { x: 600, y: 5 } });
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^(hostile|done)$/);
+    });
+  }
+
+  test('[secure] the terminal frame cannot read the clipboard, and its output (OSC 52) cannot write it', async ({ page }) => {
+    await signIn(page);
+    await clipboard(page, 'before');
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await f.locator('.xterm').click();
+    // The hostile output carries OSC 52 writing "pwned".
+    await page.keyboard.type('hostile\r');
+    await expect(f.locator('.xterm-rows')).toContainText('hostile done');
+    await page.waitForTimeout(500);
+    // The frame has the focus (it was just typed into), so a refusal is its
+    // policy's (its allow is clipboard-write alone), not a lack of focus:
+    // with clipboard-read allowed (mutation term-no-clipboard-read) this
+    // very read returns 'before'.
+    const read = await f.evaluate(async () => {
+      const focused = document.hasFocus();
+      try {
+        return { focused, text: await navigator.clipboard.readText() };
+      } catch (e) {
+        return { focused, refused: `${(e as Error).name}: ${(e as Error).message}` };
+      }
+    });
+    test.info().annotations.push({ type: 'frame-clipboard-read', description: JSON.stringify(read) });
+    expect(read.focused, 'the frame had no focus: a refusal would prove nothing').toBe(true);
+    expect(read, `${SECURE} the terminal frame read the clipboard`).not.toHaveProperty('text');
+    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    expect(await page.evaluate(() => navigator.clipboard.readText()), `${SECURE} terminal output wrote the clipboard`).toBe('before');
+  });
+});
+
+/**
+ * Records, in every frame from its first script, what a copy writes: the
+ * copy event's setData and navigator.clipboard.writeText. Every engine, so
+ * the copy keys are checked where the real clipboard cannot be read.
+ */
+async function spyCopies(page: Page): Promise<void> {
+  await page.context().addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      w.__copies.push(data);
+      set.call(this, type, data);
+    };
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip !== undefined) {
+      const write = clip.writeText.bind(clip);
+      clip.writeText = (t: string) => {
+        w.__copies.push(t);
+        return write(t);
+      };
+    }
+  });
+}
+
+async function copies(f: Frame): Promise<string[]> {
+  return f.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
+}
+
+const onMac = (page: Page) => page.context().addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+
+/** A word of the hostile output selected with the mouse: "hostile" or "done". */
+async function selectWord(f: Frame): Promise<void> {
+  await f.locator('.xterm-rows span', { hasText: 'hostile done' }).first().dblclick();
+}
+
+// Copy is term.js's on every engine: the key copies the selection through the
+// copy event (or writeText), and is never ^C. A Mac's Cmd+C is the browser's
+// Edit menu there, which Playwright cannot press off a Mac; Meta+C here runs
+// the same handler, which no longer leaves the copy to the browser.
+test.describe('copy keys', () => {
+  test.beforeEach(({ page }) => spyCopies(page));
+
+  for (const [keys, mac] of [['Control+C', false], ['Control+Shift+C', false], ['Control+Insert', false], ['Meta+C', true]] as const) {
+    test(`${keys}${mac ? ' on a Mac' : ''} copies the selection and types nothing`, async ({ page }) => {
+      if (mac) await onMac(page);
+      const f = await hostile(page);
+      await selectWord(f);
+      const t0 = Date.now();
+      await page.keyboard.press(keys);
+      await expect.poll(() => copies(f), { message: `${keys} copied nothing` }).toEqual([expect.stringMatching(/^(hostile|done)$/)]);
+      await page.waitForTimeout(300);
+      expect(JSON.stringify(await typedSince(t0)), `${keys} reached the shell`).toBe('""');
+    });
+  }
+
+  test('Ctrl+Shift+C with nothing selected copies nothing and is not ^C', async ({ page }) => {
+    const f = await hostile(page);
+    const t0 = Date.now();
+    await page.keyboard.press('Control+Shift+C');
+    await page.waitForTimeout(500);
+    expect(JSON.stringify(await typedSince(t0))).toBe('""');
+    expect(await copies(f)).toEqual([]);
+  });
+
+  // xterm's default made a Mac unable to select over such a program at all
+  // (only Option forces a selection there, and only with
+  // macOptionClickForcesSelection); herdr is such a program.
+  for (const mac of [true, false]) {
+    const mod = mac ? 'Alt' : 'Shift';
+    test(`over a program that tracks the mouse, ${mac ? 'Option-drag on a Mac' : 'Shift-drag'} selects, and the copy key copies it`, async ({ page }) => {
+      if (mac) await onMac(page);
+      await signIn(page);
+      await open(page, RES.termA);
+      const f = await resourceFrame(page, RES.termA);
+      await f.locator('.xterm').click();
+      await page.keyboard.type('mouse\r');
+      await expect(f.locator('.xterm-rows')).toContainText('mouse on');
+      const box = await f.locator('.xterm-rows span', { hasText: 'mouse on' }).last().boundingBox();
+      if (box === null) throw new Error('no text box');
+      const t0 = Date.now();
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + 1, y);
+      await page.keyboard.down(mod);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, y, { steps: 4 });
+      await page.mouse.move(box.x + box.width - 1, y, { steps: 4 });
+      await page.mouse.up();
+      await page.keyboard.up(mod);
+      // xterm draws its selection in its own layer: the drag made one.
+      await expect(f.locator('.xterm-selection div').first(), `${mod}-drag made no selection`).toBeVisible();
+      await page.keyboard.press(mac ? 'Meta+C' : 'Control+C');
+      await expect.poll(() => copies(f), { message: `${mod}-drag selected nothing` }).toEqual([expect.stringMatching(/^mouse on/)]);
+      await page.waitForTimeout(300);
+      expect(JSON.stringify(await typedSince(t0)), `the ${mod}-drag went to the program`).not.toMatch(/\\u001b\[</);
+    });
+  }
 });
 
 // xterm 5.5.0 sends a bare CR for Enter, Shift+Enter and Ctrl+Enter alike;

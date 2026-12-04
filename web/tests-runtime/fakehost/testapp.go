@@ -157,7 +157,8 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // turns it on, on "lines" 200 numbered lines (scrollback to scroll), on
 // "ruler" a 120-column ruler and an 80-column box (screenshots), and on
 // "alt" the alternate screen with no mouse tracking, as tmux's attach client
-// shows a shell. Every input is logged, so a terminal that answered a title
+// shows a shell, and on "redraw" a line that the program draws over 1.5 s
+// later (other text in the same cells, as a full-screen program would). Every input is logged, so a terminal that answered a title
 // report would show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
@@ -219,6 +220,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if payload[0] == 5 && len(payload) == 3 { // scroll: lines i16 LE
 		logbook.add("scroll", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"lines": int(int16(uint16(payload[1]) | uint16(payload[2])<<8))})
+		// tmux's redraw, as the page sees it: output after the scroll at
+		// once (cursor saved and restored, so nothing shows), faster than
+		// any engine, so the frame's own bound is what is measured. The
+		// frame decides whether to send it at all (term.js, touchScroll).
+		s.termWrite(id, "\x1b7\x1b8")
 		return
 	}
 	if payload[0] != 0 { // signals
@@ -253,6 +259,13 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "alt" {
 			s.termWrite(id, echo+altOutput)
+			return
+		}
+		if cmd == "redraw" {
+			s.termWrite(id, echo+"pick alpha-beta gamma\r\n$ ")
+			time.AfterFunc(1500*time.Millisecond, func() {
+				s.termWrite(id, "\x1b7\x1b[1A\rpick SECRET-XY gamma\x1b8")
+			})
 			return
 		}
 		s.termWrite(id, echo+"$ ")

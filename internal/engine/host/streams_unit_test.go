@@ -442,3 +442,30 @@ func TestTerminalScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The SYN reply says whether the terminal takes tag 5 (term.js reads it): one
+// that can scroll replies {"scroll":true}, one that cannot replies empty, as
+// an engine from before tag 5 does for every terminal.
+func TestTerminalSYNReplySaysScroll(t *testing.T) {
+	for _, tc := range []struct {
+		term TerminalStream
+		want string
+	}{
+		{&scrollTerminal{echoTerminal: echoTerminal{out: make(chan []byte, 1), done: make(chan struct{})}}, `{"scroll":true}`},
+		{&resizeTerminal{echoTerminal: echoTerminal{out: make(chan []byte, 1), done: make(chan struct{})}}, ``},
+	} {
+		s := newUnitStream()
+		h := &terminalHandler{hc: unitConn(&unitResources{term: tc.term}), ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}}
+		if err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24}`), false); err != nil {
+			t.Fatal(err)
+		}
+		_ = tc.term.Close()
+		s.wait(t)
+		s.mu.Lock()
+		syns := s.syns
+		s.mu.Unlock()
+		if len(syns) != 1 || string(syns[0]) != tc.want {
+			t.Fatalf("%T: SYN replies %q, want %q", tc.term, syns, tc.want)
+		}
+	}
+}

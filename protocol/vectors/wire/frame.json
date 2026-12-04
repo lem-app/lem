@@ -66,6 +66,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "init-terminal-scroll",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"scroll\":false}",
+      "ok": true
+    },
+    {
       "id": "init-app",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"}}",
@@ -651,6 +657,20 @@
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"upstream\":{\"port\":80,\"family\":\"v4\"}}",
       "ok": false,
       "note": "upstream is app only"
+    },
+    {
+      "id": "init-app-scroll",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"scroll\":true}",
+      "ok": false,
+      "note": "scroll is a terminal's only"
+    },
+    {
+      "id": "init-scroll-string",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"scroll\":\"true\"}",
+      "ok": false,
+      "note": "scroll is a boolean"
     },
     {
       "id": "init-kind-prefix-mismatch",

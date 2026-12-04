@@ -119,7 +119,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3) | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — | ADR-0003 §5 |
 | `offer` | D→frame | only after D verified HP | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport` | — | ADR-0003 §5 |
 | `ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0003 §5 |

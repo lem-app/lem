@@ -206,8 +206,8 @@
       "max_bytes": 81920,
       "cap_note": "measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap",
       "messages": {
-        "init": {"dir": "D→frame", "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only", "adr": "ADR-0003 §5, App. B", "fields": {"user_id": "str16", "machine_id": "str16"}, "variants": [
-          {"fields": {"kind": {"const": "terminal"}, "resource_id": "terminal_id"}},
+        "init": {"dir": "D→frame", "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3)", "adr": "ADR-0003 §5, App. B", "fields": {"user_id": "str16", "machine_id": "str16"}, "variants": [
+          {"fields": {"kind": {"const": "terminal"}, "resource_id": "terminal_id", "scroll": {"type": "boolean"}}, "optional": ["scroll"]},
           {"fields": {"kind": {"const": "app"}, "resource_id": "app_id", "upstream": {"type": "object", "fields": {"port": "port", "family": "family"}}}}
         ]},
         "prepare": {"dir": "D→frame", "when": "D decided to connect; the frame makes a fresh certificate and reports fp", "adr": "ADR-0003 §5", "fields": {}},

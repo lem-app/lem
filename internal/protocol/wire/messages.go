@@ -660,6 +660,7 @@ type FrameInit struct {
 	MachineID  string         `json:"machine_id"`
 	ResourceID string         `json:"resource_id"`
 	Upstream   *FrameUpstream `json:"upstream,omitempty"`
+	Scroll     *bool          `json:"scroll,omitempty"`
 }
 
 type FramePrepare struct{ FrameEnvelope }

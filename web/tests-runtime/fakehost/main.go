@@ -535,7 +535,14 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		b, _ := json.Marshal(map[string]any{"protocol": proto})
 		s.send(id, flagSYN, b)
 	case "terminal":
-		s.send(id, flagSYN, nil)
+		// m_alpha's engine says it takes tag 5; m_beta's SYN reply is
+		// empty, as v0.1.3's and the released v0.1.4's are: the frame then
+		// goes by the engine's version (the fake CP's engine: hook).
+		var reply []byte
+		if s.c.m.id == "m_alpha" {
+			reply = []byte(`{"scroll":true}`)
+		}
+		s.send(id, flagSYN, reply)
 		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 	}
 }

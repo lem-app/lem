@@ -21,6 +21,7 @@ import { nextLayout, Workspace, type Tab } from './workspace';
 vi.mock('./connection', () => ({
   ResourceConnection: class {
     close = vi.fn();
+    constructor(readonly d: unknown) {}
   },
 }));
 vi.mock('@lem/runtime/lem-label.js', () => ({
@@ -79,6 +80,18 @@ describe('Workspace tabs', () => {
     expect(await ws.open('m_1', 'alpha', APP)).toBe(b);
     expect(ws.snapshot.tabs).toHaveLength(3);
     expect(ws.snapshot.panes).toEqual([b, null]);
+  });
+
+  it("a terminal's connection gets its machine's engine version from the inventory (setEngines)", async () => {
+    const ws = new Workspace(CFG, {} as never, {} as never, 'u_1');
+    const version = (id: string) => {
+      const t = ws.snapshot.tabs.find((x) => x.id === id);
+      return (conn(t) as unknown as { d: { engineVersion?: string } }).d.engineVersion;
+    };
+    expect(version(await ws.open('m_1', 'alpha', term('trm_a')))).toBeUndefined();
+    ws.setEngines((m) => (m === 'm_1' ? 'lem-0.1.3' : undefined));
+    expect(version(await ws.open('m_1', 'alpha', term('trm_b')))).toBe('lem-0.1.3');
+    expect(version(await ws.open('m_2', 'beta', term('trm_c')))).toBeUndefined();
   });
 
   it('a second open while the first waits is the same tab', async () => {

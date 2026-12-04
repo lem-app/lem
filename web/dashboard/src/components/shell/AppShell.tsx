@@ -98,6 +98,13 @@ function Layout() {
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
+  // A terminal's frame is told whether its engine takes touch scroll, by the
+  // engine's version as the inventory last read it.
+  useEffect(() => {
+    if (inventory === null) return;
+    workspace.setEngines((id) => inventory.machine(id)?.engine_version);
+    return () => workspace.setEngines(null);
+  }, [workspace, inventory]);
   return (
     // On the workspace the page is exactly the viewport: the header, the
     // notices and the workspace stack in it, and the workspace takes what
