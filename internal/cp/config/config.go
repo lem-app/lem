@@ -155,7 +155,30 @@ type Config struct {
 	// SignUp is SignUpAllowlist or SignUpOpen: what a sign-in by an identity
 	// that no allowlist entry matches gets (ADR-0006 §7.2). Required.
 	SignUp string
+	// Admin is the operator's read-only admin dashboard (ADR-0012): off
+	// unless Admin.Socket is set.
+	Admin Admin
 }
+
+// Admin configures the admin dashboard's listener (ADR-0012 §2): a Unix
+// socket on the host, never a TCP port, reached through an SSH forward.
+type Admin struct {
+	// Socket is the listener's path; "" turns the admin dashboard off.
+	Socket string
+	// UIDir is the admin UI's build (web/dashboard dist-admin); "" serves
+	// the API alone.
+	UIDir string
+	// RelayBudget is the relay's monthly byte budget, for the pages'
+	// projection only (the TURN host's byte stop); 0 when not set.
+	RelayBudget int64
+}
+
+// MaxAdminSocketPath bounds admin.socket: sun_path holds 108 bytes on Linux
+// and 104 on macOS, with its terminating NUL.
+const MaxAdminSocketPath = 100
+
+// Enabled reports whether the admin listener runs.
+func (a Admin) Enabled() bool { return a.Socket != "" }
 
 // Sign-up modes (ADR-0006 §7.2).
 const (
@@ -343,7 +366,12 @@ type fileConfig struct {
 	LogLevel     *string      `json:"log_level"`
 	DashboardDir *string      `json:"dashboard_dir"`
 	RuntimeDir   *string      `json:"runtime_dir"`
-	TURN         *struct {
+	Admin        *struct {
+		Socket      string `json:"socket"`
+		UIDir       string `json:"ui_dir"`
+		RelayBudget string `json:"relay_budget"`
+	} `json:"admin"`
+	TURN *struct {
 		URLs       []string `json:"urls"`
 		Secret     string   `json:"secret"`
 		SecretFile string   `json:"secret_file"`
@@ -501,6 +529,19 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	}
 	if sources > 1 {
 		errs = append(errs, fmt.Errorf("config: turn secret given more than once"))
+	}
+	if f.Admin != nil {
+		c.Admin.Socket, c.Admin.UIDir = f.Admin.Socket, f.Admin.UIDir
+		if f.Admin.Socket == "" {
+			errs = append(errs, fmt.Errorf("config: admin.socket is required in an admin section (leave the section out to turn the admin dashboard off)"))
+		}
+		if f.Admin.RelayBudget != "" {
+			n, err := ParseBytes(f.Admin.RelayBudget)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("config: admin relay_budget: %w", err))
+			}
+			c.Admin.RelayBudget = n
+		}
 	}
 	for _, fi := range f.Issuers {
 		iss, err := loadIssuer(env, readFile, fi)
@@ -685,6 +726,25 @@ func (c *Config) Validate() error {
 		if dir != "" && !filepath.IsAbs(dir) {
 			bad("%s %q must be absolute", name, dir)
 		}
+	}
+	if c.Admin.Socket != "" {
+		switch {
+		case !filepath.IsAbs(c.Admin.Socket) || filepath.Clean(c.Admin.Socket) != c.Admin.Socket:
+			bad("admin socket %q must be a clean absolute path", c.Admin.Socket)
+		case len(c.Admin.Socket) > MaxAdminSocketPath:
+			bad("admin socket %q is longer than %d bytes", c.Admin.Socket, MaxAdminSocketPath)
+		case c.Admin.Socket == c.DatabasePath || c.Admin.Socket == c.PermitKeyFile:
+			bad("admin socket %q is the database or the permit key file", c.Admin.Socket)
+		}
+	}
+	if c.Admin.UIDir != "" && !filepath.IsAbs(c.Admin.UIDir) {
+		bad("admin ui_dir %q must be absolute", c.Admin.UIDir)
+	}
+	if c.Admin.RelayBudget < 0 {
+		bad("admin relay_budget must be positive")
+	}
+	if c.Admin.Socket == "" && (c.Admin.UIDir != "" || c.Admin.RelayBudget != 0) {
+		bad("admin ui_dir and relay_budget need admin.socket")
 	}
 	for _, u := range c.TURN.URLs {
 		if !iceURL.MatchString(u) {

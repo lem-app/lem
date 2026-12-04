@@ -154,6 +154,27 @@ func New(ctx context.Context, o Options) (*Ledger, error) {
 // configured).
 func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 
+// Status is the ledger's state as Run last evaluated it (at most Interval
+// old), for the admin dashboard (ADR-0012), which must not change it:
+// reading it neither evaluates the triggers nor logs.
+type Status struct {
+	Enabled    bool
+	Allowance  int64
+	FailClosed string    // why relay is refused to everyone, or ""
+	Alert      string    // the warning that does not refuse relay, or ""
+	LastReport time.Time // the last counted report's arrival; zero if none
+}
+
+// Status returns the ledger's state.
+func (l *Ledger) Status() Status {
+	if !l.Enabled() {
+		return Status{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return Status{Enabled: true, Allowance: l.allowance, FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
+}
+
 // Decide is what userID may do with the relay now. Fail closed first: a
 // meter that cannot be trusted cannot say who is under the allowance.
 // The allowance is the user's entitlement, read at every decision, so an

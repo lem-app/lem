@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/adminweb"
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/cp/server"
+	"github.com/lem-app/lem/internal/cp/store"
+)
+
+// hubLive is the admin dashboard's view of the running server: counts read
+// from the hub and the relay ledger, which it cannot change.
+type hubLive struct {
+	hub    *live.Hub
+	ledger *relay.Ledger
+}
+
+func (h hubLive) Counts() adminweb.LiveCounts {
+	c := h.hub.Counts()
+	return adminweb.LiveCounts{Engines: c.Engines, Browsers: c.Browsers, Connections: c.Connections,
+		RelayOnly: c.RelayOnly, Operations: c.Operations}
+}
+
+func (h hubLive) OnlineMachines() []string { return h.hub.OnlineMachines() }
+
+func (h hubLive) MachineConnections(id string) (int, int) { return h.hub.MachineConnections(id) }
+
+func (h hubLive) Relay() adminweb.RelayState {
+	s := h.ledger.Status()
+	return adminweb.RelayState{Enabled: s.Enabled, Allowance: s.Allowance, FailClosed: s.FailClosed, Alert: s.Alert,
+		LastReport: s.LastReport}
+}
+
+// startAdmin serves the admin dashboard on its socket when the
+// configuration enables it (ADR-0012), and returns its shutdown.
+func startAdmin(ctx context.Context, core *server.Core, started time.Time) (func(context.Context), error) {
+	cfg := core.Config
+	if !cfg.Admin.Enabled() {
+		return func(context.Context) {}, nil
+	}
+	reader, err := store.OpenReader(ctx, cfg.DatabasePath)
+	if err != nil {
+		return nil, err
+	}
+	h, err := adminweb.New(adminweb.Options{
+		Source:              reader,
+		Views:               adminweb.AuditViews(core.DB),
+		Live:                hubLive{core.Hub, core.Relay},
+		Config:              cfg,
+		Version:             version,
+		Commit:              commit,
+		LatestEngineVersion: server.LatestEngineVersion(version),
+		Started:             started,
+		UIDir:               cfg.Admin.UIDir,
+	})
+	if err != nil {
+		reader.Close()
+		return nil, err
+	}
+	l, err := adminweb.Listen(cfg.Admin.Socket)
+	if err != nil {
+		reader.Close()
+		return nil, err
+	}
+	srv := adminweb.Server(h)
+	go func() {
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("lem-control: admin dashboard stopped", "err", err)
+		}
+	}()
+	slog.Info("lem-control: admin dashboard listening", "socket", cfg.Admin.Socket)
+	return func(sctx context.Context) {
+		_ = srv.Shutdown(sctx)
+		reader.Close()
+	}, nil
+}
