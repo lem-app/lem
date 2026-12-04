@@ -16,7 +16,8 @@
 /**
  * A machine's engine version against the latest release (ADR-0005
  * implementation notes, T). Display only: an engine is updated by its owner
- * running `lem update` on the machine, never by Lem (ADR-0005 §8.5).
+ * on the machine (lem update, or the installer before v0.1.4:
+ * engine-features.ts, engineUpdateWay), never by Lem (ADR-0005 §8.5).
  *
  * A release version is X.Y.Z, or X.Y.Z-rc.N for a pre-release
  * (scripts/release/package.sh). The engine's hello says it as "lem-X.Y.Z",

@@ -174,11 +174,13 @@ describe('renaming a terminal', () => {
     expect(save(d).disabled).toBe(true);
   });
 
-  it('an engine known to be older cannot rename: what to run', async () => {
+  it('an engine known to be older cannot rename: what to run (the installer: lem update cannot update it)', async () => {
     setup(renameShell, undefined, undefined, { ...ALPHA, engine_version: 'lem-0.1.3' });
     const d = await screen.findByRole('dialog', { name: 'Rename terminal' });
     expect(
-      await within(d).findByText('Renaming needs Lem Engine v0.1.4 or newer. Run lem update on alpha.'),
+      await within(d).findByText(
+        'Renaming needs Lem Engine v0.1.4 or newer. Run the Lem installer again on alpha.',
+      ),
     ).toBeTruthy();
     expect(field(d).disabled).toBe(true);
     expect(save(d).disabled).toBe(true);
@@ -195,7 +197,7 @@ describe('renaming a terminal', () => {
     fireEvent.change(field(d), { target: { value: 'build' } });
     fireEvent.click(save(d));
     expect((await within(d).findByRole('alert')).textContent).toBe(
-      'alpha did not rename it. Renaming needs Lem Engine v0.1.4 or newer: run lem update on alpha.',
+      'alpha did not rename it. Renaming needs Lem Engine v0.1.4 or newer. Run the Lem installer again on alpha.',
     );
   });
 

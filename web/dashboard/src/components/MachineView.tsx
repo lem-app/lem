@@ -52,6 +52,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
+import { engineUpdateWay, type EngineUpdateWay } from '@/lib/engine-features';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
@@ -121,23 +122,52 @@ function RemoveMachineDialog({
 
 /**
  * The machine's engine is older than the latest release: how its owner
- * updates it. Only an instruction: Lem never updates an engine itself, and
- * the control plane cannot ask one to (ADR-0005 §8.5).
+ * updates it (lib/engine-features.ts, engineUpdateWay: lem update, or for
+ * an engine from before v0.1.4 the installer). Only an instruction: Lem
+ * never updates an engine itself, and the control plane cannot ask one to
+ * (ADR-0005 §8.5).
  */
-function EngineUpdate({ alias, from, to }: { alias: string; from: string; to: string }) {
+function EngineUpdate({
+  alias,
+  from,
+  to,
+  way,
+}: {
+  alias: string;
+  from: string;
+  to: string;
+  way: EngineUpdateWay;
+}) {
   return (
     <Alert icon={CircleArrowUp} role="region" aria-label="Engine update">
       <p className="font-medium">Update available: Lem Engine {to}</p>
-      <p className="mt-0.5 text-secondary-foreground">
-        {alias} runs Lem Engine {from}. To update it, run this in a terminal on {alias}:
-      </p>
-      <CommandBox command="lem update" className="mt-2 sm:max-w-sm" />
+      {way.by === 'lem-update' ? (
+        <>
+          <p className="mt-0.5 text-secondary-foreground">
+            {alias} runs Lem Engine {from}. To update it, run this in a terminal on {alias}:
+          </p>
+          <CommandBox command={way.command} className="mt-2 sm:max-w-sm" />
+        </>
+      ) : way.command !== null ? (
+        <>
+          <p className="mt-0.5 text-secondary-foreground">
+            {alias} runs Lem Engine {from}, which lem update cannot update to it. Run the Lem installer again
+            instead, in a terminal on {alias}:
+          </p>
+          <CommandBox command={way.command} className="mt-2" />
+        </>
+      ) : (
+        <p className="mt-0.5 text-secondary-foreground">
+          {alias} runs Lem Engine {from}, which lem update cannot update to it. Run the Lem installer again
+          instead, on {alias}, as when it was installed.
+        </p>
+      )}
     </Alert>
   );
 }
 
 export function MachineView({ machineId }: { machineId: string }) {
-  const { workspace, session } = useLem();
+  const { workspace, session, cfg } = useLem();
   const inv = useInventory();
   const dialogs = useDialogs();
   const res = inv.resources[machineId];
@@ -169,7 +199,11 @@ export function MachineView({ machineId }: { machineId: string }) {
     machine !== undefined &&
     latest !== undefined &&
     engineStanding(machine.engine_version, latest) === 'behind'
-      ? { from: engineVersionText(machine.engine_version) ?? '', to: latest }
+      ? {
+          from: engineVersionText(machine.engine_version) ?? '',
+          to: latest,
+          way: engineUpdateWay(machine.engine_version, cfg.installCommand),
+        }
       : null;
 
   const resources = res?.state === 'ok' ? res.value.resources : [];
@@ -242,7 +276,7 @@ export function MachineView({ machineId }: { machineId: string }) {
         </Alert>
       )}
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
-      {update !== null && <EngineUpdate alias={alias} from={update.from} to={update.to} />}
+      {update !== null && <EngineUpdate alias={alias} from={update.from} to={update.to} way={update.way} />}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />

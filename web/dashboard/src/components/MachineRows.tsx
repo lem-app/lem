@@ -55,7 +55,7 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
 
 /** The machine's engine version, as its last hello said it, and "Update
  * available" when it is known to be older than the latest release (only
- * shown: the owner updates it with lem update on the machine). Nothing for
+ * shown: the owner updates it on the machine, engineUpdateWay). Nothing for
  * a removed machine or one that has not said it. */
 export function EngineVersion({ m, className }: { m: MachineSummary; className?: string }) {
   const { session } = useLem();
