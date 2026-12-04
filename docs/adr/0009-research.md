@@ -3,7 +3,7 @@
 The companion to [ADR-0009](./0009-post-quantum-and-algorithm-agility.md). This file holds the
 evidence and the reasoning. The ADR holds only the decisions.
 
-- **Date:** 2026-12-03
+- **Date:** 2026-12-03. Updated for ADR revision 3 (staging) the same day: §2.3, §2.5, §6, §7.
 - **Method:**
   - Web research in three independent tracks: the advisory and its readings, key exchange, and
     signatures.
@@ -147,12 +147,12 @@ signaling, and the engine answers once. That is exactly HPKE's `SetupBaseS` and 
 
 | Option | Custom crypto | Fits one round trip | Verdict |
 |---|---|---|---|
-| HPKE Base, `ExportOnly`, two exported keys, AES-256-GCM records | The record layer only (counter nonces) | Yes | **Chosen** |
+| HPKE Base, `ExportOnly`, two exported keys, AES-256-GCM records | The record layer only (counter nonces) | Yes | **The design, if built.** Revision 3 makes it a contingency (§2.5) |
 | Hand-rolled HKDF schedule (ADR-0009 draft 1) | The key schedule and the record layer | Yes | Rejected: reinvents what HPKE standardises |
 | PQ Noise (PQNoise, `hfs`) | A framework, with no standard | Adds a round trip | Rejected [P 27] |
 | TLS inside the data channel | A vendored JS TLS stack | Adds round trips | Rejected |
 | MLS | Group protocol, heavy | No | Rejected |
-| Wait for post-quantum DTLS | None | n/a | Not available yet (§2.5). Tracked as a separate, additive step |
+| Wait for post-quantum DTLS | None | n/a | **Chosen in revision 3** for key exchange (§2.5) |
 
 **HPKE notes:**
 - RFC 9180 §9.8 endorses deriving response keys with `Export` [P 28].
@@ -178,7 +178,7 @@ signaling, and the engine answers once. That is exactly HPKE's `SetupBaseS` and 
 - It is in Go's `crypto/hpke` [✔] and `@noble/post-quantum` (`ml_kem1024_p384`) [P 29].
 - It costs about 1.5 KiB more per connect.
 
-**Decision:** MLKEM768-X25519 now. Under the algorithm rules (ADR-0009 §3), switching is one KEM
+**Decision:** MLKEM768-X25519, if the sealed channel is built (ADR-0009 §6). Switching is one KEM
 identifier. **Trigger to switch:** a confirmed weakness in X25519, or a lattice result that makes
 ML-KEM-768 doubtful.
 
@@ -194,12 +194,18 @@ ML-KEM-768 doubtful.
 - **Even with post-quantum DTLS, DTLS authentication stays classical.** The certificates are
   ECDSA P-256, and no browser offers post-quantum WebRTC certificates. Under Reading A an attacker
   could forge a CertificateVerify.
-- **So post-quantum DTLS is worth adopting as defence in depth** once `pion/webrtc` v5 is stable.
-  It does not replace the sealed channel.
-
-**The sealed channel can be retired** when both of these hold:
-- every supported browser negotiates post-quantum DTLS;
-- Reading A has been ruled out.
+- **What post-quantum DTLS covers, and what it does not.** It stops record-now-decrypt-later, the
+  one quantum threat that is retroactive. It does not protect against a classical forgery of the
+  P-256 certificates, which matters only under Reading A.
+- **Revision 2** built the sealed channel now and treated post-quantum DTLS as defence in depth.
+- **Revision 3 reverses that** (ADR-0009 §4, §6). Post-quantum DTLS is the plan for key exchange.
+  The sealed channel is built only if Reading A is confirmed. The reasons:
+  - The sealed channel was the largest body of new cryptography in the ADR: a custom record layer
+    and two unaudited browser libraries. That is a maintenance burden for a protection whose
+    remaining advantage depends on an unconfirmed reading.
+  - Upstream is close: `pion/dtls` v4 has shipped, `pion/webrtc` v5 is at rc.5, and two browser
+    engines have the key share in testing.
+  - The cost of waiting is traffic recorded before browsers ship. Lem has no users today.
 
 ## 3. Signatures
 
@@ -337,7 +343,7 @@ implementation, one set of vectors and one standard name in both X.509 and JOSE 
 - **`identity.key` is a PKCS#8 Ed25519 PEM.** `LoadKey` refuses anything else
   (`internal/engine/devstate/key.go:76-100`).
   - Go 1.27 `crypto/x509` handles ML-DSA keys [✔]. No standard encoding covers a composite
-    *private* key for this use, so Lem needs a v2 file format (ADR-0009 §4.1).
+    *private* key for this use, so Lem needs a v2 file format (ADR-0009 §3.3).
 - **Permit `alg` is pinned to `EdDSA`:** `internal/protocol/permit.go:57,464`.
 - **Today's signature wire type is `b64_64`:** `docs/protocol/messages.md:155`.
 
@@ -345,20 +351,21 @@ implementation, one set of vectors and one standard name in both X.509 and JOSE 
 
 | ADR-0009 question | Answer | Section |
 |---|---|---|
-| Q2 KEM | HPKE Base, MLKEM768-X25519, HKDF-SHA256, ExportOnly; AES-256-GCM records. Alternative: MLKEM1024-P384 | §2.3, §2.4 |
-| Q3 composite or pure | Composite ML-DSA-65 + ECDSA P-384 (RFC 10073 .46, JOSE `ML-DSA-65-ES384`) for device keys and permits | §3.1–§3.4 |
-| Release signing | minisign (Ed25519) **and** SLH-DSA-SHA2-192s, both required by the Go verifier | §3.5 |
-| Q4 browser libraries | Vendored `@hpke/core` + `@hpke/hybridkem-x-wing` and `@noble/post-quantum`, gated by cross-language known-answer tests | §4 |
-| Toolchain | Go 1.27 | §4 |
-| Q1 timing | Left to the owner and the main agent (the ADR records the posture, not a date) | §1.3 |
-| Q5 clean break | Unchanged: a clean break with re-enrollment (alpha, no users) | ADR §6 |
+| Q2 key exchange | Post-quantum DTLS via `pion/webrtc` v5 (stage 1). Contingency on Reading A: HPKE Base, MLKEM768-X25519, HKDF-SHA256, ExportOnly, AES-256-GCM records; alternative MLKEM1024-P384 | §2.3–§2.5 |
+| Q3 composite or pure | Composite ML-DSA-65 + ECDSA P-384 (RFC 10073 .46, JOSE `ML-DSA-65-ES384`) for device keys and permits, at stage 2 | §3.1–§3.4 |
+| Release signing | minisign (Ed25519) **and** SLH-DSA-SHA2-192s, both required by the Go verifier, at stage 2 | §3.5 |
+| Q4 browser libraries | Stage 2: `@noble/post-quantum`, verify only, unless WebCrypto has ML-DSA by then. Contingency: `@hpke/core` + `@hpke/hybridkem-x-wing`. Both gated by cross-language known-answer tests | §4 |
+| Toolchain | Go 1.27, needed from stage 2 | §4 |
+| Q1 timing | Staged. Algorithm agility before public launch, because only it gets dearer after launch; the rest on triggers. When each stage is picked up is left to the owner and the main agent | §1.3 |
+| Q5 clean break | At stage 0, before launch (alpha, no users). Stage 2 re-keys in place | ADR §3, §5.2 |
 
 ## 7. What would change these decisions
 
 | Event | Change |
 |---|---|
-| NSA, NIST or a paper confirms a 256-bit-curve weakness | Switch the KEM to MLKEM1024-P384. Move the WebRTC certificates to P-384 where browsers allow. Bring the sealed channel forward |
-| Reading A ruled out, and every target browser negotiates post-quantum DTLS | Consider retiring the sealed channel (§2.5) |
+| NSA, NIST or a paper confirms a 256-bit-curve weakness | Start stage 2, then build the sealed channel (ADR §6), weighing MLKEM1024-P384 for its KEM. Move the WebRTC certificates to P-384 where browsers allow |
+| Every target browser negotiates post-quantum DTLS | Consider requiring it (ADR §4) |
+| The JOSE composite draft becomes an RFC, or a credible quantum timeline shortens | Start stage 2 (ADR §5.1) |
 | A lattice result that touches the deployed parameters | Keep the composites. Weigh MLKEM1024. The release key is unaffected (hash-based) |
 | The JOSE composite draft renames `ML-DSA-65-ES384` | Change the string (one line) |
 | Go adds SLH-DSA, or WebCrypto ships ML-KEM and ML-DSA everywhere | Drop `circl` or the vendored libraries; the wire is unchanged |
@@ -368,7 +375,9 @@ implementation, one set of vectors and one standard name in both X.509 and JOSE 
 - Mozilla's authentication roadmap.
 - Go issue #83641.
 - Further CIRG statements.
-- `pion/webrtc` v5 stable.
+- `pion/webrtc` v5 stable (starts stage 1).
+- Chrome stable and Safari shipping a post-quantum DTLS key share.
+- `draft-ietf-jose-pq-composite-sigs` reaching RFC; WebCrypto ML-DSA and ML-KEM.
 
 ## Appendix: sources
 
