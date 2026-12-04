@@ -17,6 +17,10 @@ decided after checking that brief against the code.
 - **Dashboard**: the control plane's web app (`web/dashboard`).
 - **Workspace**: the dashboard's tabbed view of open terminals and apps ("workspaces" in prose).
 - **Machine**: a computer enrolled in an account, running the engine.
+- **Your own apps**, **shared apps**, **publications** (2026-12-04, ADR-0010 and ADR-0011): apps
+  only you open; apps named Lem users open inside `app.lem.gg`; apps people without a Lem account
+  open at `<name>.lemhosted.app`. "App publishing" in P4 below predates these words and means
+  serving your own apps on isolated origins.
 
 Until 2026-12-03 the engine was called "the agent"; older commit messages, issues, PRs and
 dated notes use that word. v0.1.4 renamed what a machine and the wire carry too (`lem engine
@@ -62,6 +66,11 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
    existing code from scratch is acceptable wherever it serves the new goals.
 8. **Sharing** is post-alpha and will be enabled from the dashboard, not by a local-only
    command. Until then every resource is owner-only.
+   *Amended 2026-12-04 (ADR-0010, ADR-0011, both accepted, not built):* non-owner access comes
+   through two doors, both granted from the dashboard and held by the engine: **shares** to named
+   Lem users ([ADR-0010](../adr/0010-sharing-between-users.md)) and **publications** to people
+   without a Lem account ([ADR-0011](../adr/0011-publishing-apps.md)). Removal may also be local
+   (ADR-0010 phase 2, `lem share revoke`). The combined build order is ADR-0011 §20.
 9. **Engine defaults:** tmux prefix and copy-mode stay enabled; the installer runs
    `loginctl enable-linger` only after explicit consent; same local user = owner authority
    on the local socket; 30-day retention for the operation journal and ended terminals.
@@ -87,7 +96,13 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
   this machine's HOME.
 - **Provenance:** every imported upstream file is recorded with its SHA and licence in
   `THIRD_PARTY_NOTICES.md`; MIT notices are retained.
-- YAGNI: no scheduler, plugin system, public edge, native QUIC, or own IdP.
+- YAGNI: no scheduler, plugin system, native QUIC, or own IdP; a public edge only as ADR-0011 bounds
+  it (amended 2026-12-04). Its six bounds (ADR-0011 §2): publications on their own domain,
+  `lemhosted.app`, with their own `server` block and rate limits; no app plaintext through Lem
+  before the opt-in phase-3 edge, which is metered, capped and on its own instance; no CDN, WAF,
+  anycast or DDoS scrubbing built or bought; the engine stays the final authority (a publication is
+  an engine-held grant made by an owner operation); one switch turns publishing off service-wide,
+  and it is off unless `control.json` enables it; free limits enforced in code from day one.
 
 ## Phases
 
@@ -99,7 +114,7 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 | P3 | Dashboard and persistent terminals | Shell survives browser disconnect and engine restart; a second account cannot attach |
 | P4 | App publishing on isolated origins | Real app works direct and via TURN; hostile-app tests pass |
 | P5 | Native/container workspaces, CLI and local API | Clone, run, preview, detach, reconnect |
-| P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded |
+| P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded (defined 2026-12-04, ADR-0010 §6.5: seconds when healthy, ≤ 300 s partitioned, expiry enforced by the engine) |
 | P7 | Self-host and AWS deployment, backups, signed releases | Clean self-host with upstream domains blocked |
 
 ## Status after the alpha slice (2026-11-28)

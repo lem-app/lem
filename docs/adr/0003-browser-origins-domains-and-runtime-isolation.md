@@ -103,6 +103,10 @@ The fork's browser runtime works as follows.
      the same-site layout, which is also the measured one.
    - A second registrable domain is recommended. It is not yet decided; §8.2 says what it adds and
      which tests should decide it.
+     *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4):* decided: the second registrable domain is **`lemhost.app`**
+     (owned). Resource frames move to it from `*.u.lem.gg` after B-4, B-6 and B-8 pass in profile X
+     (ADR-0006 §5.3), and before app sharing ships. Publications use a third domain,
+     `lemhosted.app` ([ADR-0011](0011-publishing-apps.md) §7.1).
    - Every value is configured. Nothing is derived from the first dot.
 6. **Assets and cleanup.**
    - No third-party script.
@@ -152,6 +156,11 @@ a test:
 
 Labels appear in DNS and SNI. Certificate Transparency sees only the wildcard.
 
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4, [ADR-0011](0011-publishing-apps.md) §6.1):* a grantee's frame for a shared app is labelled with
+the grantee as the viewing user, as this section already provides. Publication origins on
+`lemhosted.app` are not labels: they are named by the owner or random, never derived from IDs, and
+the label regex never matches them; the CP refuses overlapping configuration (ADR-0011 P-21).
+
 ## 4. Topology and custody
 
 ```
@@ -196,6 +205,10 @@ tab https://app.lem.gg/…                         D   session cookie, signaling
   mid-request. The next request picks the remaining tab.
 - There is no security consequence: it is the same user and the same resource. Tagging requests by
   tab is LATER.
+
+*Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §6.2):* a visitor to a publication has no `D`: the bootstrap that holds
+the connection and the app's frame share one origin, `https://<name>.lemhosted.app`. This layout
+applies to `lemhosted.app` only.
 
 ## 5. Messages
 
@@ -267,6 +280,11 @@ jar or to a connection. The network answers with the static refusal page, which 
 This is what keeps a top-level window on `A` from rendering the app with the user's cookies. It
 matters most in the same-site alpha layout, where the top-level and embedded partitions are the
 same.
+
+*Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §6.2), on `lemhosted.app` only:* a top-level navigation is answered
+with the publication's bootstrap, not the refusal page; the worker sends `/__lem/*` to the
+network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-origin content
+frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
 
 ### 6.2 Attribution
 
@@ -546,6 +564,9 @@ push the session cookie out. That logs the user out: a sign-out denial of servic
 layout. A second registrable domain is the only fix.
 
 ### 8.2 What a second registrable domain adds (recommended, not decided)
+
+*Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4, §14 item 3):* decided: **`lemhost.app`**, already owned. The B-4,
+B-6 and B-8 measurement below still gates the move (ADR-0006 §5.3), and the move gates app sharing.
 
 **Gains:**
 
@@ -867,6 +888,8 @@ One remains:
 1. **The second registrable domain for app content.**
    *Recommend:* decide after B-4, B-6 and B-8 in profile X (§8.2), and before public sign-up,
    because moving the suffix resets every app's jar. Until then, run on `*.u.lem.gg`.
+   *Answered 2026-12-04 (ADR-0010 §14 item 3):* `lemhost.app`; the move follows B-4, B-6 and B-8
+   and precedes app sharing.
 
 ---
 
