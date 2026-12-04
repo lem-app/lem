@@ -24,7 +24,7 @@
  * and Delete are disabled and say why.
  */
 
-import { CircleStop, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
+import { CircleNotchIcon, PencilSimpleIcon, StopCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
@@ -268,7 +268,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
         {ready && asking && (
           <Alert
             variant="destructive"
-            icon={terminal ? CircleStop : Trash2}
+            icon={terminal ? StopCircleIcon : TrashIcon}
             role="alertdialog"
             aria-label={name}
             aria-describedby={questionId}
@@ -300,7 +300,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
                 disabled={step === 'busy'}
                 onClick={() => void confirm(machine, item)}
               >
-                {step === 'busy' && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {step === 'busy' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
                 {step === 'busy' ? (terminal ? 'Stopping…' : 'Deleting…') : name}
               </Button>
               <Button
@@ -330,14 +330,14 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
               setStep('confirm');
             }}
           >
-            {terminal ? <CircleStop aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+            {terminal ? <StopCircleIcon aria-hidden="true" /> : <TrashIcon aria-hidden="true" />}
             {terminal ? 'Stop terminal' : 'Delete app'}
           </Button>
           <Button
             variant="outline"
             onClick={() => dialogs.open({ kind: 'rename', machineId: machine.machine_id, ref: item.ref })}
           >
-            <Pencil aria-hidden="true" />
+            <PencilSimpleIcon aria-hidden="true" />
             Rename
           </Button>
           <Button

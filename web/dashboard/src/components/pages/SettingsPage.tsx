@@ -25,7 +25,7 @@
  * machine banner's history, which dismissing the banner does not shorten.
  */
 
-import { LoaderCircle, LogOut, ShieldCheck } from 'lucide-react';
+import { CircleNotchIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
 import type { MachineNotice } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
@@ -121,14 +121,14 @@ export function SettingsPage() {
               <>
                 <dt className="sr-only">Sign-in provider</dt>
                 <dd className="flex items-center gap-1.5 text-muted-foreground">
-                  <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>Signed in with {list.value.provider}.</span>
                 </dd>
               </>
             )}
           </dl>
           <Button variant="outline" size="sm" onClick={signOut}>
-            <LogOut aria-hidden="true" />
+            <SignOutIcon aria-hidden="true" />
             Sign out of this browser
           </Button>
         </Card>
@@ -140,14 +140,14 @@ export function SettingsPage() {
         action={
           !asking && (
             <Button variant="destructive-outline" size="sm" onClick={() => setAsking(true)}>
-              <LogOut aria-hidden="true" />
+              <SignOutIcon aria-hidden="true" />
               Sign out everywhere
             </Button>
           )
         }
       >
         {asking && (
-          <Alert variant="destructive" icon={LogOut} role="alertdialog" aria-label="Sign out everywhere">
+          <Alert variant="destructive" icon={SignOutIcon} role="alertdialog" aria-label="Sign out everywhere">
             <p className="font-medium">Sign out of Lem in every browser, this one included?</p>
             <p className="mt-1">
               Open terminals and apps close everywhere. Anyone using this account elsewhere must sign in
@@ -155,7 +155,7 @@ export function SettingsPage() {
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="destructive" disabled={busy} onClick={everywhere}>
-                {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
                 {busy ? 'Signing out…' : 'Sign out of every session'}
               </Button>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>

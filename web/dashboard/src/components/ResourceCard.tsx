@@ -24,7 +24,7 @@
  * (lib/resource-status.ts).
  */
 
-import { AppWindow, Ellipsis, SquareTerminal } from 'lucide-react';
+import { AppWindowIcon, DotsThreeIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import type { AppItem, InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
@@ -51,7 +51,7 @@ export function ResourceCard({
   const { workspace } = useLem();
   const dialogs = useDialogs();
   const terminal = item.ref.kind === 'terminal';
-  const Icon = terminal ? SquareTerminal : AppWindow;
+  const Icon = terminal ? TerminalWindowIcon : AppWindowIcon;
   const status = resourceStatus(machine, item);
   const openable = canOpen(machine, item);
   const up = machineUp(machine);
@@ -92,7 +92,7 @@ export function ResourceCard({
           title="More"
           onClick={() => dialogs.open({ kind: 'resource', machineId: machine.machine_id, ref: item.ref })}
         >
-          <Ellipsis aria-hidden="true" />
+          <DotsThreeIcon aria-hidden="true" />
         </Button>
       </div>
       <div className="flex items-center justify-between gap-3">

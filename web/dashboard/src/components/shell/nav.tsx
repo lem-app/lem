@@ -15,7 +15,7 @@
 
 /** The main navigation's links: the sidebar's (md and up) and the strip's (below). */
 
-import type { LucideIcon } from 'lucide-react';
+import type { Icon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -29,7 +29,7 @@ export function NavLink({
 }: {
   path: string;
   current: boolean;
-  icon: LucideIcon;
+  icon: Icon;
   /** side: a row of the sidebar; strip: a tab of the mobile strip. */
   variant: 'side' | 'strip';
   children: ReactNode;

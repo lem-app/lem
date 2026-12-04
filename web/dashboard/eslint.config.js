@@ -17,6 +17,30 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
+      // One icon set: Phosphor, as on lem.gg (src/lib/icons.tsx).
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'lucide-react', message: 'Icons are Phosphor (@phosphor-icons/react), as on lem.gg.' },
+          ],
+          patterns: [
+            {
+              group: ['lucide-react/*', 'lucide', 'lucide/*', '@lucide/*'],
+              message: 'Icons are Phosphor (@phosphor-icons/react), as on lem.gg.',
+            },
+          ],
+        },
+      ],
+      // The build keeps only these weights' paths (vite.config.ts).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXAttribute[name.name='weight']:not(:has(Literal[value=/^(bold|regular)$/]))",
+          message:
+            'An icon is weight="bold" (the default) or weight="regular" (20 to 24 px): src/lib/icons.tsx.',
+        },
+      ],
     },
   },
 );

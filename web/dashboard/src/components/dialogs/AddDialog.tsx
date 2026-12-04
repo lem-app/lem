@@ -22,7 +22,7 @@
  * there is no rail to find them in.
  */
 
-import { AppWindow, Plus } from 'lucide-react';
+import { AppWindowIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type KeyboardEvent } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -106,11 +106,11 @@ export function AddDialog({ close }: DialogProps<'add'>) {
       </DialogBody>
       <DialogFooter className="border-t border-border sm:justify-start">
         <Button variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
-          <Plus aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
           New terminal
         </Button>
         <Button variant="outline" onClick={() => dialogs.open({ kind: 'app' })}>
-          <AppWindow aria-hidden="true" />
+          <AppWindowIcon aria-hidden="true" />
           Connect app
         </Button>
       </DialogFooter>

@@ -21,7 +21,7 @@
  * dismisses nothing: the banner's Dismiss does that.
  */
 
-import { ArrowRight } from 'lucide-react';
+import { ArrowRightIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
@@ -105,7 +105,7 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
             }}
           >
             Open Settings &amp; security
-            <ArrowRight aria-hidden="true" />
+            <ArrowRightIcon aria-hidden="true" />
           </a>
         </Button>
         <Button data-autofocus onClick={close}>

@@ -20,7 +20,7 @@
  * another terminal on that machine has is refused here, with one to try.
  */
 
-import { LoaderCircle, Plus } from 'lucide-react';
+import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
@@ -119,9 +119,9 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
           {machine !== undefined && runOn.state === 'ok' && (
             <Button type="submit" disabled={busy || label.trim() === '' || clash !== null}>
               {busy ? (
-                <LoaderCircle className="animate-spin" aria-hidden="true" />
+                <CircleNotchIcon className="animate-spin" aria-hidden="true" />
               ) : (
-                <Plus aria-hidden="true" />
+                <PlusIcon aria-hidden="true" />
               )}
               {busy ? 'Creating…' : 'Create terminal'}
             </Button>

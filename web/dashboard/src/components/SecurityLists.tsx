@@ -20,7 +20,7 @@
  * and Sign out everywhere or Remove machine is the containment.
  */
 
-import { Monitor, ServerCog, Smartphone } from 'lucide-react';
+import { DesktopIcon, DeviceMobileIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import { noticeText, useCurrentNames } from '@/components/MachineNotices';
 import { Badge } from '@/components/ui/card';
@@ -44,7 +44,7 @@ export function SessionList({
   return (
     <ul className="divide-y divide-border" aria-label={label}>
       {sessions.map((s) => {
-        const Icon = /iOS|Android|iPhone|iPad/i.test(s.agent ?? '') ? Smartphone : Monitor;
+        const Icon = /iOS|Android|iPhone|iPad/i.test(s.agent ?? '') ? DeviceMobileIcon : DesktopIcon;
         return (
           <li
             key={s.session_id}
@@ -94,7 +94,7 @@ export function MachineChangeList({
     <ul className="divide-y divide-border" aria-label={label}>
       {changes.map((n) => (
         <li key={n.seq} className={cn('flex items-start gap-3.5 py-3 text-sm', compact ? 'px-3.5' : 'px-5')}>
-          <ServerCog className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <HardDrivesIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1">{noticeText(n, current(n.machine_id))}</span>
         </li>
       ))}

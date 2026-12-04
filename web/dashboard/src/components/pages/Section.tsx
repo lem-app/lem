@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { ArrowRight } from 'lucide-react';
+import { ArrowRightIcon } from '@phosphor-icons/react';
 import { useId, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/card';
@@ -57,7 +57,7 @@ export function SeeAll({ to, children }: { to: string; children: ReactNode }) {
   return (
     <Button size="sm" variant="ghost" className="-mr-2" onClick={() => navigate(to)}>
       {children}
-      <ArrowRight aria-hidden="true" />
+      <ArrowRightIcon aria-hidden="true" />
     </Button>
   );
 }

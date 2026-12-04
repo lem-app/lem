@@ -281,6 +281,18 @@ test('screens: workspace', async ({ page }) => {
   await tab(page, RES.termA).getByRole('button').first().click();
   await page.waitForTimeout(800);
   await shot(page, '35-workspace-split', { full: false, sizes: ['desktop'] });
+  // A pane's More menu, open (opened at each size: a resize may close it).
+  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
+  for (const size of ['desktop', 'phone'] as Size[]) {
+    await page.setViewportSize(VIEWPORTS[size]);
+    await page.waitForTimeout(400);
+    await more.click();
+    await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();
+    await page.screenshot({ path: `${OUT}/35b-workspace-pane-more-${size}.png` });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+  await page.setViewportSize(VIEWPORTS.desktop);
   await setLayout(page, 'stack');
   await page.waitForTimeout(800);
   await shot(page, '36-workspace-stack', { full: false, sizes: ['desktop'] });

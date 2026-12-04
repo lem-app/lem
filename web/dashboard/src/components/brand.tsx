@@ -20,7 +20,7 @@
  * copyable command.
  */
 
-import { Check, Copy } from 'lucide-react';
+import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -154,7 +154,7 @@ export function CommandBox({ command, className }: { command: string; className?
         onClick={copy}
         aria-label={copied ? 'Copied' : 'Copy command'}
       >
-        {copied ? <Check /> : <Copy />}
+        {copied ? <CheckIcon /> : <CopyIcon />}
         <span aria-hidden="true">{copied ? 'Copied' : 'Copy'}</span>
       </Button>
     </div>

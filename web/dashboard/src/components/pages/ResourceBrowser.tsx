@@ -20,7 +20,7 @@
  * out silently.
  */
 
-import { Search } from 'lucide-react';
+import { MagnifyingGlassIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, Input, Select } from '@/components/ui/card';
@@ -72,7 +72,7 @@ export function ResourceBrowser({ kind }: { kind: 'apps' | 'terminals' }) {
       {(all.length > 0 || filtering) && (
         <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative min-w-0 flex-1">
-            <Search
+            <MagnifyingGlassIcon
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
