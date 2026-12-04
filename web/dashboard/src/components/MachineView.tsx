@@ -55,6 +55,7 @@ import { Separator } from '@/components/ui/separator';
 import { engineUpdateWay, type EngineUpdateWay } from '@/lib/engine-features';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
+import { stopped } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import { ProgramCopySetting } from './ProgramCopySetting';
 
@@ -213,6 +214,8 @@ export function MachineView({ machineId }: { machineId: string }) {
   const apps = entries(resources.filter(isApp));
   const terminals = entries(resources.filter(isTerminal));
   const loading = present && (machine === undefined || res === undefined || res.state === 'loading');
+  // A section's count is its main list's: the Stopped fold counts its own.
+  const live = (es: readonly { item: InventoryItem }[]) => es.filter((e) => !stopped(e.item)).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -307,7 +310,7 @@ export function MachineView({ machineId }: { machineId: string }) {
         <>
           <Section
             title="Apps"
-            count={apps.length}
+            count={live(apps)}
             action={
               <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'app', machineId })}>
                 <PlusIcon aria-hidden="true" />
@@ -323,7 +326,7 @@ export function MachineView({ machineId }: { machineId: string }) {
           </Section>
           <Section
             title="Terminals"
-            count={terminals.length}
+            count={live(terminals)}
             action={
               <Button
                 size="sm"

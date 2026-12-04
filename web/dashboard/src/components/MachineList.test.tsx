@@ -79,3 +79,50 @@ describe('the machine list', () => {
     expect(location.pathname).toBe('/machines/m_2');
   });
 });
+
+describe('removed machines', () => {
+  const GONE = machine('m_3', 'old-laptop', { status: 'revoked', online: false });
+  const renderList = (machines: ReturnType<typeof machine>[]) =>
+    renderSignedIn(<MachineList />, {
+      api: { machines: async () => ({ machines }), resources: async (id: string) => list(id, []) },
+    });
+  const names = (name: string) =>
+    within(screen.getByRole('list', { name }))
+      .getAllByRole('listitem')
+      .map((li) => li.querySelector('.font-medium')?.textContent);
+
+  afterEach(() => localStorage.clear());
+
+  it('folded under Removed, closed until opened, below the others', async () => {
+    renderList([machine('m_1', 'alpha'), GONE, machine('m_2', 'beta', { online: false })]);
+    await screen.findByRole('list', { name: 'Machines' });
+    expect(names('Machines')).toEqual(['alpha', 'beta']);
+    const fold = screen.getByRole('button', { name: /^Removed/ });
+    expect(fold.textContent).toBe('Removed1');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('list', { name: 'Removed machines' })).toBeNull();
+    expect(
+      screen.getByRole('list', { name: 'Machines' }).compareDocumentPosition(fold) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(fold);
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    expect(names('Removed machines')).toEqual(['old-laptop']);
+    expect(screen.getByRole('list', { name: 'Removed machines' }).textContent).toContain('Removed');
+  });
+
+  it('no fold when none is removed', async () => {
+    renderList([machine('m_1', 'alpha')]);
+    await screen.findByRole('list', { name: 'Machines' });
+    expect(screen.queryByRole('button', { name: /^Removed/ })).toBeNull();
+  });
+
+  it('every machine removed: says so, and the fold is still there', async () => {
+    renderList([GONE]);
+    expect(await screen.findByText('All your machines were removed.')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Machines' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Removed/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add machine' })).toBeTruthy();
+  });
+});

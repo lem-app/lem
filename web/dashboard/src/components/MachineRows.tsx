@@ -19,6 +19,7 @@
  * status, View) and stack below sm. Each row is one link to the machine's
  * page, and holds the alias, "online" or "offline", and the engine's
  * version ("Update available" when it is behind the latest release).
+ * Removed machines are a list of their own, "Removed machines" (MachineList).
  */
 
 import { CaretRightIcon, HardDrivesIcon, ProhibitIcon } from '@phosphor-icons/react';
@@ -72,7 +73,16 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
 
 const columns = 'sm:grid sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4';
 
-export function MachineRows({ machines, className }: { machines: MachineSummary[]; className?: string }) {
+export function MachineRows({
+  machines,
+  label = 'Machines',
+  className,
+}: {
+  machines: MachineSummary[];
+  /** The list's name: "Machines", "Removed machines". */
+  label?: string;
+  className?: string;
+}) {
   return (
     <div
       className={cn(
@@ -91,7 +101,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
         <span>Status</span>
         <span className="w-14" />
       </div>
-      <ul className="divide-y divide-border" aria-label="Machines">
+      <ul className="divide-y divide-border" aria-label={label}>
         {machines.map((m) => {
           const href = machinePath(m.machine_id);
           const revoked = m.status === 'revoked';
