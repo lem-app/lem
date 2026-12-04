@@ -393,13 +393,17 @@ it goes after v0.2):
   health check compares against the old engine's connection. `lem install` then enables and starts
   the engine as always, so on macOS an engine that was off in Login Items is started (the switch
   belonged to `gg.lem.agent`).
-- A run killed after the old unit is retired and before the new one starts leaves nothing that says
-  the old engine was on (a new `pending` member would be a schema change, see `agent_off` below).
-  The next `lem update` or `lem install` finishes the update and starts the new unit when the update
-  is from a version from before v0.1.4, the machine is enrolled, and `agent_off` is not set (on
-  macOS it is read from `gg.lem.agent` when the update begins). A test kills the migration after
-  every step, by install and by update, on both platforms, and requires exactly one enabled,
-  running engine after the next run.
+- Once the old unit is stopped and disabled, nothing in systemd or launchd says any more that it
+  was on. So before stopping it the installer writes `engine-on-before-v0.1.4` in the library (a
+  file, not a `pending` member: that would be a schema change, see `agent_off` below), and
+  removes it once the new engine has started (or was left off in Login Items). A run killed
+  anywhere in between leaves it, and the next `lem update` or `lem install` reads it, with or
+  without the old unit file, and starts the new unit enabled; `lem uninstall` removes it. (The
+  first fix derived the state from the version and the enrollment instead, and missed a kill
+  between the stop and the removal of the old file.) A step follows each call that changes
+  something (recorded, stopped, removed, retired, and on macOS the new plist placed), and a test
+  kills the migration after every step, by install and by update, on both platforms, and requires
+  exactly one enabled, running engine and no record left after the next run.
 - The old unit runs `current/lem` with the old command word, and the update switches `current`
   before it retires that unit; in between, and after a kill or a reboot there, it starts the new
   binary. `cmd/lem/legacy.go` keeps the old spelling as a hidden alias of `lem engine run` (not in

@@ -227,6 +227,9 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	switch c := rel.Manifest.Version.Compare(curMan.Version); {
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
+		if err := s.clearSettledLegacyResult(); err != nil { // legacy.go: delete after v0.2
+			return err
+		}
 		if fl.restartTerminals {
 			return s.restartTerminals(true)
 		}
@@ -345,18 +348,17 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	// Over a version from before v0.1.4 the running engine is the old unit:
 	// it goes now, and the new unit starts in its place (legacy.go; removes
 	// the pre-v0.1.4 names, delete after v0.2). A run killed after it
-	// retired the old unit left nothing that says it was on: legacyWasOn.
-	legacyOn, present, err := s.retireLegacy()
+	// stopped the old unit left a record in Lib that it was on, which
+	// retireLegacy reads, with or without the old unit file.
+	legacyOn, _, err := s.retireLegacy()
 	if err != nil {
 		return err
 	}
-	if !present {
-		if legacyOn, err = s.legacyWasOn(p); err != nil {
-			return err
-		}
-	}
 	if legacyOn && in.Layout.darwin() {
 		if _, err := s.placeEnginePlist(p.To, f.tmux); err != nil {
+			return err
+		}
+		if err := in.step("legacy engine plist placed"); err != nil {
 			return err
 		}
 	}
@@ -390,6 +392,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		if err := start(s.ctx, engineUnit); err != nil {
 			return s.rollback(f, "restarting "+engineUnit+" failed: "+err.Error(), false)
 		}
+		s.forgetLegacyOn() // legacy.go: the new engine has started
 		p.Step = stepRestarted
 		if err := s.save(); err != nil {
 			return err
@@ -407,6 +410,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 			return s.rollback(f, reasonOf(err), false)
 		}
 	}
+	s.forgetLegacyOn() // legacy.go: started above, or left off on purpose
 	if p.PrevBefore != "" && p.PrevBefore != p.From && p.PrevBefore != p.To && !s.rec.failed(p.PrevBefore) {
 		if err := s.removeVersion(p.PrevBefore); err != nil {
 			return err
@@ -533,7 +537,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			what = s.rec.Result
 			if strings.Contains(reason, reasonNotConnected) {
 				s.rec.Result = fmt.Sprintf("update to %s: %s; there is no rollback across the rename to Lem Engine (v0.1.4). "+
-					"The likely cause: the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will connect when it is. Otherwise the fix is a newer release", failed, reason)
+					legacyLikelyCause+"; the engine is installed and will connect when it is. Otherwise the fix is a newer release", failed, reason)
 				what = s.rec.Result
 				fix = fmt.Sprintf("the data is safe, %s stays current, and its engine is enabled and keeps trying: expected when a machine is upgraded before its control plane (Upgrading to v0.1.4, docs/operations/upgrade.md). "+
 					"If the control plane is already on v0.1.4 and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
@@ -548,6 +552,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
 			s.engineStarting()
 			startErr = in.Systemd.Start(s.ctx, engineUnit)
+		}
+		if startErr == nil {
+			s.forgetLegacyOn() // legacy.go: started, or left off on purpose
 		}
 		if what == "" {
 			what = s.rec.Result + " (" + reasonOf(err) + ")"

@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
@@ -284,6 +285,45 @@ func TestLegacyUninstall(t *testing.T) {
 	}
 }
 
+// A move from before v0.1.4 cut short after the old unit was stopped
+// leaves the record that it was on; lem uninstall removes it with the rest
+// (on macOS too).
+func TestLegacyUninstallAfterCutShortMove(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		var m *installtest.Machine
+		var in *install.Installer
+		var from string
+		if mac {
+			m, in = macInstalled(t, "0.2.0")
+			legacify(t, m, "0.2.0")
+			from = macRelease(m, "0.3.0")
+		} else {
+			m = installed(t, "0.1.0")
+			legacify(t, m, "0.1.0")
+			in, from = m.Installer(), m.Release(spec("0.2.0"))
+		}
+		install.SetHook(in, func(step string) error {
+			if step == "legacy stopped" {
+				return fmt.Errorf("killed after %q", step)
+			}
+			return nil
+		})
+		if err := in.Update(ctx, install.UpdateOptions{From: from}); err == nil || !strings.Contains(err.Error(), "killed after") {
+			t.Fatalf("mac %v: got %v\n%s", mac, err, m.Lines())
+		}
+		if _, err := os.Lstat(lib(m, legacyOnRecord)); err != nil {
+			t.Fatalf("mac %v: no record that the old engine was on: %v", mac, err)
+		}
+		install.SetHook(in, nil)
+		if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+			t.Fatalf("mac %v: %v\n%s", mac, err, m.Lines())
+		}
+		if _, err := os.Lstat(m.L.Lib()); !os.IsNotExist(err) {
+			t.Fatalf("mac %v: %s was kept: %v\n%s", mac, m.L.Lib(), err, m.Lines())
+		}
+	}
+}
+
 // macOS: the job gg.lem.agent is booted out and its plist removed; the
 // new plist is placed and gg.lem.engine bootstrapped; gg.lem.tmux is not
 // touched.
@@ -350,7 +390,13 @@ func oneEngine(t *testing.T, m *installtest.Machine, want, what string) {
 	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), oldName)); !os.IsNotExist(err) {
 		t.Fatalf("%s: %s is still in place: %v", what, oldName, err)
 	}
+	if _, err := os.Lstat(lib(m, legacyOnRecord)); !os.IsNotExist(err) {
+		t.Fatalf("%s: the record that the old engine was on is still there: %v", what, err)
+	}
 }
+
+// legacyOnRecord is retireLegacy's record in Lib that the old engine was on.
+const legacyOnRecord = "engine-on-before-v0.1.4"
 
 // killAfter is a step hook that fails the n-th step (counting from 1),
 // recording each step's name.
@@ -426,7 +472,7 @@ func TestLegacyKilledRuns(t *testing.T) {
 		{"mac_update_install", mac, upd, inst},
 	} {
 		t.Run(sc.name, func(t *testing.T) {
-			retired := false
+			retired, stopped := false, false
 			for k := 1; ; k++ {
 				m, in, from, want := sc.setup(t)
 				var seen []string
@@ -442,6 +488,7 @@ func TestLegacyKilledRuns(t *testing.T) {
 				}
 				at := seen[k-1]
 				retired = retired || at == "legacy retired"
+				stopped = stopped || at == "legacy stopped"
 				if err == nil || !strings.Contains(err.Error(), "killed after") {
 					t.Fatalf("k=%d %q: %v", k, at, err)
 				}
@@ -451,8 +498,8 @@ func TestLegacyKilledRuns(t *testing.T) {
 				}
 				oneEngine(t, m, want, fmt.Sprintf("k=%d, killed after %q", k, at))
 			}
-			if !retired {
-				t.Fatal("no step was \"legacy retired\"")
+			if !retired || !stopped {
+				t.Fatalf("a step is missing: \"legacy stopped\" %v, \"legacy retired\" %v", stopped, retired)
 			}
 		})
 	}
@@ -460,7 +507,8 @@ func TestLegacyKilledRuns(t *testing.T) {
 
 // S2's guard: on macOS the old job off in Login Items (its plist placed,
 // not loaded) is off when the update began, and a resume after a kill at
-// "legacy retired" does not turn the new engine on (legacyWasOn).
+// "legacy retired" does not turn the new engine on (nothing recorded it
+// as on).
 func TestMacLegacyOffStaysOff(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	legacify(t, m, "0.2.0")
@@ -604,18 +652,37 @@ func TestLegacyUpgradedBeforeControlPlane(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatal("not on 0.2.0")
 	}
-	status := strings.Join(install.Report(m.L, m.Host, 0), "\n")
-	if !strings.Contains(status, "control plane has not been upgraded to v0.1.4 yet") {
-		t.Errorf("lem status does not say it:\n%s", status)
+	const stale = "control plane has not been upgraded to v0.1.4 yet"
+	pid := m.Sys.PID("lem-engine.service")
+	for _, p := range []int{0, pid} {
+		if status := strings.Join(install.Report(m.L, m.Host, p), "\n"); !strings.Contains(status, stale) {
+			t.Errorf("lem status (engine pid %d, not connected) does not say it:\n%s", p, status)
+		}
 	}
 	// The control plane is upgraded: the engine connects (the fake's next
-	// start), and the installer run again finishes cleanly.
+	// start). lem status no longer shows the refusal whose only cause was
+	// that it did not connect, and the installer run again finishes cleanly.
 	cpUpgraded = true
 	if err := m.Sys.Restart(ctx, "lem-engine.service"); err != nil {
 		t.Fatal(err)
 	}
+	pid = m.Sys.PID("lem-engine.service")
+	if status := strings.Join(install.Report(m.L, m.Host, pid), "\n"); strings.Contains(status, stale) {
+		t.Errorf("lem status still says it with the engine connected:\n%s", status)
+	}
+	// A status.json that says connected for another process is not taken.
+	m.WriteStatus(pid+1000, "connected", time.Now())
+	if status := strings.Join(install.Report(m.L, m.Host, pid), "\n"); !strings.Contains(status, stale) {
+		t.Errorf("lem status took a status.json of another process:\n%s", status)
+	}
+	m.WriteStatus(pid, "connected", time.Now())
 	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
 		t.Fatalf("the installer again: %v\n%s", err, m.Lines())
 	}
 	oneEngine(t, m, "0.2.0", "after the control plane")
+	// That run found the engine connected and cleared the record: lem
+	// status no longer shows it even without the engine's pid.
+	if status := strings.Join(install.Report(m.L, m.Host, 0), "\n"); strings.Contains(status, stale) {
+		t.Errorf("the installer run again did not clear the record:\n%s", status)
+	}
 }

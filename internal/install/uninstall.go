@@ -242,6 +242,7 @@ func (s *session) removeAll() (kept int, err error) {
 		_ = s.lib.unlink(lockName)
 	}
 	s.removeLegacyMarker() // legacy.go: the pre-v0.1.4 marker, delete after v0.2
+	s.forgetLegacyOn()     // legacy.go: a move from before v0.1.4 cut short, delete after v0.2
 	// The engine's own marker (F9): it wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
