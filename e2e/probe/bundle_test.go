@@ -194,24 +194,26 @@ func TestBundleTLS(t *testing.T) {
 		}
 	})
 	// (c) Every endpoint's certificate key is ECDSA P-384 (LEGO_KEY_TYPE).
-	t.Run("key-type", func(t *testing.T) {
-		for _, e := range []endpoint{app, label, turn} {
-			c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
-			if err != nil {
-				t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
-			}
-			leaf := c.ConnectionState().PeerCertificates[0]
-			c.Close()
-			k, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-			if !ok || k.Curve != elliptic.P384() {
-				desc := fmt.Sprintf("%T", leaf.PublicKey)
-				if ok {
-					desc = "ECDSA " + k.Curve.Params().Name
-				}
-				t.Errorf("SECURE: %s's certificate key is %s; want ECDSA P-384 (LEGO_KEY_TYPE EC384)", e.name, desc)
-			}
+	// coturn's in its own subtest, so that the key type plant shows coturn
+	// took the renewed certificate (SIGUSR2), not only nginx.
+	keyType := func(t *testing.T, e endpoint) {
+		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
+		if err != nil {
+			t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
 		}
-	})
+		leaf := c.ConnectionState().PeerCertificates[0]
+		c.Close()
+		k, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+		if !ok || k.Curve != elliptic.P384() {
+			desc := fmt.Sprintf("%T", leaf.PublicKey)
+			if ok {
+				desc = "ECDSA " + k.Curve.Params().Name
+			}
+			t.Errorf("SECURE: %s's certificate key is %s; want ECDSA P-384 (LEGO_KEY_TYPE EC384)", e.name, desc)
+		}
+	}
+	t.Run("key-type", func(t *testing.T) { keyType(t, app); keyType(t, label) })
+	t.Run("key-type-turn", func(t *testing.T) { keyType(t, turn) })
 	// (d) nginx: TLS 1.2 and 1.3, nothing older; 1.2 stays for Route 53's
 	// HTTPS check (ADR-0006 §4.3).
 	t.Run("protocols", func(t *testing.T) {
@@ -227,18 +229,22 @@ func TestBundleTLS(t *testing.T) {
 			c.Close()
 		}
 	})
-	// (d) coturn's turns:: TLS 1.3 only (no-tlsv1_2).
+	// (d) coturn's turns:: TLS 1.2 and 1.3, nothing older (coturn's default
+	// minimum and OpenSSL's security level). 1.2 is a compatibility pin, not
+	// a control: browsers' TURN-over-TLS is not measured (ADR-0006 §4.4).
 	t.Run("protocols-turn", func(t *testing.T) {
-		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS12); err == nil {
+		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			v := c.ConnectionState().Version
 			c.Close()
-			t.Fatalf("SECURE: turns: accepted %s; want TLS 1.3 only", tls.VersionName(v))
+			t.Fatalf("SECURE: turns: accepted %s; want TLS 1.2 or later", tls.VersionName(v))
 		}
-		c, err := dialTo(turn.host, turn.name, tls.VersionTLS13, tls.VersionTLS13)
-		if err != nil {
-			t.Fatalf("turns: TLS 1.3: %v", err)
+		for _, v := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			c, err := dialTo(turn.host, turn.name, v, v)
+			if err != nil {
+				t.Fatalf("turns: TLS %x: %v", v, err)
+			}
+			c.Close()
 		}
-		c.Close()
 	})
 }
 
