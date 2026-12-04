@@ -387,7 +387,7 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		// what the dashboard shows. 204, no body.
 		err := h.db.DenyEnrollment(ctx, e.ID, now, audit.Event{
 			Type: audit.EnrollmentDenied, Enrollment: e.ID, TenantID: e.TenantID,
-			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "agent_rejected",
+			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "engine_rejected",
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
