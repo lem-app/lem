@@ -44,11 +44,23 @@ limit_req_zone $binary_remote_addr zone=lem_static:10m rate=30r/s;
 limit_req_status 429;
 limit_req_log_level warn;
 
-# TLS: Mozilla's "intermediate" profile. The certificate is lego's
-# (deploy/control/compose.yaml mounts its certificates directory here).
+# TLS: Mozilla's "intermediate" profile, with the key exchange groups below
+# (ADR-0006 §4.3, amended 2026-12-03). The certificate is lego's, a P-384
+# key (deploy/control/compose.yaml mounts its certificates directory here).
 ssl_certificate     /etc/nginx/tls/cp.crt;
 ssl_certificate_key /etc/nginx/tls/cp.key;
+# TLS 1.2 stays for the Route 53 HTTPS check of /healthz, whose documented
+# range is TLS 1.0-1.2; every browser and the engine negotiate 1.3.
 ssl_protocols TLSv1.2 TLSv1.3;
+# Key exchange, in OpenSSL 3.5's tuple syntax (the pinned image's OpenSSL
+# 3.5.9; an older OpenSSL refuses this line and nginx does not start).
+# TLS 1.3: the first tuple ('/') holding a group the client supports wins,
+# by HelloRetryRequest when the client sent no key share for it. So the
+# hybrid X25519MLKEM768 for every client that supports it, else P-384 for
+# every client that supports P-384, else X25519 or P-256, whichever the
+# client sent a share for. TLS 1.2 (no hybrid there): the client's
+# preference among the three classical groups. TestBundleTLS measures it.
+ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1;
 ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 ssl_prefer_server_ciphers off;
 ssl_session_cache shared:lemtls:10m;

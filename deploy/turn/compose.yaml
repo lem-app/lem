@@ -182,7 +182,10 @@ services:
       LEGO_ACCEPT_TOS: "true"
       LEGO_CERT_NAME: turn
       LEGO_DOMAINS: ${LEM_TURN_HOST:?}
-      LEGO_KEY_TYPE: EC256
+      # A P-384 key (ADR-0006 §4.2, amended 2026-12-03). lego reads it at
+      # each issuance; a key type change alone re-issues nothing until the
+      # certificate is due, or `lem-renew --renew-force`.
+      LEGO_KEY_TYPE: EC384
       LEGO_HTTP: "true"
       LEGO_HTTP_ADDRESS: ":8080"
     volumes:
