@@ -28,9 +28,10 @@
  * Three modes: Ask first (the default), Allowed, Off. Off also keeps the
  * engine from watching the machine's terminals for this browser: the frame's
  * SYN declines copies (term.js synCopyMember). The key holds 'allow',
- * 'off', or 'asked' (Ask first, kept once the machine's page has something
- * to show): the setting is shown once an engine of the machine said it
- * carries copies, or a frame asked; until then it would promise nothing.
+ * 'off', or 'asked' (Ask first, kept once a frame asked or the user chose
+ * it): the setting is shown once an engine of the machine said it carries
+ * copies (in this page, nothing kept), or a frame asked; until then it would
+ * promise nothing.
  */
 
 export const COPY_KEY = 'lem.workspace.copy.v1.';
@@ -63,6 +64,10 @@ export class ProgramCopy {
   /** Where the browser keeps no storage: this page's modes (a key: the
    * machine is known). */
   private readonly memo = new Map<string, CopyMode>();
+  /** Machines whose engine said it carries copies, in this page: shows the
+   * setting without keeping anything (the workspace keeps nothing a user
+   * did not choose; a reload learns it again from the next SYN reply). */
+  private readonly seen = new Set<string>();
   private readonly onStorage: (e: StorageEvent) => void;
 
   constructor(store: Storage | null, userId: string) {
@@ -108,6 +113,7 @@ export class ProgramCopy {
   /** Whether the machine's page shows the setting: an engine of the
    * machine said it carries copies, a frame here asked, or a mode was set. */
   known(machineId: string): boolean {
+    if (this.seen.has(machineId)) return true;
     const v = this.raw(machineId);
     return v === undefined ? this.memo.has(machineId) : v !== null;
   }
@@ -119,10 +125,10 @@ export class ProgramCopy {
 
   /** A terminal frame's engine carries program copies (copy_supported): the
    * machine's page shows the setting, at Ask first unless one was set. It
-   * grants nothing. */
+   * grants nothing, and is kept in this page only. */
   supported(machineId: string): void {
     if (this.known(machineId)) return;
-    this.mark(machineId, 'ask');
+    this.seen.add(machineId);
     this.changed(machineId);
   }
 

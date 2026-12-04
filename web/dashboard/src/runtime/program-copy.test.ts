@@ -69,6 +69,10 @@ describe('program copy', () => {
     expect(c.known('m_a')).toBe(true);
     expect(c.mode('m_a')).toBe('ask');
     expect(seen).toEqual(['m_a']);
+    // Nothing kept: the workspace stores only what the user chose (or a
+    // question asked); another page learns it from its own SYN reply.
+    expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBeNull();
+    expect(new ProgramCopy(localStorage, 'u_1').known('m_a')).toBe(false);
     // A mode already set is kept.
     c.set('m_b', 'off');
     c.supported('m_b');
