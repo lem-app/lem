@@ -28,10 +28,14 @@ const (
 	healthPoll    = time.Second
 )
 
-// exitRevoked is lem agent run's status for a machine its owner removed.
+// reasonNotConnected is the health check's reason for an engine that runs
+// and stays up but did not connect, where the version before it had.
+const reasonNotConnected = "Lem Engine did not connect to the control plane, and the version before it was connected"
+
+// exitRevoked is lem engine run's status for a machine its owner removed.
 const exitRevoked = 3
 
-// health waits until lem-agent.service is healthy on version v (§8.4):
+// health waits until lem-engine.service is healthy on version v (§8.4):
 // active, /proc/<MainPID>/exe inside V/, NRestarts and MainPID unchanged
 // for 20 s, and, if needConnected (the old engine was connected), connected
 // by a status.json whose pid is MainPID and whose since is not before the
@@ -100,7 +104,7 @@ func (s *session) health(v string, needConnected bool) error {
 				break
 			}
 			if needConnected && !in.connected(u) {
-				reason = "Lem Engine did not connect to the control plane, and the version before it was connected"
+				reason = reasonNotConnected
 				break
 			}
 			return nil

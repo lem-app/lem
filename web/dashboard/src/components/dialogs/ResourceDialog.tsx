@@ -42,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { newerEngineNeeded } from '@/lib/engine-features';
+import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
@@ -103,14 +103,28 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
 }
 
 /** A terminal on an engine known to be older than touch scrollback needs
- * (lib/engine-features.ts): what to run. Nothing when it cannot tell. */
+ * (lib/engine-features.ts): what to run (engineUpdateWay). Nothing when it
+ * cannot tell. */
 function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
-  const need = newerEngineNeeded('touchScrollback', machine.agent_version);
+  const { cfg } = useLem();
+  const need = newerEngineNeeded('touchScrollback', machine.engine_version);
   if (need === null || machine.status === 'revoked') return null;
+  const way = engineUpdateWay(machine.engine_version, cfg.installCommand);
+  const code = (c: string) => <code className="font-mono text-[12px] break-all">{c}</code>;
   return (
     <p className="text-xs text-muted-foreground" data-testid="engine-hint">
-      Scrolling back with touch at the prompt needs Lem Engine {need} or newer. Run{' '}
-      <code className="font-mono text-[12px]">lem update</code> on {machine.alias}.
+      Scrolling back with touch at the prompt needs Lem Engine {need} or newer.{' '}
+      {way.by === 'lem-update' ? (
+        <>
+          Run {code(way.command)} on {machine.alias}.
+        </>
+      ) : way.command !== null ? (
+        <>
+          Run the Lem installer on {machine.alias}: {code(way.command)}
+        </>
+      ) : (
+        <>Run the Lem installer again on {machine.alias}.</>
+      )}
     </p>
   );
 }

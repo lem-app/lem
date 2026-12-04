@@ -226,7 +226,7 @@ func New(o Options) *Hub {
 
 // Mount registers the live routes.
 func (h *Hub) Mount(r Router) {
-	r.HandleEngine("GET /v1/agent/control", h.engineControl)
+	r.HandleEngine("GET /v1/engine/control", h.engineControl)
 	r.HandleCookie("GET /v1/signaling", h.signaling(r.OriginAllowed))
 	r.HandleCookie("POST /v1/connections", h.createConnection)
 	r.HandleCookie("POST /v1/operations", h.createOperation)

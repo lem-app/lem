@@ -36,7 +36,7 @@ func base(arch string) []TarEntry {
 	t := DefaultTemplates()
 	return []TarEntry{
 		{Name: "lem", Body: ELF(arch, "lem")},
-		{Name: "units/lem-agent.service", Body: []byte(t.Engine)},
+		{Name: "units/lem-engine.service", Body: []byte(t.Engine)},
 		{Name: "units/lem-tmux.service", Body: []byte(t.Tmux)},
 		{Name: "units/tmux.conf", Body: []byte(t.Conf)},
 	}

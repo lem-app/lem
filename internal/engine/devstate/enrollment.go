@@ -37,7 +37,7 @@ const EnrollmentSchema = enrollmentSchema
 
 // ErrNewerSchema is returned for a persisted file a newer engine wrote:
 // this binary does not read it and never rewrites it (ADR-0005 §8.3).
-// `lem agent run` exits with status 4 on it, which the unit does not
+// `lem engine run` exits with status 4 on it, which the unit does not
 // restart.
 var ErrNewerSchema = errors.New("devstate: written by a newer engine: run lem update")
 

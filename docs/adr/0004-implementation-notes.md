@@ -56,9 +56,9 @@ session ends may exit with status 0, which `Restart=on-failure` does not restart
 option documents the intent and costs nothing.) **[amend]**
 
 **B4. Paths the ADR leaves open.** `<lem>/tmux.conf` is `%E/lem/tmux.conf`
-(`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/agent/resources/tmux/units/`
+(`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/engine/resources/internal/tmux/units/`
 (embedded as `tmux.Units`), with `@TMUX_BIN@` and `@LEM_BIN@` for the installer to fill in; the
-engine's `ExecStart` is `@LEM_BIN@ agent run`, the P5 CLI name.
+engine's `ExecStart` is `@LEM_BIN@ engine run`, the P5 CLI name.
 
 **B5. A pane can be dead before tmux has its status.** On tmux 3.3a in the test container,
 `pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty, sometimes for
@@ -384,7 +384,7 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   `TestRevocationMidSessionSurvivesRestart`). T4's process-level ⊕ run is the harness's
   `TestTerminalSurvivesEngineRestart`, with lem-tmux and the engine in sibling containers as two
   units of one user session.
-- **G5. The unit template** `lem-agent.service` has `RestartPreventExitStatus=3` (`TestUnits`).
+- **G5. The unit template** `lem-engine.service` has `RestartPreventExitStatus=3` (`TestUnits`).
 - **G6. The harness's stand-in for `systemd --user`** is `e2e/userd`: it runs each unit from the
   embedded templates (`ExecStart`, `RuntimeDirectory`, `Restart`, `RestartSec`,
   `RestartPreventExitStatus`, with `%t`, `%E`, `@TMUX_BIN@`, `@LEM_BIN@` filled in), places

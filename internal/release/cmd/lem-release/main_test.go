@@ -33,7 +33,7 @@ func engineTarball(arch, binPin string) []byte {
 	tmpl := releasetest.DefaultTemplates()
 	return releasetest.Tarball([]releasetest.TarEntry{
 		{Name: "lem", Body: releasetest.ELF(arch, "\x00pinnedKeys\x00"+binPin+"\x00")},
-		{Name: "units/lem-agent.service", Body: []byte(tmpl.Engine)},
+		{Name: "units/lem-engine.service", Body: []byte(tmpl.Engine)},
 		{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
 		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 	})
@@ -124,15 +124,15 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 		"unsigned": {func(d string) { _ = os.Remove(filepath.Join(d, release.SignatureName)) }, nil},
 		"signed by another key": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, other.Sign(b, "lem-release v1 0.1.0"))
+			write(t, d, release.SignatureName, other.Sign(b, "lem-release v2 0.1.0"))
 		}, release.ErrUnknownKey},
 		"legacy signature": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, k.SignLegacy(b, "lem-release v1 0.1.0"))
+			write(t, d, release.SignatureName, k.SignLegacy(b, "lem-release v2 0.1.0"))
 		}, release.ErrLegacySignature},
 		"another version's comment": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, k.Sign(b, "lem-release v1 0.0.9"))
+			write(t, d, release.SignatureName, k.Sign(b, "lem-release v2 0.0.9"))
 		}, release.ErrTrustedComment},
 		"a tarball changed after signing": {func(d string) {
 			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", engineTarball("arm64", "x"))
@@ -213,7 +213,7 @@ func TestTestKeyALiteral(t *testing.T) {
 func TestManifestChecksTheTarballs(t *testing.T) {
 	units := t.TempDir()
 	tmpl := releasetest.DefaultTemplates()
-	write(t, units, "lem-agent.service", []byte(tmpl.Engine))
+	write(t, units, "lem-engine.service", []byte(tmpl.Engine))
 	write(t, units, "lem-tmux.service", []byte(tmpl.Tmux))
 	write(t, units, "tmux.conf", []byte(tmpl.Conf))
 	formats := filepath.Join(t.TempDir(), "formats")
@@ -227,7 +227,7 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 			}
 			tgz := releasetest.Tarball([]releasetest.TarEntry{
 				{Name: "lem", Body: bin},
-				{Name: "units/lem-agent.service", Body: []byte(engine)},
+				{Name: "units/lem-engine.service", Body: []byte(engine)},
 				{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
 				{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 				{Name: "LICENSE", Body: []byte("x")},

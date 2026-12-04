@@ -32,7 +32,8 @@
 #               cases.sh's bootstrap section), with a stub systemctl that
 #               answers only `--user is-system-running`. Runs wherever
 #               Docker runs (review installer-release-1, M-2).
-#   lifecycle   systemd as PID 1: install, update, rollback, uninstall.
+#   lifecycle   systemd as PID 1: install, update, rollback, uninstall,
+#               and the upgrade from v0.1.3 (cases.sh legacy).
 #
 #   scripts/installer-test.sh [DISTRO...]                  # both phases
 #   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
@@ -283,7 +284,7 @@ run_distro() {
         ;;
       lifecycle)
         boot "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" lem-installer-test-entry lifecycle || rc=$?
+        docker exec "$c" lem-installer-test-entry lifecycle legacy || rc=$?
         if [ "$rc" != 0 ]; then
           echo "==> $d: the container's journal (last 200 lines)"
           docker exec "$c" journalctl --no-pager -n 200 2>&1 || true

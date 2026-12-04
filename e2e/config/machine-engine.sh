@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # A machine's engine container. On its first start it enrols through the
-# real flow, then it runs lem-agent.service under lem-e2e-userd (the stand-in
+# real flow, then it runs lem-engine.service under lem-e2e-userd (the stand-in
 # for systemd --user); a restart of the container finds the state directory
 # and goes straight to the engine.
 #
@@ -52,4 +52,4 @@ if [ ! -e "$XDG_STATE_HOME/lem/enrollment.json" ]; then
       ;;
   esac
 fi
-exec lem-e2e-userd lem-agent.service >>"/logs/${MACHINE}-engine.log" 2>&1
+exec lem-e2e-userd lem-engine.service >>"/logs/${MACHINE}-engine.log" 2>&1

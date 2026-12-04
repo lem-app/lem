@@ -134,8 +134,8 @@ A="$T/outA"
 list="$(tar -tzf "$A/lem_0.1.0_linux_amd64.tar.gz")"
 check "tarball: no directory entries, no ./ prefix, the fixed names, licences under licenses/" bash -c '
   ! grep -q "/$" <<<"$1" && ! grep -q "^\./" <<<"$1" &&
-  for n in lem units/lem-agent.service units/lem-tmux.service units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go licenses/golang.org_x_crypto; do grep -qx "$n" <<<"$1" || exit 1; done &&
-  ! grep -vE "^(lem|units/(lem-agent\.service|lem-tmux\.service|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$1"' _ "$list"
+  for n in lem units/lem-engine.service units/lem-tmux.service units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go licenses/golang.org_x_crypto; do grep -qx "$n" <<<"$1" || exit 1; done &&
+  ! grep -vE "^(lem|units/(lem-engine\.service|lem-tmux\.service|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$1"' _ "$list"
 check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c '
   tar -tvzf "$1" --numeric-owner --full-time | awk -v e="$(date -u -d @$2 "+%Y-%m-%d %H:%M:%S")" "
     \$2 != \"0/0\" {exit 1}
@@ -143,7 +143,7 @@ check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c 
     \$6 == \"lem\" && \$1 != \"-rwxr-xr-x\" {exit 1}
     \$6 != \"lem\" && \$1 != \"-rw-r--r--\" {exit 1}"' _ "$A/lem_0.1.0_linux_amd64.tar.gz" "$EPOCH"
 check "tarball: units/ are the source tree's templates byte for byte (R-13)" bash -c '
-  d=$(mktemp -d); tar -xzf "$1" -C "$d" units && cmp -s "$d/units/lem-agent.service" "$2/lem-agent.service" &&
+  d=$(mktemp -d); tar -xzf "$1" -C "$d" units && cmp -s "$d/units/lem-engine.service" "$2/lem-engine.service" &&
   cmp -s "$d/units/lem-tmux.service" "$2/lem-tmux.service" && cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ \
   "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/engine/resources/internal/tmux/units"
 host="$(go env GOHOSTARCH)"
@@ -162,7 +162,7 @@ check "the control-plane tarball: binary, dashboard, runtime without its tests, 
   grep -qx "$p/licenses/go" <<<"$l" && grep -qx "$p/LICENSE" <<<"$l"' _ "$A/lem-control_0.1.0_linux_amd64.tar.gz"
 check "manifest: unsigned, lists every asset but itself, with the binary's format lines" bash -c '
   m="$1/lem-release.txt"; test ! -e "$1/lem-release.txt.minisig" &&
-  test "$(sed -n 1,4p "$m")" = "$(printf "lem-release v1\nversion 0.1.0\ncommit %s\ndate %s" "$2" "$3")" &&
+  test "$(sed -n 1,4p "$m")" = "$(printf "lem-release v2\nversion 0.1.0\ncommit %s\ndate %s" "$2" "$3")" &&
   test "$(grep -c "^file " "$m")" = $((5 + $5)) && "$4/lem" version --formats | while read -r l; do grep -qx "$l" "$m" || exit 1; done' _ "$A" "$COMMIT" "$DATE" "$T/x" "$GATE"
 
 # R-11 in package.sh: install.sh and the binary must pin the same key.
@@ -217,7 +217,7 @@ check "ceremony tree: a production build whose lem and install.sh pin the (throw
   ! "$d/lem" version | grep -q "TEST BUILD"' _ "$CER" "$host" "$KEYID"
 signed() { # DIR: a signed copy of the ceremony build, with its R-08 record
   rm -rf "$1" && cp -a "$CER" "$1" &&
-    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 &&
     release_record "$1" "$1" >/dev/null
 }
@@ -233,11 +233,11 @@ gate_refuses() { # name, message, mutation
 }
 gate_refuses "unsigned manifest" "lem-release.txt.minisig" 'rm lem-release.txt.minisig'
 gate_refuses "manifest signed by another key" "does not trust" \
-  'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v1 0.1.0" >/dev/null 2>&1'
+  'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v2 0.1.0" >/dev/null 2>&1'
 gate_refuses "legacy (non-prehashed) signature" "legacy" \
-  'minisign -S -l -s '"$K"'/lem-THROWAWAY-TEST-KEY.key -m lem-release.txt -t "lem-release v1 0.1.0" >/dev/null 2>&1'
+  'minisign -S -l -s '"$K"'/lem-THROWAWAY-TEST-KEY.key -m lem-release.txt -t "lem-release v2 0.1.0" >/dev/null 2>&1'
 gate_refuses "trusted comment of another version" "trusted comment" \
-  'minisign -S -s '"$K"'/lem-THROWAWAY-TEST-KEY.key -m lem-release.txt -t "lem-release v1 0.0.1" >/dev/null 2>&1'
+  'minisign -S -s '"$K"'/lem-THROWAWAY-TEST-KEY.key -m lem-release.txt -t "lem-release v2 0.0.1" >/dev/null 2>&1'
 gate_refuses "a tarball changed after signing" "does not match" 'printf x >>lem_0.1.0_linux_arm64.tar.gz'
 gate_refuses "the manifest changed after signing" "does not verify" 'sed -i "s/^date .*/date 2025-11-30/" lem-release.txt'
 gate_refuses "install.sh unsigned" "install.sh.minisig" 'rm install.sh.minisig'
@@ -257,7 +257,7 @@ refuses "gate: binaries that pin another key than the signing one, though instal
     "$6" version --formats >"$2/formats" && rm "$2/nopin/lem-release.txt" &&
     lem-release manifest -version 0.1.0 -commit "$7" -date "$8" -formats "$2/formats" -units "$9" -dir "$2/nopin" -o "$2/nopin/lem-release.txt" \
       install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz ${11} &&
-    minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+    minisign -S -s "$3" -m "$2/nopin/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$3" -m "$2/nopin/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && lem-release verify -pub "$4" "$2/nopin"' \
   _ "$A" "$T" "$K/lem-THROWAWAY-TEST-KEY.key" "$PUB" "$KEY" "$T/x/lem" "$COMMIT" "$DATE" "$SRC/internal/engine/resources/internal/tmux/units" "$PINKEY" \
   "$([ "$GATE" = 1 ] && echo lem_0.1.0_darwin_arm64.tar.gz)"
@@ -266,7 +266,7 @@ TKEY="$(sed -n 2p "$TK/test-a.pub")"
 rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/src" &&
   LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$TKEY" \
     bash "$T/tk/src/scripts/release/package.sh" "$T/tk/src" "$T/outTK" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$T/outTK.log" 2>&1 &&
-  minisign -S -s "$TK/test-a.key" -m "$T/outTK/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+  minisign -S -s "$TK/test-a.key" -m "$T/outTK/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
   minisign -S -s "$TK/test-a.key" -m "$T/outTK/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1
 refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A (S-6)" "pins test key A" \
   lem-release verify -pub "$TK/test-a.pub" "$T/outTK"
@@ -331,11 +331,11 @@ check "darwin: two test-key builds in different directories give the same darwin
   _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH" "$D2"
 check "darwin: the tarball holds exactly the darwin allowlist, no directory entries" bash -c '
   l="$(tar -tzf "$1/lem_0.1.0_darwin_arm64.tar.gz")" && ! grep -q "/$" <<<"$l" &&
-  for n in lem units/gg.lem.agent.plist units/gg.lem.tmux.plist units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go; do grep -qx "$n" <<<"$l" || exit 1; done &&
-  ! grep -vE "^(lem|units/(gg\.lem\.agent\.plist|gg\.lem\.tmux\.plist|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$l"' _ "$D1"
+  for n in lem units/gg.lem.engine.plist units/gg.lem.tmux.plist units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go; do grep -qx "$n" <<<"$l" || exit 1; done &&
+  ! grep -vE "^(lem|units/(gg\.lem\.engine\.plist|gg\.lem\.tmux\.plist|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$l"' _ "$D1"
 check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
-  cmp -s "$d/units/gg.lem.agent.plist" "$2/gg.lem.agent.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
+  cmp -s "$d/units/gg.lem.engine.plist" "$2/gg.lem.engine.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
   cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/engine/resources/internal/tmux/units"
 check "darwin: lem is a 64-bit Mach-O arm64 executable (cf fa ed fe, CPU 0x0100000c), mode 0755" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" lem && test -x "$d/lem" &&
@@ -372,7 +372,7 @@ if [ "$GATE" = 0 ]; then
     test "$(diff -r "$T/cer/src" "$F" | grep -c '^[<>]')" = 6 &&
     mkdir -p "$FO" && bash "$F/scripts/release/package.sh" "$F" "$FO" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$FO.log" 2>&1 &&
     (cd "$F" && go build -mod=vendor -trimpath -o "$T/lem-release-open" ./internal/release/cmd/lem-release) &&
-    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$FO/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null 2>&1 &&
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$FO/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$FO/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 && flip_ok=yes
   check "flip: the ceremony tree with the three owners flipped (and nothing else) builds and signs [$(tail -n 2 "$FO.log" 2>/dev/null | tr '\n' ' ')]" test "$flip_ok" = yes
   check "flip: its release lists lem_0.1.0_darwin_arm64.tar.gz, nothing is unreleased, install.sh accepts a Mac" bash -c '
@@ -496,7 +496,7 @@ pub_refuses() { # name, message, setup [env...]
 }
 pub_refuses "unsigned" "sign the manifest first" 'rm lem-release.txt.minisig'
 pub_refuses "signed by another key" "does not verify" \
-  'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v1 0.1.0" >/dev/null 2>&1'
+  'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v2 0.1.0" >/dev/null 2>&1'
 pub_refuses "a file altered after the R-08 comparison" "is not the file the R-08 comparison saw" 'printf x >>lem-0.1.0-src.tar.gz'
 pub_refuses "no R-08 record (S-7)" "has no R-08 record" 'rm R-08-COMPARED'
 pub_refuses "an R-08 record of other hashes (S-7)" "has no R-08 record" 'echo "x y" >>SHA256SUMS'

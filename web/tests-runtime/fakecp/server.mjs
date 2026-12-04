@@ -425,7 +425,7 @@ async function api(req, res, url) {
             const body = parseStrictJSON(text);
             if (body.user_code !== 'BCDFGHJK') return problem(res, 404, 'not_found', 'Not found');
             return json(res, 200, 'enrollment.lookup.response', { enrollment_id: 'enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN',
-                hints: { hostname: 'new-box', os: 'linux', agent_version: '0.1.0' }, key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
+                hints: { hostname: 'new-box', os: 'linux', engine_version: '0.1.0' }, key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
                 start_network: '172.30.232.0/24', expires_at: now() + 600_000 });
         }
         if (p === '/v1/enrollments/approve') {
@@ -752,7 +752,7 @@ const control = createHttp((req, res) => send(res, 404, ''));
 control.on('upgrade', (req, socket) => {
     const url = new URL(req.url, 'http://fakecp');
     const machine = url.searchParams.get('machine');
-    if (url.pathname !== '/v1/agent/control' || !MACHINES[machine]) { socket.destroy(); return; }
+    if (url.pathname !== '/v1/engine/control' || !MACHINES[machine]) { socket.destroy(); return; }
     const ws = accept(req, socket);
     if (ws) hostSocket(machine, ws);
 });

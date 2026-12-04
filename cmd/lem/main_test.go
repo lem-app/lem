@@ -59,7 +59,8 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 	stateHome(t)
 	for _, args := range [][]string{
 		nil, {"serve"}, {"connect", "x"}, {"share"}, {"link"}, {"grant"}, {"cp", "a", "b"},
-		{"devices"}, {"agent"}, {"agent", "start"}, {"status", "extra"},
+		{"devices"}, {"engine"}, {"engine", "start"}, {"status", "extra"},
+		{"agent"}, {"agent", "start"}, {"agent", "run", "x"}, // only the hidden alias below (legacy.go)
 	} {
 		if code, _, stderr := lem(t, args...); code != 2 || !strings.Contains(stderr, "lem enroll") {
 			t.Errorf("%v: exit %d", args, code)
@@ -127,12 +128,41 @@ func TestStatusAndEngineBeforeEnrollment(t *testing.T) {
 	if code, out, _ := lem(t, "status"); code != 1 || !strings.Contains(out, "not enrolled") {
 		t.Fatalf("status: %d %q", code, out)
 	}
-	if code, _, stderr := lem(t, "agent", "run"); code != 1 || !strings.Contains(stderr, "identity.key") {
-		t.Fatalf("agent run: %d %q", code, stderr)
+	if code, _, stderr := lem(t, "engine", "run"); code != 1 || !strings.Contains(stderr, "identity.key") {
+		t.Fatalf("engine run: %d %q", code, stderr)
 	}
 }
 
-// N-14: identity.key 0644 makes `lem agent run` refuse to start.
+// S1 (review of the rename): the pre-v0.1.4 unit runs `lem agent run`
+// with current/lem, so between the update's switch of current and the
+// retirement of that unit (and after a kill or a reboot there), it starts
+// this binary. The hidden alias runs the engine, says once why and what
+// finishes the move, and is in neither the usage nor the help
+// (legacy.go; delete after v0.2).
+func TestLegacyAgentRunIsEngineRun(t *testing.T) {
+	stateHome(t)
+	code, _, stderr := lem(t, "agent", "run")
+	if code != 1 || !strings.Contains(stderr, "identity.key") {
+		t.Fatalf("agent run: %d %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "started by the engine's unit from before v0.1.4") || !strings.Contains(stderr, "run the installer again") {
+		t.Fatalf("agent run does not say why or what to do: %q", stderr)
+	}
+	if n := strings.Count(stderr, "before v0.1.4"); n != 1 {
+		t.Fatalf("said %d times: %q", n, stderr)
+	}
+	_, _, engineErr := lem(t, "engine", "run")
+	if strings.Contains(engineErr, "before v0.1.4") {
+		t.Fatalf("engine run says it too: %q", engineErr)
+	}
+	_, help, _ := lem(t, "help")
+	_, _, usage := lem(t)
+	if strings.Contains(help+usage, "agent") {
+		t.Fatal("the alias is in the usage or the help")
+	}
+}
+
+// N-14: identity.key 0644 makes `lem engine run` refuse to start.
 func TestEngineRefusesALooseKey(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
@@ -146,8 +176,8 @@ func TestEngineRefusesALooseKey(t *testing.T) {
 	if err := os.Chmod(filepath.Join(path, devstate.KeyFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := lem(t, "agent", "run"); code != 1 || !strings.Contains(stderr, "0644") {
-		t.Fatalf("agent run with a 0644 key: %d %q", code, stderr)
+	if code, _, stderr := lem(t, "engine", "run"); code != 1 || !strings.Contains(stderr, "0644") {
+		t.Fatalf("engine run with a 0644 key: %d %q", code, stderr)
 	}
 }
 
@@ -230,7 +260,7 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 }
 
 // S2: a hostile last_error in status.json is printed sanitised; N1: a
-// revoked machine is shown as removed, and lem agent run refuses to start
+// revoked machine is shown as removed, and lem engine run refuses to start
 // with exit status 3 and the re-enrol instruction.
 func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 	path := stateHome(t)
@@ -262,8 +292,8 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "REMOVED") {
 		t.Fatalf("%q", out)
 	}
-	code, _, stderr := lem(t, "agent", "run")
+	code, _, stderr := lem(t, "engine", "run")
 	if code != exitRevoked || !strings.Contains(stderr, "run lem enroll") {
-		t.Fatalf("agent run on a revoked machine: %d %q", code, stderr)
+		t.Fatalf("engine run on a revoked machine: %d %q", code, stderr)
 	}
 }

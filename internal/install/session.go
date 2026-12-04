@@ -723,7 +723,7 @@ func (s *session) removeVersion(v string) error {
 		}
 	}
 	if ud, err := vd.sub("units"); err == nil {
-		for _, n := range s.in.Layout.templateNames() {
+		for _, n := range append(s.in.Layout.templateNames(), s.in.Layout.legacyEngineUnit()) { // legacy.go: the old name, delete after v0.2
 			if _, err := s.removeOurs(ud, n); err != nil {
 				ud.close()
 				return err

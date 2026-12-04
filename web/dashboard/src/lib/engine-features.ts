@@ -51,3 +51,47 @@ export function newerEngineNeeded(feature: EngineFeature, engineVersion: string 
 export function engineHas(feature: EngineFeature, engineVersion: string | undefined): boolean {
   return parseVersion(engineVersion) !== null && newerEngineNeeded(feature, engineVersion) === null;
 }
+
+/** The first engine release whose `lem update` updates it to a newer one.
+ * An older engine's lem update refuses every release from v0.1.4 on (their
+ * manifest's newer format, ADR-0005 §6.9): it is updated by running the
+ * installer again. */
+export const LEM_UPDATE_SINCE = 'v0.1.4';
+
+/** How the owner updates an engine: `lem update` on the machine, or the
+ * installer, whose `command` is the dashboard's install line (null when
+ * none is configured). */
+export type EngineUpdateWay =
+  | { by: 'lem-update'; command: 'lem update' }
+  | { by: 'installer'; command: string | null };
+
+/** `lem update` for an engine from v0.1.4 on (a release candidate of it
+ * included); the installer for an older one and for one whose version
+ * cannot tell, since the installer updates every version. */
+export function engineUpdateWay(
+  engineVersion: string | undefined,
+  installCommand: string | null,
+): EngineUpdateWay {
+  const have = parseVersion(engineVersion);
+  const min = parseVersion(LEM_UPDATE_SINCE);
+  if (have !== null && min !== null) {
+    const release = { major: have.major, minor: have.minor, patch: have.patch };
+    if (compareVersions(release, min) >= 0) return { by: 'lem-update', command: 'lem update' };
+  }
+  return { by: 'installer', command: installCommand };
+}
+
+/** engineUpdateWay as one sentence for a hint: "Run lem update on alpha.",
+ * "Run the Lem installer on alpha: <install line>", or, when no install
+ * line is configured, "Run the Lem installer again on alpha." */
+export function engineUpdateSentence(
+  alias: string,
+  engineVersion: string | undefined,
+  installCommand: string | null,
+): string {
+  const way = engineUpdateWay(engineVersion, installCommand);
+  if (way.by === 'lem-update') return `Run lem update on ${alias}.`;
+  return way.command !== null
+    ? `Run the Lem installer on ${alias}: ${way.command}`
+    : `Run the Lem installer again on ${alias}.`;
+}

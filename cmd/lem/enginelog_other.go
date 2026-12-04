@@ -20,5 +20,5 @@ package main
 import "io"
 
 // startEngineLog does nothing off darwin: on Linux the journal keeps the
-// engine's output (lem-agent.service).
+// engine's output (lem-engine.service).
 func startEngineLog(io.Writer) (stop func()) { return func() {} }

@@ -86,10 +86,10 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     GOFLAGS=-mod=vendor GOPROXY=off bash /w/pkg/scripts/release/package.sh /w/pkg /out/good 0.1.0 "$commit" 2025-11-29 "$epoch" /w/dashboard >/w/package.log 2>&1 \
       || { cat /w/package.log >&2; exit 1; }; \
     rm -f /out/good/SHA256SUMS; \
-    minisign -S -s /k/test.key -m /out/good/lem-release.txt -t 'lem-release v1 0.1.0' >/dev/null; \
+    minisign -S -s /k/test.key -m /out/good/lem-release.txt -t 'lem-release v2 0.1.0' >/dev/null; \
     minisign -S -s /k/test.key -m /out/good/install.sh -t 'lem install.sh v1 0.1.0' >/dev/null; \
     cp /out/good/lem-release.txt /out/good/install.sh /k/; \
-    minisign -S -s /k/other.key -m /k/lem-release.txt -t 'lem-release v1 0.1.0' >/dev/null; \
+    minisign -S -s /k/other.key -m /k/lem-release.txt -t 'lem-release v2 0.1.0' >/dev/null; \
     minisign -S -s /k/other.key -m /k/install.sh -t 'lem install.sh v1 0.1.0' >/dev/null; \
     cp /k/lem-release.txt.minisig /k/install.sh.minisig /out/other-key/; \
     minisign -Vqm /out/good/lem-release.txt -p /k/test.pub; \

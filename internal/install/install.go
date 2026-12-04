@@ -84,6 +84,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}
+	if err := s.legacyCheck(); err != nil {
+		return err
+	}
 	if err := s.resume(f); err != nil {
 		return err
 	}
@@ -189,6 +192,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	if err := s.enrollStep(opt); err != nil {
+		return err
+	}
+	// A machine installed before v0.1.4 (legacy.go): the old engine unit goes
+	// just before the new one starts. After an update it is already gone.
+	if _, _, err := s.retireLegacy(); err != nil {
 		return err
 	}
 	off, err := s.startEngine(v, f.tmux, engineUnitChanged)
@@ -407,7 +415,7 @@ func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err e
 	err = s.startEngineUnit(v, unitChanged || changed)
 	if err != nil && fresh && !errors.Is(err, ErrRevoked) {
 		if serr := s.in.Systemd.Stop(s.ctx, plistEngine); serr != nil {
-			s.in.say("note: launchctl bootout gg.lem.agent: %v", serr)
+			s.in.say("note: launchctl bootout gg.lem.engine: %v", serr)
 		}
 		s.unplace(plistEngine)
 		s.in.say("the engine's LaunchAgent was taken back, so that it does not start at the next login; lem install starts it again")

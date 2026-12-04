@@ -156,7 +156,7 @@ if [ "$CI" = 0 ]; then
   cat <<EOF
 
 Next (docs/release/README.md, step 3), in a separate signing session:
-  minisign -S -s <path to the release key> -m $OUT/lem-release.txt -t 'lem-release v1 $VERSION'
+  minisign -S -s <path to the release key> -m $OUT/lem-release.txt -t 'lem-release v2 $VERSION'
   minisign -S -s <path to the release key> -m $OUT/install.sh -t 'lem install.sh v1 $VERSION'
 then (step 4): scripts/release-publish.sh $TAG $SHA --dir $OUT
 EOF

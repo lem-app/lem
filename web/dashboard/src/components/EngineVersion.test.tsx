@@ -20,11 +20,13 @@
 import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineSummary, MeResponse, ResourceRef } from '@/api/types';
+import type { Lem } from '@/app-context';
 import { MachineList } from '@/components/MachineList';
 import { MachineView } from '@/components/MachineView';
 import { app, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 
 const SHELL = terminal('t_1', 'shell');
+const INSTALL = 'curl -fsSL https://lem.gg/install.sh | sh';
 
 function session(latest: string | undefined): MeResponse {
   const me: MeResponse = {
@@ -34,18 +36,18 @@ function session(latest: string | undefined): MeResponse {
     cp_origin: 'https://app.lem.test',
     notices: [],
   };
-  if (latest !== undefined) me.latest_agent_version = latest;
+  if (latest !== undefined) me.latest_engine_version = latest;
   return me;
 }
 
 function alpha(engine: string | undefined, over: Partial<MachineSummary> = {}): MachineSummary {
-  return machine('m_1', 'alpha', engine === undefined ? over : { agent_version: engine, ...over });
+  return machine('m_1', 'alpha', engine === undefined ? over : { engine_version: engine, ...over });
 }
 
-function renderPage(m: MachineSummary, latest: string | undefined) {
+function renderPage(m: MachineSummary, latest: string | undefined, installCommand: string | null = INSTALL) {
   return renderSignedIn(<MachineView machineId="m_1" />, {
     api: { machines: async () => ({ machines: [m] }), resources: async (id: string) => list(id, [SHELL]) },
-    lem: { session: session(latest) },
+    lem: { session: session(latest), cfg: { installCommand } as Lem['cfg'] },
   });
 }
 
@@ -61,13 +63,13 @@ describe("the machine page: its engine's version", () => {
   });
 
   it('behind: the badge, the target version and lem update to copy; no button that updates', async () => {
-    renderPage(alpha('lem-0.1.3'), 'v0.1.4');
-    expect(await screen.findByText('Engine v0.1.3')).toBeTruthy();
+    renderPage(alpha('lem-0.1.4'), 'v0.1.5');
+    expect(await screen.findByText('Engine v0.1.4')).toBeTruthy();
     expect(screen.getByText('Update available')).toBeTruthy();
     const region = screen.getByRole('region', { name: 'Engine update' });
-    expect(region.textContent).toContain('Update available: Lem Engine v0.1.4');
+    expect(region.textContent).toContain('Update available: Lem Engine v0.1.5');
     expect(region.textContent).toContain(
-      'alpha runs Lem Engine v0.1.3. To update it, run this in a terminal on alpha:',
+      'alpha runs Lem Engine v0.1.4. To update it, run this in a terminal on alpha:',
     );
     expect(within(region).getByText('lem update')).toBeTruthy();
     // The only control is Copy.
@@ -79,9 +81,38 @@ describe("the machine page: its engine's version", () => {
     expect(screen.queryByRole('button', { name: /update/i })).toBeNull();
   });
 
+  it('before v0.1.4: the installer to copy, never lem update (a v0.1.3 lem update refuses v0.1.4)', async () => {
+    renderPage(alpha('lem-0.1.3'), 'v0.1.4');
+    const region = await screen.findByRole('region', { name: 'Engine update' });
+    expect(region.textContent).toContain('Update available: Lem Engine v0.1.4');
+    expect(region.textContent).toContain(
+      'alpha runs Lem Engine v0.1.3, which lem update cannot update to it. Run the Lem installer again instead, in a terminal on alpha:',
+    );
+    expect(within(region).getByText(INSTALL)).toBeTruthy();
+    expect(within(region).queryByText('lem update')).toBeNull();
+    expect(
+      within(region)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Copy command']);
+  });
+
+  it('before v0.1.4 with no install line configured: the installer, in words', async () => {
+    renderPage(alpha('lem-0.1.3'), 'v0.1.4', null);
+    const region = await screen.findByRole('region', { name: 'Engine update' });
+    expect(region.textContent).toContain(
+      'Run the Lem installer again instead, on alpha, as when it was installed.',
+    );
+    expect(within(region).queryByRole('button')).toBeNull();
+  });
+
   it('offline and behind: still says so (the owner runs it once the machine is back)', async () => {
+    // A v0.1.3 machine once the control plane is on v0.1.4: offline for
+    // good, its last version kept. Its page still loads, with the installer.
     renderPage(alpha('lem-0.1.3', { online: false }), 'v0.1.4');
-    expect(await screen.findByRole('region', { name: 'Engine update' })).toBeTruthy();
+    const region = await screen.findByRole('region', { name: 'Engine update' });
+    expect(within(region).getByText(INSTALL)).toBeTruthy();
+    expect(screen.getByText('Engine v0.1.3')).toBeTruthy();
   });
 
   it('a version that does not parse: the raw text, nothing more, never a warning', async () => {
@@ -126,9 +157,9 @@ describe('the machine list', () => {
       api: {
         machines: async () => ({
           machines: [
-            machine('m_1', 'alpha', { agent_version: 'lem-0.1.3' }),
-            machine('m_2', 'beta', { agent_version: 'lem-0.1.4', online: false }),
-            machine('m_3', 'gamma', { agent_version: 'lem-dev' }),
+            machine('m_1', 'alpha', { engine_version: 'lem-0.1.3' }),
+            machine('m_2', 'beta', { engine_version: 'lem-0.1.4', online: false }),
+            machine('m_3', 'gamma', { engine_version: 'lem-dev' }),
             machine('m_4', 'delta'),
           ],
         }),
@@ -149,23 +180,36 @@ describe('the machine list', () => {
 });
 
 describe("a terminal's dialog: touch scrollback needs Lem Engine v0.1.4", () => {
-  const HINT =
-    'Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. Run lem update on alpha.';
+  const NEEDS = 'Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. ';
 
-  function renderDialog(m: MachineSummary, ref: ResourceRef = SHELL.ref) {
+  function renderDialog(
+    m: MachineSummary,
+    ref: ResourceRef = SHELL.ref,
+    installCommand: string | null = INSTALL,
+  ) {
     return renderSignedIn(<OpenDialog request={{ kind: 'resource', machineId: 'm_1', ref }} />, {
       api: {
         machines: async () => ({ machines: [m] }),
         resources: async (id: string) => list(id, [SHELL, app('a_1', 'ollama', 11434)]),
       },
-      lem: { session: session('v0.1.4') },
+      lem: { session: session('v0.1.4'), cfg: { installCommand } as Lem['cfg'] },
     });
   }
 
-  it('on a machine known to be older: the line, with the command', async () => {
+  it('on a machine known to be older: the line, with the installer (lem update cannot update it)', async () => {
     renderDialog(alpha('lem-0.1.3'));
     const dialog = await screen.findByRole('dialog', { name: 'shell' });
-    expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(HINT);
+    expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(
+      `${NEEDS}Run the Lem installer on alpha: ${INSTALL}`,
+    );
+  });
+
+  it('with no install line configured: the installer, in words', async () => {
+    renderDialog(alpha('lem-0.1.3'), SHELL.ref, null);
+    const dialog = await screen.findByRole('dialog', { name: 'shell' });
+    expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(
+      `${NEEDS}Run the Lem installer again on alpha.`,
+    );
   });
 
   it('none on v0.1.4 or newer, its release candidate, an unknown version or none', async () => {

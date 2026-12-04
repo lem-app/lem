@@ -44,7 +44,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
+import { ENGINE_FEATURES, engineHas, engineUpdateSentence, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import {
   LABEL_MAX_BYTES,
@@ -171,6 +171,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
 
 /** Rename a terminal or an app: terminal.rename or app.rename, by its engine. */
 export function RenameDialog({ request, close }: DialogProps<'rename'>) {
+  const { cfg } = useLem();
   const inv = useInventory();
   const operate = useOperate();
   const { machineId, ref } = request;
@@ -191,14 +192,14 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   }, [held, item]);
 
   let blocked: string | null = null;
-  const need = machine === undefined ? null : newerEngineNeeded('rename', machine.agent_version);
+  const need = machine === undefined ? null : newerEngineNeeded('rename', machine.engine_version);
   if (machine === undefined || machine.status === 'revoked') {
     if (inv.machines.state === 'ok') blocked = 'Its machine was removed.';
   } else if (loaded && item === undefined) blocked = `This ${noun} is no longer on ${on}.`;
   else if (!machineUp(machine))
     blocked = `The machine is offline: you can rename this ${noun} once it is back.`;
   else if (need !== null)
-    blocked = `Renaming needs Lem Engine ${need} or newer. Run lem update on ${machine.alias}.`;
+    blocked = `Renaming needs Lem Engine ${need} or newer. ${engineUpdateSentence(machine.alias, machine.engine_version, cfg.installCommand)}`;
 
   const save = async (name: string): Promise<string | null> => {
     const out = await operate(machineId, resourceRename(ref, name));
@@ -206,9 +207,9 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
     // An engine without renames refuses it as not_found (it is told an
     // action it does not know); so does one whose terminal is gone.
     if (out.code === 'not_found')
-      return machine !== undefined && engineHas('rename', machine.agent_version)
+      return machine !== undefined && engineHas('rename', machine.engine_version)
         ? `This ${noun} is no longer on ${on}.`
-        : `${on} did not rename it. Renaming needs Lem Engine v0.1.4 or newer: run lem update on ${on}.`;
+        : `${on} did not rename it. Renaming needs Lem Engine ${ENGINE_FEATURES.rename} or newer. ${engineUpdateSentence(on, machine?.engine_version, cfg.installCommand)}`;
     return out.message;
   };
 

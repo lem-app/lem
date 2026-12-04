@@ -22,11 +22,11 @@
 # test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT
+#   make-releases.sh SRC OUT [LEGACY_SRC]
 #
 # OUT/<name>/ for:
 #   v0.1.0, v0.2.0          ordinary releases
-#   v0.3.0                  its lem-agent.service template differs (I-09)
+#   v0.3.0                  its lem-engine.service template differs (I-09)
 #   v0.4.0-crash            lem exits 1 at once (I-11)
 #   v0.5.0-format           declares `format state 2`; lem writes state.json
 #                           in schema 2 and exits 1 (I-10)
@@ -37,6 +37,11 @@
 #   h-comment               v0.1.0 with its trusted comment changed
 #   h-no-arch               a signed release with no tarball for this arch
 #   h-other-version         v0.2.0 served where v0.1.0 is asked for
+#   legacy-0.0.3            v0.1.3's source (LEGACY_SRC, its published
+#                           source tarball) built by its own package.sh as
+#                           0.0.3: its engine unit lem-agent.service, a
+#                           grammar v1 manifest (removes the pre-v0.1.4
+#                           names; delete after v0.2)
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -53,7 +58,7 @@ host="$(go env GOHOSTARCH)"
 
 sign() { # DIR VERSION [KEY]
   local key="${3:-$KEYS/test-a.key}"
-  minisign -S -s "$key" -m "$1/lem-release.txt" -t "lem-release v1 $2" >/dev/null
+  minisign -S -s "$key" -m "$1/lem-release.txt" -t "lem-release v2 $2" >/dev/null
   minisign -S -s "$key" -m "$1/install.sh" -t "lem install.sh v1 $2" >/dev/null
 }
 release() { # VERSION NAME [source patch command]
@@ -73,7 +78,7 @@ echo "==> test releases (lem_testkeys, signed by test key A)"
 release 0.1.0 v0.1.0
 release 0.2.0 v0.2.0
 release 0.3.0 v0.3.0 \
-  'printf "%s\n" "# Installer harness: this release changed its engine unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-agent.service'
+  'printf "%s\n" "# Installer harness: this release changed its engine unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-engine.service'
 
 # variant NAME VERSION MODE FORMAT-STATE: a release whose lem is fakelem
 # (mode MODE), packed like package.sh packs (same tar flags), with the
@@ -103,6 +108,19 @@ variant() {
 variant v0.4.0-crash 0.4.0 crash 1
 variant v0.5.0-format 0.5.0 format 2
 
+# ---- the last release before the rename (the "legacy" cases) -----------------------
+if [ -n "${3:-}" ]; then
+  mkdir "$W/legacy" "$OUT/legacy-0.0.3"
+  tar -xzf "$3" -C "$W/legacy"
+  lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
+    >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
+  rm -rf "$OUT/legacy-0.0.3/SHA256SUMS" "$OUT/legacy-0.0.3/lem-0.0.3-src.tar.gz" "$OUT/legacy-0.0.3/unreleased"
+  head -n 1 "$OUT/legacy-0.0.3/lem-release.txt" | grep -qx 'lem-release v1' || { echo "the legacy release is not grammar v1" >&2; exit 1; }
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
+fi
+
 # ---- hostile downloads for install.sh ------------------------------------------------
 hostile() { # NAME: a copy of v0.1.0 to spoil
   mkdir "$OUT/$1"
@@ -120,19 +138,19 @@ byte="$(od -An -tu1 -j "$mid" -N1 "$OUT/h-tampered/$t" | tr -d ' ')"
 printf "\\$(printf '%03o' "$((byte ^ 255))")" | dd of="$OUT/h-tampered/$t" bs=1 seek="$mid" conv=notrunc 2>/dev/null
 cmp -s "$OUT/v0.1.0/$t" "$OUT/h-tampered/$t" && { echo "tampering failed" >&2; exit 1; }
 hostile h-wrong-key
-minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
 hostile h-truncated
 head -c "$(($(stat -c %s "$OUT/h-truncated/lem-release.txt") - 30))" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-truncated/lem-release.txt"
 hostile h-legacy
-minisign -S -l -s "$KEYS/test-a.key" -m "$OUT/h-legacy/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+minisign -S -l -s "$KEYS/test-a.key" -m "$OUT/h-legacy/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
 hostile h-comment
-sed -i '3s/.*/trusted comment: lem-release v1 9.9.9/' "$OUT/h-comment/lem-release.txt.minisig"
+sed -i '3s/.*/trusted comment: lem-release v2 9.9.9/' "$OUT/h-comment/lem-release.txt.minisig"
 mkdir "$OUT/h-no-arch"
 other=amd64
 [ "$host" = amd64 ] && other=arm64
 cp "$OUT/v0.1.0/install.sh" "$OUT/v0.1.0/lem_0.1.0_linux_${other}.tar.gz" "$OUT/h-no-arch/"
 grep -v "lem_0.1.0_linux_${host}" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-no-arch/lem-release.txt"
-minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v1 0.1.0" >/dev/null
+minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
 mkdir "$OUT/h-other-version"
 cp -a "$OUT/v0.2.0/." "$OUT/h-other-version/"
 

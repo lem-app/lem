@@ -34,7 +34,7 @@ export interface IceServer {
 export interface Hints {
   hostname?: string;
   os?: string;
-  agent_version?: string;
+  engine_version?: string;
 }
 
 export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
@@ -105,7 +105,7 @@ export interface MeResponse {
   notices_more?: boolean;
   /** The release this control plane is (vX.Y.Z), whose engine is out;
    * absent for any other build. */
-  latest_agent_version?: string;
+  latest_engine_version?: string;
 }
 
 export interface MachineNotice {
@@ -148,7 +148,7 @@ export interface MachineSummary {
   last_seen?: number;
   /** The engine version of its last hello (printable ASCII, display text);
    * absent before one. */
-  agent_version?: string;
+  engine_version?: string;
 }
 
 export interface MachineListResponse {

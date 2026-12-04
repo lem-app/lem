@@ -35,7 +35,7 @@ Evidence marks:
   `install.sh` refuses anything but Linux [V `install.sh:130-136`], and so does the Go tarball
   selection [V `internal/release/release.go:120-126`].
 - The engine runs as two `systemd --user` units, `lem-tmux.service` (the tmux server) and
-  `lem-agent.service` [V `internal/engine/resources/internal/tmux/units/`]. ADR-0004 §4.1.1 and
+  `lem-engine.service` [V `internal/engine/resources/internal/tmux/units/`]. ADR-0004 §4.1.1 and
   §15 Q2 make `systemd --user` a hard requirement for terminals, with no fallback (T35).
 - ADR-0005 §10 listed what macOS needs: "launchd agents, a runtime directory, an ADR-0004
   amendment, notarization (Q5)". Q5 priced notarization as the Apple Developer Program.
@@ -53,7 +53,7 @@ Evidence marks:
    nothing quarantines the file (§3.3). On a real Mac, `curl` quarantined nothing and the binary
    ran under launchd without a prompt [V S1].
 3. **Supervisor: launchd.** Two LaunchAgents in `~/Library/LaunchAgents`, `gg.lem.tmux` and
-   `gg.lem.agent`, bootstrapped into `gui/<uid>`. They stand where the two systemd units stand.
+   `gg.lem.engine`, bootstrapped into `gui/<uid>`. They stand where the two systemd units stand.
 4. **Lifetime, honestly:** the engine and every shell run while the user is logged in to the GUI.
    That includes a locked screen and fast user switching. Logout stops them, and so does a reboot
    until someone logs in. There is no per-user equivalent of linger. A headless Mac mini needs
@@ -67,7 +67,7 @@ Evidence marks:
    (§4.1).
 6. **It cross-compiles today:** `GOOS=darwin GOARCH=arm64 go build ./cmd/lem` succeeds, and so do
    `go build ./...`, `go vet` and `go test -c` [X]. The binary would still **not run usefully**:
-   `lem agent run` exits at start, because its account lookup fails (§5).
+   `lem engine run` exits at start, because its account lookup fails (§5).
 7. **Tests:** the darwin code sits behind the existing seams and is unit-tested in the Linux
    container lanes, with canned `launchctl` output and fake sysctl readers. The Linux lanes also
    cross-compile and vet for darwin. One GitHub-hosted `macos-15` arm64 lane runs the lifecycle
@@ -164,15 +164,15 @@ darwin (the code path is not taken or is replaced by its launchd counterpart). B
 platform-tagged files on the engine side are `cmd/lem/flush_{linux,other}.go` and the imported
 `internal/engine/streamtype/shell_platform_*.go` (`unix` and `windows` tags, already portable).
 
-### 4.1 Engine runtime (`lem agent run`, the providers)
+### 4.1 Engine runtime (`lem engine run`, the providers)
 
 | Where | Assumes | Verdict and darwin answer |
 |---|---|---|
-| `internal/engine/resources/internal/tmux/cwd.go:95-112`, `:117-118` | Account from `getent passwd`, falling back to `/etc/passwd`, 7 fields | **D, blocking.** macOS has no `getent`, and `/etc/passwd` holds only system accounts: users live in Directory Services. `resources.New` fails, so **`lem agent run` exits 1 at start** [V `internal/engine/resources/manager.go:196-200`, `:211-215`]. Darwin: `id -P <uid>` (a 10-field master.passwd line) or `dscl /Search -read`; `os/user.LookupId` works without cgo on darwin [V GOROOT `os/user/cgo_lookup_syscall.go:1`] but has no shell field. Recommended: `id -P <uid>`. Verified [V S1, S2]: `id -P 501` printed `runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash`, 10 fields with home in field 9 and shell in field 10 (a second user's line had `/bin/zsh`); `getent` is absent and the user is not in `/etc/passwd`; `os/user.LookupId` in the `CGO_ENABLED=0` binary returned the name and home |
+| `internal/engine/resources/internal/tmux/cwd.go:95-112`, `:117-118` | Account from `getent passwd`, falling back to `/etc/passwd`, 7 fields | **D, blocking.** macOS has no `getent`, and `/etc/passwd` holds only system accounts: users live in Directory Services. `resources.New` fails, so **`lem engine run` exits 1 at start** [V `internal/engine/resources/manager.go:196-200`, `:211-215`]. Darwin: `id -P <uid>` (a 10-field master.passwd line) or `dscl /Search -read`; `os/user.LookupId` works without cgo on darwin [V GOROOT `os/user/cgo_lookup_syscall.go:1`] but has no shell field. Recommended: `id -P <uid>`. Verified [V S1, S2]: `id -P 501` printed `runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash`, 10 fields with home in field 9 and shell in field 10 (a second user's line had `/bin/zsh`); `getent` is absent and the user is not in `/etc/passwd`; `os/user.LookupId` in the `CGO_ENABLED=0` binary returned the name and home |
 | `internal/engine/resources/internal/tmux/provider.go:103-113` (`SystemdUserRunning`), `:129-131` | A user manager: `$XDG_RUNTIME_DIR/systemd/private` | **D.** It exists so that a tmux server can never land in the engine's cgroup. The `-N` rule already guarantees that [V `runner.go:40-49`]. Darwin default: launchd is always the supervisor, so the check returns nil. Rename `Config.Systemd` to `Config.Supervisor`. ~~The reason string becomes "no supported supervisor"~~ **Implemented (P1.2) differently:** the reason string stays "systemd --user not running". On darwin the check never fails, so the string is only ever sent from Linux, whose wire output must not change |
 | `provider.go:116-122` (`ReadBootID`) | `/proc/sys/kernel/random/boot_id` | **D.** `sysctl kern.bootsessionuuid` via `unix.Sysctl`. Verified [V S1, S2]: `unix.Sysctl("kern.bootsessionuuid")` returned the same UUID as `sysctl -n` (`0D2444FC-8BAB-4C97-B82E-60A3CDC37283` in S1), for a standard user too, and it was stable within the boot. That it changes at a reboot cannot be shown in a job (§14.4). An empty value only weakens "lost" detection, which already tolerates it [V `provider.go:276`] |
 | `provider.go:93-99` (`DefaultSocket`) | `%t` = `$XDG_RUNTIME_DIR` | **D.** There is no `XDG_RUNTIME_DIR` on macOS. The socket path comes from the plist through `LEM_TMUX_SOCK` (§6.4). `manager.go:222-225` reads it |
-| `units/lem-tmux.service`, `units/lem-agent.service` | systemd unit syntax | **N/A.** Replaced by two plist templates (§6.2) |
+| `units/lem-tmux.service`, `units/lem-engine.service` | systemd unit syntax | **N/A.** Replaced by two plist templates (§6.2) |
 | `internal/engine/resources/internal/loopback/upstream.go:55-67`, `guard.go:83-86`, `:106-110`, `procnet.go:113-129`; `manager.go:171`, `:192` | Listener owner from `/proc/net/tcp{,6}` (ADR-0004 §4.2, a security control) | **D, blocking for apps.** Without `/proc/net/tcp` the resolver reports "listener table not readable", so **no app can be published** on darwin. Darwin: the `net.inet.tcp.pcblist_n` sysctl, which `netstat` reads without root. Its `xsocket_n` records carry `so_uid`. Verified [V S2]: an unprivileged process reads every TCP PCB with its owner, including other users' and root's (§6.6 has the layout and the evidence). It fills the same `Tables`, so `FindListener` and the guard are unchanged |
 | `internal/engine/resources/manager.go:365-371` (`hostCapabilities`) | Linger is `/var/lib/systemd/linger/<user>` | **D (trivial).** On darwin `host.linger` is never set, which is the truth (§6.3). The provider name sent is `host`; the wire example says `systemd` [V `internal/protocol/wire/gen/main.go:377`] |
 | `internal/engine/tlstrust/tlstrust.go:100`, `:113-140` (`ExportToSystemPool`) | Go reads `SSL_CERT_FILE` for the system pool | **D (documentation).** On darwin Go's system pool is the platform verifier and `SSL_CERT_FILE` is ignored [V GOROOT `crypto/x509/root_unix.go:1` excludes darwin; `root_darwin.go:129-131`]. Lem's own TLS clients still trust `ca.pem`, because the Go verifier falls back to added roots [V GOROOT `crypto/x509/verify.go:856-870`]. pion's `turns:` client does not. With a private CA on darwin, the user adds the CA to the login keychain; Lem prints the `security add-trusted-cert` command and never runs it (§6.10) |
@@ -182,7 +182,7 @@ platform-tagged files on the engine side are `cmd/lem/flush_{linux,other}.go` an
 | `internal/engine/devstate/dir.go:42-53`, `resources/state/store.go:48`, `tlstrust.go:58` | XDG base directories | **P.** `~/.local/state/lem` and `~/.config/lem` work on macOS unchanged. The plist pins `XDG_*` unset (§6.4) |
 | `internal/engine/streamtype/shell_platform_unix.go` (imported) | PTY via go-pty | **P.** Not on the terminal path, which is tmux. Untouched (patch ledger) |
 | `cmd/lem/enroll.go:94-95` | `runtime.GOOS` as an OS hint | **P.** Sends `darwin`. The dashboard may want to display it as "macOS" (display only) |
-| `cmd/lem/enroll.go:82` | Hint `systemctl --user enable --now lem-agent.service` | **D (text).** Darwin: "run lem install again" |
+| `cmd/lem/enroll.go:82` | Hint `systemctl --user enable --now lem-engine.service` | **D (text).** Darwin: "run lem install again" |
 | `cmd/lem/main.go:26`, `:50`, `:52` | Help text: `--enable-linger`, `--disable-linger` | **D (text).** The flags are refused on darwin with the §6.3 explanation |
 
 ### 4.2 Installer, updater, uninstaller (`internal/install`, `cmd/lem/install.go`)
@@ -198,8 +198,8 @@ platform-tagged files on the engine side are `cmd/lem/flush_{linux,other}.go` an
 | `preflight.go:113`, `:117-131`, `:149-195` | Network file systems by mountinfo type | **D.** The same check over `getfsstat`. Darwin types: `nfs`, `smbfs`, `afpfs`, `webdav`, `macfuse`, `osxfuse` [A; not in the spike, which had no network mount to look at] |
 | `preflight.go:215-235` (`findTmux`) | tmux on `PATH` | **P.** On macOS tmux comes from Homebrew (`/opt/homebrew/bin`) or MacPorts (`/opt/local/bin`). `install.sh` adds both to the lookup `PATH` it passes (§6.9) |
 | `preflight.go:238-262` (`packageHint`) | `/etc/os-release` package managers | **D (text).** "brew install tmux" |
-| `preflight.go:284-303` (`insideLem`) | `/proc/self/cgroup` names the unit | **D.** Ancestry (above) reaches the PID of `gg.lem.tmux` or `gg.lem.agent` from `launchctl list` |
-| `layout.go:63-73`, `:82-83` | Unit names `lem-{agent,tmux}.service`; `UnitDir` = `$XDG_CONFIG_HOME/systemd/user` | **D.** Per-OS names: `gg.lem.agent.plist`, `gg.lem.tmux.plist`; `UnitDir` = `~/Library/LaunchAgents`; new `RunDir` (§6.4) |
+| `preflight.go:284-303` (`insideLem`) | `/proc/self/cgroup` names the unit | **D.** Ancestry (above) reaches the PID of `gg.lem.tmux` or `gg.lem.engine` from `launchctl list` |
+| `layout.go:63-73`, `:82-83` | Unit names `lem-{engine,tmux}.service`; `UnitDir` = `$XDG_CONFIG_HOME/systemd/user` | **D.** Per-OS names: `gg.lem.engine.plist`, `gg.lem.tmux.plist`; `UnitDir` = `~/Library/LaunchAgents`; new `RunDir` (§6.4) |
 | `layout.go:111-131` (`createdDirs`) | — | **D (small).** Add `RunDir`. `~/Library/LaunchAgents` may already exist; if it does not, it is recorded as made here |
 | `render.go:25-148` | Two placeholders in two systemd contexts, frozen at v0.1.0 | **D.** A separate plist renderer whose rules are frozen at the first darwin release (§6.2). The systemd rules stay untouched |
 | `units.go:74-146` (`verifyUnits`, `removeVerifyRuntime`) | `systemd-analyze --user verify` in a private runtime dir | **D.** `plutil -lint` on both rendered plists, plus a structural check in Go (§6.2). No runtime directory |
@@ -266,7 +266,7 @@ or an exec (`systemctl`), not a syscall missing from darwin. The only build-tagg
 `cmd/lem` is `flush_linux.go` versus `flush_other.go` [X: `go list` per GOOS]. What would fail **at
 run time** on a Mac:
 
-1. `lem agent run` exits 1: "resources: no passwd entry for uid 501" (§4.1, the first row).
+1. `lem engine run` exits 1: "resources: no passwd entry for uid 501" (§4.1, the first row).
 2. With that fixed: terminals report `unsupported` ("systemd --user not running") and apps report
    "listener table not readable". The engine would connect to the control plane and serve nothing.
 3. `lem install` refuses at preflight: "no systemd user manager answers".
@@ -322,10 +322,10 @@ For another user's process, and for PID 1, the sysctl fails with `EINVAL`.
 
 ### 6.2 The two LaunchAgents and their templates
 
-Labels: `gg.lem.tmux` and `gg.lem.agent` (reverse DNS of lem.gg). Files:
-`~/Library/LaunchAgents/gg.lem.{tmux,agent}.plist`. Both are rendered from signed templates in the
-darwin tarball's `units/`, by the same "old binary renders the new release's data" rule as ADR-0005
-§8.1.
+Labels: `gg.lem.tmux` and `gg.lem.engine` (reverse DNS of lem.gg; the engine's was `gg.lem.agent`
+until v0.1.4, which ADR-0005 §6.9 retires). Files: `~/Library/LaunchAgents/gg.lem.{tmux,engine}.plist`.
+Both are rendered from signed templates in the darwin tarball's `units/`, by the same "old binary
+renders the new release's data" rule as ADR-0005 §8.1.
 
 `units/gg.lem.tmux.plist` (template):
 
@@ -351,18 +351,18 @@ darwin tarball's `units/`, by the same "old binary renders the new release's dat
 </plist>
 ```
 
-`units/gg.lem.agent.plist` (template):
+`units/gg.lem.engine.plist` (template):
 
 ```xml
 <dict>
-  <key>Label</key><string>gg.lem.agent</string>
+  <key>Label</key><string>gg.lem.engine</string>
   <key>ProgramArguments</key>
-  <array><string>@LEM_BIN@</string><string>agent</string><string>run</string></array>
+  <array><string>@LEM_BIN@</string><string>engine</string><string>run</string></array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>
     <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>
-    <key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>
+    <key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -377,7 +377,7 @@ The choices, mapped from the systemd units:
 - **`Restart=on-failure`** becomes `KeepAlive` with `SuccessfulExit` false: a non-zero exit or a
   signal is respawned, exit 0 is not [P6]. Verified [V S1, S2]: an exit 3 was respawned (5 runs in
   18 s with `ThrottleInterval` 5), as was the tmux server after SIGKILL, 10.5 s later with the
-  default throttle. `lem agent run` with no enrollment exited 1 under the engine template, and its
+  default throttle. `lem engine run` with no enrollment exited 1 under the engine template, and its
   row read `- 1`.
 - **The start limit (S-05)** and **`RestartPreventExitStatus=3 4`** have no launchd equivalent
   [P6]. (`KeepAlive`'s keys are OR-ed [P6]; a `PathState` on the `revoked` marker could only add
@@ -404,11 +404,11 @@ The choices, mapped from the systemd units:
   `Background` is refused there with exit 5.
 - **Logs**: no `StandardOutPath` or `StandardErrorPath`, because launchd never rotates them [P6].
   The engine opens `LEM_LOG_FILE` itself as its first act and `dup2`s it onto fds 1 and 2, so Go
-  panics land there too. It renames the file to `agent.log.1` past 8 MiB, at start and hourly. The
+  panics land there too. It renames the file to `engine.log.1` past 8 MiB, at start and hourly. The
   tmux server writes nothing worth keeping.
 
 **Placeholders, frozen at the first darwin release.** Each of `@LEM_BIN@`, `@TMUX_BIN@`,
-`@TMUX_SOCK@`, `@TMUX_CONF@` and `@AGENT_LOG@` may appear only as the **entire text content** of a
+`@TMUX_SOCK@`, `@TMUX_CONF@` and `@ENGINE_LOG@` may appear only as the **entire text content** of a
 `<string>` element. It is rendered XML-escaped (`&`, `<`, `>`), and a value holding a control
 character is refused. Any other `@NAME@`, a placeholder anywhere else, or one in `tmux.conf`,
 refuses the template. This is the plist analogue of ADR-0005 §8.1. Verification before anything
@@ -466,10 +466,10 @@ The honest answer: **nothing does, for a per-user install.**
 |---|---|---|
 | Versions, `current`, `previous`, `install.json`, `.lock`, `.staging-*` | `~/.local/lib/lem/` | same |
 | `lem` on `PATH` | `~/.local/bin/lem` | same. Not on zsh's default `PATH`; the existing note says so and never edits profiles |
-| Units | `$XDG_CONFIG_HOME/systemd/user/lem-{agent,tmux}.service` | `~/Library/LaunchAgents/gg.lem.{agent,tmux}.plist` |
+| Units | `$XDG_CONFIG_HOME/systemd/user/lem-{engine,tmux}.service` | `~/Library/LaunchAgents/gg.lem.{engine,tmux}.plist` |
 | `tmux.conf`, `ca.pem` | `$XDG_CONFIG_HOME/lem/` | `~/.config/lem/` (XDG unset, §4.2) |
 | Engine state | `$XDG_STATE_HOME/lem/` | `~/.local/state/lem/` |
-| Engine log | journald | `~/.local/state/lem/agent.log` (+ `.1`), owned by the engine, kept by uninstall like the rest of the state directory |
+| Engine log | journald | `~/.local/state/lem/engine.log` (+ `.1`), owned by the engine, kept by uninstall like the rest of the state directory |
 | tmux socket | `%t/lem-tmux/tmux.sock` (tmpfs, `RuntimeDirectory=`) | `~/.local/lib/lem/run/tmux.sock`. `run/` is 0700, created and recorded by the installer. Not `$TMPDIR` or `/tmp`: macOS deletes files there that go unaccessed for days [A; a job cannot run for days, so the spike could not check this], which would cut Lem off from a live tmux server |
 
 Socket path length: `sun_path` is 104 bytes on macOS [P22]. `/Users/<name>/.local/lib/lem/run/tmux.sock`
@@ -687,12 +687,12 @@ LAN. §6.11 covers that.
    Items Added" the first time a plist appears, and lists the item under Login Items, where the user
    can turn it off [P13]. `lem install` says so before it starts.
 6. Enrol: unchanged.
-7. `EnableNow(gg.lem.agent)` and the health check.
+7. `EnableNow(gg.lem.engine)` and the health check.
 8. The linger step: the §6.3 text, no question.
 
 **Health** (ADR-0005 §8.4), within 60 s:
 
-- the `launchctl list` row for `gg.lem.agent` shows a PID, and `kern.procargs2` of that PID is `V/lem`;
+- the `launchctl list` row for `gg.lem.engine` shows a PID, and `kern.procargs2` of that PID is `V/lem`;
 - the PID is unchanged for 20 s (this replaces `NRestarts`: a respawn is a new PID);
 - if the old engine was connected, the new one is connected, by `status.json`'s `pid` equal to
   that PID. That rule is unchanged.
@@ -705,12 +705,12 @@ which already fails it. Status 3 means "revoked" only when the engine's own `sta
 says so: a crash-looping release that happened to exit 3 would look the same in the row.
 
 **`lem update`**: the same sequence. "Rename the rendered units into place and daemon-reload; restart
-`lem-agent.service`" becomes "place `gg.lem.agent.plist` (with `V/lem`); bootout `gg.lem.agent`;
+`lem-engine.service`" becomes "place `gg.lem.engine.plist` (with `V/lem`); bootout `gg.lem.engine`;
 bootstrap it". A changed tmux plist or `tmux.conf` is placed and **not** loaded: launchd uses it at
 the next login, or at once with `--restart-terminals` (bootout and bootstrap `gg.lem.tmux`, which
 ends every terminal, after the same `yes`). That matches §8.5's "terminal server restart pending".
 
-**Rollback** (ADR-0005 §8.4): (1) bootout `gg.lem.agent`; (2) the floor, read from disk; (3) mark V
+**Rollback** (ADR-0005 §8.4): (1) bootout `gg.lem.engine`; (2) the floor, read from disk; (3) mark V
 failed and switch `current` back; (4) re-render the **previous** version's plist template, which
 names `previous/lem`'s real path; (5) bootstrap and health-check. `reset-failed` is not needed.
 
@@ -732,7 +732,7 @@ On darwin it adds:
 - the `launchctl list` rows for both labels: loaded or not, PID, last exit status (read only);
 - `Host.Exe` (§6.1) for the interrupted-update check [V `status.go:57-61`];
 - one line: "runs while you are logged in to this Mac (macOS has no linger)";
-- where the engine log is (`~/.local/state/lem/agent.log`).
+- where the engine log is (`~/.local/state/lem/engine.log`).
 
 ### 6.9 `install.sh` on darwin
 
@@ -949,7 +949,7 @@ repository asks a developer to run installers on their own Mac.
 6. A planted bad release (V3 exits at once): the update is rolled back automatically.
 7. `lem uninstall --yes`: both jobs gone, nothing left in `~/Library/LaunchAgents` or
    `~/.local/lib/lem` but what the record says is the user's; the state directory is kept.
-8. Upload logs: `agent.log`, `launchctl list`, `log show --predicate 'subsystem == "com.apple.xpc.launchd"' --last 15m`.
+8. Upload logs: `engine.log`, `launchctl list`, `log show --predicate 'subsystem == "com.apple.xpc.launchd"' --last 15m`.
 
 Not covered by the lane: logout and reboot (not possible in a job); TCC prompts (the runner image
 pre-grants Full Disk Access to `/bin/bash` and has SIP off [V S1], so it shows nothing about
@@ -1267,7 +1267,7 @@ edge in `_darwin.go`, with a `!darwin` file holding the previous Linux code:
 `tmux.Config.Systemd` is now `Config.Supervisor`. On darwin `ReadTables("/proc")` and the resolver's
 capability check read `pcblist_n`; another `ProcRoot` is still read as a `/proc` directory, which
 only tests supply, so the existing guard tests run unchanged on the Mac over the live table. The log
-file is opened before anything else in `lem agent run`; a symlink, a FIFO or another user's file is
+file is opened before anything else in `lem engine run`; a symlink, a FIFO or another user's file is
 refused, the mode is forced to 0600, and a file that cannot be opened is reported on stderr while
 the engine runs on (a missing log is no reason to stop serving).
 

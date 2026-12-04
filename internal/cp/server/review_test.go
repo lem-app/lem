@@ -198,7 +198,7 @@ func TestHintGrammar(t *testing.T) {
 	h := cptest.New(t)
 	for i, hints := range []map[string]string{
 		{"hostname": "box\x1b[2J"}, {"hostname": strings.Repeat("a", 65)}, {"os": "linux\n"}, {"os": "Linux"},
-		{"agent_version": "1 0"}, {"platform": "linux"}, {"hostname": ""},
+		{"engine_version": "1 0"}, {"platform": "linux"}, {"hostname": ""},
 	} {
 		r := h.NewEngine(fmt.Sprintf("192.0.2.%d", 150+i)).Post("/v1/enrollments", map[string]any{
 			"device_pub": protocol.EncodeBase64URL(mustKey(t)), "hints": hints,

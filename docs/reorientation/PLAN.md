@@ -18,9 +18,11 @@ decided after checking that brief against the code.
 - **Workspace**: the dashboard's tabbed view of open terminals and apps ("workspaces" in prose).
 - **Machine**: a computer enrolled in an account, running the engine.
 
-Until 2026-12-03 the engine was called "the agent"; older commit messages, issues and PRs use
-that word. Names an installed machine or the wire depends on (`lem agent run`,
-`lem-agent.service`, `gg.lem.agent`, `agent_version`, …) keep it until the rename's part B.
+Until 2026-12-03 the engine was called "the agent"; older commit messages, issues, PRs and
+dated notes use that word. v0.1.4 renamed what a machine and the wire carry too (`lem engine
+run`, `lem-engine.service`, `gg.lem.engine`, `engine_version`, `/v1/engine/control`), with no
+alias; `docs/operations/upgrade.md` ("Upgrading to v0.1.4") says what that means for a machine.
+`scripts/check-terms.sh` keeps the old word out of current code and prose.
 
 ## What discovery (P0) found
 

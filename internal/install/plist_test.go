@@ -41,7 +41,7 @@ var goldenValues = plistValues{
 	TmuxBin:   "/opt/homebrew/bin/tmux",
 	TmuxSock:  "/Users/u & co/.local/lib/lem/run/tmux.sock",
 	TmuxConf:  "/Users/u & co/.config/lem/tmux.conf",
-	EngineLog: "/Users/u & co/.local/state/lem/agent.log",
+	EngineLog: "/Users/u & co/.local/state/lem/engine.log",
 }
 
 // ADR-0008 §6.2, R-13's darwin case: the real templates render to the
@@ -69,7 +69,7 @@ func TestPlistGolden(t *testing.T) {
 		}
 	}
 	p, _ := parsePlist(must(renderPlist(plistEngine, readTemplate(t, plistEngine), goldenValues)))
-	if args := p.arrays["ProgramArguments"]; len(args) != 3 || args[0] != goldenValues.LemBin || args[1] != "agent" || args[2] != "run" {
+	if args := p.arrays["ProgramArguments"]; len(args) != 3 || args[0] != goldenValues.LemBin || args[1] != "engine" || args[2] != "run" {
 		t.Fatalf("engine ProgramArguments %q", args)
 	}
 	tm, _ := parsePlist(must(renderPlist(plistTmux, readTemplate(t, plistTmux), goldenValues)))
@@ -80,7 +80,7 @@ func TestPlistGolden(t *testing.T) {
 	// else of launchd's (the runtime half, ADR-0008 §15): all three present.
 	a := string(readTemplate(t, plistEngine))
 	for _, k := range []string{"<key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>", "<key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>",
-		"<key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>", "<string>@LEM_BIN@</string><string>agent</string><string>run</string>"} {
+		"<key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>", "<string>@LEM_BIN@</string><string>engine</string><string>run</string>"} {
 		if !strings.Contains(a, k) {
 			t.Errorf("the engine template lacks %s", k)
 		}
@@ -158,27 +158,27 @@ func TestCheckPlist(t *testing.T) {
 		return []byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" +
 			"<plist version=\"1.0\">\n<dict>\n" + body + "\n</dict>\n</plist>\n")
 	}
-	ok := "<key>Label</key><string>gg.lem.agent</string><key>ProgramArguments</key><array><string>" + exe + "</string><string>agent</string></array>" +
+	ok := "<key>Label</key><string>gg.lem.engine</string><key>ProgramArguments</key><array><string>" + exe + "</string><string>engine</string></array>" +
 		"<key>EnvironmentVariables</key><dict><key>A</key><string>b</string></dict><key>RunAtLoad</key><true/><key>ThrottleInterval</key><integer>30</integer>" +
 		"<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"
 	if err := checkPlist(plistEngine, doc(ok)); err != nil {
 		t.Fatal(err)
 	}
 	for name, b := range map[string][]byte{
-		"another label":             doc(strings.Replace(ok, "gg.lem.agent<", "gg.lem.tmux<", 1)),
-		"no label":                  doc(strings.Replace(ok, "<key>Label</key><string>gg.lem.agent</string>", "", 1)),
-		"a key twice":               doc(ok + "<key>Label</key><string>gg.lem.agent</string>"),
-		"no ProgramArguments":       doc("<key>Label</key><string>gg.lem.agent</string>"),
+		"another label":             doc(strings.Replace(ok, "gg.lem.engine<", "gg.lem.tmux<", 1)),
+		"no label":                  doc(strings.Replace(ok, "<key>Label</key><string>gg.lem.engine</string>", "", 1)),
+		"a key twice":               doc(ok + "<key>Label</key><string>gg.lem.engine</string>"),
+		"no ProgramArguments":       doc("<key>Label</key><string>gg.lem.engine</string>"),
 		"a relative executable":     doc(strings.Replace(ok, exe, "lem", 1)),
 		"a missing executable":      doc(strings.Replace(ok, exe, filepath.Join(dir, "nope"), 1)),
 		"a non-executable":          doc(strings.Replace(ok, exe, notExe, 1)),
-		"a placeholder left":        doc(strings.Replace(ok, "<string>agent</string>", "<string>@AGENT_LOG@</string>", 1)),
-		"not XML":                   []byte("Label = gg.lem.agent;"),
+		"a placeholder left":        doc(strings.Replace(ok, "<string>engine</string>", "<string>@ENGINE_LOG@</string>", 1)),
+		"not XML":                   []byte("Label = gg.lem.engine;"),
 		"two dicts":                 append(doc(ok)[:len(doc(ok))-len("</plist>\n")], []byte("<dict></dict></plist>\n")...),
 		"text in the dict":          doc(ok + "stray"),
-		"a non-string in the array": doc(strings.Replace(ok, "<string>agent</string>", "<integer>1</integer>", 1)),
+		"a non-string in the array": doc(strings.Replace(ok, "<string>engine</string>", "<integer>1</integer>", 1)),
 		"an unknown element":        doc(ok + "<key>X</key><data>AA==</data>"),
-		"markup in a string":        doc(strings.Replace(ok, "<string>agent</string>", "<string>a<b/>c</string>", 1)),
+		"markup in a string":        doc(strings.Replace(ok, "<string>engine</string>", "<string>a<b/>c</string>", 1)),
 		"unclosed":                  doc(ok)[:len(doc(ok))-10],
 	} {
 		if err := checkPlist(plistEngine, b); err == nil {
@@ -189,7 +189,7 @@ func TestCheckPlist(t *testing.T) {
 
 func TestProcargs2(t *testing.T) {
 	// argc 4, the exec path, padding NULs, then argv (ADR-0008 §6.1, S1).
-	b := append([]byte{4, 0, 0, 0}, []byte("/Users/runner/.local/lib/lem/0.2.0/lem\x00\x00\x00\x00/Users/runner/.local/lib/lem/0.2.0/lem\x00agent\x00run\x00")...)
+	b := append([]byte{4, 0, 0, 0}, []byte("/Users/runner/.local/lib/lem/0.2.0/lem\x00\x00\x00\x00/Users/runner/.local/lib/lem/0.2.0/lem\x00engine\x00run\x00")...)
 	if p, err := parseProcargs2(b); err != nil || p != "/Users/runner/.local/lib/lem/0.2.0/lem" {
 		t.Fatalf("%q %v", p, err)
 	}

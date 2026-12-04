@@ -73,7 +73,7 @@ func TestManifestEncode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "lem-release v1\nversion 0.1.0\ncommit " + strings.Repeat("0a", 20) + "\ndate 2026-11-29\n" +
+	want := "lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("0a", 20) + "\ndate 2026-11-29\n" +
 		"format enrollment 1\nformat install 1\nformat state 1\n" +
 		"file ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad 3 install.sh\n" +
 		"file 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 1 lem_0.1.0_linux_amd64.tar.gz\n"
@@ -120,7 +120,7 @@ func TestVerifyDetached(t *testing.T) {
 		t.Errorf("no keys: %v", err)
 	}
 	v, _ := release.ParseVersion("1.2.3-rc.4")
-	if release.InstallScriptComment(v) != "lem install.sh v1 1.2.3-rc.4" || release.ManifestComment(v) != "lem-release v1 1.2.3-rc.4" {
+	if release.InstallScriptComment(v) != "lem install.sh v1 1.2.3-rc.4" || release.ManifestComment(v) != "lem-release v2 1.2.3-rc.4" {
 		t.Error("trusted comments")
 	}
 }

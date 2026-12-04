@@ -55,13 +55,13 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
 
 /** The machine's engine version, as its last hello said it, and "Update
  * available" when it is known to be older than the latest release (only
- * shown: the owner updates it with lem update on the machine). Nothing for
+ * shown: the owner updates it on the machine, engineUpdateWay). Nothing for
  * a removed machine or one that has not said it. */
 export function EngineVersion({ m, className }: { m: MachineSummary; className?: string }) {
   const { session } = useLem();
-  const text = engineVersionText(m.agent_version);
+  const text = engineVersionText(m.engine_version);
   if (m.status === 'revoked' || text === null) return null;
-  const behind = engineStanding(m.agent_version, session.latest_agent_version) === 'behind';
+  const behind = engineStanding(m.engine_version, session.latest_engine_version) === 'behind';
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
       <span className="truncate">Engine {text}</span>

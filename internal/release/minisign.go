@@ -54,7 +54,7 @@ var (
 	ErrUnknownKey = errors.New("release: signed by a key this lem does not trust")
 	// ErrBadSignature: the key ID is pinned but a signature does not verify.
 	ErrBadSignature = errors.New("release: the signature does not verify: the manifest or its signature was altered")
-	// ErrTrustedComment: the trusted comment is not "lem-release v1 <version>".
+	// ErrTrustedComment: the trusted comment is not "lem-release v2 <version>".
 	ErrTrustedComment = errors.New("release: the signature's trusted comment does not name this release")
 )
 
@@ -105,7 +105,7 @@ const (
 	globalSigLineLen  = 88  // base64 of 64 bytes
 	algPrehashed      = "ED"
 	algLegacy         = "Ed"
-	trustedCommentFmt = "lem-release v1 %s"
+	trustedCommentFmt = "lem-release v2 %s"
 )
 
 // parseSignature parses exactly four LF-terminated lines; anything else

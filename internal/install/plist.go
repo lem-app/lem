@@ -32,7 +32,7 @@ import (
 // binary renders any release's plists with exactly five placeholders in
 // exactly one context:
 //
-//   - @LEM_BIN@, @TMUX_BIN@, @TMUX_SOCK@, @TMUX_CONF@ or @AGENT_LOG@ as the
+//   - @LEM_BIN@, @TMUX_BIN@, @TMUX_SOCK@, @TMUX_CONF@ or @ENGINE_LOG@ as the
 //     entire text content of a <string> element, rendered XML-escaped
 //     (&, <, >);
 //
@@ -44,7 +44,7 @@ import (
 const (
 	phTmuxSock  = "@TMUX_SOCK@"
 	phTmuxConf  = "@TMUX_CONF@"
-	phEngineLog = "@AGENT_LOG@"
+	phEngineLog = "@ENGINE_LOG@"
 	stringOpen  = "<string>"
 	stringClose = "</string>"
 )
@@ -115,7 +115,7 @@ func renderPlist(name string, tmpl []byte, v plistValues) ([]byte, error) {
 		tok := rest[loc[0]:loc[1]]
 		p, ok := v.lookup(tok)
 		if !ok {
-			return nil, templateErr(name, line, "%q is not one of @LEM_BIN@, @TMUX_BIN@, @TMUX_SOCK@, @TMUX_CONF@, @AGENT_LOG@", tok)
+			return nil, templateErr(name, line, "%q is not one of @LEM_BIN@, @TMUX_BIN@, @TMUX_SOCK@, @TMUX_CONF@, @ENGINE_LOG@", tok)
 		}
 		if !strings.HasSuffix(rest[:loc[0]], stringOpen) || !strings.HasPrefix(rest[loc[1]:], stringClose) {
 			return nil, templateErr(name, line, "a placeholder must be the whole text of a <string> element")

@@ -74,7 +74,7 @@ services:
     build: { <<: *image, target: fakehost }
     image: lem-rt-fakehost:${RT_TAG:?}
     environment:
-      CP_CONTROL_URL: ws://172.30.232.10:8090/v1/agent/control
+      CP_CONTROL_URL: ws://172.30.232.10:8090/v1/engine/control
       CP_ORIGIN: https://app.lem.test
       TURN_PUBLIC_IP: 172.30.232.20
       MACHINES: m_alpha,m_beta

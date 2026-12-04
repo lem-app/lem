@@ -135,7 +135,7 @@ func (c *control) run() {
 		c.mu.Lock()
 		c.ws = ws
 		c.mu.Unlock()
-		c.send(map[string]any{"type": "hello", "agent_version": "fakehost", "proto": []int{1}, "machine_id": c.m.id,
+		c.send(map[string]any{"type": "hello", "engine_version": "fakehost", "proto": []int{1}, "machine_id": c.m.id,
 			"state_id": "AAAAAAAAAAAAAAAAAAAAAA", "inventory_seq": 0, "capabilities": []any{}})
 		log.Printf("%s: control connected", c.m.id)
 		for {

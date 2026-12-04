@@ -309,7 +309,7 @@ func startTURN(publicIP string) {
 
 func main() {
 	cfg := config{
-		cpControl: env("CP_CONTROL_URL", "ws://fakecp:8090/v1/agent/control"),
+		cpControl: env("CP_CONTROL_URL", "ws://fakecp:8090/v1/engine/control"),
 		cpOrigin:  env("CP_ORIGIN", "https://app.lem.test"),
 	}
 	startTURN(env("TURN_PUBLIC_IP", "127.0.0.1"))

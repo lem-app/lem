@@ -25,10 +25,10 @@ import (
 	"time"
 )
 
-// The manifest lem-release.txt, grammar v1 (ADR-0005 §5.2), frozen at
-// v0.1.0 (§8.1):
+// The manifest lem-release.txt, grammar v2 (ADR-0005 §5.2), frozen at
+// v0.1.4 (§8.1):
 //
-//	lem-release v1
+//	lem-release v2
 //	version X.Y.Z
 //	commit <40 lower-case hex>
 //	date YYYY-MM-DD
@@ -40,18 +40,32 @@ import (
 // comes before the first file line. Kinds are any [a-z]+, unique: a binary
 // applies the rollback floor only to kinds it knows. File names match
 // fileNameRE and are unique. Any other line type is a new manifest
-// version, lem-release v2, which this parser refuses (ErrManifestVersion).
+// version, lem-release v3, which this parser refuses (ErrManifestVersion).
+//
+// v2 has v1's lines exactly. The header changed at v0.1.4 because the
+// release's contents did: the engine was renamed (Lem Engine), and with it
+// the archive's unit templates and a placeholder (archive.go, plist.go),
+// which a v1 updater cannot place. A v1 updater (v0.1.0 to v0.1.3) refuses
+// a v2 manifest before it changes anything, in ErrManifestVersion's own
+// words: install it by hand, which is the installer (install.sh).
 
 // MaxManifest is the manifest's size limit.
 const MaxManifest = 16 << 10
 
 // Errors for a manifest that does not parse.
 var (
-	// ErrManifest: the manifest breaks the v1 grammar.
+	// ErrManifest: the manifest breaks the grammar.
 	ErrManifest = errors.New("release: the release manifest is malformed")
-	// ErrManifestVersion: a later manifest version (lem-release v2, ...).
+	// ErrManifestVersion: a later manifest version (lem-release v3, ...).
 	ErrManifestVersion = errors.New("release: this release uses a newer manifest format than this lem can read; install it by hand as its release notes say")
+	// ErrManifestOld: a v1 manifest, a release from before v0.1.4, offered
+	// for installing (removes the pre-v0.1.4 names; delete after v0.2). Its
+	// archive holds the old unit templates, which this lem does not place.
+	ErrManifestOld = errors.New("release: this release predates v0.1.4 (lem-release v1); this lem installs v0.1.4 and later only")
 )
+
+// ManifestGrammar is the grammar this lem writes and verifies.
+const ManifestGrammar = 2
 
 // File is one file line.
 type File struct {
@@ -67,8 +81,12 @@ type Format struct {
 	Schema int
 }
 
-// Manifest is a parsed lem-release v1 manifest.
+// Manifest is a parsed lem-release manifest.
 type Manifest struct {
+	// Grammar is the header's version: 2, or 1 in the manifest the installer
+	// stored for a version installed before v0.1.4 (removes the pre-v0.1.4
+	// names; delete after v0.2). Verify accepts only ManifestGrammar.
+	Grammar int
 	Version Version
 	Commit  string
 	Date    string
@@ -90,8 +108,11 @@ func manifestErr(line int, format string, args ...any) error {
 	return fmt.Errorf("%w: line %d: %s", ErrManifest, line, fmt.Sprintf(format, args...))
 }
 
-// ParseManifest parses b by the v1 grammar. Callers parse only bytes whose
-// signature has passed (Verify).
+// ParseManifest parses b by the v2 grammar, or by v1 (the same lines under
+// another header) so that the installer can read the manifest it stored
+// for a version installed before v0.1.4. Callers parse only bytes whose
+// signature has passed (Verify, which accepts v2 only), or bytes the
+// installer stored and recorded the hash of itself.
 func ParseManifest(b []byte) (*Manifest, error) {
 	if len(b) > MaxManifest {
 		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
@@ -107,13 +128,13 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	lines := strings.Split(string(b[:len(b)-1]), "\n")
 	if m := headerRE.FindStringSubmatch(lines[0]); m == nil {
 		return nil, manifestErr(1, "not a lem-release header")
-	} else if m[1] != "1" {
+	} else if m[1] != "1" && m[1] != "2" {
 		return nil, fmt.Errorf("%w (lem-release v%s)", ErrManifestVersion, m[1])
 	}
 	if len(lines) < 5 {
 		return nil, fmt.Errorf("%w: too few lines", ErrManifest)
 	}
-	m := &Manifest{}
+	m := &Manifest{Grammar: int(lines[0][len(lines[0])-1] - '0')}
 	fixed := []struct {
 		key string
 		re  *regexp.Regexp

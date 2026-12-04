@@ -243,7 +243,7 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 }
 
 // isEngine: the engine's unit, or on a darwin layout its LaunchAgent plist.
-func isEngine(name string) bool { return name == "lem-agent.service" || name == "gg.lem.agent.plist" }
+func isEngine(name string) bool { return name == "lem-engine.service" || name == "gg.lem.engine.plist" }
 
 func (s *Systemd) stop(name string) {
 	u := s.u(name)
@@ -414,7 +414,7 @@ func (s *Systemd) PID(name string) int {
 func (s *Systemd) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, n := range []string{"lem-agent.service", "gg.lem.agent.plist"} {
+	for _, n := range []string{"lem-engine.service", "gg.lem.engine.plist"} {
 		if u := s.u(n); u.active == "active" {
 			return u.version
 		}

@@ -225,7 +225,7 @@ type Machine struct {
 	KeyVersion      uint32
 	ContinuityToken string
 	StateID         string
-	// EngineVersion is the hello's agent_version; "" means "test-engine".
+	// EngineVersion is the hello's engine_version; "" means "test-engine".
 	EngineVersion string
 }
 
@@ -256,7 +256,7 @@ func (h *Harness) TryControl(ip string) (*Socket, *http.Response, error) {
 	if ip != "" {
 		hdr.Set("X-Real-IP", ip)
 	}
-	return h.dial("/v1/agent/control", hdr, wire.ChanControl, false)
+	return h.dial("/v1/engine/control", hdr, wire.ChanControl, false)
 }
 
 // Ping sends a WebSocket ping, as an engine's keepalive does.
@@ -275,7 +275,7 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 	if m.ContinuityToken != "" {
 		tok, _ = protocol.DecodeBase64URL(m.ContinuityToken)
 	}
-	msg, err := protocol.AgentAuth{CPOrigin: Origin, MachineID: m.ID, KeyVersion: m.KeyVersion,
+	msg, err := protocol.EngineAuth{CPOrigin: Origin, MachineID: m.ID, KeyVersion: m.KeyVersion,
 		Challenge: [32]byte(c), ContinuityToken: tok}.Encode()
 	if err != nil {
 		t.Fatal(err)

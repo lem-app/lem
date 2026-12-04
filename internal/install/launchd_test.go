@@ -65,7 +65,7 @@ func (c *lcClock) Sleep(_ context.Context, d time.Duration) error {
 
 const (
 	lc        = "/bin/launchctl"
-	engineTgt = "gui/501/gg.lem.agent"
+	engineTgt = "gui/501/gg.lem.engine"
 	tmuxTgt   = "gui/501/gg.lem.tmux"
 	unitDir   = "/Users/u/Library/LaunchAgents"
 )
@@ -190,12 +190,12 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	start := c.now
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
 	r.on(lc+" print "+engineTgt, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 0}, lcResult{code: 113})
-	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist", lcResult{code: 0})
-	if err := l.Restart(ctx, "gg.lem.agent.plist"); err != nil {
+	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.engine.plist", lcResult{code: 0})
+	if err := l.Restart(ctx, "gg.lem.engine.plist"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{lc + " bootout " + engineTgt, lc + " print " + engineTgt, lc + " print " + engineTgt, lc + " print " + engineTgt,
-		lc + " print " + engineTgt, lc + " bootstrap gui/501 " + unitDir + "/gg.lem.agent.plist"}
+		lc + " print " + engineTgt, lc + " bootstrap gui/501 " + unitDir + "/gg.lem.engine.plist"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls\n%s\nwant\n%s", strings.Join(r.calls, "\n"), strings.Join(want, "\n"))
 	}
@@ -206,7 +206,7 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	// Not loaded: bootout exits 3, and that is done.
 	l, r, _ = newLC()
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 3, errOut: "Boot-out failed: 3: No such process"})
-	if err := l.Stop(ctx, "gg.lem.agent.plist"); err != nil || len(r.calls) != 1 {
+	if err := l.Stop(ctx, "gg.lem.engine.plist"); err != nil || len(r.calls) != 1 {
 		t.Fatalf("not loaded: %v %v", err, r.calls)
 	}
 
@@ -215,7 +215,7 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	start = c.now
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
 	r.on(lc+" print "+engineTgt, lcResult{code: 0})
-	if err := l.Stop(ctx, "gg.lem.agent.plist"); err == nil || !strings.Contains(err.Error(), "still loaded") {
+	if err := l.Stop(ctx, "gg.lem.engine.plist"); err == nil || !strings.Contains(err.Error(), "still loaded") {
 		t.Fatalf("never gone: %v", err)
 	}
 	if c.now.Sub(start) < stopTimeout {
@@ -225,13 +225,13 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	// bootout failing otherwise, and print failing during the poll, fail.
 	l, r, _ = newLC()
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 1})
-	if err := l.DisableNow(ctx, "gg.lem.agent.plist"); err == nil {
+	if err := l.DisableNow(ctx, "gg.lem.engine.plist"); err == nil {
 		t.Fatal("bootout exit 1 accepted")
 	}
 	l, r, _ = newLC()
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 0})
 	r.on(lc+" print "+engineTgt, lcResult{code: 0}, lcResult{code: 64})
-	if err := l.Stop(ctx, "gg.lem.agent.plist"); err == nil {
+	if err := l.Stop(ctx, "gg.lem.engine.plist"); err == nil {
 		t.Fatal("print exit 64 during the poll accepted")
 	}
 }
@@ -241,13 +241,13 @@ func TestLaunchdStart(t *testing.T) {
 	l, r, _ := newLC()
 	r.on(lc+" print "+engineTgt, lcResult{code: 0})
 	r.on(lc+" kickstart "+engineTgt, lcResult{code: 0})
-	if err := l.Start(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" kickstart "+engineTgt) != 1 {
+	if err := l.Start(ctx, "gg.lem.engine.plist"); err != nil || ran(r, lc+" kickstart "+engineTgt) != 1 {
 		t.Fatalf("loaded: %v %v", err, r.calls)
 	}
 	l, r, _ = newLC()
 	r.on(lc+" print "+engineTgt, lcResult{code: 113})
-	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist", lcResult{code: 0})
-	if err := l.Start(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" bootstrap gui/501 "+unitDir+"/gg.lem.agent.plist") != 1 {
+	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.engine.plist", lcResult{code: 0})
+	if err := l.Start(ctx, "gg.lem.engine.plist"); err != nil || ran(r, lc+" bootstrap gui/501 "+unitDir+"/gg.lem.engine.plist") != 1 {
 		t.Fatalf("not loaded: %v %v", err, r.calls)
 	}
 }
@@ -255,7 +255,7 @@ func TestLaunchdStart(t *testing.T) {
 // Only the two Lem labels, from their plist names.
 func TestLaunchdLabels(t *testing.T) {
 	l, r, _ := newLC()
-	for _, u := range []string{"lem-agent.service", "gg.lem.agent", "gg.lem.agent.plist/../x.plist", "com.apple.x.plist", "gg.lem.Agent.plist", "gg.lem.a b.plist"} {
+	for _, u := range []string{"lem-engine.service", "gg.lem.engine", "gg.lem.engine.plist/../x.plist", "com.apple.x.plist", "gg.lem.Engine.plist", "gg.lem.a b.plist"} {
 		if err := l.EnableNow(context.Background(), u); err == nil {
 			t.Errorf("%q accepted", u)
 		}
@@ -268,7 +268,7 @@ func TestLaunchdLabels(t *testing.T) {
 const listOut = "PID\tStatus\tLabel\n" +
 	"13000\t0\tgg.lem.tmux\n" +
 	"-\t0\tcom.apple.something\n" +
-	"-\t3\tgg.lem.agent\n" +
+	"-\t3\tgg.lem.engine\n" +
 	"412\t-9\tcom.apple.other\n"
 
 // ADR-0008 §6.1, §14.2 (n): the table form of launchctl list, read
@@ -281,10 +281,10 @@ func TestParseLaunchctlList(t *testing.T) {
 		loaded           bool
 	}{
 		{listOut, "gg.lem.tmux", "active", 13000, 1, 0, true},
-		{listOut, "gg.lem.agent", "activating", 0, 1, 3, true}, // exit 3: respawned after ThrottleInterval
-		{strings.Replace(listOut, "-\t3\tgg.lem.agent", "-\t0\tgg.lem.agent", 1), "gg.lem.agent", "inactive", 0, 1, 0, true},
-		{strings.Replace(listOut, "-\t3\tgg.lem.agent", "-\t-9\tgg.lem.agent", 1), "gg.lem.agent", "activating", 0, 2, 9, true},
-		{"PID\tStatus\tLabel\n", "gg.lem.agent", "inactive", 0, 0, 0, false},
+		{listOut, "gg.lem.engine", "activating", 0, 1, 3, true}, // exit 3: respawned after ThrottleInterval
+		{strings.Replace(listOut, "-\t3\tgg.lem.engine", "-\t0\tgg.lem.engine", 1), "gg.lem.engine", "inactive", 0, 1, 0, true},
+		{strings.Replace(listOut, "-\t3\tgg.lem.engine", "-\t-9\tgg.lem.engine", 1), "gg.lem.engine", "activating", 0, 2, 9, true},
+		{"PID\tStatus\tLabel\n", "gg.lem.engine", "inactive", 0, 0, 0, false},
 	} {
 		st, err := parseLaunchctlList([]byte(c.out), c.label)
 		if err != nil {
@@ -343,7 +343,7 @@ func TestLaunchdRest(t *testing.T) {
 	if err := l.RunTransient(ctx, "x", []string{"/bin/true"}); !errors.Is(err, errNoTransient) {
 		t.Fatalf("RunTransient: %v", err)
 	}
-	if l.DaemonReload(ctx) != nil || l.ResetFailed(ctx, "gg.lem.agent.plist") != nil {
+	if l.DaemonReload(ctx) != nil || l.ResetFailed(ctx, "gg.lem.engine.plist") != nil {
 		t.Fatal("no-ops failed")
 	}
 	if len(r.calls) != 1 {
@@ -356,14 +356,14 @@ func TestLaunchdRest(t *testing.T) {
 // only then, and an unknown answer adds nothing.
 func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 	ctx := context.Background()
-	boot := lc + " bootstrap gui/501 " + unitDir + "/gg.lem.agent.plist"
+	boot := lc + " bootstrap gui/501 " + unitDir + "/gg.lem.engine.plist"
 	for name, c := range map[string]struct {
 		disabled lcResult
 		want     bool
 	}{
-		"disabled (macOS 13+)": {lcResult{out: "disabled services = {\n\t\"com.apple.x\" => enabled\n\t\"gg.lem.agent\" => disabled\n}\n"}, true},
-		"true (before 13)":     {lcResult{out: "disabled services = {\n\t\"gg.lem.agent\" => true\n}\n"}, true},
-		"enabled":              {lcResult{out: "disabled services = {\n\t\"gg.lem.agent\" => enabled\n\t\"gg.lem.tmux\" => disabled\n}\n"}, false},
+		"disabled (macOS 13+)": {lcResult{out: "disabled services = {\n\t\"com.apple.x\" => enabled\n\t\"gg.lem.engine\" => disabled\n}\n"}, true},
+		"true (before 13)":     {lcResult{out: "disabled services = {\n\t\"gg.lem.engine\" => true\n}\n"}, true},
+		"enabled":              {lcResult{out: "disabled services = {\n\t\"gg.lem.engine\" => enabled\n\t\"gg.lem.tmux\" => disabled\n}\n"}, false},
 		"not listed":           {lcResult{out: "disabled services = {\n}\n"}, false},
 		"print-disabled fails": {lcResult{code: 1}, false},
 	} {
@@ -372,7 +372,7 @@ func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 			r.on(lc+" print "+engineTgt, lcResult{code: lcNoService})
 			r.on(boot, lcResult{code: 119, errOut: "Bootstrap failed: 119: Service is disabled"})
 			r.on(lc+" print-disabled gui/501", c.disabled)
-			err := l.EnableNow(ctx, "gg.lem.agent.plist")
+			err := l.EnableNow(ctx, "gg.lem.engine.plist")
 			if err == nil {
 				t.Fatal("a refused bootstrap passed")
 			}
@@ -385,7 +385,7 @@ func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 	l, r, _ := newLC()
 	r.on(lc+" print "+engineTgt, lcResult{code: lcNoService})
 	r.on(boot, lcResult{})
-	if err := l.EnableNow(ctx, "gg.lem.agent.plist"); err != nil || ran(r, lc+" print-disabled gui/501") != 0 {
+	if err := l.EnableNow(ctx, "gg.lem.engine.plist"); err != nil || ran(r, lc+" print-disabled gui/501") != 0 {
 		t.Fatalf("%v %v", err, r.calls)
 	}
 }

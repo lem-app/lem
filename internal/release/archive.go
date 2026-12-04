@@ -43,43 +43,44 @@ const (
 // ErrArchive wraps every archive refusal (R-04, R-05).
 var ErrArchive = errors.New("release: the release archive is not acceptable")
 
-// The archive allowlist, frozen at v0.1.0 as patterns (§6.5, §8.1): fixed
+// The archive allowlist, frozen at v0.1.4 as patterns (§6.5, §8.1; frozen at
+// v0.1.0 until v0.1.4 renamed the engine unit, with the manifest's header,
+// lem-release v2, which an older updater refuses): fixed
 // names, plus one licence file per name at depth 1 under licenses/, so a new
 // Go module's licence passes an old updater. Only regular files; the two
 // directory entries units/ and licenses/ are tolerated and ignored (the
 // installer creates directories itself).
 var (
 	allowedFiles = map[string]bool{
-		"lem":                     true,
-		"units/lem-agent.service": true,
-		"units/lem-tmux.service":  true,
-		"units/tmux.conf":         true,
-		"LICENSE":                 true,
-		"THIRD_PARTY_NOTICES.md":  true,
-		"SOURCE":                  true,
-	}
-	allowedDirs   = map[string]bool{"units/": true, "licenses/": true}
-	licenseFileRE = regexp.MustCompile(`^licenses/[a-z0-9][a-z0-9._-]{0,127}$`)
-	// requiredFiles must be present: what the installer uses.
-	requiredFiles = []string{"lem", "units/lem-agent.service", "units/lem-tmux.service", "units/tmux.conf"}
-)
-
-// The darwin tarball's allowlist (ADR-0008 §4.4): the two LaunchAgent
-// templates in place of the two systemd units; the rest, the licence
-// pattern and the tolerated directories are the Linux rules. It is frozen
-// at the first release that lists a darwin tarball (none does before
-// ADR-0008 phase 3), as the Linux set is frozen at v0.1.0.
-var (
-	allowedDarwinFiles = map[string]bool{
 		"lem":                      true,
-		"units/gg.lem.agent.plist": true,
-		"units/gg.lem.tmux.plist":  true,
+		"units/lem-engine.service": true,
+		"units/lem-tmux.service":   true,
 		"units/tmux.conf":          true,
 		"LICENSE":                  true,
 		"THIRD_PARTY_NOTICES.md":   true,
 		"SOURCE":                   true,
 	}
-	requiredDarwinFiles = []string{"lem", "units/gg.lem.agent.plist", "units/gg.lem.tmux.plist", "units/tmux.conf"}
+	allowedDirs   = map[string]bool{"units/": true, "licenses/": true}
+	licenseFileRE = regexp.MustCompile(`^licenses/[a-z0-9][a-z0-9._-]{0,127}$`)
+	// requiredFiles must be present: what the installer uses.
+	requiredFiles = []string{"lem", "units/lem-engine.service", "units/lem-tmux.service", "units/tmux.conf"}
+)
+
+// The darwin tarball's allowlist (ADR-0008 §4.4): the two LaunchAgent
+// templates in place of the two systemd units; the rest, the licence
+// pattern and the tolerated directories are the Linux rules. It is frozen
+// at v0.1.4, as the Linux set is.
+var (
+	allowedDarwinFiles = map[string]bool{
+		"lem":                       true,
+		"units/gg.lem.engine.plist": true,
+		"units/gg.lem.tmux.plist":   true,
+		"units/tmux.conf":           true,
+		"LICENSE":                   true,
+		"THIRD_PARTY_NOTICES.md":    true,
+		"SOURCE":                    true,
+	}
+	requiredDarwinFiles = []string{"lem", "units/gg.lem.engine.plist", "units/gg.lem.tmux.plist", "units/tmux.conf"}
 )
 
 // Allowed reports whether name is on the archive allowlist. The

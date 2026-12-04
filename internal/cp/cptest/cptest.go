@@ -534,7 +534,7 @@ func (a *Engine) StartWith(pub []byte) *Response {
 	a.H.T.Helper()
 	return a.Post("/v1/enrollments", map[string]any{
 		"device_pub": protocol.EncodeBase64URL(pub),
-		"hints":      map[string]string{"hostname": "box", "os": "linux", "agent_version": "0.1.0"},
+		"hints":      map[string]string{"hostname": "box", "os": "linux", "engine_version": "0.1.0"},
 	})
 }
 

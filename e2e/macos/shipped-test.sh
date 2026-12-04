@@ -105,7 +105,7 @@ echo "    tmux $(command -v tmux), minisign $(command -v minisign), openssl $(co
 # Fresh: nothing installed, never enrolled. (A state directory without an
 # enrollment, left by an earlier --no-enroll run of this script, is fine:
 # uninstall keeps it, and nothing here enrols.)
-[ "$(print_rc gg.lem.tmux)" = 113 ] && [ "$(print_rc gg.lem.agent)" = 113 ] && [ ! -e "$LIB" ] && [ ! -e "$STATE/enrollment.json" ] ||
+[ "$(print_rc gg.lem.tmux)" = 113 ] && [ "$(print_rc gg.lem.engine)" = 113 ] && [ ! -e "$LIB" ] && [ ! -e "$STATE/enrollment.json" ] ||
   refuse "Lem is installed or enrolled here: not the fresh VM this needs"
 
 # ---- curl | sh, as a user runs it -----------------------------------------------------
@@ -134,12 +134,12 @@ check "lem has the Go linker's ad-hoc signature (adhoc, linker-signed), and it v
 echo "    spctl --assess (informational: it rejects ad-hoc code, and matters only for quarantined files): $(spctl --assess --type execute "$bin" 2>&1)"
 check "gg.lem.tmux is loaded and runs" bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.tmux)" "$(tmux_pid)"
 tpid="$(tmux_pid)"
-check "not enrolled: no engine plist, no engine job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.agent.plist" "$(print_rc gg.lem.agent)"
+check "not enrolled: no engine plist, no engine job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.engine.plist" "$(print_rc gg.lem.engine)"
 
 lem status >"$OUTD/status.log" 2>&1
 show "$OUTD/status.log"
-check "lem status: version $V, gg.lem.tmux running with its PID, gg.lem.agent not loaded, the lifetime line" bash -c '
-  grep -q "(version $2" "$1" && grep -q "gg.lem.tmux: running, pid $3\$" "$1" && grep -q "gg.lem.agent: not loaded" "$1" &&
+check "lem status: version $V, gg.lem.tmux running with its PID, gg.lem.engine not loaded, the lifetime line" bash -c '
+  grep -q "(version $2" "$1" && grep -q "gg.lem.tmux: running, pid $3\$" "$1" && grep -q "gg.lem.engine: not loaded" "$1" &&
   grep -q "macOS has no linger" "$1"' _ "$OUTD/status.log" "$V" "$tpid"
 
 # ---- lem update -------------------------------------------------------------------------
@@ -156,7 +156,7 @@ if [ -n "$UMIRROR" ]; then
     [ "$1" = 0 ] && grep -q "updated from $2 to $3" "$4" && [ "$(readlink "$5/current")" = "$3" ]' _ "$rc" "$V" "$U" "$OUTD/update.log" "$LIB"
   check "nothing under $LIB/$U carries com.apple.quarantine (Go's net/http sets none)" no_quarantine "$LIB/$U"
   check "the update placed no engine plist (not enrolled) and left the terminal server alone" bash -c '
-    [ ! -e "$1" ] && [ "$2" = "$3" ]' _ "$LA/gg.lem.agent.plist" "$(tmux_pid)" "$tpid"
+    [ ! -e "$1" ] && [ "$2" = "$3" ]' _ "$LA/gg.lem.engine.plist" "$(tmux_pid)" "$tpid"
   lem update --rollback </dev/null >"$OUTD/rollback.log" 2>&1
   rc=$?
   show "$OUTD/rollback.log"
@@ -184,7 +184,7 @@ lem uninstall --yes </dev/null >"$OUTD/uninstall.log" 2>&1
 rc=$?
 show "$OUTD/uninstall.log"
 check "lem uninstall --yes: exit 0, both jobs gone (print exits 113), no tmux server" bash -c '
-  [ "$1" = 0 ] && [ "$2" = 113 ] && [ "$3" = 113 ] && ! kill -0 "$4" 2>/dev/null' _ "$rc" "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.agent)" "$tpid"
+  [ "$1" = 0 ] && [ "$2" = 113 ] && [ "$3" = 113 ] && ! kill -0 "$4" 2>/dev/null' _ "$rc" "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.engine)" "$tpid"
 check "nothing of Lem is left in ~/Library/LaunchAgents, ~/.local/lib or ~/.local/bin" bash -c '
   ! ls "$1" 2>/dev/null | grep -q "^gg\.lem\." && [ ! -e "$2" ] && [ ! -e "$3" ] && [ ! -L "$3" ]' _ "$LA" "$LIB" "$HOME/.local/bin/lem"
 

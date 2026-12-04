@@ -329,6 +329,18 @@ ALTER TABLE audit_events ADD COLUMN previous_alias TEXT;
 UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = audit_events.machine_id)
 	WHERE type IN ('machine.enrolled', 'machine.key_replaced') AND machine_id IS NOT NULL;
 `},
+	{12, "the engine: columns and audit reason renamed from agent", `
+-- The software on a machine is Lem Engine (v0.1.4); "agent" was its earlier
+-- name. Steps 9 and 10 keep it, as every applied step stays byte for byte.
+-- RENAME COLUMN keeps each value, type, default and NOT NULL as it is, and
+-- no index, view or trigger names these columns, so no existing row can
+-- make it fail. The engine's refusal of its approver was audited with the
+-- reason 'agent_rejected'; those rows get the code the CP writes from now
+-- on, so that one event has one name. Nothing else in the row changes.
+ALTER TABLE machines RENAME COLUMN agent_version TO engine_version;
+ALTER TABLE enrollments RENAME COLUMN hint_agent_version TO hint_engine_version;
+UPDATE audit_events SET reason = 'engine_rejected' WHERE type = 'enrollment.denied' AND reason = 'agent_rejected';
+`},
 }
 
 func checksum(m migration) []byte {

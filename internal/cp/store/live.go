@@ -85,11 +85,11 @@ func (d *DB) AckContinuity(ctx context.Context, machineID string, pendingHash []
 }
 
 // RecordHello records the machine's hello: its engine was connected at now
-// and runs engineVersion (the hello's agent_version, which the wire contract
+// and runs engineVersion (the hello's engine_version, which the wire contract
 // checked: printable ASCII, 1 to 64 bytes). The version is display text for
 // the dashboard, never acted on (ADR-0005 implementation notes, T).
 func (d *DB) RecordHello(ctx context.Context, machineID, engineVersion string, now time.Time) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ?, agent_version = ? WHERE id = ?`,
+	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ?, engine_version = ? WHERE id = ?`,
 		unix(now), engineVersion, machineID)
 	return err
 }
