@@ -108,6 +108,10 @@ lifetime before `max-allocate-lifetime` caps it.
   enables neither. (The `no-tlsv1`, `no-tlsv1_1` and `no-dtls` options of older templates no longer
   exist: coturn only warns `Bad configuration format` about them. The harness's `TestCoturn` fails
   on that warning, on a deprecated option, and on a version other than the pinned one.)
+- TLS 1.2 is off too (`no-tlsv1_2`: TLS 1.3 only; ADR-0006 §4.4, amended 2026-12-03): browsers'
+  WebRTC stacks and the engine all speak 1.3. The key exchange groups are OpenSSL's defaults, which
+  from OpenSSL 3.5 (the pinned image's 3.5.7) put the post-quantum hybrid X25519MLKEM768 first. Do
+  not set `ec-curve-name`: it makes one classical curve the only group, and the hybrid is gone.
 - `static-auth-secret` sits in the configuration file. Keep it mode 0600, owned by the coturn user.
   Rotate it together with the control plane's secret, and restart coturn.
 

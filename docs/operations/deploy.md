@@ -374,6 +374,47 @@ quotas anyway.
 Credentials minted with the old secret before the restart stop working at once (coturn checks the
 key at each new allocation); the dashboard reconnects with new ones.
 
+### TLS: post-quantum key exchange and P-384 keys (2026-12-03)
+
+What the bundle sets (ADR-0006 §4.2-§4.4, amended 2026-12-03): nginx prefers the hybrid
+X25519MLKEM768, then P-384, then X25519 and P-256, and keeps TLS 1.2 for Route 53's HTTPS check;
+coturn's `turns:` is TLS 1.3 only, with OpenSSL's default groups (the hybrid first); both
+certificates get P-384 keys. To move a live pair of instances to it:
+
+1. **Deploy** the bundle at the new commit on each instance and run `sudo /opt/lem/deploy/bin/lem-up`.
+   nginx and coturn mount their configuration, so `lem-up` alone does not reload it. On the CP,
+   `sudo docker compose -p lem-cp restart nginx` (connections drop for a second; tabs reconnect);
+   on the TURN host, `sudo docker compose -p lem-turn restart coturn` (it ends every relayed
+   session; the dashboard reconnects). From then on: the hybrid and the group order on the CP, TLS
+   1.3 only on `turns:`. The certificates are still P-256.
+2. **The keys** change at the next issuance. lego does not re-issue for a key type change alone (it
+   renews when about a third of the lifetime is left, or when ARI says so), so either wait for that
+   renewal, or force one now on each instance:
+
+   ```sh
+   sudo /opt/lem/deploy/bin/lem-renew --renew-force   # must end "a new certificate (...)"
+   ```
+
+   It uses the existing ACME account (its key keeps its type; nothing changes in CAA, which binds the
+   account, not the key type) and the same CA, so ARI's `replaces` is accepted; not `--fresh`, which is
+   for a change of CA. One forced issuance per instance is far inside Let's Encrypt's limit of 5
+   certificates for the same names a week. nginx reloads (SIGHUP, WebSockets kept), coturn reloads its
+   certificate (SIGUSR2, sessions kept): no downtime.
+3. **Check** from the workstation (an OpenSSL 3.5 or later `openssl`, for the group names):
+
+   ```sh
+   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg 2>&1 | grep -e 'Negotiated TLS1.3 group' -e 'Server public key'
+   #   Server public key is 384 bit; Negotiated TLS1.3 group: X25519MLKEM768
+   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg -groups X25519:secp384r1 2>&1 | grep 'Peer Temp Key'
+   #   Peer Temp Key: ECDH, secp384r1, 384 bits   (a classical client: P-384, by HelloRetryRequest)
+   echo | openssl s_client -connect turn.lem.gg:443 -servername turn.lem.gg -tls1_2 2>&1 | grep -c 'BEGIN CERTIFICATE'   # 0: TLS 1.3 only
+   ```
+
+   and watch `lem-app-https` for the next few minutes: Route 53's checker speaks TLS 1.2 or older
+   (its documentation), and with a P-384 certificate a TLS 1.2 client must list P-384. If the check
+   turns red after the forced renewal and nothing else explains it, that is why: put `EC256` back in
+   `deploy/control/compose.yaml` and force a renewal again.
+
 ### The byte stop tripped
 
 The mail: the `lem-turn-tls` health check's alarm (coturn stopped, so TCP 443 refuses), often with
