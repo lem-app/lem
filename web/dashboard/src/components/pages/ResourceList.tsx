@@ -33,21 +33,24 @@ export function CardsLoading({ label, count = 3 }: { label: string; count?: numb
 }
 
 /** Cards as the list named `label`, the stopped ones folded under it
- * ("Stopped", the list "Stopped terminals"); placeholders while `loading`,
- * or `empty`. */
+ * ("Stopped", the list "Stopped terminals") unless `fold` is false (a
+ * search: every match in sight); placeholders while `loading`, or `empty`. */
 export function ResourceList({
   label,
   entries,
   loading,
   empty,
   emptyAction,
+  fold = true,
 }: {
   label: 'Apps' | 'Terminals';
   entries: InventoryEntry[];
   loading: boolean;
   empty: ReactNode;
   emptyAction?: ReactNode;
+  fold?: boolean;
 }) {
+  if (entries.length > 0 && !fold) return <ResourceGrid label={label} entries={entries} />;
   if (entries.length > 0) {
     const { live, stopped } = splitStopped(entries);
     return (

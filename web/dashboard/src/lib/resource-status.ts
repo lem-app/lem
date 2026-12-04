@@ -102,14 +102,15 @@ export function upFirst<T extends { machine: Pick<MachineSummary, 'status' | 'on
   return [...entries].sort((a, b) => Number(!machineUp(a.machine)) - Number(!machineUp(b.machine)));
 }
 
-/** Terminal states that are over: the terminal will not run again. */
-const ENDED: ReadonlySet<TerminalItem['state']> = new Set(['stopped', 'exited', 'lost', 'failed']);
+/** Terminal states that are over and folded away. A failed one is over too,
+ * but stays in sight. */
+const ENDED: ReadonlySet<TerminalItem['state']> = new Set(['stopped', 'exited', 'lost']);
 
-/** The item has stopped, by its own state: a terminal that stopped, exited,
- * was lost or failed, or an app not connected. Lists fold these under
- * "Stopped" (components/Collapsible.tsx). A terminal starting or stopping
- * has not stopped yet, and an item on an offline machine is judged by what
- * it last reported. */
+/** The item has stopped, by its own state: a terminal that stopped, exited
+ * or was lost, or an app not connected. Lists fold these under "Stopped"
+ * (components/Collapsible.tsx). A failed terminal is not folded (a failure
+ * stays in sight), a terminal starting or stopping has not stopped yet, and
+ * an item on an offline machine is judged by what it last reported. */
 export function stopped(item: InventoryItem): boolean {
   return 'state' in item ? ENDED.has(item.state) : !item.published;
 }

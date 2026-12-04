@@ -81,6 +81,9 @@ describe('the machine page', () => {
     });
     const terminals = within(await screen.findByRole('list', { name: 'Terminals' })).getAllByRole('listitem');
     expect(terminals.map((li) => li.querySelector('h3')?.textContent)).toEqual(['shell']);
+    // The section counts its main list; the fold counts its own.
+    expect(screen.getByRole('heading', { name: 'Terminals' }).parentElement?.textContent).toBe('Terminals1');
+    expect(screen.getByRole('heading', { name: 'Apps' }).parentElement?.textContent).toBe('Apps1');
     // Apps have none stopped: no fold there.
     const folds = screen.getAllByRole('button', { name: /^Stopped/ });
     expect(folds).toHaveLength(1);

@@ -97,10 +97,10 @@ describe('upFirst', () => {
 });
 
 describe('stopped', () => {
-  it('a terminal stopped, exited, lost or failed; an app not connected; nothing else', () => {
-    for (const state of ['stopped', 'exited', 'lost', 'failed'] as const)
+  it('a terminal stopped, exited or lost; an app not connected; nothing else, a failed one neither', () => {
+    for (const state of ['stopped', 'exited', 'lost'] as const)
       expect(stopped(terminal('t', 't', { state }))).toBe(true);
-    for (const state of ['starting', 'running', 'stopping'] as const)
+    for (const state of ['starting', 'running', 'stopping', 'failed'] as const)
       expect(stopped(terminal('t', 't', { state }))).toBe(false);
     expect(stopped(app('a', 'a', 1, { published: false }))).toBe(true);
     for (const reachability of ['reachable', 'unreachable', 'foreign_listener'] as const)

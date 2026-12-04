@@ -116,12 +116,15 @@ What is no longer live is folded under the rest, in a part closed by default: re
 under `Removed` (the list "Removed machines"; with no other machine, "All your machines were
 removed." above it), and stopped terminals and apps under `Stopped` (the list "Stopped terminals"
 or "Stopped apps") wherever cards are listed: Home, Apps, Terminals, a machine's page. Stopped is
-the item's own state, whatever its machine's: a terminal stopped, exited, lost or failed, or an
-app not connected; a terminal starting or stopping is not. The fold is a button with its count
-and `aria-expanded`; nothing is shown when it would be empty. Whether a fold is open is this
-browser's, per user and per fold (§4, "The rail"): opening `Stopped` opens it in every list.
-Continue working takes terminals not stopped first. The workspace rail and the `add` picker list
-only what can be opened, so they have nothing to fold; search lists everything.
+the item's own state, whatever its machine's: a terminal stopped, exited or lost, or an app not
+connected. A failed terminal stays in the main list, so a failure is never out of sight; a
+terminal starting or stopping is not stopped yet. The fold is a button with its count and
+`aria-expanded`; nothing is shown when it would be empty. A section's count (beside its title)
+counts its main list only. While a search is typed on Apps or Terminals there is no fold: every
+match is in the main list, stopped or not. Whether a fold is open is this browser's, per user and
+per fold (§4, "The rail"): opening `Stopped` opens it in every list. Continue working takes
+terminals not stopped first. The workspace rail and the `add` picker list only what can be
+opened, so they have nothing to fold; the search dialog lists everything.
 
 ## 3. Dialogs
 
