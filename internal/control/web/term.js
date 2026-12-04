@@ -37,9 +37,28 @@
  * keydown, so the browser never pasted; off a Mac this file hands Ctrl+V to
  * the browser instead (as Windows Terminal does; vim's visual block is then
  * Ctrl+Q). Ctrl+Shift+V, Shift+Insert, Cmd+V on a Mac and the context menu
- * were the browser's already. Ctrl+C is ^C, except off a Mac while text is
- * selected: then it copies the selection and clears it, so the next Ctrl+C
- * interrupts (Windows Terminal's rule). Cmd+C copies on a Mac.
+ * were the browser's already. Copy is this file's (copySelection), not the
+ * browser's shortcut: Cmd+C on a Mac, and elsewhere Ctrl+Shift+C (never ^C)
+ * and, while text is selected, Ctrl+C and Ctrl+Insert. Ctrl+C then clears the
+ * selection, so the next Ctrl+C interrupts (Windows Terminal's rule). The copy
+ * runs in the key's own handler (a user gesture): document.execCommand('copy')
+ * fires the copy event, which this file fills with the selection; where no
+ * copy event fires, navigator.clipboard.writeText (the frame's allow is
+ * clipboard-write; never clipboard-read). Cmd+C had been left to the
+ * browser's own copy command, which then had to find xterm's selection
+ * through a copy event on an empty textarea, and Ctrl+Shift+C did nothing.
+ * Over a program that tracks the mouse (herdr, vim with mouse=a) a drag is
+ * the program's; Shift-drag selects off a Mac and Option-drag on one
+ * (macOptionClickForcesSelection: with xterm's default a Mac had no way to
+ * select over such a program at all). The context menu's Copy is the
+ * browser's, through the same copy event.
+ *
+ * Touch selection. A long press (LONG_PRESS ms, still) selects the word under
+ * the finger, and moving on without lifting extends it; once lifted, a bar
+ * with Copy shows over it, with a handle at each end to drag. Copy copies
+ * (copySelection, on the tap: a user gesture) and clears; a tap anywhere else
+ * on the terminal clears without typing or raising the keyboard. Android's
+ * long-press contextmenu is cancelled while a selection is being made.
  *
  * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
@@ -79,7 +98,7 @@
  * Touch scroll. One finger dragged up or down scrolls what is under it, one
  * wheel step per row of travel, with momentum after a flick (Termius'
  * behaviour); a sideways drag does nothing, and a tap still focuses (and
- * raises the keyboard) and a long press is the browser's. Each step is:
+ * raises the keyboard) and a long press selects (above). Each step is:
  *   - while the program tracks the mouse, a synthetic WheelEvent at the
  *     finger, so xterm encodes the wheel report (button 64 or 65) in the
  *     program's protocol at the cell under the finger. tmux, with its mouse
@@ -89,12 +108,20 @@
  *     and a wheel there would be cursor keys (shell history), so the step
  *     goes to the engine as a scroll (tag 5), and tmux scrolls the pane's own
  *     history in copy mode (or sends a full-screen program cursor keys).
- *     Steps are sent at most every 50 ms; typed input first returns tmux to
+ *     One scroll is in flight at a time: the first step goes at once, and
+ *     the steps made meanwhile go, summed, when the engine's output (tmux's
+ *     redraw) arrives, or SCROLL_WAIT ms after if none does (the top of the
+ *     history redraws nothing). So a drag costs one round trip per redraw,
+ *     not one per row or per fixed tick. Typed input first returns tmux to
  *     the live screen (a scroll of 0), as xterm's scrollOnUserInput would.
+ *     An engine that takes tag 5 says so in its SYN reply ({"scroll":true});
+ *     on one that does not (v0.1.3 and older) such a drag sends nothing and
+ *     the frame says what it needs (a note over the terminal).
  * A mouse wheel on the desktop is untouched: xterm's, as before.
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
+ *        reply: {"scroll":true} where the engine takes tag 5, else empty
  *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)
  *              | 5 scroll (lines i16 LE: > 0 back into history, 0 live)][bytes]
  *        in:  [1 stdout | 2 stderr][bytes]
@@ -127,16 +154,63 @@ export function cleanPaste(text) {
 }
 
 /**
- * What a key event is to the clipboard, off a Mac: 'paste' (Ctrl+V) and
- * 'copy' (Ctrl+C with a selection) are left to the browser, which fires the
- * paste or copy event; anything else (null) is xterm's. keyCode, as xterm and
- * the browser's own shortcuts use it, so the layout's V is the V.
+ * What a key event is to the clipboard: 'paste' (left to the browser, which
+ * fires the paste event), 'copy' (copySelection), or null (xterm's). On a
+ * Mac, Cmd+C with a selection copies (Cmd+V is the browser's; Ctrl+C and
+ * Ctrl+V stay ^C and ^V). Elsewhere Ctrl+V pastes, Ctrl+Shift+C copies
+ * whether or not anything is selected (it is never ^C), and Ctrl+C and
+ * Ctrl+Insert copy while text is selected. keyCode, as xterm and the
+ * browser's own shortcuts use it, so the layout's V is the V.
  */
 export function clipboardKey(e, { mac, selection }) {
-    if (mac || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return null;
+    if (e.altKey) return null;
+    if (mac) return e.metaKey && !e.ctrlKey && !e.shiftKey && e.keyCode === 67 && selection ? 'copy' : null;
+    if (!e.ctrlKey || e.metaKey) return null;
+    if (e.shiftKey) return e.keyCode === 67 ? 'copy' : null;
     if (e.keyCode === 86) return 'paste';
-    if (e.keyCode === 67 && selection) return 'copy';
-    return null;
+    return (e.keyCode === 67 || e.keyCode === 45) && selection ? 'copy' : null;
+}
+
+/** A terminal's SYN reply: whether its engine takes tag 5 ({"scroll":true}). */
+export function synScroll(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.scroll === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * The word at col, as [first, last] cells: a run of cells that are not
+ * blank. cell(x) is [chars, width] (xterm's: a wide character's second cell
+ * is ['', 0], and belongs to it). A blank cell is a word of its own.
+ */
+export function wordAt(cell, cols, col) {
+    const solid = (x) => {
+        const [c, w] = cell(x);
+        return w === 0 || c.trim() !== '';
+    };
+    if (!solid(col)) return [col, col];
+    let a = col;
+    let b = col;
+    while (a > 0 && solid(a - 1)) a--;
+    while (b < cols - 1 && solid(b + 1)) b++;
+    return [a, b];
+}
+
+/** Whether cell p ([col, row]) comes before cell q. */
+export function before(p, q) {
+    return p[1] < q[1] || (p[1] === q[1] && p[0] < q[0]);
+}
+
+/**
+ * xterm's select(col, row, length) for the cells from a to b inclusive
+ * ([col, row] each, in either order), cols columns a row.
+ */
+export function selectRange(a, b, cols) {
+    const [s, e] = before(b, a) ? [b, a] : [a, b];
+    return { col: s[0], row: s[1], length: (e[1] - s[1]) * cols + e[0] - s[0] + 1 };
 }
 
 /**
@@ -224,6 +298,12 @@ export function dragSteps(carry, dy, row) {
 /** Momentum after a flick: velocity in px/ms decays by FRICTION per ms. */
 export const MOMENTUM = Object.freeze({ friction: 0.995, min: 0.05, start: 0.3, window: 100 });
 
+/** A still finger this long, in ms, starts a selection (iOS's and Android's long press is about 500). */
+export const LONG_PRESS = 450;
+
+/** How long, in ms, a scroll the engine has not answered holds the next one. */
+export const SCROLL_WAIT = 150;
+
 /** One frame of momentum: the travel over dt ms and the velocity after it. */
 export function momentum(v, dt) {
     const k = Math.pow(MOMENTUM.friction, dt);
@@ -279,6 +359,9 @@ function main() {
         fontSize: chosen ?? FONT.desktop,
         scrollback: 5000,
         convertEol: false,
+        // Option-drag selects over a program that tracks the mouse, as
+        // Shift-drag does off a Mac (header comment).
+        macOptionClickForcesSelection: true,
         windowOptions: {
             restoreWin: false, minimizeWin: false, setWinPosition: false, setWinSizePixels: false,
             raiseWin: false, lowerWin: false, refreshWin: false, setWinSizeChars: false,
@@ -336,11 +419,47 @@ function main() {
             return false;
         }
         const k = clipboardKey(e, { mac, selection: term.hasSelection() });
-        if (k === 'copy' && e.type === 'keydown') setTimeout(() => term.clearSelection(), 0);
+        if (k === 'copy') {
+            if (e.type === 'keydown') {
+                e.preventDefault();
+                copySelection();
+                // Ctrl+C: the next one interrupts.
+                if (!mac && e.keyCode === 67 && !e.shiftKey) term.clearSelection();
+            }
+            return false;
+        }
         // false: xterm neither handles nor cancels the key, so the browser
-        // pastes or copies, through the listeners below and xterm's own.
+        // pastes, through the listener below.
         return k === null;
     });
+
+    // Copy: the selection, on a user gesture only (a key above, the bar's
+    // Copy, the context menu's Copy). copying is the text a copy this file
+    // started writes, and copied whether the copy event came.
+    let copying = null;
+    let copied = false;
+    document.addEventListener('copy', (e) => {
+        const text = copying ?? (term.hasSelection() ? term.getSelection() : null);
+        if (text === null || !e.clipboardData) return;
+        e.clipboardData.setData('text/plain', text);
+        e.preventDefault();
+        e.stopImmediatePropagation();   // xterm's own would write it again
+        copied = copying !== null;
+    }, true);
+    function copySelection() {
+        const text = term.getSelection();
+        if (text === '') return false;
+        copying = text;
+        copied = false;
+        try {
+            document.execCommand('copy');
+        } catch (e) {
+            // Refused: the fallback below.
+        }
+        copying = null;
+        if (!copied) navigator.clipboard?.writeText(text).catch(() => {});
+        return true;
+    }
 
     // Paste: taken before xterm sees it, ESC removed, then pasted by xterm,
     // which adds the bracket when the shell asked for bracketed paste.
@@ -381,24 +500,50 @@ function main() {
         send(TAG_RESIZE, b);
     });
 
-    // Touch scroll's steps (header comment). To tmux: summed, sent at most
-    // every 50 ms; scrolledBack is how far back this frame has taken it.
+    // A line over the terminal for a few seconds (what a drag needs, that a
+    // copy happened).
+    const note = document.createElement('div');
+    note.className = 'lem-note';
+    note.hidden = true;
+    document.body.append(note);
+    let noteTimer = 0;
+    const say = (text) => {
+        note.textContent = text;
+        note.hidden = false;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
+    };
+
+    // Touch scroll's steps (header comment). To tmux: summed, one scroll in
+    // flight (scrollWait, its timer, until the engine's output answers it);
+    // scrolledBack is how far back this frame has taken it. canScroll: the
+    // engine said it takes tag 5.
+    let canScroll = false;
     let tmuxLines = 0;
-    let tmuxTimer = 0;
+    let scrollWait = 0;
     let scrolledBack = 0;
     const flushTmux = () => {
-        tmuxTimer = 0;
-        if (tmuxLines === 0) return;
+        if (scrollWait !== 0 || tmuxLines === 0) return;
         const n = tmuxLines;
         tmuxLines = 0;
         scrolledBack = Math.max(0, scrolledBack + n);
         send(TAG_SCROLL, scrollPayload(n));
+        scrollWait = setTimeout(scrollAnswered, SCROLL_WAIT);
     };
+    function scrollAnswered() {
+        clearTimeout(scrollWait);
+        scrollWait = 0;
+        flushTmux();
+    }
     const step = (steps, x, y) => {
         if (steps === 0) return;
         if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux') {
+            if (!canScroll) {
+                if (stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine.');
+                return;
+            }
             tmuxLines += steps;
-            if (tmuxTimer === 0) tmuxTimer = setTimeout(flushTmux, 50);
+            flushTmux();
             return;
         }
         // xterm's wheel handling, at the finger: a report in the program's
@@ -421,8 +566,8 @@ function main() {
     // sent to tmux, and the glide goes on.)
     function live() {
         if (scrolledBack === 0 && tmuxLines === 0) return;
-        clearTimeout(tmuxTimer);
-        tmuxTimer = 0;
+        clearTimeout(scrollWait);
+        scrollWait = 0;
         tmuxLines = 0;
         scrolledBack = 0;
         stopGlide();
@@ -450,9 +595,136 @@ function main() {
         glide = requestAnimationFrame(frame);
     };
 
-    // The gesture: null, or pending (under the slop: a tap or a long press,
-    // the browser's), drag, ignore (sideways), pinch, or done (a pinch's
-    // last finger still down).
+    // Touch selection (header comment). sel is its ends, [col, row] in the
+    // buffer, in order, while one made by touch is shown; null otherwise.
+    let sel = null;
+    const screenBox = () => term.element.querySelector('.xterm-screen').getBoundingClientRect();
+    const cellAt = (x, y) => {
+        const r = screenBox();
+        const col = Math.min(term.cols - 1, Math.max(0, Math.floor((x - r.left) * term.cols / r.width)));
+        const row = Math.min(term.rows - 1, Math.max(0, Math.floor((y - r.top) * term.rows / r.height)));
+        return [col, row + term.buffer.active.viewportY];
+    };
+    const wordCells = (p) => {
+        const line = term.buffer.active.getLine(p[1]);
+        if (line === undefined) return [p, p];
+        const [a, b] = wordAt((x) => {
+            const c = line.getCell(x);
+            return c === undefined ? [' ', 1] : [c.getChars(), c.getWidth()];
+        }, term.cols, p[0]);
+        return [[a, p[1]], [b, p[1]]];
+    };
+    const bar = document.createElement('div');
+    bar.className = 'lem-selbar';
+    bar.hidden = true;
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.textContent = 'Copy';
+    bar.append(copyButton);
+    const handles = [0, 1].map(() => {
+        const h = document.createElement('div');
+        h.className = 'lem-handle';
+        h.hidden = true;
+        return h;
+    });
+    document.body.append(bar, ...handles);
+    const select = (a, b) => {
+        sel = before(b, a) ? [b, a] : [a, b];
+        const r = selectRange(sel[0], sel[1], term.cols);
+        term.select(r.col, r.row, r.length);
+    };
+    const hideSel = () => {
+        sel = null;
+        bar.hidden = true;
+        for (const h of handles) h.hidden = true;
+    };
+    // The handles under the selection's ends, and the bar (withBar) above it,
+    // or below it where there is no room above.
+    const showSel = (withBar = true) => {
+        if (sel === null || !term.hasSelection()) {
+            hideSel();
+            return;
+        }
+        const r = screenBox();
+        const cw = r.width / term.cols;
+        const ch = r.height / term.rows;
+        const top = term.buffer.active.viewportY;
+        const [s, e] = sel;
+        const place = (h, x, row) => {
+            h.hidden = row < top || row >= top + term.rows;
+            h.style.left = `${x}px`;
+            h.style.top = `${r.top + (row - top + 1) * ch}px`;
+        };
+        place(handles[0], r.left + s[0] * cw, s[1]);
+        place(handles[1], r.left + (e[0] + 1) * cw, e[1]);
+        bar.hidden = !withBar;
+        if (!withBar) return;
+        const bw = bar.offsetWidth;
+        const bh = bar.offsetHeight;
+        const above = r.top + (s[1] - top) * ch - bh - 8;
+        const below = r.top + (e[1] - top + 1) * ch + 32;   // under the handles
+        const mid = r.left + (s[1] === e[1] ? (s[0] + e[0] + 1) / 2 : term.cols / 2) * cw;
+        bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, mid - bw / 2))}px`;
+        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(below, innerHeight - bh - 4))}px`;
+    };
+    term.onSelectionChange(() => {
+        if (sel !== null && !term.hasSelection()) hideSel();
+    });
+    term.onScroll(() => {
+        if (sel !== null) showSel(!bar.hidden);
+    });
+    term.onResize(() => {
+        if (sel === null) return;
+        term.clearSelection();
+        hideSel();
+    });
+    // The bar takes no focus (the keyboard stays as it was); Copy is a tap.
+    bar.addEventListener('mousedown', (e) => e.preventDefault());
+    copyButton.addEventListener('click', () => {
+        if (copySelection()) say('Copied');
+        term.clearSelection();
+        hideSel();
+    });
+    // A handle moves its end; the other end stays where it was.
+    handles.forEach((h, i) => {
+        let fixed = null;
+        h.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sel === null) return;
+            fixed = sel[1 - i];
+            bar.hidden = true;
+        }, { passive: false });
+        h.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sel === null || fixed === null) return;
+            // The handle hangs under its cell, so the finger is a row low.
+            const t = e.touches[0];
+            select(fixed, cellAt(t.clientX, t.clientY - rowHeight()));
+            showSel(false);
+        }, { passive: false });
+        const end = (e) => {
+            e.preventDefault();
+            fixed = null;
+            showSel();
+        };
+        h.addEventListener('touchend', end);
+        h.addEventListener('touchcancel', end);
+    });
+    // A long press: the word under the finger, extended as it moves on.
+    const startSelect = (g) => {
+        clearTimeout(g.timer);
+        g.kind = 'select';
+        stopGlide();
+        g.word = wordCells(cellAt(g.x0, g.y0));
+        select(g.word[0], g.word[1]);
+        showSel(false);
+    };
+
+    // The gesture: null, or pending (under the slop: a tap, or a long press
+    // until LONG_PRESS), select (a long press), drag, ignore (sideways),
+    // pinch, or done (a pinch's last finger still down).
     let gesture = null;
     const spread = (ts) => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
     const endPinch = () => {
@@ -471,19 +743,47 @@ function main() {
     // has differed between engines.
     // Capture, on the container: ahead of xterm's own touch handling (which
     // scrolls only its scrollback, and nothing while the mouse is tracked).
+    // A touch's later events go to the node it started on even once xterm has
+    // redrawn that node away (a row's text is replaced on every redraw: a
+    // scroll, a selection, the cursor), and from outside the document they
+    // reach no ancestor: so that node gets the listeners too, and each event
+    // is handled once (seen).
+    const seen = new WeakSet();
+    const once = (fn) => (e) => {
+        if (seen.has(e)) return;
+        seen.add(e);
+        fn(e);
+    };
     el.addEventListener('touchstart', (e) => {
+        const n = e.target;
+        if (n !== el && n instanceof Node) {
+            // The same listener twice on one node is one listener.
+            n.addEventListener('touchmove', touchMove, { passive: false });
+            n.addEventListener('touchend', touchEnd);
+            n.addEventListener('touchcancel', touchEnd);
+        }
         stopGlide();
         if (e.touches.length >= 2) {
-            if (gesture?.kind !== 'pinch') gesture = { kind: 'pinch', d0: spread(e.touches), s0: term.options.fontSize };
+            if (gesture?.kind !== 'pinch') {
+                clearTimeout(gesture?.timer);
+                gesture = { kind: 'pinch', d0: spread(e.touches), s0: term.options.fontSize };
+            }
             e.preventDefault();   // the page's zoom, and mouse events
             return;
         }
         if (gesture !== null) return;
         const t = e.touches[0];
         carry = 0;
-        gesture = { kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]] };
+        const g = {
+            kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]],
+            hadSel: sel !== null, timer: 0,
+        };
+        g.timer = setTimeout(() => {
+            if (gesture === g && g.kind === 'pending') startSelect(g);
+        }, LONG_PRESS);
+        gesture = g;
     }, { capture: true, passive: false });
-    el.addEventListener('touchmove', (e) => {
+    const touchMove = once((e) => {
         e.stopPropagation();
         if (gesture === null) return;
         if (gesture.kind === 'pinch') {
@@ -494,10 +794,25 @@ function main() {
             return;
         }
         const t = e.touches[0];
+        if (gesture.kind === 'select') {
+            e.preventDefault();
+            const p = cellAt(t.clientX, t.clientY);
+            const [a, b] = gesture.word;
+            select(before(p, a) ? p : a, before(b, p) ? p : b);
+            showSel(false);
+            return;
+        }
         if (gesture.kind === 'pending') {
             const axis = gestureAxis(t.clientX - gesture.x0, t.clientY - gesture.y0);
             if (axis === null) return;
+            clearTimeout(gesture.timer);
             gesture.kind = axis === 'y' ? 'drag' : 'ignore';
+            // A scroll moves the text under a selection, which would then
+            // name other text: it goes.
+            if (gesture.kind === 'drag' && sel !== null) {
+                term.clearSelection();
+                hideSel();
+            }
         }
         if (gesture.kind !== 'drag') return;
         e.preventDefault();
@@ -506,8 +821,8 @@ function main() {
         gesture.samples.push([performance.now(), t.clientY]);
         if (gesture.samples.length > 32) gesture.samples.shift();
         travel(dy, t.clientX, t.clientY);
-    }, { capture: true, passive: false });
-    const touchEnd = (e) => {
+    });
+    const touchEnd = once((e) => {
         if (gesture === null) return;
         if (gesture.kind === 'pinch') {
             if (e.touches.length >= 2) return;
@@ -516,15 +831,38 @@ function main() {
             return;
         }
         if (e.touches.length > 0) return;
+        clearTimeout(gesture.timer);
+        // A selection made, or one dismissed by a tap: no click follows (no
+        // keyboard, nothing to xterm).
+        if (gesture.kind === 'select' || (gesture.kind === 'pending' && gesture.hadSel && e.type === 'touchend')) {
+            if (e.cancelable) e.preventDefault();
+            if (gesture.kind === 'select') {
+                showSel();
+            } else {
+                term.clearSelection();
+                hideSel();
+            }
+            gesture = null;
+            return;
+        }
         if (gesture.kind === 'drag' && e.type === 'touchend') {
             const t = e.changedTouches[0];
             const v = releaseVelocity(gesture.samples, performance.now());
             if (Math.abs(v) >= MOMENTUM.start) startGlide(v, t.clientX, t.clientY);
         }
         gesture = null;
-    };
+    });
+    el.addEventListener('touchmove', touchMove, { capture: true, passive: false });
     el.addEventListener('touchend', touchEnd, { capture: true });
     el.addEventListener('touchcancel', touchEnd, { capture: true });
+    // A long press's own contextmenu (Android's): the selection, not the
+    // browser's menu, nor xterm's right-click handling.
+    el.addEventListener('contextmenu', (e) => {
+        if (gesture === null || (gesture.kind !== 'pending' && gesture.kind !== 'select')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (gesture.kind === 'pending') startSelect(gesture);
+    }, { capture: true });
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
 
@@ -552,6 +890,11 @@ function main() {
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
                 stream = { id, swsp };
+                canScroll = false;
+                clearTimeout(scrollWait);
+                scrollWait = 0;
+                tmuxLines = 0;
+                scrolledBack = 0;
                 swsp.openCredit(id);
                 swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: 'control', cols: term.cols, rows: term.rows,
@@ -562,9 +905,15 @@ function main() {
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, true);
-                if (f.flags & FLAG_SYN) return;
+                if (f.flags & FLAG_SYN) {
+                    canScroll = synScroll(f.payload);
+                    return;
+                }
                 const view = new Uint8Array(f.payload);
-                if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) term.write(view.subarray(1));
+                if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
+                    term.write(view.subarray(1));
+                    if (scrollWait !== 0) scrollAnswered();
+                }
                 if (f.flags & FLAG_FIN) {
                     stream.swsp.dropCredit(f.streamId);
                     stream = null;

@@ -31,7 +31,7 @@
 // nothing about the engine's own touch dispatch, page zoom or long press.
 
 import { expect, test, type CDPSession, type Frame, type Page } from '@playwright/test';
-import { RES, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -140,6 +140,7 @@ async function grid(f: Frame) {
 }
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
+const termB = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termB.id);
 
 /** termA's size as the host last heard it (the SYN's, or a later resize). */
 async function hostSize(t0: number): Promise<{ cols: number; rows: number }> {
@@ -296,6 +297,23 @@ test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback,
   expect(termA(await hostLog('scroll'), t), 'the normal screen is xterm\'s, not the engine\'s').toEqual([]);
 });
 
+// A touch's events go to the node it started on, and xterm replaces a row's
+// text on every redraw: from a node out of the document they reach no
+// ancestor, so the frame listens on that node too.
+test('a drag that starts on text, which the first redraw replaces, scrolls all the way', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'lines', 'line-200');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const third = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div')[2]?.textContent?.trim() ?? '');
+  expect(third).toMatch(/^line-\d+$/);
+  const from = await cellOf(f, third, 2);
+  const t = Date.now();
+  await finger.drag(from, { x: from.x, y: from.y + 15.5 * ch }, { steps: 20 });
+  await expect(f.locator('.xterm-rows'), 'the drag stopped at the first redraw').toContainText(`line-${200 - g.rows - 10}`);
+  expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
+});
+
 test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the engine to scroll; typing first returns to the live screen', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
@@ -307,9 +325,9 @@ test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the e
   const lines = async () => termA(await hostLog('scroll'), t).map((l) => Number(l.lines));
   await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(6);
   expect((await lines()).every((n) => n > 0)).toBe(true);
-  // Summed, at most one message per 50 ms: fewer than one per row where the
-  // touches come quickly (CDP; the synthetic ones each take a round trip).
-  if (browserName === 'chromium') expect((await lines()).length).toBeLessThan(6);
+  // One scroll in flight, summed: never more messages than rows (the 20-row
+  // test below measures how many).
+  expect((await lines()).length).toBeLessThanOrEqual(6);
   expect(JSON.stringify(await typedSince(t)), 'the drag sent cursor keys or a report').toBe('""');
 
   // Back down 2: the engine is told -2.
@@ -331,6 +349,165 @@ test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the e
   await page.keyboard.type('y');
   await expect.poll(() => typedSince(t)).toBe('y');
   expect(termA(await hostLog('scroll'), t)).toEqual([]);
+});
+
+/** The middle of the character `at` into the last row showing `text`, in frame coordinates. */
+async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
+  const p = await f.evaluate(
+    ({ t, at }) => {
+      const rows = [...document.querySelectorAll('.xterm-rows > div')];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        const c = (row?.textContent ?? '').indexOf(t);
+        if (row === undefined || c < 0) continue;
+        // The rendered character itself (a row's text stops at its last
+        // non-blank cell, so its length is not the width).
+        let n = c + at;
+        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+          const len = node.textContent?.length ?? 0;
+          if (n < len) {
+            const r = document.createRange();
+            r.setStart(node, n);
+            r.setEnd(node, n + 1);
+            const b = r.getBoundingClientRect();
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }
+          n -= len;
+        }
+      }
+      return null;
+    },
+    { t: text, at },
+  );
+  if (p === null) throw new Error(`no ${text} on the screen`);
+  return p;
+}
+
+/** What the frame has written to the clipboard (setData and writeText), from its first script. */
+async function spyCopies(page: Page): Promise<void> {
+  await page.context().addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      w.__copies.push(data);
+      set.call(this, type, data);
+    };
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip !== undefined) {
+      const write = clip.writeText.bind(clip);
+      clip.writeText = (t: string) => {
+        w.__copies.push(t);
+        return write(t);
+      };
+    }
+  });
+}
+
+const copies = (f: Frame) => f.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
+
+test.describe('touch selection', () => {
+  test.beforeEach(async ({ page, browserName, context }) => {
+    await spyCopies(page);
+    if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
+  });
+
+  test('a long press selects the word, moving on extends it, and Copy copies it; nothing types, nothing copies before the tap', async ({ page, browserName }) => {
+    const { f, finger } = await phoneShell(page, browserName);
+    await run(page, f, 'pick alpha-beta gamma', 'pick alpha-beta gamma');
+    const t = Date.now();
+    const word = await cellOf(f, 'alpha-beta', 3);
+    await finger.fire('start', [word]);
+    await page.waitForTimeout(700);
+    await finger.fire('end', [word]);
+    const bar = f.locator('.lem-selbar');
+    await expect(bar).toBeVisible();
+    await expect(f.locator('.lem-handle').first()).toBeVisible();
+    await expect(f.locator('.xterm-selection div').first(), 'no selection drawn').toBeVisible();
+    expect(await copies(f), '[secure] a long press copied without the Copy tap').toEqual([]);
+    await bar.getByRole('button', { name: 'Copy' }).click();
+    await expect(f.locator('.lem-note')).toHaveText('Copied');
+    await expect.poll(() => copies(f)).toEqual(['alpha-beta']);
+    await expect(bar).toBeHidden();
+    if (browserName === 'chromium') {
+      await page.locator('header').click({ position: { x: 300, y: 5 } });
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('alpha-beta');
+    }
+
+    // From "pick" on to the end of "gamma", without lifting.
+    const from = await cellOf(f, 'pick alpha', 1);
+    const to = await cellOf(f, 'gamma', 4);
+    await finger.fire('start', [from]);
+    await page.waitForTimeout(700);
+    for (let i = 1; i <= 6; i++) {
+      await finger.fire('move', [{ x: from.x + ((to.x - from.x) * i) / 6, y: from.y }]);
+      await page.waitForTimeout(16);
+    }
+    await finger.fire('end', [to]);
+    await bar.getByRole('button', { name: 'Copy' }).click();
+    await expect.poll(async () => (await copies(f)).at(-1)).toBe('pick alpha-beta gamma');
+    await page.waitForTimeout(300);
+    expect(JSON.stringify(await typedSince(t)), 'selecting or copying typed into the shell').toBe('""');
+  });
+
+  test('a tap while a selection shows clears it and types nothing; a long press over a program tracking the mouse still selects', async ({ page, browserName }) => {
+    const { f, finger } = await phoneShell(page, browserName);
+    await run(page, f, 'mouse', 'mouse on');
+    const t = Date.now();
+    const at = await cellOf(f, 'mouse on', 1);
+    await finger.fire('start', [at]);
+    await page.waitForTimeout(700);
+    await finger.fire('end', [at]);
+    await expect(f.locator('.lem-selbar')).toBeVisible();
+    const elsewhere = await cellOf(f, '$');
+    await finger.fire('start', [{ x: elsewhere.x + 40, y: elsewhere.y }]);
+    await finger.fire('end', [{ x: elsewhere.x + 40, y: elsewhere.y }]);
+    await expect(f.locator('.lem-selbar')).toBeHidden();
+    await expect(f.locator('.lem-handle').first()).toBeHidden();
+    await page.waitForTimeout(300);
+    expect(JSON.stringify(await typedSince(t)), 'the long press or the tap reached the program').toBe('""');
+    expect(await copies(f)).toEqual([]);
+  });
+});
+
+test('an engine from before tag 5 (an empty SYN reply): a drag at the prompt sends no scroll and says what it needs', async ({ page, browserName }) => {
+  await signIn(page);
+  await open(page, RES.termB);
+  const f = await resourceFrame(page, RES.termB);
+  await expect(f.locator('.xterm-rows')).toContainText('$');
+  const finger = await Finger.on(page, f, browserName);
+  await f.locator('.xterm').tap();
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 12.5 * ch });
+  await expect(f.locator('.lem-note')).toContainText('needs Lem Engine v0.1.4');
+  await page.waitForTimeout(300);
+  expect(termB(await hostLog('scroll'), t)).toEqual([]);
+  expect(JSON.stringify(termB(await hostLog('stdin'), t).map((l) => l.data).join('')), 'the drag typed something').toBe('""');
+});
+
+// Measured: how a drag reaches the engine. One scroll in flight; the next
+// goes when the engine's output answers (the fake host answers 20 ms after
+// each, as tmux's redraw would), summed.
+test('a 20-row drag in tmux\'s screen: the first scroll leaves at once, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 3.5 * ch + 20.5 * ch }, { steps: 20 });
+  const sent = async () => termA(await hostLog('scroll'), t);
+  await expect.poll(async () => (await sent()).reduce((a, l) => a + Number(l.lines), 0)).toBe(20);
+  const s = await sent();
+  test.info().annotations.push({ type: 'scroll-messages', description: JSON.stringify({ browserName, messages: s.length, firstAfterMs: Number(s[0]?.at) - t, lines: s.map((l) => l.lines) }) });
+  expect(s.length).toBeLessThanOrEqual(20);
+  expect(s.every((l) => Number(l.lines) > 0)).toBe(true);
 });
 
 // Not a test: before and after images for review (RT_SCREENS=1), into

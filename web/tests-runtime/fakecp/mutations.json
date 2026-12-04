@@ -128,6 +128,28 @@
       }
     ]
   },
+  "term-no-clipboard-read": {
+    "control": "ADR-0003 §9.1: the terminal frame may write the clipboard, never read it (its allow is clipboard-write alone)",
+    "spec": "the terminal frame cannot read the clipboard",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "terminal: \"clipboard-write\",",
+        "replace": "terminal: \"clipboard-read; clipboard-write\","
+      }
+    ]
+  },
+  "term-no-osc52": {
+    "control": "ADR-0003 §9.1: terminal output cannot write the clipboard (no OSC 52 handler)",
+    "spec": "the terminal frame cannot read the clipboard",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "term.loadAddon(fit);",
+        "replace": "term.loadAddon(fit); term.parser.registerOscHandler(52, (d) => { navigator.clipboard.writeText(atob(d.split(';')[1] ?? '')).catch(() => {}); return true; });"
+      }
+    ]
+  },
   "logout-first": {
     "control": "ADR-0003 §9.4 / O-15b: the logout is sent first, with keepalive",
     "spec": "O-15b",

@@ -473,7 +473,11 @@ the stream's order, as one tmux call on the session's active pane (`TerminalScro
 `copy-mode -e` and that many lines back (a pane already in a mode scrolls on), < 0 forward in copy
 mode only, 0 leaves copy mode (the frame sends it before typed input); a pane in its own alternate
 screen and in no mode gets Up or Down keys instead, as xterm sends for a wheel. The count is clamped
-to ±1000 and the target is the exact session. An engine without it ignores the tag. A program that
+to ±1000 and the target is the exact session. An engine without it ignores the tag; one with it
+says so in the terminal's SYN reply, `{"scroll":true}` (empty before; 2026-12-03), so the frame
+sends no drag into an engine that drops it, and says what it needs instead. The frame keeps one
+scroll in flight: the next, summed, goes when the engine's output (tmux's redraw) arrives, or
+150 ms after. A program that
 tracks the mouse gets the drag as wheel reports instead (tmux passes its tracking out and the reports
 in, mouse option off, measured on tmux 3.3a), with no engine involvement. The mouse option stays off:
 on, it would make a desktop drag tmux's selection (Shift-drag for the browser's) and the right-click

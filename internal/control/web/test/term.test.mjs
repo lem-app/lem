@@ -23,8 +23,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, MOMENTUM, autoFont, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps, gestureAxis, keyBytes,
-    menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, storedFont,
+    FONT, LONG_PRESS, MOMENTUM, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, selectRange,
+    storedFont, synScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -46,6 +47,63 @@ test('Ctrl+C copies only with a selection, off a Mac; otherwise it is ^C', () =>
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: false, selection: false }), null);
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: true, selection: true }), null);
     assert.equal(clipboardKey(key(67), { mac: false, selection: true }), null);
+    // Ctrl+Insert copies a selection too; with none it is xterm's.
+    assert.equal(clipboardKey(key(45, { ctrlKey: true }), { mac: false, selection: true }), 'copy');
+    assert.equal(clipboardKey(key(45, { ctrlKey: true }), { mac: false, selection: false }), null);
+});
+
+test('Ctrl+Shift+C always copies off a Mac, so it is never ^C', () => {
+    assert.equal(clipboardKey(key(67, { ctrlKey: true, shiftKey: true }), { mac: false, selection: true }), 'copy');
+    assert.equal(clipboardKey(key(67, { ctrlKey: true, shiftKey: true }), { mac: false, selection: false }), 'copy');
+    assert.equal(clipboardKey(key(67, { ctrlKey: true, shiftKey: true }), { mac: true, selection: true }), null);
+});
+
+test('Cmd+C copies a selection on a Mac; with none, and off a Mac, it is not this file\'s', () => {
+    assert.equal(clipboardKey(key(67, { metaKey: true }), { mac: true, selection: true }), 'copy');
+    assert.equal(clipboardKey(key(67, { metaKey: true }), { mac: true, selection: false }), null);
+    assert.equal(clipboardKey(key(67, { metaKey: true, shiftKey: true }), { mac: true, selection: true }), null);
+    assert.equal(clipboardKey(key(67, { metaKey: true, altKey: true }), { mac: true, selection: true }), null);
+    assert.equal(clipboardKey(key(67, { metaKey: true }), { mac: false, selection: true }), null);
+    // Cmd+V stays the browser's own paste, untouched.
+    assert.equal(clipboardKey(key(86, { metaKey: true }), { mac: true, selection: false }), null);
+});
+
+test('the SYN reply says scroll only as {"scroll":true}', () => {
+    const b = (s) => new TextEncoder().encode(s);
+    assert.equal(synScroll(b('{"scroll":true}')), true);
+    for (const s of ['', '{}', '{"scroll":1}', '{"scroll":"true"}', 'null', 'true', '{"scroll":true', '[true]']) {
+        assert.equal(synScroll(b(s)), false, s);
+    }
+    assert.equal(synScroll(new Uint8Array(0)), false);
+});
+
+test('a long press takes the run of non-blank cells under it; a blank cell is its own', () => {
+    const line = (s) => (x) => (x < s.length ? [s[x] === '_' ? '' : s[x], s[x] === '_' ? 0 : 1] : ['', 1]);
+    const l = line('$ ls -la /tmp  x');
+    assert.deepEqual(wordAt(l, 16, 3), [2, 3]);
+    assert.deepEqual(wordAt(l, 16, 9), [9, 12]);
+    assert.deepEqual(wordAt(l, 16, 0), [0, 0]);
+    assert.deepEqual(wordAt(l, 16, 13), [13, 13]);
+    assert.deepEqual(wordAt(l, 16, 15), [15, 15]);
+    // A wide character's second cell ('', width 0) is part of its word.
+    const w = line('a 漢_字_b c');
+    assert.deepEqual(wordAt(w, 10, 3), [2, 6]);
+    assert.deepEqual(wordAt(w, 10, 2), [2, 6]);
+});
+
+test('a selection is the cells between its ends, in either order, across rows', () => {
+    assert.deepEqual(selectRange([2, 5], [4, 5], 80), { col: 2, row: 5, length: 3 });
+    assert.deepEqual(selectRange([4, 5], [2, 5], 80), { col: 2, row: 5, length: 3 });
+    assert.deepEqual(selectRange([70, 5], [9, 6], 80), { col: 70, row: 5, length: 20 });
+    assert.deepEqual(selectRange([9, 6], [70, 5], 80), { col: 70, row: 5, length: 20 });
+    assert.equal(before([79, 5], [0, 6]), true);
+    assert.equal(before([0, 6], [79, 5]), false);
+    assert.equal(before([3, 6], [3, 6]), false);
+});
+
+test('a long press is LONG_PRESS ms; an unanswered scroll holds the next for SCROLL_WAIT ms', () => {
+    assert.ok(LONG_PRESS >= 300 && LONG_PRESS <= 600);
+    assert.ok(SCROLL_WAIT >= 50 && SCROLL_WAIT <= 300);
 });
 
 test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xterm', () => {

@@ -219,6 +219,12 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if payload[0] == 5 && len(payload) == 3 { // scroll: lines i16 LE
 		logbook.add("scroll", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"lines": int(int16(uint16(payload[1]) | uint16(payload[2])<<8))})
+		// tmux's redraw, as the page sees it: output after the scroll
+		// (cursor saved and restored, so nothing shows). An engine from
+		// before tag 5 (m_beta's) ignores the tag.
+		if s.c.m.id == "m_alpha" {
+			time.AfterFunc(20*time.Millisecond, func() { s.termWrite(id, "\x1b7\x1b8") })
+		}
 		return
 	}
 	if payload[0] != 0 { // signals
