@@ -671,7 +671,7 @@ check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3
 check "legacy: exactly one engine process" test "$(pgrep -c -u "$UIDN" -f ' (agent|engine) run$')" = 1
 check "legacy: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
 check "legacy: the shell and the terminal server survived" lalive
-check "legacy: install.json no longer names lem-agent.service" bash -c "! grep -q 'lem-agent.service\"' $LIB/install.json"
+check "legacy: install.json no longer names $UNITS/lem-agent.service (0.0.3's own template stays with it)" bash -c "! grep -qF '\"$UNITS/lem-agent.service\"' $LIB/install.json"
 check "legacy: the old marker name is not left" test ! -e "$LIB/agent-stopped-itself"
 
 # Not a rollback target: its units carry the old names.
