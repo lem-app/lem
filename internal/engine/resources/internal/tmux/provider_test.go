@@ -559,12 +559,6 @@ func TestAttachCommand(t *testing.T) {
 	if strings.Join(cmd.Env, " ") != "TERM=xterm-256color HOME=/h PATH=/p LANG=C.UTF-8 LC_CTYPE=C.UTF-8" {
 		t.Fatalf("env %v", cmd.Env)
 	}
-	// A program's OSC 52 reaches the attached client (the frame decides
-	// whether it writes anything): set on the running server at attach, so
-	// an engine update needs no terminal server restart.
-	if got := s.Must(t, "show-options", "-s", "-v", "set-clipboard"); got != "on" {
-		t.Fatalf("set-clipboard %q after attach", got)
-	}
 	if _, err := p.Attach(context.Background(), id, provider.AttachView); resource.CodeOf(err) != resource.ErrUnsupported {
 		t.Fatalf("view: %v", err)
 	}

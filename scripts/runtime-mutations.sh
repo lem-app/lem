@@ -54,7 +54,7 @@ for name in "${names[@]}"; do
   env "${env_engines[@]}" RT_MUTATE="$name" RT_OUT="$REPO_ROOT/web/tests-runtime/out/mutation-$name" \
     scripts/runtime-e2e.sh --project="$project" -g "$spec" >"$out" 2>&1
   rc=$?
-  if [ "$rc" -ne 0 ] && grep -q '\[secure\]' "$out" && grep -q "MUTATION ACTIVE: $name\|mutations: $name" "$out"; then
+  if [ "$rc" -ne 0 ] && grep -qE 'Error: \[secure\]' "$out" && grep -q "MUTATION ACTIVE: $name\|mutations: $name" "$out"; then
     echo "killed   $name  ($spec)"
   else
     echo "SURVIVED $name  ($spec) rc=$rc"

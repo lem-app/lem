@@ -18,9 +18,11 @@ package resources
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -102,31 +104,69 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	}
 }
 
-// A program's OSC 52 (herdr's copy on select, neovim's "+y) reaches the
-// attached client, as tmux sends it to its own terminal: the frame decides
-// whether it writes the device's clipboard (term.js).
-func TestTerminalProgramCopy(t *testing.T) {
+// SECURE: a program's OSC 52 query is never answered with what another
+// terminal copied. tmux answers a query itself, from its newest paste
+// buffer, when set-clipboard is on (server-wide), and a program's OSC 52
+// then makes one; measured on 3.2a, 3.3a and 3.5a, a hook deleting the
+// buffer still loses the race to a pane that floods queries. So Lem's tmux
+// keeps set-clipboard off, as tmux.conf sets it and attaching leaves it:
+// terminal A copies, terminal B (another session on the server, as the
+// far end of an ssh would) queries, and the reply carries no text. The
+// same query with the option on reads A's copy: the probe sees a leak.
+func TestTerminalCopyQueryUnanswered(t *testing.T) {
 	e := newEnv(t)
-	id := e.createTerminal("t")
-	s, _ := e.attach(id)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, id, 1, 3*time.Second)
-	if _, err := s.Write([]byte(`printf '\033]52;c;%s\007' aGVsbG8=` + "\r")); err != nil {
-		t.Fatal(err)
-	}
-	// tmux 3.3a sends no selection target (the frame takes that as the
-	// clipboard); later versions pass the program's on.
-	if !tmuxtest.Eventually(3*time.Second, func() bool {
-		return out.has("\x1b]52;;aGVsbG8=\x07") || out.has("\x1b]52;c;aGVsbG8=\x07")
-	}) {
-		out.mu.Lock()
-		got := out.buf.String()
-		out.mu.Unlock()
-		if i := strings.Index(got, "aGVsbG8="); i >= 0 {
-			got = got[max(0, i-40):]
+	a := e.createTerminal("a")
+	b := e.createTerminal("b")
+	sa, _ := e.attach(a)
+	defer sa.Close()
+	sb, _ := e.attach(b)
+	defer sb.Close()
+	outA, outB := collect(sa), collect(sb)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitClients(t, e, b, 1, 3*time.Second)
+	query := func(mark string) string {
+		t.Helper()
+		// "secret-copy" in base64, copied in A; then B asks and shows,
+		// base64 between the marks, whatever came back within 2 s (raw, so
+		// a reply is read as it comes; POSIX tools, whatever the shell).
+		if _, err := sa.Write([]byte(`printf '\033]52;c;%s\007' c2VjcmV0LWNvcHk=; echo copied-` + mark + `-$((6*7))` + "\r")); err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("the program's OSC 52 did not reach the attached client: %q", got)
+		if !tmuxtest.Eventually(3*time.Second, func() bool { return outA.has("copied-" + mark + "-42") }) {
+			t.Fatal("terminal A did not copy")
+		}
+		cmd := `stty raw -echo; printf '\033]52;c;?\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\n'); stty sane; echo "` + mark + `[$r]"` + "\r"
+		if _, err := sb.Write([]byte(cmd)); err != nil {
+			t.Fatal(err)
+		}
+		re := regexp.MustCompile(mark + `\[([A-Za-z0-9+/=]*)\]`)
+		var got string
+		if !tmuxtest.Eventually(6*time.Second, func() bool {
+			outB.mu.Lock()
+			defer outB.mu.Unlock()
+			m := re.FindStringSubmatch(outB.buf.String())
+			if m != nil {
+				got = m[1]
+			}
+			return m != nil
+		}) {
+			t.Fatalf("terminal B's query never finished (%s)", mark)
+		}
+		raw, err := base64.StdEncoding.DecodeString(got)
+		if err != nil {
+			t.Fatalf("%s: %q: %v", mark, got, err)
+		}
+		return string(raw)
+	}
+	if v := e.srv.Must(t, "show-options", "-s", "-v", "set-clipboard"); v == "on" {
+		t.Fatalf("SECURE: set-clipboard is on after attach: tmux answers OSC 52 queries")
+	}
+	if got := query("off"); strings.Contains(got, "]52") {
+		t.Fatalf("SECURE: terminal B's OSC 52 query was answered: %q (terminal A copied c2VjcmV0LWNvcHk=)", got)
+	}
+	e.srv.Must(t, "set-option", "-s", "set-clipboard", "on")
+	if got := query("on"); !strings.Contains(got, "]52;") || !strings.Contains(got, "c2VjcmV0LWNvcHk=") {
+		t.Fatalf("the probe cannot see a leak: with set-clipboard on, B read %q", got)
 	}
 }
 

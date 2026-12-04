@@ -194,7 +194,8 @@ const copyLater = 4500 * time.Millisecond
 // "copysoon" one after 1.5 s (inside the window: a focus test);
 // "copyquery" a read; "copybad" writes the frame must drop (not base64,
 // not UTF-8, primary only, empty); "copybig" one over 100 KB; "copyesc"
-// text with escapes in it.
+// text with escapes, controls and a bidi override in it; "copyburst" five
+// at once.
 func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 	switch cmd {
 	case "copy":
@@ -216,12 +217,14 @@ func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 	case "copybig":
 		return osc52(strings.Repeat("a", 100*1024+1)) + "big done\r\n$ ", "", 0, true
 	case "copyesc":
-		return osc52("echo hi\x1b[201~; rm -rf ~\u009b\r") + "esc done\r\n$ ", "", 0, true
+		return osc52("echo hi\x1b[201~;\u202e rm -rf ~\u009b\x07\r") + "esc done\r\n$ ", "", 0, true
+	case "copyburst":
+		return osc52("burst-1") + osc52("burst-2") + osc52("burst-3") + osc52("burst-4") + osc52("burst-5") + "burst done\r\n$ ", "", 0, true
 	}
 	return "", "", 0, false
 }
 
-const mouseOutput ="\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
+const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
 const altOutput = "\x1b[?1049h\x1b[Halt screen\r\n$ "
 

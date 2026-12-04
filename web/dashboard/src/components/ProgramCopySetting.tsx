@@ -38,7 +38,7 @@ export function ProgramCopySetting({ machineId }: { machineId: string }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           {allowed
-            ? 'A program in a terminal here copies right after you type, click or select in it, and each copy is shown.'
+            ? 'Anything printed in a terminal on this machine, including hosts you connect to from it, can replace your clipboard while you are using that terminal. Each copy is shown.'
             : 'The first time a program in a terminal here copies, you are asked.'}{' '}
           This browser only.
         </p>

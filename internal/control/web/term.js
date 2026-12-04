@@ -28,8 +28,8 @@
  *     (init's copy, then copy messages: this frame can ask, never grant),
  *     with this frame focused and shown, within PROGRAM_COPY.window of the
  *     user's own key, press, release or touch here, at most 100 KB of
- *     strict base64 UTF-8, ESC removed, and every write says so in the
- *     note. A query ('?') is never answered; nothing here reads the
+ *     strict base64 UTF-8, cleaned (cleanCopy), at most one write every
+ *     PROGRAM_COPY.every ms, and every write says so in the note. A query ('?') is never answered; nothing here reads the
  *     clipboard. Without the grant the write is held while the dashboard
  *     asks (copy_ask); where the browser refuses a write outside a gesture
  *     (Safari), a Copy button offers it;
@@ -171,22 +171,38 @@ export function cleanPaste(text) {
 }
 
 /**
+ * A program's copy as text to paste: line ends as LF (CR LF and a lone CR
+ * too), and no control a paste could act on or hide behind: C0 but TAB and
+ * LF, DEL, C1 (the 8-bit CSI among them), and the bidi embeddings,
+ * overrides and isolates (U+202A-202E, U+2066-2069), which can make a line
+ * read differently from what it runs.
+ */
+export function cleanCopy(text) {
+    return String(text)
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
+/**
  * Program copy (OSC 52; header comment). window: how long after the user's
  * own input (a key, a press, a release, a touch's end) in this frame a
  * program's write is honoured: a herdr drag's release, the report's round
  * trip to the engine (relayed: a few hundred ms) and the program's answer
- * fit well inside it, and later output (a background job) does not.
- * maxBytes: the most decoded text taken; askEvery: how often the frame asks
- * the dashboard to ask the user; offerFor: how long a Copy offer stays.
+ * fit well inside it. Anything printed in the terminal meanwhile can write
+ * too (a tail -f, a remote host): the window bounds when, not who.
+ * maxBytes: the most decoded text taken; every: at most one write this
+ * often (the last wins); askEvery: how often the frame asks the dashboard
+ * to ask the user; offerFor: how long a Copy offer, or a write held while
+ * the dashboard asks, stays.
  */
-export const PROGRAM_COPY = Object.freeze({ window: 3000, maxBytes: 100 * 1024, askEvery: 1000, offerFor: 15000 });
+export const PROGRAM_COPY = Object.freeze({ window: 3000, maxBytes: 100 * 1024, every: 250, askEvery: 1000, offerFor: 15000 });
 
 /**
  * One OSC 52 payload ("Pc;Pd", what follows "52;"), parsed as a write:
  *   { kind: 'text', text }  a write to the clipboard ('c'), or to the
  *                           default selection ('', 's', '0'), as programs
- *                           send them; ESC and the 8-bit CSI removed
- *                           (cleanPaste: a paste anywhere stays inert)
+ *                           send them, cleaned (cleanCopy: a paste
+ *                           anywhere stays inert)
  *   { kind: 'query' }       Pd is '?': a read, which is never answered
  *   { kind: 'big' }         over PROGRAM_COPY.maxBytes decoded
  *   { kind: 'invalid' }     anything else: other targets only (primary,
@@ -210,7 +226,7 @@ export function programCopy(data, maxBytes = PROGRAM_COPY.maxBytes) {
     } catch (e) {
         return { kind: 'invalid' };
     }
-    text = cleanPaste(text);
+    text = cleanCopy(text);
     return text === '' ? { kind: 'invalid' } : { kind: 'text', text };
 }
 
@@ -604,6 +620,8 @@ function main() {
         window.addEventListener(type, inputAt, { capture: true, passive: true });
     }
     let copyAllowed = false;
+    // { text, at, stale }: stale once a later write came while asking, so
+    // Allow never writes a text other than the one that asked.
     let copyPending = null;
     let lastAsk = -Infinity;
     const COPIED = 'Copied by a program in this terminal';
@@ -652,8 +670,7 @@ function main() {
         if (text !== null && copyText(text)) say(COPIED);
         if (!coarse()) term.focus();
     });
-    const programWrite = (text) => {
-        copyPending = null;
+    const writeNow = (text) => {
         const done = navigator.clipboard?.writeText(text);
         if (done === undefined) {
             offerCopy(text);
@@ -663,6 +680,25 @@ function main() {
             hideOffer();
             copiedNote();
         }, () => offerCopy(text));
+    };
+    // At most one write every PROGRAM_COPY.every ms; the last one waiting wins.
+    let lastWrite = -Infinity;
+    let writeTimer = 0;
+    let writeNext = null;
+    const programWrite = (text) => {
+        copyPending = null;
+        writeNext = text;
+        if (writeTimer !== 0) return;
+        const wait = lastWrite + PROGRAM_COPY.every - performance.now();
+        const go = () => {
+            writeTimer = 0;
+            const t = writeNext;
+            writeNext = null;
+            lastWrite = performance.now();
+            if (t !== null) writeNow(t);
+        };
+        if (wait <= 0) go();
+        else writeTimer = setTimeout(go, wait);
     };
     // OSC 52 from the program: written only with the machine allowed, this
     // frame focused and shown, and the user's own input here moments ago;
@@ -681,7 +717,8 @@ function main() {
         if (!copyAllowed) {
             // The question is the dashboard's, in its own chrome: this frame
             // can ask for it, never answer it.
-            copyPending = { text: r.text, at: now };
+            if (copyPending === null || now - copyPending.at > PROGRAM_COPY.offerFor) copyPending = { text: r.text, at: now, stale: false };
+            else copyPending.stale = true;
             if (now - lastAsk >= PROGRAM_COPY.askEvery) {
                 lastAsk = now;
                 frame.post({ v: 1, t: 'copy_ask' });
@@ -1122,12 +1159,13 @@ function main() {
             },
             // The dashboard's decision for this machine. After Allow (a click
             // in the dashboard, which then hands this frame the focus) the
-            // write that asked goes on, if it is recent; Not now and Ask drop it.
+            // write that asked goes on, if it is recent and no other write
+            // came after it; Not now and Ask drop it.
             onCopy(m) {
                 copyAllowed = m.allow === true;
                 const p = copyPending;
                 copyPending = null;
-                if (copyAllowed && p !== null && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
+                if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
                     programWrite(p.text);
                 }
             },

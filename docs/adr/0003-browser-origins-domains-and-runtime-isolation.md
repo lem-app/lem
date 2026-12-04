@@ -438,8 +438,8 @@ program drew there concealed (SGR 8) or in the background's colour is copied wit
 touch Copy copies nothing if those cells changed after the selection was made.
 
 **Program copy (OSC 52, 2026-12-04).** A program's own copy (herdr's copy on select, neovim's `"+y`)
-writes the device's clipboard, on these conditions together (`term.js` `programCopy`, the
-dashboard's `runtime/program-copy.ts`):
+may write the device's clipboard when it reaches the frame, on these conditions together (`term.js`
+`programCopy`, the dashboard's `runtime/program-copy.ts`):
 
 - the user allowed programs on that machine to copy, in this browser, with a click in the
   dashboard's own chrome (the question over the pane, or the machine's page). The frame cannot
@@ -448,22 +448,40 @@ dashboard's `runtime/program-copy.ts`):
   removed at sign-out;
 - the frame is focused and shown, and the user pressed a key, pressed or released a button, or
   lifted a finger in it within the last 3 s (a drag's release, the report's round trip and the
-  program's answer fit; a background job's later output does not);
-- the text is strict base64 of at most 100 KB of UTF-8, with ESC and 8-bit CSI removed, as pasted
-  text is;
-- every write shows "Copied by a program in this terminal" (`role="status"`).
+  program's answer fit). The window bounds when, not who: anything printed in that terminal
+  meanwhile can write, a `tail -f`, a `cat` of a file, another pane of a multiplexer, or a host
+  the user connected to from it;
+- the text is strict base64 of at most 100 KB of UTF-8, then cleaned as text to paste: line ends
+  as LF, no C0 control but TAB and LF, no DEL or C1 (the 8-bit CSI among them), and no bidi
+  embedding, override or isolate (U+202A-202E, U+2066-2069);
+- at most one write every 250 ms (the last one waiting wins), and every write shows "Copied by a
+  program in this terminal" (`role="status"`);
+- the question's buttons take nothing for 800 ms after it appears, and a click counts only when
+  its press began on the button after that: a program cannot time a "double-click here" onto
+  Allow. Allow writes the copy that asked, and only if no other came while asking.
 
-What is now possible: a hostile program on an allowed machine can replace the clipboard, visibly,
-within 3 s of the user's input in its terminal. What stays impossible: reading the clipboard (no
-`clipboard-read` in `allow`; an OSC 52 query is never answered by the frame), a write for a machine
-not allowed, a write while the user works elsewhere (another pane, another tab, another app) or
-long after their input, and a silent write. A program inside tmux can still ask tmux itself (with
-`set-clipboard on`, which the engine sets so the sequence reaches the frame): tmux 3.3a–3.5a answer
-with tmux's own newest paste buffer, which holds only what programs on that machine copied and
-which any of them can read already (`tmux show-buffer`); never the device's clipboard. The
-residual pastejack: text a hostile program on an allowed machine put there is pasted into a
-terminal on another machine. A paste into a Lem terminal is inert as an escape (ESC removed, the
-bracket kept), but a multi-line paste still runs each line at a shell prompt: multi-line paste
+What this allows once a copy reaches the frame: anything printed in a terminal on an allowed
+machine, including hosts connected to from it, can replace the clipboard, visibly, while the user
+is using that terminal. What stays impossible: reading the clipboard (no `clipboard-read` in
+`allow`; an OSC 52 query is never answered by the frame), a write for a machine not allowed, a
+write while the user works elsewhere (another pane, another tab, another app) or long after their
+input, and a silent write.
+
+**No copy leaves tmux (2026-12-04).** Every Lem terminal runs in the engine's tmux, which keeps
+`set-clipboard off` (`tmux.conf`): a program's OSC 52 ends there, so today none reaches the frame,
+and the conditions above apply to no Lem terminal yet. With `set-clipboard on` tmux would forward it,
+but also keep it as a paste buffer and answer any pane's OSC 52 query from its newest buffer
+(server-wide). A query needs only to reach pane output: the far end of an `ssh` or `mosh`, a
+container, a sandboxed process or a serial console in another Lem terminal could read what was
+copied in this one, with no access to tmux's socket. A `pane-set-clipboard` hook that deletes the
+buffer does not close it: the hook is queued and runs after the event loop's turn, and a pane that
+floods queries read 70 to 350 copies' texts out of 300 made in another pane, on tmux 3.2a (Ubuntu
+22.04, AlmaLinux 9), 3.3a and 3.5a (measured in containers, 2026-12-04). So the engine leaves it
+off on every version (`TestTerminalCopyQueryUnanswered`, SECURE), and a program's copy needs the
+engine to carry it out of tmux by another path (the owner's decision). The residual pastejack, for
+when it does: text a hostile program on an allowed machine put there is pasted into a terminal on
+another machine. A paste into a Lem terminal is inert as an escape (ESC removed, the bracket
+kept), but a multi-line paste still runs each line at a shell prompt: multi-line paste
 confirmation, LATER until now, is recommended next.
 
 **A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no

@@ -23,12 +23,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     storedFont, synScroll, touchScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
+
+test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1 or bidi controls', () => {
+    assert.equal(cleanCopy('a\r\nb\rc\nd\te'), 'a\nb\nc\nd\te');
+    assert.equal(cleanCopy('x\x00\x07\x08\x0b\x0c\x1b[2J\x7f\x80\x9b\x9fy'), 'x[2Jy');
+    for (const c of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']) {
+        assert.equal(cleanCopy(`ls${c}-la`), 'ls-la', JSON.stringify(c));
+    }
+    assert.equal(cleanCopy('héllo 中文 \u200d \u00a0'), 'héllo 中文 \u200d \u00a0');
+});
 
 test('cleanPaste removes ESC and the 8-bit CSI, and nothing else', () => {
     assert.equal(cleanPaste('a\x1b[201~b\x9bc\r\n\x07'), 'a[201~bc\r\n\x07');
@@ -301,7 +310,7 @@ test('[secure] program copy: strict base64 and UTF-8 only, ESC removed, at most 
     // Not UTF-8: a lone continuation byte, an overlong form.
     assert.deepEqual(programCopy(`c;${Buffer.from([0x61, 0x80]).toString('base64')}`), { kind: 'invalid' });
     assert.deepEqual(programCopy(`c;${Buffer.from([0xc0, 0xaf]).toString('base64')}`), { kind: 'invalid' });
-    assert.deepEqual(programCopy(`c;${b64('rm\x1b[201~ -rf\x9b\r\n')}`), { kind: 'text', text: 'rm[201~ -rf\r\n' });
+    assert.deepEqual(programCopy(`c;${b64('rm\x1b[201~ -rf\x9b\r\n')}`), { kind: 'text', text: 'rm[201~ -rf\n' });
     assert.deepEqual(programCopy(`c;${b64('\x1b')}`), { kind: 'invalid' });
     const max = 'a'.repeat(PROGRAM_COPY.maxBytes);
     assert.deepEqual(programCopy(`c;${b64(max)}`), { kind: 'text', text: max });
