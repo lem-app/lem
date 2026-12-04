@@ -339,6 +339,19 @@ the host; its production status and lego support are unconfirmed [W23] (LATER).
 hosts; the CP sends none [V: no occurrence in `internal/`]. There is no `includeSubDomains` on the
 apex, and `lem.gg` is never preloaded: that would commit every subdomain to HTTPS for months [W9].
 
+*Amended 2026-12-03 (branch `feat/tls-pq-edge`), after the NSA's advisory of 2 December 2026 [W31],
+whose inventory guidance flags every elliptic curve but P-384 and P-521. **Both certificates have
+P-384 keys:** lego's `LEGO_KEY_TYPE` is `EC384` (was `EC256`) in both compose files. P-384, not
+RSA-3072: the advisory names it, the handshake stays small, and Let's Encrypt issues it from the same
+ECDSA hierarchy as P-256. Its one cost: a TLS 1.2 client must list P-384 among its groups to accept
+an ECDSA P-384 certificate (OpenSSL refuses the handshake otherwise; measured); every mainstream
+stack lists it. lego reads the key type at each issuance and makes a new key each time (no
+`--reuse-key`). A changed key type alone re-issues nothing until the certificate is due (lego
+compares names and profile only; the bundle test checks it), so a live host switches at its next
+renewal, or at once with one `lem-renew --renew-force` (docs/operations/deploy.md). The ACME account
+key keeps whatever type it was created with. The certificates and every signature stay classical:
+ADR-0009 (proposed) is where post-quantum signatures are decided.*
+
 ### 4.3 What the CP requires of the TLS terminator
 
 The terminator is inside the CP's trust boundary (ADR-0002 §3), so it runs on the CP instance. Its
@@ -355,6 +368,41 @@ template derives from `e2e/config/nginx.conf.template`.
 | Leave response headers unchanged apart from adding HSTS; no cache; no `X-Frame-Options` | ADR-0003 §9.2-§9.3 | Yes, without HSTS |
 | Log access without query strings | `/auth/callback/*` carries the authorization code in its query [V `main.go:152-154`] | No |
 
+*Amended 2026-12-03 (branch `feat/tls-pq-edge`): **key exchange and protocol versions.** The
+terminator prefers the post-quantum hybrid X25519MLKEM768 [W31], then P-384, then X25519 and P-256:
+`ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1`, in OpenSSL 3.5's tuple syntax (the
+pinned nginx image is built with, and runs, OpenSSL 3.5.9; an older OpenSSL refuses the line). What
+the server enforces, measured with OpenSSL 3.5.7's `s_client` and Go 1.25 against the pinned image:*
+
+- *TLS 1.3 picks from the first tuple holding a group the client supports, by HelloRetryRequest when
+  the client sent no key share for it. A client offering the hybrid gets it, even if its only key
+  share was X25519. A classical client that lists P-384 gets P-384, also when its one key share is
+  X25519 or P-256 (one extra round trip). A client without P-384 gets X25519 or P-256 by its share.*
+- *A plain colon list (`X25519MLKEM768:secp384r1:X25519:prime256v1`) is one tuple in OpenSSL 3.5:
+  the client's key share decides within it, so a client sending X25519 and P-384 shares, or an
+  X25519 share alone, gets X25519, and P-384 would be a preference in name only
+  (`ssl_prefer_server_ciphers on` makes the first case P-384, not the second). The tuples make it
+  real. Without the line, OpenSSL 3.5's default list already puts the hybrid first; only the P-384
+  step goes. The bundle test plants all three.*
+- *Forcing P-384 costs a round trip to clients without the hybrid, which are few now (current
+  Chrome, Firefox, Safari and Edge send a hybrid share; so does the engine, Go 1.25); it buys the
+  advisory's curve for them. The round trip is paid on every full handshake and on every resumed
+  TLS 1.3 one (clients resume with psk_dhe_ke, a fresh key exchange), and so once per connection to each
+  per-user label host a browser does not coalesce onto an existing connection. Against a quantum adversary P-384 is no better than X25519: only the
+  hybrid helps there.*
+- *TLS 1.2 stays (`ssl_protocols TLSv1.2 TLSv1.3`) for one client: the Route 53 HTTPS check of
+  `/healthz` (§9.3), whose documentation says the endpoint "must support TLS v1.0, v1.1, or v1.2"
+  [W32]. Every other client of this edge negotiates 1.3: browsers, the engine and `lem enroll` (Go,
+  TLS 1.2-1.3 by default, nothing pinned), and the TURN host's relay meter (Go). The installer and
+  `lem update` fetch from `lem.gg` and GitHub, not this edge; ACME validates the CP by DNS-01. A TLS
+  1.2 handshake gets a classical group, the client's choice among the three. Once AWS documents TLS
+  1.3 for its checkers, drop 1.2 and turn the bundle test's version check around.*
+
+*This protects the TLS sessions' key exchange against an adversary who records traffic now and
+has a quantum computer later. It does not make the certificates or any signature post-quantum
+(ADR-0009, proposed), and it does not cover the WebRTC data channel between the browser and the
+engine, whose DTLS is negotiated end to end, not by this edge.*
+
 ### 4.4 TURN over TLS
 
 From day one the relay offers `stun:` and `turn:` on UDP 3478, and `turns:` on **TCP 443** (free on a
@@ -364,6 +412,22 @@ adds the TLS path. Both ends may relay through one coturn behind Lightsail's 1:1
 hairpinning to the public address works as configured. If `allowed-peer-ip=<private address>` is
 needed, it exposes every UDP listener on the host to relay clients, so `ss -ulpn` must first show
 only coturn's sockets and loopback-bound ones.
+
+*Amended 2026-12-03 (branch `feat/tls-pq-edge`): **`turns:` keeps TLS 1.2 and 1.3**; 1.0 and 1.1
+are refused (coturn's default and OpenSSL 3.5's security level; measured). Dropping 1.2 would buy
+nothing post-quantum (a client that offers the hybrid negotiates 1.3 and cannot be pushed lower), and
+what browsers' TURN-over-TLS clients negotiate is not measured: only the engine's pion client (Go
+1.25's defaults, TLS 1.3 with the hybrid) is exercised, and `turns:` is the only relay path on a
+network that blocks UDP. Dropping 1.2 there is deferred until it is measured: each browser engine
+(Chromium, Gecko, WebKit) relaying over `turns:` with UDP blocked, its TLS version and group read on
+the server. The Route 53 check of `turn.lem.gg:443` is plain TCP. coturn's image links Debian trixie's
+OpenSSL 3.5.7, whose default group list puts X25519MLKEM768 first, so a client offering the hybrid
+gets it (the engine does). coturn cannot set an order beyond that: `ec-curve-name` takes one classical
+curve and makes it the only group (the hybrid included, measured), and an `OPENSSL_CONF` `Groups` line
+does not reach coturn's TLS context (measured). So a classical client gets the group of its key share
+(X25519 for most), not P-384; browsers' TURN-over-TLS may well be one, since libwebrtc does not enable
+the hybrid there (not measured). What `turns:` protects is the TURN exchange itself (credentials, peer
+addresses); the relayed media and data are DTLS, end to end.*
 
 ## 5. The second registrable domain
 
@@ -1516,6 +1580,8 @@ dashboard (`runtime/connection.ts` step 12, `components/RelayUsage.tsx`), the bu
 | W27 | coturn 4.19.2 source (tag `4.19.2`, `32d62f3`, the current release), with 4.18.0 and 4.6.2 compared: `userdb.c`, `ns_turn_server.c`, `ns_ioalib_engine_impl.c`, `prom_server.c`, `turn_admin_server.c`, `ns_turn_utils.c`, `README.turnserver` |
 | W28 | Lightsail FAQ: allowance "aggregated for instances of the same bundle … in a region"; recreating an instance does not reset it |
 | W29, W30 | Synapse `rest/client/voip.py` (`"%d:%s" % (expiry, user_id)`), `docs/setup/turn/coturn.md` (`user-quota=12`). Cloudflare Realtime TURN docs (`customIdentifier`, revoke, $0.05/GB past 1,000 GB); Twilio NTS API (TTL ≤ 24 h, no revoke); Tailscale `derpserver.go` (`PerClientRateLimitBytesPerSec`) |
+| W31 | NSA press release of 2 December 2026 on an immediate transition to post-quantum cryptography, https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/ (it refused an automated read on 2026-12-03; its content here as the secondary source quotes it): hybrid key exchange, X25519MLKEM768 acceptable; the inventory guidance flags every elliptic curve but P-384 and P-521. Secondary: F. Valsorda, https://words.filippo.io/nsa-advisory/ (read 2026-12-03; his reading that the curve list hints at a classical weakness of 256-bit curves is unconfirmed) |
+| W32 | AWS, Route 53 Developer Guide, "Values that you specify when you create or update health checks" (read 2026-12-03): "If you choose HTTPS, the endpoint must support TLS v1.0, v1.1, or v1.2." |
 
 ## Appendix B. Responses to reviews 1 and 2
 

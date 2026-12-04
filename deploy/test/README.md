@@ -38,8 +38,11 @@ edge and outbound networks only, every image pinned by digest; every container i
 drops its capabilities, cannot gain privileges, runs as non-root, is limited and rotates its logs;
 no secret is in an image layer, a compose file, a rendered configuration or a container's settings;
 every secret file is 0600 and its reader's; the owner's `lem-admin allow`; sign-in, enrollment of
-both machines, terminals direct and through the relay (the production nginx and coturn); TLS,
-HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; carol, never allowed,
+both machines, terminals direct and through the relay (the production nginx and coturn); TLS
+(on nginx's names and coturn's `turns:`: the hybrid X25519MLKEM768 for a client that offers it,
+P-384 for a classical client on nginx, P-384 certificate keys, TLS 1.2-1.3 on nginx and on
+`turns:`, nothing older; a key type change alone re-issues nothing; the operator's `nginx -t`
+before a restart; only a matching certificate and key reloaded), HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; carol, never allowed,
 is refused with no row written; no relay to a private, loopback or link-local peer; no query string
 in the access log; the terminator's request side with an echo backend in lem-control's place (Host
 whole, X-Real-IP overwritten, Cookie stripped on label hosts, a 700 KB Cookie over HTTP/1.1 and

@@ -27,6 +27,8 @@ package probe
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -93,18 +95,33 @@ func bundleGet(t *testing.T, c *http.Client, rawurl, host string, hdr http.Heade
 	return resp, body
 }
 
+// bundleTURN is the relay's name: coturn's turns: on TCP 443.
+func bundleTURN() string { return "turn." + strings.TrimPrefix(bundleHost(), "app.") }
+
 // TestBundleTLS: the terminator's certificate is the issued one, for the
 // dashboard and the label wildcard; a name it does not serve gets no
-// certificate at all; only TLS 1.2 and 1.3.
+// certificate at all; the key exchange and the certificate key of every
+// TLS endpoint in the bundle (nginx's two kinds of names, coturn's
+// turns:), and the protocol versions each accepts (ADR-0006 §4.2-§4.4,
+// amended 2026-12-03).
 func TestBundleTLS(t *testing.T) {
 	bundleOnly(t)
 	addr := net.JoinHostPort(bundleHost(), "443")
-	dial := func(name string, min, max uint16) (*tls.Conn, error) {
+	// curves: none means Go's default (X25519MLKEM768 first). Go ignores
+	// their order and sends one key share, for the first of its own order
+	// that is listed (the hybrid with an X25519 one beside it).
+	dialTo := func(host, name string, min, max uint16, curves ...tls.CurveID) (*tls.Conn, error) {
 		tc := top.TLSConfig(t)
 		tc.ServerName, tc.MinVersion, tc.MaxVersion = name, min, max
+		tc.CurvePreferences = curves
 		d := &net.Dialer{Timeout: 10 * time.Second}
-		return tls.DialWithDialer(d, "tcp", addr, tc)
+		return tls.DialWithDialer(d, "tcp", net.JoinHostPort(host, "443"), tc)
 	}
+	dial := func(name string, min, max uint16) (*tls.Conn, error) { return dialTo(bundleHost(), name, min, max) }
+	// Every TLS endpoint: the dashboard's name and a label host on nginx,
+	// and coturn's turns:.
+	type endpoint struct{ host, name string }
+	app, label, turn := endpoint{bundleHost(), bundleHost()}, endpoint{bundleHost(), bundleLabel()}, endpoint{bundleTURN(), bundleTURN()}
 	t.Run("issued-certificate", func(t *testing.T) {
 		for _, name := range []string{bundleHost(), bundleLabel()} {
 			c, err := dial(name, tls.VersionTLS12, 0)
@@ -134,6 +151,71 @@ func TestBundleTLS(t *testing.T) {
 			t.Fatalf("SECURE: a name nginx does not serve got a handshake (certificate %s): ssl_reject_handshake is missing", cn)
 		}
 	})
+	// (a) A client that offers the hybrid (Go's default) gets it, over TLS
+	// 1.3: on nginx, ssl_ecdh_curve's first tuple; on coturn, OpenSSL's
+	// default list.
+	hybrid := func(t *testing.T, e endpoint) {
+		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
+		if err != nil {
+			t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
+		}
+		defer c.Close()
+		cs := c.ConnectionState()
+		if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
+			t.Errorf("SECURE: %s negotiated %s with %s; want TLS 1.3 with X25519MLKEM768, the post-quantum hybrid",
+				e.name, tls.VersionName(cs.Version), cs.CurveID)
+		}
+	}
+	t.Run("hybrid", func(t *testing.T) { hybrid(t, app); hybrid(t, label) })
+	t.Run("hybrid-turn", func(t *testing.T) { hybrid(t, turn) })
+	// (b) A classical client (no hybrid) that supports P-384 gets P-384
+	// from nginx, though its one key share is for X25519 or P-256:
+	// ssl_ecdh_curve's second tuple, by a HelloRetryRequest. coturn sets
+	// no preference; the log line says what such a client gets there.
+	t.Run("classical-p384", func(t *testing.T) {
+		for _, curves := range [][]tls.CurveID{
+			{tls.X25519, tls.CurveP256, tls.CurveP384}, // an X25519 key share
+			{tls.CurveP256, tls.CurveP384},             // a P-256 key share
+		} {
+			for _, e := range []endpoint{app, label} {
+				c, err := dialTo(e.host, e.name, tls.VersionTLS13, 0, curves...)
+				if err != nil {
+					t.Fatalf("SECURE: TLS 1.3 to %s offering %v: %v", e.name, curves, err)
+				}
+				if got := c.ConnectionState().CurveID; got != tls.CurveP384 {
+					t.Errorf("SECURE: %s: a classical client offering %v got %s; want P-384 (ssl_ecdh_curve's second tuple)", e.name, curves, got)
+				}
+				c.Close()
+			}
+		}
+		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS13, 0, tls.X25519, tls.CurveP256, tls.CurveP384); err == nil {
+			t.Logf("coturn: a classical client offering X25519, P-256 and P-384 (an X25519 key share) gets %s", c.ConnectionState().CurveID)
+			c.Close()
+		}
+	})
+	// (c) Every endpoint's certificate key is ECDSA P-384 (LEGO_KEY_TYPE).
+	// coturn's in its own subtest, so that the key type plant shows coturn
+	// took the renewed certificate (SIGUSR2), not only nginx.
+	keyType := func(t *testing.T, e endpoint) {
+		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
+		if err != nil {
+			t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
+		}
+		leaf := c.ConnectionState().PeerCertificates[0]
+		c.Close()
+		k, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+		if !ok || k.Curve != elliptic.P384() {
+			desc := fmt.Sprintf("%T", leaf.PublicKey)
+			if ok {
+				desc = "ECDSA " + k.Curve.Params().Name
+			}
+			t.Errorf("SECURE: %s's certificate key is %s; want ECDSA P-384 (LEGO_KEY_TYPE EC384)", e.name, desc)
+		}
+	}
+	t.Run("key-type", func(t *testing.T) { keyType(t, app); keyType(t, label) })
+	t.Run("key-type-turn", func(t *testing.T) { keyType(t, turn) })
+	// (d) nginx: TLS 1.2 and 1.3, nothing older; 1.2 stays for Route 53's
+	// HTTPS check (ADR-0006 §4.3).
 	t.Run("protocols", func(t *testing.T) {
 		if c, err := dial(bundleHost(), tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			c.Close()
@@ -143,6 +225,23 @@ func TestBundleTLS(t *testing.T) {
 			c, err := dial(bundleHost(), v, v)
 			if err != nil {
 				t.Fatalf("TLS %x: %v", v, err)
+			}
+			c.Close()
+		}
+	})
+	// (d) coturn's turns:: TLS 1.2 and 1.3, nothing older (coturn's default
+	// minimum and OpenSSL's security level). 1.2 is a compatibility pin, not
+	// a control: browsers' TURN-over-TLS is not measured (ADR-0006 §4.4).
+	t.Run("protocols-turn", func(t *testing.T) {
+		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS11); err == nil {
+			v := c.ConnectionState().Version
+			c.Close()
+			t.Fatalf("SECURE: turns: accepted %s; want TLS 1.2 or later", tls.VersionName(v))
+		}
+		for _, v := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			c, err := dialTo(turn.host, turn.name, v, v)
+			if err != nil {
+				t.Fatalf("turns: TLS %x: %v", v, err)
 			}
 			c.Close()
 		}

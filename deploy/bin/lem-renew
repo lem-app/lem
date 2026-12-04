@@ -22,7 +22,8 @@
 #
 #   lem-renew [--fresh] [lego run flags, e.g. --renew-force]
 #   --fresh: issue anew from another CA (staging, then production), below.
-#   Exits non-zero when lego fails, and then reloads nothing.
+#   Exits non-zero when lego fails, or when the new certificate and key are
+#   not a pair, and then reloads nothing.
 #
 #   CP:   app host and *.suffix, DNS-01 through Route 53 (the scoped key);
 #         a change reloads nginx (SIGHUP: new workers, old WebSockets kept).
@@ -175,6 +176,17 @@ if [ "$before" = "$after" ]; then
   exit 0
 fi
 lem_say "renew: a new certificate ($(lem_cert_cat | openssl x509 -noout -enddate 2>/dev/null || echo 'end date unknown'))"
+# The certificate and the key lego left are a pair: the same public key.
+# A mismatched pair is never loaded: nginx would refuse it at its next
+# start, and coturn's TLS would fail. The running service keeps the pair
+# it has in memory. The key is read as lego's user and compared on the host.
+pair_ok() {
+  local c k
+  c="$(lem_cert_cat | openssl x509 -noout -pubkey 2>/dev/null)" || return 1
+  k="$(certs_sh 'cat "/data/certificates/$1.key"' 2>/dev/null | openssl pkey -pubout 2>/dev/null)" || return 1
+  [ -n "$c" ] && [ "$c" = "$k" ]
+}
+pair_ok || lem_die "renew: the new certificate and key in lego's certificates/ ($(lem_cert_name).crt, $(lem_cert_name).key) do not match: nothing reloaded, the running service keeps its previous pair; do not restart it, run lem-renew --renew-force"
 if [ "$LEM_ROLE" = cp ]; then
   if lem_running nginx; then
     lem_compose kill --signal HUP nginx

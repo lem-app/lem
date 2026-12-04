@@ -58,6 +58,30 @@ owner 64101), in lego's dotenv form, for example `CLOUDFLARE_DNS_API_TOKEN=...` 
 <code>` lists the names); `lem-renew` passes it to lego (`--env-file`) when the file exists. Scope
 that credential to the two `_acme-challenge` TXT records if your provider can.
 
+## TLS: the terminator's OpenSSL, and P-384 certificates
+
+ADR-0006 §4.2-§4.4 (amended 2026-12-03) has the why; what it asks of your setup:
+
+- **The terminator.** The bundle's nginx image (`deploy/pins.env`) has OpenSSL 3.5.9, which the
+  template's `ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1` needs: OpenSSL 3.5 or later,
+  for the post-quantum hybrid and for the `/` tuples. An older OpenSSL refuses the line and nginx does
+  not start (measured with OpenSSL 3.0). LibreSSL and BoringSSL builds name and order groups their own
+  way. If you run another nginx build or your own terminator, run `nginx -t` (or its equivalent)
+  first, and keep the rest of §4.3's requirements. Fallbacks, and what each gives up:
+  - `ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519:prime256v1` (one colon list; OpenSSL 3.5 or
+    later still, for the hybrid's name): the hybrid stays for clients that send its key share (every
+    current browser and the engine), but P-384 is then a preference in name only: a classical client
+    gets the group it sent a key share for, X25519 for most.
+  - On an OpenSSL older than 3.5, `ssl_ecdh_curve secp384r1:X25519:prime256v1`, or no line at all:
+    no hybrid, so no protection of recorded sessions against a future quantum computer, which is
+    what this setting is for.
+- **The certificates.** lego asks for P-384 keys (`LEGO_KEY_TYPE: EC384` in both compose files), so
+  your ACME CA (`LEM_ACME_SERVER`) must issue P-384 leaves. Let's Encrypt does, and so does the
+  bundle test's pebble. If yours does not, lego fails and `lem-renew` exits non-zero with nothing
+  reloaded: set `EC256` in both compose files (a local change: keep it across bundle updates) and
+  run `lem-renew` again. That gives up only the advisory's curve for the certificate key: certificate
+  signatures stay classical either way, and the key exchange is unaffected.
+
 ## Backups
 
 You have no Lightsail snapshots: run `sudo /opt/lem/deploy/bin/lem-backup /root/lem-$(date +%F).tar`

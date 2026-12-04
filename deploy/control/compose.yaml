@@ -164,7 +164,10 @@ services:
       LEGO_ACCEPT_TOS: "true"
       LEGO_CERT_NAME: cp
       LEGO_DOMAINS: "${LEM_APP_HOST:?},*.${LEM_ORIGIN_SUFFIX:?}"
-      LEGO_KEY_TYPE: EC256
+      # A P-384 key (ADR-0006 §4.2, amended 2026-12-03). lego reads it at
+      # each issuance; a key type change alone re-issues nothing until the
+      # certificate is due, or `lem-renew --renew-force`.
+      LEGO_KEY_TYPE: EC384
       # route53 for the hosted service; a self-hoster's DNS provider reads
       # its credentials from /run/secrets/lego.env (lem-renew passes
       # --env-file when that file exists; docs/operations/self-host.md).

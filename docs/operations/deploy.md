@@ -374,6 +374,120 @@ quotas anyway.
 Credentials minted with the old secret before the restart stop working at once (coturn checks the
 key at each new allocation); the dashboard reconnects with new ones.
 
+### TLS: post-quantum key exchange and P-384 keys (2026-12-03)
+
+What the bundle sets (ADR-0006 §4.2-§4.4, amended 2026-12-03): nginx prefers the hybrid
+X25519MLKEM768, then P-384, then X25519 and P-256, and keeps TLS 1.2 for Route 53's HTTPS check;
+coturn's `turns:` keeps TLS 1.2-1.3 with OpenSSL's default groups (the hybrid first); both
+certificates get P-384 keys. **This bundle includes v0.1.4's control plane: deploy it only once
+v0.1.4 is live.** Do the CP first, the TURN host separately at a quiet time (a coturn restart ends
+every relayed session).
+
+From the workstation, an `openssl` of 3.5 or later knows the group names. Without one, the pinned
+coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { docker run --rm -i
+--entrypoint openssl "$COTURN_IMAGE" "$@"; }`, then `ossl` for `openssl` below.
+
+**The CP instance.**
+
+1. **Baseline**, from the workstation, kept for step 5:
+
+   ```sh
+   for h in app.lem.gg aaaaaaaaaaaaaaaaaaaaa.u.lem.gg; do
+     echo | openssl s_client -connect app.lem.gg:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
+   done | tee tls-before.txt      # the leaf: a:PKEY id-ecPublicKey, 256 (bit); i: Let's Encrypt, CN = E<n>
+   curl -sS https://app.lem.gg/healthz                                     # ok
+   ```
+
+2. **The image.** On the CP instance, the running nginx must be the pinned one (OpenSSL 3.5.9;
+   an older OpenSSL refuses the new `ssl_ecdh_curve` line):
+
+   ```sh
+   . /opt/lem/deploy/pins.env
+   [ "$(sudo docker inspect --format '{{.Config.Image}}' lem-cp-nginx-1)" = "$NGINX_IMAGE" ] && echo pinned
+   ```
+
+   Then bring the bundle to the new commit (as [`upgrade.md`](upgrade.md) step 3 does).
+3. **Test the new configuration** before anything loads it: `nginx -t` in a one-off container with
+   exactly the compose files and variables `lem-up` uses (the image renders the templates first; the
+   running nginx is untouched):
+
+   ```sh
+   sudo bash -c '. /opt/lem/deploy/bin/lem-common.sh && lem_load && lem_compose run --rm --no-deps -T nginx nginx -t -c /etc/lem-nginx/nginx.conf'
+   #   nginx: configuration file /etc/lem-nginx/nginx.conf test is successful
+   ```
+
+   Anything else: stop here, the running nginx still serves the old configuration. The bundle
+   test runs this command and sees it refuse an unknown group. Then `sudo /opt/lem/deploy/bin/lem-up`
+   (it recreates nginx only when its compose service changed, which this change does not; nginx and
+   coturn read their configuration by bind mount, so `lem-up` does not reload it).
+4. **Restart nginx** (connections drop for a second; tabs reconnect), then check at once:
+
+   ```sh
+   sudo docker compose -p lem-cp restart nginx
+   curl -sS https://app.lem.gg/healthz                                                    # ok
+   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg 2>&1 | grep 'Negotiated TLS1.3 group'
+   #   Negotiated TLS1.3 group: X25519MLKEM768
+   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg -groups X25519:secp384r1 2>&1 | grep 'Peer Temp Key'
+   #   Peer Temp Key: ECDH, secp384r1, 384 bits   (a classical client: P-384, by HelloRetryRequest)
+   ```
+
+   And in a browser: open `https://app.lem.gg` in Chrome, DevTools, Security: the connection is
+   TLS 1.3 with X25519MLKEM768. (Browsers meet the new group order only now; the bundle test replays
+   Go's handshakes, not a browser's.) **Rollback:** put the previous bundle's
+   `deploy/nginx/templates/lem.conf.template` back and restart nginx.
+5. **The key.** lego does not re-issue for a key type change alone, so force one renewal:
+
+   ```sh
+   sudo /opt/lem/deploy/bin/lem-renew --renew-force   # must end "a new certificate (...)" and "nginx reloaded"
+   ```
+
+   It uses the existing ACME account (its key keeps its type; CAA binds the account, not the key
+   type) and the same CA, so ARI's `replaces` is accepted; not `--fresh`, which is for a change of
+   CA. lem-renew reloads only a matching pair: if the new key and certificate do not match it says
+   so, exits non-zero and leaves the running nginx on its previous pair (do not restart nginx then;
+   run it again). The reload is a SIGHUP: WebSockets are kept. Then, from the workstation, the
+   baseline again:
+
+   ```sh
+   for h in app.lem.gg aaaaaaaaaaaaaaaaaaaaa.u.lem.gg; do
+     echo | openssl s_client -connect app.lem.gg:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
+   done | tee tls-after.txt; diff tls-before.txt tls-after.txt
+   #   the leaf's a:PKEY now 384 (bit), for both names; its issuer still Let's Encrypt's ECDSA
+   #   intermediate (CN = E<n>); the chain above it unchanged in kind
+   ```
+
+   and on the instance, that the files lego left are a pair (the same digest twice):
+
+   ```sh
+   sudo sh -c 'openssl x509 -noout -pubkey -in /var/lib/lem/lego/certificates/cp.crt | sha256sum; openssl pkey -pubout -in /var/lib/lem/lego/certificates/cp.key | sha256sum'
+   ```
+
+   Watch the `lem-app-https` alarm for at least 5 minutes. Route 53's checker offers TLS 1.2 or
+   older (its documentation), and with a P-384 certificate a TLS 1.2 client must list P-384. If the
+   check turns red now and nothing else explains it, that is the reason, and it is a false alarm,
+   not an outage: no DNS record uses the health check (it only feeds the alarm), and browsers and
+   engines are served. **Rollback:** `EC256` back in `deploy/control/compose.yaml` and another forced
+   renewal. Mind Let's Encrypt's limit of 5 certificates for the same names a week: this step, a
+   rollback and its retry use three.
+
+**The TURN instance**, at a quiet time:
+
+1. Bring the bundle to the new commit, `sudo /opt/lem/deploy/bin/lem-up`, then
+   `sudo docker compose -p lem-turn restart coturn` (it ends every relayed session; the dashboard
+   reconnects). From the workstation:
+
+   ```sh
+   echo | openssl s_client -connect turn.lem.gg:443 -servername turn.lem.gg 2>&1 | grep 'Negotiated TLS1.3 group'
+   #   Negotiated TLS1.3 group: X25519MLKEM768
+   ```
+
+   **Rollback:** the previous bundle's `deploy/coturn/turnserver.conf`, restart coturn.
+2. `sudo /opt/lem/deploy/bin/lem-renew --renew-force` (must end "a new certificate (...)" and
+   "coturn reloaded its certificate"; SIGUSR2 keeps sessions), then the same checks: the leaf
+   `a:PKEY` 384 (bit) and the issuer's kind unchanged (`-showcerts` before and after, on
+   `turn.lem.gg:443`), and the pair on the instance (`turn.crt`, `turn.key` under
+   `/var/lib/lem/lego/certificates`). Rollback: `EC256` in `deploy/turn/compose.yaml`, forced renewal.
+
 ### The byte stop tripped
 
 The mail: the `lem-turn-tls` health check's alarm (coturn stopped, so TCP 443 refuses), often with

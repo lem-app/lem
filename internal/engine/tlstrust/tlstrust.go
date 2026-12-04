@@ -39,6 +39,10 @@ const CAFileEnv = "LEM_CA_FILE"
 // ClientConfig returns a TLS client configuration that verifies
 // normally, with LEM_CA_FILE (read now) added to the roots.
 //
+// It sets no CurvePreferences and no version bounds: Go's defaults, TLS
+// 1.2-1.3 with the post-quantum hybrid X25519MLKEM768 offered first
+// (TestClientConfigOffersHybrid; ADR-0006 §4.3, amended 2026-12-03).
+//
 // It fails if LEM_CA_FILE is set but cannot be used. Callers then refuse
 // to connect rather than fall back to the system store alone: a configured
 // trust anchor that silently went missing should be loud.
