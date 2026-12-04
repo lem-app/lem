@@ -194,16 +194,25 @@ export function cleanPaste(text) {
 }
 
 /**
+ * The invisible format characters that can make text read differently from
+ * the order it is in (what runs, or what a terminal shows in cell order):
+ * the bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069),
+ * the direction marks (U+200E, U+200F, U+061C) and the zero-width space.
+ * U+200C and U+200D stay: emoji sequences and Persian and Indic text need
+ * them, and they reorder nothing.
+ */
+export const UNSEEN = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
  * A program's copy as text to paste: line ends as LF (CR LF and a lone CR
  * too), and no control a paste could act on or hide behind: C0 but TAB and
- * LF, DEL, C1 (the 8-bit CSI among them), and the bidi embeddings,
- * overrides and isolates (U+202A-202E, U+2066-2069), which can make a line
- * read differently from what it runs.
+ * LF, DEL, C1 (the 8-bit CSI among them), and UNSEEN.
  */
 export function cleanCopy(text) {
     return String(text)
         .replace(/\r\n?/g, '\n')
-        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+        .replace(UNSEEN, '');
 }
 
 /**
@@ -354,10 +363,13 @@ export function keyBytes(e) {
  * textarea) sends to the shell, as xterm would: a character, Enter,
  * Backspace, Tab, Escape, the cursor and editing keys (appCursor: the
  * program's application cursor mode), Ctrl with a letter; null for any
- * other key (and for Cmd: the browser's).
+ * other key (and for Cmd: the browser's), and for the paste keys (Ctrl+V
+ * off a Mac, Shift+Insert; Cmd+V), which the browser pastes as a paste
+ * event (cleanPaste), not as ^V or Insert.
  */
-export function viewKeyBytes(e, appCursor) {
+export function viewKeyBytes(e, appCursor, mac = false) {
     if (e.isComposing || e.metaKey) return null;
+    if (clipboardKey(e, { mac, selection: false }) === 'paste' || (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'Insert')) return null;
     const esc = e.altKey ? '\x1b' : '';
     if ([...e.key].length === 1 && !e.ctrlKey) return esc + e.key;
     if (e.ctrlKey && !e.shiftKey && /^[a-zA-Z]$/.test(e.key)) return esc + String.fromCharCode(e.key.toLowerCase().charCodeAt(0) & 0x1f);
@@ -488,6 +500,9 @@ export const HISTORY = Object.freeze({
     open: 1, page: 2, close: 3,
     alt: 1, unavailable: 2, gone: 4, cut: 8,
     maxPage: 1000, maxAnswer: 32768, head: 17,
+    // How long an open may go unanswered before the frame scrolls the old
+    // way (tag 5) instead.
+    openWait: 3000,
 });
 
 /** A tag 6 request payload, tag included. */
@@ -522,6 +537,9 @@ export function historyAnswer(p) {
         || (a.text.length > 0 && a.text[a.text.length - 1] !== 10);
     return bad ? null : a;
 }
+
+/** One character of UNSEEN. */
+const unseen = new RegExp(UNSEEN.source);
 
 /** The default rendition: the terminal's colours, no attributes. */
 export const PLAIN = Object.freeze({});
@@ -592,8 +610,10 @@ export function applySgr(st, params) {
 /**
  * A history answer's text as lines of runs, [{ text, sgr }]. Only SGR is
  * read: every other escape sequence (OSC 52, a title, a link, a cursor
- * move) and every control character is dropped, so nothing in the history
- * acts here, and the text is only ever rendered as text (textContent).
+ * move), every control character and UNSEEN is dropped, so nothing in the
+ * history acts here or reorders what is shown (xterm shows cells in
+ * order; .lem-hl overrides the browser's bidi too), and the text is only
+ * ever rendered as text (textContent).
  * Spaces that end a line and show nothing (no background, inverse or
  * line) are trimmed: -J keeps a line's trailing cells, which would wrap
  * into an empty row.
@@ -655,6 +675,7 @@ export function historyLines(s) {
             continue;
         }
         if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0)) continue;
+        if (c >= 0x61c && unseen.test(s[i])) continue;
         cur += s[i];
     }
     if (cur !== '' || runs.length > 0) end();
@@ -1371,14 +1392,30 @@ function main() {
         histSend(HISTORY.page, hist.snap, hist.from, HIST_PAGE);
     };
     hv.addEventListener('scroll', aheadCheck, { passive: true });
+    // Opens sent and not answered yet: the engine answers in order, so
+    // only the last one's answer is the open now (an open closed while in
+    // flight is answered all the same).
+    let histOpens = 0;
+    let histWait = 0;
     const openHistory = (pending) => {
-        hist = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false };
+        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false };
+        hist = h;
+        histOpens++;
         histSend(HISTORY.open, 0, 0, Math.min(HISTORY.maxPage, Math.max(100, 3 * term.rows)));
+        clearTimeout(histWait);
+        // No answer (an engine that lost it): scroll the old way, not wait
+        // for a key.
+        histWait = setTimeout(() => {
+            if (hist !== h || h.state !== 'opening') return;
+            histOpens = 0;
+            historyFallback();
+        }, HISTORY.openWait);
     };
     function closeHistory() {
         if (hist === null) return;
         if (hist.snap !== 0) histSend(HISTORY.close, hist.snap, 0, 0);
         hist = null;
+        clearTimeout(histWait);
         stopGlide();
         if (viewSelection() !== null) getSelection().removeAllRanges();
         hv.hidden = true;
@@ -1392,15 +1429,19 @@ function main() {
     const historyFallback = () => {
         const p = hist.pending;
         hist = null;
+        clearTimeout(histWait);
         histSkipUntil = performance.now() + 1000;
         if (p > 0) travel(p, 0, 0);
     };
     function onHistory(a) {
+        const older = a.op === HISTORY.open && --histOpens > 0;
+        if (histOpens < 0) histOpens = 0;
         if (hist === null) {
             // Closed while the open was in flight: the engine drops it.
             if (a.op === HISTORY.open && a.snap !== 0) histSend(HISTORY.close, a.snap, 0, 0);
             return;
         }
+        if (older) return; // the next open replaces it
         hist.asked = false;
         if (a.op === HISTORY.open) {
             if (hist.state !== 'opening') return;
@@ -1420,6 +1461,7 @@ function main() {
             hist.pending = 0;
             edgeText();
             aheadCheck();
+            if (hist.newer) newOutput();
             return;
         }
         if (hist.state !== 'open') return;
@@ -1432,10 +1474,20 @@ function main() {
         edgeText();
         aheadCheck();
     }
-    // Output while the view is open goes on below it, into the live screen:
-    // the view stays put, and Live says there is more.
+    // Output while the view is open goes on below it, into the live screen.
+    // At the view's bottom (and nothing selected) the view looks just like
+    // the screen it no longer is, so it goes live. Above, the view stays put,
+    // Live says there is more, and the next key only goes live (stale()):
+    // it is not sent to a screen the owner has not seen. Output while the
+    // open is in flight may be newer than the snapshot: the same, once open.
+    const stale = () => liveButton.classList.contains('lem-new');
     const newOutput = () => {
-        if (hist?.state !== 'open' || liveButton.classList.contains('lem-new')) return;
+        if (hist?.state === 'opening') hist.newer = true;
+        if (hist?.state !== 'open' || stale()) return;
+        if (atBottom() && viewSelection() === null) {
+            closeHistory();
+            return;
+        }
         liveButton.classList.add('lem-new');
         liveButton.setAttribute('aria-label', 'Live: new output');
     };
@@ -1539,19 +1591,41 @@ function main() {
     // Keys while the view has the focus (a click in it took it from xterm):
     // a copy key copies its selection; anything typed goes live, to the shell.
     document.addEventListener('keydown', (e) => {
-        if (hist === null || e.target === term.textarea || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        const mine = e.target !== term.textarea;
         const sel = viewSelection();
-        if (clipboardKey(e, { mac, selection: sel !== null }) === 'copy') {
+        if (mine && clipboardKey(e, { mac, selection: sel !== null }) === 'copy') {
             e.preventDefault();
             if (sel !== null) copyText(sel);
             return;
         }
-        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode);
+        // Output came while the view was open: the key goes live, no
+        // further (not to xterm either, nor as a paste).
+        if (hist.state === 'open' && stale()) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeHistory();
+            term.focus();
+            return;
+        }
+        if (!mine) return;
+        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);
         closeHistory();
         term.focus();
         if (bytes === null) return;
         e.preventDefault();
         term.input(bytes);
+    }, true);
+    // A paste in the view (the browser's menu, or Cmd+V): the shell's, as
+    // xterm's own (the listener on el), unless the view is stale.
+    document.addEventListener('paste', (e) => {
+        if (hist === null || el.contains(e.target)) return;
+        e.preventDefault();
+        const text = e.clipboardData?.getData('text/plain');
+        const was = stale();
+        closeHistory();
+        term.focus();
+        if (!was && typeof text === 'string') term.paste(cleanPaste(text));
     }, true);
     term.onResize(() => {
         if (hist?.state === 'open') layoutHistory();

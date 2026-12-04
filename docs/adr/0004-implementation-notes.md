@@ -544,8 +544,13 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   - *Wheel.* A wheel up at a shell prompt on the desktop opens it too (xterm would send Up there,
     the shell's history). A program that tracks the mouse keeps the wheel; a full-screen program
     (the open's answer says alt) gets tag 5 for a second, then the view is asked for again.
-  - *Back to live.* Typing (the key goes to the shell), Live, a pull of 72 px or a wheel of three rows
-    past the bottom. Output meanwhile goes to the live screen below and marks Live with a dot.
+  - *Back to live.* Typing (the key goes to the shell; a paste key pastes, cleaned), Live, a pull of
+    72 px or a wheel of three rows past the bottom. Output meanwhile goes to the live screen below
+    and marks Live with a dot; then the next key only goes live and is not sent, since it could
+    answer a prompt the owner never saw ("Overwrite? [y/N]"). At the view's bottom the view is
+    pixel for pixel the screen it was, so new output there closes it instead.
+  - *Never stuck opening.* An open the engine cannot queue is answered unavailable, and an open
+    unanswered after 3 s scrolls the old way (tag 5); only the last open's answer opens the view.
   - *Release impact.* The frame and dashboard ship with the deploy; tag 6 needs the next engine. On
     a v0.1.4 engine (no `history` in its SYN reply) a drag is tag 5, tmux's copy mode, as before;
     after upgrading, the history view. v0.1.3 keeps its note.

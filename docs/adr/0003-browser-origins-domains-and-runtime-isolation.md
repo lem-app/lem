@@ -454,7 +454,8 @@ may write the device's clipboard when it reaches the frame, on these conditions 
 - the text is strict base64 of at most 100 KB of UTF-8, then cleaned as text to paste: line ends
   as LF, no C0 control but TAB and LF, no DEL or C1 (the 8-bit CSI among them), no bidi
   embedding, override, isolate or mark (U+202A-202E, U+2066-2069, U+200E-200F, U+061C), and no
-  zero-width space, joiner or non-joiner (U+200B-200D);
+  zero-width space (U+200B); the zero-width joiner and non-joiner (U+200D, U+200C) stay, as emoji
+  sequences and Persian and Indic text need them and they reorder nothing;
 - at most one write every 250 ms (the last one waiting wins); a write held for that is checked
   again as it goes (the machine still allowed, the frame still focused and shown); every write
   shows "Copied by a program in this terminal" (`role="status"`);

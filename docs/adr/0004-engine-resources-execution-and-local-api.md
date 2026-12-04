@@ -502,13 +502,21 @@ active pane once, `capture-pane -p -e -J -S - ; display-message -p '#{alternate_
 argv and the exact target, kept as that stream's snapshot (one per stream; a second open replaces
 it); pages are cut from it, each starting from the default rendition (the SGR state at its first
 line is prefixed), so a page renders alone. Bounds: the read keeps the last 4 MiB, at most 20000
-lines; 64 MiB of snapshots engine-wide (over it, unavailable); two reads at a time engine-wide; one
-per stream every 500 ms; four requests queued per stream, the rest dropped; a snapshot is freed on
-close, after 10 minutes unused, or when the stream ends. The tag is served only on a terminal
-stream attached under `terminal.attach` for that terminal, and the text is that pane's own history,
-which the viewer can already reach in tmux's copy mode. The frame keeps SGR only, drops every other
-escape and control character, and puts the text in as text. An engine without it (v0.1.4 and
-older) ignores the tag and never advertises it.
+lines (the kept lines copied out, so the 64 MiB counts what is held); 64 MiB of snapshots
+engine-wide (over it, unavailable); two reads at a time and one every 250 ms engine-wide; one per
+stream every 500 ms; four requests queued per stream, the rest dropped, but an open dropped is
+answered unavailable at once. A snapshot is freed on close, after 10 minutes unused, or when the
+stream ends; once tag 6 ends on a stream (its end, FIN, the lease's revocation) nothing more is
+answered on it, not even a read already under way. The tag is served only on a terminal stream
+attached under `terminal.attach` for that terminal, and the text is that pane's own history, which
+the viewer can already reach in tmux's copy mode. The frame refuses an answer outside these rules,
+keeps SGR only, drops every other escape, every control character and the bidi controls and
+direction marks (U+202A-202E, U+2066-2069, U+200E-200F, U+061C, and U+200B), shows each line in cell
+order (`unicode-bidi: isolate-override`, as xterm shows it), and puts the text in as text. An open
+unanswered after 3 s falls back to tag 5. Output while the view is open: at the view's bottom
+(nothing selected) the view closes, since it would look like the live screen it no longer is;
+elsewhere Live is marked, and the next key only goes live and is not sent (nor a paste). An engine
+without it (v0.1.4 and older) ignores the tag and never advertises it.
 
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 

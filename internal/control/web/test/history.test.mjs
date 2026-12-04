@@ -86,6 +86,14 @@ test('[secure] a page is text and SGR only: every other escape and control chara
     for (const runs of lines) for (const r of runs) assert.deepEqual({ ...r.sgr }, {});
 });
 
+test('[secure] a page holds no bidi control or direction mark: it reads in the order xterm shows it', () => {
+    const lines = historyLines('cp invoice\u202efdp.exe x\n\u2066a\u2067b\u2068c\u2069\u202a\u202b\u202c\u202d\u200e\u200f\u061c\u200bd\n');
+    assert.deepEqual(lines.map((runs) => runs.map((r) => r.text).join('')), ['cp invoicefdp.exe x', 'abcd']);
+    // ZWNJ and ZWJ stay (an emoji sequence, a Persian word).
+    const keep = '\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645';
+    assert.equal(historyLines(keep + '\n')[0][0].text, keep);
+});
+
 test('a page: runs by rendition, carried across lines, trailing blank cells trimmed', () => {
     const lines = historyLines('\x1b[0;1;31mred\x1b[0m plain   \n\x1b[44m  \x1b[0m\nstill\x1b[32m green\n  \x1b[33m   \n');
     assert.deepEqual(lines.map((l) => l.map((r) => [r.text, { ...r.sgr }])), [
@@ -135,6 +143,12 @@ test('keys typed in the view go to the shell as xterm would send them', () => {
     assert.equal(viewKeyBytes(k('ArrowUp'), true), '\x1bOA');
     assert.equal(viewKeyBytes(k('PageDown'), false), '\x1b[6~');
     assert.equal(viewKeyBytes(k('v', { metaKey: true }), false), null);
+    // The paste keys are the browser's (a paste event, cleanPaste): Ctrl+V
+    // off a Mac (on a Mac it is ^V), Shift+Insert.
+    assert.equal(viewKeyBytes(k('v', { ctrlKey: true, keyCode: 86 }), false), null);
+    assert.equal(viewKeyBytes(k('v', { ctrlKey: true, keyCode: 86 }), false, true), '\x16');
+    assert.equal(viewKeyBytes(k('Insert', { shiftKey: true }), false), null);
+    assert.equal(viewKeyBytes(k('Insert'), false), '\x1b[2~');
     assert.equal(viewKeyBytes(k('F5'), false), null);
     assert.equal(viewKeyBytes(k('a', { isComposing: true }), false), null);
 });

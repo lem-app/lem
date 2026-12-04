@@ -84,7 +84,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 }
 .lem-history::-webkit-scrollbar { display: none; }
 .lem-history-lines { flex: none; }
-.lem-hl { min-height: var(--lem-row); }
+/* Cells in order, as xterm shows them: no bidi reordering by the browser
+   (what the history holds is drawn as the terminal drew it, and copied in
+   the order shown). */
+.lem-hl { min-height: var(--lem-row); direction: ltr; unicode-bidi: isolate-override; }
 /* A wide character takes two cells, whatever the fallback font's advance. */
 .lem-w { display: inline-block; width: calc(2 * var(--lem-cell)); text-align: center; }
 .lem-history-edge {

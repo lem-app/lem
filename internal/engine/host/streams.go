@@ -207,7 +207,11 @@ func (h *terminalHandler) history() *historyServer {
 
 // closeHistory ends tag 6 on this stream and frees its snapshot.
 func (h *terminalHandler) closeHistory() {
-	if hs := h.history(); hs != nil {
+	h.mu.Lock()
+	hs := h.hist
+	h.hist = nil
+	h.mu.Unlock()
+	if hs != nil {
 		hs.close()
 	}
 }

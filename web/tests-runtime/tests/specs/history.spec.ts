@@ -16,14 +16,17 @@
 // The history view on the desktop (term.js; tag 6, ADR-0004 §4.1.3): a
 // wheel at a shell prompt in tmux's screen opens it; it scrolls natively,
 // loads pages ahead, shows the start; mouse selection and the copy keys
-// copy from it across pages; typing, the wheel past the bottom and Live go
-// back to the live screen; a program that tracks the mouse keeps the
-// wheel; and what the history holds is shown as text, nothing more. The
+// copy from it across pages; typing, a paste, the wheel past the bottom and
+// Live go back to the live screen; output while it is open makes the next
+// key only go live (or, at its bottom, closes it); an answer outside the
+// rules is refused, and an open left unanswered scrolls the old way; a
+// program that tracks the mouse keeps the wheel; and what the history holds
+// is shown as text, in cell order, nothing more. The
 // fake host plants the history (fakehost/history.go); the phone's side is
 // mobile.spec.ts.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 const typedSince = async (t0: number) => mine(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
@@ -148,9 +151,18 @@ test('[secure] what the history holds is text: no clipboard write, title, link, 
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -120);
   await toStart(f);
-  const line = view(f).locator('.lem-hl', { hasText: 'hostile-history' });
-  await expect(line, `${SECURE} the hostile line is not its text`).toHaveText('js-link<img src=x onerror=window.top.pwned=2>hostile-history');
+  const line = view(f).locator('.lem-hl', { hasText: 'js-link' });
+  expect(await line.evaluate((e) => e.textContent), `${SECURE} the hostile line is not its text`).toBe('js-link<img src=x onerror=window.top.pwned=2>hostile-history');
+  const styled = view(f).locator('.lem-hl', { hasText: 'styled-hostile' });
+  expect(await styled.evaluate((e) => e.textContent), `${SECURE} a styled run is not its text`).toBe('<b>styled-hostile</b><img src=x onerror=window.top.pwned=3>');
   expect(await view(f).locator('*').evaluateAll((es) => [...new Set(es.map((e) => e.tagName))].sort()), `${SECURE} the view holds more than lines`).toEqual(['DIV', 'SPAN']);
+  // A bidi override would show "cp invoiceexe.pdf x": the cells in order, as xterm shows them.
+  const bidi = view(f).locator('.lem-hl', { hasText: 'invoice' });
+  expect(await bidi.evaluate((e) => e.textContent), `${SECURE} a bidi control reached the view`).toBe('cp invoicefdp.exe x');
+  expect(await bidi.evaluate((e) => [getComputedStyle(e).unicodeBidi, getComputedStyle(e).direction]), `${SECURE} the browser may reorder a line`).toEqual([
+    'isolate-override',
+    'ltr',
+  ]);
   expect(await f.evaluate(() => document.title), `${SECURE} the history set the title`).toBe('Lem terminal');
   expect(await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies), `${SECURE} the history wrote the clipboard`).toEqual([]);
   await line.click();
@@ -192,7 +204,7 @@ test('mouse selection across a page boundary, then the copy key: the lines as sh
 
   // Typed with the focus in the view: live, and the key is the shell's.
   await page.keyboard.press('z');
-  await expect(view(f)).toBeHidden();
+  await expect(view(f), `${SECURE} a key typed into the view left it open over the screen`).toBeHidden();
   await expect.poll(() => typedSince(t0)).toBe('z');
   await page.keyboard.press('Enter');
   await expect.poll(() => typedSince(t0)).toBe('z\r');
@@ -222,6 +234,84 @@ test('Live goes back, and says when output came meanwhile, while the view stays 
   await expect(view(f)).toBeHidden();
   await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
   expect(JSON.stringify(await typedSince(t0)).includes('redraw')).toBe(true);
+});
+
+test('[secure] output while the view was open: at its bottom, the first key only goes live and is not sent', async ({ page }) => {
+  const { f, t0 } = await prompt(page);
+  await page.keyboard.type('redraw\r');
+  await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+  const m = await middle(f);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.wheel(0, -200);
+  await expect(view(f)).toBeVisible();
+  await expect(f.locator('.lem-live')).toHaveClass(/lem-new/, { timeout: 5000 });
+  // At its bottom the view looks just like a screen that is no longer there.
+  await f.evaluate(() => {
+    (document.querySelector('.lem-history') as HTMLElement).scrollTop = 0;
+  });
+  await page.waitForTimeout(100);
+  await expect(view(f)).toBeVisible();
+  await page.keyboard.press('y');
+  await expect(view(f)).toBeHidden();
+  await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
+  await page.waitForTimeout(300);
+  expect(await typedSince(t0), `${SECURE} a key typed on a stale view reached the shell`).toBe('redraw\r');
+  await page.keyboard.press('y');
+  await expect.poll(() => typedSince(t0)).toBe('redraw\ry');
+});
+
+test('[secure] at the view\'s bottom, new output goes live', async ({ page }) => {
+  const { f } = await prompt(page);
+  await page.keyboard.type('redraw\r');
+  await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+  const m = await middle(f);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.wheel(0, -120);
+  await expect(view(f)).toBeVisible();
+  await f.evaluate(() => {
+    (document.querySelector('.lem-history') as HTMLElement).scrollTop = 0;
+  });
+  await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma', { timeout: 5000 });
+  await expect(view(f), `${SECURE} the view at its bottom stayed over new output`).toBeHidden();
+});
+
+test('[secure] an answer outside the rules is refused; an open left unanswered scrolls the old way after 3 s', async ({ page }) => {
+  const { f } = await prompt(page);
+  await page.keyboard.type('histbad\r');
+  await expect.poll(async () => (await typedSince(0)).includes('histbad\r')).toBe(true);
+  const t1 = Date.now();
+  const m = await middle(f);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(async () => mine(await hostLog('history'), t1).filter((l) => l.op === 1).length).toBe(1);
+  await page.waitForTimeout(1000);
+  await expect(view(f), `${SECURE} the frame took an answer outside the rules`).toBeHidden();
+  expect(await f.evaluate(() => document.body.textContent), `${SECURE} the frame showed an answer outside the rules`).not.toContain('malformed-answer');
+  // Unanswered: after HISTORY.openWait, the wheel's travel goes as tag 5.
+  await expect.poll(async () => mine(await hostLog('scroll'), t1).length, { timeout: 5000 }).toBeGreaterThan(0);
+  const first = mine(await hostLog('scroll'), t1).at(0);
+  expect((first?.at ?? 0) - t1, 'the fallback came before HISTORY.openWait').toBeGreaterThan(2500);
+  await expect(view(f)).toBeHidden();
+});
+
+test('a paste in the view goes to the shell, cleaned, and goes live', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'clipboard permissions can be granted only on Chromium');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
+  const { f, t0 } = await prompt(page);
+  await page.locator('header').click({ position: { x: 600, y: 5 } });
+  await page.evaluate(() => navigator.clipboard.writeText('pasted\x1b[201~x'));
+  const m = await middle(f);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.wheel(0, -200);
+  await expect(view(f)).toBeVisible();
+  await page.mouse.click(m.x, m.y);
+  await expect(view(f)).toBeVisible();
+  await page.keyboard.press('Control+V');
+  await expect(view(f)).toBeHidden();
+  await expect.poll(() => typedSince(t0)).toContain('pasted');
+  const typed = await typedSince(t0);
+  expect(typed, 'Ctrl+V went as ^V').not.toContain('\x16');
+  expect(typed, `${SECURE} an escape survived a paste in the view`).toContain('pasted[201~x');
 });
 
 test('a program that tracks the mouse keeps the wheel: its reports, no view', async ({ page }) => {

@@ -160,7 +160,8 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // "ruler" a 120-column ruler and an 80-column box (screenshots), and on
 // "alt" the alternate screen with no mouse tracking, as tmux's attach client
 // shows a shell (its pane's history is history.go's), on "fullscreen" a
-// full-screen program in that pane (no history: tag 5), on "more" two
+// full-screen program in that pane (no history: tag 5), on "histbad" an
+// answer outside the rules to the next history open, on "more" two
 // lines of output, and on "redraw" a line that the program draws over 1.5 s
 // later (other text in the same cells, as a full-screen program would).
 // Every input is logged, so a terminal that answered a title report would
@@ -326,6 +327,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			if later != "" {
 				time.AfterFunc(after, func() { s.termWrite(id, later) })
 			}
+			return
+		}
+		if cmd == "histbad" {
+			historyBad(st)
+			s.termWrite(id, echo+"$ ")
 			return
 		}
 		if cmd == "fullscreen" {

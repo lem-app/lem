@@ -38,7 +38,8 @@ type terminalHistorian interface {
 
 // The bounds of tag 6. A snapshot is one tmux call (capture-pane), taken
 // only on open, one at a time per stream, at most one each historyGap, and
-// at most historySlots at once on the engine; pages are read from it, in
+// on the engine at most historySlots at once and one each historyEngineGap
+// (about four a second, however many streams ask); pages are read from it, in
 // memory. A stream holds at most one snapshot (an open replaces it), at
 // most historyMaxLines lines (the provider bounds its bytes), dropped on
 // close, after historyIdle unused, and with the stream; and all streams
@@ -52,7 +53,38 @@ var (
 	historyHeld     atomic.Int64
 	historyMaxLines = 20000
 	historyQueue    = 4
+
+	historyEngineGap = 250 * time.Millisecond
+	// historyEngine is the engine's next capture turn.
+	historyEngine struct {
+		sync.Mutex
+		next time.Time
+	}
 )
+
+// historyTurn waits for the engine's next capture turn, one each gap
+// across all streams; false if stop came first.
+func historyTurn(stop <-chan struct{}, gap time.Duration) bool {
+	historyEngine.Lock()
+	at := time.Now()
+	if historyEngine.next.After(at) {
+		at = historyEngine.next
+	}
+	historyEngine.next = at.Add(gap)
+	historyEngine.Unlock()
+	wait := time.Until(at)
+	if wait <= 0 {
+		return true
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-stop:
+		return false
+	case <-t.C:
+		return true
+	}
+}
 
 // historySnap is one snapshot: its lines (each ended by "\n") and the SGR
 // state each starts in, so that any page can start from the defaults.
@@ -76,6 +108,7 @@ type historyServer struct {
 	// The limits as they were when the stream opened (tests change them
 	// between streams), read by run alone.
 	gap, idle time.Duration
+	engineGap time.Duration
 	budget    int64
 	maxLines  int
 	slots     chan struct{}
@@ -88,17 +121,26 @@ type historyServer struct {
 
 func newHistoryServer(ts terminalHistorian, s streamtype.Stream) *historyServer {
 	hs := &historyServer{ts: ts, s: s, reqs: make(chan wire.HistoryRequest, historyQueue), stop: make(chan struct{}),
-		gap: historyGap, idle: historyIdle, budget: historyBudget, maxLines: historyMaxLines, slots: historySlots}
+		gap: historyGap, idle: historyIdle, engineGap: historyEngineGap, budget: historyBudget, maxLines: historyMaxLines, slots: historySlots}
 	go hs.run()
 	return hs
 }
 
 // request queues r; past historyQueue waiting it is dropped (the frame has
-// one in flight at a time, so only a frame that floods loses any).
+// one in flight at a time, so only a frame that floods loses any), but an
+// open is answered unavailable at once: the frame waits for that answer.
 func (hs *historyServer) request(r wire.HistoryRequest) {
+	select {
+	case <-hs.stop:
+		return
+	default:
+	}
 	select {
 	case hs.reqs <- r:
 	default:
+		if r.Op == wire.HistoryOpen {
+			_ = hs.s.WriteDAT(wire.EncodeHistoryAnswer(wire.HistoryAnswer{Op: wire.HistoryOpen, Flags: wire.HistoryUnavailable}))
+		}
 	}
 }
 
@@ -146,6 +188,12 @@ func (hs *historyServer) serve(r wire.HistoryRequest) bool {
 		}
 		return true
 	}
+	// Ended meanwhile (close, revocation, the stream's end): no answer.
+	select {
+	case <-hs.stop:
+		return false
+	default:
+	}
 	return hs.s.WriteDAT(wire.EncodeHistoryAnswer(a)) == nil
 }
 
@@ -168,6 +216,9 @@ func (hs *historyServer) open(lines uint16) wire.HistoryAnswer {
 			return none(wire.HistoryUnavailable)
 		case <-t.C:
 		}
+	}
+	if !historyTurn(hs.stop, hs.engineGap) {
+		return none(wire.HistoryUnavailable)
 	}
 	select {
 	case hs.slots <- struct{}{}:
@@ -217,6 +268,13 @@ func newHistorySnap(text []byte, cut bool, maxLines int) *historySnap {
 	if len(lines) > maxLines {
 		lines = lines[len(lines)-maxLines:]
 		cut = true
+		// The kept lines in their own buffer: what is counted is what is
+		// held (not the whole capture behind them).
+		kept := bytes.Clone(bytes.Join(lines, nil))
+		lines = bytes.SplitAfter(kept, []byte("\n"))
+		if n := len(lines); n > 0 && len(lines[n-1]) == 0 {
+			lines = lines[:n-1]
+		}
 	}
 	snap := &historySnap{lines: lines, states: make([]string, len(lines)), cut: cut}
 	var st sgrState
@@ -283,10 +341,54 @@ func cutLine(l []byte, n int) []byte {
 	if len(l) > 0 && l[len(l)-1] >= 0xc0 {
 		l = l[:len(l)-1]
 	}
-	if i := bytes.LastIndexByte(l, 0x1b); i >= 0 && bytes.IndexByte(l[i:], 'm') < 0 {
+	if i := openEscape(l); i >= 0 {
 		l = l[:i]
 	}
 	return l
+}
+
+// openEscape is where an escape sequence that l leaves unfinished starts,
+// or -1: a CSI without its final byte, or a string (OSC, DCS, APC, PM, SOS)
+// without its BEL or ST, whatever it holds (an OSC 8 link's "m" is not an
+// SGR's end).
+func openEscape(l []byte) int {
+	for i := 0; i < len(l); i++ {
+		if l[i] != 0x1b {
+			continue
+		}
+		if i+1 >= len(l) {
+			return i
+		}
+		switch l[i+1] {
+		case '[':
+			j := i + 2
+			for j < len(l) && l[j] >= 0x20 && l[j] <= 0x3f {
+				j++
+			}
+			if j >= len(l) {
+				return i
+			}
+			i = j
+		case ']', 'P', '_', '^', 'X':
+			j := i + 2
+			for j < len(l) && l[j] != 0x07 && l[j] != 0x1b {
+				j++
+			}
+			switch {
+			case j >= len(l), l[j] == 0x1b && j+1 >= len(l):
+				return i
+			case l[j] == 0x1b && l[j+1] == '\\':
+				i = j + 1
+			case l[j] == 0x1b:
+				i = j - 1 // the ESC ends the string and starts what follows
+			default:
+				i = j
+			}
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 // sgrState is the graphic rendition a line of capture-pane -e leaves

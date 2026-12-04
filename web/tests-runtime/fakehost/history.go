@@ -31,16 +31,21 @@ import (
 // alternate screen), padded to the terminal's rows, so the snapshot's
 // last rows are the screen the frame shows. "fullscreen" puts a
 // full-screen program in the pane: the answer is alt (no history), and the
-// frame scrolls with tag 5. Every request is logged as "history".
+// frame scrolls with tag 5. "histbad" answers the next open outside the
+// rules (a line more than its count says): the frame must refuse it, and
+// fall back to tag 5 once the open goes unanswered. Every request is logged
+// as "history".
 
 // historyLen is the planted history's length.
 const historyLen = 1500
 
 // fakeHistory: history-1 .. history-1500, every hundredth bold red; at
 // 1400 a hostile line (what tmux never keeps, sent anyway: the frame must
-// render it as text), at 1401 wide characters, at 1402 a line wider than
-// any screen (one line, -J), at 1403 a line under a hidden attribute (SGR
-// 8: copied as text, as a terminal does).
+// render it as text, with no control character), at 1401 wide characters,
+// at 1402 a line wider than any screen (one line, -J), at 1403 a line under
+// a hidden attribute (SGR 8: copied as text, as a terminal does); at 1301 a
+// line with a bidi override (shown in cell order, as xterm shows it), at
+// 1302 markup in a styled run.
 func fakeHistory() []string {
 	out := make([]string, 0, historyLen)
 	for i := 1; i <= historyLen; i++ {
@@ -48,13 +53,17 @@ func fakeHistory() []string {
 		switch {
 		case i == 1400:
 			l = "\x1b]52;c;cHduZWQ=\x07\x1b]0;title-from-history\x07\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\x07" +
-				"\x1b[2J\x1b[H\x1b[?1049l\x1b[21t<img src=x onerror=window.top.pwned=2>hostile-history"
+				"\x1b[2J\x1b[H\x1b[?1049l\x1b[21t<img src=x onerror=window.top.pwned=2>hostile\x08\x0e\u0085\u009b-history"
 		case i == 1401:
 			l = "wide 中文字 end"
 		case i == 1402:
 			l = "long-" + strings.Repeat("0123456789", 25) + "-end"
 		case i == 1403:
 			l = "seen \x1b[8mhidden-text\x1b[0m after"
+		case i == 1301:
+			l = "cp invoice\u202efdp.exe x"
+		case i == 1302:
+			l = "\x1b[31m<b>styled-hostile</b><img src=x onerror=window.top.pwned=3>\x1b[0m"
 		case i%100 == 0:
 			l = fmt.Sprintf("\x1b[1;31mhistory-%d\x1b[0m", i)
 		default:
@@ -73,6 +82,7 @@ type histState struct {
 	screen     strings.Builder
 	rows       int
 	fullscreen bool
+	bad        bool // the next open's answer is outside the rules
 	snap       uint32
 	lines      []string
 }
@@ -118,6 +128,12 @@ func historyResized(st *stream, rows int) {
 	histOf(st).rows = rows
 }
 
+func historyBad(st *stream) {
+	histMu.Lock()
+	defer histMu.Unlock()
+	histOf(st).bad = true
+}
+
 func historyFullscreen(st *stream) {
 	histMu.Lock()
 	defer histMu.Unlock()
@@ -157,6 +173,10 @@ func (s *session) historyRequest(id uint32, st *stream, p []byte) {
 		h.snap++
 		h.lines = h.snapshot()
 		a = h.page(wire.HistoryOpen, 0, int(r.Lines))
+		if h.bad {
+			h.bad = false
+			a = wire.HistoryAnswer{Op: wire.HistoryOpen, Snap: h.snap, Total: 3, Count: 1, Text: []byte("malformed-answer\nmalformed-answer-2\n")}
+		}
 	case wire.HistoryPage:
 		if h.lines == nil || r.Snap != h.snap {
 			a = wire.HistoryAnswer{Op: wire.HistoryPage, Flags: wire.HistoryGone}

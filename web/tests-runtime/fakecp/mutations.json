@@ -593,7 +593,7 @@
     ]
   },
   "term-copy-clean": {
-    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi or zero-width controls)",
+    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space)",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -725,6 +725,98 @@
       {
         "find": "                        line.append(t);",
         "replace": "                        line.insertAdjacentHTML('beforeend', t);"
+      }
+    ]
+  },
+  "term-history-bidi": {
+    "control": "ADR-0004 §4.1.3: the history view drops the bidi controls and direction marks (UNSEEN) from a captured line",
+    "spec": "what the history holds is text",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (c >= 0x61c && unseen.test(s[i])) continue;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-history-bidi-css": {
+    "control": "ADR-0004 §4.1.3: the history view shows a line in cell order (.lem-hl: direction ltr, unicode-bidi isolate-override)",
+    "spec": "what the history holds is text",
+    "target": "runtime:term.css",
+    "edits": [
+      {
+        "find": " direction: ltr; unicode-bidi: isolate-override;",
+        "replace": ""
+      }
+    ]
+  },
+  "term-history-controls": {
+    "control": "ADR-0004 §4.1.3: the history view drops C0 and C1 control characters from a captured line",
+    "spec": "what the history holds is text",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0)) continue;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-history-answer": {
+    "control": "ADR-0004 §4.1.3: the frame refuses a tag 6 answer outside the rules (historyAnswer)",
+    "spec": "an answer outside the rules is refused",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    return bad ? null : a;",
+        "replace": "    return a;"
+      }
+    ]
+  },
+  "term-history-span-text": {
+    "control": "ADR-0004 §4.1.3: the history view puts a styled run in the page as text (textContent)",
+    "spec": "what the history holds is text",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "                    e.textContent = t;",
+        "replace": "                    e.innerHTML = t;"
+      }
+    ]
+  },
+  "term-history-typing": {
+    "control": "ADR-0004 §4.1.3: a key typed with the history view open closes it (the view never stands over the screen the keys go to)",
+    "spec": "a key goes live, to the shell",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n        closeHistory();\n",
+        "replace": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n"
+      },
+      {
+        "find": "    term.onData((data) => {\n        closeHistory();\n",
+        "replace": "    term.onData((data) => {\n"
+      }
+    ]
+  },
+  "term-history-stale-key": {
+    "control": "ADR-0004 §4.1.3: after output while the history view was open, the first key only goes live and is not sent",
+    "spec": "the first key only goes live",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (hist.state === 'open' && stale()) {",
+        "replace": "        if (false) {"
+      }
+    ]
+  },
+  "term-history-stale-close": {
+    "control": "ADR-0004 §4.1.3: new output with the history view at its bottom closes the view",
+    "spec": "new output goes live",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (atBottom() && viewSelection() === null) {",
+        "replace": "        if (false) {"
       }
     ]
   }

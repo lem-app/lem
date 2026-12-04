@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -276,12 +277,119 @@ func TestHistoryAnswerBounds(t *testing.T) {
 	}
 }
 
+// SECURE: the engine reads at most one history each historyEngineGap,
+// however many streams ask at once.
+func TestHistoryEngineRate(t *testing.T) {
+	old := historyEngineGap
+	historyEngineGap = 100 * time.Millisecond
+	t.Cleanup(func() { historyEngineGap = old })
+	var terms []*historyTerminal
+	var conns []*terminalHandler
+	for range 5 {
+		tt := newHistoryTerminal("a\n")
+		terms = append(terms, tt)
+		h, _ := histConn(t, tt)
+		conns = append(conns, h)
+	}
+	for _, h := range conns {
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+	}
+	var at []time.Time
+	deadline := time.Now().Add(5 * time.Second)
+	for len(at) < 5 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		at = at[:0]
+		for _, tt := range terms {
+			tt.hmu.Lock()
+			at = append(at, tt.at...)
+			tt.hmu.Unlock()
+		}
+	}
+	if len(at) != 5 {
+		t.Fatalf("%d reads, want 5", len(at))
+	}
+	slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
+	for i := 1; i < len(at); i++ {
+		if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
+			t.Fatalf("SECURE: engine-wide reads %v apart, under %v", d, historyEngineGap)
+		}
+	}
+}
+
+// SECURE: once tag 6 ends on a stream (its close, the lease's revocation,
+// the stream's end), nothing more is answered on it: a read in progress and
+// the requests queued behind it go unanswered.
+func TestHistoryNoAnswerAfterClose(t *testing.T) {
+	ts := newHistoryTerminal(numbered(30))
+	ts.hold = make(chan struct{})
+	h, s := histConn(t, ts)
+	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
+	ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: 1, From: 5, Lines: 5})
+	deadline := time.Now().Add(3 * time.Second)
+	for ts.busy.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.closeHistory()
+	close(ts.hold)
+	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
+	time.Sleep(300 * time.Millisecond)
+	if got := answers(t, s, 0, true); len(got) != 0 {
+		t.Fatalf("SECURE: %d answers after tag 6 ended: %+v", len(got), got)
+	}
+}
+
+// A capture over historyMaxLines keeps its last lines in a buffer of their
+// own: the budget counts what is held, not the whole capture behind it.
+func TestHistorySnapOwnBuffer(t *testing.T) {
+	text := []byte(numbered(300))
+	sn := newHistorySnap(text, false, 10)
+	if len(sn.lines) != 10 || !sn.cut || string(sn.lines[9]) != "line 300\n" {
+		t.Fatalf("cut: %d lines, %q", len(sn.lines), sn.lines[len(sn.lines)-1])
+	}
+	for i := range text {
+		text[i] = 'x'
+	}
+	if string(sn.lines[0]) != "line 291\n" {
+		t.Fatalf("the kept lines share the capture's buffer: %q", sn.lines[0])
+	}
+	held := 0
+	for _, l := range sn.lines {
+		held += cap(l)
+	}
+	if held > 2*len(numbered(300))/10+64 {
+		t.Fatalf("the kept lines hold %d bytes of capacity", held)
+	}
+}
+
+// A cut ends before an escape sequence it would leave open: a CSI without
+// its final byte, or a string without its end, even one holding an "m".
+func TestCutLine(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"ab\x1b[31mcd", 8, "ab\x1b[31mc"},
+		{"ab\x1b[31mcd", 5, "ab"},
+		{"ab\x1b]8;;http://xm.test/\x07link\x1b]8;;\x07", 16, "ab"},
+		{"ab\x1b]8;;http://xm.test/\x07link\x1b]8;;\x07", 25, "ab\x1b]8;;http://xm.test/\x07li"},
+		{"ab\x1b]8;;x\x1b\\cd", 11, "ab\x1b]8;;x\x1b\\c"},
+		{"ab\x1b]8;;x\x1bQQ", 9, "ab"},
+		{"ab中cd", 4, "ab"},
+	} {
+		if got := string(cutLine([]byte(c.in), c.n)); got != c.want {
+			t.Errorf("cutLine(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}
+
 func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "�") == string(b) }
 
 // SECURE: a frame cannot make the engine read the history in a loop: opens
 // are read one at a time per stream and at least historyGap apart, the
 // engine reads at most historySlots at once, and a flood of requests is
-// dropped past historyQueue waiting.
+// dropped past historyQueue waiting (an open dropped is answered
+// unavailable, so the frame never waits for it).
 func TestHistoryRate(t *testing.T) {
 	oldGap := historyGap
 	historyGap = 80 * time.Millisecond
@@ -292,13 +400,18 @@ func TestHistoryRate(t *testing.T) {
 	for range 50 {
 		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
 	}
-	got := answers(t, s, historyQueue, false)
-	time.Sleep(3 * historyGap)
-	got = answers(t, s, len(got), false)
+	// Every open is answered: read, or (dropped) unavailable.
+	got := answers(t, s, 50, true)
+	read := 0
+	for _, a := range got {
+		if a.Flags&wire.HistoryUnavailable == 0 {
+			read++
+		}
+	}
 	// One read at once, historyQueue waiting, one taken off the queue as
 	// the flood still arrives: the rest are dropped.
-	if n := ts.calls.Load(); n > int64(historyQueue)+2 || len(got) > historyQueue+2 {
-		t.Fatalf("SECURE: 50 opens at once read the history %d times (%d answers)", n, len(got))
+	if n := ts.calls.Load(); n > int64(historyQueue)+2 || read > historyQueue+2 || read == 0 {
+		t.Fatalf("SECURE: 50 opens at once read the history %d times (%d answers with text)", n, read)
 	}
 	ts.hmu.Lock()
 	for i := 1; i < len(ts.at); i++ {
@@ -318,7 +431,9 @@ func TestHistoryRate(t *testing.T) {
 		hh, _ := histConn(t, tt)
 		ask(t, hh, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 	}
-	time.Sleep(200 * time.Millisecond)
+	// Long enough for every one of them to start, were nothing in the way
+	// (historyEngineGap staggers them; historySlots caps them).
+	time.Sleep(5*historyEngineGap + 100*time.Millisecond)
 	var busy int64
 	for _, tt := range terms {
 		busy += tt.busy.Load()
