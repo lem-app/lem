@@ -287,9 +287,9 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		switch c.Action {
 		case ActTerminalCreate, ActAppCreate:
 			kind = KindMachine
-		case ActTerminalStop:
+		case ActTerminalStop, ActTerminalRename:
 			kind = KindTerminal
-		case ActAppDelete:
+		case ActAppDelete, ActAppRename:
 			kind = KindApp
 		default:
 			return Scope{}, reject(ReasonScope, "act: not an operation action")

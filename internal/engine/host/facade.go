@@ -52,6 +52,10 @@ type Resources interface {
 	// that kind (ADR-0002 §8.3 item 8). It runs with verifier locks held,
 	// so it must answer from memory and not block.
 	Exists(ref protocol.Ref) bool
+	// Named reports whether ref names a resource of that kind in any
+	// state, one that holds a name: item 8 for terminal.rename and
+	// app.rename (VerifierConfig.Named). The same rules as Exists.
+	Named(ref protocol.Ref) bool
 	// Replay is VerifierConfig.Replay (ADR-0002 §8.3 item 8's exception):
 	// an exact resend of a finished operation on a resource now gone.
 	Replay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool
@@ -149,6 +153,7 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 
 func (r managerResources) Changed() <-chan struct{}     { return r.m.Changes() }
 func (r managerResources) Exists(ref protocol.Ref) bool { return r.m.ResourceExists(ref) }
+func (r managerResources) Named(ref protocol.Ref) bool  { return r.m.ResourceNamed(ref) }
 
 func (r managerResources) Replay(p protocol.Principal, key string, h [32]byte, res protocol.Ref) bool {
 	return r.m.OperationReplay(p, key, h, res)

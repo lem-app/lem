@@ -29,13 +29,25 @@ type opHost struct {
 	now    time.Time
 	owner  Principal
 	exists map[Ref]bool
+	named  map[Ref]bool // VerifierConfig.Named, when newNamedOpHost made it
 	calls  int
 }
 
 func newOpHost(t *testing.T, replay func(*opHost) OperationReplay) *opHost {
 	t.Helper()
+	return newHost(t, replay, false)
+}
+
+// newNamedOpHost also sets VerifierConfig.Named, answered from h.named.
+func newNamedOpHost(t *testing.T) *opHost {
+	t.Helper()
+	return newHost(t, nil, true)
+}
+
+func newHost(t *testing.T, replay func(*opHost) OperationReplay, named bool) *opHost {
+	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	h := &opHost{key: priv, now: time.Unix(1_800_000_000, 0), exists: map[Ref]bool{},
+	h := &opHost{key: priv, now: time.Unix(1_800_000_000, 0), exists: map[Ref]bool{}, named: map[Ref]bool{},
 		owner: Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}}
 	cfg := VerifierConfig{
 		CPOrigin: h.owner.Issuer, MachineID: "m_1", KeyVersion: 1, Owner: h.owner,
@@ -44,6 +56,9 @@ func newOpHost(t *testing.T, replay func(*opHost) OperationReplay) *opHost {
 	}
 	if replay != nil {
 		cfg.Replay = replay(h)
+	}
+	if named {
+		cfg.Named = func(r Ref) bool { return h.named[r] }
 	}
 	v, err := NewPermitVerifier(cfg)
 	if err != nil {
@@ -144,5 +159,37 @@ func TestOperationReplay(t *testing.T) {
 	}
 	if h.calls != calls {
 		t.Fatal("Replay consulted for an existing resource")
+	}
+}
+
+// SECURE: VerifierConfig.Named widens item 8 for terminal.rename and
+// app.rename only. A resource that holds a name but is not active (a
+// stopped terminal; an app the engine has stopped serving) still refuses
+// terminal.stop and app.delete with ReasonResource, while its rename
+// passes.
+func TestNamedOnlyForRenames(t *testing.T) {
+	const appID = "app_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	h := newNamedOpHost(t)
+	h.named[Ref{Kind: KindTerminal, ID: stopped}] = true
+	h.named[Ref{Kind: KindApp, ID: appID}] = true
+	doc := func(kind, kindRef, id, args string) []byte {
+		return []byte(`{"key":"K","kind":"` + kind + `","target":{"kind":"` + kindRef + `","id":"` + id + `"},"args":` + args + `}`)
+	}
+	for _, c := range []struct {
+		act      Action
+		id, kind string
+		args     string
+		want     string
+	}{
+		{ActTerminalStop, stopped, "terminal", `{}`, string(ReasonResource)},
+		{ActAppDelete, appID, "app", `{}`, string(ReasonResource)},
+		{ActTerminalRename, stopped, "terminal", `{"label":"build"}`, "accepted"},
+		{ActAppRename, appID, "app", `{"label":"web"}`, "accepted"},
+	} {
+		req := doc(string(c.act), c.kind, c.id, c.args)
+		_, err := h.v.VerifyOperationRequest(h.permit(t, "K", c.id, c.act, req), req)
+		if got := reasonOf(err); got != c.want {
+			t.Fatalf("SECURE: %s on a named, inactive %s: %s, want %s", c.act, c.kind, got, c.want)
+		}
 	}
 }

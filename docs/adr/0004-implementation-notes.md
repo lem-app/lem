@@ -407,7 +407,7 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   (not retryable) wire code `name_taken`, recorded like the other refusals (D2), with a message
   the dashboard shows as it is: "This machine already has a terminal named shell." The name in it
   is the one the request gave. Idempotency comes first, so a resend of a create that succeeded gets
-  that success, never `name_taken` against itself. No operation renames a resource.
+  that success, never `name_taken` against itself. No operation renamed a resource then (see R).
 - **H3. Why the engine.** It owns the state; the control plane only caches each machine's inventory.
   A client's own check (the dashboard numbering "shell 2") is a courtesy: it races with every other
   device and tab, and an older client does not make it.
@@ -428,3 +428,44 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   so a blank one made before loads and is not quarantined. The wire `label` format is left as it
   is, because the control plane applies it to every inventory snapshot: tightening it would make a
   new control plane refuse an old engine's snapshot holding a blank label (4002).
+
+## R. Renames (amended 2026-12-03)
+
+- **R1. The operations.** `terminal.rename` and `app.rename` target the resource
+  (`{"kind":"terminal","id":…}` / `{"kind":"app","id":…}`) with args `{"label": …}`; the permit's
+  `act` is the operation's kind and its `res` the resource (`internal/protocol/permit.go`, the
+  `scope` switch), so a rename needs a grant for exactly that action on exactly that resource, and
+  a permit for any other action (a stop, an attach) or another resource admits no rename. The
+  control plane issues them like the other operations (`internal/cp/live/api.go` `opActions`,
+  `internal/cp/signing/issue.go`), to the owner only.
+- **R2. What changes.** Only the row's `label` and `updated_at`. Its ID, and so its browser origin
+  (ADR-0003: derived from user, machine and resource IDs, never the label), its session, its
+  route, its connections and attachments stay as they are; nothing reconnects. The finished
+  operation is recorded and journalled like the others, and the inventory reports the new label
+  (seq bumped) in the next snapshot.
+- **R3. The rule.** The same as H1, against the other rows of the kind on the machine (a running
+  `app.create` included): the resource's own name, recased or respaced, is not taken. A taken
+  name is the final `name_taken`, with H2's message. A blank or invalid label is
+  `invalid_argument`, as for a create (`ValidateNewLabel`).
+- **R4. Atomic with the creates.** The check and the write are one store update
+  (`Manager.rename`, `internal/engine/resources/ops.go`), under the operation lock that orders
+  every create and the store's lock, so a rename and a create (or two renames) of one name never
+  both succeed (`TestConcurrentRenameAndCreate`). Idempotent on the key like every operation (D2).
+- **R5. Which states.** Every row of the kind, whatever its state: a stopped, exited or recovered
+  terminal can be renamed. Admission checks the row exists (`admitNamed`), and the permit
+  verifier's item 8 asks `VerifierConfig.Named` for the two rename actions instead of
+  `Resources` (active rows only), so a stopped terminal's rename is not refused as missing. A
+  quarantined row is not a row: `not_found`.
+- **R6. Compatibility.** An engine without this change does not know the two actions and refuses
+  them `not_found` (reason `scope`, never relayed to the browser). The dashboard offers Rename only
+  to engines it cannot tell are older than v0.1.4 (`lib/engine-features.ts`), and words a
+  `not_found` from one whose version cannot tell as "needs Lem Engine v0.1.4 or newer". The new
+  wire kinds are added to v1 as other pre-1.0 amendments were: deploy the control plane before
+  the dashboard uses them (the CP's schema must know them to relay them). A dashboard tab loaded
+  before the control plane's deploy does not know `alias_taken` or `current_alias` either (ADR-0002
+  implementation notes, O5): it works again once reloaded.
+- **R7. No control-plane audit.** A resource rename leaves no control-plane audit row; the
+  engine's journal records it, as it does every operation. That is acceptable: the control plane
+  audits no other resource operation either (a create or a stop), a label grants nothing and is
+  not shown to anyone but the owner, and a rename permit the engine refuses is audited like any
+  other (`permit.rejected_by_host`).

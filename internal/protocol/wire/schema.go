@@ -705,6 +705,16 @@ func (s *Schema) checkString(sp *Spec, str, path string) error {
 	return nil
 }
 
+// ValidLabel reports whether s is a wire label (the schema's label type:
+// 1 to 64 bytes of UTF-8 display text, no '#'), for a label that reaches
+// the control plane other than in a message, such as an audit record.
+func ValidLabel(s string) error {
+	if s == "" || len(s) > 64 {
+		return fmt.Errorf("label: %d bytes, want 1 to 64", len(s))
+	}
+	return checkFormat("label", s)
+}
+
 // checkFormat implements the formats the patterns cannot express. The
 // JavaScript validator implements the same rules.
 func checkFormat(format, s string) error {

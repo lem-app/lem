@@ -48,9 +48,11 @@ type Action string
 const (
 	ActTerminalCreate Action = "terminal.create" // target: machine
 	ActTerminalStop   Action = "terminal.stop"
+	ActTerminalRename Action = "terminal.rename"
 	ActTerminalAttach Action = "terminal.attach"
 	ActAppCreate      Action = "app.create" // target: machine
 	ActAppDelete      Action = "app.delete"
+	ActAppRename      Action = "app.rename"
 	ActAppOpen        Action = "app.open"
 )
 

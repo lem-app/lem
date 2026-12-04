@@ -35,7 +35,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
-import { nameTaken, namesOn, nextName } from '@/lib/names';
+import { nameTaken, nameTooLong, namesOn, nextName } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
@@ -59,7 +59,7 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
   const taken = machine === undefined ? [] : namesOn(inv, machine.machine_id, 'terminal');
   const label = typed ?? nextName(DEFAULT_NAME, taken);
   // Not while it is made: the list read with the new terminal has its name.
-  const clash = busy ? null : nameTaken('terminal', label, taken);
+  const clash = busy ? null : (nameTooLong(label) ?? nameTaken('terminal', label, taken));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

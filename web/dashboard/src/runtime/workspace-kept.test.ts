@@ -337,6 +337,33 @@ describe('A narrow screen', () => {
   });
 });
 
+describe('Workspace: renames', () => {
+  it('a renamed terminal and machine rename every tab, framed or not, and the frame names; nothing reconnects', async () => {
+    const { ws, a, c } = await three();
+    made.length = 0;
+    const frame = (id: string) => ws.snapshot.tabs.find((t) => t.id === id)?.host?.el;
+    expect(frame(a)?.getAttribute('title')).toBe('Terminal: trm_a');
+    ws.reconcile(inv([{ ...A, label: 'build logs' }, APP, C], { ...ALPHA, alias: 'workstation' }));
+    const tab = ws.snapshot.tabs.find((t) => t.id === a);
+    expect(tab).toMatchObject({ label: 'build logs', machineAlias: 'workstation' });
+    expect(frame(a)?.getAttribute('title')).toBe('Terminal: build logs');
+    expect(ws.snapshot.tabs.find((t) => t.id === c)).toMatchObject({
+      label: 'trm_c',
+      machineAlias: 'workstation',
+    });
+    expect(made).toEqual([]);
+    expect(conn(tab).close).not.toHaveBeenCalled();
+    // Adopted elsewhere: the idle tabs take the names too.
+    const w = adopted(ws.toDoc());
+    w.reconcile(inv([{ ...A, label: 'build logs' }, APP, C], { ...ALPHA, alias: 'workstation' }));
+    expect(w.snapshot.tabs.map((t) => `${t.label} on ${t.machineAlias}`)).toEqual([
+      'build logs on workstation',
+      'web on workstation',
+      'trm_c on workstation',
+    ]);
+  });
+});
+
 describe('Workspace restore: lazy connect and reconcile', () => {
   it('only the tabs shown in a pane connect, once confirmed and once the workspace page is shown', async () => {
     const w = await keptThree();

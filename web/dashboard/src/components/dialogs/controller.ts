@@ -32,6 +32,9 @@ export type DialogRequest =
   /** Connect an app; machineId presets "Run on". */
   | { kind: 'app'; machineId?: string }
   | { kind: 'resource'; machineId: string; ref: ResourceRef }
+  /** Rename a terminal or an app. */
+  | { kind: 'rename'; machineId: string; ref: ResourceRef }
+  | { kind: 'rename-machine'; machineId: string }
   /** A workspace tab's connection (Tab.id of runtime/workspace.ts). */
   | { kind: 'connection'; tabId: string }
   | { kind: 'search' }

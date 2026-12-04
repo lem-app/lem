@@ -491,6 +491,7 @@ func examples() map[string][]example {
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: false, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
 				Notices: []wire.MachineNotice{
 					{Seq: 1042, Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
+					{Seq: 1001, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9ME", Alias: "studio", CurrentAlias: "workstation", At: now - 86400000},
 					{Seq: 1041, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 86400000},
 				}}),
 			ex("latest-agent", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
@@ -504,6 +505,7 @@ func examples() map[string][]example {
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Current: true},
 		}, MachineChanges: []wire.MachineNotice{
 			{Seq: 1042, Kind: "rekeyed", MachineID: machineID, Alias: "build box", At: now, Network: "2001:db8:1::/48"},
+			{Seq: 1001, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9ME", Alias: "studio", CurrentAlias: "workstation", At: now - 86400000},
 			{Seq: 977, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 30*86400000},
 		}})},
 		"http/notice.ack.request": {ex("ok", wire.NoticeAckRequest{Seq: 1042})},
@@ -522,7 +524,8 @@ func examples() map[string][]example {
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted"))},
+		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
+		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken"))},
 
 		// frame
 		"frame/init": {
@@ -553,6 +556,11 @@ func examples() map[string][]example {
 			ex("none", wire.AppCreate{Key: "opkey-7", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
 		},
 		"operation/app.delete": {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
+		"operation/terminal.rename": {
+			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
+			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
+		},
+		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
 	}
 }
 
@@ -654,6 +662,13 @@ func handRejects(channel string) []Case {
 			rj("notice-ack-empty", "notice.ack.request", `{}`, "an acknowledgement names the newest notice shown"),
 			rj("notice-ack-machine", "notice.ack.request", `{"seq":1,"machine_id":"m"}`, "notices are acknowledged by seq, all of them up to it"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
+			rj("rename-empty", "machine.rename.request", `{}`, "a rename names the new alias"),
+			rj("rename-alias-empty", "machine.rename.request", `{"alias":""}`, "a label is 1 to 64 bytes"),
+			rj("rename-alias-65", "machine.rename.request", `{"alias":"`+strings.Repeat("a", 65)+`"}`, "a label is 1 to 64 bytes"),
+			rj("rename-alias-hash", "machine.rename.request", `{"alias":"box #2"}`, "no # in a label"),
+			rj("rename-alias-bidi", "machine.rename.request", `{"alias":"box\u202e"}`, "no bidi controls in a label"),
+			rj("rename-machine-in-body", "machine.rename.request", `{"alias":"box","machine_id":"m"}`, "the machine is in the path"),
+			rj("notice-current-alias-empty", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","notices":[{"seq":1,"kind":"added","machine_id":"m","alias":"x","current_alias":"","at":1}]}`, "absent unless renamed since, never empty"),
 			rj("workspace-state-unknown", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0,"rail":true}}`, "the rail is a device preference, never stored"),
 			rj("workspace-tab-label", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[{"id":"tab_Kq2mVbX1","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`","label":"build"}],"layout":"single","panes":["",""],"focus":0}}`, "no names: they come from the inventory"),
 			rj("workspace-tab-nested-ref", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[{"id":"tab_Kq2mVbX1","machine_id":"`+machineID+`","kind":"terminal","ref":{"kind":"terminal","id":"`+termID+`"}}],"layout":"single","panes":["",""],"focus":0}}`, "ref is the resource ID, flat"),
@@ -716,6 +731,15 @@ func handRejects(channel string) []Case {
 			rj("listener-uid-None", "app.create", `{"key":"k","kind":"app.create","target":{"kind":"machine","id":"m"},"args":{"label":"x","port":80,"listener_uid":"None"}}`, ""),
 			rj("stop-args", "terminal.stop", `{"key":"k","kind":"terminal.stop","target":{"kind":"terminal","id":"`+termID+`"},"args":{"force":true}}`, ""),
 			rj("key-case", "terminal.stop", `{"key":"k","Key":"other","kind":"terminal.stop","target":{"kind":"terminal","id":"`+termID+`"},"args":{}}`, "case-folded duplicate"),
+			rj("rename-on-machine", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"machine","id":"m"},"args":{"label":"x"}}`, "a rename targets the terminal"),
+			rj("rename-app-as-terminal", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"app","id":"`+appID+`"},"args":{"label":"x"}}`, "terminal.rename names a terminal"),
+			rj("rename-terminal-as-app", "app.rename", `{"key":"k","kind":"app.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{"label":"x"}}`, "app.rename names an app"),
+			rj("rename-no-label", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{}}`, "a rename names the new label"),
+			rj("rename-label-empty", "app.rename", `{"key":"k","kind":"app.rename","target":{"kind":"app","id":"`+appID+`"},"args":{"label":""}}`, "a label is 1 to 64 bytes"),
+			rj("rename-label-65", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{"label":"`+strings.Repeat("a", 65)+`"}}`, "a label is 1 to 64 bytes"),
+			rj("rename-label-control", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{"label":"a\u001b[31m"}}`, "no control characters in a label"),
+			rj("rename-label-hash", "app.rename", `{"key":"k","kind":"app.rename","target":{"kind":"app","id":"`+appID+`"},"args":{"label":"a #1"}}`, "no # in a label"),
+			rj("rename-extra-args", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{"label":"x","session":"lem-x"}}`, "a rename changes the label only"),
 			rj("oversize", "", `{"key":"k","kind":"app.create","target":{"kind":"machine","id":"m"},"args":{"label":"x","port":80},"pad":"`+strings.Repeat("x", 16384)+`"}`, "16 KiB cap"),
 		}
 	}

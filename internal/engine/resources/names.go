@@ -37,6 +37,12 @@ import (
 // Quarantined rows hold none. Rows that already share a name, made before
 // the rule, are left as they are: the rule applies to new names only.
 //
+// A rename (terminal.rename, app.rename) is held to the same rule, with
+// the resource itself left out: a name only it holds is free for it. A
+// rename that keeps the name (a change of case or of outer spaces, or
+// none at all) is never refused, so a duplicate made before the rule can
+// still be recased; renamed to another name, it must be free.
+//
 // The engine is the one place the rule holds, because it owns the state; a
 // client's own check is a courtesy and races with every other device.
 
@@ -45,25 +51,26 @@ func sameName(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-// nameHolder returns the ID of a row of kind in st that holds label's
-// name, or "".
-func nameHolder(st *state.State, kind resource.Kind, label string) string {
+// nameHolder returns the ID of a row of kind in st, other than except,
+// that holds label's name, or "".
+func nameHolder(st *state.State, kind resource.Kind, label, except string) string {
 	for _, r := range st.Resources {
-		if r.Ref.Kind == kind && sameName(r.Label, label) {
+		if r.Ref.Kind == kind && r.Ref.ID != except && sameName(r.Label, label) {
 			return r.Ref.ID
 		}
 	}
 	return ""
 }
 
-// nameTaken is name_taken if another resource of kind holds label's name:
-// a row in st, or a running app.create. Call it with opMu held, inside
-// the update that adds the operation (ApplyOperation's write-ahead).
-func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label string) *resource.Error {
-	holder := nameHolder(st, kind, label)
+// nameTaken is name_taken if a resource of kind other than except (the
+// one a rename renames; "" for a create) holds label's name: a row in st,
+// or a running app.create. Call it with opMu held, inside the update that
+// adds the operation (ApplyOperation's write-ahead).
+func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label, except string) *resource.Error {
+	holder := nameHolder(st, kind, label, except)
 	if kind == resource.KindApp && holder == "" {
 		for id, l := range m.creating {
-			if sameName(l, label) {
+			if id != except && sameName(l, label) {
 				holder = id
 				break
 			}
@@ -86,7 +93,7 @@ func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label string) *
 // "base N" for the lowest N from 2 that none holds.
 func freeName(st *state.State, kind resource.Kind, base string) string {
 	name := base
-	for n := 2; nameHolder(st, kind, name) != ""; n++ {
+	for n := 2; nameHolder(st, kind, name, "") != ""; n++ {
 		name = fmt.Sprintf("%s %d", base, n)
 	}
 	return name

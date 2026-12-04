@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { app, machine, terminal } from '@/test-utils';
-import { LABEL_MAX_BYTES, isTaken, nameTaken, namesOn, nextName } from './names';
+import { LABEL_MAX_BYTES, isTaken, nameTaken, nameTooLong, namesOn, nextName } from './names';
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
@@ -113,5 +113,21 @@ describe('namesOn', () => {
     expect(namesOn(inv, 'm_a', 'app')).toEqual(['web']);
     expect(namesOn(inv, 'm_b', 'terminal')).toEqual(['other']);
     expect(namesOn(inv, 'm_x', 'terminal')).toEqual([]);
+  });
+});
+
+describe('nameTooLong', () => {
+  it('counts UTF-8 bytes of the trimmed name, not UTF-16 units', () => {
+    expect(nameTooLong('a'.repeat(64))).toBeNull();
+    expect(nameTooLong(`  ${'a'.repeat(64)}  `)).toBeNull();
+    // 22 code units, 66 bytes: under the field's maxLength, over the wire's label.
+    expect('€'.repeat(22).length).toBe(22);
+    expect(nameTooLong('€'.repeat(22))).toBe(
+      'This name is too long: names can be at most 64 bytes, and some characters take several.',
+    );
+    expect(nameTooLong('€'.repeat(21))).toBeNull();
+    // An emoji is two UTF-16 units and four bytes.
+    expect(nameTooLong('😀'.repeat(16))).toBeNull();
+    expect(nameTooLong('😀'.repeat(17))).not.toBeNull();
   });
 });

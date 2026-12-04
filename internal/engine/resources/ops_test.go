@@ -98,7 +98,7 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	}
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Named: e.m.ResourceNamed, Replay: e.m.OperationReplay, Clock: monoClock{},
 	})
 	if err != nil {
 		t.Fatal(err)

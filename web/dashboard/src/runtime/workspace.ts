@@ -412,7 +412,7 @@ export class Workspace {
         unpend(localStorage, entry);
       }
       const kind = resource.ref.kind;
-      const host = new FrameHost(kind, origin, `${kind === 'app' ? 'App' : 'Terminal'}: ${resource.label}`);
+      const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label));
       const conn = new ResourceConnection({
         cpOrigin: this.cfg.cpOrigin,
         build: this.cfg.build,
@@ -563,8 +563,13 @@ export class Workspace {
           : undefined;
       const names = { machineAlias: m?.alias ?? t.machineAlias, label: listed?.label ?? t.label };
       let next: Tab;
-      if (t.idle === null) next = { ...t, ...names };
-      else if (m === undefined || m.status !== 'active') next = goneIf(t, inv.machinesRead, '');
+      // Renamed: the frame's name follows (its origin does not: it is the
+      // resource's ID, never its label).
+      if (t.idle === null) {
+        next = { ...t, ...names };
+        if (names.label !== t.label)
+          t.host.el.setAttribute('title', FrameHost.title(t.ref.kind, names.label));
+      } else if (m === undefined || m.status !== 'active') next = goneIf(t, inv.machinesRead, '');
       else if (!m.online) next = { ...t, ...names, idle: 'offline' };
       else if (list === undefined || list.state === 'loading')
         next = { ...t, ...names, idle: t.idle === 'offline' ? 'unchecked' : t.idle };

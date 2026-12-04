@@ -70,6 +70,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	if len(notices) == 0 {
 		t.Fatal("precondition: Bob has a machine notice")
 	}
+	bobAlias := notices[0].Alias
 	opDoc := []byte(`{"key":"k-user","kind":"terminal.create","target":{"kind":"machine","id":"` + m.ID + `"},"args":{"label":"x","cols":80,"rows":24}}`)
 
 	routes := []boundRoute{
@@ -88,6 +89,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		{http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BCDFGHJK"}, http.StatusNotFound},
 		{http.MethodPost, "/v1/enrollments/approve", map[string]string{"user_code": "BCDFGHJK", "enrollment_id": "enr_x",
 			"tenant_id": aliceTenant, "alias": "x"}, http.StatusNotFound},
+		{http.MethodPost, "/v1/machines/" + m.ID + "/rename", map[string]string{"alias": "renamed by the page"}, http.StatusNoContent},
 		// Last: these end what the others need.
 		{http.MethodPost, "/v1/machines/" + m.ID + "/revoke", nil, http.StatusNoContent},
 		{http.MethodPost, "/auth/logout-all", nil, http.StatusNoContent},
@@ -115,8 +117,8 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	// notices and workspace are as they were, and his session is live.
 	ctl.Quiet(300 * time.Millisecond)
 	ml := cptest.Body[wire.MachineListResponse](t, bob.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
-	if len(ml.Machines) != 1 || ml.Machines[0].Status != "active" {
-		t.Fatalf("SECURE: Bob's machines after the refusals: %+v", ml.Machines)
+	if len(ml.Machines) != 1 || ml.Machines[0].Status != "active" || ml.Machines[0].Alias != bobAlias {
+		t.Fatalf("SECURE: Bob's machines after the refusals (a rename refused too): %+v", ml.Machines)
 	}
 	if got := bobMe().Notices; !reflect.DeepEqual(got, notices) {
 		t.Fatalf("SECURE: Bob's notices after a refused acknowledgement: %+v, were %+v", got, notices)

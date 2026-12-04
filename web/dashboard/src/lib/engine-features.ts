@@ -26,6 +26,10 @@ export const ENGINE_FEATURES = {
   /** Scrolling back with touch at the shell prompt: the terminal stream's
    * tag 5, which scrolls the pane's tmux history (engine, PR #161). */
   touchScrollback: 'v0.1.4',
+  /** Renaming a terminal or an app: operations terminal.rename and
+   * app.rename (ADR-0004 implementation notes, R). An older engine refuses
+   * them as not_found. */
+  rename: 'v0.1.4',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;
@@ -40,4 +44,10 @@ export function newerEngineNeeded(feature: EngineFeature, engineVersion: string 
   if (have === null || min === null) return null;
   const release = { major: have.major, minor: have.minor, patch: have.patch };
   return compareVersions(release, min) < 0 ? need : null;
+}
+
+/** Whether this engine's version says it has `feature` (false when it
+ * cannot tell). */
+export function engineHas(feature: EngineFeature, engineVersion: string | undefined): boolean {
+  return parseVersion(engineVersion) !== null && newerEngineNeeded(feature, engineVersion) === null;
 }

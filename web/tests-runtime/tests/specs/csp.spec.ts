@@ -101,9 +101,14 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
     }),
   );
   await escape(await check('Connection', async () => void (await openConnection(page, RES.termA))));
-  const resource = await check(RES.termA.label, () =>
-    workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click(),
-  );
+  // The pane's More is a menu: open, it adds no style element either.
+  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
+  await more.click();
+  await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();
+  expect(await styleElements(page), `${SECURE} a style element with the pane's menu open`).toEqual([]);
+  await escape(await check('Rename terminal', () => page.getByRole('menuitem', { name: 'Rename…' }).click()));
+  await more.click();
+  const resource = await check(RES.termA.label, () => page.getByRole('menuitem', { name: 'Details' }).click());
   // Its confirm step, cancelled: nothing is stopped.
   await resource.getByRole('button', { name: 'Stop terminal' }).click();
   await expect(resource.getByRole('alertdialog', { name: `Stop ${RES.termA.label}` })).toBeVisible();
@@ -118,7 +123,8 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
   await escape(await check('Security activity', () => header.getByRole('button', { name: /^Security activity/ }).click()));
   await go(page, `/machines/${RES.termA.machine}`);
   await escape(await check('Remove alpha', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
-  expect(seen).toHaveLength(8);
+  await escape(await check('Rename machine', () => page.getByRole('button', { name: 'Rename', exact: true }).click()));
+  expect(seen).toHaveLength(10);
   await page.waitForTimeout(500);
   expect(violations, `${SECURE} CSP violations`).toEqual([]);
 });

@@ -48,8 +48,9 @@ import { WireError } from '@/api/wire';
 import { CommandBox, Eyebrow, MacNote } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, Input, Label, Select } from '@/components/ui/card';
+import { Alert, Card, CardContent, FieldError, Input, Label, Select } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
+import { machineNameTaken, machineNames, nameTooLong } from '@/lib/names';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 
@@ -79,6 +80,9 @@ export function joinedMachine(j: Joining, now: MachineSummary[]): MachineSummary
   const m = fresh.find((x) => x.alias === j.alias) ?? (fresh.length === 1 ? fresh[0] : undefined);
   return m?.online === true ? m : undefined;
 }
+
+/** After "You already have a machine named X.": what to do instead. */
+const PICK_ANOTHER = 'Name it something else, or choose the machine it replaces.';
 
 /** How often, and how many times, the done step asks for the machine list. */
 export const JOIN_POLL_MS = 2_000;
@@ -137,7 +141,9 @@ export function EnrollPage() {
       setStepUp(true);
       setPhase({ name: 'code' });
       setError('Confirm it is you before approving.');
-    } else if (e instanceof ProblemError) setError(e.problem.title);
+    } else if (e instanceof ProblemError && e.problem.code === 'alias_taken')
+      setError(`You already have a machine named ${alias.trim()}. ${PICK_ANOTHER}`);
+    else if (e instanceof ProblemError) setError(e.problem.title);
     else if (e instanceof WireError) setError('That value is not allowed.');
     else setError(e instanceof Error ? e.message : 'Failed.');
   };
@@ -207,6 +213,15 @@ export function EnrollPage() {
     machines.state === 'ok'
       ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
       : '';
+  // A new machine takes no name another of the user's machines has (the
+  // control plane answers alias_taken): said here first. Nor one over the
+  // wire's 64 bytes, which the field's maxLength (UTF-16 units) lets by.
+  const taken =
+    replaces === '' && machines.state === 'ok'
+      ? machineNameTaken(alias, machineNames(machines.value.machines, ''))
+      : null;
+  const aliasError =
+    replaces !== '' ? null : (nameTooLong(alias) ?? (taken === null ? null : `${taken} ${PICK_ANOTHER}`));
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
@@ -339,8 +354,11 @@ export function EnrollPage() {
                       id="alias"
                       value={alias}
                       maxLength={64}
+                      aria-invalid={aliasError !== null}
+                      aria-describedby={aliasError !== null ? 'alias-error' : undefined}
                       onChange={(e) => setAlias(e.target.value)}
                     />
+                    {aliasError !== null && <FieldError id="alias-error">{aliasError}</FieldError>}
                   </div>
                 ) : (
                   <p className="self-end text-sm" data-testid="keeps-name">
@@ -367,7 +385,7 @@ export function EnrollPage() {
                 </Button>
                 <Button
                   onClick={() => void approve()}
-                  disabled={busy || (alias.trim() === '' && replaces === '')}
+                  disabled={busy || (replaces === '' && (alias.trim() === '' || aliasError !== null))}
                 >
                   {busy ? (
                     <LoaderCircle className="animate-spin" aria-hidden="true" />

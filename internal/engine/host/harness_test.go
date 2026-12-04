@@ -212,6 +212,8 @@ func (r *fakeResources) Exists(ref protocol.Ref) bool {
 	return r.exists[ref]
 }
 
+func (r *fakeResources) Named(ref protocol.Ref) bool { return r.Exists(ref) }
+
 func (r *fakeResources) Replay(protocol.Principal, string, [32]byte, protocol.Ref) bool { return false }
 
 func (r *fakeResources) SetOrigins(suffix string, port int) error {

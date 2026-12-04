@@ -22,9 +22,11 @@
 
 import {
   Ellipsis,
+  Info,
   LoaderCircle,
   Maximize2,
   Minimize2,
+  Pencil,
   Plus,
   RotateCw,
   ServerOff,
@@ -37,6 +39,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { MenuButton } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
@@ -145,15 +148,27 @@ export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void
           <Maximize2 aria-hidden="true" />
           <span className="max-sm:hidden">Full screen</span>
         </Button>
-        <Button
+        <MenuButton
           size="xs"
           variant="ghost"
           aria-label={`More: ${label}`}
           title="More"
-          onClick={() => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref })}
+          menuLabel={`More: ${label}`}
+          items={[
+            {
+              label: 'Rename…',
+              icon: <Pencil aria-hidden="true" />,
+              onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
+            },
+            {
+              label: 'Details',
+              icon: <Info aria-hidden="true" />,
+              onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
+            },
+          ]}
         >
           <Ellipsis aria-hidden="true" />
-        </Button>
+        </MenuButton>
       </span>
     </div>
   );

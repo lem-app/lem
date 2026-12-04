@@ -254,12 +254,32 @@ describe('Workspace', () => {
     expect(fake(b).start).toHaveBeenCalledTimes(1);
   });
 
-  it("the pane head's buttons open the connection and resource dialogs", async () => {
+  it("the pane head's buttons open the connection, rename and resource dialogs", async () => {
     const { ws } = setup();
     const a = await open(ws, SHELL);
     const chip = screen.getByRole('button', { name: 'Connection: shell' });
     expect(chip.textContent).toBe('Connected · direct');
-    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+    // More is a menu: Rename… and Details, the first focused; Escape closes
+    // it back to its button.
+    const more = screen.getByRole('button', { name: 'More: shell' });
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    fireEvent.click(more);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByRole('menu', { name: 'More: shell' });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((i) => i.textContent)).toEqual(['Rename…', 'Details']);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(current()).toBeNull();
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }));
+    expect(current()).toEqual({ kind: 'rename', machineId: 'm_a', ref: SHELL.ref });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Details' }));
     expect(current()).toEqual({ kind: 'resource', machineId: 'm_a', ref: SHELL.ref });
     fireEvent.click(chip);
     expect(current()).toEqual({ kind: 'connection', tabId: a.id });

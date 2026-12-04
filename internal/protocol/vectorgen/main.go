@@ -1434,6 +1434,8 @@ func operationCases() []casePermit {
 		okC("op-ok-app-create", "app.create", "machine", machineID),
 		okC("op-ok-terminal-stop", "terminal.stop", "terminal", termID),
 		okC("op-ok-app-delete", "app.delete", "app", appID),
+		okC("op-ok-terminal-rename", "terminal.rename", "terminal", termID),
+		okC("op-ok-app-rename", "app.rename", "app", appID),
 	}
 	life60 := mk("op-ok-lifetime-60", hdr, create)
 	life60.OK, life60.Grant = true, opGrant("terminal.create", "machine", machineID, create)
@@ -1463,6 +1465,9 @@ func operationCases() []casePermit {
 		rej(mk("op-stop-on-machine", hdr, opClaims("terminal.stop", machineID)), "scope", ""),
 		rej(mk("op-delete-on-terminal", hdr, opClaims("app.delete", termID)), "scope", ""),
 		rej(mk("op-stop-nonexistent", hdr, opClaims("terminal.stop", missingTrm)), "resource", ""),
+		rej(mk("op-rename-on-machine", hdr, opClaims("terminal.rename", machineID)), "scope", "a rename names the terminal"),
+		rej(mk("op-app-rename-on-terminal", hdr, opClaims("app.rename", termID)), "scope", "app.rename names an app"),
+		rej(mk("op-rename-nonexistent", hdr, opClaims("terminal.rename", missingTrm)), "resource", ""),
 		rej(mk("op-sub-not-owner", hdr, create.set("sub", q(otherUser))), "principal", ""),
 		rej(mk("op-aud-other-machine", hdr, create.set("aud", q("lem:machine:"+otherMach)).set("res", q(otherMach))), "binding", ""),
 		rej(mk("op-pev-below-max", hdr, create.set("pev", n(epochMax-1))), "epoch", ""),

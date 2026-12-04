@@ -124,6 +124,7 @@ func init() {
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
+		{"machine.rename.request", MachineRenameRequest{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
@@ -148,6 +149,7 @@ func init() {
 	}{
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}},
+		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -293,11 +295,14 @@ func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDe
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*MachineRenameRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*TerminalStop) UnmarshalJSON([]byte) error               { return ErrUseDecode }
 func (*AppCreate) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*AppDelete) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*TerminalRename) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 
 // The ICE rule of the contract: every candidate belongs to the single data
 // m-line of the offer (BUNDLE, one data channel section).
@@ -352,6 +357,8 @@ func (d *TerminalCreate) setEnvelope(string) { d.Kind = "terminal.create" }
 func (d *TerminalStop) setEnvelope(string)   { d.Kind = "terminal.stop" }
 func (d *AppCreate) setEnvelope(string)      { d.Kind = "app.create" }
 func (d *AppDelete) setEnvelope(string)      { d.Kind = "app.delete" }
+func (d *TerminalRename) setEnvelope(string) { d.Kind = "terminal.rename" }
+func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 
 // NewProblem returns the problem body for a code. Title and status are
 // fixed by code, so an unknown resource and one the caller may not see get
@@ -388,6 +395,7 @@ func init() {
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
 		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
+		{"alias_taken", "Name taken", 409},      // another of the tenant's active machines has that alias
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

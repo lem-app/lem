@@ -162,9 +162,16 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	})
 }
 
+// opActions is the permit action of each operation kind: the document's
+// kind, so a permit minted for one kind never covers another's document
+// (the engine compares act with the document's kind, ADR-0002 §8.2).
 var opActions = map[string]protocol.Action{
-	"terminal.create": protocol.ActTerminalCreate, "terminal.stop": protocol.ActTerminalStop,
-	"app.create": protocol.ActAppCreate, "app.delete": protocol.ActAppDelete,
+	"terminal.create": protocol.ActTerminalCreate,
+	"terminal.stop":   protocol.ActTerminalStop,
+	"terminal.rename": protocol.ActTerminalRename,
+	"app.create":      protocol.ActAppCreate,
+	"app.delete":      protocol.ActAppDelete,
+	"app.rename":      protocol.ActAppRename,
 }
 
 // opTarget reads the key, kind and target of a decoded operation document.
@@ -177,6 +184,10 @@ func opTarget(doc any) (key, kind string, target wire.Ref) {
 	case *wire.AppCreate:
 		return d.Key, d.Kind, d.Target
 	case *wire.AppDelete:
+		return d.Key, d.Kind, d.Target
+	case *wire.TerminalRename:
+		return d.Key, d.Kind, d.Target
+	case *wire.AppRename:
 		return d.Key, d.Kind, d.Target
 	}
 	return "", "", wire.Ref{}
@@ -494,4 +505,58 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		h.MachineChanged(ctx, id)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// renameMachine is POST /v1/machines/{machine_id}/rename: the owner gives
+// a machine another alias. The alias is the control plane's own: the
+// engine is never told it, so this works while the machine is offline,
+// and nothing is closed or re-keyed. A live session suffices, with no
+// step-up (a name grants nothing). Anyone but the owner, and a removed
+// machine, get the uniform not_found (authz.MachineRename needs an active
+// machine; RenameMachine checks it again in its transaction). Another
+// active machine's alias, compared as the engine compares names, is 409
+// alias_taken and changes nothing. A rename is audited (machine.renamed,
+// with the old and the new alias); the machine notices keep the alias the
+// machine had at its confirmation. Renames count against the user's
+// operation rate (opsUser): past it, 429 rate_limited. It answers 204.
+func (h *Hub) renameMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	v, ok := httpx.Decode(w, r, "machine.rename.request")
+	if !ok {
+		return
+	}
+	alias := v.(*wire.MachineRenameRequest).Alias
+	if strings.TrimSpace(alias) == "" {
+		httpx.Problem(w, "bad_request") // a blank name is no name
+		return
+	}
+	ctx, id := r.Context(), r.PathValue("machine_id")
+	t, err := h.az.Authorize(ctx, p, authz.MachineRename, authz.Machine(id))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.NotFound(w)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	// Renames share the user's operation budget: each one is an audit
+	// row, so two names in turn cannot grow the trail without bound.
+	now := h.now()
+	if !h.opsUser.Allow(p.User.ID, now) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
+	_, err = h.db.RenameMachine(ctx, id, t.Tenant.ID, alias, now, audit.Event{Type: audit.MachineRenamed,
+		ActorID: p.User.ID, SessionSID: p.Session.SID, ClientIP: ip})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.NotFound(w) // removed since it was authorised
+	case errors.Is(err, store.ErrAliasTaken):
+		httpx.Problem(w, "alias_taken")
+	case err != nil:
+		httpx.Internal(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

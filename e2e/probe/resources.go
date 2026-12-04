@@ -48,6 +48,12 @@ func AppCreate(machineID, label string, port int) *wire.AppCreate {
 		Args: wire.AppCreateArgs{Label: label, Port: port}}
 }
 
+// TerminalRename renames one.
+func TerminalRename(id, label string) *wire.TerminalRename {
+	return &wire.TerminalRename{Key: ULID(), Kind: "terminal.rename", Target: wire.Ref{Kind: "terminal", ID: id},
+		Args: wire.RenameArgs{Label: label}}
+}
+
 // AppDelete removes an app route.
 func AppDelete(id string) *wire.AppDelete {
 	return &wire.AppDelete{Key: ULID(), Kind: "app.delete", Target: wire.Ref{Kind: "app", ID: id}, Args: wire.EmptyArgs{}}

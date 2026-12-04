@@ -26,13 +26,20 @@
  * live in lib/notices.ts, shared with the top bar's Security activity dot.
  * The CP gives at most the newest 20; "20+" says there were more, and
  * dismissing covers them too (Settings & security lists them).
+ *
+ * A notice names the machine as it was called when it was added: a rename
+ * since must not make it read as another (ADR-0002 implementation notes).
+ * When it is called something else now, that is said beside it, from the
+ * machines list when the page has read it, else from the notice's
+ * current_alias.
  */
 
-import { useState } from 'react';
+import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle, ShieldAlert } from 'lucide-react';
 import type { MachineNotice } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
+import { InventoryContext } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 
@@ -41,25 +48,52 @@ const when = (ms: number): string =>
 
 const verb = (n: MachineNotice): string => (n.kind === 'added' ? 'approved' : 're-keyed');
 
-export function noticeText(n: MachineNotice): string {
+/** The machine's name then, and now when that is another: "studio (now
+ * workstation)". */
+function named(n: MachineNotice, current?: string): string {
+  const now = current ?? n.current_alias;
+  return now !== undefined && now !== n.alias ? `${n.alias} (now ${now})` : n.alias;
+}
+
+/** What each machine is called now, by the machines list the page has read
+ * (undefined: not read, or not there); none outside the signed-in shell. */
+export function useCurrentNames(): (machineId: string) => string | undefined {
+  const store = useContext(InventoryContext);
+  const subscribe = useCallback((fn: () => void) => store?.subscribe(fn) ?? (() => {}), [store]);
+  const snap = useSyncExternalStore(subscribe, () => store?.getSnapshot());
+  return useCallback(
+    (machineId: string) =>
+      snap?.machines.state === 'ok'
+        ? snap.machines.value.find((m) => m.machine_id === machineId)?.alias
+        : undefined,
+    [snap],
+  );
+}
+
+export function noticeText(n: MachineNotice, current?: string): string {
   const from = n.network !== undefined ? ` from ${n.network}` : '';
-  return `Machine ${n.alias} ${verb(n)} ${when(n.at)}${from}.`;
+  return `Machine ${named(n, current)} ${verb(n)} ${when(n.at)}${from}.`;
 }
 
 /**
  * The banner's one line: the notice itself, or a count and the first names;
  * "20+" when the CP said there were more than it gave.
  */
-export function noticeSummary(notices: MachineNotice[], more = false): string {
+export function noticeSummary(
+  notices: MachineNotice[],
+  more = false,
+  current: (machineId: string) => string | undefined = () => undefined,
+): string {
   const [only] = notices;
-  if (notices.length === 1 && only !== undefined && !more) return noticeText(only);
-  const names = notices.slice(0, 3).map((n) => `${n.alias} ${verb(n)}`);
+  if (notices.length === 1 && only !== undefined && !more) return noticeText(only, current(only.machine_id));
+  const names = notices.slice(0, 3).map((n) => `${named(n, current(n.machine_id))} ${verb(n)}`);
   const rest = more ? ', and more' : notices.length > 3 ? `, and ${notices.length - 3} more` : '';
   return `${notices.length}${more ? '+' : ''} machine changes: ${names.join(', ')}${rest}.`;
 }
 
 export function MachineNotices() {
   const { notices, more, dismiss } = useNotices();
+  const current = useCurrentNames();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -83,7 +117,7 @@ export function MachineNotices() {
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <p className="min-w-0 flex-1">
-          {noticeSummary(notices, more)} <span className="font-medium">Not you?</span>
+          {noticeSummary(notices, more, current)} <span className="font-medium">Not you?</span>
           {failed && <span className="text-amber-900"> Could not dismiss; try again.</span>}
         </p>
         <div className="flex shrink-0 gap-1.5">

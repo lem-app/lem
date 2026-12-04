@@ -77,8 +77,9 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
   (`machine.list.response`'s `agent_version`), the latest release is `me.response`'s
   `latest_agent_version` (the release the control plane is). "Behind" only when both parse as
   release versions and the engine's is strictly lower; otherwise nothing is said. Features that
-  need a newer engine are listed by version in `lib/engine-features.ts`; today one, touch scrollback
-  at the prompt (v0.1.4), hinted in a terminal's `resource` dialog.
+  need a newer engine are listed by version in `lib/engine-features.ts`; today two, both v0.1.4:
+  touch scrollback at the prompt, hinted in a terminal's `resource` dialog, and renaming a terminal
+  or an app, disabled with what to run in `rename`.
 - **Connect a machine** (`/enroll`): the existing flow under a three-step indicator: `Get a code`,
   `Verify`, `Confirm on the machine`. When the machine has joined: "What next?" with `Open a
   terminal`, `Connect a running app` (both preset to the new machine) and `View machines`.
@@ -118,7 +119,9 @@ One controller (`useDialogs()`), one dialog open at a time, each on native `<dia
 | `add` ("Add to workspace") | workspace tab strip `+` | a field (`Find a terminal or app`) and the terminals and apps that can be opened, by machine, as the rail lists them (`workspace/ResourceList.tsx`, one component for both, §4): open ones marked; choosing one opens it as a tab or shows its tab; Enter opens the first. Nothing to open: "Nothing running to open." ("No terminals or apps yet." when there is nothing at all), apart from "Nothing matches “…”." when only the filter leaves nothing. At its foot `New terminal` and `Connect app` (on a phone there is no rail) |
 | `terminal` | create, Terminals, machine detail, workspace rail, enroll | `Run on` (online machines, preset when opened from a machine), `Name` (default the next free `shell` on the machine chosen: `shell`, else `shell 2`, …; it follows the machine until typed in), note: "Runs with your user's permissions on that machine." Action `Create terminal`: creates it, opens it in the workspace. A name taken on that machine is refused (below) |
 | `app` | create, Apps, machine detail, workspace rail, enroll | `Run on`, `Name`, `Loopback port`. Line: "The app must already be running. Connecting it does not make it public." Action `Connect and open`. The foreign-listener approval (ADR-0004 §4.2) is a step inside this dialog, with today's warning text. A name taken on that machine is refused (below) |
-| `resource` | a card's More, a pane's More | state, machine, port or "Terminal session", actions `Open`, and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings. A terminal on an engine known to be older than v0.1.4: "Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. Run lem update on <alias>." |
+| `resource` | a card's More, a pane's More → `Details` | state, machine, port or "Terminal session", actions `Open`, `Rename` (opens `rename` in its place), and `Stop terminal` / `Delete app` with a confirm step that keeps today's warnings. A terminal on an engine known to be older than v0.1.4: "Scrolling back with touch at the prompt needs Lem Engine v0.1.4 or newer. Run lem update on <alias>." |
+| `rename` ("Rename terminal" / "Rename app") | the `resource` dialog's `Rename`, a pane's More → `Rename…` | "On <alias>", one `Name` field prefilled with the name and selected, `Cancel` and `Save` (Enter saves, Escape cancels; `Save` disabled while the name is unchanged or blank, "Saving…" while it runs). Names below. Done: the machine's list is read until it shows the new name and the dialog closes; tabs, rail, search, cards, the status bar and the frame's title follow the inventory. The machine offline: field and `Save` disabled, "The machine is offline: you can rename this terminal once it is back." An engine known to be older than v0.1.4: disabled, "Renaming needs Lem Engine v0.1.4 or newer. Run lem update on <alias>." An engine whose version cannot tell may try: its `not_found` reads "<alias> did not rename it. Renaming needs Lem Engine v0.1.4 or newer: run lem update on <alias>." |
+| `rename-machine` ("Rename machine") | the machine page's `Rename` (not for a removed machine) | the same form: "The name you see it by. Its engine and connections are not affected." Works while the machine is offline (the name is the control plane's). Another of the user's machines' name: "You already have a machine named <name>." (here, and for the control plane's `alias_taken`). Done: the machines list is read again; the page title, breadcrumb, rail groups, tabs and cards follow. |
 | `connection` | a pane's connection chip, the workspace status bar | state, path (direct, relayed, relay only), detail text, `Reconnect (n)`, `Relay only` / `Allow direct`. One sentence: direct or relayed is the route; the connection is end-to-end encrypted and the host's identity is checked either way |
 | `search` | top bar Search, ⌘K / Ctrl+K | a field and a list of every app, terminal and machine; Enter or click opens it |
 | `activity` | top bar Security activity | the newest machine changes and sign-ins, the notice's advice line, link to Settings & security |
@@ -136,7 +139,13 @@ dashboard's check (`lib/names.ts`) is a courtesy that saves the round trip: it r
 which can be stale, and while the machine's list has not been read it refuses nothing. A pane's
 `+` that gets `name_taken` reads the machine's list again and tries the next free name once, under
 a new key; refused again, it opens the terminal dialog. An older engine does not enforce the rule,
-so a duplicate it made, or one made before the rule, is shown as it is. There is no rename.
+so a duplicate it made, or one made before the rule, is shown as it is. A rename (`rename`) is
+held to the same rule, without its own name: keeping it, or changing only its case, is fine
+(ADR-0004 implementation notes, R). Machines: no two of the user's machines that are not removed
+share a name (outer spaces and case aside); the control plane refuses one with `alias_taken`
+(ADR-0002 implementation notes), and the dialog checks first. The machine notices name a machine as
+it was called when it was added, and say the name it has now beside it: "Machine studio (now
+workstation) approved …"; a rename never rewrites what a notice said.
 The words: "Connect app" replaces "Publish app" everywhere the user reads it.
 
 ## 4. Workspace
@@ -160,7 +169,8 @@ security behaviour unchanged. Changes:
   everything, with its state. Nothing to open: "Nothing running to open." Under it `Connect app`
   and `New terminal`.
 - **Pane head**: name and machine, the connection chip (state and path; a button, opens
-  `connection`), `+`, `Full screen`, `More` (opens `resource`). `Reconnect` and `Relay only` live
+  `connection`), `+`, `Full screen`, `More` (a menu, `components/ui/menu.tsx`: `Rename…` opens
+  `rename`, `Details` opens `resource`). `Reconnect` and `Relay only` live
   in the `connection` dialog; the not-connected overlay keeps `Try again`.
 - **A pane's `+`** opens another tab like the one in the pane, next to it in the strip and in that
   pane (which takes the focus). For an app (`Open <label> in another tab`): a second tab onto the
@@ -309,7 +319,9 @@ also takes `idle` and `offline` (a tab from the document not connected yet); the
 `workspace-unsaved` ("Not saved") shows while the workspace cannot be read or written; tabs and slots carry `data-tab`
 (the tab's own ID; with two tabs of one resource, `data-testid` is not unique and `data-tab` tells
 them apart). Also new: `workspace-notice` (a refused open, dismissable). Changed: a card's open action is a button named `Open <label>` or
-`Resume <label>`; its More button is `More: <label>`. `Reconnect (n)` and `Relay only` are inside the
+`Resume <label>`; its More button is `More: <label>`. A pane's `More: <label>` is a menu button
+(`aria-haspopup="menu"`) whose `menu`, also named `More: <label>`, has the `menuitem`s `Rename…` and
+`Details`. `Reconnect (n)` and `Relay only` are inside the
 `connection` dialog, opened by the pane's button named `Connection: <label>`. Dialogs are `dialog`
 elements named by their title.
 

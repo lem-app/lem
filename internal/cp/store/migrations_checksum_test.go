@@ -35,6 +35,7 @@ var shippedChecksums = map[int]string{
 	8:  "0ab3d1c34d6cc2467728514cbc5ccceb01f1f78102fc7fc6ba7b9af2e774bb30",
 	9:  "4f5f5f2cfe22b8bc521641d634cb1250f01d76ffdfcdaad640a12ac43d5960b4",
 	10: "ac270d803d0ab3f1d6e668c6ba8cd91fdc0d9a82424655b0e0469b6a14d1b360",
+	11: "bf7d16ebb393dd2c8b35bd2bc8103dc40c7871ecba84d575c03222d91059e182",
 }
 
 // Every shipped migration still hashes to the checksum deployed databases

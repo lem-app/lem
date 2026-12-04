@@ -64,6 +64,7 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   approveEnrollment: (a) =>
     a.approveEnrollment({ user_code: 'BCDFGHJK', enrollment_id: 'enr_1', tenant_id: 't_1', alias: 'box' }),
   revokeMachine: (a) => a.revokeMachine('m_1'),
+  renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),
   ackNotices: (a) => a.ackNotices(1),
@@ -205,6 +206,18 @@ describe('HttpApi', () => {
       .revokeMachine('m_1')
       .catch((e: unknown) => e);
     expect((err as ProblemError).problem.code).toBe('not_found');
+  });
+
+  it('renaming a machine posts machine.rename.request to its path; a taken name is alias_taken', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    await bound(fake(204, '', seen)).renameMachine('m_1/x', 'Ada’s laptop');
+    expect(seen[0]?.url).toBe('/v1/machines/m_1%2Fx/rename');
+    expect(seen[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ alias: 'Ada’s laptop' });
+    const err = await bound(fake(409, problem(409, 'alias_taken')))
+      .renameMachine('m_1', 'box')
+      .catch((e: unknown) => e);
+    expect((err as ProblemError).problem.code).toBe('alias_taken');
   });
 
   it('a resource list for another machine is refused', async () => {

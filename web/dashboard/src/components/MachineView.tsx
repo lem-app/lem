@@ -15,13 +15,23 @@
 
 /**
  * A machine's page (/machines/:id; docs/design/dashboard-workspace.md §2):
- * its alias and state, its apps and terminals as cards (each one's More
+ * its alias (Rename, by the rename dialog) and state, its apps and
+ * terminals as cards (each one's More
  * opens the resource dialog, where it is stopped or deleted), and, at the
  * bottom, Remove machine, confirmed in an alertdialog named "Remove
  * <alias>".
  */
 
-import { ArrowLeft, CircleArrowUp, LoaderCircle, Plus, RefreshCw, ServerOff, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  CircleArrowUp,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ServerOff,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AppItem, InventoryItem, TerminalItem } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -200,17 +210,29 @@ export function MachineView({ machineId }: { machineId: string }) {
             ) : undefined
           }
           actions={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                clear();
-                void inv.reload();
-              }}
-            >
-              <RefreshCw aria-hidden="true" />
-              Refresh
-            </Button>
+            <>
+              {present && machine !== undefined && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => dialogs.open({ kind: 'rename-machine', machineId })}
+                >
+                  <Pencil aria-hidden="true" />
+                  Rename
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  clear();
+                  void inv.reload();
+                }}
+              >
+                <RefreshCw aria-hidden="true" />
+                Refresh
+              </Button>
+            </>
           }
         />
       </div>

@@ -1919,6 +1919,62 @@
       "permit_hash_hex": "f748f6c407b4c3acb9798166c15c60f8201038676ac2a2b65f8748312fabfc7b"
     },
     {
+      "id": "op-ok-terminal-rename",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6IjVpc0JwMllUM2dmX2Nra3dBbHRMLXciLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwucmVuYW1lIiwicHYiOjEsIm9wayI6Im9wa2V5LXRlcm1pbmFsLnJlbmFtZSIsInJxaCI6IlRMU2dtb3pmZ1hVNnhjTWRNeVMyZlNlSUZrWTVZRjhnT0U0SVQxU0QxNmcifQ.z935XHQEM0kFRFxi0GcR-ko9EKpvkq0PxXF6jPxhyZbXzytMfnixkT2_wfrjbfrWlBp_4V6IbOIIsbKbJcMiAg",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"5isBp2YT3gf_ckkwAltL-w\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"act\":\"terminal.rename\",\"pv\":1,\"opk\":\"opkey-terminal.rename\",\"rqh\":\"TLSgmozfgXU6xcMdMyS2fSeIFkY5YF8gOE4IT1SD16g\"}",
+      "op_key": "opkey-terminal.rename",
+      "request_hash_hex": "4cb4a09a8cdf81753ac5c31d3324b67d2788164639605f20384e084f5483d7a8",
+      "ok": true,
+      "grant": {
+        "actions": [
+          "terminal.rename"
+        ],
+        "machine": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+        "not_after": 1795800090,
+        "permit_id": "5isBp2YT3gf_ckkwAltL-w",
+        "policy_epoch": 4,
+        "principal": {
+          "iss": "https://app.lem.example",
+          "sub": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB",
+          "ten": "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
+        },
+        "resource": {
+          "id": "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW",
+          "kind": "terminal"
+        }
+      },
+      "permit_hash_hex": "4020fb02ec0f03f72267b61d4ccffd057e80f2927fa82fc42f48f863a7bcee0e"
+    },
+    {
+      "id": "op-ok-app-rename",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Im4xNVRKSzVpRE9jaVN2cmpJVnMyUUEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoiYXBwXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZYIiwiYWN0IjoiYXBwLnJlbmFtZSIsInB2IjoxLCJvcGsiOiJvcGtleS1hcHAucmVuYW1lIiwicnFoIjoiSkV5a3hudkRWeGZHdS1UUHFrNHcyUGNxc2VFVWdQdjJjTHlfZU5RWWN3MCJ9.H7AY65_ojgUM_FM0On4ZzVPn3kqnM_XjIT-Muox0hHS8UBCd50w4XfdpH7Yx99Z60eljdwPWpp1Sskto2jyrCw",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"n15TJK5iDOciSvrjIVs2QA\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"act\":\"app.rename\",\"pv\":1,\"opk\":\"opkey-app.rename\",\"rqh\":\"JEykxnvDVxfGu-TPqk4w2PcqseEUgPv2cLy_eNQYcw0\"}",
+      "op_key": "opkey-app.rename",
+      "request_hash_hex": "244ca4c67bc35717c6bbe4cfaa4e30d8f72ab1e11480fbf670bcbf78d418730d",
+      "ok": true,
+      "grant": {
+        "actions": [
+          "app.rename"
+        ],
+        "machine": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+        "not_after": 1795800090,
+        "permit_id": "n15TJK5iDOciSvrjIVs2QA",
+        "policy_epoch": 4,
+        "principal": {
+          "iss": "https://app.lem.example",
+          "sub": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB",
+          "ten": "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
+        },
+        "resource": {
+          "id": "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX",
+          "kind": "app"
+        }
+      },
+      "permit_hash_hex": "4baa426b472e01274d272b22831667fd0b52506bf3284737540ceb7267419952"
+    },
+    {
       "id": "op-ok-lifetime-60",
       "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Im9lV1ozWUdaRllxUm9qTXNaXzZVR0EiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoibV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQyIsImFjdCI6InRlcm1pbmFsLmNyZWF0ZSIsInB2IjoxLCJvcGsiOiJvcGtleS10ZXJtaW5hbC5jcmVhdGUiLCJycWgiOiJwcm54VmdkNFpYQVQwb2tjbHJSa3M3bUFWbzNqWTlfNW05OUo5aVM1Z25NIn0.a7ynoXKhKwxeKQVqJEYPpsHwgyB5GjNwc7-5iFsp8ZcsF6wZ7ICVS6py-bUOrxRuzjbVratGMmowmv4UBOL0BQ",
       "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
@@ -2161,6 +2217,41 @@
       "ok": false,
       "reason": "resource",
       "permit_hash_hex": "a0bfd7785f5248c8f861d2e64437d3f717602b4c9e3528b6a2eaad4d20d32107"
+    },
+    {
+      "id": "op-rename-on-machine",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6IjVpc0JwMllUM2dmX2Nra3dBbHRMLXciLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoibV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQyIsImFjdCI6InRlcm1pbmFsLnJlbmFtZSIsInB2IjoxLCJvcGsiOiJvcGtleS10ZXJtaW5hbC5yZW5hbWUiLCJycWgiOiJUTFNnbW96ZmdYVTZ4Y01kTXlTMmZTZUlGa1k1WUY4Z09FNElUMVNEMTZnIn0.ljFlYOvM4fQFKMO5YBY6FaiH9wWKGpkUfIgP_TZG9y2gOa1uGiemNke2kKb8Ky-EWy93T0CKSIunMbHTp13CCQ",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"5isBp2YT3gf_ckkwAltL-w\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"act\":\"terminal.rename\",\"pv\":1,\"opk\":\"opkey-terminal.rename\",\"rqh\":\"TLSgmozfgXU6xcMdMyS2fSeIFkY5YF8gOE4IT1SD16g\"}",
+      "op_key": "opkey-terminal.rename",
+      "request_hash_hex": "4cb4a09a8cdf81753ac5c31d3324b67d2788164639605f20384e084f5483d7a8",
+      "ok": false,
+      "reason": "scope",
+      "permit_hash_hex": "594b7a0807153d2da4df0bde204f40b9b2612db08c38cc0c06c243b6e8e10f3d",
+      "note": "a rename names the terminal"
+    },
+    {
+      "id": "op-app-rename-on-terminal",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Im4xNVRKSzVpRE9jaVN2cmpJVnMyUUEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoiYXBwLnJlbmFtZSIsInB2IjoxLCJvcGsiOiJvcGtleS1hcHAucmVuYW1lIiwicnFoIjoiSkV5a3hudkRWeGZHdS1UUHFrNHcyUGNxc2VFVWdQdjJjTHlfZU5RWWN3MCJ9.QzYQFCHM1bPSo_QTj1kGL2nGJo_Cjmz3VOeSKrs6nGOJyAepTfXIP4ub4I19aDbp4orGsPvS6E3EjZT_lPpwDg",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"n15TJK5iDOciSvrjIVs2QA\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"act\":\"app.rename\",\"pv\":1,\"opk\":\"opkey-app.rename\",\"rqh\":\"JEykxnvDVxfGu-TPqk4w2PcqseEUgPv2cLy_eNQYcw0\"}",
+      "op_key": "opkey-app.rename",
+      "request_hash_hex": "244ca4c67bc35717c6bbe4cfaa4e30d8f72ab1e11480fbf670bcbf78d418730d",
+      "ok": false,
+      "reason": "scope",
+      "permit_hash_hex": "3ce3859e22bc1192d6c4ca480604dd5af329ed44cfcbb6a96c5a3eeba0e702c7",
+      "note": "app.rename names an app"
+    },
+    {
+      "id": "op-rename-nonexistent",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6IjVpc0JwMllUM2dmX2Nra3dBbHRMLXciLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZZIiwiYWN0IjoidGVybWluYWwucmVuYW1lIiwicHYiOjEsIm9wayI6Im9wa2V5LXRlcm1pbmFsLnJlbmFtZSIsInJxaCI6IlRMU2dtb3pmZ1hVNnhjTWRNeVMyZlNlSUZrWTVZRjhnT0U0SVQxU0QxNmcifQ.qDBdt2CSIlI0MFu45FM60ePt_VdGgN6cd91h9FLIV0lZle5-dZ_Xeg7T-59mvOopuBTSFD8e8s1loXRqMaY3Bg",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"5isBp2YT3gf_ckkwAltL-w\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY\",\"act\":\"terminal.rename\",\"pv\":1,\"opk\":\"opkey-terminal.rename\",\"rqh\":\"TLSgmozfgXU6xcMdMyS2fSeIFkY5YF8gOE4IT1SD16g\"}",
+      "op_key": "opkey-terminal.rename",
+      "request_hash_hex": "4cb4a09a8cdf81753ac5c31d3324b67d2788164639605f20384e084f5483d7a8",
+      "ok": false,
+      "reason": "resource",
+      "permit_hash_hex": "7d17aea29d38bb8d9a8beb6fb17d7b08c25e37231f4c6f2c1a539bf8dedb86e8"
     },
     {
       "id": "op-sub-not-owner",

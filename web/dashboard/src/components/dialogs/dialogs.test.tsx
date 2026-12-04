@@ -195,6 +195,27 @@ describe('New terminal', () => {
     expect(docs()[0]).toMatchObject({ target: { id: 'm_b' }, args: { label: 'build 2' } });
   });
 
+  it('refuses a name over 64 bytes, though under 64 characters (multi-byte text)', async () => {
+    const { store } = setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [NEW_TERMINAL], {
+      m_a: [],
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const name = (await within(dialog).findByLabelText('Name')) as HTMLInputElement;
+    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
+    fireEvent.change(name, { target: { value: 'é'.repeat(33) } }); // 33 characters, 66 bytes
+    expect(
+      within(dialog).getByText(
+        'This name is too long: names can be at most 64 bytes, and some characters take several.',
+      ),
+    ).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    const button = within(dialog).getByRole('button', { name: 'Create terminal' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: 'é'.repeat(32) } });
+    expect(name.getAttribute('aria-invalid')).toBe('false');
+    expect(button.disabled).toBe(false);
+  });
+
   it("the machine's list not read yet: nothing is refused", async () => {
     ran.mockResolvedValue({ ok: true, target: NEW_TERMINAL.ref });
     renderSignedIn(<Open request={{ kind: 'terminal', machineId: 'm_a' }} />, {

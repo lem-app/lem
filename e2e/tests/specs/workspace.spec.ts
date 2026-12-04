@@ -21,7 +21,23 @@
 // internal/cp/workspace and internal/cp/server.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
-import { createTerminal, machineId, permitRequests, signIn, tab, workspace, workspaceDoc } from '../lib/lem.ts';
+import {
+  D,
+  MACHINES,
+  asPage,
+  createTerminal,
+  go,
+  machineId,
+  machines,
+  permitRequests,
+  resourceFrame,
+  signIn,
+  tab,
+  typeIn,
+  uniq,
+  workspace,
+  workspaceDoc,
+} from '../lib/lem.ts';
 
 test('a workspace made in one browser is there in a fresh one of the same user; restoring it connects only the tab shown', async ({ browser }) => {
   test.setTimeout(180_000);
@@ -71,4 +87,65 @@ test('[secure] another user never sees the workspace', async ({ browser }) => {
   expect((await workspaceDoc(one)).state.tabs.map((x) => x.ref)).toEqual([t.id]);
   await one.context().close();
   await two.context().close();
+});
+
+// Renaming against the real engine and control plane (docs/design/
+// dashboard-workspace.md §3, rename): a terminal from its pane's More menu
+// (terminal.rename, done by its engine) and its machine from its page (the
+// control plane's alias). The tab, the inventory and the frame follow; the
+// terminal's connection is the same one and still answers.
+test('a terminal and its machine renamed: the engine and the control plane keep the new names, the open tab follows, nothing reconnects', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const m = await machineId(page, 'a');
+  const t = await createTerminal(page, m);
+  const permits = permitRequests(page);
+  const f = await resourceFrame(page, t);
+  const wb = workspace(page);
+
+  const renamed = uniq('logs');
+  await wb.getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename terminal' });
+  const name = dialog.getByRole('textbox', { name: 'Name' });
+  await expect(name).toHaveValue(t.label);
+  await name.fill(renamed);
+  await name.press('Enter');
+  await expect(dialog).toBeHidden({ timeout: 45_000 });
+  await expect(tab(page, t)).toContainText(renamed);
+  await expect(wb.locator(`iframe[title="Terminal: ${renamed}"]`)).toHaveCount(1);
+  const r = await page.request.get(`${D}/v1/machines/${m}/resources`, { headers: await asPage(page) });
+  const listed = ((await r.json()) as { resources: { ref: { id: string }; label: string }[] }).resources;
+  expect(listed.find((x) => x.ref.id === t.id)?.label).toBe(renamed);
+  await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
+  await typeIn(page, f, 'echo still-$((40+2))\r', 'still-42');
+  expect(permits, 'no new connection for the renamed terminal').toHaveLength(0);
+
+  // The machine: renamed from its page, and back at the end (the other
+  // specs find it by name).
+  const headers = { Origin: D, ...(await asPage(page)) };
+  try {
+    await go(page, `/machines/${m}`);
+    await page.getByRole('button', { name: 'Rename', exact: true }).click();
+    const md = page.getByRole('dialog', { name: 'Rename machine' });
+    const mname = md.getByRole('textbox', { name: 'Name' });
+    await expect(mname).toHaveValue(MACHINES.a);
+    await mname.fill(MACHINES.b.toUpperCase());
+    await expect(md.getByText(`You already have a machine named ${MACHINES.b.toUpperCase()}.`)).toBeVisible();
+    await mname.fill(`${MACHINES.a} renamed`);
+    await mname.press('Enter');
+    await expect(md).toBeHidden();
+    await expect(page.getByRole('heading', { name: `${MACHINES.a} renamed`, level: 1 })).toBeVisible();
+    expect((await machines(page)).find((x) => x.machine_id === m)?.alias).toBe(`${MACHINES.a} renamed`);
+    await go(page, '/workspace');
+    await expect(tab(page, t)).toContainText(`${MACHINES.a} renamed`);
+    // The control plane refuses another machine's name itself.
+    const taken = await page.request.post(`${D}/v1/machines/${m}/rename`, { headers, data: { alias: ` ${MACHINES.b} ` } });
+    expect(taken.status()).toBe(409);
+    expect(((await taken.json()) as { code: string }).code).toBe('alias_taken');
+  } finally {
+    const back = await page.request.post(`${D}/v1/machines/${m}/rename`, { headers, data: { alias: MACHINES.a } });
+    expect(back.status()).toBe(204);
+  }
 });
