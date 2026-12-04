@@ -42,10 +42,12 @@ type migration struct {
 // migration. TestMigrationChecksumsPinned holds each shipped step's checksum.
 //
 // What the schema holds is ADR-0002 §3's list for the CP, less what the next
-// task adds (connections), and nothing else: no sharing tables, no resource
-// payloads, no provider tokens, no device private keys. Secrets the CP only
-// compares (session cookie, device code, user code, preauth cookie and
-// state, nonce, continuity tokens) are stored as SHA-256 hashes. The PKCE
+// task adds (connections), plus the groundwork ADR-0011 §20 step 1 names
+// (entitlements and abuse reports), and nothing else: no grant or share
+// tables, no resource payloads, no provider tokens, no device private
+// keys. Secrets the CP only compares (session cookie, device code, user
+// code, preauth cookie and state, nonce, continuity tokens) are stored as
+// SHA-256 hashes. The PKCE
 // verifier is the exception: it must be sent to the token endpoint, so it is
 // kept in clear for at most the 10 minutes of a sign-in attempt.
 var migrations = []migration{
@@ -340,6 +342,42 @@ UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = aud
 ALTER TABLE machines RENAME COLUMN agent_version TO engine_version;
 ALTER TABLE enrollments RENAME COLUMN hint_agent_version TO hint_engine_version;
 UPDATE audit_events SET reason = 'engine_rejected' WHERE type = 'enrollment.denied' AND reason = 'agent_rejected';
+`},
+	{13, "entitlements and abuse reports: users.plan, entitlement_overrides, reports", `
+-- ADR-0011 §10.3, step 1 of its §20: entitlements without billing. Every
+-- user has a plan; 'free' is the only one the code knows, and a plan it
+-- does not know gets the free plan's limits. Existing users get 'free':
+-- the limits they have today. Only adds a column with a default and two
+-- tables, so no existing row can make it fail.
+ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free';
+-- One limit changed for one user by the operator (lem-control admin
+-- entitle): the limit's key, its value (-1 is unlimited), when and why.
+-- The keys and the unit of each value are the code's
+-- (internal/cp/entitlements); a key it does not know is ignored.
+CREATE TABLE entitlement_overrides (
+	user_id TEXT NOT NULL REFERENCES users (id),
+	key     TEXT NOT NULL,
+	value   INTEGER NOT NULL CHECK (value >= -1),
+	set_at  INTEGER NOT NULL,
+	note    TEXT NOT NULL,
+	PRIMARY KEY (user_id, key)
+) STRICT;
+-- ADR-0010 §9, ADR-0011 §12.3: abuse reports, one table for shares and
+-- publications, read with lem-control admin reports. The reporter is a
+-- user, or NULL for an anonymous visitor; the subject is a user, a grant
+-- or both (a grant's ID as text: grants have no table yet). The reason is
+-- one of ADR-0011 §12.2's categories. text is the reporter's own words,
+-- kept as given (evidence) and made printable where it is shown.
+CREATE TABLE reports (
+	id               TEXT PRIMARY KEY,
+	created_at       INTEGER NOT NULL,
+	reporter_user_id TEXT REFERENCES users (id),
+	subject_user_id  TEXT REFERENCES users (id),
+	subject_grant_id TEXT,
+	reason           TEXT NOT NULL CHECK (reason IN ('phishing', 'malware', 'csam', 'copyright', 'other')),
+	text             TEXT NOT NULL,
+	CHECK (subject_user_id IS NOT NULL OR subject_grant_id IS NOT NULL)
+) STRICT;
 `},
 }
 

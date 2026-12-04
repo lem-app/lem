@@ -1292,3 +1292,7 @@ which steps need one. Steps on the same line of the "after" column can run in pa
 
 Publishing phase 1 does not wait for step 3: publications are on their own site. App sharing does.
 
+**Status (2026-12-04):** step 1 is built (migration 13, `internal/cp/entitlements`,
+`lem-control admin entitle` and `admin reports`; `docs/operations/deploy.md`, "Limits and abuse
+reports"); steps 2-7 are not.
+

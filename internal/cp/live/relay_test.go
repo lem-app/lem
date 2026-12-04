@@ -23,6 +23,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -447,5 +449,108 @@ func TestRelayNoAllowance(t *testing.T) {
 	w.h.Clock.Advance(time.Hour)
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
 		t.Fatalf("no allowance: %d TURN urls, relay %q", n, note)
+	}
+	// An override does not turn a meter on: without one, nothing counts.
+	_, _, alice := w.b.Me()
+	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: no meter")
+	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
+		t.Fatalf("no allowance, an override of 0: %d TURN urls, relay %q", n, note)
+	}
+}
+
+// SECURE (ADR-0011 §10.3): the relay allowance is the user's entitlement,
+// on both paths that enforce it, the mint (Decide) and the meter's answer
+// (Over), and on the usage line. An override below the deployment's
+// allowance stops the user at it; one above lets them past it; unlimited is
+// never over and has no usage line; 0 stops them before another byte, and
+// the meter is told to end what is open; removing the override restores
+// the plan's, the deployment's. Another user keeps the deployment's
+// allowance throughout. Overrides are set with the real admin command.
+func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
+	w := setup(t, withAllowance)
+	m := &alive{t: t, h: w.h}
+	_, _, alice := w.b.Me()
+	h := handleFor(w)
+	if n, _, _ := relayOf(t, w, "auto"); n != 1 {
+		t.Fatal("no relay to start with")
+	}
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
+	bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
+	bobRelays := func() bool { return bob.Connections(bm.ID, trm, "relay").Status == http.StatusCreated }
+	if !bobRelays() {
+		t.Fatal("bob: no relay to start with")
+	}
+	_, _, bobID := bob.Me()
+	bh := turn.Handle(turnSecret, bobID)
+	over := func(a relay.Answer, want ...string) {
+		t.Helper()
+		sort.Strings(want)
+		if want == nil {
+			want = []string{}
+		}
+		if !reflect.DeepEqual(a.Over, want) {
+			t.Fatalf("SECURE: the meter is told over=%v, want %v", a.Over, want)
+		}
+	}
+
+	// Below the deployment's 50 MB.
+	const low = 10_000_000
+	w.h.MustAdmin("entitle", alice, "relay=10MB", "--note", "test: below the plan")
+	if u := usage(t, w.b); u.Allowance != low {
+		t.Fatalf("SECURE: the usage line says allowance %d, want the override's %d", u.Allowance, low)
+	}
+	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: low - 1}, relay.Use{Handle: bh, Bytes: low}))
+	if n, _, _ := relayOf(t, w, "auto"); n != 1 {
+		t.Fatal("one byte under the override, no relay")
+	}
+	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 1}), h)
+	if n, note, p := relayOf(t, w, "auto"); n != 0 || note != "exhausted" || p != "" {
+		t.Fatalf("SECURE: at the override an auto connection got %d TURN urls, relay %q, problem %q", n, note, p)
+	}
+	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
+		t.Fatalf("SECURE: at the override a relay-only connection got %q", p)
+	}
+	if !bobRelays() {
+		t.Fatal("SECURE: bob, at 10 MB of the deployment's 50, was refused")
+	}
+
+	// Above it: past the deployment's allowance, still under hers.
+	w.h.MustAdmin("entitle", alice, "relay=100MB", "--note", "test: above the plan")
+	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: allowance - low}))
+	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
+		t.Fatalf("at the deployment's allowance, under her 100 MB: %d TURN urls, relay %q", n, note)
+	}
+	if u := usage(t, w.b); u.Used != allowance || u.Allowance != 100_000_000 {
+		t.Fatalf("usage %+v", u)
+	}
+
+	// Unlimited: never over, and no usage line, as without an allowance.
+	w.h.MustAdmin("entitle", alice, "relay=unlimited", "--note", "test: unlimited")
+	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 100_000_000}))
+	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
+		t.Fatalf("unlimited at 150 MB: %d TURN urls, relay %q", n, note)
+	}
+	if r := w.b.Do(http.MethodGet, "/v1/relay/usage", nil); r.Error() != "not_found" {
+		t.Fatalf("usage of an unlimited user: %d %s", r.Status, r.Body)
+	}
+
+	// 0: no relay, whatever was used, and the meter ends what is open.
+	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: relay off")
+	over(m.tick(relay.Interval), h)
+	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
+		t.Fatalf("SECURE: with relay 0 a relay-only connection got %q", p)
+	}
+
+	// Removed: the plan's, the deployment's 50 MB, which she is over; bob
+	// reaches it too.
+	w.h.MustAdmin("entitle", alice, "relay=default")
+	if u := usage(t, w.b); u.Allowance != allowance {
+		t.Fatalf("usage after the override went: %+v", u)
+	}
+	over(m.tick(relay.Interval, relay.Use{Handle: bh, Bytes: allowance - low}), h, bh)
+	if bobRelays() {
+		t.Fatal("SECURE: bob at the deployment's allowance still relays")
 	}
 }

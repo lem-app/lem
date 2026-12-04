@@ -77,6 +77,15 @@ const (
 	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
 
 	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed (ADR-0007 §3.4)
+
+	// ADR-0010 §8.5's vocabulary, the part ADR-0011 §20 step 1 records.
+	// The user whose limits changed is ActorID, as for user.disabled; the
+	// Reason is the key ("plan" for a plan), with ".cleared" when an
+	// override is removed. The value and the note stay in the row.
+	EntitlementSet Type = "entitlement.set" // `admin entitle` (ADR-0011 §10.3)
+	// A report stored: its reporter, if a user, is ActorID; its category
+	// the Reason. Its text never reaches the audit table.
+	ReportReceived Type = "report.received" // ADR-0010 §9, ADR-0011 §12.3
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -93,6 +102,7 @@ var known = map[Type]bool{
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
 	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,
+	EntitlementSet: true, ReportReceived: true,
 }
 
 // Event is one audit record. Every field but Type is optional. IDs are the

@@ -131,9 +131,9 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	if err != nil || v != len(store.Migrations()) {
 		t.Fatalf("version %d %v", v, err)
 	}
-	want := []string{"allowlist", "audit_events", "enrollments", "inventories", "login_attempts", "machine_keys", "machines",
-		"memberships", "relay_handles", "relay_meter", "relay_usage", "schema_migrations", "sessions", "signing_keys", "tenants", "users",
-		"workspaces"}
+	want := []string{"allowlist", "audit_events", "enrollments", "entitlement_overrides", "inventories", "login_attempts",
+		"machine_keys", "machines", "memberships", "relay_handles", "relay_meter", "relay_usage", "reports", "schema_migrations",
+		"sessions", "signing_keys", "tenants", "users", "workspaces"}
 	if got := tables(t, db); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables %v", got)
 	}

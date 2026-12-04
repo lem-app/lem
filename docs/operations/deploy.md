@@ -66,7 +66,7 @@ value that does not check out):
 | `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
-| `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, restore steps) |
+| `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, limits, abuse reports, restore steps) |
 | `lem-backup`, `lem-restore` | by hand, CP | [`backup-restore.md`](backup-restore.md) |
 | `lem-acme-account` | once per ACME server | registers the account; `--print` the CAA values, `--route53-batch` the change batch |
 | `lem-render` | by `lem-up`; `iam-policy` by hand | the rendered `control.json` and IAM policy |
@@ -348,10 +348,44 @@ the month. A CP restored from a snapshot loses the usage counted since the snaps
 later reports count again from there): users are under-charged, never over
 ([`backup-restore.md`](backup-restore.md)).
 
-**A user over the allowance** is direct only until the 1st of the next month (UTC). There is no
-command to raise one user's allowance (Appendix C: a plan field later). The meter's log
+**A user over the allowance** is direct only until the 1st of the next month (UTC), unless the
+operator changes that user's allowance: `lem-admin entitle <user-id> relay=20GB --note "<why>"`
+("Limits and abuse reports" below). The meter's log
 (`docker logs lem-turn-meter-1`) records every `sessions ended`; the CP's records clamped or
 unknown-handle reports at Warn.
+
+### Limits and abuse reports (ADR-0011 §10.3, ADR-0010 §9)
+
+Every user has a plan (`free`, the only one) and the free plan's limits: ADR-0011 §10.1's table. The
+relay allowance of the free plan is `LEM_TURN_ALLOWANCE`, as above; the other limits are for sharing
+and publishing, which this release does not have yet, so changing them changes nothing a user sees
+today. The operator changes one limit for one user with an **override**, which a running control
+plane reads at the user's next connection (for relay, also at the meter's next report, which ends
+relayed sessions over a lowered allowance within about 10 s). `<user-id>` is the `u_…` id that
+`lem-admin list` shows.
+
+```sh
+sudo /opt/lem/deploy/bin/lem-admin entitle u_01J…                                   # the plan, every limit, and where each comes from
+sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=20GB --note "conference demo"  # an override; the note is required
+sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=default                     # remove it: the plan's value again
+sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… plan=free                         # set the plan
+```
+
+Values: a whole number or `unlimited` for counts; `unlimited`, `0` or bytes (`500MB`, `7GB`) for
+`relay` and `visitor_relay`; whole days, at most 90 (the engine's longest grant), for
+`publication_days`; `on` or `off` for `warning_page` and `api_access`. `relay=0` turns relay off for
+that user (direct only); `relay=unlimited` removes their limit and their usage line. Without
+`LEM_TURN_ALLOWANCE` nothing is metered, and a relay override does nothing (the command says so).
+`lem-admin help` lists the keys. Each change is recorded in the audit table as
+`entitlement.set`, with the user and the key; the value, the time and the note stay in
+`entitlement_overrides`.
+
+**Abuse reports** (from Lem users and, with publishing, from anyone) are kept in the database and read
+with `sudo /opt/lem/deploy/bin/lem-admin reports`, oldest first: id, time, category (`phishing`,
+`malware`, `csam`, `copyright`, `other`), reporter (`anonymous` for a visitor), the user or grant
+reported, and the reporter's text, printed with control and bidi characters removed. This release
+has no way to file one yet (ADR-0011 §20: sharing and publishing bring the report buttons and form);
+the list is empty until then.
 
 ### Rotating the TURN secret
 
