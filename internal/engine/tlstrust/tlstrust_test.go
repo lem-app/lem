@@ -19,6 +19,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -27,7 +28,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -131,6 +134,53 @@ func TestConfigCAFile(t *testing.T) {
 	}
 	if err := get(t, srv); err == nil || !strings.Contains(err.Error(), "ca.pem") {
 		t.Fatalf("an unusable ca.pem: %v", err)
+	}
+}
+
+// The engine's TLS client, as ClientConfig builds it, offers the
+// post-quantum hybrid X25519MLKEM768 first and negotiates it with a server
+// that has it (Go's default; ADR-0006 §4.3, amended 2026-12-03): no
+// CurvePreferences or MaxVersion may take it away.
+func TestClientConfigOffersHybrid(t *testing.T) {
+	var mu sync.Mutex
+	var hello *tls.ClientHelloInfo
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		mu.Lock()
+		hello = h
+		mu.Unlock()
+		return nil, nil
+	}}
+	srv.StartTLS()
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(CAFileEnv, writeFile(t, caPEM))
+
+	cfg, err := ClientConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
+	resp, err := c.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if hello == nil {
+		t.Fatal("the server saw no ClientHello")
+	}
+	if len(hello.SupportedCurves) == 0 || hello.SupportedCurves[0] != tls.X25519MLKEM768 {
+		t.Errorf("SECURE: the ClientHello's supported groups are %v; want X25519MLKEM768 first", hello.SupportedCurves)
+	}
+	if !slices.Contains(hello.SupportedVersions, tls.VersionTLS13) {
+		t.Errorf("SECURE: the ClientHello offers versions %v; want TLS 1.3 (the hybrid needs it)", hello.SupportedVersions)
+	}
+	if st := resp.TLS; st == nil || st.Version != tls.VersionTLS13 || st.CurveID != tls.X25519MLKEM768 {
+		t.Errorf("SECURE: negotiated %+v; want TLS 1.3 with X25519MLKEM768", st)
 	}
 }
 
