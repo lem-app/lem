@@ -1283,7 +1283,7 @@ which steps need one. Steps on the same line of the "after" column can run in pa
 |---|---|---|---|
 | 0 | **Owner actions, open:** the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered | — | No |
 | 1 | **Shared groundwork, control plane:** `entitlements.For` with `users.plan` and `entitlement_overrides`, the relay allowance moved onto it (§10.3); the `reports` table and `lem-control admin reports` (ADR-0010 §9) | — | No |
-| 2 | **Sharing phase 1, ships first:** one terminal with one named Lem user, "Can view" or "Can type", with presence and revocation (ADR-0010 §11). Brings the **grant store** (engine list, `shares` table, `share.grant`, `policy.revoke{grants}`, reconciliation), the guest permit and sharing's `proto` version | 1 | **Yes** |
+| 2 | **Sharing phase 1, ships first:** one terminal with one named Lem user, "Can view" or "Can type", with presence and revocation (ADR-0010 §11). Brings the **grant store** (engine list, `shares` table, `share.grant`, `policy.revoke{grants}`, reconciliation), the guest permit and sharing's `proto` version. Before any limit is enforced (added 2026-12-04, with step 1): a deployment-level default for self-hosters (a `plans` configuration, or "self-hosted means unlimited", §10.3), and report intake limits (per reporter, per source network, per subject, a daily cap, a check that a reported grant exists, the retention job of §12.4, `admin reports --since/--limit`) | 1 | **Yes** |
 | 3 | **Frame-domain move:** B-4, B-6 and B-8 in the cross-site profile on the lab instance (ADR-0006 §5.3), then `*.u.lem.gg` → `*.lemhost.app` (configuration, DNS, certificate; app storage resets once) | — (parallel with 1-2) | No |
 | 4 | **Sharing phase 1b:** "Can use" on apps | 2 and 3 | No |
 | 5 | **Publishing phase 1:** "Publish a link" on `lemhosted.app` (§14). Extends the grant store with `link`, `people`, `public` and the visitor permit; publishing's `proto` version | 2, and step 0's legal items done | **Yes** |
@@ -1294,5 +1294,9 @@ Publishing phase 1 does not wait for step 3: publications are on their own site.
 
 **Status (2026-12-04):** step 1 is built (migration 13, `internal/cp/entitlements`,
 `lem-control admin entitle` and `admin reports`; `docs/operations/deploy.md`, "Limits and abuse
-reports"); steps 2-7 are not.
+reports"); steps 2-7 are not. Step 1 keeps the free plan's share and publication values in code and
+the relay figure in `turn.allowance`; `reports.reason` is checked in code (`store.ReportReasons`),
+not by the table, so that sharing can add categories. The `reports` table's foreign keys to `users`
+have no `ON DELETE` action: erasing an account would first have to delete the reports that name it
+only as their subject user and clear it as reporter elsewhere.
 

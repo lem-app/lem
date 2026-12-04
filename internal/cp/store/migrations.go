@@ -366,15 +366,17 @@ CREATE TABLE entitlement_overrides (
 -- publications, read with lem-control admin reports. The reporter is a
 -- user, or NULL for an anonymous visitor; the subject is a user, a grant
 -- or both (a grant's ID as text: grants have no table yet). The reason is
--- one of ADR-0011 §12.2's categories. text is the reporter's own words,
--- kept as given (evidence) and made printable where it is shown.
+-- a category the code checks (store.ReportReasons), not the table, so that
+-- sharing can add categories without rebuilding a STRICT table. text is
+-- the reporter's own words, kept as given (evidence) and made printable
+-- where it is shown.
 CREATE TABLE reports (
 	id               TEXT PRIMARY KEY,
 	created_at       INTEGER NOT NULL,
 	reporter_user_id TEXT REFERENCES users (id),
 	subject_user_id  TEXT REFERENCES users (id),
 	subject_grant_id TEXT,
-	reason           TEXT NOT NULL CHECK (reason IN ('phishing', 'malware', 'csam', 'copyright', 'other')),
+	reason           TEXT NOT NULL,
 	text             TEXT NOT NULL,
 	CHECK (subject_user_id IS NOT NULL OR subject_grant_id IS NOT NULL)
 ) STRICT;

@@ -407,12 +407,11 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	// Answered duplicate or not: a replayed report still learns who is over.
-	over, err := l.Over(r.Context(), now)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
+	// A counted report is the meter's sign of life, and its allocations and
+	// unmapped bytes join the window, as soon as it is counted: if what
+	// follows fails, the meter sends the same report again, which is then
+	// a duplicate and would carry neither (an unmapped flood would never
+	// reach the trigger).
 	if !got.Duplicate {
 		l.mu.Lock()
 		if now.After(l.seen) {
@@ -420,6 +419,12 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 		}
 		l.samples = append(l.samples, sample{at: now, allocs: rep.Allocs, unmapped: rep.Unmapped})
 		l.mu.Unlock()
+	}
+	// Answered duplicate or not: a replayed report still learns who is over.
+	over, err := l.Over(r.Context(), now)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
 	}
 	for uid, n := range got.Clamped {
 		slog.Warn("relay: a report charged a user more than the relay can carry; the excess was not counted",

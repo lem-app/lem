@@ -40,7 +40,8 @@ const MaxNoteBytes = 200
 //	entitle <user-id> plan=<plan>
 //
 // Every change is audited as entitlement.set, in the transaction that
-// makes it. A running control plane reads a user's entitlements at each
+// makes it, with what was set ("relay=20GB", "relay.cleared",
+// "plan=free"); the note stays in the override's row. A running control plane reads a user's entitlements at each
 // decision, so a change applies from the user's next connection (and, for
 // relay, at the meter's next report for relayed sessions open now).
 func (c *run) entitle(ctx context.Context, args []string) error {
@@ -113,7 +114,7 @@ func (c *run) entitle(ctx context.Context, args []string) error {
 	}
 	if err := c.db.SetEntitlementOverride(ctx, store.EntitlementOverride{
 		UserID: uid, Key: k.Name, Value: v, SetAt: c.now, Note: note,
-	}, audit.Event{Type: audit.EntitlementSet, ActorID: uid, Reason: k.Name}); err != nil {
+	}, audit.Event{Type: audit.EntitlementSet, ActorID: uid, Reason: k.Name + "=" + k.Format(v)}); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "user %s: %s is %s (it was %s)\n", uid, k.Name, k.Format(v), k.Format(k.Get(before)))
@@ -149,7 +150,7 @@ func (c *run) setPlan(ctx context.Context, ents *entitlements.Lookup, uid, plan 
 		return err
 	}
 	changed, err := c.db.SetUserPlan(ctx, uid, plan, c.now,
-		audit.Event{Type: audit.EntitlementSet, ActorID: uid, Reason: "plan"})
+		audit.Event{Type: audit.EntitlementSet, ActorID: uid, Reason: "plan=" + plan})
 	if err != nil {
 		return err
 	}

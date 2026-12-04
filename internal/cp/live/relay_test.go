@@ -554,3 +554,94 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		t.Fatal("SECURE: bob at the deployment's allowance still relays")
 	}
 }
+
+// breakEntitlements makes every entitlements lookup fail until the
+// returned function restores the table.
+func breakEntitlements(t *testing.T, w *world) (restore func()) {
+	t.Helper()
+	db := w.h.Core.DB.SQL()
+	if _, err := db.Exec(`ALTER TABLE entitlement_overrides RENAME TO entitlement_overrides_gone`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := db.Exec(`ALTER TABLE entitlement_overrides_gone RENAME TO entitlement_overrides`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// SECURE: the meter is told to end a handle whose user the entitlements
+// lookup does not return (a row the foreign key should have prevented):
+// with no allowance to read, nothing of that handle may relay.
+func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
+	w := setup(t, withAllowance)
+	m := &alive{t: t, h: w.h}
+	ctx := context.Background()
+	conn, err := w.h.Core.DB.SQL().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ghost = "ghost0handle0000"
+	for _, q := range []string{`PRAGMA foreign_keys = OFF`,
+		`INSERT INTO relay_handles (handle, user_id) VALUES ('` + ghost + `', 'u_gone')`, `PRAGMA foreign_keys = ON`} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	a := m.tick(relay.Interval) // usage of it could not be charged: there is no user
+	if !reflect.DeepEqual(a.Over, []string{ghost}) {
+		t.Fatalf("SECURE: a handle without a user: the meter is told over=%v, want [%s]", a.Over, ghost)
+	}
+}
+
+// SECURE: when the user's entitlements cannot be read, no relay
+// credential is minted: the connection is refused (internal) before any
+// permit or handle, auto and relay-only alike; the usage line fails too.
+// Once the lookup works again, relay is minted as before.
+func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
+	w := setup(t, withAllowance)
+	restore := breakEntitlements(t, w)
+	for _, transport := range []string{"auto", "relay"} {
+		if n, note, p := relayOf(t, w, transport); p != "internal" || n != 0 {
+			t.Fatalf("SECURE: %s with the lookup failing: %d TURN urls, relay %q, problem %q", transport, n, note, p)
+		}
+	}
+	if r := w.b.Do(http.MethodGet, "/v1/relay/usage", nil); r.Error() != "internal" {
+		t.Fatalf("usage with the lookup failing: %d %s", r.Status, r.Body)
+	}
+	var handles int
+	if err := w.h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM relay_handles`).Scan(&handles); err != nil || handles != 0 {
+		t.Fatalf("SECURE: with the lookup failing, %d handles were recorded (%v)", handles, err)
+	}
+	restore()
+	if n, note, p := relayOf(t, w, "auto"); n != 1 || note != "" || p != "" {
+		t.Fatalf("with the lookup back: %d TURN urls, relay %q, problem %q", n, note, p)
+	}
+}
+
+// SECURE (Appendix C.7): a report counted while the over-list cannot be
+// computed still counts toward fail-closed. The meter sends it again (a
+// duplicate, which carries nothing); were its unmapped bytes dropped with
+// the failed answer, an unmapped flood would never close relay.
+func TestRelayReportCountedWhenTheOverListFails(t *testing.T) {
+	w := setup(t, withAllowance)
+	// A minted handle: the over-list reads its user's entitlements.
+	if n, _, _ := relayOf(t, w, "auto"); n != 1 {
+		t.Fatal("no relay to start with")
+	}
+	restore := breakEntitlements(t, w)
+	flood := meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: 1, Unmapped: relay.UnmappedLimit + 1}}
+	if r := send(t, w.h, flood); r.Error() != "internal" {
+		t.Fatalf("a report with the over-list failing: %d %s", r.Status, r.Body)
+	}
+	restore()
+	a := answer(t, send(t, w.h, flood))
+	if !strings.Contains(a.FailClosed, "unmapped") {
+		t.Fatalf("SECURE: an unmapped flood counted while the over-list failed did not close relay: %+v", a)
+	}
+	if n, note, _ := relayOf(t, w, "auto"); n != 0 || note != "unavailable" {
+		t.Fatalf("SECURE: after the flood an auto connection got %d TURN urls, relay %q", n, note)
+	}
+}

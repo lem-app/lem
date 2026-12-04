@@ -94,7 +94,7 @@ func TestEntitle(t *testing.T) {
 		}
 		reasons = append(reasons, ev.Reason)
 	}
-	if got := strings.Join(reasons, " "); got != "publications publications visitor_relay publications.cleared" {
+	if got := strings.Join(reasons, " "); got != "publications=10 publications=12 visitor_relay=20GB publications.cleared" {
 		t.Fatalf("audit %q", got)
 	}
 
@@ -147,8 +147,16 @@ func TestEntitle(t *testing.T) {
 	if !strings.Contains(out, "plan free (it was pro)") {
 		t.Fatalf("plan=free from pro: %s", out)
 	}
-	if n := len(audits(t, h, audit.EntitlementSet)); n != len(evs)+1 {
-		t.Fatalf("plan change audited %d", n-len(evs))
+	if all := audits(t, h, audit.EntitlementSet); len(all) != len(evs)+1 || all[len(all)-1].Reason != "plan=free" {
+		t.Fatalf("plan change audited as %+v", all[len(evs):])
+	}
+	// Every kind of value reaches the trail as the command printed it.
+	for _, c := range [][2]string{{"relay=unlimited", "relay=unlimited"}, {"relay=0", "relay=0"},
+		{"relay=500MB", "relay=500MB"}, {"publication_days=90", "publication_days=90d"}, {"api_access=on", "api_access=on"}} {
+		h.MustAdmin("entitle", alice, c[0], "--note", "trail")
+		if all := audits(t, h, audit.EntitlementSet); all[len(all)-1].Reason != c[1] {
+			t.Fatalf("%s audited as %q, want %q", c[0], all[len(all)-1].Reason, c[1])
+		}
 	}
 }
 

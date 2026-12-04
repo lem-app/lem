@@ -33,7 +33,9 @@ import (
 // actions and the report form come with sharing and publishing (ADR-0011
 // §20 steps 2 and 5).
 
-// ReportReasons are the categories a report takes: ADR-0011 §12.2's.
+// ReportReasons are the categories a report takes: ADR-0011 §12.2's. The
+// code checks them (AddReport), not the table, so that sharing can add
+// categories without rebuilding it.
 var ReportReasons = []string{"phishing", "malware", "csam", "copyright", "other"}
 
 // MaxReportText is the most bytes of a report's text.

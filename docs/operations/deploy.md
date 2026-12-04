@@ -376,9 +376,11 @@ Values: a whole number or `unlimited` for counts; `unlimited`, `0` or bytes (`50
 `publication_days`; `on` or `off` for `warning_page` and `api_access`. `relay=0` turns relay off for
 that user (direct only); `relay=unlimited` removes their limit and their usage line. Without
 `LEM_TURN_ALLOWANCE` nothing is metered, and a relay override does nothing (the command says so).
-`lem-admin help` lists the keys. Each change is recorded in the audit table as
-`entitlement.set`, with the user and the key; the value, the time and the note stay in
-`entitlement_overrides`.
+These commands come with migration 13: a control plane from before it refuses the migrated
+database, so rolling that upgrade back is restoring the snapshot taken before it
+([`upgrade.md`](upgrade.md), "Migration 13"). `lem-admin help` lists the keys. Each change is recorded in the audit table as
+`entitlement.set`, with the user and what was set (`relay=20GB`, `relay.cleared`, `plan=free`);
+the note stays in `entitlement_overrides`.
 
 **Abuse reports** (from Lem users and, with publishing, from anyone) are kept in the database and read
 with `sudo /opt/lem/deploy/bin/lem-admin reports`, oldest first: id, time, category (`phishing`,
