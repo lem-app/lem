@@ -26,7 +26,7 @@ import (
 // EngineLabel is the engine's launchd label (ADR-0008 §6.2); its plist is
 // EngineLabel + ".plist" in UnitDir. launchd gives a job its label in
 // XPC_SERVICE_NAME.
-const EngineLabel = "gg.lem.agent"
+const EngineLabel = "gg.lem.engine"
 
 // stoppedName is the "Lem stopped itself" marker in Lib (owner's checks
 // 2026-12-01, F9). On macOS a revoked engine boots its own job out, which
@@ -34,7 +34,7 @@ const EngineLabel = "gg.lem.agent"
 // user turning Lem off in Login Items (F7). The marker tells the two apart.
 // It lives in Lib, not the state directory, because re-enrolment moves
 // the state directory aside; uninstall removes it with Lib.
-const stoppedName = "agent-stopped-itself"
+const stoppedName = "engine-stopped-itself"
 
 // StoppedItselfFile is the marker's path.
 func (l Layout) StoppedItselfFile() string { return filepath.Join(l.Lib(), stoppedName) }
@@ -57,7 +57,7 @@ func MarkStoppedItself(l Layout) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString("the agent booted its own job out: this machine was removed by its owner\n")
+	_, err = f.WriteString("Lem Engine booted its own job out: this machine was removed by its owner\n")
 	return errors.Join(err, f.Close())
 }
 

@@ -17,7 +17,7 @@
 #   a repair run, an update of that machine (install.sh of v0.2.0), lem
 #   uninstall typed in a Lem terminal (the detached re-run), install and
 #   uninstall again at once; then, with the fixture's enrollment, lem
-#   install starting gg.lem.agent next to it, and ADR-0008 phase 2: a
+#   install starting gg.lem.engine next to it, and ADR-0008 phase 2: a
 #   forced-unhealthy lem update rolled back, the update again, lem status,
 #   lem update --rollback, --restart-terminals, lem uninstall.
 # - shipped (macos-15 arm64, a fresh VM): release-verify.yml's macOS steps
@@ -186,8 +186,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/macos-out"
           launchctl list > "$RUNNER_TEMP/macos-out/launchctl-list.txt" 2>&1 || true
-          for l in gg.lem.tmux gg.lem.agent; do launchctl print "gui/$(id -u)/$l" > "$RUNNER_TEMP/macos-out/print-$l.txt" 2>&1 || true; done
-          cp "$HOME/.local/state/lem/agent.log" "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
+          for l in gg.lem.tmux gg.lem.engine; do launchctl print "gui/$(id -u)/$l" > "$RUNNER_TEMP/macos-out/print-$l.txt" 2>&1 || true; done
+          cp "$HOME/.local/state/lem/engine.log" "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
           cp "$HOME"/Library/Logs/lem-*.log "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/release-server.log" "$RUNNER_TEMP/macos-out/" 2>/dev/null || true
           log show --last 15m --predicate 'subsystem == "com.apple.xpc.launchd" AND eventMessage CONTAINS "gg.lem"' \

@@ -65,7 +65,7 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 		".local/lib/lem/9.9.9/lem":               "a version directory the installer never made",
 		".config/systemd/user/other.service":     "[Service]\n",
 		".config/lem/my.conf":                    "mine",
-		".lem/projects/db":                       "the old Python agent's data",
+		".lem/projects/db":                       "the old Python implementation's data",
 		".tmux.conf":                             "set -g mouse on\n",
 		".ssh/authorized_keys":                   "ssh-ed25519 AAAA... me\n",
 		".local/state/lem/identity.key":          "key material",
@@ -99,13 +99,13 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 			t.Errorf("%s: deleted or changed (%q)", p, got)
 		}
 	}
-	for _, gone := range []string{".local/bin/lem", ".local/lib/lem/current", ".local/lib/lem/0.2.0/lem", ".local/lib/lem/0.2.0/units/lem-agent.service",
-		".config/systemd/user/lem-agent.service", ".config/lem/tmux.conf", ".local/lib/lem/install.json"} {
+	for _, gone := range []string{".local/bin/lem", ".local/lib/lem/current", ".local/lib/lem/0.2.0/lem", ".local/lib/lem/0.2.0/units/lem-engine.service",
+		".config/systemd/user/lem-engine.service", ".config/lem/tmux.conf", ".local/lib/lem/install.json"} {
 		if _, err := os.Lstat(filepath.Join(h, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s was not removed: %v", gone, err)
 		}
 	}
-	if !m.Sys.Contains("disable --now lem-agent.service") || !m.Sys.Contains("disable --now lem-tmux.service") {
+	if !m.Sys.Contains("disable --now lem-engine.service") || !m.Sys.Contains("disable --now lem-tmux.service") {
 		t.Fatal("the units were not stopped and disabled")
 	}
 	// Directories with canaries stay; nothing was removed recursively.
@@ -260,7 +260,7 @@ func TestUninstallWithACorruptRecordDeletesNothingListed(t *testing.T) {
 	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{".local/lib/lem/0.1.0/lem", ".config/systemd/user/lem-agent.service", ".local/lib/lem/install.json"} {
+	for _, p := range []string{".local/lib/lem/0.1.0/lem", ".config/systemd/user/lem-engine.service", ".local/lib/lem/install.json"} {
 		if _, err := os.Lstat(filepath.Join(m.Home, p)); err != nil {
 			t.Errorf("%s deleted without a record: %v", p, err)
 		}

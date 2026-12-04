@@ -41,7 +41,7 @@ func bootouts(t *testing.T, err error) *[]string {
 	return &calls
 }
 
-// F9 (owner's checks 2026-12-01), through lem agent run itself: the
+// F9 (owner's checks 2026-12-01), through lem engine run itself: the
 // revoked engine boots its own job out only on exit status 3, only when
 // launchd started it as the installer's engine label, and only with the
 // revoked record on disk; it records first that it stopped itself.
@@ -59,22 +59,22 @@ func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 
 	// Not revoked (not enrolled: exit 1), under the label: nothing.
 	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
-	if code, _, _ := lem(t, "agent", "run"); code == exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
+	if code, _, _ := lem(t, "engine", "run"); code == exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
 	}
 	if err := d.MarkRevoked(); err != nil {
 		t.Fatal(err)
 	}
-	// Revoked, but not launchd's gg.lem.agent (run by hand, another job).
+	// Revoked, but not launchd's gg.lem.engine (run by hand, another job).
 	for _, v := range []string{"", "0", "application.com.apple.Terminal.1", install.EngineLabel + ".x"} {
 		t.Setenv("XPC_SERVICE_NAME", v)
-		if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
+		if code, _, _ := lem(t, "engine", "run"); code != exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
 			t.Fatalf("XPC_SERVICE_NAME=%q: exit %d, bootouts %q", v, code, *calls)
 		}
 	}
-	// Revoked, launchd's gg.lem.agent: one bootout of that label, marker first.
+	// Revoked, launchd's gg.lem.engine: one bootout of that label, marker first.
 	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
-	if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || !slices.Equal(*calls, []string{install.EngineLabel}) || !install.StoppedItself(l) {
+	if code, _, _ := lem(t, "engine", "run"); code != exitRevoked || !slices.Equal(*calls, []string{install.EngineLabel}) || !install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
 	}
 }
@@ -97,7 +97,7 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	}
 	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
 	calls := bootouts(t, errors.New("launchctl failed"))
-	if code, _, stderr := lem(t, "agent", "run"); code != exitRevoked || len(*calls) != 1 || install.StoppedItself(l) || !strings.Contains(stderr, "keeps restarting") {
+	if code, _, stderr := lem(t, "engine", "run"); code != exitRevoked || len(*calls) != 1 || install.StoppedItself(l) || !strings.Contains(stderr, "keeps restarting") {
 		t.Fatalf("exit %d, bootouts %q, marker %v, stderr %q", code, *calls, install.StoppedItself(l), stderr)
 	}
 	// No Lib (the marker cannot be written): no bootout.
@@ -105,7 +105,7 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	*calls = nil
-	if code, _, _ := lem(t, "agent", "run"); code != exitRevoked || len(*calls) != 0 {
+	if code, _, _ := lem(t, "engine", "run"); code != exitRevoked || len(*calls) != 0 {
 		t.Fatalf("exit %d, bootouts %q", code, *calls)
 	}
 	// No revoked record (its write failed after a 4010, so Run returned

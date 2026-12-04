@@ -371,7 +371,7 @@ func (in *Installer) pathNote() {
 }
 
 // insideLem reports whether this process runs in lem-tmux.service or
-// lem-agent.service (a command typed in a Lem terminal), §6.7; on macOS
+// lem-engine.service (a command typed in a Lem terminal), §6.7; on macOS
 // insideLemDarwin (macos.go).
 func (in *Installer) insideLem(ctx context.Context) bool {
 	if in.Layout.darwin() {

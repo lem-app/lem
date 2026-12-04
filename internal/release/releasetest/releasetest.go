@@ -225,7 +225,7 @@ type Templates struct {
 // contexts.
 func DefaultTemplates() Templates {
 	return Templates{
-		Engine: "[Unit]\nDescription=Lem host agent\nWants=lem-tmux.service\nAfter=lem-tmux.service\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart=@LEM_BIN@ agent run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\nRestart=on-failure\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n",
+		Engine: "[Unit]\nDescription=Lem Engine\nWants=lem-tmux.service\nAfter=lem-tmux.service\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart=@LEM_BIN@ engine run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\nRestart=on-failure\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n",
 		Tmux:   "[Unit]\nDescription=Lem terminal server (tmux)\n\n[Service]\nExecStart=@TMUX_BIN@ -D -S %t/lem-tmux/tmux.sock -f %E/lem/tmux.conf\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
 		Conf:   "set -s exit-empty off\n",
 	}
@@ -237,10 +237,10 @@ func DarwinTemplates() Templates {
 	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
 	return Templates{
-		Engine: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.agent</string>\n" +
-			"  <key>ProgramArguments</key>\n  <array><string>@LEM_BIN@</string><string>agent</string><string>run</string></array>\n" +
+		Engine: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.engine</string>\n" +
+			"  <key>ProgramArguments</key>\n  <array><string>@LEM_BIN@</string><string>engine</string><string>run</string></array>\n" +
 			"  <key>EnvironmentVariables</key>\n  <dict>\n    <key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>\n" +
-			"    <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>\n    <key>LEM_LOG_FILE</key><string>@AGENT_LOG@</string>\n  </dict>\n" +
+			"    <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>\n    <key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>\n  </dict>\n" +
 			"  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
 		Tmux: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.tmux</string>\n" +
 			"  <key>ProgramArguments</key>\n  <array><string>@TMUX_BIN@</string><string>-D</string><string>-S</string><string>@TMUX_SOCK@</string>" +
@@ -264,7 +264,7 @@ type Spec struct {
 	// Manifest, if set, replaces the generated manifest bytes (signed as
 	// they are).
 	Manifest []byte
-	// TrustedComment overrides "lem-release v1 <version>".
+	// TrustedComment overrides "lem-release v2 <version>".
 	TrustedComment string
 }
 
@@ -280,9 +280,9 @@ type Built struct {
 // three files into dir.
 func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	darwin := spec.OS == "darwin"
-	goos, engineName, tmuxName, d := "linux", "units/lem-agent.service", "units/lem-tmux.service", DefaultTemplates()
+	goos, engineName, tmuxName, d := "linux", "units/lem-engine.service", "units/lem-tmux.service", DefaultTemplates()
 	if darwin {
-		goos, engineName, tmuxName, d = "darwin", "units/gg.lem.agent.plist", "units/gg.lem.tmux.plist", DarwinTemplates()
+		goos, engineName, tmuxName, d = "darwin", "units/gg.lem.engine.plist", "units/gg.lem.tmux.plist", DarwinTemplates()
 		if spec.Arch == "" {
 			spec.Arch = "arm64"
 		}
@@ -338,7 +338,7 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	manifest := spec.Manifest
 	if manifest == nil {
 		var b strings.Builder
-		fmt.Fprintf(&b, "lem-release v1\nversion %s\ncommit %s\ndate %s\n", spec.Version, spec.Commit, spec.Date)
+		fmt.Fprintf(&b, "lem-release v2\nversion %s\ncommit %s\ndate %s\n", spec.Version, spec.Commit, spec.Date)
 		for _, f := range spec.Formats {
 			fmt.Fprintf(&b, "format %s %d\n", f.Kind, f.Schema)
 		}
@@ -348,7 +348,7 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	}
 	tc := spec.TrustedComment
 	if tc == "" {
-		tc = "lem-release v1 " + spec.Version
+		tc = "lem-release v2 " + spec.Version
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err

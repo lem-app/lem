@@ -37,7 +37,7 @@ import (
 // "inside Lem" by ancestry (P2.3), lem status's macOS lines (P2.4).
 
 const (
-	enginePlist = "gg.lem.agent.plist"
+	enginePlist = "gg.lem.engine.plist"
 	tmuxPlist   = "gg.lem.tmux.plist"
 )
 
@@ -170,7 +170,7 @@ func TestMacUpdateRollsBack(t *testing.T) {
 	m2, in2 := macInstalled(t, "0.2.0")
 	m2.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{CrashLoop: true} })
 	err = in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
-	if !errors.Is(err, install.ErrRollbackFailed) || !strings.Contains(err.Error(), filepath.Join(m2.Home, ".local/state/lem/agent.log")) {
+	if !errors.Is(err, install.ErrRollbackFailed) || !strings.Contains(err.Error(), filepath.Join(m2.Home, ".local/state/lem/engine.log")) {
 		t.Fatalf("a failed rollback: %v", err)
 	}
 }
@@ -267,7 +267,7 @@ func TestMacHealthNeedsTheNewVersion(t *testing.T) {
 	})
 	err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")})
 	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "not version 0.3.0") || link(t, lib(m, "current")) != "0.2.0" {
-		t.Fatalf("an agent running 0.2.0/lem passed as 0.3.0: %v", err)
+		t.Fatalf("an engine running 0.2.0/lem passed as 0.3.0: %v", err)
 	}
 }
 
@@ -384,7 +384,7 @@ func TestMacEngineTakeBack(t *testing.T) {
 // continue detached (RunTransient, a setsid re-run in cmd/lem) and this
 // process changes nothing. "In a Lem terminal" is TMUX naming the Lem
 // socket, or, with TMUX unset or rewritten, an ancestor that is the
-// gg.lem.tmux or gg.lem.agent job's PID (review macos-installer-1, N5).
+// gg.lem.tmux or gg.lem.engine job's PID (review macos-installer-1, N5).
 func TestMacInsideLemReRunsDetached(t *testing.T) {
 	sock := func(m *installtest.Machine) string { return filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0" }
 	for name, inside := range map[string]func(m *installtest.Machine, in *install.Installer){
@@ -476,10 +476,10 @@ func TestMacStatus(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
 	for _, want := range []string{
-		"gg.lem.agent: running, pid " + itoa(m.Sys.PID(enginePlist)),
+		"gg.lem.engine: running, pid " + itoa(m.Sys.PID(enginePlist)),
 		"gg.lem.tmux: running, pid " + itoa(m.Sys.PID(tmuxPlist)),
 		"macOS has no linger",
-		"agent log: " + filepath.Join(m.Home, ".local/state/lem/agent.log"),
+		"engine log: " + filepath.Join(m.Home, ".local/state/lem/engine.log"),
 	} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("status lacks %q:\n%s", want, lines)
@@ -490,7 +490,7 @@ func TestMacStatus(t *testing.T) {
 	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: loaded, not running (last exit status 2)") {
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.engine: loaded, not running (last exit status 2)") {
 		t.Errorf("status:\n%s", lines)
 	}
 	// The engine running another version than current: the check reads it
@@ -507,7 +507,7 @@ func TestMacStatus(t *testing.T) {
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.agent: not loaded") || !strings.Contains(lines, "gg.lem.tmux: not loaded") {
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.engine: not loaded") || !strings.Contains(lines, "gg.lem.tmux: not loaded") {
 		t.Errorf("status after uninstall:\n%s", lines)
 	}
 }
@@ -574,7 +574,7 @@ func TestMacLoginItemsOff(t *testing.T) {
 		t.Fatalf("record %+v", r)
 	}
 	status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
-	if !strings.Contains(status, "gg.lem.agent: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)") ||
+	if !strings.Contains(status, "gg.lem.engine: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)") ||
 		!strings.Contains(status, "gg.lem.tmux: running") {
 		t.Fatalf("lem status:\n%s", status)
 	}
@@ -728,7 +728,7 @@ func TestMacStoppedItselfIsNotOff(t *testing.T) {
 		}
 	}
 	stoppedItself()
-	if status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); strings.Contains(status, "off in Login Items") || !strings.Contains(status, "gg.lem.agent: not loaded") {
+	if status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); strings.Contains(status, "off in Login Items") || !strings.Contains(status, "gg.lem.engine: not loaded") {
 		t.Fatalf("lem status:\n%s", status)
 	}
 	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.3.0")}); err != nil {

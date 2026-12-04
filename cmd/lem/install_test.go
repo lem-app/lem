@@ -200,7 +200,7 @@ func TestInstallDeclinedEnrollment(t *testing.T) {
 	}
 }
 
-// ADR-0005 §8.3: given a newer enrollment.json, lem agent run exits 4
+// ADR-0005 §8.3: given a newer enrollment.json, lem engine run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.
 func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
@@ -217,9 +217,9 @@ func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	if err := d.WriteFile(devstate.EnrollmentFile, newer); err != nil {
 		t.Fatal(err)
 	}
-	code, _, stderr := lem(t, "agent", "run")
+	code, _, stderr := lem(t, "engine", "run")
 	if code != 4 || !strings.Contains(stderr, "run lem update") { // 4 is in the unit's RestartPreventExitStatus
-		t.Fatalf("agent run: %d %q", code, stderr)
+		t.Fatalf("engine run: %d %q", code, stderr)
 	}
 	if b, _ := os.ReadFile(filepath.Join(path, devstate.EnrollmentFile)); !bytes.Equal(b, newer) {
 		t.Fatal("the newer enrollment.json was rewritten")
@@ -248,7 +248,7 @@ func TestVersion(t *testing.T) {
 	if formats != "format enrollment 1\nformat install 1\nformat state 1\n" {
 		t.Fatalf("--formats %q", formats)
 	}
-	m, err := release.ParseManifest([]byte("lem-release v1\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
+	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
 		"file " + strings.Repeat("0", 64) + " 1 lem_0.1.0_linux_amd64.tar.gz\n"))
 	if err != nil || len(m.Formats) != 3 {
 		t.Fatalf("the format lines do not parse: %v", err)
@@ -259,13 +259,13 @@ func TestVersion(t *testing.T) {
 }
 
 // ADR-0005 §7: lem enroll's closing hint names the installed paths, not a
-// foreground lem agent run.
+// foreground lem engine run.
 func TestEnrollHint(t *testing.T) {
 	b, err := os.ReadFile("enroll.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "Start the agent with: lem agent run") || !strings.Contains(string(b), "systemctl --user enable --now lem-agent.service") {
+	if strings.Contains(string(b), "Start Lem Engine with: lem engine run") || !strings.Contains(string(b), "systemctl --user enable --now lem-engine.service") {
 		t.Fatal("the enroll hint")
 	}
 }

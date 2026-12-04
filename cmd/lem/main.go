@@ -16,7 +16,7 @@
 // Command lem is the Lem engine and its installer:
 //
 //	lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
-//	lem agent run
+//	lem engine run
 //	lem status
 //	lem install --from DIR [--cp ORIGIN ... | --no-enroll]   (ADR-0005 §6)
 //	lem update [--from DIR | --version vX.Y.Z] | --rollback   (ADR-0005 §8)
@@ -48,7 +48,7 @@ var (
 
 const usage = `usage:
   lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
-  lem agent run
+  lem engine run
   lem status
   lem install --from DIR [--cp ORIGIN [--ca-file F]] [--expect-issuer URL --expect-account EMAIL] [--enable-linger]
   lem install --from DIR --no-enroll [--enable-linger]
@@ -76,7 +76,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 	switch args[0] {
 	case "enroll":
 		return runEnroll(args[1:], stdin, stdout, stderr)
-	case "agent":
+	case "engine":
 		if len(args) == 2 && args[1] == "run" {
 			code := runEngine(stderr)
 			if code == exitRevoked {

@@ -45,7 +45,7 @@ type TerminalStream = attach.Stream
 type AppUpstream = loopback.Upstream
 
 // Units holds the unit and tmux.conf templates the installer places
-// (internal/tmux/units): lem-tmux.service, lem-agent.service, tmux.conf.
+// (internal/tmux/units): lem-tmux.service, lem-engine.service, tmux.conf.
 var Units = tmux.Units
 
 // Config is what main supplies (see the package doc for the wiring). The

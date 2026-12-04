@@ -20,7 +20,7 @@ import (
 	"fmt"
 )
 
-// StatusFile is written by `lem agent run` on every control-channel state
+// StatusFile is written by `lem engine run` on every control-channel state
 // change and read by `lem status`. It is a report, not state: nothing
 // reads it back to decide anything.
 const StatusFile = "status.json"

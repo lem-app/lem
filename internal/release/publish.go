@@ -76,13 +76,13 @@ func (ks KeySet) Literals() []string {
 	return out
 }
 
-// Encode writes m in the v1 grammar (§5.2), the format lines and the file
+// Encode writes m in the v2 grammar (§5.2), the format lines and the file
 // lines in the order given. The result is parsed back with ParseManifest
 // and must give m again, so the pipeline can only write what every
 // installer reads.
 func (m *Manifest) Encode() ([]byte, error) {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "lem-release v1\nversion %s\ncommit %s\ndate %s\n", m.Version, m.Commit, m.Date)
+	fmt.Fprintf(&b, "lem-release v2\nversion %s\ncommit %s\ndate %s\n", m.Version, m.Commit, m.Date)
 	for _, f := range m.Formats {
 		fmt.Fprintf(&b, "format %s %d\n", f.Kind, f.Schema)
 	}

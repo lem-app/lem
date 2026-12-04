@@ -293,7 +293,7 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	return out, nil
 }
 
-// placeEnginePlist renders version v's gg.lem.agent.plist and puts it in
+// placeEnginePlist renders version v's gg.lem.engine.plist and puts it in
 // ~/Library/LaunchAgents (macOS only): the step that enables the engine,
 // taken once the machine is enrolled. It reports whether it wrote.
 func (s *session) placeEnginePlist(v, tmux string) (bool, error) {

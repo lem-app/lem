@@ -93,7 +93,7 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	}
 	return append(lines,
 		"  Lem runs while you are logged in to this Mac (macOS has no linger)",
-		"  agent log: "+l.EngineLog())
+		"  engine log: "+l.EngineLog())
 }
 
 // plistPlaced: u's plist is in ~/Library/LaunchAgents. Placed and not

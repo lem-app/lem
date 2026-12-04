@@ -64,7 +64,7 @@ x-net: &net
   NET: ${E2E_NET}
 
 # A machine is three containers: its tmux server (lem-tmux.service), its
-# engine (lem-agent.service) and the test app, sharing one network and PID
+# engine (lem-engine.service) and the test app, sharing one network and PID
 # namespace and one runtime directory, as processes of one user session do.
 # The tmux container owns the namespaces, so restarting the engine's
 # container leaves the shells (and the app) running.

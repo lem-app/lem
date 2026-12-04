@@ -116,8 +116,8 @@ func afterEnrollHint(l install.Layout) string {
 	if h, ok := darwinStartHint(l); ok {
 		return h
 	}
-	if fi, err := os.Stat(filepath.Join(l.UnitDir(), "lem-agent.service")); err == nil && fi.Mode().IsRegular() {
-		return "Start Lem Engine: systemctl --user enable --now lem-agent.service"
+	if fi, err := os.Stat(filepath.Join(l.UnitDir(), "lem-engine.service")); err == nil && fi.Mode().IsRegular() {
+		return "Start Lem Engine: systemctl --user enable --now lem-engine.service"
 	}
 	return "Install Lem Engine (it keeps this enrollment): curl -fsSL https://lem.gg/install.sh | sh"
 }

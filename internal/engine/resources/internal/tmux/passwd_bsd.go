@@ -71,7 +71,7 @@ const fallbackShell = "/bin/zsh"
 // user database by uid (home), with fallbackShell. A network or mobile
 // account offline at login, or a slow opendirectoryd as the LaunchAgent
 // starts, then costs the user's own shell, not the engine: without an
-// account, resources.New fails and `lem agent run` exits at every
+// account, resources.New fails and `lem engine run` exits at every
 // restart. Each lookup is bounded by ctx; the uid check holds on both
 // paths (home must answer for exactly uid).
 func lookupAccountBSD(ctx context.Context, uid uint32,

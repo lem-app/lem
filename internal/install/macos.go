@@ -90,7 +90,7 @@ func (s *session) darwinEngineOff(v string) {
 		return
 	}
 	s.offSaid = true
-	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.agent is not loaded), so the engine was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
+	s.in.say("Lem is turned off in System Settings > General > Login Items & Extensions (gg.lem.engine is not loaded), so the engine was not started and not health-checked: version %s is in place and starts when you turn \"lem\" back on there.\n"+
 		"  If \"lem\" is already on there, the job was stopped another way (launchctl bootout): log out and in again, or turn \"lem\" off and on.", v)
 }
 
@@ -108,7 +108,7 @@ type Ancestry interface {
 }
 
 // insideLemDarwin: this process is a command typed in a Lem terminal, or
-// run by the engine, so that booting gg.lem.tmux or gg.lem.agent out would
+// run by the engine, so that booting gg.lem.tmux or gg.lem.engine out would
 // end it half-way. That is so when tmux's TMUX names the Lem socket, or
 // when an ancestor is either job's PID (the launchctl list row): TMUX can
 // be unset or rewritten, ancestry cannot (review macos-installer-1, N5).

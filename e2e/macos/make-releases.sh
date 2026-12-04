@@ -48,7 +48,7 @@ for v in 0.1.0 0.2.0; do
     { cat "$W/$v.log" >&2; exit 1; }
   rm -f "$d/SHA256SUMS" "$d/lem-$v-src.tar.gz"
   grep -q " lem_${v}_darwin_arm64.tar.gz\$" "$d/lem-release.txt" || { echo "no darwin tarball in v$v's manifest" >&2; exit 1; }
-  minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v1 $v" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v2 $v" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
 done
 # The release server (the installer harness's fixture), for darwin/arm64:

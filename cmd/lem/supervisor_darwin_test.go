@@ -95,7 +95,7 @@ func TestDarwinSpawnDetached(t *testing.T) {
 
 // TestDarwinBootOutHelper is the launchd job of
 // TestDarwinRevokedJobBootsItselfOut: it records its run and launchd's
-// label for it, then does what lem agent run does when revoked.
+// label for it, then does what lem engine run does when revoked.
 func TestDarwinBootOutHelper(t *testing.T) {
 	runs := os.Getenv("LEM_TEST_BOOTOUT_RUNS")
 	if runs == "" {

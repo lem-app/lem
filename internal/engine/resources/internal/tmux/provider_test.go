@@ -378,14 +378,14 @@ func TestT10UnitUsesLemConfig(t *testing.T) {
 // The unit files: no PartOf/BindsTo between the engine and lem-tmux (T4's
 // control), separate RuntimeDirectory, -D in the foreground.
 func TestUnits(t *testing.T) {
-	engine, _ := Units.ReadFile("units/lem-agent.service")
+	engine, _ := Units.ReadFile("units/lem-engine.service")
 	tm, _ := Units.ReadFile("units/lem-tmux.service")
 	for _, bad := range []string{"PartOf=", "BindsTo="} {
 		if strings.Contains(string(engine), "\n"+bad) || strings.Contains(string(tm), "\n"+bad) {
 			t.Fatalf("units must not use %s", bad)
 		}
 	}
-	// RestartPreventExitStatus=3 4: lem agent run's status for a removed
+	// RestartPreventExitStatus=3 4: lem engine run's status for a removed
 	// machine (cmd/lem exitRevoked) and for a newer enrollment.json
 	// (exitNewerState, ADR-0005 §8.3), which a restart would only repeat;
 	// the start limit and the tmux binary are ADR-0005 §12's.

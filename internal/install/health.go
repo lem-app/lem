@@ -28,10 +28,10 @@ const (
 	healthPoll    = time.Second
 )
 
-// exitRevoked is lem agent run's status for a machine its owner removed.
+// exitRevoked is lem engine run's status for a machine its owner removed.
 const exitRevoked = 3
 
-// health waits until lem-agent.service is healthy on version v (§8.4):
+// health waits until lem-engine.service is healthy on version v (§8.4):
 // active, /proc/<MainPID>/exe inside V/, NRestarts and MainPID unchanged
 // for 20 s, and, if needConnected (the old engine was connected), connected
 // by a status.json whose pid is MainPID and whose since is not before the

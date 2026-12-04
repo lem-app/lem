@@ -77,7 +77,7 @@ func LayoutFrom(env map[string]string) Layout {
 // Fixed names (§6.5). They are the code's, and the uninstaller computes
 // its delete set from them, never from install.json alone.
 const (
-	unitEngine   = "lem-agent.service"
+	unitEngine   = "lem-engine.service"
 	unitTmux     = "lem-tmux.service"
 	tmuxConf     = "tmux.conf"
 	caFile       = "ca.pem"
@@ -95,7 +95,7 @@ const (
 	plistTmux   = "gg.lem.tmux.plist"
 	runDir      = "run"
 	tmuxSock    = "tmux.sock"
-	engineLog   = "agent.log"
+	engineLog   = "engine.log"
 	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
 	// macOS, and tmux needs its terminating NUL (ADR-0008 §6.4).
 	maxSockPath = 100

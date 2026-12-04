@@ -25,8 +25,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// startEngineLog is lem agent run's first act on darwin. The gg.lem.agent
-// plist sets LEM_LOG_FILE (~/.local/state/lem/agent.log) and no
+// startEngineLog is lem engine run's first act on darwin. The gg.lem.engine
+// plist sets LEM_LOG_FILE (~/.local/state/lem/engine.log) and no
 // StandardOutPath or StandardErrorPath, so without this file the engine's
 // output would go to /dev/null. Unset, nothing changes. A file that cannot
 // be opened is reported on stderr and the engine runs on: a missing log is
