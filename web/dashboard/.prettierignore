@@ -1,3 +1,4 @@
 dist
+dist-admin
 node_modules
 pnpm-lock.yaml

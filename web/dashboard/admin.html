@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+
+  This file is part of Lem.
+
+  Lem is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Lem is distributed in the hope that it will be useful, but WITHOUT
+  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+  or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+  Public License for more details.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      The admin dashboard (ADR-0012 §4): built by vite.admin.config.ts into
+      dist-admin and served by the control plane's loopback admin listener
+      at /admin/. Nothing is spliced into this page.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#fcfbf7" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/src/assets/brand/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/src/assets/brand/favicon-16x16.png" />
+    <title>Lem admin</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/admin/main.tsx"></script>
+  </body>
+</html>

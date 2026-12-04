@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// A user (docs/design/admin.md §3.3): the one page with an email and a
+// name, for answering a support request. Each read is audited on the
+// server. Commands are shown for copying, never run.
+
+import { ArrowLeftIcon } from '@phosphor-icons/react';
+import { CommandBox } from '@/components/brand';
+import { Badge } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import type { SessionRow, UserDetail, UserMachine } from '../api/types';
+import { AdminBars } from '../components/AdminBars';
+import { DataTable, type Column } from '../components/DataTable';
+import { EventsTable } from '../components/Events';
+import {
+  FullTime,
+  Id,
+  KeyValues,
+  Link,
+  Online,
+  PageTop,
+  Section,
+  StatusBadge,
+  Time,
+} from '../components/bits';
+import { Empty, ErrorAlert, isNotFound, NotFoundCard, SkeletonRows } from '../components/states';
+import { bytes, monthLabel, percent } from '../lib/format';
+import { useResource } from '../lib/resource';
+import { BASE, machinePath, withQuery } from '../router';
+
+function machineColumns(now: number): Column<UserMachine>[] {
+  return [
+    { key: 'id', header: 'Machine', cell: (m) => <Id id={m.id} href={machinePath(m.id)} /> },
+    { key: 'alias', header: 'Alias', cell: (m) => m.alias },
+    { key: 'status', header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
+    { key: 'online', header: 'Online', cell: (m) => <Online online={m.online} /> },
+    {
+      key: 'version',
+      header: 'Engine',
+      cell: (m) => (
+        <span className="inline-flex items-center gap-2 font-mono text-[13px]">
+          {m.engine_version === '' ? '–' : m.engine_version}
+          {m.behind && <Badge variant="outline">Behind</Badge>}
+        </span>
+      ),
+    },
+    { key: 'seen', header: 'Last seen', cell: (m) => <Time ms={m.last_seen_ms} now={now} /> },
+  ];
+}
+
+function sessionColumns(now: number): Column<SessionRow>[] {
+  return [
+    {
+      key: 'agent',
+      header: 'Browser',
+      cell: (s) => (
+        <span className="inline-flex items-center gap-2">
+          {s.agent === '' ? <span className="text-muted-foreground">Unknown</span> : s.agent}
+          {s.live ? (
+            <Badge variant="success">Live</Badge>
+          ) : (
+            <Badge variant="muted">{s.revoked_ms !== null ? 'Signed out' : 'Expired'}</Badge>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: 'network',
+      header: 'Network',
+      cell: (s) => <span className="font-mono text-[13px]">{s.network === '' ? '–' : s.network}</span>,
+    },
+    { key: 'created', header: 'Signed in', cell: (s) => <Time ms={s.created_ms} now={now} /> },
+    { key: 'seen', header: 'Last seen', cell: (s) => <Time ms={s.last_seen_ms} now={now} /> },
+    { key: 'sid', header: 'Session', cell: (s) => <Id id={s.sid} /> },
+  ];
+}
+
+function RelaySection({ d }: { d: UserDetail }) {
+  const r = d.relay;
+  const latest = r.months[r.months.length - 1];
+  return (
+    <Section
+      title="Relay"
+      description={
+        r.enabled ? `Allowance ${bytes(r.allowance_bytes)} a month` : 'No relay allowance configured'
+      }
+    >
+      {latest !== undefined && r.enabled && r.allowance_bytes > 0 && (
+        <div className="mb-4 flex flex-col gap-1.5 text-sm">
+          <div className="flex justify-between">
+            <span>{monthLabel(latest.month)}</span>
+            <span className="font-mono tabular-nums">
+              {bytes(latest.bytes)} of {bytes(r.allowance_bytes)} ·{' '}
+              {percent(latest.bytes / r.allowance_bytes)}
+            </span>
+          </div>
+          <Progress
+            aria-label="Relay used this month"
+            value={latest.bytes}
+            max={r.allowance_bytes}
+            tone={latest.bytes >= r.allowance_bytes ? 'warning' : 'default'}
+          />
+        </div>
+      )}
+      {r.months.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No relayed bytes recorded.</p>
+      ) : (
+        <AdminBars
+          title="Relayed bytes per month"
+          bars={r.months.map((m) => ({ label: monthLabel(m.month, true), value: m.bytes }))}
+          format={bytes}
+          tooltip={(b) => `${b.label} · ${bytes(b.value)}`}
+        />
+      )}
+    </Section>
+  );
+}
+
+export function UserPage({ id }: { id: string }) {
+  const res = useResource(`user:${id}`, (api, s) => api.user(id, s));
+  const back = (
+    <Link
+      href={`${BASE}/users`}
+      className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground"
+    >
+      <ArrowLeftIcon className="size-3.5" aria-hidden="true" /> Users
+    </Link>
+  );
+  if (isNotFound(res.error))
+    return (
+      <NotFoundCard
+        text={`No user ${id} on this control plane.`}
+        back={`${BASE}/users`}
+        backLabel="Back to users"
+      />
+    );
+  const d = res.data;
+  return (
+    <>
+      <PageTop
+        back={back}
+        title={<Id id={id} full />}
+        actions={d !== null ? <StatusBadge status={d.user.status} /> : undefined}
+        loadedAt={res.loadedAt}
+        loading={res.loading}
+        onRefresh={res.refresh}
+      />
+      {res.error !== null && <ErrorAlert error={res.error} what="this user" onRetry={res.refresh} />}
+      {d === null ? (
+        res.error === null && <SkeletonRows rows={8} />
+      ) : (
+        <>
+          <Section title="Account">
+            <KeyValues
+              rows={[
+                [
+                  'Email',
+                  d.user.email === '' ? (
+                    <span className="text-muted-foreground">none</span>
+                  ) : (
+                    <>
+                      {d.user.email}{' '}
+                      <span className="text-muted-foreground">
+                        ({d.user.email_verified ? `verified by ${d.user.provider}` : 'not verified'})
+                      </span>
+                    </>
+                  ),
+                ],
+                [
+                  'Name',
+                  d.user.display_name === '' ? (
+                    <span className="text-muted-foreground">none</span>
+                  ) : (
+                    d.user.display_name
+                  ),
+                ],
+                [
+                  'Provider',
+                  <span className="inline-flex flex-wrap items-center gap-x-2">
+                    {d.user.provider}{' '}
+                    <span className="font-mono text-[13px] text-muted-foreground">{d.user.issuer}</span>
+                    <span className="text-muted-foreground">subject</span> <Id id={d.user.subject} />
+                  </span>,
+                ],
+                ['Created', <FullTime ms={d.user.created_ms} now={d.now_ms} />],
+                ['Tenant', <Id id={d.user.tenant_id} full />],
+                ...(d.user.plan !== null ? ([['Plan', d.user.plan]] as [string, string][]) : []),
+                [
+                  'Allowlist',
+                  d.allow_entries.length === 0 ? (
+                    <span className="text-muted-foreground">No entry admits this account</span>
+                  ) : (
+                    <span className="flex flex-col gap-1">
+                      {d.allow_entries.map((e) => (
+                        <span key={e.id} className="inline-flex flex-wrap items-center gap-x-2">
+                          <Id id={e.id} />
+                          <span className="text-muted-foreground">
+                            {e.kind === 'email' ? 'email entry' : 'account entry'}
+                            {e.bound_ms !== null && (
+                              <>
+                                , bound <Time ms={e.bound_ms} now={d.now_ms} />
+                              </>
+                            )}
+                          </span>
+                        </span>
+                      ))}
+                    </span>
+                  ),
+                ],
+                [
+                  'Workspace',
+                  d.workspace === null ? (
+                    <span className="text-muted-foreground">never saved</span>
+                  ) : (
+                    <span>
+                      saved <Time ms={d.workspace.updated_ms} now={d.now_ms} /> (revision{' '}
+                      {d.workspace.revision})
+                    </span>
+                  ),
+                ],
+              ]}
+            />
+            <div className="mt-5 flex flex-col gap-1.5">
+              <p className="text-[13px] font-medium text-secondary-foreground">
+                To disallow this account, on the host:
+              </p>
+              <CommandBox command={d.disallow_command} />
+            </div>
+          </Section>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <Section title={`Machines (${d.machines.length})`} flush>
+              <DataTable
+                caption="Machines"
+                columns={machineColumns(d.now_ms)}
+                rows={d.machines}
+                rowKey={(m) => m.id}
+                empty={<Empty>No machines. This user has not added one.</Empty>}
+              />
+            </Section>
+            <Section
+              title="Sign-in sessions"
+              description={`${d.sessions.filter((s) => s.live).length} live of the newest ${d.sessions.length}`}
+              flush
+            >
+              <DataTable
+                caption="Sign-in sessions"
+                columns={sessionColumns(d.now_ms)}
+                rows={d.sessions}
+                rowKey={(s) => s.sid}
+                empty={<Empty>No sign-in sessions.</Empty>}
+              />
+            </Section>
+          </div>
+          <RelaySection d={d} />
+          <Section
+            title={`Recent events (${d.events.length})`}
+            actions={
+              <Link href={withQuery(`${BASE}/audit`, { user: id })} className="text-sm font-medium">
+                View in audit log →
+              </Link>
+            }
+            flush
+          >
+            <EventsTable events={d.events} empty={<Empty>No events for this user.</Empty>} />
+          </Section>
+        </>
+      )}
+    </>
+  );
+}
