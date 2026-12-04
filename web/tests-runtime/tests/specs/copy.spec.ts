@@ -159,6 +159,9 @@ test('Allow for this machine writes the copy that asked; later copies write at o
   // Typed into the terminal: the program's next copies go at once.
   await f.locator('.xterm').click();
   const n = (await spied(f)).writes.length;
+  // Past the 250 ms between writes, so the first goes at once and the second
+  // after it (the burst test checks the limit itself).
+  await page.waitForTimeout(300);
   await run(page, f, 'copy2', 'copy2 done');
   await expect.poll(async () => (await spied(f)).writes.slice(n).map((w) => w.text)).toEqual(['first copy', 'second copy']);
   await landed(f, 'second copy', browserName);
