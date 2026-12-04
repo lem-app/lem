@@ -348,10 +348,14 @@ async function api(req, res, url) {
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid) });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
+            // A session's hook engine:<machine>:<version> gives that machine
+            // an engine_version (none otherwise: the version cannot tell).
+            const version = (id) => [...s.hooks].map((h) => /^engine:([^:]+):(.+)$/.exec(h)).find((m) => m?.[1] === id)?.[2];
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
                 const online = hosts[id] !== undefined || id === 'm_gamma';
-                return online ? { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1 }
-                    : { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, last_seen: now() - 120_000 };
+                const v = version(id);
+                const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...(v === undefined ? {} : { engine_version: v }) };
+                return online ? base : { ...base, last_seen: now() - 120_000 };
             });
             return json(res, 200, 'machine.list.response', { machines });
         }

@@ -530,6 +530,7 @@ func examples() map[string][]example {
 		// frame
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
+			ex("terminal-scroll", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Scroll: ptr(false)}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 		},
 		"frame/prepare":      {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
@@ -714,6 +715,8 @@ func handRejects(channel string) []Case {
 			rj("state-path-tcp-relay", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"open","path":"tcp-relay"}`, "path is direct or relay"),
 			rj("init-app-no-upstream", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "an app init carries upstream"),
 			rj("init-terminal-upstream", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","upstream":{"port":80,"family":"v4"}}`, "upstream is app only"),
+			rj("init-app-scroll", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"scroll":true}`, "scroll is a terminal's only"),
+			rj("init-scroll-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","scroll":"true"}`, "scroll is a boolean"),
 			rj("init-kind-prefix-mismatch", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "kind agrees with the resource_id prefix"),
 			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),
 		}

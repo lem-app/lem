@@ -114,9 +114,12 @@
  *     history redraws nothing). So a drag costs one round trip per redraw,
  *     not one per row or per fixed tick. Typed input first returns tmux to
  *     the live screen (a scroll of 0), as xterm's scrollOnUserInput would.
- *     An engine that takes tag 5 says so in its SYN reply ({"scroll":true});
- *     on one that does not (v0.1.3 and older) such a drag sends nothing and
- *     the frame says what it needs (a note over the terminal).
+ *     Whether the engine takes tag 5 (touchScroll): yes if its SYN reply
+ *     says so ({"scroll":true}, engines after v0.1.4); else as init's
+ *     scroll says, the dashboard's reading of the engine's version (v0.1.4
+ *     takes tag 5 without saying so); yes when the version cannot tell. On
+ *     an engine known to be older (v0.1.3 drops the tag) such a drag sends
+ *     nothing and the frame says what it needs (a note over the terminal).
  * A mouse wheel on the desktop is untouched: xterm's, as before.
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
@@ -169,6 +172,19 @@ export function clipboardKey(e, { mac, selection }) {
     if (e.shiftKey) return e.keyCode === 67 ? 'copy' : null;
     if (e.keyCode === 86) return 'paste';
     return (e.keyCode === 67 || e.keyCode === 45) && selection ? 'copy' : null;
+}
+
+/**
+ * Whether a drag at a tmux prompt goes to the engine as tag 5: yes when the
+ * engine says so in its SYN reply (advertised; from the release after
+ * v0.1.4); else by the engine's version, as the dashboard read it (init's
+ * scroll: true from v0.1.4, which takes tag 5 without saying so, false
+ * before); and yes when the version cannot tell (undefined), since a wrong
+ * yes is a drag that does nothing and a wrong no would tell the owner to
+ * reinstall. Only false shows the note instead.
+ */
+export function touchScroll(advertised, byVersion) {
+    return advertised || byVersion !== false;
 }
 
 /** A terminal's SYN reply: whether its engine takes tag 5 ({"scroll":true}). */
@@ -517,7 +533,9 @@ function main() {
     // Touch scroll's steps (header comment). To tmux: summed, one scroll in
     // flight (scrollWait, its timer, until the engine's output answers it);
     // scrolledBack is how far back this frame has taken it. canScroll: the
-    // engine said it takes tag 5.
+    // engine takes tag 5 (touchScroll: its SYN reply, else init's scroll,
+    // the dashboard's reading of its version: byVersion).
+    let byVersion;
     let canScroll = false;
     let tmuxLines = 0;
     let scrollWait = 0;
@@ -886,6 +904,11 @@ function main() {
         rtc: { RTCPeerConnection },
         config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD },
         hooks: {
+            // From the dashboard, whose word it is: a wrong one only chooses
+            // between sending scrolls the engine may drop and showing a note.
+            onInit(init) {
+                byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
+            },
             onSession(session) {
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
@@ -906,7 +929,7 @@ function main() {
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, true);
                 if (f.flags & FLAG_SYN) {
-                    canScroll = synScroll(f.payload);
+                    canScroll = touchScroll(synScroll(f.payload), byVersion);
                     return;
                 }
                 const view = new Uint8Array(f.payload);

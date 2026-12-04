@@ -25,7 +25,7 @@ import { test } from 'node:test';
 import {
     FONT, LONG_PRESS, MOMENTUM, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, selectRange,
-    storedFont, synScroll, wordAt,
+    storedFont, synScroll, touchScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -75,6 +75,17 @@ test('the SYN reply says scroll only as {"scroll":true}', () => {
         assert.equal(synScroll(b(s)), false, s);
     }
     assert.equal(synScroll(new Uint8Array(0)), false);
+});
+
+test('touch scroll: advertised, else by version, and yes when the version cannot tell', () => {
+    // A later engine says so in its SYN reply, whatever its version reads.
+    for (const v of [true, false, undefined]) assert.equal(touchScroll(true, v), true, String(v));
+    // The released v0.1.4 does not say so: its version does.
+    assert.equal(touchScroll(false, true), true);
+    // v0.1.3 and older: the note.
+    assert.equal(touchScroll(false, false), false);
+    // lem-dev, no version yet: scroll (a wrong yes does nothing).
+    assert.equal(touchScroll(false, undefined), true);
 });
 
 test('a long press takes the run of non-blank cells under it; a blank cell is its own', () => {

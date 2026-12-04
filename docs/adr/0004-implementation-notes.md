@@ -477,9 +477,10 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   connection is relayed. The tmux call itself is 3 to 5 ms (`TestTerminalScrollRedraws` logs it);
   the rest is the path. The frame keeps one scroll in flight and sums the steps made meanwhile, so
   a drag costs one round trip per redraw, whatever the path's latency, and never queues work at
-  the engine (before, a step was sent every 50 ms whatever came back). An engine says it takes
-  tag 5 in the terminal's SYN reply (`{"scroll":true}`); v0.1.3 and older drop the tag, and the
-  frame says so instead of sending into nothing. A second cause of the "slow and glitchy" drag was
+  the engine (before, a step was sent every 50 ms whatever came back). Engines after v0.1.4
+  say they take tag 5 in the terminal's SYN reply (`{"scroll":true}`); for one that does not, the
+  dashboard's reading of its version decides (§4.1.3: v0.1.4 takes it silently, v0.1.3 and older
+  drop it and get a note instead of a drag into nothing). A second cause of the "slow and glitchy" drag was
   in the page: a touch's events go to the node it started on, xterm replaces a row's text nodes on
   every redraw, and from a node out of the document the events reach no ancestor. A drag that
   started on text stopped at the first redraw (the e2e saw a second drag move 3 rows of 20, the

@@ -473,10 +473,17 @@ the stream's order, as one tmux call on the session's active pane (`TerminalScro
 `copy-mode -e` and that many lines back (a pane already in a mode scrolls on), < 0 forward in copy
 mode only, 0 leaves copy mode (the frame sends it before typed input); a pane in its own alternate
 screen and in no mode gets Up or Down keys instead, as xterm sends for a wheel. The count is clamped
-to ±1000 and the target is the exact session. An engine without it ignores the tag; one with it
-says so in the terminal's SYN reply, `{"scroll":true}` (empty before; 2026-12-03), so the frame
-sends no drag into an engine that drops it, and says what it needs instead. The frame keeps one
-scroll in flight: the next, summed, goes when the engine's output (tmux's redraw) arrives, or
+to ±1000 and the target is the exact session. An engine without it (v0.1.3 and older) ignores the
+tag. Whether the frame sends it (2026-12-03): yes when the engine says so in the terminal's SYN
+reply, `{"scroll":true}` (engines after v0.1.4; the released v0.1.4 replies empty); else by the
+engine's version as the dashboard has it, passed in the frame's `init` as `scroll` (true from
+v0.1.4, false before, absent when the version cannot tell); and yes when it cannot tell, since a
+wrong yes is a drag that does nothing and a wrong no would send the owner to reinstall. Only an
+engine known to be older gets no scroll, and a note saying it needs v0.1.4 or newer (the
+installer again: an older engine's `lem update` refuses v0.1.4). `scroll` is the dashboard's
+word and only chooses between sending scrolls and showing that note: a frame told wrongly sends
+messages the engine drops, or shows a note, and the engine checks nothing by it. The frame keeps
+one scroll in flight: the next, summed, goes when the engine's output (tmux's redraw) arrives, or
 150 ms after. A program that
 tracks the mouse gets the drag as wheel reports instead (tmux passes its tracking out and the reports
 in, mouse option off, measured on tmux 3.3a), with no engine involvement. The mouse option stays off:

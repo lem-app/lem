@@ -194,6 +194,10 @@ export class Workspace {
   private narrow = false;
   /** The inventory as reconcile last had it, for tabs adopted later. */
   private lastInv: InventoryState | null = null;
+  /** A machine's engine version as the inventory last read it (setEngines):
+   * a terminal's frame is told from it whether its engine takes touch
+   * scroll (connection.ts, touchScrollByVersion). */
+  private engineOf: ((machineId: string) => string | undefined) | null = null;
   /** Asks the inventory to read a machine's list again (null: the machines). */
   private refetch: ((machineId: string | null) => void) | null = null;
   /** The newest adoption a fresh read was asked for, per machine ('' for
@@ -306,6 +310,12 @@ export class Workspace {
     if (this.view.notice !== null) this.update({ notice: null });
   }
 
+  /** Where frame() reads a machine's engine version (the inventory); null:
+   * not known. */
+  setEngines(fn: ((machineId: string) => string | undefined) | null): void {
+    this.engineOf = fn;
+  }
+
   /** How reconcile asks for a fresh read of the inventory. */
   setRefetch(fn: ((machineId: string | null) => void) | null): void {
     this.refetch = fn;
@@ -413,11 +423,13 @@ export class Workspace {
       }
       const kind = resource.ref.kind;
       const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label));
+      const engineVersion = this.engineOf?.(machineId);
       const conn = new ResourceConnection({
         cpOrigin: this.cfg.cpOrigin,
         build: this.cfg.build,
         userId: this.userId,
         machineId,
+        engineVersion,
         resource,
         api: this.api,
         signaling: this.signaling,

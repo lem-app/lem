@@ -107,8 +107,14 @@ export const FRAME_CONTRACT = Object.freeze({
                 "kind": {
                   "const": "terminal"
                 },
-                "resource_id": "terminal_id"
-              }
+                "resource_id": "terminal_id",
+                "scroll": {
+                  "type": "boolean"
+                }
+              },
+              "optional": [
+                "scroll"
+              ]
             },
             {
               "fields": {
@@ -126,7 +132,7 @@ export const FRAME_CONTRACT = Object.freeze({
               }
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3)"
         },
         "offer": {
           "adr": "ADR-0003 §5",

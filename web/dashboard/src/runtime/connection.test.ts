@@ -36,6 +36,7 @@ import {
   RELAY_NOTE,
   RELAY_RETRY_MS,
   ResourceConnection,
+  touchScrollByVersion,
 } from './connection';
 import type { FrameHostLike } from './frame-host';
 import { ReconnectLimiter } from './reconnect';
@@ -88,7 +89,14 @@ function setup(
     relay = false,
     vectorOn = 1,
     note,
-  }: { autoFp?: boolean; relay?: boolean; vectorOn?: number; note?: 'exhausted' | 'unavailable' } = {},
+    engineVersion,
+  }: {
+    autoFp?: boolean;
+    relay?: boolean;
+    vectorOn?: number;
+    note?: 'exhausted' | 'unavailable';
+    engineVersion?: string;
+  } = {},
 ) {
   const posted: FrameOut[] = [];
   const host: FrameHostLike = {
@@ -190,6 +198,7 @@ function setup(
     build: BUILD,
     userId: 'u_1',
     machineId: v.machine_id,
+    engineVersion,
     resource: terminal,
     api,
     signaling,
@@ -280,6 +289,33 @@ describe('ResourceConnection', () => {
       },
     ]);
     expect(s.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
+  });
+
+  it("a terminal's init says whether its engine takes touch scroll, by the engine's version", async () => {
+    const init = async (engineVersion?: string) => {
+      const s = setup(base, engineVersion === undefined ? {} : { engineVersion });
+      void s.conn.start(document.createElement('div'));
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      s.conn.close();
+      return s.posted.find((m) => m.t === 'init');
+    };
+    // v0.1.3 drops tag 5: the frame says what it needs instead.
+    expect(await init('lem-0.1.3')).toMatchObject({ kind: 'terminal', scroll: false });
+    // The released v0.1.4 takes it without saying so in its SYN reply.
+    expect(await init('lem-0.1.4')).toMatchObject({ scroll: true });
+    expect(await init('lem-0.1.4-rc.1')).toMatchObject({ scroll: true });
+    // A version that cannot tell sends no scroll member: the frame scrolls.
+    for (const v of [undefined, 'lem-dev', '3049d06'])
+      expect(await init(v), String(v)).not.toHaveProperty('scroll');
+  });
+
+  it('touch scroll by version: from v0.1.4 on, not before, null when it cannot tell', () => {
+    expect(touchScrollByVersion('lem-0.1.3')).toBe(false);
+    expect(touchScrollByVersion('lem-0.0.9')).toBe(false);
+    expect(touchScrollByVersion('lem-0.1.4')).toBe(true);
+    expect(touchScrollByVersion('lem-0.2.0')).toBe(true);
+    for (const v of [undefined, '', 'lem-dev']) expect(touchScrollByVersion(v), String(v)).toBeNull();
   });
 
   it('a frame build mismatch reloads the frame once, then refuses', async () => {

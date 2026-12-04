@@ -31,7 +31,7 @@
 // nothing about the engine's own touch dispatch, page zoom or long press.
 
 import { expect, test, type CDPSession, type Frame, type Page } from '@playwright/test';
-import { D, RES, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -140,7 +140,6 @@ async function grid(f: Frame) {
 }
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
-const termB = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termB.id);
 
 /** termA's size as the host last heard it (the SYN's, or a later resize). */
 async function hostSize(t0: number): Promise<{ cols: number; rows: number }> {
@@ -471,25 +470,48 @@ test.describe('touch selection', () => {
   });
 });
 
-test('an engine from before tag 5 (an empty SYN reply): a drag at the prompt sends no scroll and says what it needs', async ({ page, browserName }) => {
-  await signIn(page);
-  await open(page, RES.termB);
-  const f = await resourceFrame(page, RES.termB);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
-  const finger = await Finger.on(page, f, browserName);
-  await f.locator('.xterm').tap();
-  await page.keyboard.type('alt\r');
-  await expect(f.locator('.xterm-rows')).toContainText('alt screen');
-  const g = await grid(f);
-  const ch = g.height / g.rows;
-  const x = g.left + g.width / 2;
-  const t = Date.now();
-  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 12.5 * ch });
-  await expect(f.locator('.lem-note')).toContainText('needs Lem Engine v0.1.4');
-  await page.waitForTimeout(300);
-  expect(termB(await hostLog('scroll'), t)).toEqual([]);
-  expect(JSON.stringify(termB(await hostLog('stdin'), t).map((l) => l.data).join('')), 'the drag typed something').toBe('""');
-});
+// Whether a drag at a tmux prompt goes to the engine (term.js, touchScroll):
+// an engine that says so in its SYN reply (m_alpha's), whatever its version
+// reads; else by the version the dashboard has for it (m_beta's SYN reply is
+// empty, as v0.1.3's and the released v0.1.4's are). Only an engine known to
+// be older gets the note.
+for (const c of [
+  { name: 'v0.1.3, which drops tag 5: no scroll, and the note', res: RES.termB, version: 'lem-0.1.3', scrolls: false },
+  { name: 'the released v0.1.4, which takes tag 5 without saying so: it scrolls', res: RES.termB, version: 'lem-0.1.4', scrolls: true },
+  { name: 'a version that cannot tell (lem-dev): it scrolls', res: RES.termB, version: 'lem-dev', scrolls: true },
+  { name: 'none known yet: it scrolls', res: RES.termB, version: null, scrolls: true },
+  { name: 'an engine that says so in its SYN reply, whatever its version reads: it scrolls', res: RES.termA, version: 'lem-0.1.3', scrolls: true },
+]) {
+  test(`touch scroll at a tmux prompt, ${c.name}`, async ({ page, browserName }) => {
+    await signIn(page);
+    if (c.version !== null) {
+      await setHooks(page, [`engine:${c.res.machine}:${c.version}`]);
+      await page.reload();   // the machine list read again, with the version
+    }
+    await open(page, c.res);
+    const f = await resourceFrame(page, c.res);
+    await expect(f.locator('.xterm-rows')).toContainText('$');
+    const finger = await Finger.on(page, f, browserName);
+    await f.locator('.xterm').tap();
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+    const g = await grid(f);
+    const ch = g.height / g.rows;
+    const x = g.left + g.width / 2;
+    const t = Date.now();
+    await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 12.75 * ch });
+    const mine = (ls: HostLine[]) => ls.filter((l) => l.at >= t && l.terminal === c.res.id);
+    if (c.scrolls) {
+      await expect.poll(async () => mine(await hostLog('scroll')).reduce((a, l) => a + Number(l.lines), 0)).toBe(9);
+      await expect(f.locator('.lem-note')).toBeHidden();
+    } else {
+      await expect(f.locator('.lem-note')).toContainText('needs Lem Engine v0.1.4 or newer: run the Lem installer again');
+      await page.waitForTimeout(300);
+      expect(mine(await hostLog('scroll'))).toEqual([]);
+    }
+    expect(JSON.stringify(mine(await hostLog('stdin')).map((l) => l.data).join('')), 'the drag typed something').toBe('""');
+  });
+}
 
 // Measured: how a drag reaches the engine. One scroll in flight; the next
 // goes when the engine's output answers (the fake host answers 20 ms after

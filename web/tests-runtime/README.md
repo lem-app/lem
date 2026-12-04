@@ -46,7 +46,8 @@ planted non-secure one pass and be listed); `ci.yml` checks that e2e's copy is t
 
 **Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
-every established connection.
+every established connection. `engine:<machine>:<version>` gives that machine an `engine_version`
+in the session's machine list (none otherwise): the terminal's touch scroll goes by it.
 
 ## Skips
 
