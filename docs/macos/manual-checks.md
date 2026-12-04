@@ -29,7 +29,7 @@ accepts any release signed with it: `lem update --from DIR`, `LEM_DOWNLOAD_URL=�
 updates by itself (Lem has no automatic update), and `lem update` without `--from` fetches GitHub's
 production releases, which this build refuses. Therefore:
 
-- run steps 3 to 13 in one sitting, and do not leave the test build installed overnight;
+- run steps 3 to 13a in one sitting, and do not leave the test build installed overnight;
 - never run `lem update`, `install.sh` or `curl … | sh` in `lemcheck` except exactly as written here;
 - **if anything goes wrong, or you stop early, run the [bail-out](#bail-out) section** before
   anything else. It removes the machine in the dashboard, uninstalls, and deletes the account.
@@ -48,6 +48,7 @@ production releases, which this build refuses. Therefore:
 | 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
 | 12 | a revoked engine with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
 | 13 | `lem uninstall` typed in a Lem terminal (the detached re-run); what Login Items keeps after it | §6.7, phase 2 |
+| 13a | the published v0.1.3 (job `gg.lem.agent`) upgraded from a Lem terminal: the old job booted out, one engine, the terminal kept, the expected end before the control plane is on v0.1.4, the notification and Login Items for the new job (delete after v0.2) | ADR-0005 §6.9 |
 
 ## How to run it
 
@@ -635,6 +636,115 @@ setopt interactivecomments
 entries after a later login are one of the open questions, ADR-0008 §6.7. Step 15 looks at what
 BTM keeps once the account is gone.)
 
+## 13a. [lemcheck] A Mac on v0.1.3, upgraded from a Lem terminal
+
+Until v0.1.4 Lem Engine was called the agent, and a Mac installed by v0.1.3 runs it as the job
+`gg.lem.agent` (ADR-0005 §6.9, `docs/operations/upgrade.md`, "Upgrading to v0.1.4"). The
+`macos-installer.yml` job checks the move with a v0.1.3 built from source and test keys; this step
+checks it with the **real, published v0.1.3** (the production key, the hosted control plane), from
+a Lem terminal, as a Mac reachable only through Lem would be upgraded. Delete this step after v0.2.
+
+Lem was uninstalled in step 13; the enrollment of step 12 is still in `~/.local/state/lem`, so
+v0.1.3 uses it and asks nothing. Install the published v0.1.3, in tab B (`env -u CURL_CA_BUNDLE`:
+this download comes from GitHub, not the test server):
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH
+cd ~/lem-check
+curl -fsSL https://lem.gg/install.sh | env -u CURL_CA_BUNDLE sh -s -- --version v0.1.3 2>&1 | tee report/13a-install-v013.txt
+{
+  ~/.local/bin/lem version
+  launchctl list | grep gg.lem
+  ls ~/Library/LaunchAgents | grep gg.lem
+  plutil -extract ProgramArguments json -o - ~/Library/LaunchAgents/gg.lem.agent.plist
+  ~/.local/bin/lem status
+} 2>&1 | tee report/13a-v013.txt
+```
+
+**Expect:** `verified release 0.1.3 …` and an install that ends without an error and without an
+enrollment question; `lem 0.1.3`, not a test build; jobs `gg.lem.agent` and `gg.lem.tmux` with
+PIDs; plists `gg.lem.agent.plist` and `gg.lem.tmux.plist`; the program
+`[".../.local/lib/lem/0.1.3/lem","agent","run"]`. The "Background Items Added" (macOS 26: "App
+Background Activity") notification may appear: screenshot it as `13a-notice-v013.png`. If the
+hosted control plane is still on v0.1.3, `lem status` shows the control channel connected and the
+Mac is online in the dashboard; if it is already on v0.1.4, the channel is disconnected (`bad
+handshake`: the control plane answers the old endpoint 410 Gone) and the Mac stays offline: then
+run the next block in tab B instead of a Lem terminal, and expect the upgrade to end "installed and
+running" with exit 0.
+
+On the **other device**, open a terminal on the Mac in the dashboard (a Lem terminal), and in it:
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH CURL_CA_BUNDLE=$HOME/lem-check/tls/ca.crt
+cd ~/lem-check
+curl -fsSL https://127.0.0.1:8443/v0.2.0/install.sh | LEM_DOWNLOAD_URL=https://127.0.0.1:8443/v0.2.0 sh 2>&1 | tee report/13a-upgrade.txt; echo "exit ${pipestatus[2]}" | tee -a report/13a-upgrade.txt
+```
+
+In tab B, follow it: `tail -f ~/lem-check/report/13a-upgrade.txt` (Control-C when it has printed
+`exit`).
+
+**Expect:**
+
+- `verified release 0.2.0 …`, then "Lem Engine was called the agent before v0.1.4: booting out
+  gg.lem.agent and removing its plist; gg.lem.engine replaces it.";
+- the browser terminal's connection drops, and the Mac shows offline: the test build cannot connect
+  to a control plane still on v0.1.3. The installer keeps running in the terminal server;
+- a "Background Items Added" / "App Background Activity" notification for the new job: screenshot
+  it as `13a-notice-engine.png`, with the name it gives;
+- after about a minute: "update to 0.2.0: version 0.2.0 is not healthy after 1m0s: Lem Engine did
+  not connect to the control plane, and the version before it was connected; there is no rollback
+  across the rename to Lem Engine (v0.1.4). The likely cause: the control plane has not been
+  upgraded to v0.1.4 yet; the engine is installed and will connect when it is …", then install.sh's
+  "lem install failed (status 1)" and `exit 1`. This is the expected end before the control plane
+  is upgraded. (Already on v0.1.4: "Lem 0.2.0 is installed and running" and `exit 0`; the test
+  build is not a v0.1.4 release, so its connection is not what this step checks.)
+- no "terminal server restart pending" line.
+
+Then, in tab B:
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH
+{
+  echo "--- jobs"; launchctl list | grep gg.lem
+  echo "--- old job"; launchctl print "gui/$(id -u)/gg.lem.agent" >/dev/null 2>&1; echo "print gg.lem.agent: $?"
+  echo "--- plists"; ls ~/Library/LaunchAgents | grep gg.lem
+  echo "--- engine program"; plutil -extract ProgramArguments json -o - ~/Library/LaunchAgents/gg.lem.engine.plist
+  echo "--- engine processes"; pgrep -fl 'lem (agent|engine) run'
+  echo "--- terminal server sessions"; tmux -S ~/.local/lib/lem/run/tmux.sock ls
+  echo "--- state"; ls ~/.local/state/lem; ls ~/.local/lib/lem
+  echo "--- status"; ~/.local/bin/lem status
+  echo "--- rollback"; ~/.local/bin/lem update --rollback; echo "exit $?"
+} 2>&1 | tee ~/lem-check/report/13a-after.txt
+```
+
+**Expect:** jobs `gg.lem.engine` (a PID) and `gg.lem.tmux` (the same PID as before the upgrade, in
+`13a-v013.txt`), no `gg.lem.agent`, and `print gg.lem.agent: 113`; plists `gg.lem.engine.plist` and
+`gg.lem.tmux.plist` only; the program `[".../0.2.0/lem","engine","run"]`; **exactly one** engine
+process; the browser terminal's session still listed; `engine.log` next to the old `agent.log`, and
+no `agent-stopped-itself`; `lem status` shows `gg.lem.engine: running` and the control channel
+disconnected (connected if the control plane is on v0.1.4); `--rollback` refuses, naming "before
+v0.1.4", with a non-zero exit.
+
+Open **System Settings > General > Login Items & Extensions** and screenshot it as
+`13a-login-items.png`: how many "lem" entries, and is one of them the old job? In **your** account:
+`sudo sfltool dumpbtm 2>&1 | grep -B4 -A14 'gg\.lem' > /Users/Shared/lem-check-kit/13a-btm.txt`
+(back in `lemcheck`: `cp /Users/Shared/lem-check-kit/13a-btm.txt ~/lem-check/report/`). Note
+whether BTM still lists `gg.lem.agent`.
+
+Finally, uninstall, in tab B (not a Lem terminal):
+
+```zsh
+setopt interactivecomments
+export PATH=/opt/homebrew/bin:$PATH
+~/.local/bin/lem uninstall --yes 2>&1 | tee ~/lem-check/report/13a-uninstall.txt
+launchctl list | grep gg.lem; ls ~/Library/LaunchAgents | grep gg.lem
+```
+
+**Expect:** `Lem is uninstalled`; nothing listed by the last two commands.
+
 ## 14. [lemcheck] Pack the report, then log out
 
 ```zsh
@@ -738,7 +848,7 @@ else. Skip the parts that do not apply.
 lines on:
 
 1. the commit and run of step 1 (`report/01-kit.txt`);
-2. the text of each dialog and notification: App Background Activity (3, 8), Gatekeeper (5),
+2. the text of each dialog and notification: App Background Activity (3, 8, 13a), Gatekeeper (5),
    Files and Folders (6), Local Network (3, 7, 8): which name each gave, and whether 8 asked again;
 3. per step, "as expected" or what differed; and the residue check's output (15).
 

@@ -11,7 +11,7 @@ string element (frozen at the first darwin release), and places it in
 ~/Library/LaunchAgents, then bootstraps it into gui/<uid>.
 
 The server runs in the foreground (-D) on a Lem-only socket in
-~/.local/lib/lem/run, with Lem's config. The engine never starts a tmux
+~/.local/lib/lem/run, with Lem's config. The agent never starts a tmux
 server (every command it issues carries -N). KeepAlive with SuccessfulExit
 false is Restart=on-failure. Interactive: the user's shells and builds run
 here, without background throttling.

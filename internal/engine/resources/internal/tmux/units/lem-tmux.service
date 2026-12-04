@@ -6,7 +6,7 @@
 # (ADR-0005 §8.1) and places this file and tmux.conf.
 #
 # The server runs in the foreground (-D) on a Lem-only socket under its own
-# RuntimeDirectory, with Lem's config. The engine never starts a tmux server
+# RuntimeDirectory, with Lem's config. The agent never starts a tmux server
 # (every command it issues carries -N); if this unit is down, terminals are
 # "unavailable". No NoNewPrivileges= here: it would break sudo in every
 # terminal (S-04).

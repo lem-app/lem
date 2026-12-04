@@ -664,6 +664,7 @@ else
   dump 40
 fi
 check "legacy: ... says lem-agent.service is retired" said "called the agent before v0.1.4"
+check "legacy: ... and no terminal server restart is pending (the tmux unit and tmux.conf are v0.1.3's, byte for byte)" bash -c "! grep -qF 'terminal server restart pending' $OUT"
 check "legacy: lem-agent.service is gone: not loaded, no unit file" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-agent.service"
 check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3" bash -c \

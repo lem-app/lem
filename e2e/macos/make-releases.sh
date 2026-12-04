@@ -23,10 +23,14 @@
 # using test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT
+#   make-releases.sh SRC OUT [LEGACY_SRC]
 #
 # OUT/v0.1.0/, OUT/v0.2.0/: the manifest, its signature, install.sh and
 # its signature, the tarballs (Linux ones too: the manifest requires them).
+# OUT/legacy-0.0.3/: with LEGACY_SRC, v0.1.3's published source tarball,
+# built by its own package.sh as version 0.0.3 (grammar v1, the engine's
+# job under its old label) for e2e/macos/legacy-test.sh; delete after v0.2
+# with internal/install/legacy.go.
 # OUT/fixture-darwin-arm64: the HTTPS server for them (e2e/installer/fixture).
 # ---------------------------------------------------------------------------
 
@@ -51,6 +55,20 @@ for v in 0.1.0 0.2.0; do
   minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v2 $v" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
 done
+# The last release before the rename, as e2e/installer/make-releases.sh
+# builds it (delete after v0.2).
+if [ -n "${3:-}" ]; then
+  mkdir "$W/legacy" "$OUT/legacy-0.0.3"
+  tar -xzf "$3" -C "$W/legacy"
+  lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
+    >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
+  rm -rf "$OUT/legacy-0.0.3/SHA256SUMS" "$OUT/legacy-0.0.3/lem-0.0.3-src.tar.gz" "$OUT/legacy-0.0.3/unreleased"
+  head -n 1 "$OUT/legacy-0.0.3/lem-release.txt" | grep -qx 'lem-release v1' || { echo "the legacy release is not grammar v1" >&2; exit 1; }
+  grep -q " lem_0.0.3_darwin_arm64.tar.gz\$" "$OUT/legacy-0.0.3/lem-release.txt" || { echo "no darwin tarball in the legacy release" >&2; exit 1; }
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
+fi
 # The release server (the installer harness's fixture), for darwin/arm64:
 # what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs, and
 # in the owner's checks on a real Mac (docs/macos/manual-checks.md).
