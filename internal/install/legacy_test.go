@@ -581,7 +581,7 @@ func TestMacLegacyInsideLem(t *testing.T) {
 // connect), names the likely cause, and leaves exactly one engine,
 // enabled and retrying; once the control plane is upgraded it connects,
 // and the installer run again succeeds.
-func TestLegacyMachineBeforeControlPlane(t *testing.T) {
+func TestLegacyUpgradedBeforeControlPlane(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
 	cpUpgraded := false
