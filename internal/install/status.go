@@ -52,7 +52,7 @@ func Report(l Layout, h Host, enginePID int) []string {
 			if r.Pending != nil {
 				lines = append(lines, fmt.Sprintf("  interrupted: the %s; lem update --from DIR or lem install finishes it", r.Pending.what()))
 			}
-			if r.Result != "" {
+			if r.Result != "" && !legacyResultSettled(l, h, r.Result, cur, enginePID) { // legacy.go: delete after v0.2
 				lines = append(lines, "  "+r.Result)
 			}
 		}

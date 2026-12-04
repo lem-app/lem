@@ -203,7 +203,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err != nil {
 		return err
 	}
+	s.forgetLegacyOn() // legacy.go: the new engine has started (or is off in Login Items)
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
+		return err
+	}
+	if err := s.clearSettledLegacyResult(); err != nil { // legacy.go: delete after v0.2
 		return err
 	}
 	s.removeFromDir(opt.From)

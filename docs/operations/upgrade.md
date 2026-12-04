@@ -182,7 +182,9 @@ the migrated database, so going back is restoring the copy from step 0 ("Rolling
 migration ran). Nothing to change in `lem.env`, `control.json` or nginx (it proxies `/v1/` by
 prefix). Then:
 
-- The machines from step 2 reconnect within about a minute.
+- The machines from step 2 reconnect within about a minute. Their `lem status` stops showing the
+  step-2 error once the engine is connected; the next installer run or `lem update` clears it from
+  the record.
 - Every machine still on v0.1.3 goes offline: its engine dials the retired `/v1/agent/control`,
   which now answers 410 Gone. `lem status` there shows the control channel disconnected (`control:
   dial: websocket: bad handshake`); it retries with its backoff, indefinitely. Nothing on the
