@@ -369,6 +369,15 @@ sequenceDiagram
 
 1. The engine dials `wss://<cp>/v1/engine/control` with full TLS validation: system roots, or a
    configured CA file for self-hosting.
+
+   **The endpoint, not the version (v0.1.4).** `auth.*`, `hello` and `hello_ack` are frozen at v1
+   forever, and `hello` carries the version negotiation, so a change to them cannot be negotiated.
+   v0.1.4 renamed their members and `M_auth`'s tag (the agent became Lem Engine) by moving the channel
+   from `/v1/agent/control` to `/v1/engine/control`; the freeze holds per endpoint. `wire.Version`
+   stayed 1: v1 at `/v1/engine/control` has only ever meant the renamed messages, no engine speaks
+   the old ones there, and a 2 would buy nothing, since `hello.proto` holds 1 forever. The CP answers
+   the retired endpoint 410 Gone, before any upgrade, authentication or audit; a v0.1.3 engine logs
+   the refused handshake and retries on its normal backoff.
 2. The CP sends `auth.challenge{challenge}`. The challenge is 32 bytes, bound to this socket, single
    use and valid for 30 s.
 3. The engine replies

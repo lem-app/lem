@@ -136,53 +136,90 @@ successful upgrade.
 ## Upgrading to v0.1.4
 
 v0.1.4 renames the software on each machine to Lem Engine: the command, the service, the macOS
-job, the files it writes, the control endpoint and the database columns. There is no alias for the
-old names, and a v0.1.3 machine and a v0.1.4 control plane do not talk to each other.
+job, the files it writes, the control endpoint and the database columns. A v0.1.3 machine and a
+v0.1.4 control plane do not talk to each other, nor a v0.1.4 machine and a v0.1.3 control plane.
+So the order matters: a machine reachable only through Lem must be upgraded while it can still be
+reached, that is before the control plane.
 
-**Control plane (operators).** Upgrade it first, as "Upgrading lem-control" says.
+**0. Copy the database.** The release migrates it (step 3), and there is no image-swap rollback
+after that. Take the pre-upgrade snapshot ("Upgrading lem-control", step 2; self-hosted: a
+`lem-backup` copy, [`backup-restore.md`](backup-restore.md)).
 
-- The release migrates the database. Migration 12 renames `machines.agent_version` to
-  `engine_version` and `enrollments.hint_agent_version` to `hint_engine_version`, and changes the
-  audit reason `agent_rejected` to `engine_rejected`. Take the pre-upgrade snapshot (step 2;
-  self-hosted: a `lem-backup` copy, [`backup-restore.md`](backup-restore.md)) before you start.
-- There is no image-swap rollback: v0.1.3 refuses the migrated database. To go back, restore the
-  copy ("Rolling back", after a new migration ran).
-- Nothing to change in `lem.env`, `control.json` or nginx: nginx proxies `/v1/` by prefix, so the
-  new endpoint `/v1/engine/control` needs no change (only a comment in the template changed).
+**1. Publish v0.1.4.** Nothing updates by itself, and `lem update` on v0.1.3 refuses this release:
+it stops with "this release uses a newer manifest format than this lem can read; install it by hand
+as its release notes say" and changes nothing. The way up is the installer.
 
-**Machines still on v0.1.3**, once the control plane is v0.1.4: the engine dials the retired
-`/v1/agent/control` and gets a 404. `lem status` shows the control channel disconnected
-(`control: dial: websocket: bad handshake`); the engine retries with its backoff, up to every 60 s,
-indefinitely; the dashboard shows the machine offline. Nothing on the machine is lost and nothing
-crashes. A machine reachable only through Lem is out of reach from the control plane's upgrade
-until its own: upgrade it right after the control plane, over SSH or at the machine.
-
-**Upgrading a machine.** Run the installer again:
+**2. Machines reachable only through Lem, with the control plane still on v0.1.3.** On each, open a
+Lem terminal and run the installer:
 
 ```sh
 curl -fsSL https://lem.gg/install.sh | sh
 ```
 
-`lem update` on v0.1.3 does not work for this release. It stops with "this release uses a newer
-manifest format than this lem can read; install it by hand as its release notes say" and changes
-nothing.
+(Self-hosted: the same `install.sh` line you installed with; a machine already enrolled stays
+enrolled where it is, so `--cp` is not needed.) What you see:
 
-The installer:
+- The terminal's connection drops, and the machine shows offline: the installer has replaced the
+  engine (`lem-agent.service` is stopped, disabled and removed, `lem-engine.service` enabled and
+  started; macOS: `gg.lem.agent` booted out, `gg.lem.engine` bootstrapped), and the new engine
+  dials `/v1/engine/control`, which a v0.1.3 control plane does not serve. The terminal server
+  and the installer keep running.
+- After about a minute the installer ends with an error and exit status 1: "update to 0.1.4: version
+  0.1.4 is not healthy after 1m0s: Lem Engine did not connect to the control plane, and the version
+  before it was connected; there is no rollback across the rename to Lem Engine (v0.1.4). The likely
+  cause: the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will
+  connect when it is", then install.sh's "lem install failed (status 1)". **This is expected.** The
+  engine stays installed, enabled and running, and retries with its backoff (up to every 60 s).
+  You read this in the same terminal after step 3: it is still open.
 
-- stops, disables and removes `lem-agent.service` (macOS: boots out `gg.lem.agent` and removes its
-  plist), then installs and starts `lem-engine.service` (macOS: `gg.lem.engine`);
-- keeps the enrollment, the device key and the engine's state, so the machine keeps its name and
+The installer does not exit 0 here because it cannot tell an old control plane from a release that
+cannot connect, and a 0 would tell a script that the machine is healthy.
+
+**3. Deploy the control plane** ("Upgrading lem-control"). Migration 12 renames
+`machines.agent_version` to `engine_version` and `enrollments.hint_agent_version` to
+`hint_engine_version`, and the audit reason `agent_rejected` to `engine_rejected`; v0.1.3 refuses
+the migrated database, so going back is restoring the copy from step 0 ("Rolling back", after a new
+migration ran). Nothing to change in `lem.env`, `control.json` or nginx (it proxies `/v1/` by
+prefix). Then:
+
+- The machines from step 2 reconnect within about a minute.
+- Every machine still on v0.1.3 goes offline: its engine dials the retired `/v1/agent/control`,
+  which now answers 410 Gone. `lem status` there shows the control channel disconnected (`control:
+  dial: websocket: bad handshake`); it retries with its backoff, indefinitely. Nothing on the
+  machine is lost and nothing crashes.
+- Reload every open dashboard tab: a tab loaded before the deploy refuses the renamed fields until
+  it is reloaded.
+
+**4. Every other machine** (reachable over SSH or at the console): run the installer again, as in
+step 2. With the control plane on v0.1.4 it ends "Lem 0.1.4 is installed and running". Running the
+installer is also the recovery for a migration that was interrupted (a kill, a reboot, a lost SSH
+session): it finishes where the last run stopped and leaves exactly one engine, enabled and running.
+
+**5. Keep the time between steps 1 and 3 short.** A new machine installed in between gets v0.1.4,
+which cannot enroll against a v0.1.3 control plane (it refuses the enrollment with 400 over the
+renamed `hints.engine_version`).
+
+**Self-hosted.** Upgrade the control plane first only if every machine has another way in (SSH, a
+console). While the control plane is still on v0.1.3, install new machines with
+`curl -fsSL https://lem.gg/install.sh | sh -s -- --version v0.1.3 --cp https://<your control plane>`
+(or `LEM_VERSION=v0.1.3`) and upgrade them with the rest.
+
+What the installer does on each machine:
+
+- before it changes anything, it refuses, and says what to do, if you edited `lem-agent.service`
+  yourself (move it aside) or added drop-ins in `~/.config/systemd/user/lem-agent.service.d/`
+  (move them to `lem-engine.service.d/`, so that they still apply);
+- it keeps the enrollment, the device key and the engine's state, so the machine keeps its name and
   its place in the dashboard;
-- leaves the terminal server and every open terminal running. It says "terminal server restart
-  pending" because the tmux unit's comments changed: restart it when convenient
-  (`lem update --restart-terminals`);
-- refuses, and changes nothing, if you edited `lem-agent.service` yourself, and says how to move it
-  aside.
+- it leaves the terminal server and every open terminal running, with nothing to restart;
+- on macOS, "Background Items Added" (macOS 26: "App Background Activity") appears again, for the
+  new job `gg.lem.engine`. An engine you had turned off in Login Items is started (the switch
+  belonged to `gg.lem.agent`): turn `lem` off there again if you want it off.
+  `~/.local/state/lem/agent.log` is the old log: delete it when you like.
 
-Afterwards v0.1.3 is not a rollback target: `lem update --rollback` refuses it. On macOS, an engine
-you had turned off in Login Items is started (the switch belonged to `gg.lem.agent`); turn `lem`
-off there again if you want it off. `~/.local/state/lem/agent.log` (macOS) is the old log: delete
-it when you like.
+Afterwards v0.1.3 is not a rollback target: `lem update --rollback` refuses it. Until the installer
+has run, the old unit may start the new binary with the old command (after a reboot in the middle
+of an upgrade, say): that works, and the engine's log says to run the installer again.
 
 **Scripts and habits.**
 

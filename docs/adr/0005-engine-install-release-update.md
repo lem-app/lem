@@ -92,9 +92,11 @@ licences); the dashboard stays files, as `dashboard_dir` expects [V `internal/cp
   `auth.*`, `hello` and `hello_ack` [V `0004-engine-resources-execution-and-local-api.md:893-897`].
 - **v0.1.4 is a break, not a version:** it renamed members of the frozen messages and moved the
   control channel to `/v1/engine/control`, retiring `/v1/agent/control`. A v0.1.3 engine gets the
-  control plane's 404 on the upgrade request, shows "disconnected" in `lem status` and retries on
-  its backoff, never reset, until its machine is upgraded; a v0.1.4 engine against an older control
-  plane does the same. Upgrade the control plane first (`docs/operations/upgrade.md`).
+  control plane's 410 Gone on the upgrade request, shows "disconnected" in `lem status` and
+  retries on its backoff, never reset, until its machine is upgraded; a v0.1.4 engine against an
+  older control plane gets its 404 and does the same, and connects once the control plane is
+  upgraded. Machines reachable only through Lem are upgraded first, then the control plane
+  (`docs/operations/upgrade.md`, Upgrading to v0.1.4).
 
 ### 4.3 Reproducible builds
 
@@ -380,20 +382,41 @@ it goes after v0.2):
 
 - Before an install or update changes anything, an old unit file that is not the installer's (its
   hash is not recorded: the user changed it) refuses the run, with what to do: left in place it
-  would start the old engine beside the new one.
+  would start the old engine beside the new one. So does a drop-in directory
+  `lem-agent.service.d/` (Linux): the user's changes to the engine, which `lem-engine.service`
+  would run without; the refusal says to move it to `lem-engine.service.d/`. launchd has no
+  drop-ins: a changed plist is a changed file, which the hash finds.
 - During the update, after the new units are placed and before the engine restarts: the old unit is
   stopped and disabled (`systemctl --user disable --now`; macOS: `launchctl bootout`), its file
   removed by its recorded hash, the old marker removed, `daemon-reload`. If the old engine was
-  running or enabled (macOS: loaded), the new unit is started in its place, and the health
-  check compares against the old engine's connection. `lem install` then enables and starts the
-  engine as always, so on macOS an engine that was off in Login Items is started (the switch
+  running or enabled (macOS: loaded), the new unit is enabled and started in its place, and the
+  health check compares against the old engine's connection. `lem install` then enables and starts
+  the engine as always, so on macOS an engine that was off in Login Items is started (the switch
   belonged to `gg.lem.agent`).
+- A run killed after the old unit is retired and before the new one starts leaves nothing that says
+  the old engine was on (a new `pending` member would be a schema change, see `agent_off` below).
+  The next `lem update` or `lem install` finishes the update and starts the new unit when the update
+  is from a version from before v0.1.4, the machine is enrolled, and `agent_off` is not set (on
+  macOS it is read from `gg.lem.agent` when the update begins). A test kills the migration after
+  every step, by install and by update, on both platforms, and requires exactly one enabled,
+  running engine after the next run.
+- The old unit runs `current/lem` with the old command word, and the update switches `current`
+  before it retires that unit; in between, and after a kill or a reboot there, it starts the new
+  binary. `cmd/lem/legacy.go` keeps the old spelling as a hidden alias of `lem engine run` (not in
+  the usage or the help) that logs one line saying what started it and to run the installer again.
+  It goes with `legacy.go`.
+- Inside Lem (§6.7, the re-run outside the terminal) also counts the old unit's cgroup and, on
+  macOS, `gg.lem.agent`'s PID among the ancestors.
 - The tmux unit, the state directory (enrollment, device key, state, and on macOS the old log),
-  `install.json` and every terminal stay. The tmux unit's comments changed, so the usual "terminal
-  server restart pending" note appears.
+  `install.json` and every terminal stay. `lem-tmux.service`, `tmux.conf` and `gg.lem.tmux.plist`
+  are byte for byte v0.1.3's (their comments keep the old word), so no "terminal server restart
+  pending" note appears.
 - A version from before v0.1.4 is never a rollback target (`--rollback`, or after a failed health
   check: the floor refuses, §8.3, and the new version stays, started again): its units carry the
-  old names and its engine dials an endpoint the control plane no longer serves.
+  old names and its engine dials an endpoint the control plane no longer serves. When the new engine
+  runs and only did not connect, the refusal names the likely cause, a control plane not yet on
+  v0.1.4 (the engine connects when it is), and the run still exits non-zero: the installer cannot
+  tell that from a release that cannot connect, and a 0 would tell a script the machine is healthy.
 - `install.json` keeps the key `agent_off` (the macOS "off in Login Items" flag of an update in
   flight): the record is under the format rule and read with unknown members refused, so renaming
   the key would be a schema change that every older `lem` refuses.
@@ -554,7 +577,8 @@ migration (the store refuses a newer database [V `internal/cp/store/migrations.g
 rollback is restoring the copy, after which **every** machine raises `machine.clone_or_rollback`
 (ADR-0002 §7.2). That trains owners to dismiss the one clone signal, so the procedure warns and says
 to note which alerts followed the restore (dashboard labelling is LATER). Either side may be
-upgraded first (§4.2), except across v0.1.4: the control plane first.
+upgraded first (§4.2), except across v0.1.4: machines reachable only through Lem first, then the
+control plane, then the rest (`docs/operations/upgrade.md`, Upgrading to v0.1.4).
 
 ## 10. Platforms, distribution floor, advisories
 
