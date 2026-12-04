@@ -45,6 +45,13 @@ func (r *recorder) Run(ctx context.Context, args ...string) (string, error) {
 	return r.Runner.Run(ctx, args...)
 }
 
+func (r *recorder) RunTail(ctx context.Context, max int, args ...string) ([]byte, bool, error) {
+	r.mu.Lock()
+	r.args = append(r.args, append([]string(nil), args...))
+	r.mu.Unlock()
+	return r.Runner.RunTail(ctx, max, args...)
+}
+
 func (r *recorder) find(cmd string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -541,6 +548,9 @@ type fakeVersion string
 
 func (f fakeVersion) Run(context.Context, ...string) (string, error) { return "", nil }
 func (f fakeVersion) Version(context.Context) (string, error)        { return string(f), nil }
+func (f fakeVersion) RunTail(context.Context, int, ...string) ([]byte, bool, error) {
+	return nil, false, nil
+}
 
 func TestAttachCommand(t *testing.T) {
 	s := tmuxtest.Start(t)

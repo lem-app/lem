@@ -239,6 +239,26 @@ func Catalogue() []byte {
 	w("is reset `{code: \"busy\", message: \"busy\"}` before admission; a frame beyond a byte limit\n")
 	w("resets its stream with the same `busy`. The reset names no limit.\n")
 
+	w("\n### Terminal stream (ADR-0004 §4.1.3)\n\n")
+	w("SYN `{\"type\":\"terminal\",\"resource\":<trm_ id>,\"mode\":\"control\",\"cols\",\"rows\"}`; the engine's SYN\n")
+	w("reply says what it takes beyond tags 0 to 4: `{\"scroll\":true}` tag 5, `\"history\":true` tag 6; an\n")
+	w("engine that takes neither replies empty (v0.1.4 takes tag 5 without saying so: the dashboard's `init`\n")
+	w("`scroll`). DAT payloads start with a tag byte; integers are little-endian.\n\n")
+	w("| Tag | Direction | Payload |\n|---|---|---|\n")
+	w("| 0 stdin | frame→engine | the bytes typed |\n")
+	w("| 1 stdout, 2 stderr | engine→frame | the attach client's output |\n")
+	w("| 4 resize | frame→engine | cols u16, rows u16 (clamped to 2..1000) |\n")
+	w("| 5 scroll | frame→engine | lines i16: > 0 back into the pane's history (tmux copy mode), < 0 forward, 0 the live screen; a pane in its alternate screen gets Up or Down keys |\n")
+	w(fmt.Sprintf("| 6 history | frame→engine | exactly %d bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..%d; 0 for close) |\n",
+		HistoryRequestLen, MaxHistoryPage))
+	w(fmt.Sprintf("| 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\\n`; at most %s in all |\n\n",
+		size(MaxHistoryAnswer)))
+	w("Tag 6 is the history view's: open takes a snapshot of the active pane's history and screen\n")
+	w("(`capture-pane -p -e -J`), page reads it a page at a time from the newest line back (from counts\n")
+	w("the lines already read), close drops it. The text is SGR and characters only, and each answer\n")
+	w("starts from the default attributes. Answers come in request order, one DAT each; close has none.\n")
+	w("Vectors: `protocol/vectors/wire/terminal-history.json`. Limits and permits: ADR-0004 §4.1.3.\n")
+
 	w("\n## Decoding\n\n")
 	w("- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,\n")
 	w("  because it matches members case-insensitively and ignores unknown ones and the version.\n")

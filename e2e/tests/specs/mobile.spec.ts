@@ -14,12 +14,15 @@
 // Public License for more details.
 
 // A terminal on a phone, through the real engine and its tmux (term.js,
-// "Touch scroll"; ADR-0004 §4.1.3, tag 5): 80 columns reach the shell; a
-// one-finger drag at a shell prompt scrolls tmux's history (copy mode), and
-// typing returns to the live screen; over a program in the pane that tracks
-// the mouse, the drag is wheel reports at the cell under the finger, which
-// tmux (mouse option off) passes to the pane. Chromium: the touches are
-// CDP's Input.dispatchTouchEvent (web/tests-runtime/tests/specs/mobile.spec.ts
+// "Touch scroll" and "History"; ADR-0004 §4.1.3, tags 5 and 6): 80 columns
+// reach the shell; a one-finger drag at a shell prompt opens the history
+// view (tmux's history, captured by the engine, paged to the frame), with
+// the line under the finger staying under it, and typing returns to the
+// live screen; over a full-screen program the drag is cursor keys for it
+// (tag 5: the engine sends Up to a pane on its alternate screen); over a program in the pane that tracks the mouse, it
+// is wheel reports at the cell under the finger, which tmux (mouse option
+// off) passes to the pane. Chromium: the touches are CDP's
+// Input.dispatchTouchEvent (web/tests-runtime/tests/specs/mobile.spec.ts
 // runs the frame's side against fakes on the other engines too).
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
@@ -50,7 +53,21 @@ async function grid(f: Frame) {
   });
 }
 
-test('a phone: 80 columns, a drag scrolls tmux\'s history and typing comes back, a mouse program gets wheel reports where the finger is', async ({ page }) => {
+/** The live screen's row under y (frame coordinates), as text. */
+const rowAt = (f: Frame, y: number) =>
+  f.evaluate((y) => {
+    for (const r of document.querySelectorAll('.xterm-rows > div')) {
+      const b = r.getBoundingClientRect();
+      if (y >= b.top && y < b.bottom) return (r.textContent ?? '').trimEnd();
+    }
+    return '';
+  }, y);
+
+/** The history view's line under y (frame coordinates), as text. */
+const viewLineAt = (f: Frame, x: number, y: number) =>
+  f.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.lem-hl')?.textContent?.trimEnd() ?? '', { x, y });
+
+test('a phone: 80 columns, a drag at the prompt opens the history under the finger and typing comes back, a full-screen program gets cursor keys, a mouse program gets wheel reports where the finger is', async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
@@ -63,23 +80,41 @@ test('a phone: 80 columns, a drag scrolls tmux\'s history and typing comes back,
   const cols = Number(size?.[2]);
   expect(cols, 'columns the shell has on a 390 px phone').toBeGreaterThanOrEqual(80);
 
-  // Shell output, then a drag down at the prompt: tmux's copy mode, its
-  // position shown top right as [lines back/history].
+  // Shell output, then a drag down at the prompt: the history view, with
+  // the line the finger started on under the finger; no copy mode.
   await typeIn(page, f, 'seq 1 400 | sed s/^/n-/\r', 'n-400');
   const g = await grid(f);
   const ch = g.height / g.rows;
   const x = g.width / 2;
-  await drag(page, cdp, f, x, g.top + 3.5 * ch, g.top + 3.5 * ch + 20.5 * ch);
-  await expect(f.locator('.xterm-rows')).toContainText(/\[\d+\/\d+\]/);
-  const back = Number(/\[(\d+)\/\d+\]/.exec(await f.locator('.xterm-rows').innerText())?.[1]);
-  expect(back, 'lines scrolled back for 20 rows of travel').toBeGreaterThanOrEqual(18);
-  expect(back).toBeLessThanOrEqual(21);
-  await expect(f.locator('.xterm-rows')).not.toContainText('n-400');
+  const y0 = g.top + 3.5 * ch;
+  const y1 = y0 + 20 * ch;
+  const held = await rowAt(f, y0);
+  expect(held).toMatch(/^n-\d+$/);
+  await drag(page, cdp, f, x, y0, y1);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(f.locator('.lem-live')).toBeVisible();
+  const under = Number(/^n-(\d+)$/.exec(await viewLineAt(f, x, y1))?.[1]);
+  expect(Math.abs(under - Number(held.slice(2))), `the line under the finger (${held} at the start)`).toBeLessThanOrEqual(1);
+  await expect(f.locator('.lem-history .lem-hl', { hasText: /^n-1$/ })).toHaveCount(1);
+  await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
 
   // Typing: back to the live screen, and the keys reach the shell.
   await page.keyboard.type('echo live-$((40+2))\r');
+  await expect(f.locator('.lem-history')).toBeHidden();
   await expect(f.locator('.xterm-rows')).toContainText('live-42');
+
+  // A full-screen program (the pane's alternate screen): no history view;
+  // the drag is Up keys for the program, as a wheel is (here sleep's
+  // terminal echoes them), and no copy mode.
+  await typeIn(page, f, 'printf "\\033[?1049hfull-%s\\n" $((3*7)); sleep 6; printf "\\033[?1049l"\r', 'full-21');
+  await drag(page, cdp, f, x, y0, y0 + 4 * ch);
+  await expect(f.locator('.xterm-rows')).toContainText('^[[A');
   await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
+  await expect(f.locator('.lem-history')).toBeHidden();
+  // The program ends by itself and its screen goes; the Ups it was sent
+  // then reach the shell's line editor, which Ctrl+C clears.
+  await expect(f.locator('.xterm-rows')).not.toContainText('full-21', { timeout: 15_000 });
+  await page.keyboard.press('Control+c');
 
   // A program in the pane that tracks the mouse (SGR): what it reads, shown
   // as text once it is done.
@@ -101,46 +136,49 @@ test('a phone: 80 columns, a drag scrolls tmux\'s history and typing comes back,
 });
 
 /**
- * One drag's timing in the frame: from its first touchmove to the first
- * change of the grid (the engine's tmux redraw arriving), and from its last
- * touchmove to the last change (the scroll settling), in ms.
+ * The view's feel, measured in the frame: from the drag's first touchmove
+ * to the view showing (the open's round trip and the first page), and,
+ * once it shows, from each touchmove to the view's next scroll (no network
+ * in between: the page is in the frame), in ms.
  */
-async function timedDrag(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number) {
+async function timedOpen(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number) {
   await f.evaluate(() => {
-    const w = window as unknown as { __m?: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } };
-    w.__m?.obs?.disconnect();
-    const m: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } = { moves: [], changes: [], trail: [] };
-    w.__m = m;
-    window.addEventListener('touchmove', () => m.moves.push(performance.now()), { capture: true });
-    const rows = document.querySelector('.xterm-rows');
-    m.obs = new MutationObserver(() => {
-      m.changes.push(performance.now());
-      const pos = /\[(\d+)\/\d+\]/.exec(rows?.textContent ?? '')?.[1] ?? '-';
-      if (m.trail.at(-1)?.[1] !== pos) m.trail.push([Math.round(performance.now() - (m.moves[0] ?? 0)), pos]);
-    });
-    if (rows) m.obs.observe(rows, { childList: true, subtree: true, characterData: true });
+    const m = { moves: [] as number[], shown: 0, lag: [] as number[], pending: 0, lines: [] as number[] };
+    (window as unknown as { __m: typeof m }).__m = m;
+    const hv = document.querySelector('.lem-history') as HTMLElement;
+    window.addEventListener('touchmove', () => {
+      const now = performance.now();
+      m.moves.push(now);
+      if (m.shown !== 0 && m.pending === 0) m.pending = now;
+    }, { capture: true });
+    hv.addEventListener('scroll', () => {
+      if (m.pending !== 0) m.lag.push(performance.now() - m.pending);
+      m.pending = 0;
+    }, { passive: true });
+    new MutationObserver(() => {
+      if (!hv.hidden && m.shown === 0) m.shown = performance.now();
+      m.lines.push(hv.querySelectorAll('.lem-hl').length);
+    }).observe(hv, { attributes: true, childList: true, subtree: true });
   });
   await drag(page, cdp, f, x, y0, y1);
-  await page.waitForTimeout(1500);
+  // A second drag on the open view: the page's own scrolling.
+  await drag(page, cdp, f, x, y0, y1);
+  await page.waitForTimeout(500);
   return f.evaluate(() => {
-    const m = (window as unknown as { __m: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } }).__m;
-    m.obs?.disconnect();
-    const first = m.moves[0] ?? 0;
-    const last = m.moves.at(-1) ?? 0;
-    const after = m.changes.filter((t) => t >= first);
+    const m = (window as unknown as { __m: { moves: number[]; shown: number; lag: number[]; lines: number[] } }).__m;
+    const lag = [...m.lag].sort((a, b) => a - b);
     return {
-      firstRedrawMs: after.length > 0 ? Math.round((after[0] ?? 0) - first) : -1,
-      settleMs: after.length > 0 ? Math.round((after.at(-1) ?? 0) - last) : -1,
-      redraws: after.length,
-      moves: m.moves.length,
-      trail: m.trail,
+      firstPaintMs: m.shown === 0 ? -1 : Math.round(m.shown - (m.moves[0] ?? 0)),
+      stepLagMs: { median: Math.round(lag[Math.floor(lag.length / 2)] ?? -1), max: Math.round(lag.at(-1) ?? -1), steps: lag.length },
+      lines: m.lines.at(-1) ?? 0,
     };
   });
 }
 
-// Measured, not a gate beyond sanity: what a drag at the prompt costs over
-// the real engine and tmux (the numbers go to the report's annotations).
-test('touch scroll at the prompt: time to the first redraw and to settle, direct and relayed', async ({ page }) => {
+// Measured, not a gate beyond sanity: what opening the history costs over
+// the real engine and tmux, direct and relayed (the numbers go to the
+// report's annotations).
+test('the history view at the prompt: time to first paint, and scroll steps without the network, direct and relayed', async ({ page }) => {
   test.setTimeout(240_000);
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
@@ -155,22 +193,14 @@ test('touch scroll at the prompt: time to the first redraw and to settle, direct
     await typeIn(page, f, `seq 1 3000 | sed s/^/${path}-/\r`, `${path}-3000`);
     const g = await grid(f);
     const ch = g.height / g.rows;
-    const x = g.width / 2;
-    const position = async () => Number(/\[(\d+)\/\d+\]/.exec(await f.locator('.xterm-rows').innerText())?.[1] ?? 0);
-    const runs = [];
-    for (const [a, b] of [[3.5, 23.5], [3.5, 23.5], [23.5, 13.5]] as const) {
-      const before = await position();
-      const r = await timedDrag(page, cdp, f, x, g.top + a * ch, g.top + b * ch);
-      runs.push({ ...r, rows: b - a, moved: (await position()) - before });
-    }
-    test.info().annotations.push({ type: `scroll-${path}`, description: JSON.stringify(runs) });
-    console.log(`scroll-${path}`, JSON.stringify(runs));
-    for (const r of runs) {
-      expect(r.firstRedrawMs, `${path}: a drag redrew nothing`).toBeGreaterThanOrEqual(0);
-      // One line per row of travel (the slop's 10 px included).
-      expect(Math.abs(r.moved - r.rows), `${path}: ${JSON.stringify(r)}`).toBeLessThanOrEqual(1);
-    }
+    const r = await timedOpen(page, cdp, f, g.width / 2, g.top + 3.5 * ch, g.top + 23.5 * ch);
+    test.info().annotations.push({ type: `history-${path}`, description: JSON.stringify(r) });
+    console.log(`history-${path}`, JSON.stringify(r));
+    expect(r.firstPaintMs, `${path}: the view never showed`).toBeGreaterThanOrEqual(0);
+    expect(r.stepLagMs.steps, `${path}: the open view did not scroll`).toBeGreaterThan(0);
+    // A scroll step is the page's: within a frame or two, never a round trip.
+    expect(r.stepLagMs.median, `${path}: ${JSON.stringify(r)}`).toBeLessThan(50);
     await page.keyboard.type('echo live\r');
-    await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
+    await expect(f.locator('.lem-history')).toBeHidden();
   }
 });

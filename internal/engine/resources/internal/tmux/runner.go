@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ type Runner interface {
 	// Run executes tmux with ClientArgs(sock) followed by args. stdout is
 	// returned even when the command fails.
 	Run(ctx context.Context, args ...string) (stdout string, err error)
+	// RunTail is Run for a command whose output can be large: it keeps
+	// only the last max bytes of stdout (cut says some were dropped).
+	RunTail(ctx context.Context, max int, args ...string) (stdout []byte, cut bool, err error)
 	// Version runs `tmux -V`.
 	Version(ctx context.Context) (string, error)
 }
@@ -121,23 +125,67 @@ func (r *ExecRunner) Run(ctx context.Context, args ...string) (string, error) {
 	return r.exec(ctx, args, full)
 }
 
+// RunTail implements Runner.
+func (r *ExecRunner) RunTail(ctx context.Context, max int, args ...string) ([]byte, bool, error) {
+	t := &tailWriter{max: max}
+	err := r.execTo(ctx, args, append(ClientArgs(r.Sock), args...), t)
+	b, cut := t.bytes()
+	return b, cut, err
+}
+
+// tailWriter keeps the last max bytes written to it, holding at most
+// 2*max at any time.
+type tailWriter struct {
+	max int
+	buf []byte
+	cut bool
+}
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) > t.max {
+		p = p[len(p)-t.max:]
+		t.cut = true
+		t.buf = t.buf[:0]
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 2*t.max {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.max:]...)
+		t.cut = true
+	}
+	return n, nil
+}
+
+func (t *tailWriter) bytes() ([]byte, bool) {
+	if len(t.buf) > t.max {
+		return t.buf[len(t.buf)-t.max:], true
+	}
+	return t.buf, t.cut
+}
+
 // Version implements Runner.
 func (r *ExecRunner) Version(ctx context.Context) (string, error) {
 	return r.exec(ctx, []string{"-V"}, []string{"-V"})
 }
 
 func (r *ExecRunner) exec(ctx context.Context, args, full []string) (string, error) {
+	var stdout bytes.Buffer
+	err := r.execTo(ctx, args, full, &stdout)
+	return strings.TrimRight(stdout.String(), "\n"), err
+}
+
+// execTo runs tmux with stdout to w; stderr is kept for the CmdError.
+func (r *ExecRunner) execTo(ctx context.Context, args, full []string, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.Bin, full...)
 	cmd.Env = r.Env
 	cmd.WaitDelay = time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
 	err := cmd.Run()
-	out := strings.TrimRight(stdout.String(), "\n")
 	if err == nil {
-		return out, nil
+		return nil
 	}
 	ce := &CmdError{Args: args, Stderr: strings.TrimSpace(stderr.String())}
 	var ee *exec.ExitError
@@ -149,5 +197,5 @@ func (r *ExecRunner) exec(ctx context.Context, args, full []string) (string, err
 	default:
 		ce.Err = err
 	}
-	return out, ce
+	return ce
 }

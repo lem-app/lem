@@ -313,9 +313,10 @@ test('a drag that starts on text, which the first redraw replaces, scrolls all t
   expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
 });
 
-test('a drag in the alternate screen with no mouse tracking (tmux\'s) asks the engine to scroll; typing first returns to the live screen', async ({ page, browserName }) => {
+test('a drag over a full-screen program in tmux\'s pane (no history: the engine answers alt) asks the engine to scroll (tag 5); typing first returns to the live screen', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
+  await run(page, f, 'fullscreen', 'full screen');
   const g = await grid(f);
   const ch = g.height / g.rows;
   const x = g.left + g.width / 2;
@@ -544,7 +545,7 @@ for (const c of [
   { name: 'the released v0.1.4, which takes tag 5 without saying so: it scrolls', res: RES.termB, version: 'lem-0.1.4', scrolls: true },
   { name: 'a version that cannot tell (lem-dev): it scrolls', res: RES.termB, version: 'lem-dev', scrolls: true },
   { name: 'none known yet: it scrolls', res: RES.termB, version: null, scrolls: true },
-  { name: 'an engine that says so in its SYN reply, whatever its version reads: it scrolls', res: RES.termA, version: 'lem-0.1.3', scrolls: true },
+  { name: 'an engine that says so in its SYN reply, whatever its version reads: it scrolls', res: RES.termA, version: 'lem-0.1.3', scrolls: true, fullscreen: true },
 ]) {
   test(`touch scroll at a tmux prompt, ${c.name}`, async ({ page, browserName }) => {
     await signIn(page);
@@ -559,6 +560,11 @@ for (const c of [
     await f.locator('.xterm').tap();
     await page.keyboard.type('alt\r');
     await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+    if (c.fullscreen === true) {
+      // (m_alpha has the history view too: tag 5 is for a full-screen program.)
+      await page.keyboard.type('fullscreen\r');
+      await expect(f.locator('.xterm-rows')).toContainText('full screen');
+    }
     const g = await grid(f);
     const ch = g.height / g.rows;
     const x = g.left + g.width / 2;
@@ -580,9 +586,10 @@ for (const c of [
 // Measured: how a drag reaches the engine. One scroll in flight; the next
 // goes when the engine's output answers (the fake host answers each at
 // once, as tmux's redraw would, only sooner), summed.
-test('a 20-row drag in tmux\'s screen: the first scroll leaves at once, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
+test('a 20-row drag in tmux\'s screen over a full-screen program: the first scroll leaves once the engine says alt, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
+  await run(page, f, 'fullscreen', 'full screen');
   const g = await grid(f);
   const ch = g.height / g.rows;
   const x = g.left + g.width / 2;
@@ -603,6 +610,7 @@ test('a 20-row drag in tmux\'s screen: the first scroll leaves at once, the rest
 test('a fast drag against an engine that answers at once: at most one scroll an animation frame', async ({ page, browserName }) => {
   const { f } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
+  await run(page, f, 'fullscreen', 'full screen');
   const g = await grid(f);
   const ch = g.height / g.rows;
   const x = g.left + g.width / 2;
@@ -661,6 +669,103 @@ test('a fast drag against an engine that answers at once: at most one scroll an 
 
 // Not a test: before and after images for review (RT_SCREENS=1), into
 // out/playwright/screens/ as screens.spec.ts does.
+// The history view (tag 6) on a phone: a drag at tmux's shell prompt opens
+// it with the text under the finger where the finger is, and the view then
+// scrolls in the page. The desktop's side, rendering and the [secure]
+// checks are in history.spec.ts.
+
+/** Records, in the frame, when a touch started and when the view showed (performance.now()). */
+async function watchView(f: Frame): Promise<void> {
+  await f.evaluate(() => {
+    const w = window as unknown as { __hv: { touch: number; shown: number; frames: number } };
+    w.__hv = { touch: 0, shown: 0, frames: 0 };
+    document.addEventListener('touchstart', () => {
+      if (w.__hv.touch === 0) w.__hv.touch = performance.now();
+    }, { capture: true });
+    const hv = document.querySelector('.lem-history') as HTMLElement;
+    new MutationObserver(() => {
+      if (!hv.hidden && w.__hv.shown === 0) w.__hv.shown = performance.now();
+    }).observe(hv, { attributes: true, attributeFilter: ['hidden'] });
+    const tick = () => {
+      if (w.__hv.shown !== 0) return;
+      if (w.__hv.touch !== 0) w.__hv.frames++;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** The y (frame) of the middle of the view's line with this text, or null. */
+const viewLineY = (f: Frame, text: string) =>
+  f.evaluate((t) => {
+    const l = [...document.querySelectorAll('.lem-history .lem-hl')].reverse().find((e) => e.textContent === t);
+    if (l === undefined) return null;
+    const r = l.getBoundingClientRect();
+    return r.top + r.height / 2;
+  }, text);
+
+test('a drag at tmux\'s shell prompt opens the history view with the text under the finger staying under it; no keys, no tag 5', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  await watchView(f);
+  const from = await cellOf(f, 'alt screen', 2);
+  const to = { x: from.x, y: Math.min(from.y + 6 * ch, g.top + g.height - ch) };
+  const t = Date.now();
+  await finger.drag(from, to);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(f.locator('.lem-live')).toBeVisible();
+  // Under the finger: the line the drag started on, within a row.
+  const y = await viewLineY(f, 'alt screen');
+  expect(y, 'the line the finger held is not in the view').not.toBeNull();
+  expect(Math.abs(Number(y) - to.y), 'the text under the finger moved (px)').toBeLessThan(ch);
+  const m = await f.evaluate(() => (window as unknown as { __hv: { touch: number; shown: number; frames: number } }).__hv);
+  test.info().annotations.push({ type: 'history-first-paint', description: JSON.stringify({ browserName, msFromTouch: Math.round(m.shown - m.touch), frames: m.frames, dragMs: 12 * 16 }) });
+  expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
+  expect(JSON.stringify(await typedSince(t)), 'the drag typed into the shell').toBe('""');
+  const opens = termA(await hostLog('history'), t).filter((l) => l.op === 1);
+  expect(opens.length).toBe(1);
+  if (process.env.RT_SCREENS === '1' && browserName === 'chromium') await page.screenshot({ path: './results/screens/history-mobile.png' });
+
+  // At the bottom, a pull up past it by a finger's 72 px goes live.
+  await f.evaluate(() => {
+    (document.querySelector('.lem-history') as HTMLElement).scrollTop = 0;
+  });
+  await finger.drag({ x: from.x, y: g.top + g.height - 2 * ch }, { x: from.x, y: g.top + g.height - 2 * ch - 120 }, { pauseMs: 50 });
+  await expect(f.locator('.lem-history')).toBeHidden();
+  await expect(f.locator('.lem-live')).toBeHidden();
+  await expect.poll(async () => termA(await hostLog('history'), t).filter((l) => l.op === 3).length).toBe(1);
+  expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
+});
+
+test('a flick at tmux\'s shell prompt coasts on in the history view, and typing goes live with the key', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch }, { steps: 4, stepMs: 0, pauseMs: 0 });
+  await expect(f.locator('.lem-history')).toBeVisible();
+  // How far back the view is (sign-free: its lines' bottom below its own).
+  const back = () => f.evaluate(() => {
+    const hv = document.querySelector('.lem-history') as HTMLElement;
+    return (hv.firstElementChild as HTMLElement).getBoundingClientRect().bottom - hv.getBoundingClientRect().bottom;
+  });
+  await expect.poll(back, { message: 'the flick did not coast past the finger' }).toBeGreaterThan(6 * ch * 1.5);
+  await page.waitForTimeout(1500);
+  const a = await back();
+  await page.waitForTimeout(300);
+  expect(Math.abs((await back()) - a), 'still moving 1.5 s after the flick').toBeLessThan(1);
+  expect(termA(await hostLog('scroll'), t)).toEqual([]);
+  // Pages for what the flick covered, not one a step.
+  expect(termA(await hostLog('history'), t).length, 'history requests for one flick').toBeLessThanOrEqual(3);
+  await page.keyboard.type('x');
+  await expect(f.locator('.lem-history')).toBeHidden();
+  await expect.poll(() => typedSince(t)).toBe('x');
+});
+
 test('screens: the terminal on a phone, at 14 px and at the default', async ({ page, browserName }) => {
   test.skip(process.env.RT_SCREENS !== '1' || browserName !== 'chromium', 'screenshots only: RT_SCREENS=1, Chromium');
   const { f } = await phoneShell(page, browserName);

@@ -134,14 +134,36 @@
  *     takes tag 5 without saying so); yes when the version cannot tell. On
  *     an engine known to be older (v0.1.3 drops the tag) such a drag sends
  *     nothing and the frame says what it needs (a note over the terminal).
- * A mouse wheel on the desktop is untouched: xterm's, as before.
+ *
+ * History. Where the engine says so ({"scroll":true,"history":true}), a
+ * drag back at tmux's shell prompt (the third case above) opens the history
+ * view instead: the engine captures the pane once (tmux capture-pane, its
+ * history and screen, SGR kept) and hands it out in pages (tag 6); the
+ * frame shows it as HTML over the grid, the same box and type, so its last
+ * rows are the screen's and nothing moves as it opens. The travel made
+ * while the first page comes is applied when it lands, so the line under
+ * the finger stays under it; after that the view scrolls natively
+ * (momentum, selection, a long press: the platform's own), and the next
+ * page is asked while three screens remain above, so no scroll step waits
+ * for the network. Only SGR is kept from the capture; every other escape
+ * and control is dropped, and the text goes in by textContent. A mouse
+ * wheel up at the prompt opens it too; a program that tracks the mouse
+ * keeps the wheel (its reports), and a full-screen program (the answer
+ * says alt) gets tag 5 as before. Back to live: typing (the key goes to
+ * the shell), Live, or a pull or wheel past the bottom. Output meanwhile
+ * goes to the live screen below and marks Live. On an engine without tag 6
+ * (v0.1.4 and older) the drag is tag 5 as above. Otherwise a mouse wheel
+ * on the desktop is xterm's, as before.
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows}
- *        reply: {"scroll":true} where the engine takes tag 5, else empty
+ *        reply: {"scroll":true[,"history":true]} where the engine takes
+ *        tag 5 (and 6), else empty
  *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)
- *              | 5 scroll (lines i16 LE: > 0 back into history, 0 live)][bytes]
- *        in:  [1 stdout | 2 stderr][bytes]
+ *              | 5 scroll (lines i16 LE: > 0 back into history, 0 live)
+ *              | 6 history (op u8, snap u32, from u32, lines u16; LE)][bytes]
+ *        in:  [1 stdout | 2 stderr | 6 history (op, snap, total, from,
+ *              count, flags; then count lines)][bytes]
  *   FIN  the attachment ended
  */
 
@@ -154,6 +176,7 @@ const TAG_STDOUT = 1;
 const TAG_STDERR = 2;
 const TAG_RESIZE = 4;
 const TAG_SCROLL = 5;
+const TAG_HISTORY = 6;
 
 /** What the link handler opens: http and https only. */
 export function safeLink(uri) {
@@ -171,16 +194,25 @@ export function cleanPaste(text) {
 }
 
 /**
+ * The invisible format characters that can make text read differently from
+ * the order it is in (what runs, or what a terminal shows in cell order):
+ * the bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069),
+ * the direction marks (U+200E, U+200F, U+061C) and the zero-width space.
+ * U+200C and U+200D stay: emoji sequences and Persian and Indic text need
+ * them, and they reorder nothing.
+ */
+export const UNSEEN = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
  * A program's copy as text to paste: line ends as LF (CR LF and a lone CR
  * too), and no control a paste could act on or hide behind: C0 but TAB and
- * LF, DEL, C1 (the 8-bit CSI among them), and the bidi embeddings,
- * overrides and isolates (U+202A-202E, U+2066-2069), which can make a line
- * read differently from what it runs.
+ * LF, DEL, C1 (the 8-bit CSI among them), and UNSEEN.
  */
 export function cleanCopy(text) {
     return String(text)
         .replace(/\r\n?/g, '\n')
-        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+        .replace(UNSEEN, '');
 }
 
 /**
@@ -271,6 +303,16 @@ export function synScroll(payload) {
     }
 }
 
+/** A terminal's SYN reply: whether its engine takes tag 6, the history view. */
+export function synHistory(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.scroll === true && v.history === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 /**
  * The word at col, as [first, last] cells: a run of cells that are not
  * blank. cell(x) is [chars, width] (xterm's: a wide character's second cell
@@ -314,6 +356,31 @@ export function keyBytes(e) {
     if (e.isComposing || e.keyCode !== 13) return null;
     if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) return '\x1b\r';
     return null;
+}
+
+/**
+ * What a key typed while the history view has the focus (not xterm's
+ * textarea) sends to the shell, as xterm would: a character, Enter,
+ * Backspace, Tab, Escape, the cursor and editing keys (appCursor: the
+ * program's application cursor mode), Ctrl with a letter; null for any
+ * other key (and for Cmd: the browser's), and for the paste keys (Ctrl+V
+ * off a Mac, Shift+Insert; Cmd+V), which the browser pastes as a paste
+ * event (cleanPaste), not as ^V or Insert.
+ */
+export function viewKeyBytes(e, appCursor, mac = false) {
+    if (e.isComposing || e.metaKey) return null;
+    if (clipboardKey(e, { mac, selection: false }) === 'paste' || (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'Insert')) return null;
+    const esc = e.altKey ? '\x1b' : '';
+    if ([...e.key].length === 1 && !e.ctrlKey) return esc + e.key;
+    if (e.ctrlKey && !e.shiftKey && /^[a-zA-Z]$/.test(e.key)) return esc + String.fromCharCode(e.key.toLowerCase().charCodeAt(0) & 0x1f);
+    if (e.ctrlKey) return e.key === '[' ? '\x1b' : e.key === ' ' ? '\x00' : null;
+    const arrow = { ArrowUp: 'A', ArrowDown: 'B', ArrowRight: 'C', ArrowLeft: 'D' }[e.key];
+    if (arrow) return esc + (appCursor ? '\x1bO' : '\x1b[') + arrow;
+    const keys = {
+        Enter: e.shiftKey ? '\x1b\r' : '\r', Backspace: '\x7f', Tab: e.shiftKey ? '\x1b[Z' : '\t', Escape: '\x1b',
+        Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', Insert: '\x1b[2~', PageUp: '\x1b[5~', PageDown: '\x1b[6~',
+    };
+    return e.key in keys ? esc + keys[e.key] : null;
 }
 
 /**
@@ -423,6 +490,241 @@ export function dragRoute(mouseTrackingMode, bufferType) {
     return mouseTrackingMode === 'none' && bufferType === 'alternate' ? 'tmux' : 'wheel';
 }
 
+/**
+ * Tag 6, the history view (wire/termhistory.go; the vectors in
+ * protocol/vectors/wire/terminal-history.json). A request is
+ * [6][op][snap u32][from u32][lines u16]; an answer [6][op][snap u32]
+ * [total u32][from u32][count u16][flags][count lines, each ended by \n].
+ */
+export const HISTORY = Object.freeze({
+    open: 1, page: 2, close: 3,
+    alt: 1, unavailable: 2, gone: 4, cut: 8,
+    maxPage: 1000, maxAnswer: 32768, head: 17,
+    // How long an open may go unanswered before the frame scrolls the old
+    // way (tag 5) instead.
+    openWait: 3000,
+});
+
+/** A tag 6 request payload, tag included. */
+export function historyRequest(op, snap, from, lines) {
+    const b = new Uint8Array(12);
+    const v = new DataView(b.buffer);
+    b[0] = TAG_HISTORY;
+    b[1] = op;
+    v.setUint32(2, snap, true);
+    v.setUint32(6, from, true);
+    v.setUint16(10, lines, true);
+    return b;
+}
+
+/**
+ * A tag 6 answer payload (tag included), checked as the engine's own
+ * decoder checks it, or null. text is its bytes.
+ */
+export function historyAnswer(p) {
+    if (p.byteLength < HISTORY.head || p.byteLength > HISTORY.maxAnswer || p[0] !== TAG_HISTORY) return null;
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    const a = {
+        op: p[1], snap: v.getUint32(2, true), total: v.getUint32(6, true), from: v.getUint32(10, true),
+        count: v.getUint16(14, true), flags: p[16], text: p.subarray(HISTORY.head),
+    };
+    const none = (a.flags & (HISTORY.alt | HISTORY.unavailable | HISTORY.gone)) !== 0;
+    let ends = 0;
+    for (const c of a.text) if (c === 10) ends++;
+    const bad = (a.op !== HISTORY.open && a.op !== HISTORY.page) || (a.flags & ~15) !== 0
+        || (none && (a.count !== 0 || a.text.length !== 0 || a.snap !== 0 || a.total !== 0 || a.from !== 0))
+        || (!none && a.snap === 0) || a.from + a.count > a.total || ends !== a.count
+        || (a.text.length > 0 && a.text[a.text.length - 1] !== 10);
+    return bad ? null : a;
+}
+
+/** One character of UNSEEN. */
+const unseen = new RegExp(UNSEEN.source);
+
+/** The default rendition: the terminal's colours, no attributes. */
+export const PLAIN = Object.freeze({});
+
+/**
+ * One SGR sequence's parameters applied to rendition st (frozen; a new one
+ * is returned). fg, bg and ul are a palette index (0..255), a '#rrggbb'
+ * string, or absent for the default; the attributes are booleans: b bold,
+ * d dim, i italic, u underline, r inverse, h hidden, s strike, o overline.
+ */
+export function applySgr(st, params) {
+    const ps = params === '' ? ['0'] : params.split(';');
+    const out = { ...st };
+    const hex = (n) => Math.max(0, Math.min(255, n | 0)).toString(16).padStart(2, '0');
+    // 38;5;n, 38;2;r;g;b, or one parameter 38:5:n, 38:2::r:g:b (38:2:r:g:b).
+    const colour = (i) => {
+        let sub = ps[i].split(':').slice(1);
+        let used = 0;
+        if (sub.length === 0) {
+            const k = ps[i + 1] === '5' ? 2 : ps[i + 1] === '2' ? 4 : 0;
+            sub = ps.slice(i + 1, i + 1 + k);
+            used = sub.length;
+        }
+        let c;
+        if (sub[0] === '5' && sub.length >= 2) c = Math.max(0, Math.min(255, Number(sub[1]) | 0));
+        if (sub[0] === '2' && sub.length >= 4) {
+            const rgb = sub.length >= 5 ? sub.slice(2, 5) : sub.slice(1, 4);
+            c = `#${rgb.map((x) => hex(Number(x))).join('')}`;
+        }
+        return { c, used };
+    };
+    const flags = { 1: 'b', 2: 'd', 3: 'i', 4: 'u', 7: 'r', 8: 'h', 9: 's', 21: 'u', 53: 'o' };
+    const clears = { 22: ['b', 'd'], 23: ['i'], 24: ['u'], 27: ['r'], 28: ['h'], 29: ['s'], 55: ['o'] };
+    for (let i = 0; i < ps.length; i++) {
+        const n = Number(ps[i].split(':')[0] || '0');
+        if (!Number.isInteger(n)) continue;
+        if (n === 0) {
+            for (const k of Object.keys(out)) delete out[k];
+        } else if (flags[n]) {
+            out[flags[n]] = true;
+        } else if (clears[n]) {
+            for (const k of clears[n]) delete out[k];
+        } else if (n >= 30 && n <= 37) {
+            out.fg = n - 30;
+        } else if (n >= 90 && n <= 97) {
+            out.fg = n - 82;
+        } else if (n >= 40 && n <= 47) {
+            out.bg = n - 40;
+        } else if (n >= 100 && n <= 107) {
+            out.bg = n - 92;
+        } else if (n === 38 || n === 48 || n === 58) {
+            const { c, used } = colour(i);
+            i += used;
+            const k = n === 38 ? 'fg' : n === 48 ? 'bg' : 'ul';
+            if (c === undefined) delete out[k];
+            else out[k] = c;
+        } else if (n === 39) {
+            delete out.fg;
+        } else if (n === 49) {
+            delete out.bg;
+        } else if (n === 59) {
+            delete out.ul;
+        }
+    }
+    return Object.freeze(out);
+}
+
+/**
+ * A history answer's text as lines of runs, [{ text, sgr }]. Only SGR is
+ * read: every other escape sequence (OSC 52, a title, a link, a cursor
+ * move), every control character and UNSEEN is dropped, so nothing in the
+ * history acts here or reorders what is shown (xterm shows cells in
+ * order; .lem-hl overrides the browser's bidi too), and the text is only
+ * ever rendered as text (textContent).
+ * Spaces that end a line and show nothing (no background, inverse or
+ * line) are trimmed: -J keeps a line's trailing cells, which would wrap
+ * into an empty row.
+ */
+export function historyLines(s) {
+    const lines = [];
+    let runs = [];
+    let cur = '';
+    let st = PLAIN;
+    const flush = () => {
+        if (cur !== '') runs.push({ text: cur, sgr: st });
+        cur = '';
+    };
+    const end = () => {
+        flush();
+        while (runs.length > 0) {
+            const r = runs[runs.length - 1];
+            if (r.sgr.bg !== undefined || r.sgr.r || r.sgr.u || r.sgr.s || r.sgr.o) break;
+            const t = r.text.replace(/ +$/, '');
+            if (t !== '') {
+                runs[runs.length - 1] = { text: t, sgr: r.sgr };
+                break;
+            }
+            runs.pop();
+        }
+        lines.push(runs);
+        runs = [];
+    };
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c === 0x1b) {
+            const n = s[i + 1];
+            if (n === '[') {
+                let j = i + 2;
+                while (j < s.length && s.charCodeAt(j) >= 0x30 && s.charCodeAt(j) <= 0x3f) j++;
+                while (j < s.length && s.charCodeAt(j) >= 0x20 && s.charCodeAt(j) <= 0x2f) j++;
+                if (j < s.length && s[j] === 'm' && /^[0-9;:]*$/.test(s.slice(i + 2, j))) {
+                    flush();
+                    st = applySgr(st, s.slice(i + 2, j));
+                }
+                // A sequence cut short by the end of a line ends there.
+                i = s[j] === '\n' ? j - 1 : j;
+            } else if (n === ']' || n === 'P' || n === '_' || n === '^' || n === 'X') {
+                // A string, to BEL or ST, or to the end of the line.
+                let j = i + 2;
+                while (j < s.length && s[j] !== '\x07' && s[j] !== '\n' && !(s[j] === '\x1b' && s[j + 1] === '\\')) j++;
+                i = s[j] === '\x1b' ? j + 1 : s[j] === '\n' ? j - 1 : j;
+            } else if (n !== '\n') {
+                i += 1;
+            }
+            continue;
+        }
+        if (c === 10) {
+            end();
+            continue;
+        }
+        if (c === 9) {
+            cur += ' ';
+            continue;
+        }
+        if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0)) continue;
+        if (c >= 0x61c && unseen.test(s[i])) continue;
+        cur += s[i];
+    }
+    if (cur !== '' || runs.length > 0) end();
+    return lines;
+}
+
+/** xterm's default palette: its 16 colours, the 6x6x6 cube, the greys. */
+export const PALETTE = Object.freeze((() => {
+    const p = ['#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
+        '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'];
+    const v = [0, 95, 135, 175, 215, 255];
+    const h = (n) => n.toString(16).padStart(2, '0');
+    for (let i = 0; i < 216; i++) p.push(`#${h(v[Math.floor(i / 36)])}${h(v[Math.floor(i / 6) % 6])}${h(v[i % 6])}`);
+    for (let i = 0; i < 24; i++) p.push(`#${h(8 + 10 * i).repeat(3)}`);
+    return p;
+})());
+
+/**
+ * The CSS for rendition sgr, as xterm draws it: bold in the bright colour
+ * for 0..7, inverse swapping the two (fg and bg are the defaults).
+ */
+export function sgrStyle(sgr, fg = '#ffffff', bg = '#000000') {
+    const pick = (c, bold) => (c === undefined ? undefined
+        : typeof c === 'string' ? c : PALETTE[bold && c < 8 ? c + 8 : c]);
+    let f = pick(sgr.fg, sgr.b) ?? fg;
+    let b = pick(sgr.bg, false);
+    if (sgr.r) [f, b] = [b ?? bg, f];
+    const css = {};
+    if (f !== fg) css.color = f;
+    if (b !== undefined) css.backgroundColor = b;
+    if (sgr.h) css.color = 'transparent';
+    if (sgr.b) css.fontWeight = 'bold';
+    if (sgr.i) css.fontStyle = 'italic';
+    if (sgr.d) css.opacity = '0.5';
+    const deco = [sgr.u && 'underline', sgr.s && 'line-through', sgr.o && 'overline'].filter(Boolean);
+    if (deco.length > 0) css.textDecorationLine = deco.join(' ');
+    if (sgr.u && sgr.ul !== undefined) css.textDecorationColor = pick(sgr.ul, false);
+    return css;
+}
+
+/** Whether code point cp takes two cells (East Asian wide, and the emoji blocks). */
+export function wideChar(cp) {
+    return (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0x303e) || (cp >= 0x3041 && cp <= 0x33ff)
+        || (cp >= 0x3400 && cp <= 0x4dbf) || (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xa000 && cp <= 0xa4cf)
+        || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f)
+        || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1f64f)
+        || (cp >= 0x1f900 && cp <= 0x1f9ff) || (cp >= 0x20000 && cp <= 0x3fffd);
+}
+
 /** A scroll DAT payload: lines i16 LE, clamped. */
 export function scrollPayload(lines) {
     const b = new Uint8Array(2);
@@ -529,7 +831,7 @@ function main() {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        const text = copying ?? (term.hasSelection() ? term.getSelection() : null);
+        const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
         e.preventDefault();
@@ -579,10 +881,14 @@ function main() {
         stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
     };
     term.onData((data) => {
+        if (swallowed(data)) return;
+        closeHistory();
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
     });
     term.onBinary((data) => {
+        if (swallowed(data)) return;
+        closeHistory();
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     });
@@ -812,13 +1118,13 @@ function main() {
         carry = r.carry;
         step(r.steps, x, y);
     };
-    const startGlide = (v, x, y) => {
+    const startGlide = (v, x, y, to = travel) => {
         let last = performance.now();
         const frame = (now) => {
             const r = momentum(v, Math.max(0, now - last));
             last = now;
             v = r.v;
-            travel(r.dy, x, y);
+            to(r.dy, x, y);
             glide = Math.abs(v) >= MOMENTUM.min ? requestAnimationFrame(frame) : 0;
         };
         glide = requestAnimationFrame(frame);
@@ -988,6 +1294,386 @@ function main() {
         ta.focus();
     };
 
+    // The history view (header comment). hv scrolls natively over the
+    // terminal: a column-reverse flex box, so it starts at its bottom and a
+    // page put in above what is shown moves nothing. hist: null (closed), or
+    // the view's state: opening (the open asked, the travel so far in
+    // pending) or open (snap, total and from: the snapshot and how much of
+    // it is shown; asked: a request in flight; over: travel past the
+    // bottom). canHistory: the engine said so in its SYN reply.
+    // histSkipUntil: for a moment after the engine answered that the pane
+    // has no history (a full-screen program) or none now, drags and wheels
+    // go the old way (tag 5, xterm) without asking again.
+    let canHistory = false;
+    let hist = null;
+    let histSkipUntil = 0;
+    const HIST_PAGE = 500;
+    const hv = document.createElement('div');
+    hv.className = 'lem-history';
+    hv.hidden = true;
+    hv.setAttribute('role', 'region');
+    hv.setAttribute('aria-label', 'Terminal history');
+    const hvLines = document.createElement('div');
+    hvLines.className = 'lem-history-lines';
+    const hvEdge = document.createElement('div');
+    hvEdge.className = 'lem-history-edge';
+    hvLines.append(hvEdge);
+    hv.append(hvLines);
+    const liveButton = document.createElement('button');
+    liveButton.type = 'button';
+    liveButton.className = 'lem-live';
+    liveButton.textContent = 'Live';
+    liveButton.hidden = true;
+    document.body.append(hv, liveButton);
+    const useHistory = () => canHistory && stream !== null && performance.now() >= histSkipUntil;
+    const histSend = (op, snap, from, lines) => send(TAG_HISTORY, historyRequest(op, snap, from, lines).subarray(1));
+    // The view's box and type are the grid's, so its last rows are the
+    // screen's, cell for cell, and nothing moves as it opens.
+    const layoutHistory = () => {
+        const r = screenBox();
+        Object.assign(hv.style, {
+            left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+            fontFamily: term.options.fontFamily, fontSize: `${term.options.fontSize}px`, lineHeight: `${rowHeight()}px`,
+        });
+        hv.style.setProperty('--lem-row', `${rowHeight()}px`);
+        hv.style.setProperty('--lem-cell', `${term.cols > 0 ? r.width / term.cols : 0}px`);
+    };
+    // A page's lines as elements: text only (textContent), styled by SGR.
+    const decoder = new TextDecoder();
+    const renderLines = (text) => {
+        const frag = document.createDocumentFragment();
+        for (const runs of historyLines(decoder.decode(text))) {
+            const line = document.createElement('div');
+            line.className = 'lem-hl';
+            for (const r of runs) {
+                const css = sgrStyle(r.sgr);
+                const plain = Object.keys(css).length === 0;
+                const put = (t, wide) => {
+                    if (plain && !wide) {
+                        line.append(t);
+                        return;
+                    }
+                    const e = document.createElement('span');
+                    Object.assign(e.style, css);
+                    if (wide) e.className = 'lem-w';
+                    e.textContent = t;
+                    line.append(e);
+                };
+                let narrow = '';
+                for (const ch of r.text) {
+                    if (!wideChar(ch.codePointAt(0))) {
+                        narrow += ch;
+                        continue;
+                    }
+                    if (narrow !== '') put(narrow, false);
+                    narrow = '';
+                    put(ch, true);
+                }
+                if (narrow !== '') put(narrow, false);
+            }
+            frag.append(line);
+        }
+        return frag;
+    };
+    const edgeText = () => {
+        hvEdge.textContent = hist.gone ? 'Older lines are no longer held here: go live, then scroll back again'
+            : hist.from < hist.total ? 'Loading…'
+                : hist.cut ? 'Start of the history kept here' : 'Start of history';
+    };
+    // Whether the view shows its last line (sign-free: column-reverse
+    // scrollTop runs negative in some engines).
+    const atBottom = () => hvLines.getBoundingClientRect().bottom <= hv.getBoundingClientRect().bottom + 1;
+    // The next page, asked while three screens of what is shown remain
+    // above: a page is 500 lines, so a scroll never meets the edge while
+    // history remains, and no scroll step waits for the network.
+    const aheadCheck = () => {
+        if (hist === null || hist.state !== 'open' || hist.asked || hist.gone || hist.from >= hist.total) return;
+        const above = hv.getBoundingClientRect().top - hvEdge.getBoundingClientRect().bottom;
+        if (above > 3 * hv.clientHeight) return;
+        hist.asked = true;
+        histSend(HISTORY.page, hist.snap, hist.from, HIST_PAGE);
+    };
+    hv.addEventListener('scroll', aheadCheck, { passive: true });
+    // Opens sent and not answered yet. The engine answers every open once
+    // (one it cannot queue at once, unavailable, which may come before the
+    // answers to opens queued ahead of it), and its snapshot is the last
+    // capture it answered: so the last answer to arrive is the open now,
+    // and the ones before it are dropped, whatever their order. The count
+    // is never reset, so a late answer is never taken for a newer open's.
+    let histOpens = 0;
+    let histWait = 0;
+    const openHistory = (pending) => {
+        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false };
+        hist = h;
+        histOpens++;
+        histSend(HISTORY.open, 0, 0, Math.min(HISTORY.maxPage, Math.max(100, 3 * term.rows)));
+        clearTimeout(histWait);
+        // No answer (an engine that lost it): scroll the old way, not wait
+        // for a key.
+        histWait = setTimeout(() => {
+            if (hist === h && h.state === 'opening') historyFallback();
+        }, HISTORY.openWait);
+    };
+    function closeHistory() {
+        if (hist === null) return;
+        if (hist.snap !== 0) histSend(HISTORY.close, hist.snap, 0, 0);
+        hist = null;
+        clearTimeout(histWait);
+        stopGlide();
+        if (viewSelection() !== null) getSelection().removeAllRanges();
+        hv.hidden = true;
+        liveButton.hidden = true;
+        liveButton.classList.remove('lem-new');
+        liveButton.removeAttribute('aria-label');
+        hvLines.replaceChildren(hvEdge);
+    }
+    // No history to show (a full-screen program, or none now): the travel so
+    // far, and the drag's rest, go as before (tag 5).
+    const historyFallback = () => {
+        const p = hist.pending;
+        hist = null;
+        clearTimeout(histWait);
+        histSkipUntil = performance.now() + 1000;
+        if (p > 0) travel(p, 0, 0);
+    };
+    function onHistory(a) {
+        const older = a.op === HISTORY.open && --histOpens > 0;
+        if (histOpens < 0) histOpens = 0;
+        if (hist === null) {
+            // Closed while the open was in flight: the engine drops it.
+            if (a.op === HISTORY.open && a.snap !== 0) histSend(HISTORY.close, a.snap, 0, 0);
+            return;
+        }
+        if (older) return; // the next open replaces it
+        hist.asked = false;
+        if (a.op === HISTORY.open) {
+            if (hist.state !== 'opening') return;
+            if (a.flags & (HISTORY.alt | HISTORY.unavailable)) {
+                historyFallback();
+                return;
+            }
+            Object.assign(hist, { state: 'open', snap: a.snap, total: a.total, from: a.count, cut: (a.flags & HISTORY.cut) !== 0 });
+            hvLines.replaceChildren(hvEdge, renderLines(a.text));
+            layoutHistory();
+            hv.hidden = false;
+            liveButton.hidden = false;
+            hv.scrollTop = 0;
+            // The travel made while the page came: the text catches up
+            // with the finger (or the wheel).
+            hv.scrollTop -= hist.pending;
+            hist.pending = 0;
+            edgeText();
+            aheadCheck();
+            if (hist.newer) newOutput();
+            return;
+        }
+        if (hist.state !== 'open') return;
+        if (a.flags & HISTORY.gone) {
+            hist.gone = true;
+        } else if (a.snap === hist.snap && a.from === hist.from) {
+            hvEdge.after(renderLines(a.text));
+            hist.from += a.count;
+        }
+        edgeText();
+        aheadCheck();
+    }
+    // Output while the view is open goes on below it, into the live screen.
+    // At the view's bottom (and nothing selected) the view looks just like
+    // the screen it no longer is, so it goes live. Above, the view stays put,
+    // Live says there is more, and the next key only goes live (stale()):
+    // it is not sent to a screen the owner has not seen. Output while the
+    // open is in flight may be newer than the snapshot: the same, once open.
+    const stale = () => liveButton.classList.contains('lem-new');
+    // The key that only went live may start more input that reaches xterm
+    // without a keydown of its own: an IME's commit, a phone keyboard's
+    // word. That is dropped too, until the key is up (a second at most), or
+    // until a composition it began has ended.
+    let swallowUntil = 0;
+    let swallowComp = false;
+    const swallowing = () => swallowComp || performance.now() < swallowUntil;
+    const newOutput = () => {
+        if (hist?.state === 'opening') hist.newer = true;
+        if (hist?.state !== 'open' || stale()) return;
+        if (atBottom() && viewSelection() === null) {
+            closeHistory();
+            return;
+        }
+        liveButton.classList.add('lem-new');
+        liveButton.setAttribute('aria-label', 'Live: new output');
+    };
+    // One finger's (or a glide's) travel at a shell prompt, dy > 0 back into
+    // the history: it opens the view, then scrolls it; past the bottom by a
+    // finger's 72 px, it closes.
+    const histTravel = (dy, finger, x, y) => {
+        if (hist === null) {
+            if (!useHistory()) {
+                if (canHistory) histSkipUntil = performance.now() + 1000;
+                travel(dy, x, y);
+            } else if (dy > 0) {
+                openHistory(dy);
+            }
+            return;
+        }
+        if (hist.state === 'opening') {
+            hist.pending = Math.max(0, hist.pending + dy);
+            return;
+        }
+        if (dy < 0 && atBottom()) {
+            if (!finger) {
+                stopGlide();
+                return;
+            }
+            hist.over -= dy;
+            if (hist.over > 72) closeHistory();
+            return;
+        }
+        hist.over = 0;
+        hv.scrollTop -= dy;
+    };
+    // Touch on the view itself scrolls it natively (momentum, the platform's
+    // own); a pull up past its bottom closes it.
+    let hvTouch = null;
+    hv.addEventListener('touchstart', (e) => {
+        stopGlide();
+        hvTouch = e.touches.length === 1 && atBottom() ? e.touches[0].clientY : null;
+    }, { passive: true });
+    hv.addEventListener('touchmove', (e) => {
+        if (hvTouch === null) return;
+        if (!atBottom()) hvTouch = null;
+        else if (hvTouch - e.touches[0].clientY > 72) {
+            hvTouch = null;
+            closeHistory();
+        }
+    }, { passive: true });
+    // Wheel pixels (a line is a row, a page the view).
+    const wheelPx = (e) => e.deltaY * (e.deltaMode === 1 ? rowHeight() : e.deltaMode === 2 ? el.clientHeight : 1);
+    let wheelOver = 0;
+    let wheelAt = 0;
+    // The rest of the wheel that closed the view is its own: xterm would
+    // send it on as cursor keys (Down, into the shell's history).
+    let wheelSpentUntil = 0;
+    hv.addEventListener('wheel', (e) => {
+        if (e.deltaY <= 0 || !atBottom()) {
+            wheelOver = 0;
+            return;
+        }
+        const now = performance.now();
+        if (now - wheelAt > 400) wheelOver = 0;
+        wheelAt = now;
+        wheelOver += wheelPx(e);
+        if (wheelOver > 3 * rowHeight()) {
+            closeHistory();
+            wheelSpentUntil = now + 400;
+        }
+    }, { passive: true });
+    // A desktop wheel at a shell prompt opens the view, as a drag does. A
+    // program that tracks the mouse keeps the wheel (its reports, xterm's),
+    // and so does a full-screen one (the answer says alt: cursor keys, as
+    // xterm sends them, for a moment, then the view is asked for again).
+    el.addEventListener('wheel', (e) => {
+        if (hist === null && e.deltaY > 0 && performance.now() < wheelSpentUntil) {
+            wheelSpentUntil = performance.now() + 400;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+        if (hist === null && (e.deltaY >= 0 || !useHistory()
+            || dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) !== 'tmux')) {
+            if (hist === null && canHistory && performance.now() < histSkipUntil) histSkipUntil = performance.now() + 1000;
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        histTravel(-wheelPx(e), false, e.clientX, e.clientY);
+    }, { capture: true, passive: false });
+    liveButton.addEventListener('mousedown', (e) => e.preventDefault());
+    liveButton.addEventListener('click', () => {
+        closeHistory();
+        if (!coarse()) term.focus();
+    });
+    // The view's selection, when there is one: what a copy copies while it
+    // is open (native selection: mouse, keyboard, a long press).
+    function viewSelection() {
+        const sel = getSelection();
+        if (sel === null || sel.isCollapsed || !hv.contains(sel.anchorNode) || !hv.contains(sel.focusNode)) return null;
+        return sel.toString();
+    }
+    // Keys while the view has the focus (a click in it took it from xterm):
+    // a copy key copies its selection; anything typed goes live, to the shell.
+    document.addEventListener('keydown', (e) => {
+        if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        const mine = e.target !== term.textarea;
+        const sel = viewSelection();
+        if (mine && clipboardKey(e, { mac, selection: sel !== null }) === 'copy') {
+            e.preventDefault();
+            if (sel !== null) copyText(sel);
+            return;
+        }
+        // Output came while the view was open: the key goes live, no
+        // further (not to xterm either, nor as a paste).
+        if (hist.state === 'open' && stale()) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeHistory();
+            term.focus();
+            swallowUntil = performance.now() + 1000;
+            return;
+        }
+        if (!mine) return;
+        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);
+        closeHistory();
+        term.focus();
+        if (bytes === null) return;
+        e.preventDefault();
+        term.input(bytes);
+    }, true);
+    document.addEventListener('keyup', (e) => {
+        if (!swallowComp && !e.isComposing && e.keyCode !== 229) swallowUntil = 0;
+    }, true);
+    term.textarea?.addEventListener('compositionstart', () => {
+        if (performance.now() < swallowUntil) swallowComp = true;
+    });
+    // xterm sends a composition's text just after compositionend.
+    const compositionDone = () => {
+        if (swallowComp) setTimeout(() => { swallowComp = false; swallowUntil = 0; }, 50);
+    };
+    term.textarea?.addEventListener('compositionend', compositionDone);
+    term.textarea?.addEventListener('blur', compositionDone);
+    // A paste while the view is stale goes live and no further, whatever it
+    // is aimed at (the view, or xterm's textarea by a menu or a phone).
+    // Otherwise a paste in the view (the browser's menu, or Cmd+V) is the
+    // shell's, as xterm's own (the listener on el).
+    document.addEventListener('paste', (e) => {
+        if (hist === null && !swallowing()) return;
+        if (swallowing() || (hist?.state === 'open' && stale())) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeHistory();
+            term.focus();
+            return;
+        }
+        if (el.contains(e.target)) return;
+        e.preventDefault();
+        const text = e.clipboardData?.getData('text/plain');
+        closeHistory();
+        term.focus();
+        if (typeof text === 'string') term.paste(cleanPaste(text));
+    }, true);
+    // The sink, for what xterm sends: input while the view is stale, or
+    // while the key that took it live is being swallowed, is dropped (and
+    // the view goes live). xterm's own replies start with ESC (a cursor
+    // report, the terminal's attributes) and still go: a program waits for
+    // them, and keys that send ESC were judged at keydown.
+    function swallowed(data) {
+        if (data.charCodeAt(0) === 0x1b) return false;
+        if (!swallowing() && !(hist?.state === 'open' && stale())) return false;
+        closeHistory();
+        return true;
+    }
+    term.onResize(() => {
+        if (hist?.state === 'open') layoutHistory();
+    });
+
     // The gesture: null, or pending (under the slop: a tap, or a long press
     // until LONG_PRESS), select (a long press), drag, ignore (sideways),
     // pinch, or done (a pinch's last finger still down).
@@ -1073,6 +1759,8 @@ function main() {
             if (axis === null) return;
             clearTimeout(gesture.timer);
             gesture.kind = axis === 'y' ? 'drag' : 'ignore';
+            gesture.history = hist !== null || (useHistory()
+                && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux');
             // A scroll moves the text under a selection, which would then
             // name other text: it goes.
             if (gesture.kind === 'drag' && sel !== null) {
@@ -1086,7 +1774,8 @@ function main() {
         gesture.y = t.clientY;
         gesture.samples.push([performance.now(), t.clientY]);
         if (gesture.samples.length > 32) gesture.samples.shift();
-        travel(dy, t.clientX, t.clientY);
+        if (gesture.history) histTravel(dy, true, t.clientX, t.clientY);
+        else travel(dy, t.clientX, t.clientY);
     });
     const touchEnd = once((e) => {
         if (gesture === null) return;
@@ -1114,7 +1803,9 @@ function main() {
         if (gesture.kind === 'drag' && e.type === 'touchend') {
             const t = e.changedTouches[0];
             const v = releaseVelocity(gesture.samples, performance.now());
-            if (Math.abs(v) >= MOMENTUM.start) startGlide(v, t.clientX, t.clientY);
+            if (Math.abs(v) >= MOMENTUM.start) {
+                startGlide(v, t.clientX, t.clientY, gesture.history ? (dy, x, y) => histTravel(dy, false, x, y) : travel);
+            }
         }
         gesture = null;
     });
@@ -1177,6 +1868,9 @@ function main() {
                 const id = swsp.newStreamId();
                 stream = { id, swsp };
                 canScroll = null;
+                closeHistory();
+                canHistory = false;
+                histSkipUntil = 0;
                 clearTimeout(scrollWait);
                 scrollWait = 0;
                 cancelAnimationFrame(frameGate);
@@ -1195,14 +1889,21 @@ function main() {
                 stream.swsp.onArrived(f, true);
                 if (f.flags & FLAG_SYN) {
                     canScroll = touchScroll(synScroll(f.payload), byVersion);
+                    canHistory = synHistory(f.payload);
                     return;
                 }
                 const view = new Uint8Array(f.payload);
                 if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
                     term.write(view.subarray(1));
                     if (scrollWait !== 0) scrollAnswered();
+                    if (hist !== null) newOutput();
+                }
+                if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
+                    const a = historyAnswer(view);
+                    if (a !== null) onHistory(a);
                 }
                 if (f.flags & FLAG_FIN) {
+                    closeHistory();
                     stream.swsp.dropCredit(f.streamId);
                     stream = null;
                     term.write('\r\n[session ended]\r\n');
@@ -1210,11 +1911,13 @@ function main() {
             },
             onStreamReset(id) {
                 if (stream !== null && id === stream.id) {
+                    closeHistory();
                     stream = null;
                     term.write('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
+                closeHistory();
                 if (stream !== null) term.write('\r\n[disconnected]\r\n');
                 stream = null;
             },

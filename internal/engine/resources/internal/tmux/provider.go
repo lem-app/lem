@@ -22,6 +22,7 @@
 package tmux
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -77,6 +78,7 @@ type Provider struct {
 
 var _ provider.TerminalProvider = (*Provider)(nil)
 var _ provider.TerminalScroller = (*Provider)(nil)
+var _ provider.TerminalHistory = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
 func New(cfg Config) *Provider {
@@ -437,6 +439,63 @@ func scrollArgs(t string, lines int) []string {
 			"if-shell -F -t " + t + " '#{alternate_on}' 'send-keys -t " + t + " -N " + n + " Down'"}
 	}
 	return []string{"if-shell", "-F", "-t", t, "#{pane_in_mode}", "send-keys -X -t " + t + " cancel"}
+}
+
+// HistoryMaxBytes bounds one History's capture: the newest bytes are kept
+// (10000 lines of history at about 100 bytes a line, escapes included, is
+// 1 MB; a pane of long, many-coloured lines would be far more).
+const HistoryMaxBytes = 4 << 20
+
+// History implements provider.TerminalHistory on the session's active
+// pane, in one tmux call and with a fixed argv: capture-pane -p (to
+// stdout) -e (SGR for colours and attributes) -J (wrapped lines joined,
+// so the frame wraps them at its own width) -S - (from the start of the
+// history) to the end of the screen, then the pane's alternate_on, last so
+// that a cut keeps it. It changes nothing in the pane: no copy mode, so
+// other viewers see nothing of it. capture-pane writes only characters and
+// the SGR tmux generates from each cell's attributes; what the program
+// wrote (OSC 52, titles, any other escape) is not kept in the grid.
+func (p *Provider) History(ctx context.Context, id string) (provider.History, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return provider.History{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	out, cut, err := p.cfg.Runner.RunTail(ctx, HistoryMaxBytes, historyArgs(exact(id)+":")...)
+	if err != nil {
+		if Unreachable(err) {
+			return provider.History{}, unavailable(err)
+		}
+		return provider.History{}, err
+	}
+	return parseHistory(out, cut)
+}
+
+// historyArgs is History's tmux command for pane target t.
+func historyArgs(t string) []string {
+	return []string{"capture-pane", "-p", "-e", "-J", "-S", "-", "-t", t, ";",
+		"display-message", "-p", "-t", t, "#{alternate_on}"}
+}
+
+// parseHistory splits History's output: the lines, then alternate_on. A
+// cut output starts mid-line, so its first, partial line goes.
+func parseHistory(out []byte, cut bool) (provider.History, error) {
+	out = bytes.TrimSuffix(out, []byte("\n"))
+	i := bytes.LastIndexByte(out, '\n')
+	flag := string(out[i+1:])
+	if flag != "0" && flag != "1" {
+		return provider.History{}, resource.Errorf(resource.ErrInternal, "pane history could not be read", "alternate_on "+strconv.Quote(flag))
+	}
+	if flag == "1" {
+		return provider.History{Alt: true}, nil
+	}
+	text := out[:i+1]
+	if cut {
+		if j := bytes.IndexByte(text, '\n'); j >= 0 {
+			text = text[j+1:]
+		} else {
+			text = nil
+		}
+	}
+	return provider.History{Text: text, Cut: cut}, nil
 }
 
 // AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color

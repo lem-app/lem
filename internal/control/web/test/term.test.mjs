@@ -30,13 +30,16 @@ import {
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
-test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bidi or zero-width controls', () => {
+test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space', () => {
     assert.equal(cleanCopy('a\r\nb\rc\nd\te'), 'a\nb\nc\nd\te');
     assert.equal(cleanCopy('x\x00\x07\x08\x0b\x0c\x1b[2J\x7f\x80\x9b\x9fy'), 'x[2Jy');
     for (const c of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069',
-        '\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\u061c']) {
+        '\u200b', '\u200e', '\u200f', '\u061c']) {
         assert.equal(cleanCopy(`ls${c}-la`), 'ls-la', JSON.stringify(c));
     }
+    // ZWNJ and ZWJ stay: an emoji sequence, a Persian word.
+    assert.equal(cleanCopy('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'),
+        '\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645');
     assert.equal(cleanCopy('héllo 中文 \u00a0 \u2060'), 'héllo 中文 \u00a0 \u2060');
 });
 

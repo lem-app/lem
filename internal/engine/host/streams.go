@@ -55,6 +55,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // openTimeout bounds the resource side's attach or dial for one stream.
@@ -82,7 +83,12 @@ const (
 // synScroll is the SYN reply of a terminal that takes tag 5, so the page
 // knows: an engine from before tag 5 (v0.1.3 and older) replies with an
 // empty SYN, and the page says so instead of sending drags into nothing.
-var synScroll = []byte(`{"scroll":true}`)
+// synHistory adds tag 6 (wire.TagHistory, the history view): a page that
+// is not told so scrolls with tag 5, as on v0.1.4.
+var (
+	synScroll  = []byte(`{"scroll":true}`)
+	synHistory = []byte(`{"scroll":true,"history":true}`)
+)
 
 // terminalScroller is a TerminalStream that can scroll its terminal's
 // history (resources.TerminalStream does, through the tmux provider).
@@ -103,8 +109,9 @@ type terminalHandler struct {
 	hc  *hostConn
 	ref protocol.Ref
 
-	mu sync.Mutex
-	ts TerminalStream
+	mu   sync.Mutex
+	ts   TerminalStream
+	hist *historyServer // tag 6, where the stream can read history
 }
 
 var _ streamtype.ResetHandler = (*terminalHandler)(nil)
@@ -139,14 +146,21 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if err != nil {
 		return refusalFor(err)
 	}
-	h.mu.Lock()
-	h.ts = ts
-	h.mu.Unlock()
 	var reply []byte
+	var hist *historyServer
 	if _, ok := ts.(terminalScroller); ok {
 		reply = synScroll
+		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
+			reply = synHistory
+			hist = newHistoryServer(hi, s)
+		}
 	}
+	h.mu.Lock()
+	h.ts = ts
+	h.hist = hist
+	h.mu.Unlock()
 	if err := s.WriteSYN(reply); err != nil {
+		h.closeHistory()
 		_ = ts.Close()
 		return nil
 	}
@@ -175,6 +189,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 			break
 		}
 	}
+	h.closeHistory()
 	_ = s.WriteFIN(ts.Exit())
 }
 
@@ -182,6 +197,23 @@ func (h *terminalHandler) stream() TerminalStream {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.ts
+}
+
+func (h *terminalHandler) history() *historyServer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hist
+}
+
+// closeHistory ends tag 6 on this stream and frees its snapshot.
+func (h *terminalHandler) closeHistory() {
+	h.mu.Lock()
+	hs := h.hist
+	h.hist = nil
+	h.mu.Unlock()
+	if hs != nil {
+		hs.close()
+	}
 }
 
 func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
@@ -205,6 +237,15 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		if sc, ok := ts.(terminalScroller); ok && len(p) == 3 {
 			sc.Scroll(int(int16(binary.LittleEndian.Uint16(p[1:3]))))
 		}
+	case wire.TagHistory:
+		// Only on a stream that said history in its SYN reply, so only
+		// for the terminal this stream was admitted to (terminal.attach),
+		// and only a request inside the rules (wire.DecodeHistoryRequest).
+		if r, err := wire.DecodeHistoryRequest(p); err == nil {
+			if hs := h.history(); hs != nil {
+				hs.request(r)
+			}
+		}
 	}
 	return nil
 }
@@ -217,6 +258,7 @@ func clampCells(n uint16) uint16 {
 // implementation notes M17): the attach client gets SIGHUP; the shell and
 // its tmux session stay.
 func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
+	h.closeHistory()
 	if ts := h.stream(); ts != nil {
 		_ = ts.Close()
 	}
@@ -224,6 +266,7 @@ func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
 }
 
 func (h *terminalHandler) OnReset(streamtype.Stream, string, string) {
+	h.closeHistory()
 	if ts := h.stream(); ts != nil {
 		_ = ts.Close()
 	}

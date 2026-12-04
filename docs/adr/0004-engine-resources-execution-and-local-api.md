@@ -490,6 +490,37 @@ in, mouse option off, measured on tmux 3.3a), with no engine involvement. The mo
 on, it would make a desktop drag tmux's selection (Shift-drag for the browser's) and the right-click
 tmux's menu.
 
+**History (tag 6, Lem's own; 2026-12-04).** A history view in the frame, scrolled locally (notes
+§S5). An engine that has it replies `{"scroll":true,"history":true}` to the terminal's SYN; the
+frame sends tag 6 only then, and otherwise uses tag 5 as above. Request `[6][op u8][snap u32]
+[from u32][lines u16]` (LE, exactly 12 bytes): open (snap 0, from 0), page (a snapshot's lines
+from `from` back, newest first) or close (no answer); lines 1 to 1000. Answer `[6][op][snap u32]
+[total u32][from u32][count u16][flags u8][text]`, at most 32768 bytes (one SWSP chunk), in request
+order; flags 1 alt (the pane is in its alternate screen: no history view, the frame uses tag 5),
+2 unavailable, 4 gone (no such snapshot now), 8 cut (older lines dropped). Open reads the session's
+active pane once, `capture-pane -p -e -J -S - ; display-message -p '#{alternate_on}'` with a fixed
+argv and the exact target, kept as that stream's snapshot (one per stream; a second open replaces
+it); pages are cut from it, each starting from the default rendition (the SGR state at its first
+line is prefixed), so a page renders alone. Bounds: the read keeps the last 4 MiB, at most 20000
+lines (the kept lines copied out, so the 64 MiB counts what is held); 64 MiB of snapshots
+engine-wide (over it, unavailable); two reads at a time and one every 250 ms engine-wide; one per
+stream every 500 ms; four requests queued per stream, the rest dropped, but an open dropped is
+answered unavailable at once. A snapshot is freed on close, after 10 minutes unused, or when the
+stream ends; once tag 6 ends on a stream (its end, FIN, the lease's revocation) nothing more is
+answered on it, not even a read already under way. The tag is served only on a terminal stream
+attached under `terminal.attach` for that terminal, and the text is that pane's own history, which
+the viewer can already reach in tmux's copy mode. The frame refuses an answer outside these rules,
+keeps SGR only, drops every other escape, every control character and the bidi controls and
+direction marks (U+202A-202E, U+2066-2069, U+200E-200F, U+061C, and U+200B), shows each line in cell
+order (`unicode-bidi: isolate-override`, as xterm shows it), and puts the text in as text. An open
+unanswered after 3 s falls back to tag 5. Output while the view is open: at the view's bottom
+(nothing selected) the view closes, since it would look like the live screen it no longer is (so
+with a program printing steadily, a view at its bottom closes on the next output); elsewhere Live
+is marked, and the next input only goes live and is not sent: a key, a paste (whatever it is aimed
+at), an IME's commit or a phone keyboard's text, dropped where xterm hands input on (onData), with
+xterm's own replies (ESC first) still going. An engine without it (v0.1.4 and older) ignores the
+tag and never advertises it.
+
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 
 ### 4.2 App upstream resolution (ALPHA, `loopback`)

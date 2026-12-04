@@ -329,6 +329,28 @@ holds under 64 KiB. Terminal connections are outside the host-wide limits. A SYN
 is reset `{code: "busy", message: "busy"}` before admission; a frame beyond a byte limit
 resets its stream with the same `busy`. The reset names no limit.
 
+### Terminal stream (ADR-0004 §4.1.3)
+
+SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control","cols","rows"}`; the engine's SYN
+reply says what it takes beyond tags 0 to 4: `{"scroll":true}` tag 5, `"history":true` tag 6; an
+engine that takes neither replies empty (v0.1.4 takes tag 5 without saying so: the dashboard's `init`
+`scroll`). DAT payloads start with a tag byte; integers are little-endian.
+
+| Tag | Direction | Payload |
+|---|---|---|
+| 0 stdin | frame→engine | the bytes typed |
+| 1 stdout, 2 stderr | engine→frame | the attach client's output |
+| 4 resize | frame→engine | cols u16, rows u16 (clamped to 2..1000) |
+| 5 scroll | frame→engine | lines i16: > 0 back into the pane's history (tmux copy mode), < 0 forward, 0 the live screen; a pane in its alternate screen gets Up or Down keys |
+| 6 history | frame→engine | exactly 12 bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..1000; 0 for close) |
+| 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\n`; at most 32 KiB in all |
+
+Tag 6 is the history view's: open takes a snapshot of the active pane's history and screen
+(`capture-pane -p -e -J`), page reads it a page at a time from the newest line back (from counts
+the lines already read), close drops it. The text is SGR and characters only, and each answer
+starts from the default attributes. Answers come in request order, one DAT each; close has none.
+Vectors: `protocol/vectors/wire/terminal-history.json`. Limits and permits: ADR-0004 §4.1.3.
+
 ## Decoding
 
 - Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,
