@@ -58,7 +58,10 @@
  * with Copy shows over it, with a handle at each end to drag. Copy copies
  * (copySelection, on the tap: a user gesture) and clears; a tap anywhere else
  * on the terminal clears without typing or raising the keyboard. Android's
- * long-press contextmenu is cancelled while a selection is being made.
+ * long-press contextmenu is cancelled while a selection is being made. A
+ * long press on a blank cell (after the prompt, say) selects nothing: it is
+ * the browser's, over xterm's input textarea moved under the finger, so its
+ * menu or callout offers Paste, which arrives as the paste event below.
  *
  * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
@@ -111,8 +114,9 @@
  *     One scroll is in flight at a time: the first step goes at once, and
  *     the steps made meanwhile go, summed, when the engine's output (tmux's
  *     redraw) arrives, or SCROLL_WAIT ms after if none does (the top of the
- *     history redraws nothing). So a drag costs one round trip per redraw,
- *     not one per row or per fixed tick. Typed input first returns tmux to
+ *     history redraws nothing), and never more than one an animation frame.
+ *     So a drag costs one round trip per redraw, not one per row or per
+ *     fixed tick. Until the SYN reply a step is dropped. Typed input first returns tmux to
  *     the live screen (a scroll of 0), as xterm's scrollOnUserInput would.
  *     Whether the engine takes tag 5 (touchScroll): yes if its SYN reply
  *     says so ({"scroll":true}, engines after v0.1.4); else as init's
@@ -490,6 +494,8 @@ function main() {
     // Right-click: the program's while it tracks the mouse (xterm has sent it
     // the press already); otherwise, and with Shift, the browser's.
     el.addEventListener('contextmenu', (e) => {
+        // A long press on a blank cell is the browser's paste (offerPaste).
+        if (gesture?.kind === 'paste') return;
         if (menuToApp(term.modes.mouseTrackingMode, e)) e.preventDefault();
     });
 
@@ -520,6 +526,7 @@ function main() {
     // copy happened).
     const note = document.createElement('div');
     note.className = 'lem-note';
+    note.setAttribute('role', 'status');   // read out, politely
     note.hidden = true;
     document.body.append(note);
     let noteTimer = 0;
@@ -532,21 +539,29 @@ function main() {
 
     // Touch scroll's steps (header comment). To tmux: summed, one scroll in
     // flight (scrollWait, its timer, until the engine's output answers it);
-    // scrolledBack is how far back this frame has taken it. canScroll: the
-    // engine takes tag 5 (touchScroll: its SYN reply, else init's scroll,
-    // the dashboard's reading of its version: byVersion).
+    // scrolledBack is how far back this frame has taken it; frameGate, at
+    // most one scroll an animation frame, however fast the engine answers
+    // (each is a tmux call there). canScroll: whether the engine takes tag 5
+    // (touchScroll: its SYN reply, else init's scroll, the dashboard's
+    // reading of its version: byVersion); null until the SYN reply, while a
+    // step is dropped without a word.
     let byVersion;
-    let canScroll = false;
+    let canScroll = null;
     let tmuxLines = 0;
     let scrollWait = 0;
+    let frameGate = 0;
     let scrolledBack = 0;
     const flushTmux = () => {
-        if (scrollWait !== 0 || tmuxLines === 0) return;
+        if (scrollWait !== 0 || frameGate !== 0 || tmuxLines === 0) return;
         const n = tmuxLines;
         tmuxLines = 0;
         scrolledBack = Math.max(0, scrolledBack + n);
         send(TAG_SCROLL, scrollPayload(n));
         scrollWait = setTimeout(scrollAnswered, SCROLL_WAIT);
+        frameGate = requestAnimationFrame(() => {
+            frameGate = 0;
+            flushTmux();
+        });
     };
     function scrollAnswered() {
         clearTimeout(scrollWait);
@@ -556,8 +571,9 @@ function main() {
     const step = (steps, x, y) => {
         if (steps === 0) return;
         if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux') {
+            if (canScroll === null) return;
             if (!canScroll) {
-                if (stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine.');
+                if (stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
                 return;
             }
             tmuxLines += steps;
@@ -616,6 +632,11 @@ function main() {
     // Touch selection (header comment). sel is its ends, [col, row] in the
     // buffer, in order, while one made by touch is shown; null otherwise.
     let sel = null;
+    // What the selection read when made (selText): Copy copies nothing if
+    // the program has since drawn other text into those cells. barOn: the
+    // bar is wanted (it hides while both ends are off the screen).
+    let selText = '';
+    let barOn = false;
     const screenBox = () => term.element.querySelector('.xterm-screen').getBoundingClientRect();
     const cellAt = (x, y) => {
         const r = screenBox();
@@ -650,9 +671,11 @@ function main() {
         sel = before(b, a) ? [b, a] : [a, b];
         const r = selectRange(sel[0], sel[1], term.cols);
         term.select(r.col, r.row, r.length);
+        selText = term.getSelection();
     };
     const hideSel = () => {
         sel = null;
+        barOn = false;
         bar.hidden = true;
         for (const h of handles) h.hidden = true;
     };
@@ -675,8 +698,9 @@ function main() {
         };
         place(handles[0], r.left + s[0] * cw, s[1]);
         place(handles[1], r.left + (e[0] + 1) * cw, e[1]);
-        bar.hidden = !withBar;
-        if (!withBar) return;
+        barOn = withBar;
+        bar.hidden = !withBar || (handles[0].hidden && handles[1].hidden);
+        if (bar.hidden) return;
         const bw = bar.offsetWidth;
         const bh = bar.offsetHeight;
         const above = r.top + (s[1] - top) * ch - bh - 8;
@@ -689,7 +713,7 @@ function main() {
         if (sel !== null && !term.hasSelection()) hideSel();
     });
     term.onScroll(() => {
-        if (sel !== null) showSel(!bar.hidden);
+        if (sel !== null) showSel(barOn);
     });
     term.onResize(() => {
         if (sel === null) return;
@@ -699,7 +723,8 @@ function main() {
     // The bar takes no focus (the keyboard stays as it was); Copy is a tap.
     bar.addEventListener('mousedown', (e) => e.preventDefault());
     copyButton.addEventListener('click', () => {
-        if (copySelection()) say('Copied');
+        if (term.getSelection() !== selText) say('The text there changed: select it again');
+        else if (copySelection()) say('Copied');
         term.clearSelection();
         hideSel();
     });
@@ -711,6 +736,7 @@ function main() {
             e.stopPropagation();
             if (sel === null) return;
             fixed = sel[1 - i];
+            barOn = false;
             bar.hidden = true;
         }, { passive: false });
         h.addEventListener('touchmove', (e) => {
@@ -730,14 +756,41 @@ function main() {
         h.addEventListener('touchend', end);
         h.addEventListener('touchcancel', end);
     });
-    // A long press: the word under the finger, extended as it moves on.
+    // A long press: the word under the finger, extended as it moves on; on
+    // a blank cell, the browser's own paste (offerPaste).
     const startSelect = (g) => {
         clearTimeout(g.timer);
-        g.kind = 'select';
         stopGlide();
-        g.word = wordCells(cellAt(g.x0, g.y0));
+        const p = cellAt(g.x0, g.y0);
+        const c = term.buffer.active.getLine(p[1])?.getCell(p[0]);
+        if (c === undefined || (c.getWidth() !== 0 && c.getChars().trim() === '')) {
+            offerPaste(g);
+            return;
+        }
+        g.kind = 'select';
+        g.word = wordCells(p);
         select(g.word[0], g.word[1]);
         showSel(false);
+    };
+    // Paste on a phone is the browser's: its menu (Android) or callout (iOS)
+    // over an editable element, then a paste event (the listener above). So
+    // xterm's input textarea goes under the finger and takes the focus, as
+    // xterm itself does for a right-click, and the long press is left to the
+    // browser (kind paste: nothing cancelled). Never clipboard-read.
+    const offerPaste = (g) => {
+        g.kind = 'paste';
+        if (sel !== null) {
+            term.clearSelection();
+            hideSel();
+        }
+        const ta = term.textarea;
+        if (!ta) return;
+        const r = term.element.getBoundingClientRect();
+        Object.assign(ta.style, {
+            left: `${g.x0 - r.left - 10}px`, top: `${g.y0 - r.top - 10}px`,
+            width: '20px', height: '20px', zIndex: '1000',
+        });
+        ta.focus();
     };
 
     // The gesture: null, or pending (under the slop: a tap, or a long press
@@ -873,13 +926,15 @@ function main() {
     el.addEventListener('touchmove', touchMove, { capture: true, passive: false });
     el.addEventListener('touchend', touchEnd, { capture: true });
     el.addEventListener('touchcancel', touchEnd, { capture: true });
-    // A long press's own contextmenu (Android's): the selection, not the
-    // browser's menu, nor xterm's right-click handling.
+    // A long press's own contextmenu (Android's): on text, the selection,
+    // not the browser's menu, nor xterm's right-click handling; on a blank
+    // cell, the browser's menu (its Paste).
     el.addEventListener('contextmenu', (e) => {
         if (gesture === null || (gesture.kind !== 'pending' && gesture.kind !== 'select')) return;
+        if (gesture.kind === 'pending') startSelect(gesture);
+        if (gesture.kind !== 'select') return;
         e.preventDefault();
         e.stopPropagation();
-        if (gesture.kind === 'pending') startSelect(gesture);
     }, { capture: true });
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
@@ -913,9 +968,11 @@ function main() {
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
                 stream = { id, swsp };
-                canScroll = false;
+                canScroll = null;
                 clearTimeout(scrollWait);
                 scrollWait = 0;
+                cancelAnimationFrame(frameGate);
+                frameGate = 0;
                 tmuxLines = 0;
                 scrolledBack = 0;
                 swsp.openCredit(id);

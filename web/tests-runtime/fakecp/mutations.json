@@ -139,6 +139,17 @@
       }
     ]
   },
+  "term-copy-changed": {
+    "control": "term.js: the touch Copy copies nothing when the selected cells were redrawn after the selection was made",
+    "spec": "Copy after the program drew other text into the selected cells",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (term.getSelection() !== selText) say(",
+        "replace": "if (false) say("
+      }
+    ]
+  },
   "term-no-osc52": {
     "control": "ADR-0003 §9.1: terminal output cannot write the clipboard (no OSC 52 handler)",
     "spec": "the terminal frame cannot read the clipboard",

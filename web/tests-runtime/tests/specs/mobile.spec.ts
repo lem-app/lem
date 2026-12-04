@@ -31,7 +31,7 @@
 // nothing about the engine's own touch dispatch, page zoom or long press.
 
 import { expect, test, type CDPSession, type Frame, type Page } from '@playwright/test';
-import { D, RES, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -450,6 +450,70 @@ test.describe('touch selection', () => {
     expect(JSON.stringify(await typedSince(t)), 'selecting or copying typed into the shell').toBe('""');
   });
 
+  test('[secure] Copy after the program drew other text into the selected cells copies nothing, and says so', async ({ page, browserName }) => {
+    const { f, finger } = await phoneShell(page, browserName);
+    await run(page, f, 'redraw', 'pick alpha-beta gamma');
+    const word = await cellOf(f, 'alpha-beta', 3);
+    await finger.fire('start', [word]);
+    await page.waitForTimeout(700);
+    await finger.fire('end', [word]);
+    const bar = f.locator('.lem-selbar');
+    await expect(bar).toBeVisible();
+    // The program draws "SECRET-XY" into the selected cells.
+    await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
+    await bar.getByRole('button', { name: 'Copy' }).click();
+    await page.waitForTimeout(300);
+    expect(await copies(f), `${SECURE} Copy wrote text the user did not select`).toEqual([]);
+    await expect(f.locator('.lem-note')).toHaveText('The text there changed: select it again');
+    await expect(bar).toBeHidden();
+  });
+
+  test('a long press on a blank cell selects nothing: it is the browser\'s paste, over xterm\'s input moved under the finger', async ({ page, browserName }) => {
+    const { f, finger } = await phoneShell(page, browserName);
+    const a = await cellOf(f, '$ ', 0);
+    const b = await cellOf(f, '$ ', 1);
+    const at = { x: a.x + 20 * (b.x - a.x), y: a.y };
+    const t = Date.now();
+    await finger.fire('start', [at]);
+    await page.waitForTimeout(700);
+    // Android's long-press contextmenu, while the finger is still down.
+    const menu = await f.evaluate(({ x, y }) => {
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 });
+      (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(e);
+      const ta = document.querySelector('.xterm-helper-textarea');
+      const r = ta?.getBoundingClientRect();
+      return {
+        prevented: e.defaultPrevented,
+        focused: ta !== null && document.activeElement === ta,
+        under: r !== undefined && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+      };
+    }, at);
+    await finger.fire('end', [at]);
+    expect(menu, 'the browser\'s menu over xterm\'s input').toEqual({ prevented: false, focused: true, under: true });
+    await expect(f.locator('.lem-selbar')).toBeHidden();
+    // Nothing selected: xterm draws no selection (its layer may hold empty
+    // boxes from earlier).
+    const drawn = await f.evaluate(() =>
+      [...document.querySelectorAll('.xterm-selection div')].some((d) => {
+        const r = d.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }),
+    );
+    expect(drawn, 'a long press on a blank cell selected something').toBe(false);
+    // What the menu's Paste does: a paste event there, into the shell.
+    // Firefox ignores clipboardData on a synthetic paste (README, Skips).
+    if (browserName !== 'firefox') {
+      await f.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'pasted here');
+        document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await expect.poll(() => typedSince(t)).toContain('pasted here');
+    } else {
+      expect(await typedSince(t)).toBe('');
+    }
+  });
+
   test('a tap while a selection shows clears it and types nothing; a long press over a program tracking the mouse still selects', async ({ page, browserName }) => {
     const { f, finger } = await phoneShell(page, browserName);
     await run(page, f, 'mouse', 'mouse on');
@@ -514,8 +578,8 @@ for (const c of [
 }
 
 // Measured: how a drag reaches the engine. One scroll in flight; the next
-// goes when the engine's output answers (the fake host answers 20 ms after
-// each, as tmux's redraw would), summed.
+// goes when the engine's output answers (the fake host answers each at
+// once, as tmux's redraw would, only sooner), summed.
 test('a 20-row drag in tmux\'s screen: the first scroll leaves at once, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
@@ -530,6 +594,69 @@ test('a 20-row drag in tmux\'s screen: the first scroll leaves at once, the rest
   test.info().annotations.push({ type: 'scroll-messages', description: JSON.stringify({ browserName, messages: s.length, firstAfterMs: Number(s[0]?.at) - t, lines: s.map((l) => l.lines) }) });
   expect(s.length).toBeLessThanOrEqual(20);
   expect(s.every((l) => Number(l.lines) > 0)).toBe(true);
+});
+
+// However fast the engine answers, at most one scroll an animation frame
+// (each is a tmux call on the engine): a drag whose touches come every 2 ms,
+// dispatched in the frame itself (a 240 Hz touch screen, and faster than
+// Playwright can send them one by one), on every engine.
+test('a fast drag against an engine that answers at once: at most one scroll an animation frame', async ({ page, browserName }) => {
+  const { f } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const rows = Math.min(30, g.rows - 6);
+  const fps = await f.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const t0 = performance.now();
+        let n = 0;
+        const tick = () => (++n === 30 ? resolve((30 * 1000) / (performance.now() - t0)) : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+  );
+  const t = Date.now();
+  await f.evaluate(
+    async ({ x, y0, ch, rows }) => {
+      const target = document.elementFromPoint(x, y0) ?? document.body;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const fire = (type: string, y: number | null) => {
+        const touch = (yy: number) => new Touch({ identifier: 1, target, clientX: x, clientY: yy });
+        let e: Event;
+        try {
+          const list = y === null ? [] : [touch(y)];
+          e = new TouchEvent(type, { touches: list, targetTouches: list, changedTouches: [touch(y ?? y0)], bubbles: true, cancelable: true });
+        } catch {
+          // WebKit in Playwright has no Touch constructor: the lists as plain objects.
+          const plain = y === null ? [] : [{ identifier: 1, target, clientX: x, clientY: y }];
+          e = new Event(type, { bubbles: true, cancelable: true });
+          for (const [k, v] of Object.entries({ touches: plain, targetTouches: plain, changedTouches: plain }))
+            Object.defineProperty(e, k, { value: v });
+        }
+        target.dispatchEvent(e);
+      };
+      fire('touchstart', y0);
+      for (let i = 1; i <= rows; i++) {
+        fire('touchmove', y0 + (i + 0.25) * ch);
+        await sleep(2);
+      }
+      await sleep(250);
+      fire('touchend', null);
+    },
+    { x, y0: g.top + 2.5 * ch, ch, rows },
+  );
+  const sent = async () => termA(await hostLog('scroll'), t);
+  await expect.poll(async () => (await sent()).reduce((a, l) => a + Number(l.lines), 0)).toBe(rows);
+  const s = await sent();
+  const span = Number(s.at(-1)?.at) - Number(s[0]?.at);
+  const perSecond = s.length > 1 ? ((s.length - 1) * 1000) / Math.max(span, 1) : 0;
+  test.info().annotations.push({
+    type: 'fast-drag',
+    description: JSON.stringify({ browserName, rows, messages: s.length, spanMs: span, perSecond: Math.round(perSecond), fps: Math.round(fps) }),
+  });
+  // One a frame, with a frame's slack for timer jitter between the page and the host's clock.
+  expect(s.length - 1, `${s.length} scrolls in ${span} ms at ${Math.round(fps)} frames a second`).toBeLessThanOrEqual(Math.ceil((span * fps) / 1000) + 1);
 });
 
 // Not a test: before and after images for review (RT_SCREENS=1), into

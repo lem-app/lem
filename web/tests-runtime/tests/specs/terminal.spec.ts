@@ -175,8 +175,21 @@ test.describe('keyboard paste and copy', () => {
     await page.keyboard.type('hostile\r');
     await expect(f.locator('.xterm-rows')).toContainText('hostile done');
     await page.waitForTimeout(500);
-    const read = await f.evaluate(() => navigator.clipboard.readText().then(() => 'read', () => 'refused'));
-    expect(read, `${SECURE} the terminal frame read the clipboard`).toBe('refused');
+    // The frame has the focus (it was just typed into), so a refusal is its
+    // policy's (its allow is clipboard-write alone), not a lack of focus:
+    // with clipboard-read allowed (mutation term-no-clipboard-read) this
+    // very read returns 'before'.
+    const read = await f.evaluate(async () => {
+      const focused = document.hasFocus();
+      try {
+        return { focused, text: await navigator.clipboard.readText() };
+      } catch (e) {
+        return { focused, refused: `${(e as Error).name}: ${(e as Error).message}` };
+      }
+    });
+    test.info().annotations.push({ type: 'frame-clipboard-read', description: JSON.stringify(read) });
+    expect(read.focused, 'the frame had no focus: a refusal would prove nothing').toBe(true);
+    expect(read, `${SECURE} the terminal frame read the clipboard`).not.toHaveProperty('text');
     await page.locator('header').click({ position: { x: 600, y: 5 } });
     expect(await page.evaluate(() => navigator.clipboard.readText()), `${SECURE} terminal output wrote the clipboard`).toBe('before');
   });
