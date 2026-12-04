@@ -113,6 +113,17 @@ type TerminalHistory interface {
 	History(ctx context.Context, id string) (History, error)
 }
 
+// TerminalCopies is an optional TerminalProvider extension: it watches a
+// terminal's panes for a program's copy, an OSC 52 set (ADR-0003 §7
+// "Program copy"), which the provider's own multiplexer does not pass on.
+// WatchCopies runs until ctx ends or the watch fails, calling emit with
+// the base64 of each set (strict, at most osc52.MaxPayload; the slice is
+// valid only during the call). A query is never emitted, and nothing is
+// kept: a set emit is not given is gone.
+type TerminalCopies interface {
+	WatchCopies(ctx context.Context, id string, emit func(b64 []byte)) error
+}
+
 // History is one snapshot. Text is the lines, oldest first, each ended by
 // "\n", wrapped lines joined, with SGR sequences for colours and
 // attributes and nothing else (tmux's capture-pane -p -e -J). Alt: the

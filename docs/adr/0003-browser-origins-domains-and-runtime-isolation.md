@@ -475,26 +475,50 @@ is using that terminal. What stays impossible: reading the clipboard (no `clipbo
 write while the user works elsewhere (another pane, another tab, another app) or long after their
 input, and a silent write.
 
-**No copy leaves tmux, but a wrapped one on tmux 3.2 (2026-12-04).** Every Lem terminal runs in
-the engine's tmux, which keeps `set-clipboard off` (`tmux.conf`): a program's plain OSC 52 ends
-there. One way through remains, on tmux before 3.3 (Ubuntu 22.04 and AlmaLinux 9 ship 3.2a): DCS
-passthrough is always on there, so a program that wraps its OSC 52 in `ESC P tmux; ... ESC \` (as
-some do when they see `$TMUX`) reaches the frame, a set and a query alike, and only the clients
-attached to that terminal (measured in containers: the wrapped set and query reached the client of
-that session, not one attached to another session, and tmux kept no paste buffer). There the
-conditions above apply as written: the frame never answers the query, and the set writes only once
-allowed. From 3.3 (Debian 12's 3.3a, 3.5a) `allow-passthrough` is off by default and Lem leaves it
-off: nothing passes. With `set-clipboard on` tmux would forward it,
-but also keep it as a paste buffer and answer any pane's OSC 52 query from its newest buffer
-(server-wide). A query needs only to reach pane output: the far end of an `ssh` or `mosh`, a
-container, a sandboxed process or a serial console in another Lem terminal could read what was
-copied in this one, with no access to tmux's socket. A `pane-set-clipboard` hook that deletes the
-buffer does not close it: the hook is queued and runs after the event loop's turn, and a pane that
-floods queries read 70 to 350 copies' texts out of 300 made in another pane, on tmux 3.2a (Ubuntu
-22.04, AlmaLinux 9), 3.3a and 3.5a (measured in containers, 2026-12-04). So the engine leaves it
-off on every version (`TestTerminalCopyQueryUnanswered`, SECURE), and a program's copy needs the
-engine to carry it out of tmux by another path (the owner's decision). The residual pastejack, for
-when it does: text a hostile program on an allowed machine put there is pasted into a terminal on
+**How a copy leaves tmux: the engine carries it (2026-12-04).** Every Lem terminal runs in the
+engine's tmux, which keeps `set-clipboard off` (`tmux.conf`), and must: with it on, tmux would
+forward a program's copy but also keep it as a paste buffer and answer any pane's OSC 52 query from
+its newest buffer (server-wide). A query needs only to reach pane output: the far end of an `ssh` or
+`mosh`, a container, a sandboxed process or a serial console in another Lem terminal could read
+what was copied in this one, with no access to tmux's socket. A `pane-set-clipboard` hook that
+deletes the buffer does not close it: the hook is queued and runs after the event loop's turn, and a
+pane that floods queries read 70 to 350 copies' texts out of 300 made in another pane, on tmux 3.2a
+(Ubuntu 22.04, AlmaLinux 9), 3.3a and 3.5a (measured in containers, 2026-12-04). So the option
+stays off on every version (`TestTerminalCopyQueryUnanswered`, SECURE), and the engine carries a
+program's copy out of tmux by another path (implementation notes §C, "Program copy through the
+engine"):
+
+- while a terminal has at least one attachment admitted under `terminal.attach`, the engine runs
+  one tmux control-mode client on that terminal's session, with a fixed argv (`-N -u -S <sock> -C
+  attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, the ID validated), and reads the raw
+  output of the session's panes from it (`%output`: a pane's bytes verbatim, before tmux parses
+  them). It sends that client nothing but `refresh-client -A '%N:continue'` for a pane tmux itself
+  named in a `%pause`, and ends it if tmux reports it moved to another session;
+- from that output it takes OSC 52 sets only, `ESC ] 52 ; <targets> ; <base64>` ended by BEL or
+  `ESC \`, with one bounded scanner per pane: targets the frame takes (empty, or naming the
+  clipboard, the selection or cut buffer 0), strict base64 of at most 100 KB of UTF-8. A query
+  (`?`) is never taken, nothing else of a pane's output goes anywhere by this path, and a set
+  inside a DCS (the passthrough wrapper) is not taken;
+- each set is put into the output of that terminal's open attachments, and of no other terminal,
+  session or user, as `ESC ] 52 ; c ; <base64> BEL`, at a point where the frame's parser is between
+  sequences: the frame's rules above then decide, as for any OSC 52 it parses;
+- nothing is kept: with no attachment there is no client, and a copy made then is gone; a copy
+  that cannot go in within 1 s (the output mid-sequence that long), or that finds an attachment's
+  unread output over 1 MiB, is dropped;
+- bounds: four copies a second per terminal (a burst of four); the client read at 2 MiB/s, tmux
+  pausing a pane that outruns that for the client and the engine continuing it at once (the copies
+  in the gap are lost, and so is output in about the second after such a print, queued behind what
+  tmux still held; the pane itself is not held back while a browser's own client is attached);
+  64 panes and 1 MiB of base64 in progress per terminal.
+
+tmux itself still forwards, stores and answers nothing. On tmux before 3.3 (Ubuntu 22.04 and
+AlmaLinux 9 ship 3.2a) DCS passthrough is always on, so a program that wraps its OSC 52 in `ESC P
+tmux; ... ESC \` (as some do when they see `$TMUX`) reaches the frame through tmux too, a set and a
+query alike, and only the clients attached to that terminal (measured: the wrapped set and query
+reached the client of that session, not one attached to another session, and tmux kept no paste
+buffer). The engine does not take the wrapped form, so such a copy arrives once, and the frame never
+answers the query. From 3.3 (Debian 12's 3.3a, 3.5a) `allow-passthrough` is off by default and Lem
+leaves it off. The residual pastejack: text a hostile program on an allowed machine put there is pasted into a terminal on
 another machine. A paste into a Lem terminal is inert as an escape (ESC removed, the bracket
 kept), but a multi-line paste still runs each line at a shell prompt: multi-line paste
 confirmation, LATER until now, is recommended next.

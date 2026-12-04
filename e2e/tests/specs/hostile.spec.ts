@@ -397,31 +397,74 @@ test('O-21: a document the app isolates with a CSP sandbox is never attributed: 
 });
 
 // Program copy through the real engine and tmux (ADR-0003 §7 "Program
-// copy"): tmux keeps set-clipboard off, since with it on tmux answers any
-// pane's OSC 52 query from its paste buffer (what another terminal copied).
-// So a program's copy inside tmux goes nowhere: the dashboard does not ask,
-// nothing is written; and a query in the terminal gets no answer.
-test('[secure] program copy: inside the real tmux an OSC 52 neither writes the clipboard nor answers a query', async ({ page, context }) => {
+// copy"). tmux keeps set-clipboard off, since with it on tmux answers any
+// pane's OSC 52 query from its paste buffer (what another terminal copied);
+// the engine carries a program's plain OSC 52 set out of tmux itself (a
+// control-mode client of that terminal's session), to that terminal's
+// attachments only. So the copy reaches the frame, which writes nothing and
+// the dashboard asks; a query gets no answer from anything; and once the
+// user allows the machine, the copy that asked reaches the clipboard.
+interface Spy {
+  writes: { text: string; ok: boolean | null }[];
+  copies: string[];
+}
+const spied = (f: Frame) => f.evaluate(() => (window as unknown as { __spy: Spy }).__spy);
+
+test('[secure] program copy: a plain OSC 52 inside the real tmux reaches the clipboard once the machine is allowed, never before; a query is never answered', async ({ page, context, browserName }) => {
   await context.addInitScript(() => {
-    const w = window as unknown as { __writes: string[] };
-    w.__writes = [];
+    const w = window as unknown as { __spy: Spy };
+    w.__spy = { writes: [], copies: [] };
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      w.__spy.copies.push(data);
+      set.call(this, type, data);
+    };
     const clip = navigator.clipboard as Clipboard | undefined;
     if (clip === undefined) return;
     const write = clip.writeText.bind(clip);
     clip.writeText = (t: string) => {
-      w.__writes.push(t);
-      return write(t);
+      const rec: { text: string; ok: boolean | null } = { text: t, ok: null };
+      w.__spy.writes.push(rec);
+      return write(t).then(
+        () => {
+          rec.ok = true;
+        },
+        (e: unknown) => {
+          rec.ok = false;
+          throw e;
+        },
+      );
     };
   });
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
   const f = await resourceFrame(page, t);
-  await typeIn(page, f, `printf '\\033]52;c;%s\\007' "$(printf %s first-copy | base64)"; echo one-$((40+2))\r`, 'one-42');
-  await page.waitForTimeout(1000);
-  await expect(page.getByTestId('copy-ask'), `${SECURE} a program's copy left tmux`).toBeHidden();
-  expect(await f.evaluate(() => (window as unknown as { __writes: string[] }).__writes), `${SECURE} a program wrote the clipboard through tmux`).toEqual([]);
+  const ask = page.getByTestId('copy-ask');
   // The query, raw so a reply is read as it comes; whatever came back within
   // 2 s, as base64, between the brackets.
   await typeIn(page, f, `stty raw -echo; printf '\\033]52;c;?\\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\\n'); stty sane; echo "q[$r]-$((1+1))"\r`, /q\[[A-Za-z0-9+/=]*\]-2/);
-  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.xterm-rows').innerText())?.[1], `${SECURE} tmux answered an OSC 52 query`).toBe('');
+  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.xterm-rows').innerText())?.[1], `${SECURE} an OSC 52 query was answered`).toBe('');
+  await expect(ask, `${SECURE} a query was taken for a copy`).toBeHidden();
+  // A plain set: it reaches the frame (the dashboard asks), and nothing is
+  // written while the machine is not allowed.
+  await typeIn(page, f, `printf '\\033]52;c;%s\\007' "$(printf %s first-copy | base64)"; echo one-$((40+2))\r`, 'one-42');
+  await expect(ask, "the engine did not carry the program's copy out of tmux").toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await spied(f)).writes, `${SECURE} a program wrote the clipboard with the machine not allowed`).toEqual([]);
+  // Allowed: the copy that asked is written (or, where the browser refuses
+  // a write outside a gesture, offered; the tap writes it).
+  await ask.getByRole('button', { name: 'Allow for this machine' }).click();
+  await expect(ask).toBeHidden();
+  await expect.poll(async () => (await spied(f)).writes.find((w) => w.text === 'first-copy')?.ok ?? null).not.toBeNull();
+  if ((await spied(f)).writes.find((w) => w.text === 'first-copy')?.ok !== true) {
+    const offer = f.locator('.lem-copy-offer');
+    await expect(offer).toBeVisible();
+    await offer.getByRole('button', { name: 'Copy' }).click();
+    await expect.poll(async () => (await spied(f)).copies.at(-1)).toBe('first-copy');
+  }
+  if (browserName === 'chromium') {
+    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('first-copy');
+  }
 });

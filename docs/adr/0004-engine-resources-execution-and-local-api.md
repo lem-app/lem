@@ -521,6 +521,16 @@ at), an IME's commit or a phone keyboard's text, dropped where xterm hands input
 xterm's own replies (ESC first) still going. An engine without it (v0.1.4 and older) ignores the
 tag and never advertises it.
 
+**Program copy (2026-12-04; ADR-0003 §7 "How a copy leaves tmux").** tmux keeps `set-clipboard off`,
+so it drops a program's OSC 52. While a terminal has at least one attachment, the provider
+(`TerminalCopies`) runs one tmux control-mode client on its session, `tmux -N -u -S <sock> -C
+attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, and takes OSC 52 sets (never a query)
+from the panes' raw output (`%output`); the Manager puts each into that terminal's attachments'
+output (tag 1) as `ESC ] 52 ; c ; <base64> BEL`, between sequences, four a second at most, and
+keeps none. The client is not an attachment: it is not counted against the 8, and it ends with the
+last attachment, at stop and when the engine stops (its stdin closes). No wire change: the frame
+already takes an OSC 52 under its rules, and an older engine simply sends none.
+
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 
 ### 4.2 App upstream resolution (ALPHA, `loopback`)

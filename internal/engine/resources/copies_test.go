@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package resources
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+)
+
+func b64s(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// osc is what the frame receives for a copy of text: the engine's own
+// OSC 52, with the ESC byte (a typed command's echo has only "\033").
+func osc(text string) string { return "\x1b]52;c;" + b64s(text) + "\x07" }
+
+// printfSet is a shell command writing a plain OSC 52 set of text, then a
+// marker the shell computes (so the echo of the command is not it).
+func printfSet(text, mark string) string {
+	return `printf '\033]52;c;%s\007' ` + b64s(text) + `; echo ` + mark + `-$((40+2))` + "\r"
+}
+
+func copiedCounter(e *env) func(id string) int {
+	var mu sync.Mutex
+	n := map[string]int{}
+	e.m.hooks.copied = func(id string) { mu.Lock(); n[id]++; mu.Unlock() }
+	return func(id string) int { mu.Lock(); defer mu.Unlock(); return n[id] }
+}
+
+func waitWatch(t *testing.T, e *env, id string, n int) {
+	t.Helper()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.ControlClients(t, "lem-"+id) == n }) {
+		t.Fatalf("control clients of %s: %d, want %d", id, e.srv.ControlClients(t, "lem-"+id), n)
+	}
+	if n > 0 {
+		time.Sleep(300 * time.Millisecond) // its %session-changed read
+	}
+}
+
+// SECURE: a program's plain OSC 52 set in a terminal reaches that
+// terminal's attachment, as an OSC 52 in its output, and no other
+// terminal's; a query is never forwarded and never answered; a copy made
+// while nobody is attached is gone, not kept for the next attachment; and
+// after an engine restart (the tmux server lives on) copies flow again
+// through one new client, the old one gone.
+func TestTerminalProgramCopy(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	b := e.createTerminal("b")
+	sa, _ := e.attach(a)
+	sb, _ := e.attach(b)
+	defer sb.Close()
+	outA, outB := collect(sa), collect(sb)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	waitWatch(t, e, b, 1)
+
+	if _, err := sa.Write([]byte(printfSet("copied in a", "one"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA.has(osc("copied in a")) }) {
+		t.Fatal("the program's copy did not reach its terminal's attachment")
+	}
+	if !outA.has("one-42") {
+		t.Fatal("no marker")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if outB.has(b64s("copied in a")) {
+		t.Fatal("SECURE: terminal A's copy reached terminal B's attachment")
+	}
+
+	// A query: nothing forwarded, nothing answered (raw, so a reply is read
+	// as it comes; whatever came back within 2 s, as base64).
+	cmd := `stty raw -echo; printf '\033]52;c;?\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\n'); stty sane; echo "q[$r]-$((1+1))"` + "\r"
+	if _, err := sa.Write([]byte(cmd)); err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`q\[([A-Za-z0-9+/=]*)\]-2`)
+	var reply string
+	if !tmuxtest.Eventually(8*time.Second, func() bool {
+		outA.mu.Lock()
+		defer outA.mu.Unlock()
+		m := re.FindStringSubmatch(outA.buf.String())
+		if m != nil {
+			reply = m[1]
+		}
+		return m != nil
+	}) {
+		t.Fatal("the query never finished")
+	}
+	if reply != "" {
+		t.Fatalf("SECURE: the pane's OSC 52 query was answered: %q", reply)
+	}
+	if outA.has("\x1b]52;c;?") {
+		t.Fatal("SECURE: a query was forwarded to the attachment")
+	}
+
+	// Nobody attached: the watch ends with the last attachment, and a copy
+	// made meanwhile reaches no later one.
+	before := copied(a)
+	_ = sa.Close()
+	waitClients(t, e, a, 0, 3*time.Second)
+	waitWatch(t, e, a, 0)
+	e.srv.Must(t, "send-keys", "-t", "=lem-"+a+":", strings.TrimSuffix(printfSet("while nobody watched", "two"), "\r"), "Enter")
+	time.Sleep(time.Second)
+	sa2, _ := e.attach(a)
+	outA2 := collect(sa2)
+	waitWatch(t, e, a, 1)
+	if _, err := sa2.Write([]byte("echo back-$((1+1))\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA2.has("back-2") }) {
+		t.Fatal("no output after re-attaching")
+	}
+	// (The screen tmux redraws on attach shows the typed command, base64
+	// included, so the check is for the sequence itself.)
+	if outA2.has(osc("while nobody watched")) {
+		t.Fatal("SECURE: a copy made while nobody was attached reached a later attachment")
+	}
+	if n := copied(a); n != before {
+		t.Fatalf("SECURE: a copy made while nobody was attached was handed on (%d copies, want %d)", n, before)
+	}
+
+	// Engine restart: the old watches end with the old Manager, the new
+	// one watches again on attach.
+	_ = sa2.Close()
+	e.restart()
+	waitWatch(t, e, a, 0)
+	waitWatch(t, e, b, 0)
+	copied = copiedCounter(e)
+	sa3, _ := e.attach(a)
+	defer sa3.Close()
+	outA3 := collect(sa3)
+	waitWatch(t, e, a, 1)
+	if _, err := sa3.Write([]byte(printfSet("after restart", "three"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA3.has(osc("after restart")) }) {
+		t.Fatal("no copy after an engine restart")
+	}
+	if copied(a) != 1 {
+		t.Fatalf("copied %d times", copied(a))
+	}
+
+	// terminal.stop ends the watch with the attachments.
+	if o := e.op("stop", resource.OpTerminalStop, trm(a), `{}`); o.State != resource.OpSucceeded {
+		t.Fatalf("stop: %+v", o)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.m.CopyWatches() == 0 }) {
+		t.Fatalf("watches left after stop: %d", e.m.CopyWatches())
+	}
+}
+
+// Every attachment of the terminal gets the copy; and a pane copying in a
+// burst is held to CopyBurst copies (then CopyRate a second).
+func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	s1, _ := e.attach(a)
+	defer s1.Close()
+	s2, _ := e.attach(a)
+	defer s2.Close()
+	o1, o2 := collect(s1), collect(s2)
+	waitClients(t, e, a, 2, 3*time.Second)
+	waitWatch(t, e, a, 1) // one watch for both
+	if _, err := s1.Write([]byte(printfSet("to both", "one"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return o1.has(osc("to both")) && o2.has(osc("to both")) }) {
+		t.Fatal("the copy did not reach both attachments")
+	}
+	before := copied(a)
+	if _, err := s1.Write([]byte(`i=0; while [ $i -lt 40 ]; do printf '\033]52;c;%s\007' QUFB; i=$((i+1)); done; echo burst-$((1+1))` + "\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return o1.has("burst-2") }) {
+		t.Fatal("no burst marker")
+	}
+	time.Sleep(time.Second)
+	n := copied(a) - before
+	o1.mu.Lock()
+	inOut := strings.Count(o1.buf.String(), "\x1b]52;c;QUFB\x07")
+	o1.mu.Unlock()
+	// The loop takes well under a second: at most the burst and what the
+	// rate refills meanwhile.
+	if n < 1 || n > CopyBurst+CopyRate || inOut != n {
+		t.Fatalf("SECURE: a burst of 40 copies handed on %d (in the output %d), want 1 to %d", n, inOut, CopyBurst+CopyRate)
+	}
+}
+
+// tail reads a stream, keeping only its last bytes, and notes whether
+// each wanted string has gone by.
+type tail struct {
+	mu    sync.Mutex
+	last  []byte
+	n     int64
+	found map[string]bool
+}
+
+func watchTail(r io.Reader, want ...string) *tail {
+	t := &tail{found: map[string]bool{}}
+	for _, w := range want {
+		t.found[w] = false
+	}
+	go func() {
+		b := make([]byte, 64<<10)
+		for {
+			k, err := r.Read(b)
+			t.mu.Lock()
+			t.n += int64(k)
+			t.last = append(t.last, b[:k]...)
+			for w := range t.found {
+				if bytes.Contains(t.last, []byte(w)) {
+					t.found[w] = true
+				}
+			}
+			if len(t.last) > 4096 {
+				t.last = append(t.last[:0], t.last[len(t.last)-4096:]...)
+			}
+			t.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return t
+}
+
+func (t *tail) has(w string) bool { t.mu.Lock(); defer t.mu.Unlock(); return t.found[w] }
+
+// A pane printing fast is not held back by the watch, whose reads are
+// rate-limited (tmux pauses the pane for the watch's client instead, and
+// the watch continues it); copies flow again after the flood. Output in
+// about the second after a flood that outran the watch is queued behind
+// what tmux still holds for it and discarded with it, so the copy comes 2 s
+// after the flood, with output between.
+func TestTerminalProgramCopyUnderFlood(t *testing.T) {
+	e := newEnv(t)
+	a := e.createTerminal("a")
+	s, _ := e.attach(a)
+	defer s.Close()
+	out := watchTail(s, "flood-42", "after-42", osc("after the flood"))
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	const size = 60 << 20
+	t0 := time.Now()
+	if _, err := s.Write([]byte(`yes 0123456789012345678901234567890123456789012345678901234567890123456789 | head -c ` +
+		strconv.Itoa(size) + `; echo flood-$((40+2))` + "\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(60*time.Second, func() bool { return out.has("flood-42") }) {
+		t.Fatalf("the flood did not finish in 60 s (%d bytes read)", out.n)
+	}
+	el := time.Since(t0)
+	t.Logf("%d MB printed in %v with the watch", size>>20, el.Round(time.Millisecond))
+	if _, err := s.Write([]byte(`sleep 1; echo settle; sleep 1; ` + strings.TrimSuffix(printfSet("after the flood", "after"), "\r") + "\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("after-42") && out.has(osc("after the flood")) }) {
+		t.Fatal("no copy after the flood (a paused pane not continued?)")
+	}
+	if el > 45*time.Second {
+		t.Fatalf("the watched flood took %v", el)
+	}
+}

@@ -133,11 +133,15 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 		_ = s.Close()
 		return nil, resource.NotFound()
 	}
+	// Program copy: this attachment, admitted and registered, now takes
+	// the terminal's copies (copies.go); it stops as it closes.
+	m.addCopySink(ref.ID, s)
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
+		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
 	}()

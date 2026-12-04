@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package resources
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
+	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+)
+
+// Program copy (ADR-0003 §7, the engine's part). While a terminal has at
+// least one admitted attachment, the provider watches its panes for OSC 52
+// sets (provider.TerminalCopies: tmux's control mode); each set is handed
+// to that terminal's open attachments and to nothing else, as an OSC 52 in
+// its output (attach.Stream.Copy), where the frame's own rules decide
+// whether anything is written. With no attachment there is no watch, so a
+// copy made then goes nowhere: nothing is kept for later.
+const (
+	// CopyRate and CopyBurst bound the copies handed on per terminal: a
+	// token bucket of CopyBurst, refilled at CopyRate a second. The frame
+	// writes at most one every 250 ms; a pane that copies faster only
+	// loses copies, and never fills the live stream (each copy is at most
+	// osc52.MaxPayload bytes, so at most about 550 KB a second).
+	CopyRate  = 4
+	CopyBurst = 4
+
+	// copyRetry and copyRetryMax: a watch that ends while attachments
+	// remain (the session was switched away, tmux restarted) is started
+	// again after copyRetry, doubling to copyRetryMax.
+	copyRetry    = 2 * time.Second
+	copyRetryMax = 30 * time.Second
+)
+
+// copyWatch is one terminal's watch and the attachments it hands to.
+type copyWatch struct {
+	sinks  map[*attach.Stream]struct{}
+	cancel context.CancelFunc
+	tokens float64
+	last   time.Time
+}
+
+// addCopySink adds an admitted, registered attachment of terminal id, and
+// starts the terminal's watch if it is the first.
+func (m *Manager) addCopySink(id string, s *attach.Stream) {
+	tc, ok := m.terminals.(provider.TerminalCopies)
+	if !ok {
+		return
+	}
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	if m.cpClosed {
+		return
+	}
+	if w := m.copies[id]; w != nil {
+		w.sinks[s] = struct{}{}
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &copyWatch{sinks: map[*attach.Stream]struct{}{s: {}}, cancel: cancel, tokens: CopyBurst}
+	m.copies[id] = w
+	m.cpWG.Add(1)
+	go func() {
+		defer m.cpWG.Done()
+		m.runCopyWatch(ctx, tc, id, w)
+	}()
+}
+
+// removeCopySink removes an attachment; the last one ends the watch.
+func (m *Manager) removeCopySink(id string, s *attach.Stream) {
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	w := m.copies[id]
+	if w == nil {
+		return
+	}
+	delete(w.sinks, s)
+	if len(w.sinks) == 0 {
+		w.cancel()
+		delete(m.copies, id)
+	}
+}
+
+func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch) {
+	wait := copyRetry
+	for {
+		t0 := time.Now()
+		err := tc.WatchCopies(ctx, id, func(b64 []byte) { m.deliverCopy(id, w, b64) })
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(t0) > copyRetryMax {
+			wait = copyRetry
+		}
+		log.Printf("resources: program copy watch on %s ended: %v; again in %v", id, err, wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, copyRetryMax)
+	}
+}
+
+// deliverCopy hands one set to the terminal's attachments, within the
+// terminal's rate. It runs on the watch's goroutine and never blocks on an
+// attachment (Copy only appends to what the attachment's reader reads).
+func (m *Manager) deliverCopy(id string, w *copyWatch, b64 []byte) {
+	if _, ok := osc52.Text(b64); !ok {
+		return
+	}
+	now := time.Now()
+	m.cpMu.Lock()
+	if m.copies[id] != w {
+		m.cpMu.Unlock()
+		return
+	}
+	if !w.last.IsZero() {
+		w.tokens = min(CopyBurst, w.tokens+now.Sub(w.last).Seconds()*CopyRate)
+	}
+	w.last = now
+	if w.tokens < 1 {
+		m.cpMu.Unlock()
+		return
+	}
+	w.tokens--
+	sinks := make([]*attach.Stream, 0, len(w.sinks))
+	for s := range w.sinks {
+		sinks = append(sinks, s)
+	}
+	m.cpMu.Unlock()
+	seq := osc52.Set(b64)
+	for _, s := range sinks {
+		s.Copy(seq)
+	}
+	if m.hooks.copied != nil {
+		m.hooks.copied(id)
+	}
+}
+
+// closeCopies ends every watch (Close) and waits, bounded, for them.
+func (m *Manager) closeCopies(d time.Duration) {
+	m.cpMu.Lock()
+	m.cpClosed = true
+	for id, w := range m.copies {
+		w.cancel()
+		delete(m.copies, id)
+	}
+	m.cpMu.Unlock()
+	done := make(chan struct{})
+	go func() { m.cpWG.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Printf("resources: closing with a program copy watch still ending after %v", d)
+	}
+}
+
+// CopyWatches is the number of terminals being watched for copies.
+func (m *Manager) CopyWatches() int {
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	return len(m.copies)
+}

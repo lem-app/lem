@@ -158,17 +158,32 @@ func (s *Server) Must(t testing.TB, args ...string) string {
 	return out
 }
 
-// Clients is the number of attached clients of a session.
+// Clients is the number of attached clients of a session that are not in
+// control mode: the attach clients of browser attachments. The engine's
+// own program-copy client (control mode) is ControlClients.
 func (s *Server) Clients(t testing.TB, session string) int {
 	t.Helper()
-	out, err := s.Run("list-clients", "-t", "="+session, "-F", "#{client_name}")
-	if err != nil {
+	return s.clients(session, "0")
+}
+
+// ControlClients is the number of control-mode clients of a session.
+func (s *Server) ControlClients(t testing.TB, session string) int {
+	t.Helper()
+	return s.clients(session, "1")
+}
+
+func (s *Server) clients(session, control string) int {
+	out, err := s.Run("list-clients", "-t", "="+session, "-F", "#{client_control_mode}")
+	if err != nil || out == "" {
 		return 0
 	}
-	if out == "" {
-		return 0
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		if l == control {
+			n++
+		}
 	}
-	return len(strings.Split(out, "\n"))
+	return n
 }
 
 // ServerProcesses counts tmux server processes whose argv names sock.

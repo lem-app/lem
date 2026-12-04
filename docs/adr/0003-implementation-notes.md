@@ -98,7 +98,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   for an ESC-prefixed Shift+Enter (its #4751). Ctrl+Enter stays CR. xterm's kitty keyboard
   protocol (`vtExtensions.kittyKeyboard`) is on its 6.1 betas only; tmux does not relay it anyway.
   `terminal.spec.ts` checks the bytes of each Enter at the fake host.
-- **Program copy (OSC 52) never reached the browser** (2026-12-04). Lem's tmux runs with
+- **Program copy (OSC 52) never reached the browser** (2026-12-04; fixed the same day by the
+  engine, next finding). Lem's tmux runs with
   `set-clipboard` off, which drops a pane's OSC 52, and the frame had no handler either. herdr
   (copy-on-select and mouse capture on by default) writes a plain OSC 52 and shows "copied to
   clipboard", so a drag in herdr looked like a copy and copied nothing. Measured in containers on
@@ -119,15 +120,91 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     passed with it on (again only to that session's client, no buffer).
 
   So `set-clipboard` stays off on every version (ADR-0003 §7). A program that wraps its copy
-  reaches the frame on 3.2a, under the frame's and dashboard's rules; otherwise those rules wait
-  for the engine to carry a copy out of tmux another way (`allow-passthrough on` from 3.3 is one
-  such way, for programs that wrap: no buffer, no answer, that terminal's clients only; not
-  turned on, the owner's decision). Option-drag on a Mac is not
+  reaches the frame on 3.2a, under the frame's and dashboard's rules; a plain one now reaches it
+  through the engine (next finding). `allow-passthrough on` from 3.3 would carry only programs
+  that wrap; it stays off. Option-drag on a Mac is not
   broken: with `macOptionClickForcesSelection`, xterm 5.5.0 makes it a line selection (not a
-  block) and sends no mouse reports while it lasts; `copy.spec.ts` checks it, and it is the way
-  to copy over herdr today (or `mouse_capture = false` in herdr). Browsers: Chromium writes when
+  block) and sends no mouse reports while it lasts; `copy.spec.ts` checks it. Browsers: Chromium
+  writes when
   the document has focus; Firefox wants transient activation (keydown or mousedown, about 5 s);
   WebKit wants a gesture. A refused write shows a Copy button in the frame.
+- **Program copy through the engine** (2026-12-04, ADR-0003 §7 "How a copy leaves tmux"). The
+  engine reads the panes' raw output itself and forwards only OSC 52 sets, so tmux never stores or
+  answers anything. Two ways to see a pane's raw output were measured, in containers on tmux 3.2a
+  (Ubuntu 22.04 and AlmaLinux 9), 3.3a (Debian 12) and 3.5a (Debian 13), with Lem's `tmux.conf`,
+  by a probe driving the server (a Go program; an ordinary client in a PTY where one matters):
+  `pipe-pane -O` and a control-mode client (`tmux -C attach-session`, `%output`).
+  - *Verbatim, every version, both ways:* with `set-clipboard off` each carried the pane's bytes
+    unchanged: an OSC 52 set ended by BEL and by ST, a query, a DCS-wrapped set, a set written in
+    two parts 300 ms apart, a 140 KB set, and UTF-8 U+009D/U+009C. tmux kept no paste buffer.
+  - *Panes (control mode), every version:* `%output` came for the initial pane, a split, a window
+    not shown, and a pane made after the client attached (pane IDs are not reused), and for a
+    window linked in from another session (which the session then shows anyway); never for a pane
+    of another session.
+  - *Size:* with an ordinary client at 100x30, a control client (with `ignore-size` or without)
+    left the window 100x30. The engine passes `ignore-size` all the same.
+  - *Lifecycle, every version:* the client is gone 3 to 5 ms after its stdin closes (the engine
+    ending it), and 4 to 7 ms after the process holding its pipes is killed (an engine crash or
+    restart: no stray process, nothing for a later engine to clean up; the tmux server lives on and
+    a new engine starts its own client at the next attach). An ordinary client detaching does not
+    touch it. `switch-client -c <it> -t <other>`, which any process with the socket can run, moves
+    it and tmux says so (`%session-changed $1 <other>`): the engine then ends it, so another
+    session's copies never reach this terminal (`TestWatchCopiesSwitchedAway`). `detach-client -s`
+    and `kill-session` end it with `%exit`; an absent session gives `%error` and an exit.
+  - *pipe-pane:* one pipe per pane, and a second `pipe-pane` closes the first: a user's own
+    logging pipe would end the engine's and the engine's theirs (`-o` toggles an open pipe off).
+  - *Heavy output* (100 MB printed in a pane, an ordinary client attached and read; ms, and the
+    server's peak RSS where it grows):
+
+    | | 3.2a Ubuntu | 3.2a Alma | 3.3a | 3.5a |
+    |---|---|---|---|---|
+    | nothing else | 3186 | 3364 | 3351 | 3504 |
+    | control client, read at once | 11052 | 11120 | 10985 | 9367 |
+    | control client, read at 2 MiB/s (`pause-after=1`, continued) | 4089 | 4076 | 4182 | 3933 |
+    | control client never read, `pause-after=1` | 3233, 40 MB | 3353, 40 MB | 3400, 40 MB | 3580, 51 MB |
+    | control client never read, no `pause-after` | 3471, 137 MB | 3477, 136 MB | 3398, 141 MB | 3722, 148 MB |
+    | `pipe-pane -O` to `cat >/dev/null` | 3519 | 3506 | 3510 | 3650 |
+    | `pipe-pane -O` to a reader that never reads | 3468, 114 MB | 3418, 114 MB | 3486, 114 MB | 3565, 119 MB |
+
+    With colour (lines of SGR runs, 100 MB): nothing else 8209, 8271, 8580, 8908 ms; read at once
+    16439, 16593, 16844, 15494; read at 2 MiB/s 9394, 9670, 9953, 10253. tmux escapes each byte it
+    sends a control client with one `printf` on its one thread (`control_append_data`, the same in
+    all three versions), so reading as fast as tmux writes costs 2 to 3.4 times the print, and
+    every other pane on the server shares that thread; at 2 MiB/s it costs 1.12 to 1.28 (1.14 to
+    1.17 with colour), and the server's peak RSS during such a print is 65 to 76 MB (9 to 13
+    without): it holds up to 1 s of the pane's output for the client before pausing it, each time
+    it is continued. Without `pause-after` it holds all of it (up to 300 s, then drops the client);
+    a `pipe-pane` reader that stops reading makes tmux hold all of it, without bound. tmux checks
+    the age when a pane writes and as it sends what it holds (`control_check_age`): after a print
+    that outran the client, it still holds up to 1 s of it, queued before anything the pane writes
+    next, and once the oldest is 1 s old the pane is paused and all of it discarded. So output in
+    about the second after such a print is lost to the engine, a copy in it included; later output
+    is not (`TestTerminalProgramCopyUnderFlood`).
+  - *tmux's flow control:* with only control clients attached and all of them behind, tmux stops
+    reading the pane (`server_client_check_pane_buffer`, the same in all three versions): the
+    program blocks, and `pause-after` never fires as no new output arrives (3.2a, no ordinary
+    client, the reader stalled 3 s: the pane held, then 355 MB delivered when reading resumed, no
+    `%pause`; on 3.3a and 3.5a the same run happened to pause first). With an ordinary client
+    attached it never stops. So the engine runs its client only while at least one browser
+    attachment is open, whose own client is attached: only around an attach or a detach is it
+    alone, and then it is reading.
+  - *Choice: control mode.* It needs no helper process, no shell command line and no fifo or socket
+    that another process could write fake copies into; its argv is fixed; it collides with no
+    `pipe-pane` of the user's; it covers every pane and window of the session, made before or after,
+    with no hooks; it ends with the engine; and with `pause-after` what tmux holds for it is bounded
+    (about 1 s of output). Its cost is the per-byte escape, bounded by the 2 MiB/s read.
+
+  The engine's side: `osc52.Scanner` (a state machine per pane, following tmux's `input.c` on what
+  is an OSC: ESC leaves any string but a DCS, CAN and SUB abort; stricter where it differs; no
+  8-bit C1 forms, which tmux does not take either), `osc52.Extractor` (64 panes, the least recently
+  fed forgotten first, 1 MiB of base64 in progress across them, each set at most 136 536 bytes of
+  base64; a scanner outside a set holds nothing), `tmux.WatchCopies` (the client, its line reader:
+  a line longer than 64 KiB is read in pieces, never whole), the Manager's per-terminal watch and
+  delivery (`copies.go`: four a second, a burst of four; ended with the last attachment, at
+  `terminal.stop` and at Close), and `attach.Stream.Copy` (a VT state tracker over the attach
+  client's output, so a copy goes in between sequences; one copy held at most, for 1 s; none past
+  1 MiB of unread output). The frame is unchanged: it already took an OSC 52 under its rules, and
+  the wire is unchanged (the copy is an OSC 52 in the terminal's output, tag 1).
 - **The fit addon sizes the grid to its parent's computed box**, padding included under
   `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
   The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner

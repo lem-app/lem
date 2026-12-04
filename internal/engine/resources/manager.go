@@ -111,6 +111,12 @@ type Manager struct {
 	// closeWait bounds Close's wait for the attachments' releases.
 	closeWait time.Duration
 
+	// Program copy (copies.go): one watch per terminal with attachments.
+	cpMu     sync.Mutex
+	copies   map[string]*copyWatch
+	cpClosed bool
+	cpWG     sync.WaitGroup
+
 	jMu       sync.Mutex
 	seenOpens map[string]bool // permit|resource whose app.open admission is journalled
 
@@ -135,6 +141,7 @@ type hooks struct {
 	running          func(resource.OpKind) // called while an operation is active
 	afterAdmitApp    func()                // between admission and registration of an app stream
 	release          func()                // at the start of an attachment's release
+	copied           func(id string)       // after a program copy was handed to a terminal's attachments
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -189,6 +196,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		trans:     map[string]*http.Transport{},
 		gone:      map[string]bool{},
 		seenOpens: map[string]bool{},
+		copies:    map[string]*copyWatch{},
 		changes:   make(chan struct{}, 1),
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,
@@ -543,6 +551,7 @@ func (m *Manager) Close() {
 		go func() { defer wg.Done(); f() }()
 	}
 	wg.Wait()
+	m.closeCopies(m.closeWait)
 	// Bounded (owner's checks 2026-12-01, F8): an attach client that cannot
 	// be reaped must not keep a revoked engine from exiting. Every stream is
 	// closed and every client killed by now, and update refuses a release's
