@@ -14,9 +14,11 @@
 // Public License for more details.
 
 import type { ReactNode } from 'react';
+import { Collapsible } from '@/components/Collapsible';
 import { ResourceGrid } from '@/components/ResourceCard';
 import { Skeleton } from '@/components/ui/card';
 import type { InventoryEntry } from '@/lib/inventory';
+import { splitStopped } from '@/lib/resource-status';
 import { Empty } from './Section';
 
 /** Placeholder cards while the lists are first read. */
@@ -30,21 +32,36 @@ export function CardsLoading({ label, count = 3 }: { label: string; count?: numb
   );
 }
 
-/** Cards as the list named `label`, placeholders while `loading`, or `empty`. */
+/** Cards as the list named `label`, the stopped ones folded under it
+ * ("Stopped", the list "Stopped terminals") unless `fold` is false (a
+ * search: every match in sight); placeholders while `loading`, or `empty`. */
 export function ResourceList({
   label,
   entries,
   loading,
   empty,
   emptyAction,
+  fold = true,
 }: {
   label: 'Apps' | 'Terminals';
   entries: InventoryEntry[];
   loading: boolean;
   empty: ReactNode;
   emptyAction?: ReactNode;
+  fold?: boolean;
 }) {
-  if (entries.length > 0) return <ResourceGrid label={label} entries={entries} />;
+  if (entries.length > 0 && !fold) return <ResourceGrid label={label} entries={entries} />;
+  if (entries.length > 0) {
+    const { live, stopped } = splitStopped(entries);
+    return (
+      <div className="flex flex-col gap-3">
+        {live.length > 0 && <ResourceGrid label={label} entries={live} />}
+        <Collapsible fold="stopped" label="Stopped" count={stopped.length}>
+          <ResourceGrid label={`Stopped ${label.toLowerCase()}`} entries={stopped} />
+        </Collapsible>
+      </div>
+    );
+  }
   if (loading) return <CardsLoading label={label.toLowerCase()} />;
   return <Empty action={emptyAction}>{empty}</Empty>;
 }

@@ -143,8 +143,14 @@ test('screens: pages', async ({ page }) => {
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await page.reload();
-  await expect(page.getByText('old-laptop')).toBeVisible();
+  const removed = page.getByRole('button', { name: /^Removed/ });
+  await expect(removed).toHaveAttribute('aria-expanded', 'false');
   await shot(page, '08-machines-mixed');
+  await removed.click();
+  await expect(page.getByText('old-laptop')).toBeVisible();
+  await shot(page, '08c-machines-removed-open');
+  // Closed again: this browser keeps it, and the pages below start closed.
+  await removed.click();
   await page.unroute(`${D}/v1/machines`);
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 503, unavailable));
@@ -154,9 +160,30 @@ test('screens: pages', async ({ page }) => {
   await page.unroute(`${D}/v1/machines`);
 
   await page.reload();
+  // Two of its terminals stopped, which the fake host does not make.
+  await page.route(`${D}/v1/machines/m_alpha/resources`, async (r) => {
+    const body = (await (await r.fetch()).json()) as { resources: unknown[] };
+    const ended = (id: string, label: string, state: string) => ({
+      ref: { kind: 'terminal', id },
+      label,
+      created_at: Date.now() - 2 * day,
+      updated_at: Date.now() - 5 * min,
+      state,
+      attached: 0,
+    });
+    body.resources.push(ended('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TC', 'build', 'exited'), ended('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TD', 'logs', 'stopped'));
+    await jsonBody(r, 200, body);
+  });
   await go(page, '/machines/m_alpha');
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+  const stopped = page.getByRole('button', { name: /^Stopped/ });
+  await expect(stopped).toHaveAttribute('aria-expanded', 'false');
   await shot(page, '09-machine');
+  await stopped.click();
+  await expect(page.getByRole('list', { name: 'Stopped terminals' })).toBeVisible();
+  await shot(page, '09c-machine-stopped-open');
+  await stopped.click();
+  await page.unroute(`${D}/v1/machines/m_alpha/resources`);
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await go(page, '/machines/m_beta');

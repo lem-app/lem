@@ -15,9 +15,11 @@
 
 /**
  * What of the workspace this browser keeps: whether the resources rail is
- * shown, a preference of this device (a phone has no rail), per user; and
- * which machines' programs may copy to this device's clipboard
- * (program-copy.ts). Everything else about the workspace is the control plane's (GET and
+ * shown, a preference of this device (a phone has no rail), per user; which
+ * lists' folded parts are open (removed machines, stopped terminals and
+ * apps: components/Collapsible.tsx), likewise; and which machines'
+ * programs may copy to this device's clipboard (program-copy.ts).
+ * Everything else about the workspace is the control plane's (GET and
  * PUT /v1/workspace, runtime/workspace-sync.ts), the same on every device.
  * Removed at sign-out, and a sign-in removes every other user's.
  */
@@ -46,15 +48,46 @@ export function writeRail(storage: Storage | null, userId: string, shown: boolea
   }
 }
 
+/** The folded parts of lists: removed machines, stopped terminals and apps. */
+export type Fold = 'removed' | 'stopped';
+
+export const OPEN_KEY = 'lem.workspace.open.v1.';
+
+export const openKey = (userId: string, fold: Fold | ''): string => `${OPEN_KEY}${userId}.${fold}`;
+
+/** Whether the user opened the fold in this browser (closed unless so), or
+ * null where storage is refused. */
+export function readOpen(storage: Storage | null, userId: string, fold: Fold): boolean | null {
+  try {
+    return storage === null ? null : storage.getItem(openKey(userId, fold)) === 'open';
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps whether the fold is open, where storage allows. */
+export function writeOpen(storage: Storage | null, userId: string, fold: Fold, open: boolean): void {
+  try {
+    if (open) storage?.setItem(openKey(userId, fold), 'open');
+    else storage?.removeItem(openKey(userId, fold));
+  } catch {
+    // Not kept; this page still follows it.
+  }
+}
+
 /** Removes everything of the workspace this browser holds (any lem.workspace
- * key): every user's but `keep`'s rail preference and program-copy
- * decisions (program-copy.ts), all of it without. */
+ * key): every user's but `keep`'s rail preference, open folds and
+ * program-copy decisions (program-copy.ts), all of it without. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
   try {
     const gone: string[] = [];
     for (let i = 0; i < storage.length; i++) {
       const k = storage.key(i);
-      const kept = keep !== undefined && (k === railKey(keep) || k?.startsWith(copyKey(keep, '')) === true);
+      const kept =
+        keep !== undefined &&
+        (k === railKey(keep) ||
+          k?.startsWith(copyKey(keep, '')) === true ||
+          k?.startsWith(openKey(keep, '')) === true);
       if (k !== null && k.startsWith('lem.workspace') && !kept) gone.push(k);
     }
     for (const k of gone) storage.removeItem(k);

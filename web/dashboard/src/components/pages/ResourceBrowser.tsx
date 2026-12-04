@@ -16,8 +16,9 @@
 /**
  * The Apps and Terminals pages' body: every app (or terminal) on every
  * active machine as cards, a search field (name and machine) and a machine
- * filter. A machine whose list cannot be read is named above, never left
- * out silently.
+ * filter. The stopped ones are folded under "Stopped", except while a
+ * search is typed: then every match is shown, stopped or not. A machine
+ * whose list cannot be read is named above, never left out silently.
  */
 
 import { MagnifyingGlassIcon } from '@phosphor-icons/react';
@@ -127,6 +128,7 @@ export function ResourceBrowser({ kind }: { kind: 'apps' | 'terminals' }) {
           label={label}
           entries={shown}
           loading={inv.loading}
+          fold={q === ''}
           empty={kind === 'apps' ? 'No apps connected yet.' : 'No terminals yet.'}
         />
       )}

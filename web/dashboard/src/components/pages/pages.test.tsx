@@ -46,13 +46,16 @@ function show(
   });
 }
 
-const cards = (name: 'Apps' | 'Terminals') =>
+const cards = (name: 'Apps' | 'Terminals' | 'Stopped terminals') =>
   within(screen.getByRole('list', { name }))
     .getAllByRole('listitem')
     .map((li) => li.querySelector('h3')?.textContent);
 
 beforeEach(() => history.replaceState(null, '', '/'));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe('recentTerminals', () => {
   it('most recently attached first, never attached last, then the most recently changed; three', () => {
@@ -62,6 +65,15 @@ describe('recentTerminals', () => {
     });
     const out = recentTerminals([e('a', undefined, 9), e('b', 5, 1), e('c', 7, 1), e('d', undefined, 10)]);
     expect(out.map((x) => x.item.label)).toEqual(['c', 'b', 'd']);
+  });
+
+  it('the stopped ones after the others, however recent', () => {
+    const e = (id: string, last: number, state: 'running' | 'exited' = 'running') => ({
+      machine: ALPHA,
+      item: terminal(id, id, { last_attached_at: last, state }),
+    });
+    const out = recentTerminals([e('a', 9, 'exited'), e('b', 1), e('c', 8, 'exited'), e('d', 2)]);
+    expect(out.map((x) => x.item.label)).toEqual(['d', 'b', 'a']);
   });
 });
 
@@ -206,7 +218,7 @@ describe('a machine offline', () => {
     ],
     m_a: [terminal('t1', 'shell', { last_attached_at: 1 }), app('a1', 'Grafana', 3000)],
   };
-  const card = (name: 'Apps' | 'Terminals', label: string) => {
+  const card = (name: 'Apps' | 'Terminals' | 'Stopped terminals', label: string) => {
     const li = within(screen.getByRole('list', { name }))
       .getAllByRole('listitem')
       .find((x) => x.querySelector('h3')?.textContent === label);
@@ -217,14 +229,15 @@ describe('a machine offline', () => {
   it('a terminal says "machine offline" and what it last reported, grey, and cannot be resumed', async () => {
     show(<TerminalsPage />, [DOWN, ALPHA], lists);
     await screen.findByRole('list', { name: 'Terminals' });
-    expect(cards('Terminals')).toEqual(['shell', 'stale', 'gone']);
+    expect(cards('Terminals')).toEqual(['shell', 'stale']);
     const stale = card('Terminals', 'stale');
     expect(stale.textContent).toContain('machine offline');
     expect(stale.textContent).toContain('was running · last seen 2 d ago');
     expect(within(stale).queryByText('running')).toBeNull();
     expect(stale.querySelector('.bg-green-600')).toBeNull();
     expect(stale.querySelector('.animate-ping')).toBeNull();
-    expect(card('Terminals', 'gone').textContent).toContain('had exited');
+    fireEvent.click(screen.getByRole('button', { name: /^Stopped/ }));
+    expect(card('Stopped terminals', 'gone').textContent).toContain('had exited');
     const resume = within(stale).getByRole('button', { name: 'Resume stale' }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
     // Details stay one click away.
@@ -270,14 +283,84 @@ describe('Terminals', () => {
       m_b: [terminal('t3', 'logs')],
     });
     await screen.findByRole('list', { name: 'Terminals' });
-    expect(cards('Terminals')).toEqual(['shell', 'build', 'logs']);
+    expect(cards('Terminals')).toEqual(['shell', 'logs']);
     expect(screen.getByRole('button', { name: 'Resume shell' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Stopped/ }));
+    expect(cards('Stopped terminals')).toEqual(['build']);
     expect((screen.getByRole('button', { name: 'Resume build' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search terminals' }), {
       target: { value: 'log' },
     });
     expect(cards('Terminals')).toEqual(['logs']);
+    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
+  });
+
+  it('stopped ones folded, closed until opened; a failed one in sight; none: no fold', async () => {
+    show(<TerminalsPage />, [ALPHA], {
+      m_a: [
+        terminal('t1', 'shell'),
+        terminal('t2', 'build', { state: 'exited' }),
+        terminal('t3', 'boot', { state: 'starting' }),
+        terminal('t4', 'broke', { state: 'failed' }),
+        terminal('t5', 'old', { state: 'lost' }),
+      ],
+    });
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(cards('Terminals')).toEqual(['shell', 'boot', 'broke']);
+    const fold = screen.getByRole('button', { name: /^Stopped/ });
+    expect(fold.textContent).toBe('Stopped2');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('list', { name: 'Stopped terminals' })).toBeNull();
+    fireEvent.click(fold);
+    expect(cards('Stopped terminals')).toEqual(['build', 'old']);
+    cleanup();
+    show(<TerminalsPage />, [ALPHA], { m_a: [terminal('t1', 'shell')] });
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
+  });
+
+  it('every one stopped: only the fold', async () => {
+    show(<TerminalsPage />, [ALPHA], { m_a: [terminal('t2', 'build', { state: 'stopped' })] });
+    const fold = await screen.findByRole('button', { name: /^Stopped/ });
+    expect(screen.queryByRole('list', { name: 'Terminals' })).toBeNull();
+    expect(screen.queryByText('No terminals yet.')).toBeNull();
+    fireEvent.click(fold);
+    expect(cards('Stopped terminals')).toEqual(['build']);
+  });
+
+  it('while searching: every match in the list, stopped or not, no fold; cleared: folded', async () => {
+    show(<TerminalsPage />, [ALPHA], {
+      m_a: [
+        terminal('t1', 'shell'),
+        terminal('t2', 'build', { state: 'exited' }),
+        terminal('t3', 'build 2', { state: 'stopped' }),
+      ],
+    });
+    await screen.findByRole('list', { name: 'Terminals' });
+    const search = screen.getByRole('searchbox', { name: 'Search terminals' });
+    // Only stopped ones match: they are shown, never only the fold.
+    fireEvent.change(search, { target: { value: 'build' } });
+    expect(cards('Terminals')).toEqual(['build', 'build 2']);
+    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
+    fireEvent.change(search, { target: { value: 'alpha' } });
+    expect(cards('Terminals')).toEqual(['shell', 'build', 'build 2']);
+    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
+    fireEvent.change(search, { target: { value: ' ' } });
+    expect(cards('Terminals')).toEqual(['shell']);
+    expect(screen.getByRole('button', { name: /^Stopped/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('Apps: while searching, an app not connected is shown with the others', async () => {
+    show(<AppsPage />, [ALPHA], {
+      m_a: [app('a1', 'Grafana', 3000), app('a2', 'Grafana old', 3001, { published: false })],
+    });
+    await screen.findByRole('list', { name: 'Apps' });
+    expect(cards('Apps')).toEqual(['Grafana']);
+    expect(screen.getByRole('button', { name: /^Stopped/ })).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search apps' }), { target: { value: 'old' } });
+    expect(cards('Apps')).toEqual(['Grafana old']);
+    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
   });
 });

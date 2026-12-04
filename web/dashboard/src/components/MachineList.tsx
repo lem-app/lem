@@ -16,7 +16,9 @@
 import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { CommandBox, Eyebrow, MacNote, PageHeader } from '@/components/brand';
+import { Collapsible } from '@/components/Collapsible';
 import { MachineRows } from '@/components/MachineRows';
+import { Empty } from '@/components/pages/Section';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
@@ -92,7 +94,8 @@ export function AddFirstMachine() {
 }
 
 /** The machines, loading, or why they cannot be read; the first-machine
- * card when there is none. Shared by Home and Machines. */
+ * card when there is none. The removed ones are folded under "Removed".
+ * Shared by Home and Machines. */
 export function MachinesSection() {
   const inv = useInventory();
   const { machines } = inv;
@@ -114,7 +117,16 @@ export function MachinesSection() {
       </Alert>
     );
   if (machines.value.length === 0) return <AddFirstMachine />;
-  return <MachineRows machines={machines.value} />;
+  const live = machines.value.filter((m) => m.status !== 'revoked');
+  const removed = machines.value.filter((m) => m.status === 'revoked');
+  return (
+    <div className="flex flex-col gap-3">
+      {live.length > 0 ? <MachineRows machines={live} /> : <Empty>All your machines were removed.</Empty>}
+      <Collapsible fold="removed" label="Removed" count={removed.length}>
+        <MachineRows machines={removed} label="Removed machines" />
+      </Collapsible>
+    </div>
+  );
 }
 
 /** The Machines page (/machines). */
