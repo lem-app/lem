@@ -33,7 +33,7 @@ type Capability string
 
 const (
 	CapTermPersistent            Capability = "terminal.persistent"
-	CapTermSurvivesEngineRestart Capability = "terminal.survives_agent_restart"
+	CapTermSurvivesEngineRestart Capability = "terminal.survives_engine_restart"
 	CapTermViewOnly              Capability = "terminal.view_only" // false in the alpha (§6.4)
 	CapAppLoopback               Capability = "app.upstream.loopback"
 )

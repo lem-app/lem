@@ -96,7 +96,7 @@ var engineUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
-// engineControl is GET /v1/agent/control: ADR-0002 §7.1, ADR-0004 §9.
+// engineControl is GET /v1/engine/control: ADR-0002 §7.1, ADR-0004 §9.
 // Handshakes are limited per address (/64), per wider network (/24, /48)
 // and in all, so that sockets which never authenticate cannot pile up
 // (review control-live 1, S2).
@@ -200,7 +200,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	}
 	var msg []byte
 	if err == nil {
-		msg, err = protocol.AgentAuth{CPOrigin: h.cfg.PublicOrigin, MachineID: m.ID, KeyVersion: resp.KeyVersion,
+		msg, err = protocol.EngineAuth{CPOrigin: h.cfg.PublicOrigin, MachineID: m.ID, KeyVersion: resp.KeyVersion,
 			Challenge: challenge, ContinuityToken: tok}.Encode()
 	}
 	if err != nil || resp.KeyVersion != m.KeyVersion || !protocol.VerifyEd25519(m.PublicKey, msg, sig) {
@@ -394,9 +394,9 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	switch m := v.(type) {
 	case *wire.Heartbeat, *wire.ContinuityAck:
 	case *wire.Disconnect:
-		a.p.close(m.Code, "agent disconnected")
-	case *wire.AgentNotice:
-		slog.Warn("cp: agent notice", "machine", a.machineID, "code", m.Code, "value", m.Value)
+		a.p.close(m.Code, "engine disconnected")
+	case *wire.EngineNotice:
+		slog.Warn("cp: engine notice", "machine", a.machineID, "code", m.Code, "value", m.Value)
 	case *wire.InventorySnapshot:
 		h.intake(ctx, a, m)
 	case *wire.OperationResult:
@@ -409,7 +409,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.engineICE, MaxICEPerCID) {
 			c.browser.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
-	case *wire.AgentConnectionError:
+	case *wire.EngineConnectionError:
 		if c := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
 			// The reason stays in the audit; the browser gets the uniform code.
@@ -430,7 +430,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
 		}
 	default:
-		return false // a CP→agent type, or auth/hello again
+		return false // a CP→engine type, or auth/hello again
 	}
 	return true
 }

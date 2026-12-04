@@ -5,20 +5,20 @@
     {
       "id": "enrollment.start.request-ok",
       "name": "enrollment.start.request",
-      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"}}",
+      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"}}",
       "ok": true
     },
     {
       "id": "enrollment.start.request-unknown-member",
       "name": "enrollment.start.request",
-      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"x_unknown\":1}",
+      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "enrollment.start.request-missing-device_pub",
       "name": "enrollment.start.request",
-      "json": "{\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"}}",
+      "json": "{\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"}}",
       "ok": false
     },
     {
@@ -30,7 +30,7 @@
     {
       "id": "enrollment.start.request-case-folded-duplicate",
       "name": "enrollment.start.request",
-      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"Hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"}}",
+      "json": "{\"device_pub\":\"mSLJOKTsyC7PZ7-m1muvBzPmc4bI5Ch9CuzUYTAqz58\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"Hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"}}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
@@ -301,20 +301,20 @@
     {
       "id": "enrollment.lookup.response-ok",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
       "ok": true
     },
     {
       "id": "enrollment.lookup.response-unknown-member",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000,\"x_unknown\":1}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000,\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "enrollment.lookup.response-missing-enrollment_id",
       "name": "enrollment.lookup.response",
-      "json": "{\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
+      "json": "{\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
       "ok": false
     },
     {
@@ -326,32 +326,32 @@
     {
       "id": "enrollment.lookup.response-missing-key_fingerprint",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000}",
       "ok": false
     },
     {
       "id": "enrollment.lookup.response-missing-start_network",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"expires_at\":1795800610000}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"expires_at\":1795800610000}",
       "ok": false
     },
     {
       "id": "enrollment.lookup.response-missing-expires_at",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\"}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\"}",
       "ok": false
     },
     {
       "id": "enrollment.lookup.response-case-folded-duplicate",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000,\"Expires_at\":1795800610000}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"203.0.113.0/24\",\"expires_at\":1795800610000,\"Expires_at\":1795800610000}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
     {
       "id": "enrollment.lookup.response-ipv6",
       "name": "enrollment.lookup.response",
-      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"agent_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"2001:db8:1::/48\",\"expires_at\":1795800610000}",
+      "json": "{\"enrollment_id\":\"enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN\",\"hints\":{\"hostname\":\"build-box\",\"os\":\"linux\",\"engine_version\":\"0.1.0\"},\"key_fingerprint\":\"ABCD-EFGH-IJKL-MNOP-QRST\",\"start_network\":\"2001:db8:1::/48\",\"expires_at\":1795800610000}",
       "ok": true
     },
     {
@@ -627,9 +627,9 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
-      "id": "machine.list.response-agent-versions",
+      "id": "machine.list.response-engine-versions",
       "name": "machine.list.response",
-      "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"last_seen\":1795800010000,\"agent_version\":\"lem-0.1.3\"},{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"status\":\"active\",\"online\":false,\"key_version\":1,\"last_seen\":1795713610000,\"agent_version\":\"lem-dev\"}]}",
+      "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"last_seen\":1795800010000,\"engine_version\":\"lem-0.1.3\"},{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"status\":\"active\",\"online\":false,\"key_version\":1,\"last_seen\":1795713610000,\"engine_version\":\"lem-dev\"}]}",
       "ok": true
     },
     {
@@ -745,9 +745,9 @@
       "ok": true
     },
     {
-      "id": "me.response-latest-agent",
+      "id": "me.response-latest-engine",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"latest_agent_version\":\"v0.1.4\"}",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"latest_engine_version\":\"v0.1.4\"}",
       "ok": true
     },
     {
@@ -1164,44 +1164,44 @@
       "note": "a notice carries the seq an acknowledgement names"
     },
     {
-      "id": "latest-agent-lem-prefix",
+      "id": "latest-engine-lem-prefix",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"lem-0.1.4\"}",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_engine_version\":\"lem-0.1.4\"}",
       "ok": false,
       "note": "a release is named vX.Y.Z"
     },
     {
-      "id": "latest-agent-prerelease",
+      "id": "latest-engine-prerelease",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"v0.1.4-rc.1\"}",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_engine_version\":\"v0.1.4-rc.1\"}",
       "ok": false,
       "note": "a pre-release is never offered: lem update takes the latest release"
     },
     {
-      "id": "latest-agent-dev",
+      "id": "latest-engine-dev",
       "name": "me.response",
-      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_agent_version\":\"dev\"}",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"latest_engine_version\":\"dev\"}",
       "ok": false,
       "note": "a development build names no release: the member is absent"
     },
     {
-      "id": "agent-version-space",
+      "id": "engine-version-space",
       "name": "machine.list.response",
-      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"lem 0.1.3\"}]}",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"engine_version\":\"lem 0.1.3\"}]}",
       "ok": false,
       "note": "printable ASCII, no space"
     },
     {
-      "id": "agent-version-empty",
+      "id": "engine-version-empty",
       "name": "machine.list.response",
-      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"\"}]}",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"engine_version\":\"\"}]}",
       "ok": false,
       "note": "absent before a hello, never empty"
     },
     {
-      "id": "agent-version-65",
+      "id": "engine-version-65",
       "name": "machine.list.response",
-      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"agent_version\":\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}]}",
+      "json": "{\"machines\":[{\"machine_id\":\"m\",\"alias\":\"x\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"engine_version\":\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}]}",
       "ok": false,
       "note": "at most 64 bytes, as the hello"
     },

@@ -34,7 +34,7 @@ const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
 const SHELL = terminal('t_1', 'shell');
 const LOGS = terminal('t_2', 'logs');
 const WEB = app('a_1', 'web', 5173);
-const ALPHA = machine('m_1', 'alpha', { agent_version: 'lem-0.1.4' });
+const ALPHA = machine('m_1', 'alpha', { engine_version: 'lem-0.1.4' });
 
 /** A dialog for `request` on alpha (`m`), listing `items` until a rename ran, then `after`. */
 function setup(
@@ -175,7 +175,7 @@ describe('renaming a terminal', () => {
   });
 
   it('an engine known to be older cannot rename: what to run', async () => {
-    setup(renameShell, undefined, undefined, { ...ALPHA, agent_version: 'lem-0.1.3' });
+    setup(renameShell, undefined, undefined, { ...ALPHA, engine_version: 'lem-0.1.3' });
     const d = await screen.findByRole('dialog', { name: 'Rename terminal' });
     expect(
       await within(d).findByText('Renaming needs Lem Engine v0.1.4 or newer. Run lem update on alpha.'),
@@ -185,7 +185,7 @@ describe('renaming a terminal', () => {
   });
 
   it('an engine whose version cannot tell may try; its not_found says what it likely means', async () => {
-    setup(renameShell, undefined, undefined, { ...ALPHA, agent_version: 'lem-dev' });
+    setup(renameShell, undefined, undefined, { ...ALPHA, engine_version: 'lem-dev' });
     ran.mockResolvedValueOnce({
       ok: false,
       error: { code: 'not_found', message: 'not found', retryable: false },

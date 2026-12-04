@@ -183,7 +183,7 @@ func TestN13HostClockDoesNotAffectPermits(t *testing.T) {
 }
 
 // §7.3 regression: a re-anchor more than 30 s backwards is reported with
-// agent.notice{cp_clock_regression}, and fresh permits on the corrected
+// engine.notice{cp_clock_regression}, and fresh permits on the corrected
 // clock are accepted.
 func TestCPClockRegressionIsReportedAndFreshPermitsWork(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
@@ -193,7 +193,7 @@ func TestCPClockRegressionIsReportedAndFreshPermitsWork(t *testing.T) {
 	h.cp.mu.Unlock()
 	h.session().close(4000)
 	h.nextSession()
-	n := h.expect(func(v any) bool { _, ok := v.(*wire.AgentNotice); return ok }, "agent.notice").(*wire.AgentNotice)
+	n := h.expect(func(v any) bool { _, ok := v.(*wire.EngineNotice); return ok }, "engine.notice").(*wire.EngineNotice)
 	if n.Code != "cp_clock_regression" || n.Value < uint64((9*time.Minute).Milliseconds()) {
 		t.Fatalf("%+v", n)
 	}

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Package host is the transport and identity side of the long-lived
-// engine (`lem agent run`): the authenticated control channel to the
+// engine (`lem engine run`): the authenticated control channel to the
 // control plane (ADR-0002 §7, ADR-0004 §9), connection handling with the
 // permit and peer-binding order of ADR-0002 §9, leases and revocation
 // (§10), and the stream router that admits every stream against the
@@ -58,7 +58,7 @@ type Config struct {
 	EngineVersion string // printable ASCII, at most 64 bytes
 
 	Clock     protocol.Clock   // monotonic: leases and CP time; nil = protocol.SystemClock()
-	WallClock func() time.Time // agent_time only; nil = time.Now
+	WallClock func() time.Time // engine_time only; nil = time.Now
 	Logger    *log.Logger      // nil = log.Default()
 
 	// BackoffMin and BackoffMax bound the reconnect delay: 1 s doubling to

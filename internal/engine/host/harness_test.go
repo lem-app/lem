@@ -546,7 +546,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		return false
 	}
 	tok, _ := protocol.DecodeBase64URL(resp.ContinuityToken)
-	msg, _ := protocol.AgentAuth{
+	msg, _ := protocol.EngineAuth{
 		CPOrigin: cp.origin, MachineID: resp.MachineID, KeyVersion: resp.KeyVersion,
 		Challenge: [32]byte(challenge), ContinuityToken: tok,
 	}.Encode()
@@ -851,7 +851,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	return h
 }
 
-// start runs an engine from what is on disk, as `lem agent run` would.
+// start runs an engine from what is on disk, as `lem engine run` would.
 func (h *harness) start() {
 	t := h.t
 	enr, err := h.dir.LoadEnrollment()
@@ -1061,12 +1061,12 @@ func (h *harness) find(match func(any) bool, what string) any {
 	return nil
 }
 
-func (h *harness) expectConnError(cid string) *wire.AgentConnectionError {
+func (h *harness) expectConnError(cid string) *wire.EngineConnectionError {
 	h.t.Helper()
 	return h.find(func(v any) bool {
-		m, ok := v.(*wire.AgentConnectionError)
+		m, ok := v.(*wire.EngineConnectionError)
 		return ok && m.CID == cid
-	}, "connection.error for "+cid).(*wire.AgentConnectionError)
+	}, "connection.error for "+cid).(*wire.EngineConnectionError)
 }
 
 func (h *harness) expectClosed(cid string) *wire.ConnectionClosed {
@@ -1121,7 +1121,7 @@ func (h *harness) sent(cid string) []string {
 			if m.CID == cid {
 				out = append(out, "established")
 			}
-		case *wire.AgentConnectionError:
+		case *wire.EngineConnectionError:
 			if m.CID == cid {
 				out = append(out, "error:"+m.Reason)
 			}

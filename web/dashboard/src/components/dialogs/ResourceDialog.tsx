@@ -105,7 +105,7 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
 /** A terminal on an engine known to be older than touch scrollback needs
  * (lib/engine-features.ts): what to run. Nothing when it cannot tell. */
 function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
-  const need = newerEngineNeeded('touchScrollback', machine.agent_version);
+  const need = newerEngineNeeded('touchScrollback', machine.engine_version);
   if (need === null || machine.status === 'revoked') return null;
   return (
     <p className="text-xs text-muted-foreground" data-testid="engine-hint">

@@ -99,7 +99,7 @@ type Options struct {
 	Timing *live.Timing
 	// Version is the version lem-control was built as (its -X main.version:
 	// "0.1.4" for the release v0.1.4, "dev" otherwise). A release's version
-	// is me.response's latest_agent_version (LatestEngineVersion).
+	// is me.response's latest_engine_version (LatestEngineVersion).
 	Version string
 }
 

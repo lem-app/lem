@@ -287,7 +287,7 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 	other := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.11"))
 	octl := other.Connect(t, w.h)
 	octl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
-	octl.Send(&wire.AgentConnectionError{Envelope: cptest.Env(), CID: cr.CID, Code: "rejected", Reason: "binding"})
+	octl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: cr.CID, Code: "rejected", Reason: "binding"})
 	sig.Quiet(300 * time.Millisecond)
 	// The cid opens once.
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})

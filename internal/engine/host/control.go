@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	controlPath      = "/v1/agent/control"
+	controlPath      = "/v1/engine/control"
 	maxControlBytes  = protocol.MaxEnvelopeBytes // 256 KiB (ADR-0004 §9)
 	handshakeTimeout = 30 * time.Second
 	writeTimeout     = 10 * time.Second
@@ -163,7 +163,7 @@ func (c *ctrl) handshake() error {
 	a.mu.Lock()
 	enr := a.enr
 	a.mu.Unlock()
-	m, err := protocol.AgentAuth{
+	m, err := protocol.EngineAuth{
 		CPOrigin:        enr.CPOrigin,
 		MachineID:       enr.MachineID,
 		KeyVersion:      enr.KeyVersion,
@@ -260,7 +260,7 @@ func (c *ctrl) handshake() error {
 	})
 	if reg > 0 {
 		a.logf("control: control-plane clock regression of %v; reported", reg)
-		if err := c.send(&wire.AgentNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
+		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
 			return err
 		}
 	}

@@ -130,7 +130,7 @@ type Options struct {
 	Now func() time.Time
 	// OnSessionRevoked, if set, is called after a session is revoked.
 	OnSessionRevoked RevocationListener
-	// LatestEngineVersion is me.response's latest_agent_version: a release
+	// LatestEngineVersion is me.response's latest_engine_version: a release
 	// version vX.Y.Z, or "" for none (server.LatestEngineVersion).
 	LatestEngineVersion string
 }

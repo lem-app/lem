@@ -358,7 +358,7 @@ func encodeMessage(c messageCase) ([]byte, error) {
 	case "M_auth":
 		tok, err := hex.DecodeString(S("continuity_token"))
 		must(err)
-		msg = AgentAuth{
+		msg = EngineAuth{
 			CPOrigin: S("cp_origin"), MachineID: S("machine_id"), KeyVersion: U("key_version"),
 			Challenge: F("challenge"), ContinuityToken: tok,
 		}

@@ -137,7 +137,7 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 // sit in the corrected future and refuse every fresh permit as a replay, so
 // it is lowered to the new CP time; not-yet-pruned cache entries are kept.
 // SetSession returns the regression, or 0; the engine logs it and reports it
-// to the CP (wire agent.notice, code cp_clock_regression). What this trades
+// to the CP (wire engine.notice, code cp_clock_regression). What this trades
 // is stated in ADR-0002 §7.3: a permit used and pruned before the
 // regression can be accepted again until its exp + 30 s in corrected time,
 // which needs it delivered again over the control channel.

@@ -20,7 +20,7 @@
  *
  * A release version is X.Y.Z, or X.Y.Z-rc.N for a pre-release
  * (scripts/release/package.sh). The engine's hello says it as "lem-X.Y.Z",
- * the control plane's latest_agent_version as "vX.Y.Z". Anything else
+ * the control plane's latest_engine_version as "vX.Y.Z". Anything else
  * (lem-dev, a commit, empty, absent) does not parse, and a comparison with
  * it is "unknown", never "behind".
  */

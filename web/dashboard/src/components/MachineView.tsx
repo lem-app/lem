@@ -163,13 +163,13 @@ export function MachineView({ machineId }: { machineId: string }) {
   }, [listed, machine, lookedUp, reload]);
   const unknown = listed && machine === undefined && lookedUp;
   const present = !revoked && !unknown;
-  const latest = session.latest_agent_version;
+  const latest = session.latest_engine_version;
   const update =
     present &&
     machine !== undefined &&
     latest !== undefined &&
-    engineStanding(machine.agent_version, latest) === 'behind'
-      ? { from: engineVersionText(machine.agent_version) ?? '', to: latest }
+    engineStanding(machine.engine_version, latest) === 'behind'
+      ? { from: engineVersionText(machine.engine_version) ?? '', to: latest }
       : null;
 
   const resources = res?.state === 'ok' ? res.value.resources : [];

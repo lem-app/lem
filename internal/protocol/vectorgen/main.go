@@ -314,7 +314,7 @@ func identityVectors() (*identityFile, error) {
 			"Regenerate deliberately, never to make a red test green.",
 		Version: 1,
 		Roles: map[string]string{
-			"agent":   "Go, internal/protocol",
+			"engine":  "Go, internal/protocol",
 			"cp":      "Go, internal/protocol",
 			"browser": "JavaScript, internal/control/web/lem-protocol.js (and Go, for agreement)",
 		},
@@ -326,7 +326,7 @@ func identityVectors() (*identityFile, error) {
 		"other":  map[string]string{"seed_hex": otherKey.Seed, "pub_hex": otherKey.Pub},
 	}
 
-	for _, t := range []string{"lem-enroll-confirm-v1", "lem-agent-auth-v1", "lem-connect-host-v1"} {
+	for _, t := range []string{"lem-enroll-confirm-v1", "lem-engine-auth-v1", "lem-connect-host-v1"} {
 		f.Domain = append(f.Domain, caseDomain{ID: "domain-" + t, Tag: t, Hex: hx(dTag(t))})
 	}
 
@@ -439,7 +439,7 @@ type caseRequestHash struct {
 func requestHashVectors(f *identityFile) {
 	rh := func(id, doc, note string) caseRequestHash {
 		h := sha256.Sum256(cat(dTag("lem-op-request-v1"), []byte(doc)))
-		return caseRequestHash{ID: id, Roles: []string{"agent", "cp"}, Request: doc, Hex: hx([]byte(doc)), Hash: hx(h[:]), Note: note}
+		return caseRequestHash{ID: id, Roles: []string{"engine", "cp"}, Request: doc, Hex: hx([]byte(doc)), Hash: hx(h[:]), Note: note}
 	}
 	base := `{"key":"opkey-terminal.create","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
 	f.RequestHash = []caseRequestHash{
@@ -451,7 +451,7 @@ func requestHashVectors(f *identityFile) {
 		rh("rqh-non-ascii-label", strings.Replace(base, `"build"`, "\"caf\u00e9 \u2603\"", 1), "UTF-8 label, hashed as its bytes"),
 		rh("rqh-escaped-label", strings.Replace(base, `"build"`, `"caf\u00e9 \u2603"`, 1),
 			"the same label written with JSON escapes: a different hash"),
-		rh("rqh-empty", "", "the empty document still hashes (and the agent refuses it as too short)"),
+		rh("rqh-empty", "", "the empty document still hashes (and the engine refuses it as too short)"),
 	}
 }
 
@@ -472,8 +472,8 @@ func messageVectors(f *identityFile) error {
 	enrollmentID := "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN"
 
 	sign := func(m []byte) string { return hx(ed25519.Sign(deviceKey.priv, m)) }
-	engineCP := []string{"agent", "cp"}
-	engineBrowser := []string{"agent", "browser"}
+	engineCP := []string{"engine", "cp"}
+	engineBrowser := []string{"engine", "browser"}
 
 	confirm := func(id, decision, tenant, owner string) caseMessage {
 		fields := map[string]any{
@@ -492,7 +492,7 @@ func messageVectors(f *identityFile) error {
 			"challenge": hx(authChallenge[:]), "continuity_token": hx(token),
 		}
 		th := sha256.Sum256(token)
-		m := cat(dTag("lem-agent-auth-v1"), str16(cpOrigin), str16(machineID), u32(kv), authChallenge[:], th[:])
+		m := cat(dTag("lem-engine-auth-v1"), str16(cpOrigin), str16(machineID), u32(kv), authChallenge[:], th[:])
 		return caseMessage{ID: id, Layout: "M_auth", Roles: engineCP, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}

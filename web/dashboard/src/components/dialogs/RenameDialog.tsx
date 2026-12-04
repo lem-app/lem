@@ -191,7 +191,7 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   }, [held, item]);
 
   let blocked: string | null = null;
-  const need = machine === undefined ? null : newerEngineNeeded('rename', machine.agent_version);
+  const need = machine === undefined ? null : newerEngineNeeded('rename', machine.engine_version);
   if (machine === undefined || machine.status === 'revoked') {
     if (inv.machines.state === 'ok') blocked = 'Its machine was removed.';
   } else if (loaded && item === undefined) blocked = `This ${noun} is no longer on ${on}.`;
@@ -206,7 +206,7 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
     // An engine without renames refuses it as not_found (it is told an
     // action it does not know); so does one whose terminal is gone.
     if (out.code === 'not_found')
-      return machine !== undefined && engineHas('rename', machine.agent_version)
+      return machine !== undefined && engineHas('rename', machine.engine_version)
         ? `This ${noun} is no longer on ${on}.`
         : `${on} did not rename it. Renaming needs Lem Engine v0.1.4 or newer: run lem update on ${on}.`;
     return out.message;

@@ -297,7 +297,7 @@ export function EnrollPage() {
                   <dd className="font-medium">{phase.found.hints.hostname ?? 'not given'}</dd>
                   <dt className="text-muted-foreground">System</dt>
                   <dd>
-                    {[phase.found.hints.os, phase.found.hints.agent_version].filter(Boolean).join(', ') ||
+                    {[phase.found.hints.os, phase.found.hints.engine_version].filter(Boolean).join(', ') ||
                       'not given'}
                   </dd>
                   <dt className="text-muted-foreground">Started from</dt>

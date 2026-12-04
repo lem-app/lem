@@ -34,12 +34,12 @@ function session(latest: string | undefined): MeResponse {
     cp_origin: 'https://app.lem.test',
     notices: [],
   };
-  if (latest !== undefined) me.latest_agent_version = latest;
+  if (latest !== undefined) me.latest_engine_version = latest;
   return me;
 }
 
 function alpha(engine: string | undefined, over: Partial<MachineSummary> = {}): MachineSummary {
-  return machine('m_1', 'alpha', engine === undefined ? over : { agent_version: engine, ...over });
+  return machine('m_1', 'alpha', engine === undefined ? over : { engine_version: engine, ...over });
 }
 
 function renderPage(m: MachineSummary, latest: string | undefined) {
@@ -126,9 +126,9 @@ describe('the machine list', () => {
       api: {
         machines: async () => ({
           machines: [
-            machine('m_1', 'alpha', { agent_version: 'lem-0.1.3' }),
-            machine('m_2', 'beta', { agent_version: 'lem-0.1.4', online: false }),
-            machine('m_3', 'gamma', { agent_version: 'lem-dev' }),
+            machine('m_1', 'alpha', { engine_version: 'lem-0.1.3' }),
+            machine('m_2', 'beta', { engine_version: 'lem-0.1.4', online: false }),
+            machine('m_3', 'gamma', { engine_version: 'lem-dev' }),
             machine('m_4', 'delta'),
           ],
         }),
