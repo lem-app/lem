@@ -169,7 +169,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     With colour (lines of SGR runs, 100 MB): nothing else 8209, 8271, 8580, 8908 ms; read at once
     16439, 16593, 16844, 15494; read at 2 MiB/s 9394, 9670, 9953, 10253. tmux escapes each byte it
     sends a control client with one `printf` on its one thread (`control_append_data`, the same in
-    all three versions), so reading as fast as tmux writes costs 2 to 3.4 times the print, and
+    all three versions), so reading as fast as tmux writes costs 2.7 to 3.5 times the print (1.7 to 2 with colour), and
     every other pane on the server shares that thread; at 2 MiB/s it costs 1.12 to 1.28 (1.14 to
     1.17 with colour), and the server's peak RSS during such a print is 65 to 76 MB (9 to 13
     without): it holds up to 1 s of the pane's output for the client before pausing it, each time
