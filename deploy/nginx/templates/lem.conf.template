@@ -14,7 +14,7 @@
 #     trust_proxy_headers: true), and no X-Forwarded-For passed on;
 #   - Origin, Referer, Sec-Fetch-*, Service-Worker and the dashboard's
 #     Cookie passed unchanged, and no Origin added;
-#   - WebSocket upgrades (/v1/signaling, /v1/agent/control) with a read
+#   - WebSocket upgrades (/v1/signaling, /v1/engine/control) with a read
 #     timeout far over 90 s;
 #   - 1 MB of request headers, a ~700 KB Cookie line among them, over
 #     HTTP/1.1 and HTTP/2 (ADR-0003 §8.1, O-20);
