@@ -66,8 +66,21 @@ func (s *session) legacyPresent() bool {
 // pre-v0.1.4 engine unit file that is not the one the installer wrote (the
 // user changed it) is not removed, and left in place it would start the
 // old engine beside the new one (on macOS a placed plist loads at the next
-// login). So the run is refused, with what to do.
+// login). So the run is refused, with what to do. So is one with drop-ins
+// for the old unit (lem-agent.service.d/, Linux): they are the user's
+// changes to the engine, and lem-engine.service would run without them.
+// launchd has nothing like a drop-in: a change to the old plist is a
+// change to the file, which the recorded hash finds.
 func (s *session) legacyCheck() error {
+	if !s.in.Layout.darwin() {
+		dropins := filepath.Join(s.in.Layout.UnitDir(), legacyUnitEngine+".d")
+		if _, err := os.Lstat(dropins); err == nil {
+			to := filepath.Join(s.in.Layout.UnitDir(), unitEngine+".d")
+			return refuse(ErrNotOurs, fmt.Sprintf("%s holds drop-ins for %s, the engine's unit from before v0.1.4 (Lem Engine was called the agent). "+
+				"The engine's unit is now %s, and those drop-ins would no longer apply", dropins, legacyUnitEngine, unitEngine),
+				"move it to "+to+" (mv "+dropins+" "+to+"), check that what it sets still applies, then run the installer again; nothing was changed")
+		}
+	}
 	if !s.legacyPresent() {
 		return nil
 	}
@@ -105,41 +118,79 @@ func (s *session) legacyStopHint() string {
 // retireLegacy stops and disables the pre-v0.1.4 engine unit, removes its
 // file (legacyCheck has made sure it is the installer's) and the old
 // marker, and reloads the manager. on reports whether the old engine was
-// running or enabled, so that an update starts the new one in its place.
-// Without an old unit file it does nothing and calls nothing.
-func (s *session) retireLegacy() (on bool, err error) {
+// running or enabled, so that an update starts the new one in its place;
+// present, whether there was an old unit file to retire. Without one it
+// does nothing and calls nothing: an earlier run may have retired it and
+// been killed before it started the new one (finishUpdate, legacyWasOn).
+func (s *session) retireLegacy() (on, present bool, err error) {
 	in, l := s.in, s.in.Layout
 	s.removeLegacyMarker()
 	if !s.legacyPresent() {
-		return false, nil
+		return false, false, nil
 	}
 	name := l.legacyEngineUnit()
 	u, err := in.Systemd.Show(s.ctx, name)
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
-	on = u.ActiveState == "active" || u.ActiveState == "activating" || u.UnitFileState == "enabled"
+	on = legacyOn(l, u)
 	if l.darwin() {
-		on = u.LoadState == "loaded"
 		in.say("Lem Engine was called the agent before v0.1.4: booting out %s and removing its plist; %s replaces it.", legacyEngineLabel, EngineLabel)
 	} else {
 		in.say("Lem Engine was called the agent before v0.1.4: stopping and disabling %s and removing it; %s replaces it.", legacyUnitEngine, unitEngine)
 	}
 	if err := in.Systemd.DisableNow(s.ctx, name); err != nil {
-		return false, fmt.Errorf("install: stopping %s: %w", name, err)
+		return false, true, fmt.Errorf("install: stopping %s: %w", name, err)
 	}
 	d, err := openDir(l.UnitDir())
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
 	defer d.close()
 	if _, err := s.removeOurs(d, name); err != nil {
-		return false, err
+		return false, true, err
 	}
 	if err := in.Systemd.DaemonReload(s.ctx); err != nil {
-		return false, err
+		return false, true, err
 	}
-	return on, in.step("legacy retired")
+	return on, true, in.step("legacy retired")
+}
+
+// legacyOn: the pre-v0.1.4 engine is on, running or enabled (macOS:
+// loaded; a job turned off in Login Items is not).
+func legacyOn(l Layout, u UnitStatus) bool {
+	if l.darwin() {
+		return u.LoadState == "loaded"
+	}
+	return u.ActiveState == "active" || u.ActiveState == "activating" || u.UnitFileState == "enabled"
+}
+
+// legacyWasOn is retireLegacy's on for an update that an earlier run
+// already took past it: that run retired the old unit and was killed
+// before it started the new one, and nothing on disk says any more that
+// the old engine was on. The update is from a version from before v0.1.4,
+// the machine is enrolled, and the engine was not off when the update
+// began (pending.EngineOff, read from the old job on macOS): then the old
+// engine was on, as it is on every enrolled machine but one whose owner
+// turned it off. (A pending field would say it exactly, but install.json
+// is read with unknown members refused: a new field is a schema change.)
+func (s *session) legacyWasOn(p *pending) (bool, error) {
+	if p.EngineOff || !s.legacyVersion(p.From) {
+		return false, nil
+	}
+	cp, err := s.in.enrolledTo()
+	return cp != "", err
+}
+
+// legacyOff (macOS) is engineOff for the pre-v0.1.4 job: its plist is
+// placed and it is not loaded, and the old engine did not stop itself
+// (revoked): it is off in Login Items. Linux has no such switch.
+func (s *session) legacyOff(u UnitStatus) bool {
+	if !s.in.Layout.darwin() || u.LoadState == "loaded" {
+		return false
+	}
+	st, ok, _ := s.lib.lstat(legacyStoppedName)
+	return !ok || st.Mode&unix.S_IFMT != unix.S_IFREG
 }
 
 // removeLegacyMarker removes the old "stopped itself" marker: the job it

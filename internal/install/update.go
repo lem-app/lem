@@ -270,15 +270,16 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
-	oldConnected := in.connected(engine)
+	oldConnected, engineOff := in.connected(engine), s.engineOff(engine)
 	if s.legacyPresent() {
 		// The running engine is the pre-v0.1.4 unit (legacy.go; delete after
-		// v0.2): its connection is the one the new engine must match.
+		// v0.2): its connection is the one the new engine must match, and
+		// on macOS its job is the one that may be off in Login Items.
 		old, err := in.Systemd.Show(s.ctx, in.Layout.legacyEngineUnit())
 		if err != nil {
 			return err
 		}
-		oldConnected = in.connected(old)
+		oldConnected, engineOff = in.connected(old), s.legacyOff(old)
 	}
 	st, err := s.stage(rel, from)
 	if err != nil {
@@ -303,7 +304,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
-	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected, EngineOff: s.engineOff(engine)}
+	s.rec.Pending = &pending{Op: "update", From: cur, To: v, PrevBefore: prevBefore, Step: stepSwitching, OldConnected: oldConnected, EngineOff: engineOff}
 	if err := s.save(); err != nil {
 		return err
 	}
@@ -343,10 +344,16 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	}
 	// Over a version from before v0.1.4 the running engine is the old unit:
 	// it goes now, and the new unit starts in its place (legacy.go; removes
-	// the pre-v0.1.4 names, delete after v0.2).
-	legacyOn, err := s.retireLegacy()
+	// the pre-v0.1.4 names, delete after v0.2). A run killed after it
+	// retired the old unit left nothing that says it was on: legacyWasOn.
+	legacyOn, present, err := s.retireLegacy()
 	if err != nil {
 		return err
+	}
+	if !present {
+		if legacyOn, err = s.legacyWasOn(p); err != nil {
+			return err
+		}
 	}
 	if legacyOn && in.Layout.darwin() {
 		if _, err := s.placeEnginePlist(p.To, f.tmux); err != nil {
@@ -510,11 +517,28 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		return err
 	}
 	if err := s.floor(target); err != nil {
-		across := "a format change"
+		what := ""
+		fix := fmt.Sprintf("the data is safe and %s stays current. If it cannot connect and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
+		s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across a format change; the fix is a newer release", failed, reason)
 		if s.legacyVersion(target) {
-			across = "the rename to Lem Engine (v0.1.4)" // legacy.go: delete after v0.2
+			// legacy.go (delete after v0.2): the update from a version from
+			// before v0.1.4. One that only did not connect is, most likely, a
+			// machine upgraded before its control plane, as upgrade.md has
+			// every machine reachable only through Lem do: its engine dials
+			// /v1/engine/control, which a v0.1.3 control plane does not serve.
+			// It is still an error (the installer cannot tell that from a
+			// release that cannot connect, and a 0 would tell a script the
+			// machine is healthy), named with its likely cause.
+			s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across the rename to Lem Engine (v0.1.4); the fix is a newer release", failed, reason)
+			what = s.rec.Result
+			if strings.Contains(reason, reasonNotConnected) {
+				s.rec.Result = fmt.Sprintf("update to %s: %s; there is no rollback across the rename to Lem Engine (v0.1.4). "+
+					"The likely cause: the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will connect when it is. Otherwise the fix is a newer release", failed, reason)
+				what = s.rec.Result
+				fix = fmt.Sprintf("the data is safe, %s stays current, and its engine is enabled and keeps trying: expected when a machine is upgraded before its control plane (Upgrading to v0.1.4, docs/operations/upgrade.md). "+
+					"If the control plane is already on v0.1.4 and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
+			}
 		}
-		s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across %s; the fix is a newer release", failed, reason, across)
 		s.rec.Pending = nil
 		if err := s.save(); err != nil {
 			return err
@@ -525,12 +549,13 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			s.engineStarting()
 			startErr = in.Systemd.Start(s.ctx, engineUnit)
 		}
-		what := s.rec.Result + " (" + reasonOf(err) + ")"
+		if what == "" {
+			what = s.rec.Result + " (" + reasonOf(err) + ")"
+		}
 		if startErr != nil {
 			what += "; starting it again failed: " + startErr.Error()
 		}
-		return refuse(ErrRollbackFloor, what,
-			fmt.Sprintf("the data is safe and %s stays current. If it cannot connect and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed))
+		return refuse(ErrRollbackFloor, what, fix)
 	}
 	if s.rec.Versions[failed] == nil {
 		s.rec.Versions[failed] = &versionRec{}

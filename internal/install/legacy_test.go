@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -324,4 +325,297 @@ func TestMacLegacyUninstall(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), legacyPlist)); !os.IsNotExist(err) {
 		t.Fatalf("%s was kept\n%s", legacyPlist, m.Lines())
 	}
+}
+
+// oneEngine: exactly one engine, the new one: lem-engine.service (macOS:
+// gg.lem.engine, its plist placed) enabled and running version want; the
+// pre-v0.1.4 unit stopped, disabled and its file gone.
+func oneEngine(t *testing.T, m *installtest.Machine, want, what string) {
+	t.Helper()
+	newName, oldName := "lem-engine.service", legacyUnit
+	if m.Sys.Launchd {
+		newName, oldName = enginePlist, legacyPlist
+	}
+	u, err := m.Sys.Show(ctx, newName)
+	if err != nil || u.UnitFileState != "enabled" || u.ActiveState != "active" || m.Sys.Running() != want {
+		t.Fatalf("%s: %s %+v %v, running %q, want %s\n%v\n%s", what, newName, u, err, m.Sys.Running(), want, m.Sys.Calls, m.Lines())
+	}
+	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), newName)); err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	o, err := m.Sys.Show(ctx, oldName)
+	if err != nil || o.ActiveState == "active" || o.UnitFileState == "enabled" || m.Sys.PID(oldName) != 0 {
+		t.Fatalf("%s: the old engine %s %+v %v", what, oldName, o, err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), oldName)); !os.IsNotExist(err) {
+		t.Fatalf("%s: %s is still in place: %v", what, oldName, err)
+	}
+}
+
+// killAfter is a step hook that fails the n-th step (counting from 1),
+// recording each step's name.
+func killAfter(n int, seen *[]string) func(string) error {
+	return func(step string) error {
+		*seen = append(*seen, step)
+		if len(*seen) == n {
+			return fmt.Errorf("killed after %q", step)
+		}
+		return nil
+	}
+}
+
+// S2 (review of the rename): an update killed after it retired the old
+// unit and before it started the new one, finished by the next lem
+// update. Nothing on disk says the old engine was on any more: the resume
+// derives it (the version it comes from is pre-v0.1.4, the machine is
+// enrolled, and the engine was not off), and starts the new one enabled.
+func TestLegacyUpdateResumedAfterRetire(t *testing.T) {
+	m := installed(t, "0.1.0")
+	legacify(t, m, "0.1.0")
+	from := m.Release(spec("0.2.0"))
+	in := m.Installer()
+	install.SetHook(in, func(step string) error {
+		if step == "legacy retired" {
+			return fmt.Errorf("killed after %q", step)
+		}
+		return nil
+	})
+	if err := in.Update(ctx, install.UpdateOptions{From: from}); err == nil || !strings.Contains(err.Error(), "killed after") {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); err != nil {
+		t.Fatalf("the resume: %v\n%s", err, m.Lines())
+	}
+	oneEngine(t, m, "0.2.0", "lem update after a kill at \"legacy retired\"")
+}
+
+// S2: the migration killed after every step it has, by lem install or by
+// lem update, on Linux and on macOS, then run again (the same command, or
+// the installer, which upgrade.md gives as the recovery) ends with exactly
+// one enabled, running engine.
+// (Short names: macOS's socket path limit counts the test's temporary
+// directory.)
+func TestLegacyKilledRuns(t *testing.T) {
+	type run func(in *install.Installer, from string) error
+	inst := func(in *install.Installer, from string) error {
+		return in.Install(ctx, install.InstallOptions{From: from, CP: cp})
+	}
+	upd := func(in *install.Installer, from string) error {
+		return in.Update(ctx, install.UpdateOptions{From: from})
+	}
+	linux := func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
+		m := installed(t, "0.1.0")
+		legacify(t, m, "0.1.0")
+		return m, m.Installer(), m.Release(spec("0.2.0")), "0.2.0"
+	}
+	mac := func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
+		m, in := macInstalled(t, "0.2.0")
+		legacify(t, m, "0.2.0")
+		return m, in, macRelease(m, "0.3.0"), "0.3.0"
+	}
+	for _, sc := range []struct {
+		name         string
+		setup        func(t *testing.T) (*installtest.Machine, *install.Installer, string, string)
+		first, again run
+	}{
+		{"linux_install", linux, inst, inst},
+		{"linux_update", linux, upd, upd},
+		{"linux_update_install", linux, upd, inst},
+		{"mac_install", mac, inst, inst},
+		{"mac_update", mac, upd, upd},
+		{"mac_update_install", mac, upd, inst},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			retired := false
+			for k := 1; ; k++ {
+				m, in, from, want := sc.setup(t)
+				var seen []string
+				install.SetHook(in, killAfter(k, &seen))
+				err := sc.first(in, from)
+				if len(seen) < k {
+					if err != nil {
+						t.Fatalf("uninterrupted: %v\n%s", err, m.Lines())
+					}
+					oneEngine(t, m, want, "uninterrupted")
+					t.Logf("killed after each of %d steps: %s", len(seen), strings.Join(seen, ", "))
+					break // every step boundary was tried
+				}
+				at := seen[k-1]
+				retired = retired || at == "legacy retired"
+				if err == nil || !strings.Contains(err.Error(), "killed after") {
+					t.Fatalf("k=%d %q: %v", k, at, err)
+				}
+				install.SetHook(in, nil)
+				if err := sc.again(in, from); err != nil {
+					t.Fatalf("k=%d, killed after %q: the next run: %v\n%s", k, at, err, m.Lines())
+				}
+				oneEngine(t, m, want, fmt.Sprintf("k=%d, killed after %q", k, at))
+			}
+			if !retired {
+				t.Fatal("no step was \"legacy retired\"")
+			}
+		})
+	}
+}
+
+// S2's guard: on macOS the old job off in Login Items (its plist placed,
+// not loaded) is off when the update began, and a resume after a kill at
+// "legacy retired" does not turn the new engine on (legacyWasOn).
+func TestMacLegacyOffStaysOff(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	legacify(t, m, "0.2.0")
+	if err := m.Sys.Stop(ctx, legacyPlist); err != nil { // off in Login Items
+		t.Fatal(err)
+	}
+	if err := os.Remove(lib(m, "agent-stopped-itself")); err != nil { // and not revoked
+		t.Fatal(err)
+	}
+	from := macRelease(m, "0.3.0")
+	install.SetHook(in, func(step string) error {
+		if step == "legacy retired" {
+			return fmt.Errorf("killed after %q", step)
+		}
+		return nil
+	})
+	if err := in.Update(ctx, install.UpdateOptions{From: from}); err == nil || !strings.Contains(err.Error(), "killed after") {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	install.SetHook(in, nil)
+	if err := in.Update(ctx, install.UpdateOptions{From: from}); err != nil {
+		t.Fatalf("the resume: %v\n%s", err, m.Lines())
+	}
+	if m.Sys.Running() != "" || m.Sys.Contains("restart "+enginePlist) {
+		t.Fatalf("the engine was turned on: running %q, %v", m.Sys.Running(), m.Sys.Calls)
+	}
+}
+
+// S6 (review of the rename): drop-ins for the old unit are the user's
+// changes to the engine, which lem-engine.service would run without. The
+// install and the update are refused before anything changes, with where
+// to move them. launchd has no drop-ins (a changed plist is
+// TestLegacyChangedUnitRefused's case).
+func TestLegacyDropInsRefused(t *testing.T) {
+	m := installed(t, "0.1.0")
+	legacify(t, m, "0.1.0")
+	dropins := filepath.Join(m.L.UnitDir(), legacyUnit+".d")
+	if err := os.MkdirAll(dropins, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropins, "override.conf"), []byte("[Service]\nEnvironment=HTTPS_PROXY=http://proxy:3128\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	from := m.Release(spec("0.2.0"))
+	snap := m.Snapshot()
+	for name, run := range map[string]func() error{
+		"install": func() error { return m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}) },
+		"update":  func() error { return m.Installer().Update(ctx, install.UpdateOptions{From: from}) },
+	} {
+		err := run()
+		if !errors.Is(err, install.ErrNotOurs) || !strings.Contains(err.Error(), "move it to "+filepath.Join(m.L.UnitDir(), "lem-engine.service.d")) {
+			t.Fatalf("%s: got %v", name, err)
+		}
+		if !maps.Equal(snap, m.Snapshot()) || m.Sys.Contains("disable --now "+legacyUnit) {
+			t.Fatalf("%s: a refused run changed something: %v", name, m.Sys.Calls)
+		}
+	}
+	// Moved, the installer goes ahead and the drop-ins apply to the engine.
+	if err := os.Rename(dropins, filepath.Join(m.L.UnitDir(), "lem-engine.service.d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	oneEngine(t, m, "0.2.0", "drop-ins moved")
+}
+
+// N3 (review of the rename): on a machine not yet moved, a command typed
+// in a Lem terminal runs under lem-tmux.service, and one the old engine
+// runs under lem-agent.service: both are inside Lem. lem install from the
+// old layout's terminal goes ahead (it never re-runs itself) and its
+// terminal survives the engine's swap; lem uninstall from the old
+// engine's cgroup re-runs outside it.
+func TestLegacyInsideLem(t *testing.T) {
+	m := installed(t, "0.1.0")
+	tmuxPID := m.Sys.PID("lem-tmux.service")
+	legacify(t, m, "0.1.0")
+	m.Host.Cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-tmux.service\n"
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0")), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if len(m.Sys.Transient) != 0 || m.Sys.PID("lem-tmux.service") != tmuxPID {
+		t.Fatalf("transient %v, tmux pid %d (was %d)", m.Sys.Transient, m.Sys.PID("lem-tmux.service"), tmuxPID)
+	}
+	oneEngine(t, m, "0.2.0", "installed from a Lem terminal")
+
+	m2 := installed(t, "0.1.0")
+	legacify(t, m2, "0.1.0")
+	m2.Host.Cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/" + legacyUnit + "\n"
+	snap := m2.Snapshot()
+	if err := m2.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m2.Sys.Transient) != 1 || !maps.Equal(snap, m2.Snapshot()) || m2.Sys.Contains("disable") {
+		t.Fatalf("not re-run outside the old engine: transient %v, calls %v", m2.Sys.Transient, m2.Sys.Calls)
+	}
+}
+
+// N3 on macOS: an ancestor that is gg.lem.agent's PID is inside Lem.
+func TestMacLegacyInsideLem(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	legacify(t, m, "0.2.0")
+	m.Host.Parents = []int{7001, m.Sys.PID(legacyPlist), 50}
+	snap := m.Snapshot()
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Sys.Transient) != 1 || !maps.Equal(snap, m.Snapshot()) {
+		t.Fatalf("not re-run detached: transient %v, calls %v", m.Sys.Transient, m.Sys.Calls)
+	}
+}
+
+// N2 (review of the rename): the machine upgraded before its control
+// plane, as upgrade.md has every machine reachable only through Lem do.
+// The new engine runs but cannot connect (a v0.1.3 control plane does not
+// serve /v1/engine/control); there is no rollback across the rename. The
+// run fails (the installer cannot tell this from a release that cannot
+// connect), names the likely cause, and leaves exactly one engine,
+// enabled and retrying; once the control plane is upgraded it connects,
+// and the installer run again succeeds.
+func TestLegacyMachineBeforeControlPlane(t *testing.T) {
+	m := installed(t, "0.1.0")
+	legacify(t, m, "0.1.0")
+	cpUpgraded := false
+	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: v != "0.2.0" || cpUpgraded} })
+	from := m.Release(spec("0.2.0"))
+	err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp})
+	if !errors.Is(err, install.ErrRollbackFloor) {
+		t.Fatalf("got %v\n%s", err, m.Lines())
+	}
+	for _, want := range []string{
+		"did not connect", "no rollback across the rename to Lem Engine (v0.1.4)",
+		"the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will connect when it is",
+		"enabled and keeps trying",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q:\n%v", want, err)
+		}
+	}
+	oneEngine(t, m, "0.2.0", "machine before control plane")
+	if link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatal("not on 0.2.0")
+	}
+	status := strings.Join(install.Report(m.L, m.Host, 0), "\n")
+	if !strings.Contains(status, "control plane has not been upgraded to v0.1.4 yet") {
+		t.Errorf("lem status does not say it:\n%s", status)
+	}
+	// The control plane is upgraded: the engine connects (the fake's next
+	// start), and the installer run again finishes cleanly.
+	cpUpgraded = true
+	if err := m.Sys.Restart(ctx, "lem-engine.service"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil {
+		t.Fatalf("the installer again: %v\n%s", err, m.Lines())
+	}
+	oneEngine(t, m, "0.2.0", "after the control plane")
 }

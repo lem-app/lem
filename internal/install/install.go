@@ -196,7 +196,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	// A machine installed before v0.1.4 (legacy.go): the old engine unit goes
 	// just before the new one starts. After an update it is already gone.
-	if _, err := s.retireLegacy(); err != nil {
+	if _, _, err := s.retireLegacy(); err != nil {
 		return err
 	}
 	off, err := s.startEngine(v, f.tmux, engineUnitChanged)

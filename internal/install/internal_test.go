@@ -232,6 +232,7 @@ func TestInsideLem(t *testing.T) {
 	for cg, want := range map[string]bool{
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-tmux.service\n":     true,
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-engine.service\n":   true,
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-agent.service\n":    true, // before v0.1.4 (legacy.go)
 		"12:pids:/user.slice/user-1000.slice/user@1000.service/lem-tmux.service\n":          true,
 		"0::/user.slice/user-1000.slice/session-2.scope\n":                                  false,
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/not-lem-tmux.service\n": false,

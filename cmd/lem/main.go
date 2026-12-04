@@ -67,6 +67,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runWith(productionDeps, args, stdin, stdout, stderr)
 }
 
+// engineRun is lem engine run.
+func engineRun(stderr io.Writer) int {
+	code := runEngine(stderr)
+	if code == exitRevoked {
+		stopRevokedJob(stderr) // launchd: no respawn every 30 s (F9)
+	}
+	return code
+}
+
 // runWith is run with the installer's dependencies injected (tests).
 func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -78,11 +87,11 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		return runEnroll(args[1:], stdin, stdout, stderr)
 	case "engine":
 		if len(args) == 2 && args[1] == "run" {
-			code := runEngine(stderr)
-			if code == exitRevoked {
-				stopRevokedJob(stderr) // launchd: no respawn every 30 s (F9)
-			}
-			return code
+			return engineRun(stderr)
+		}
+	case legacyCommand: // the pre-v0.1.4 unit's spelling (legacy.go; delete after v0.2)
+		if len(args) == 2 && args[1] == "run" {
+			return legacyEngineRun(stderr)
 		}
 	case "status":
 		if len(args) == 1 {

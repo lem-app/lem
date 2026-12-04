@@ -60,7 +60,7 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"serve"}, {"connect", "x"}, {"share"}, {"link"}, {"grant"}, {"cp", "a", "b"},
 		{"devices"}, {"engine"}, {"engine", "start"}, {"status", "extra"},
-		{"agent", "run"}, // the pre-v0.1.4 spelling: no alias
+		{"agent"}, {"agent", "start"}, {"agent", "run", "x"}, // only the hidden alias below (legacy.go)
 	} {
 		if code, _, stderr := lem(t, args...); code != 2 || !strings.Contains(stderr, "lem enroll") {
 			t.Errorf("%v: exit %d", args, code)
@@ -130,6 +130,35 @@ func TestStatusAndEngineBeforeEnrollment(t *testing.T) {
 	}
 	if code, _, stderr := lem(t, "engine", "run"); code != 1 || !strings.Contains(stderr, "identity.key") {
 		t.Fatalf("engine run: %d %q", code, stderr)
+	}
+}
+
+// S1 (review of the rename): the pre-v0.1.4 unit runs `lem agent run`
+// with current/lem, so between the update's switch of current and the
+// retirement of that unit (and after a kill or a reboot there), it starts
+// this binary. The hidden alias runs the engine, says once why and what
+// finishes the move, and is in neither the usage nor the help
+// (legacy.go; delete after v0.2).
+func TestLegacyAgentRunIsEngineRun(t *testing.T) {
+	stateHome(t)
+	code, _, stderr := lem(t, "agent", "run")
+	if code != 1 || !strings.Contains(stderr, "identity.key") {
+		t.Fatalf("agent run: %d %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "started by the engine's unit from before v0.1.4") || !strings.Contains(stderr, "run the installer again") {
+		t.Fatalf("agent run does not say why or what to do: %q", stderr)
+	}
+	if n := strings.Count(stderr, "before v0.1.4"); n != 1 {
+		t.Fatalf("said %d times: %q", n, stderr)
+	}
+	_, _, engineErr := lem(t, "engine", "run")
+	if strings.Contains(engineErr, "before v0.1.4") {
+		t.Fatalf("engine run says it too: %q", engineErr)
+	}
+	_, help, _ := lem(t, "help")
+	_, _, usage := lem(t)
+	if strings.Contains(help+usage, "agent") {
+		t.Fatal("the alias is in the usage or the help")
 	}
 }
 

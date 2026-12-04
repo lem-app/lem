@@ -128,7 +128,9 @@ func (in *Installer) insideLemDarwin(ctx context.Context) bool {
 		return false
 	}
 	jobs := map[int]bool{}
-	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.engineUnit()} {
+	// The engine's job before v0.1.4 too, on a machine not yet moved
+	// (legacy.go; delete after v0.2).
+	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.engineUnit(), in.Layout.legacyEngineUnit()} {
 		st, err := in.Systemd.Show(ctx, u)
 		if err != nil {
 			return true

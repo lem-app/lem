@@ -421,11 +421,14 @@ diff` shows each as an addition). No behaviour change.
 ### `CLI: lem engine run, lem-engine.service and gg.lem.engine (part B)`
 
 Reason: the same rename, on the names a machine carries (ADR-0005, ADR-0008, "Upgrading to
-v0.1.4" in `docs/operations/upgrade.md`). A clean break: the old spelling gets the usage error.
+v0.1.4" in `docs/operations/upgrade.md`). A clean break for people: the usage and the help name
+only `lem engine run`. The one exception is a hidden alias for the pre-v0.1.4 unit, which runs
+`current/lem` with the old command word and can start the new binary while a machine is being
+moved (review of the rename, S1; ADR-0005 §6.9).
 
 | Files | Change |
 |---|---|
-| `cmd/lem/main.go` | Lem's dispatch `case "agent"` → `case "engine"` (`lem engine run`, no alias); the usage text and the doc comment say `lem engine run`. |
+| `cmd/lem/main.go` | Lem's dispatch `case "agent"` → `case "engine"` (`lem engine run`); the usage text and the doc comment say `lem engine run`. The engine's start and its revoked-job stop move into `engineRun`, and a `case legacyCommand` runs `legacyEngineRun` (`cmd/lem/legacy.go`, Lem's own, not imported: one log line, then the engine). Delete the case with `legacy.go` after v0.2. |
 
 ## Prune candidates (kept for now)
 

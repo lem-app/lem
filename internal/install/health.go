@@ -28,6 +28,10 @@ const (
 	healthPoll    = time.Second
 )
 
+// reasonNotConnected is the health check's reason for an engine that runs
+// and stays up but did not connect, where the version before it had.
+const reasonNotConnected = "Lem Engine did not connect to the control plane, and the version before it was connected"
+
 // exitRevoked is lem engine run's status for a machine its owner removed.
 const exitRevoked = 3
 
@@ -100,7 +104,7 @@ func (s *session) health(v string, needConnected bool) error {
 				break
 			}
 			if needConnected && !in.connected(u) {
-				reason = "Lem Engine did not connect to the control plane, and the version before it was connected"
+				reason = reasonNotConnected
 				break
 			}
 			return nil
