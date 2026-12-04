@@ -28,18 +28,18 @@
  */
 
 import {
-  AppWindow,
-  Check,
-  CircleCheck,
-  Fingerprint,
-  KeyRound,
-  LoaderCircle,
-  ShieldAlert,
-  ShieldCheck,
-  SquareTerminal,
-  UserRound,
-  type LucideIcon,
-} from 'lucide-react';
+  AppWindowIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  CircleNotchIcon,
+  FingerprintIcon,
+  KeyIcon,
+  ShieldCheckIcon,
+  ShieldWarningIcon,
+  TerminalWindowIcon,
+  UserIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useLem, useLoad } from '@/app-context';
 import { normaliseUserCode, ProblemError, stepUpUrl, type Api } from '@/api/client';
@@ -244,7 +244,7 @@ export function EnrollPage() {
                 aria-hidden="true"
                 className="grid size-10 place-items-center rounded-full bg-highlight/30 text-foreground"
               >
-                <KeyRound className="size-5" />
+                <KeyIcon className="size-5" weight="regular" />
               </span>
               <div className="flex flex-col gap-1">
                 <p className="font-medium">Approving a machine needs a recent sign-in.</p>
@@ -277,13 +277,13 @@ export function EnrollPage() {
                   <span className="whitespace-nowrap">&ldquo;and type this code&rdquo;</span>.
                 </p>
               </div>
-              <Alert variant="warning" icon={ShieldAlert}>
+              <Alert variant="warning" icon={ShieldWarningIcon}>
                 Type a code only if a machine in front of you is showing it (the Lem installer, or{' '}
                 <code className="whitespace-nowrap font-mono text-[13px]">lem enroll</code>). Never type a
                 code someone sent you.
               </Alert>
               <Button type="submit" size="lg" disabled={busy}>
-                {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
                 {busy ? 'Looking up…' : 'Continue'}
               </Button>
             </form>
@@ -297,7 +297,7 @@ export function EnrollPage() {
                   <dd className="font-medium">{phase.found.hints.hostname ?? 'not given'}</dd>
                   <dt className="text-muted-foreground">System</dt>
                   <dd>
-                    {[phase.found.hints.os, phase.found.hints.agent_version].filter(Boolean).join(', ') ||
+                    {[phase.found.hints.os, phase.found.hints.engine_version].filter(Boolean).join(', ') ||
                       'not given'}
                   </dd>
                   <dt className="text-muted-foreground">Started from</dt>
@@ -306,7 +306,7 @@ export function EnrollPage() {
               </div>
               <div className="flex flex-col gap-2 rounded-lg border-2 border-foreground/80 bg-subtle p-4">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <Fingerprint className="size-4 text-brand" aria-hidden="true" />
+                  <FingerprintIcon className="size-4 text-brand" aria-hidden="true" />
                   Key fingerprint
                 </p>
                 <code
@@ -333,7 +333,7 @@ export function EnrollPage() {
                 </ul>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border bg-surface p-3.5">
-                <UserRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <UserIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <p className="text-sm" data-testid="approver">
                   Approving as {session.user.name}
                   {session.user.email !== undefined ? ` (${session.user.email})` : ''}, into{' '}
@@ -388,9 +388,9 @@ export function EnrollPage() {
                   disabled={busy || (replaces === '' && (alias.trim() === '' || aliasError !== null))}
                 >
                   {busy ? (
-                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                    <CircleNotchIcon className="animate-spin" aria-hidden="true" />
                   ) : (
-                    <ShieldCheck aria-hidden="true" />
+                    <ShieldCheckIcon aria-hidden="true" />
                   )}
                   {busy ? 'Approving…' : 'Approve'}
                 </Button>
@@ -439,7 +439,7 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
         aria-hidden="true"
         className="grid size-12 place-items-center rounded-full bg-green-50 text-green-700"
       >
-        <CircleCheck className="size-6" />
+        <CheckCircleIcon className="size-6" weight="regular" />
       </span>
       {join.name === 'waiting' && (
         <div className="flex flex-col gap-1">
@@ -448,7 +448,7 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
             Last step: type yes in the machine&apos;s terminal.
           </p>
           <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+            <CircleNotchIcon className="size-3.5 animate-spin" aria-hidden="true" />
             Waiting for {name} to join…
           </p>
         </div>
@@ -503,7 +503,7 @@ function WhatNext({ machine }: { machine: MachineSummary }) {
     setBusy(null);
     dialogs.open({ kind, machineId: machine.machine_id });
   };
-  const choice = (kind: 'terminal' | 'app', Icon: LucideIcon, label: string, line: string) => (
+  const choice = (kind: 'terminal' | 'app', Icon: Icon, label: string, line: string) => (
     <Button
       variant="outline"
       className="h-auto justify-start gap-3 whitespace-normal p-3.5 text-left"
@@ -514,7 +514,7 @@ function WhatNext({ machine }: { machine: MachineSummary }) {
         aria-hidden="true"
         className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-subtle"
       >
-        {busy === kind ? <LoaderCircle className="animate-spin" /> : <Icon />}
+        {busy === kind ? <CircleNotchIcon className="animate-spin" /> : <Icon />}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <span>{label}</span>
@@ -530,8 +530,8 @@ function WhatNext({ machine }: { machine: MachineSummary }) {
         What next?
       </h2>
       <div className="grid gap-2 sm:grid-cols-2">
-        {choice('terminal', SquareTerminal, 'Open a terminal', 'A shell on this machine.')}
-        {choice('app', AppWindow, 'Connect a running app', 'A web app already listening on it.')}
+        {choice('terminal', TerminalWindowIcon, 'Open a terminal', 'A shell on this machine.')}
+        {choice('app', AppWindowIcon, 'Connect a running app', 'A web app already listening on it.')}
       </div>
     </section>
   );
@@ -540,7 +540,7 @@ function WhatNext({ machine }: { machine: MachineSummary }) {
 function Point({ children }: { children: ReactNode }) {
   return (
     <li className="flex gap-2">
-      <Check className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true" />
+      <CheckIcon className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true" />
       <span>{children}</span>
     </li>
   );
@@ -568,7 +568,7 @@ function Steps({ current }: { current: number }) {
               i > current && 'border border-input text-muted-foreground',
             )}
           >
-            {i < current ? <Check className="size-3.5" /> : i + 1}
+            {i < current ? <CheckIcon className="size-3.5" /> : i + 1}
           </span>
           <span
             className={cn(

@@ -24,7 +24,7 @@
  * and Delete are disabled and say why.
  */
 
-import { CircleStop, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
+import { CircleNotchIcon, PencilSimpleIcon, StopCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
@@ -42,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { newerEngineNeeded } from '@/lib/engine-features';
+import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
@@ -103,14 +103,28 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
 }
 
 /** A terminal on an engine known to be older than touch scrollback needs
- * (lib/engine-features.ts): what to run. Nothing when it cannot tell. */
+ * (lib/engine-features.ts): what to run (engineUpdateWay). Nothing when it
+ * cannot tell. */
 function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
-  const need = newerEngineNeeded('touchScrollback', machine.agent_version);
+  const { cfg } = useLem();
+  const need = newerEngineNeeded('touchScrollback', machine.engine_version);
   if (need === null || machine.status === 'revoked') return null;
+  const way = engineUpdateWay(machine.engine_version, cfg.installCommand);
+  const code = (c: string) => <code className="font-mono text-[12px] break-all">{c}</code>;
   return (
     <p className="text-xs text-muted-foreground" data-testid="engine-hint">
-      Scrolling back with touch at the prompt needs Lem Engine {need} or newer. Run{' '}
-      <code className="font-mono text-[12px]">lem update</code> on {machine.alias}.
+      Scrolling back with touch at the prompt needs Lem Engine {need} or newer.{' '}
+      {way.by === 'lem-update' ? (
+        <>
+          Run {code(way.command)} on {machine.alias}.
+        </>
+      ) : way.command !== null ? (
+        <>
+          Run the Lem installer on {machine.alias}: {code(way.command)}
+        </>
+      ) : (
+        <>Run the Lem installer again on {machine.alias}.</>
+      )}
     </p>
   );
 }
@@ -254,7 +268,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
         {ready && asking && (
           <Alert
             variant="destructive"
-            icon={terminal ? CircleStop : Trash2}
+            icon={terminal ? StopCircleIcon : TrashIcon}
             role="alertdialog"
             aria-label={name}
             aria-describedby={questionId}
@@ -286,7 +300,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
                 disabled={step === 'busy'}
                 onClick={() => void confirm(machine, item)}
               >
-                {step === 'busy' && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {step === 'busy' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
                 {step === 'busy' ? (terminal ? 'Stopping…' : 'Deleting…') : name}
               </Button>
               <Button
@@ -316,14 +330,14 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
               setStep('confirm');
             }}
           >
-            {terminal ? <CircleStop aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+            {terminal ? <StopCircleIcon aria-hidden="true" /> : <TrashIcon aria-hidden="true" />}
             {terminal ? 'Stop terminal' : 'Delete app'}
           </Button>
           <Button
             variant="outline"
             onClick={() => dialogs.open({ kind: 'rename', machineId: machine.machine_id, ref: item.ref })}
           >
-            <Pencil aria-hidden="true" />
+            <PencilSimpleIcon aria-hidden="true" />
             Rename
           </Button>
           <Button

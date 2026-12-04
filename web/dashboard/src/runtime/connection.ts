@@ -85,6 +85,8 @@ import {
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
+import { newerEngineNeeded } from '@/lib/engine-features';
+import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
   ConnectionCreateResponse,
@@ -142,6 +144,10 @@ export interface ConnectionDeps {
   build: string;
   userId: string;
   machineId: string;
+  /** The machine's engine version as the inventory last read it (a
+   * terminal's init says from it whether the engine takes touch scroll);
+   * undefined when not known. */
+  engineVersion?: string;
   resource: InventoryItem;
   api: Api;
   signaling: Signaling;
@@ -281,6 +287,7 @@ export class ResourceConnection {
         upstream: { port: r.upstream.port, family: r.upstream.family },
       };
     }
+    const scroll = touchScrollByVersion(this.d.engineVersion);
     return {
       v: 1,
       t: 'init',
@@ -288,6 +295,7 @@ export class ResourceConnection {
       user_id: this.d.userId,
       machine_id: this.d.machineId,
       resource_id: r.ref.id,
+      ...(scroll === null ? {} : { scroll }),
     };
   }
 
@@ -783,6 +791,16 @@ function offersRelay(resp: ConnectionCreateResponse): boolean {
       s.credential !== '' &&
       s.urls.some((u) => u.startsWith('turn:') || u.startsWith('turns:')),
   );
+}
+
+/** Whether an engine takes touch scroll (the terminal stream's tag 5) by its
+ * version: true from v0.1.4 on, false before, null when the version cannot
+ * tell (the frame then scrolls: a wrong guess is a drag that does nothing,
+ * where a wrong note would send the owner to reinstall). An engine that says
+ * so in its SYN reply scrolls whatever this says (term.js). */
+export function touchScrollByVersion(engineVersion: string | undefined): boolean | null {
+  if (parseVersion(engineVersion) === null) return null;
+  return newerEngineNeeded('touchScrollback', engineVersion) === null;
 }
 
 /** The permit refusals after which a recovery waits and tries again. */

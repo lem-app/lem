@@ -15,7 +15,7 @@
 
 // Package release verifies a Lem release (ADR-0005 §5): the minisign
 // signature over the manifest lem-release.txt against a key set compiled
-// into the binary, the manifest's v1 grammar, and the engine tarball, which
+// into the binary, the manifest's v2 grammar, and the engine tarball, which
 // is copied into a staging directory while it is hashed and read only from
 // that copy afterwards, through a frozen allowlist of archive entries.
 //
@@ -24,7 +24,7 @@
 //  1. Verify checks the signature over the exact manifest bytes (Ed25519
 //     over BLAKE2b-512, the pinned key, the global signature) before one
 //     byte of the manifest is parsed, then parses it and checks the
-//     trusted comment "lem-release v1 X.Y.Z".
+//     trusted comment "lem-release v2 X.Y.Z".
 //  2. Stage copies the selected tarball (by its computed name for this
 //     architecture) into a 0700 directory while hashing it; the source is
 //     never opened again.
@@ -33,6 +33,6 @@
 //     128 MiB in all, and a lem binary for this architecture.
 //
 // What is a cross-version contract (§8.1) is frozen here: the manifest
-// grammar v1 with its open set of format kinds, and the allowlist
+// grammar v2 with its open set of format kinds, and the allowlist
 // patterns. Changing either is an ADR change.
 package release

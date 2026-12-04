@@ -86,6 +86,6 @@ func NewCPTime(serverTime time.Time, monoAtReceipt time.Duration) CPTime {
 // Now returns CP time for the monotonic reading mono.
 func (c CPTime) Now(mono time.Duration) time.Time { return c.server.Add(mono - c.at) }
 
-// Skew is how far the engine's wall clock (agent_time from auth.response)
+// Skew is how far the engine's wall clock (engine_time from auth.response)
 // is ahead of CP time when the CP received it; negative when behind.
 func Skew(engineTime, cpNow time.Time) time.Duration { return engineTime.Sub(cpNow) }

@@ -20,7 +20,7 @@
  * every page (hidden off it), so its frames never reload.
  */
 
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeftIcon } from '@phosphor-icons/react';
 import { useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
@@ -53,7 +53,7 @@ function NotFound() {
       </CardHeader>
       <CardContent className="flex justify-center p-8 pt-4">
         <Button variant="outline" onClick={() => navigate('/')}>
-          <ArrowLeft aria-hidden="true" />
+          <ArrowLeftIcon aria-hidden="true" />
           Back to home
         </Button>
       </CardContent>
@@ -98,6 +98,13 @@ function Layout() {
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
+  // A terminal's frame is told whether its engine takes touch scroll, by the
+  // engine's version as the inventory last read it.
+  useEffect(() => {
+    if (inventory === null) return;
+    workspace.setEngines((id) => inventory.machine(id)?.engine_version);
+    return () => workspace.setEngines(null);
+  }, [workspace, inventory]);
   return (
     // On the workspace the page is exactly the viewport: the header, the
     // notices and the workspace stack in it, and the workspace takes what

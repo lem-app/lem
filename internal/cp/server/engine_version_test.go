@@ -117,7 +117,7 @@ func TestMeLatestEngineVersion(t *testing.T) {
 	b, _, _ = signedIn(t, dev, "idp", cptest.Alice.Subject)
 	r := b.Do(http.MethodGet, "/v1/me", nil)
 	if me := cptest.Body[wire.MeResponse](t, r, "me.response"); me.LatestEngineVersion != "" ||
-		bytes.Contains(r.Body, []byte("latest_agent_version")) {
+		bytes.Contains(r.Body, []byte("latest_engine_version")) {
 		t.Fatalf("a development build: %s", r.Body)
 	}
 }

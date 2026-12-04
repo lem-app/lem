@@ -308,7 +308,7 @@ type Capability string
 
 const (
     CapTermPersistent           Capability = "terminal.persistent"
-    CapTermSurvivesEngineRestart Capability = "terminal.survives_agent_restart"
+    CapTermSurvivesEngineRestart Capability = "terminal.survives_engine_restart"
     CapTermViewOnly             Capability = "terminal.view_only" // false in ALPHA (§6.4)
     CapAppLoopback              Capability = "app.upstream.loopback"
     CapAppContainer             Capability = "app.upstream.container" // LATER
@@ -473,7 +473,18 @@ the stream's order, as one tmux call on the session's active pane (`TerminalScro
 `copy-mode -e` and that many lines back (a pane already in a mode scrolls on), < 0 forward in copy
 mode only, 0 leaves copy mode (the frame sends it before typed input); a pane in its own alternate
 screen and in no mode gets Up or Down keys instead, as xterm sends for a wheel. The count is clamped
-to ±1000 and the target is the exact session. An engine without it ignores the tag. A program that
+to ±1000 and the target is the exact session. An engine without it (v0.1.3 and older) ignores the
+tag. Whether the frame sends it (2026-12-03): yes when the engine says so in the terminal's SYN
+reply, `{"scroll":true}` (engines after v0.1.4; the released v0.1.4 replies empty); else by the
+engine's version as the dashboard has it, passed in the frame's `init` as `scroll` (true from
+v0.1.4, false before, absent when the version cannot tell); and yes when it cannot tell, since a
+wrong yes is a drag that does nothing and a wrong no would send the owner to reinstall. Only an
+engine known to be older gets no scroll, and a note saying it needs v0.1.4 or newer (the
+installer again: an older engine's `lem update` refuses v0.1.4). `scroll` is the dashboard's
+word and only chooses between sending scrolls and showing that note: a frame told wrongly sends
+messages the engine drops, or shows a note, and the engine checks nothing by it. The frame keeps
+one scroll in flight: the next, summed, goes when the engine's output (tmux's redraw) arrives, or
+150 ms after. A program that
 tracks the mouse gets the drag as wheel reports instead (tmux passes its tracking out and the reports
 in, mouse option off, measured on tmux 3.3a), with no engine involvement. The mouse option stays off:
 on, it would make a desktop drag tmux's selection (Shift-drag for the browser's) and the right-click
@@ -895,7 +906,7 @@ App routes cannot be recovered; nothing on the host records them.
 
 ## 9. Control messages (ALPHA)
 
-The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
+The transport and its authentication are ADR-0002's (`WSS /v1/engine/control`).
 
 **Envelope.** `{"v":1,"type":…,"id":<ulid>}`. A message is at most 256 KiB, and a snapshot at most 1,000 resources.
 
@@ -919,7 +930,7 @@ The transport and its authentication are ADR-0002's (`WSS /v1/agent/control`).
 
 | Type | Direction | Fields (exhaustive) |
 |---|---|---|
-| `hello` | A→C | `agent_version`, `proto` (versions spoken, always containing 1), `machine_id`, `state_id`, `inventory_seq`, `degraded?`, `capabilities` |
+| `hello` | A→C | `engine_version`, `proto` (versions spoken, always containing 1), `machine_id`, `state_id`, `inventory_seq`, `degraded?`, `capabilities` |
 | `hello_ack` | C→A | `proto` (the chosen version), `server_time` (anchors CP time for permit checks, ADR-0002 §7.3; never for leases), `policy_epoch` |
 | `heartbeat` | both | `ts` |
 | `inventory.snapshot` | A→C | `state_id`, `seq`, `resources:[InventoryItem]`. Replaces the control plane's *view*; it is never a delete instruction. |
@@ -977,7 +988,7 @@ In the ALPHA the only management path is the dashboard, through §9. That path h
 
 **Socket.**
 
-- `$XDG_RUNTIME_DIR/lem/agent.sock` (`RuntimeDirectory=lem`, 0700, socket 0600). The engine refuses to start if the directory belongs to another UID or `XDG_RUNTIME_DIR` is unset.
+- `$XDG_RUNTIME_DIR/lem/engine.sock` (`RuntimeDirectory=lem`, 0700, socket 0600). The engine refuses to start if the directory belongs to another UID or `XDG_RUNTIME_DIR` is unset.
 - A stale socket is removed only after a failed connect probe.
 
 **Peer check.**
@@ -998,7 +1009,7 @@ Behaviour:
 - Responses are `{operation, resource, sync}`, where `sync` is `acked` or `pending` (p2claw's ack-or-pending [V `local_api.rs:700-760`]). The control plane can neither reject nor roll back a local write.
 - Errors are `application/problem+json` with `code`.
 
-**CLI.** `lem agent run` is the daemon; the rest are thin clients with `--json`:
+**CLI.** `lem engine run` is the daemon; the rest are thin clients with `--json`:
 
 - `lem status`;
 - `lem terminal new|list|stop`;
@@ -1009,7 +1020,7 @@ Behaviour:
 
 - Any process running as the owner's UID in the host's user namespace has full owner authority: malware, a coding engine, an editor plugin. That includes publishing loopback ports and creating shells.
 - That process can also bypass the engine entirely. It can attach to `%t/lem-tmux/tmux.sock` directly (tmux 3.2 has no per-client access control), read `state.json`, and read the key material.
-- A rootless container or toolbox that **mounts `$XDG_RUNTIME_DIR` or `$HOME`** reaches the tmux socket and the state directory directly, whatever the namespace check on `agent.sock` does.
+- A rootless container or toolbox that **mounts `$XDG_RUNTIME_DIR` or `$HOME`** reaches the tmux socket and the state directory directly, whatever the namespace check on `engine.sock` does.
 - Lem never mounts `%t` or the state directory into its own (LATER) workloads, but it cannot police other tools.
 - Narrower authority for a local engine means a different UID, or a Lem container workspace without those mounts.
 
@@ -1058,7 +1069,7 @@ Tests marked ⊕ run in the end-to-end harness's engine containers, with a user 
 | T1 | A SYN naming a resource outside the grant, and a SYN naming a non-existent ID, get byte-identical `not_found` resets | Scope check; uniform error |
 | T2 | A `terminal` SYN naming `app_…`, and an `http` SYN naming `trm_…`, get `not_found` | Kind check |
 | T3 | A validly signed lease for principal B ≠ owner gets `not_found` on stream open, and `operation.result` `not_found` for each of the four operation kinds | Owner check in both `AdmitStream` and `AdmitOp` |
-| T4 | ⊕ Create a session and record its shell PID. Restart `lem-agent`, reattach: same PID, `running` | No `PartOf` between the units |
+| T4 | ⊕ Create a session and record its shell PID. Restart `lem-engine.service`, reattach: same PID, `running` | No `PartOf` between the units |
 | T5 | ⊕ Inject a new boot ID: sessions become `lost`. Separately, restart tmux (new PID): its sessions become `lost` | Positive-evidence rules |
 | T6 | Fault-inject `list-panes` failing (ECONNREFUSED, timeout) for three cycles: no session leaves `running`, and `unavailable` is set | Transient ≠ lost |
 | T7 | ⊕ Split a pane, run `sleep` in it, exit the initial shell: the split's PID survives and the session stays `running`. Exit the split too: tmux destroys the session, the server PID is unchanged, and the terminal becomes `exited` with no exit code. Separately, `kill-session` run from inside the shell also gives `exited`. Neither is ever `running` or `lost`. | Live-pane rule; initial-pane-only `remain-on-exit`; absent-with-same-PID rule |

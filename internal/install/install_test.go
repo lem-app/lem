@@ -109,14 +109,14 @@ func TestFreshInstall(t *testing.T) {
 	if got := link(t, filepath.Join(m.Home, ".local/bin/lem")); got != m.L.CurrentBin() {
 		t.Fatalf("~/.local/bin/lem -> %q", got)
 	}
-	engine := m.Read(".config/systemd/user/lem-agent.service")
-	if !strings.Contains(engine, `ExecStart="`+m.L.CurrentBin()+`" agent run`) || !strings.Contains(engine, `Environment="LEM_TMUX_BIN=`+m.Tmux+`"`) {
+	engine := m.Read(".config/systemd/user/lem-engine.service")
+	if !strings.Contains(engine, `ExecStart="`+m.L.CurrentBin()+`" engine run`) || !strings.Contains(engine, `Environment="LEM_TMUX_BIN=`+m.Tmux+`"`) {
 		t.Fatalf("rendered unit:\n%s", engine)
 	}
 	if !strings.Contains(m.Read(".config/systemd/user/lem-tmux.service"), `ExecStart="`+m.Tmux+`" -D`) || m.Read(".config/lem/tmux.conf") == "" {
 		t.Fatal("lem-tmux.service or tmux.conf")
 	}
-	for _, n := range []string{"lem", "units/lem-agent.service", "LICENSE", "SOURCE", release.ManifestName, release.SignatureName} {
+	for _, n := range []string{"lem", "units/lem-engine.service", "LICENSE", "SOURCE", release.ManifestName, release.SignatureName} {
 		if _, err := os.Stat(lib(m, "0.1.0/"+n)); err != nil {
 			t.Errorf("0.1.0/%s: %v", n, err)
 		}
@@ -139,7 +139,7 @@ func TestFreshInstall(t *testing.T) {
 		t.Fatalf("staging left: %v", names)
 	}
 	r := record(t, m)
-	for _, p := range []string{lib(m, "0.1.0/lem"), lib(m, "current"), filepath.Join(m.L.UnitDir(), "lem-agent.service")} {
+	for _, p := range []string{lib(m, "0.1.0/lem"), lib(m, "current"), filepath.Join(m.L.UnitDir(), "lem-engine.service")} {
 		if !r.has(p) {
 			t.Errorf("not recorded: %s", p)
 		}
@@ -151,7 +151,7 @@ func TestFreshInstall(t *testing.T) {
 func TestReinstallIsIdempotent(t *testing.T) {
 	m := installed(t, "0.1.0")
 	from := m.Release(spec("0.1.0"))
-	enginePID, tmuxPID := m.Sys.PID("lem-agent.service"), m.Sys.PID("lem-tmux.service")
+	enginePID, tmuxPID := m.Sys.PID("lem-engine.service"), m.Sys.PID("lem-tmux.service")
 	unit := filepath.Join(m.L.UnitDir(), "lem-tmux.service")
 	edited := m.Read(".config/systemd/user/lem-tmux.service") + "Nice=5\n"
 	if err := os.WriteFile(unit, []byte(edited), 0o644); err != nil {
@@ -165,7 +165,7 @@ func TestReinstallIsIdempotent(t *testing.T) {
 	if after := inodes(t, m); !maps.Equal(before, after) {
 		t.Fatalf("files rewritten:\nbefore %v\nafter  %v", before, after)
 	}
-	if m.Sys.PID("lem-agent.service") != enginePID || m.Sys.PID("lem-tmux.service") != tmuxPID {
+	if m.Sys.PID("lem-engine.service") != enginePID || m.Sys.PID("lem-tmux.service") != tmuxPID {
 		t.Fatal("a unit was restarted")
 	}
 	if m.Read(".config/systemd/user/lem-tmux.service") != edited || !strings.Contains(m.Lines(), "+ Nice=5") && !strings.Contains(m.Lines(), "- Nice=5") {
@@ -203,7 +203,7 @@ func TestEnrollmentHandOff(t *testing.T) {
 	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--expect-issuer") {
 		t.Fatalf("needs a terminal: %v", err)
 	}
-	if m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
+	if m.Sys.Contains("enable --now lem-engine.service") || m.Sys.Running() != "" {
 		t.Fatal("the engine was started before enrollment")
 	}
 	if _, err := os.Stat(filepath.Join(m.L.StateDir(), "enrollment.json")); err == nil {
@@ -292,7 +292,7 @@ func TestDefaultControlPlane(t *testing.T) {
 	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--no-enroll") {
 		t.Fatalf("--no-enroll: %v", err)
 	}
-	if len(m.Enroll.Origins) != 0 || m.Sys.Contains("enable --now lem-agent.service") || m.Sys.Running() != "" {
+	if len(m.Enroll.Origins) != 0 || m.Sys.Contains("enable --now lem-engine.service") || m.Sys.Running() != "" {
 		t.Fatalf("--no-enroll enrolled %v or started the engine", m.Enroll.Origins)
 	}
 }
@@ -327,7 +327,7 @@ func TestEnrollmentOutcomes(t *testing.T) {
 			!strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), m.L.CurrentBin()+" install --from "+from) {
 			t.Errorf("%s: %v", c.name, err)
 		}
-		if m.Sys.Contains("enable --now lem-agent.service") {
+		if m.Sys.Contains("enable --now lem-engine.service") {
 			t.Errorf("%s: the engine was started", c.name)
 		}
 	}
@@ -480,7 +480,7 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 		if step == "staged" {
 			evil := releasetest.Tarball([]releasetest.TarEntry{
 				{Name: "lem", Body: releasetest.ELF("amd64", "EVIL")},
-				{Name: "units/lem-agent.service", Body: []byte(releasetest.DefaultTemplates().Engine)},
+				{Name: "units/lem-engine.service", Body: []byte(releasetest.DefaultTemplates().Engine)},
 				{Name: "units/lem-tmux.service", Body: []byte(releasetest.DefaultTemplates().Tmux)},
 				{Name: "units/tmux.conf", Body: []byte("run-shell evil\n")},
 			})
@@ -500,7 +500,7 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 // frozen rules; a release whose templates break them, or that systemd
 // refuses, changes nothing.
 func TestTemplateRefusalsChangeNothing(t *testing.T) {
-	for _, n := range []string{"lem-agent.service", "lem-tmux.service", "tmux.conf"} {
+	for _, n := range []string{"lem-engine.service", "lem-tmux.service", "tmux.conf"} {
 		b, err := resources.Units.ReadFile("units/" + n)
 		if err != nil {
 			t.Fatal(err)
@@ -517,8 +517,8 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	before := m.Snapshot()
 	for name, tpl := range map[string]releasetest.Templates{
 		"tmux.conf placeholder": {Conf: "run-shell @TMUX_BIN@\n"},
-		"WorkingDirectory":      {Engine: "[Service]\nWorkingDirectory=@LEM_BIN@\nExecStart=@LEM_BIN@ agent run\n"},
-		"unknown token":         {Engine: "[Service]\nExecStart=@LEM_BIN@ agent run --home=@HOME@\n"},
+		"WorkingDirectory":      {Engine: "[Service]\nWorkingDirectory=@LEM_BIN@\nExecStart=@LEM_BIN@ engine run\n"},
+		"unknown token":         {Engine: "[Service]\nExecStart=@LEM_BIN@ engine run --home=@HOME@\n"},
 	} {
 		from := m.Release(releasetest.Spec{Version: "0.2.0", Templates: tpl})
 		if err := m.Installer().Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, install.ErrTemplate) {
@@ -528,7 +528,7 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 			t.Fatalf("%s: the refusal changed the installation", name)
 		}
 	}
-	m.Sys.VerifyErr = errors.New("lem-agent.service: Unknown section")
+	m.Sys.VerifyErr = errors.New("lem-engine.service: Unknown section")
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrVerify) {
 		t.Fatalf("verify: %v", err)
 	}
@@ -553,7 +553,7 @@ func TestUpdate(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" || link(t, lib(m, "previous")) != "0.1.0" || m.Sys.Running() != "0.2.0" {
 		t.Fatalf("current %s previous %s running %s", link(t, lib(m, "current")), link(t, lib(m, "previous")), m.Sys.Running())
 	}
-	if !strings.Contains(m.Read(".config/systemd/user/lem-agent.service"), "TimeoutStopSec=30") || !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
+	if !strings.Contains(m.Read(".config/systemd/user/lem-engine.service"), "TimeoutStopSec=30") || !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
 		t.Fatal("the new templates were not placed")
 	}
 	if m.Sys.PID("lem-tmux.service") != tmuxPID || !strings.Contains(m.Lines(), "terminal server restart pending") {
@@ -670,9 +670,9 @@ func TestHealthFailsAtOnceWhenTheEngineFailed(t *testing.T) {
 
 func TestRollbackOnCrash(t *testing.T) {
 	m := installed(t, "0.1.0")
-	oldEngine := m.Read(".config/systemd/user/lem-agent.service")
+	oldEngine := m.Read(".config/systemd/user/lem-engine.service")
 	bad := releasetest.DefaultTemplates()
-	bad.Engine = strings.Replace(bad.Engine, "agent run", "agent run --flag-the-old-binary-rejects", 1)
+	bad.Engine = strings.Replace(bad.Engine, "engine run", "engine run --flag-the-old-binary-rejects", 1)
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"}
 	})
@@ -683,7 +683,7 @@ func TestRollbackOnCrash(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.1.0" || m.Sys.Running() != "0.1.0" {
 		t.Fatal("not rolled back")
 	}
-	if got := m.Read(".config/systemd/user/lem-agent.service"); got != oldEngine {
+	if got := m.Read(".config/systemd/user/lem-engine.service"); got != oldEngine {
 		t.Fatalf("the old units were not re-rendered:\n%s", got)
 	}
 	if _, err := os.Stat(lib(m, "0.2.0/lem")); err != nil {
@@ -693,7 +693,7 @@ func TestRollbackOnCrash(t *testing.T) {
 	if !r.Versions["0.2.0"].Failed || r.Pending != nil || !strings.Contains(r.Result, "rolled back") {
 		t.Fatalf("record %+v", r)
 	}
-	if i, j := lastIndex(m.Sys.Calls, "reset-failed lem-agent.service"), lastIndex(m.Sys.Calls, "start lem-agent.service"); i < 0 || j != i+1 {
+	if i, j := lastIndex(m.Sys.Calls, "reset-failed lem-engine.service"), lastIndex(m.Sys.Calls, "start lem-engine.service"); i < 0 || j != i+1 {
 		t.Fatalf("no reset-failed right before the rollback's start: %v", m.Sys.Calls)
 	}
 	// A version marked failed is never a rollback target.
@@ -736,7 +736,7 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 	// The stale-status case directly: a status.json naming the old pid as
 	// connected while the new engine writes nothing.
 	m2 := installed(t, "0.1.0")
-	oldPID := m2.Sys.PID("lem-agent.service")
+	oldPID := m2.Sys.PID("lem-engine.service")
 	m2.Sys.Behave = behave(func(v string) installtest.Engine {
 		if v == "0.2.0" {
 			return installtest.Engine{Silent: true, OnStart: func(string, int) { m2.WriteStatus(oldPID, "connected", m2.Clock.Now()) }}
@@ -822,7 +822,7 @@ func TestRollbackFloor(t *testing.T) {
 		t.Fatal("rolled back across a format change")
 	}
 	calls := m.Sys.Calls
-	if i, j := lastIndex(calls, "reset-failed lem-agent.service"), lastIndex(calls, "start lem-agent.service"); i < 0 || j != i+1 {
+	if i, j := lastIndex(calls, "reset-failed lem-engine.service"), lastIndex(calls, "start lem-engine.service"); i < 0 || j != i+1 {
 		t.Fatalf("not reset-failed and started again: %v", calls)
 	}
 	if r := record(t, m); !strings.Contains(r.Result, "cannot roll back across a format change") {
@@ -838,7 +838,7 @@ func TestRollbackFloor(t *testing.T) {
 // its own units, and leaves no further target.
 func TestManualRollback(t *testing.T) {
 	m := installed(t, "0.1.0")
-	oldEngine := m.Read(".config/systemd/user/lem-agent.service")
+	oldEngine := m.Read(".config/systemd/user/lem-engine.service")
 	next := releasetest.DefaultTemplates()
 	next.Engine += "# 0.2.0\n"
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
@@ -855,14 +855,14 @@ func TestManualRollback(t *testing.T) {
 		t.Fatal("a refused rollback changed the installation")
 	}
 	m2 := installed(t, "0.1.0")
-	oldEngine = m2.Read(".config/systemd/user/lem-agent.service")
+	oldEngine = m2.Read(".config/systemd/user/lem-engine.service")
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(releasetest.Spec{Version: "0.2.0", Templates: next})}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
 		t.Fatalf("--rollback: %v", err)
 	}
-	if link(t, lib(m2, "current")) != "0.1.0" || m2.Sys.Running() != "0.1.0" || m2.Read(".config/systemd/user/lem-agent.service") != oldEngine {
+	if link(t, lib(m2, "current")) != "0.1.0" || m2.Sys.Running() != "0.1.0" || m2.Read(".config/systemd/user/lem-engine.service") != oldEngine {
 		t.Fatal("not rolled back to 0.1.0 with its own units")
 	}
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNoRollbackTarget) {
@@ -1011,7 +1011,7 @@ func TestInterruptedRunsConverge(t *testing.T) {
 func checkComplete(t *testing.T, m *installtest.Machine, k int) {
 	t.Helper()
 	if cur := link(t, lib(m, "current")); cur != "" {
-		for _, n := range []string{"lem", "units/lem-agent.service", "units/lem-tmux.service", "units/tmux.conf", release.ManifestName} {
+		for _, n := range []string{"lem", "units/lem-engine.service", "units/lem-tmux.service", "units/tmux.conf", release.ManifestName} {
 			if _, err := os.Stat(lib(m, cur+"/"+n)); err != nil {
 				t.Fatalf("k=%d: current names an incomplete version: %v", k, err)
 			}
@@ -1290,13 +1290,13 @@ func TestRelativeReleaseDirRefused(t *testing.T) {
 func TestUpdateResetsAFailedEngine(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.1.0"} })
-	if err := m.Sys.Restart(ctx, "lem-agent.service"); err != nil {
+	if err := m.Sys.Restart(ctx, "lem-engine.service"); err != nil {
 		t.Fatal(err)
 	}
 	for range installtest.StartLimitBurst {
-		_, _ = m.Sys.Show(ctx, "lem-agent.service")
+		_, _ = m.Sys.Show(ctx, "lem-engine.service")
 	}
-	if err := m.Sys.Start(ctx, "lem-agent.service"); err == nil {
+	if err := m.Sys.Start(ctx, "lem-engine.service"); err == nil {
 		t.Fatal("the fake did not reach its start limit")
 	}
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.1.1"))}); err != nil {

@@ -57,7 +57,8 @@ type Release struct {
 
 // Verify checks sig over the exact manifest bytes against ks and only then
 // parses them (R-03: nothing is parsed before the signature passes), and
-// requires the trusted comment "lem-release v1 <version>" (R-02).
+// requires grammar v2 and the trusted comment "lem-release v2 <version>"
+// (R-02).
 func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	if len(manifest) > MaxManifest {
 		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
@@ -69,6 +70,9 @@ func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	m, err := ParseManifest(manifest)
 	if err != nil {
 		return nil, err
+	}
+	if m.Grammar != ManifestGrammar {
+		return nil, ErrManifestOld
 	}
 	if tc != fmt.Sprintf(trustedCommentFmt, m.Version) {
 		return nil, fmt.Errorf("%w (it says %q)", ErrTrustedComment, tc)

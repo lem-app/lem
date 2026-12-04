@@ -69,6 +69,39 @@ func TestTerminalStreamIO(t *testing.T) {
 	}
 }
 
+// A touch drag is a run of scrolls (tag 5): each reaches the attached client
+// as a redraw showing where copy mode now is, also once the pane has sat in
+// copy mode a while, and the time each takes is logged.
+func TestTerminalScrollRedraws(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s, _ := e.attach(id)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, id, 1, 3*time.Second)
+	if _, err := s.Write([]byte("seq 1 3000\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("3000\r\n") }) {
+		t.Fatal("no output")
+	}
+	pos := 0
+	for round, gap := range []time.Duration{0, 1500 * time.Millisecond, 0} {
+		time.Sleep(gap)
+		for _, n := range []int{3, 2, 2, 3, 2, 3, 2, 3} {
+			t0 := time.Now()
+			s.Scroll(n)
+			ran := time.Since(t0)
+			pos += n
+			want := fmt.Sprintf("[%d/", pos)
+			if !tmuxtest.Eventually(2*time.Second, func() bool { return out.has(want) }) {
+				t.Fatalf("round %d: scrolled to %d, and the client shows no %s", round, pos, want)
+			}
+			t.Logf("round %d: scroll %d to %d: tmux call %v, redraw %v", round, n, pos, ran.Round(time.Millisecond), time.Since(t0).Round(time.Millisecond))
+		}
+	}
+}
+
 // T13: FIN (the stream's Close) drops the tmux client within 1 s;
 // revocation (the lease's Done) and terminal.stop end the attach process
 // too (T32: within 2 s); a 9th attachment is refused.

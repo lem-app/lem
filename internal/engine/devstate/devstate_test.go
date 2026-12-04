@@ -315,7 +315,7 @@ func TestStatusRoundTrip(t *testing.T) {
 }
 
 // ADR-0005 §8.3: an enrollment.json with a newer schema is ErrNewerSchema
-// (lem agent run's exit status 4), told apart from a corrupt file, even
+// (lem engine run's exit status 4), told apart from a corrupt file, even
 // when it carries members this binary does not know.
 func TestNewerEnrollmentSchema(t *testing.T) {
 	d := openTemp(t)

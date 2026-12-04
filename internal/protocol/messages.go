@@ -25,7 +25,7 @@ import "crypto/sha256"
 // Domain tags, fed to D().
 const (
 	DomainEnrollConfirm = "lem-enroll-confirm-v1"
-	DomainAgentAuth     = "lem-agent-auth-v1"
+	DomainEngineAuth    = "lem-engine-auth-v1"
 	DomainConnectHost   = "lem-connect-host-v1"
 )
 
@@ -80,10 +80,10 @@ func (m EnrollConfirm) Encode() ([]byte, error) {
 	return b, nil
 }
 
-// AgentAuth holds the fields of M_auth (§7.1). ContinuityToken is the raw
+// EngineAuth holds the fields of M_auth (§7.1). ContinuityToken is the raw
 // token bytes (after base64url decoding); an engine without one passes nil,
 // and the layout then carries SHA-256 of the empty string.
-type AgentAuth struct {
+type EngineAuth struct {
 	CPOrigin        string
 	MachineID       string
 	KeyVersion      uint32
@@ -93,16 +93,16 @@ type AgentAuth struct {
 
 // Encode returns
 //
-//	D("lem-agent-auth-v1") ‖ str16(cp_origin) ‖ str16(machine_id) ‖
+//	D("lem-engine-auth-v1") ‖ str16(cp_origin) ‖ str16(machine_id) ‖
 //	u32be(key_version) ‖ F32(challenge) ‖ F32(SHA-256(continuity_token))
-func (m AgentAuth) Encode() ([]byte, error) {
+func (m EngineAuth) Encode() ([]byte, error) {
 	if err := ValidateOrigin(m.CPOrigin); err != nil {
 		return nil, err
 	}
 	if m.KeyVersion == 0 {
 		return nil, fieldErr("key_version", "must be at least 1")
 	}
-	b := appendDomain(make([]byte, 0, 192), DomainAgentAuth)
+	b := appendDomain(make([]byte, 0, 192), DomainEngineAuth)
 	var err error
 	if b, err = appendStr16(b, "cp_origin", m.CPOrigin); err != nil {
 		return nil, err

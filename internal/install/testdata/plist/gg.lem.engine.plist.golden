@@ -4,30 +4,30 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 Copyright (c) 2025 Lem
 
-The LaunchAgent for the Lem host agent on macOS (ADR-0008 §6.2), the
-counterpart of lem-agent.service. A template: the installer renders the
+The LaunchAgent for Lem Engine on macOS (ADR-0008 §6.2), the
+counterpart of lem-engine.service. A template: the installer renders the
 absolute paths of the versioned lem binary (V/lem, never current/lem: the
 health check reads the running path, which launchd does not resolve),
-tmux, its socket and the agent's log file, each the whole text of a string
+tmux, its socket and the engine's log file, each the whole text of a string
 element (frozen at the first darwin release).
 
-The agent reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
+The engine reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
 else of launchd's: it opens the log itself (launchd never rotates
-StandardErrorPath). No ordering against gg.lem.tmux: the agent tolerates
+StandardErrorPath). No ordering against gg.lem.tmux: the engine tolerates
 an absent tmux server and never starts one. launchd has no
-RestartPreventExitStatus: a revoked agent (exit 3) is respawned at most
+RestartPreventExitStatus: a revoked engine (exit 3) is respawned at most
 once per ThrottleInterval and exits again before any network I/O.
 -->
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>gg.lem.agent</string>
+  <key>Label</key><string>gg.lem.engine</string>
   <key>ProgramArguments</key>
-  <array><string>/Users/u &amp; co/.local/lib/lem/0.2.0/lem</string><string>agent</string><string>run</string></array>
+  <array><string>/Users/u &amp; co/.local/lib/lem/0.2.0/lem</string><string>engine</string><string>run</string></array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>LEM_TMUX_BIN</key><string>/opt/homebrew/bin/tmux</string>
     <key>LEM_TMUX_SOCK</key><string>/Users/u &amp; co/.local/lib/lem/run/tmux.sock</string>
-    <key>LEM_LOG_FILE</key><string>/Users/u &amp; co/.local/state/lem/agent.log</string>
+    <key>LEM_LOG_FILE</key><string>/Users/u &amp; co/.local/state/lem/engine.log</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>

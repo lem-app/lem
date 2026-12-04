@@ -87,13 +87,13 @@ func init() {
 		v    any
 	}{
 		{"auth.challenge", AuthChallenge{}}, {"auth.response", AuthResponse{}}, {"auth.ok", AuthOK{}},
-		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"agent.notice", AgentNotice{}}, {"continuity.ack", ContinuityAck{}},
+		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"engine.notice", EngineNotice{}}, {"continuity.ack", ContinuityAck{}},
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
-		{"connection.error", AgentConnectionError{}}, {"connection.established", ConnectionEstablished{}},
+		{"connection.error", EngineConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
 	} {
 		reg(ChanControl, r.name, r.v)

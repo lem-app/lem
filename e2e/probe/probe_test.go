@@ -292,7 +292,7 @@ func TestTerminals(t *testing.T) {
 }
 
 // The engine's container restarts (its tmux server is a sibling, as
-// lem-tmux.service is to lem-agent.service): the browser reconnects to
+// lem-tmux.service is to lem-engine.service): the browser reconnects to
 // the same shell.
 func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	setup(t)
@@ -842,7 +842,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	// the forged sessions come and go.
 	engineLog := len(top.Log("a-engine.log"))
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
-	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/agent/control"
+	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/engine/control"
 	if ws, resp, err := d.Dial(u, http.Header{"Origin": {top.CP}}); err == nil {
 		ws.Close()
 		t.Fatal("SECURE: a control socket with an Origin header was accepted")

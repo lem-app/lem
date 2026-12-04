@@ -25,7 +25,7 @@
  * (ADR-0004 §4.2).
  */
 
-import { LoaderCircle, Plus } from 'lucide-react';
+import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
@@ -198,9 +198,9 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
                   disabled={busy || label.trim() === '' || port.trim() === '' || clash !== null}
                 >
                   {busy ? (
-                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                    <CircleNotchIcon className="animate-spin" aria-hidden="true" />
                   ) : (
-                    <Plus aria-hidden="true" />
+                    <PlusIcon aria-hidden="true" />
                   )}
                   {busy ? 'Connecting…' : 'Connect and open'}
                 </Button>

@@ -150,7 +150,7 @@ func TestCloseReasonIsSanitisedInStatusAndLog(t *testing.T) {
 	raw, _ := os.ReadFile(h.dir.Path() + "/" + devstate.StatusFile)
 	noControl(t, "status.json", string(raw))
 	waitUntil(t, "the close logged", func() bool { return strings.Contains(logs.String(), "4000") })
-	noControl(t, "the agent log", logs.String())
+	noControl(t, "the engine log", logs.String())
 }
 
 // S2: a permit header member name (read before the signature check) and a
@@ -170,7 +170,7 @@ func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 		l := logs.String()
 		return strings.Contains(l, "permit refused") && strings.Contains(l, "admission:")
 	})
-	noControl(t, "the agent log", logs.String())
+	noControl(t, "the engine log", logs.String())
 }
 
 // S3 (A14): disconnect{4010} followed by an ordinary close is still a

@@ -32,6 +32,8 @@
 #      right after the build is caught; a runner of another image is caught;
 #   and the runtime lock times out instead of waiting forever;
 #   7. coturn's log, with the relay meter, is rotated by size (lem-common.sh).
+#   8. scripts/check-terms.sh fails on the engine's old name, passes what its
+#      allowlist allows, and an allowed spelling covers only itself.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -434,6 +436,31 @@ check "coturn log: under the size bound, left alone" test -s "$R/turn.log" -a "$
 rot 2 >/dev/null
 check "coturn log: over the size bound, rotated (the previous turn.log.1 gone)" \
   test ! -e "$R/turn.log" -a "$(stat -c %s "$R/turn.log.1")" = 3000000
+
+# ---- 8. scripts/check-terms.sh: Lem's vocabulary ---------------------------------------
+# DIR mode over a planted tree (this image has no git). The old word is
+# built at run time, so this file never contains it.
+T=/tmp/ht/terms
+w="ag""ent"
+W="Ag""ent"
+terms() { mkdir -p "$T/$(dirname "$1")" && printf '%s\n' "$2" >>"$T/$1"; }
+rm -rf "$T"
+terms internal/cp/store/store.go "	created_$w TEXT NOT NULL"
+terms docs/macos.md "the two Launch${W}s in gui/<uid>"
+terms web/dashboard/pnpm-lock.yaml "  https-proxy-$w@7.0.6:"
+printf 'x\0lem %s run\n' "$w" >"$T/binary.bin"
+check "check-terms: the other meanings it allows, and a binary file, pass" bash scripts/check-terms.sh "$T"
+terms cmd/lem/run.go "// lem $w run"
+out="$(bash scripts/check-terms.sh "$T" 2>&1)"
+check "check-terms: the engine's old name fails, naming the file and line" \
+  bash -c '[ "$1" != 0 ] && grep -q "^cmd/lem/run.go:1: " <<<"$2"' _ "$?" "$out"
+rm -f "$T/cmd/lem/run.go"
+terms internal/cp/store/store.go "created_$w of the $w"
+check "check-terms: an allowed spelling does not cover another on its line" \
+  bash -c '! bash scripts/check-terms.sh "$1" 2>/dev/null' _ "$T"
+rm -rf "$T"
+terms internal/install/run.go "\"$(tr a-z A-Z <<<"$w")_LOG\""
+check "check-terms: any case, inside any word, fails" bash -c '! bash scripts/check-terms.sh "$1" 2>/dev/null' _ "$T"
 
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]

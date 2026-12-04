@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# systemd --user unit for the Lem host agent (ADR-0004 §4.1.1, §11). A
+# systemd --user unit for Lem Engine (ADR-0004 §4.1.1, §11). A
 # template: the installer renders it (ADR-0005 §8.1), with the placeholders
 # for lem's and tmux's absolute paths only in the two frozen contexts, a
 # whole ExecStart= word and a whole Environment= value, and places it.
 #
 # Wants= and After= lem-tmux.service, but deliberately no PartOf= or
-# BindsTo=: restarting or upgrading the agent leaves the shells running
-# (T4). The agent's socket directory is its own RuntimeDirectory, separate
+# BindsTo=: restarting or upgrading the engine leaves the shells running
+# (T4). The engine's socket directory is its own RuntimeDirectory, separate
 # from lem-tmux's, so stopping one unit never deletes the other's socket.
 
 [Unit]
-Description=Lem host agent
+Description=Lem Engine
 Wants=lem-tmux.service
 After=lem-tmux.service
 # A release that exits at once stops for good within a minute (S-05);
@@ -22,15 +22,15 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-ExecStart=@LEM_BIN@ agent run
-# The tmux client the agent runs is the server unit's binary (S-08).
+ExecStart=@LEM_BIN@ engine run
+# The tmux client the engine runs is the server unit's binary (S-08).
 Environment=LEM_TMUX_BIN=@TMUX_BIN@
 RuntimeDirectory=lem
 RuntimeDirectoryMode=0700
 Restart=on-failure
 RestartSec=2
 # Exit status 3: the owner removed this machine (4010). Exit status 4: a
-# newer agent wrote enrollment.json (ADR-0005 §8.3). Restarting would only
+# newer engine wrote enrollment.json (ADR-0005 §8.3). Restarting would only
 # refuse again.
 RestartPreventExitStatus=3 4
 NoNewPrivileges=yes

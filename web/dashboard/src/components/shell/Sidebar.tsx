@@ -21,15 +21,15 @@
  */
 
 import {
-  AppWindow,
-  House,
-  LogOut,
-  PanelsTopLeft,
-  Server,
-  Settings,
-  SquareTerminal,
-  TriangleAlert,
-} from 'lucide-react';
+  AppWindowIcon,
+  GearSixIcon,
+  HardDrivesIcon,
+  HouseIcon,
+  LayoutIcon,
+  SignOutIcon,
+  TerminalWindowIcon,
+  WarningIcon,
+} from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { Eyebrow, LemLogo } from '@/components/brand';
 import { gb, RelayBar, resetDay, useRelayUsage } from '@/components/RelayUsage';
@@ -61,7 +61,7 @@ function RelayMeter() {
             exhausted ? 'font-medium text-amber-800' : 'text-muted-foreground',
           )}
         >
-          {exhausted && <TriangleAlert className="size-3.5" aria-hidden="true" />}
+          {exhausted && <WarningIcon className="size-3.5" aria-hidden="true" />}
           {exhausted ? 'Relay used up' : 'Relay usage'}
         </span>
         <span className="tabular-nums text-secondary-foreground">
@@ -102,27 +102,32 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         </a>
       </div>
       <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2" aria-label="Main">
-        <NavLink variant="side" path="/" current={route.name === 'home'} icon={House}>
+        <NavLink variant="side" path="/" current={route.name === 'home'} icon={HouseIcon}>
           Home
         </NavLink>
-        <NavLink variant="side" path="/apps" current={route.name === 'apps'} icon={AppWindow}>
+        <NavLink variant="side" path="/apps" current={route.name === 'apps'} icon={AppWindowIcon}>
           Apps
         </NavLink>
-        <NavLink variant="side" path="/terminals" current={route.name === 'terminals'} icon={SquareTerminal}>
+        <NavLink
+          variant="side"
+          path="/terminals"
+          current={route.name === 'terminals'}
+          icon={TerminalWindowIcon}
+        >
           Terminals
         </NavLink>
-        <NavLink variant="side" path="/workspace" current={route.name === 'workspace'} icon={PanelsTopLeft}>
+        <NavLink variant="side" path="/workspace" current={route.name === 'workspace'} icon={LayoutIcon}>
           Workspace
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
         <Eyebrow className="px-2.5 pt-5 pb-1.5">Infrastructure</Eyebrow>
-        <NavLink variant="side" path="/machines" current={machines} icon={Server}>
+        <NavLink variant="side" path="/machines" current={machines} icon={HardDrivesIcon}>
           Machines
         </NavLink>
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
-        <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={Settings}>
+        <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={GearSixIcon}>
           Settings &amp; security
         </NavLink>
         <div className="flex items-center gap-2.5 rounded-lg px-1.5 py-1" title={user.email ?? user.name}>
@@ -146,7 +151,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
             )}
           </span>
           <Button size="icon-sm" variant="ghost" aria-label="Sign out" title="Sign out" onClick={lem.signOut}>
-            <LogOut aria-hidden="true" />
+            <SignOutIcon aria-hidden="true" />
           </Button>
         </div>
       </div>

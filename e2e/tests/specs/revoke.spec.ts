@@ -16,7 +16,7 @@
 // Removing a machine (ADR-0002 §10, §11), the run's last phase: the owner
 // removes machine b from its page while a terminal on it is open. The
 // terminal closes within seconds, the engine stops with the re-enrol
-// message and exit status 3, which lem-agent.service does not restart, and
+// message and exit status 3, which lem-engine.service does not restart, and
 // the same host enrols again only as a new machine. A second page's terminal
 // on the machine is in a signaling blip when the machine is removed (D-1:
 // the blip keeps it); it closes within seconds too, ended by its host.
@@ -76,13 +76,13 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(permits, `${SECURE} a permit was asked for the removed machine`).toEqual([]);
   await blip.close();
   // The engine stopped for good: 4010, the re-enrol message, exit status 3,
-  // and the unit (lem-e2e-userd running lem-agent.service) did not restart it.
+  // and the unit (lem-e2e-userd running lem-engine.service) did not restart it.
   await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
   const after = log('b-engine.log').slice(engineLog);
   expect(after, SECURE).toContain('this machine was removed by its owner');
   expect(after).toContain('not restarting');
   await page.waitForTimeout(3000);
-  expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem agent run/g) ?? [], `${SECURE} the engine was restarted`).toEqual([]);
+  expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], `${SECURE} the engine was restarted`).toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
   // B-02 (ADR-0007 §3.4): the machine banner, dismissed, stays dismissed

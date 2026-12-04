@@ -35,7 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// runEngine is `lem agent run`. The start-up order is fixed (ADR-0004 §8,
+// runEngine is `lem engine run`. The start-up order is fixed (ADR-0004 §8,
 // §11; the resources package doc): the state directory is checked (T36),
 // the identity is loaded, state.json is opened, the resource side is built
 // (restart reconciliation runs here), and only then is the permit
@@ -159,14 +159,14 @@ func runEngine(stderr io.Writer) int {
 	return 0
 }
 
-// exitRevoked is lem agent run's status when the machine was removed by
+// exitRevoked is lem engine run's status when the machine was removed by
 // its owner, so a supervisor can be told not to restart it.
 const exitRevoked = 3
 
-// stopRevokedJob runs after lem agent run decided on exit status 3
+// stopRevokedJob runs after lem engine run decided on exit status 3
 // (owner's checks 2026-12-01, F9; ADR-0008 §12 Q4). launchd has no
 // RestartPreventExitStatus: KeepAlive respawned a revoked engine every 30 s,
-// each run logging, without end. Started by launchd as gg.lem.agent (its
+// each run logging, without end. Started by launchd as gg.lem.engine (its
 // XPC_SERVICE_NAME), the engine boots its own job out (selfBootout), after
 // recording in Lib that it stopped itself, so that lem enroll, install and
 // update start it again while a job the user turned off in Login Items
@@ -202,7 +202,7 @@ func stopRevokedJob(stderr io.Writer) {
 	}
 }
 
-// exitNewerState is lem agent run's status when a newer engine wrote
+// exitNewerState is lem engine run's status when a newer engine wrote
 // enrollment.json (ADR-0005 §8.3); the unit does not restart it.
 const exitNewerState = 4
 

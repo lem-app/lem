@@ -20,7 +20,7 @@
  * kept with it.
  */
 
-import { Plus } from 'lucide-react';
+import { PlusIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -72,7 +72,7 @@ export function Rail({
           className="justify-start"
           onClick={() => dialogs.open({ kind: 'app' })}
         >
-          <Plus aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
           Connect app
         </Button>
         <Button
@@ -81,7 +81,7 @@ export function Rail({
           className="justify-start"
           onClick={() => dialogs.open({ kind: 'terminal' })}
         >
-          <Plus aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
           New terminal
         </Button>
       </div>

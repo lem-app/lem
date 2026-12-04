@@ -227,8 +227,12 @@ u32be    = fixed 4 bytes
 | Name | Bytes | Signer |
 |---|---|---|
 | `M_confirm` | `D("lem-enroll-confirm-v1") ‖ str16(cp_origin) ‖ str16(enrollment_id) ‖ F32(device_pub) ‖ F32(enroll_challenge) ‖ str16(decision "accept"\|"reject") ‖ str16(tenant_id) ‖ str16(owner_user_id)` | device key |
-| `M_auth` | `D("lem-agent-auth-v1") ‖ str16(cp_origin) ‖ str16(machine_id) ‖ u32be(key_version) ‖ F32(challenge) ‖ F32(SHA-256(continuity_token))` | device key |
+| `M_auth` | `D("lem-engine-auth-v1") ‖ str16(cp_origin) ‖ str16(machine_id) ‖ u32be(key_version) ‖ F32(challenge) ‖ F32(SHA-256(continuity_token))` | device key |
 | `M_host` | `D("lem-connect-host-v1") ‖ str16(cp_origin) ‖ str16(cid) ‖ str16(machine_id) ‖ u32be(key_version) ‖ F32(permit_hash) ‖ fp(fp_H)` | device key |
+
+`M_auth`'s tag was `lem-agent-auth-v1` until v0.1.4, which renamed it with the control endpoint
+(`/v1/engine/control`). An `M_auth` signature answers one connection's challenge and is checked at
+once; nothing signed under the old tag is stored anywhere, so the change needs no migration.
 
 **SDP fingerprint grammar.** Go and TS share this grammar and its vectors.
 
@@ -322,7 +326,7 @@ sequenceDiagram
     it never refuses a correct code. *(Amended after control-core review 1, R1.)*
   - The page shows the hints, the key fingerprint and the start network (the IPv4 /24 or IPv6 /48,
     not the address), and says: *"Type a code
-    only if `lem-agent enroll` is showing it on a machine in front of you. Never type a code someone
+    only if `lem enroll` is showing it on a machine in front of you. Never type a code someone
     sent you."*
 - **Exchange** (polling) carries `device_code` only. Once the enrollment is approved, the response
   reveals the approver to the holder of `device_code`, which never leaves engine memory.
@@ -331,7 +335,9 @@ sequenceDiagram
   - The consume is atomic: `UPDATE … SET consumed_at=now WHERE id=? AND status='approved' AND consumed_at IS NULL AND expires>now`.
     One row must change, in the same transaction that inserts the `Machine`. A unique index on
     `Machine.pub` is the second guard.
-  - `decision: reject` marks the enrollment denied and notifies the approver.
+  - `decision: reject` marks the enrollment denied and notifies the approver. The audit event is
+    `enrollment.denied` with reason `engine_rejected` (until v0.1.4 `agent_rejected`; migration 12
+    gave those rows the new code).
 - **Non-interactive** enrollment without `--expect-issuer` and `--expect-account` is refused.
   - Non-interactive matching takes **both** `--expect-issuer <issuer URL>` (exact match) and
     `--expect-account <email>` (verified email, compared case-insensitively). This follows the
@@ -361,12 +367,21 @@ sequenceDiagram
 
 ### 7.1 Control-channel authentication
 
-1. The engine dials `wss://<cp>/v1/agent/control` with full TLS validation: system roots, or a
+1. The engine dials `wss://<cp>/v1/engine/control` with full TLS validation: system roots, or a
    configured CA file for self-hosting.
+
+   **The endpoint, not the version (v0.1.4).** `auth.*`, `hello` and `hello_ack` are frozen at v1
+   forever, and `hello` carries the version negotiation, so a change to them cannot be negotiated.
+   v0.1.4 renamed their members and `M_auth`'s tag (the agent became Lem Engine) by moving the channel
+   from `/v1/agent/control` to `/v1/engine/control`; the freeze holds per endpoint. `wire.Version`
+   stayed 1: v1 at `/v1/engine/control` has only ever meant the renamed messages, no engine speaks
+   the old ones there, and a 2 would buy nothing, since `hello.proto` holds 1 forever. The CP answers
+   the retired endpoint 410 Gone, before any upgrade, authentication or audit; a v0.1.3 engine logs
+   the refused handshake and retries on its normal backoff.
 2. The CP sends `auth.challenge{challenge}`. The challenge is 32 bytes, bound to this socket, single
    use and valid for 30 s.
 3. The engine replies
-   `auth.response{machine_id, key_version, continuity_token, agent_time, sig: Ed25519(M_auth)}`.
+   `auth.response{machine_id, key_version, continuity_token, engine_time, sig: Ed25519(M_auth)}`.
 4. The CP checks, in this order. Every failure is the same 4001; a valid signature from a revoked
    machine gets 4010, and the engine stops retrying.
    1. The challenge is unspent; it is spent now.
@@ -443,7 +458,7 @@ raises nothing.
     - keeps every other entry, so those used permits stay refused while their entries last, and
       caps each kept entry's horizon at the corrected time at which it will be dropped, so that
       dropping it later does not raise the watermark beyond corrected time;
-    - logs the regression and reports it to the CP (wire `agent.notice`, code
+    - logs the regression and reports it to the CP (wire `engine.notice`, code
       `cp_clock_regression`).
   - **What this trades:** a permit used under the wrong clock can be accepted again, once its entry
     is dropped, until its `exp + 30 s` in the corrected time. That needs the permit delivered again over the
@@ -455,7 +470,7 @@ raises nothing.
   `hello_ack`** (not earlier, for example at authentication): the engine reads `hello_ack` under a
   30 s deadline set right after it sends `hello`, so the message's transit, and with it the lag,
   is at most 30 s; a slower `hello_ack` ends the session instead.
-- The CP computes skew from `agent_time` and shows it to the owner when it exceeds 60 s.
+- The CP computes skew from `engine_time` and shows it to the owner when it exceeds 60 s.
 - **Leases use only the engine's monotonic clock** (§10). This is consistent with ADR-0004 §6.2: CP
   time is used for permit checks, never for leases.
 - Trusting `server_time` gives the controller of the control channel nothing it does not already
@@ -767,7 +782,7 @@ it is void), clears its continuity tokens and records `machine.revoked`. Then it
 connections (each browser gets `connection.closed{revoked}`) and closes its control session with
 4010. The keys stay recorded: authentication gets 4010 with a valid signature, and an enrollment
 start with the key gets 409. The engine records the revocation, closes every connection and exits
-with status 3, which `lem-agent.service` does not restart. The machine stays in the owner's list as
+with status 3, which `lem-engine.service` does not restart. The machine stays in the owner's list as
 `revoked`, the status `machine.list.response` already has; the same host enrols again only as a new
 machine, after its state directory is moved aside.*
 

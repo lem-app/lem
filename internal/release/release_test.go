@@ -89,6 +89,25 @@ func TestRealMinisignVectors(t *testing.T) {
 			t.Errorf("%s: parsed %+v", c.sig, r.Manifest)
 		}
 	}
+	// A release from before v0.1.4 (grammar v1, its trusted comment
+	// "lem-release v1"), validly signed: refused as old, so that a v0.1.4 lem
+	// never installs a version whose units carry the old names.
+	if _, err := release.Verify(a, read(t, "v1-manifest.txt"), read(t, "v1-ok.minisig")); !errors.Is(err, release.ErrManifestOld) {
+		t.Errorf("v1 release: got %v, want ErrManifestOld", err)
+	}
+}
+
+// Grammar v1 still parses (the stored manifests of versions installed
+// before v0.1.4 are read for their format lines), and says it is v1; the
+// rest of the grammar is the same. Delete after v0.2.
+func TestManifestGrammarV1StillParses(t *testing.T) {
+	m, err := release.ParseManifest([]byte(strings.Replace(goodManifest, "lem-release v2", "lem-release v1", 1)))
+	if err != nil || m.Grammar != 1 || m.Version.String() != "0.1.0" {
+		t.Fatalf("v1: %+v, %v", m, err)
+	}
+	if m, err := release.ParseManifest([]byte(goodManifest)); err != nil || m.Grammar != release.ManifestGrammar {
+		t.Fatalf("v2: %+v, %v", m, err)
+	}
 }
 
 // The Go test signer is byte-for-byte the real minisign (Ed25519 is
@@ -103,10 +122,10 @@ func TestGoSignerEqualsRealMinisign(t *testing.T) {
 		t.Fatalf("public key %s (%s)", k.Public(), k.IDString())
 	}
 	manifest := read(t, "manifest.txt")
-	if got := k.Sign(manifest, "lem-release v1 0.1.0"); !bytes.Equal(got, read(t, "ok.minisig")) {
+	if got := k.Sign(manifest, "lem-release v2 0.1.0"); !bytes.Equal(got, read(t, "ok.minisig")) {
 		t.Fatalf("Go signer:\n%s\nminisign:\n%s", got, read(t, "ok.minisig"))
 	}
-	if got := k.SignLegacy(manifest, "lem-release v1 0.1.0"); !bytes.Equal(got, read(t, "legacy.minisig")) {
+	if got := k.SignLegacy(manifest, "lem-release v2 0.1.0"); !bytes.Equal(got, read(t, "legacy.minisig")) {
 		t.Fatal("legacy signature differs from minisign's")
 	}
 }
@@ -185,7 +204,7 @@ func reverse(b []byte) []byte {
 	return out
 }
 
-const goodManifest = "lem-release v1\nversion 0.1.0\ncommit 0123456789abcdef0123456789abcdef01234567\ndate 2026-11-28\nformat enrollment 1\nformat state 1\nfile " +
+const goodManifest = "lem-release v2\nversion 0.1.0\ncommit 0123456789abcdef0123456789abcdef01234567\ndate 2026-11-28\nformat enrollment 1\nformat state 1\nfile " +
 	"0000000000000000000000000000000000000000000000000000000000000000 1 lem_0.1.0_linux_amd64.tar.gz\n"
 
 // R-03: the grammar vectors, each validly signed, are refused by the
@@ -194,7 +213,7 @@ func TestManifestGrammar(t *testing.T) {
 	k := releasetest.NewKey()
 	ks := releasetest.KeySet(k)
 	sign := func(m string) error {
-		_, err := release.Verify(ks, []byte(m), k.Sign([]byte(m), "lem-release v1 0.1.0"))
+		_, err := release.Verify(ks, []byte(m), k.Sign([]byte(m), "lem-release v2 0.1.0"))
 		return err
 	}
 	if err := sign(goodManifest); err != nil {
@@ -230,14 +249,14 @@ func TestManifestGrammar(t *testing.T) {
 		"version beta":        strings.Replace(goodManifest, "version 0.1.0", "version 0.1.0-beta.1", 1),
 		"non-ASCII":           strings.Replace(goodManifest, "date", "daté", 1),
 		"16 KiB + 1":          goodManifest + strings.Repeat("x", release.MaxManifest+1-len(goodManifest)),
-		"header v1 with junk": strings.Replace(goodManifest, "lem-release v1", "lem-release v1x", 1),
+		"header v2 with junk": strings.Replace(goodManifest, "lem-release v2", "lem-release v2x", 1),
 	} {
 		if err := sign(m); !errors.Is(err, release.ErrManifest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := sign(strings.Replace(goodManifest, "lem-release v1", "lem-release v2", 1)); !errors.Is(err, release.ErrManifestVersion) {
-		t.Errorf("v2: %v", err)
+	if err := sign(strings.Replace(goodManifest, "lem-release v2", "lem-release v3", 1)); !errors.Is(err, release.ErrManifestVersion) {
+		t.Errorf("v3: %v", err)
 	}
 	// An open set of format kinds: an unknown one passes (I-15's "one more
 	// format kind").
@@ -250,7 +269,7 @@ func TestManifestGrammar(t *testing.T) {
 // manifest under a bad signature reports the signature, not the grammar.
 func TestSignatureBeforeParse(t *testing.T) {
 	k, other := releasetest.NewKey(), releasetest.NewKey()
-	bad := "lem-release v1\nnonsense\n"
+	bad := "lem-release v2\nnonsense\n"
 	_, err := release.Verify(releasetest.KeySet(k), []byte(bad), other.Sign([]byte(bad), "x"))
 	if !errors.Is(err, release.ErrUnknownKey) {
 		t.Fatalf("got %v", err)
@@ -264,7 +283,7 @@ func TestSignatureBeforeParse(t *testing.T) {
 // R-02: a valid signature whose trusted comment names another version.
 func TestTrustedCommentNamesTheVersion(t *testing.T) {
 	k := releasetest.NewKey()
-	for _, tc := range []string{"lem-release v1 0.1.1", "lem-release v1 0.1.0 ", "lem-release v2 0.1.0", "timestamp:1\tfile:lem-release.txt"} {
+	for _, tc := range []string{"lem-release v2 0.1.1", "lem-release v2 0.1.0 ", "lem-release v1 0.1.0", "timestamp:1\tfile:lem-release.txt"} {
 		_, err := release.Verify(releasetest.KeySet(k), []byte(goodManifest), k.Sign([]byte(goodManifest), tc))
 		if !errors.Is(err, release.ErrTrustedComment) {
 			t.Errorf("%q: %v", tc, err)
@@ -277,7 +296,7 @@ func TestTrustedCommentNamesTheVersion(t *testing.T) {
 // a later K1-signed release.
 func TestRotation(t *testing.T) {
 	k1, k3 := releasetest.NewKey(), releasetest.NewKey()
-	sig := k1.Sign([]byte(goodManifest), "lem-release v1 0.1.0")
+	sig := k1.Sign([]byte(goodManifest), "lem-release v2 0.1.0")
 	if _, err := release.Verify(releasetest.KeySet(k1), []byte(goodManifest), sig); err != nil {
 		t.Fatalf("{K1} refuses a K1 release: %v", err)
 	}
@@ -343,7 +362,7 @@ func TestVersions(t *testing.T) {
 // R-05: no tarball for this architecture, or an unsupported one.
 func TestTarballSelection(t *testing.T) {
 	k := releasetest.NewKey()
-	r, err := release.Verify(releasetest.KeySet(k), []byte(goodManifest), k.Sign([]byte(goodManifest), "lem-release v1 0.1.0"))
+	r, err := release.Verify(releasetest.KeySet(k), []byte(goodManifest), k.Sign([]byte(goodManifest), "lem-release v2 0.1.0"))
 	if err != nil {
 		t.Fatal(err)
 	}

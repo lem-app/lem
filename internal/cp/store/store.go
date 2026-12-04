@@ -714,13 +714,13 @@ type Machine struct {
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
 	LastSeenAt            *time.Time
-	// EngineVersion is the agent_version of the machine's last hello
+	// EngineVersion is the engine_version of the machine's last hello
 	// (printable ASCII, at most 64 bytes): display text only. "" before one.
 	EngineVersion string
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
-	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at, agent_version`
+	continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at, engine_version`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -1025,7 +1025,7 @@ type Enrollment struct {
 }
 
 const enrollCols = `id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname,
-	hint_os, hint_agent_version, start_ip, start_net, status, coalesce(tenant_id,''), coalesce(approver_user_id,''),
+	hint_os, hint_engine_version, start_ip, start_net, status, coalesce(tenant_id,''), coalesce(approver_user_id,''),
 	coalesce(alias,''), coalesce(replaces_machine_id,''), poll_interval, last_poll_at, created_at,
 	expires_at, approved_at, consumed_at`
 
@@ -1080,7 +1080,7 @@ func (d *DB) CreateEnrollment(ctx context.Context, e Enrollment, maxPending int,
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO enrollments
 			(id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname, hint_os,
-			 hint_agent_version, start_ip, start_net, status, poll_interval, created_at, expires_at)
+			 hint_engine_version, start_ip, start_net, status, poll_interval, created_at, expires_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
 			e.ID, e.DeviceCodeHash, e.UserCodeHash, e.DevicePub, e.EnrollChallenge, e.HintHostname,
 			e.HintOS, e.HintEngineVersion, e.StartIP, e.StartNet, int64(e.PollInterval/time.Second), unix(e.CreatedAt),
@@ -1263,7 +1263,7 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE machines SET public_key = ?, key_version = ?,
 				owner_user_id = ?, continuity_cur_hash = ?, continuity_pending_hash = NULL,
-				policy_epoch = policy_epoch + 1, enrollment_id = ?, agent_version = '' WHERE id = ?`,
+				policy_epoch = policy_epoch + 1, enrollment_id = ?, engine_version = '' WHERE id = ?`,
 				e.DevicePub, kv, e.ApproverUserID, c.ContinuityHash, e.ID, id); err != nil {
 				return err
 			}

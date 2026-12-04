@@ -172,7 +172,7 @@ mods() { # the non-main modules a package of this tree links, for both arches
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$W/licenses-engine" $(mods ./cmd/lem amd64 arm64)
 for arch in amd64 arm64; do
   d="$W/engine-$arch"
-  cp internal/engine/resources/internal/tmux/units/lem-agent.service \
+  cp internal/engine/resources/internal/tmux/units/lem-engine.service \
     internal/engine/resources/internal/tmux/units/lem-tmux.service \
     internal/engine/resources/internal/tmux/units/tmux.conf "$d/units/"
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
@@ -220,7 +220,7 @@ darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS
   -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' ./cmd/lem | sort -u)"
 # shellcheck disable=SC2086
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$dd/licenses" $darwin_mods
-cp internal/engine/resources/internal/tmux/units/gg.lem.agent.plist \
+cp internal/engine/resources/internal/tmux/units/gg.lem.engine.plist \
   internal/engine/resources/internal/tmux/units/gg.lem.tmux.plist \
   internal/engine/resources/internal/tmux/units/tmux.conf "$dd/units/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$dd/"

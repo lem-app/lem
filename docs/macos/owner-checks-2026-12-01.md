@@ -4,6 +4,8 @@ A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac, **complete
 (9 to 14 run with Claude Code inside `lemcheck`, see the end). This file holds the full results,
 the deviations from the checklist and the follow-ups. The summary is in
 `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac").
+The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.agent`,
+`agent.log`), as the Mac showed it then.
 
 ## The run
 

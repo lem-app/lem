@@ -24,15 +24,15 @@
  */
 
 import {
-  AppWindow,
-  House,
-  PanelsTopLeft,
-  Server,
-  ServerOff,
-  Settings,
-  SquareTerminal,
-  type LucideIcon,
-} from 'lucide-react';
+  AppWindowIcon,
+  GearSixIcon,
+  HardDrivesIcon,
+  HouseIcon,
+  LayoutIcon,
+  ProhibitIcon,
+  TerminalWindowIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -53,7 +53,7 @@ type Target =
 interface Entry {
   key: string;
   group: 'Terminals' | 'Apps' | 'Machines' | 'Pages';
-  icon: LucideIcon;
+  icon: Icon;
   label: string;
   detail: string;
   /** A resource on a machine that is not up: shown dimmed. */
@@ -63,13 +63,13 @@ interface Entry {
   target: Target;
 }
 
-const PAGES: { label: string; path: string; icon: LucideIcon }[] = [
-  { label: 'Home', path: '/', icon: House },
-  { label: 'Apps', path: '/apps', icon: AppWindow },
-  { label: 'Terminals', path: '/terminals', icon: SquareTerminal },
-  { label: 'Workspace', path: '/workspace', icon: PanelsTopLeft },
-  { label: 'Machines', path: '/machines', icon: Server },
-  { label: 'Settings & security', path: '/settings', icon: Settings },
+const PAGES: { label: string; path: string; icon: Icon }[] = [
+  { label: 'Home', path: '/', icon: HouseIcon },
+  { label: 'Apps', path: '/apps', icon: AppWindowIcon },
+  { label: 'Terminals', path: '/terminals', icon: TerminalWindowIcon },
+  { label: 'Workspace', path: '/workspace', icon: LayoutIcon },
+  { label: 'Machines', path: '/machines', icon: HardDrivesIcon },
+  { label: 'Settings & security', path: '/settings', icon: GearSixIcon },
 ];
 
 const GROUPS: Entry['group'][] = ['Terminals', 'Apps', 'Machines', 'Pages'];
@@ -88,7 +88,7 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
         entry({
           key: `t/${machine.machine_id}/${item.ref.id}`,
           group: 'Terminals',
-          icon: SquareTerminal,
+          icon: TerminalWindowIcon,
           label: item.label,
           detail: `${machine.alias} · ${resourceStatus(machine, item).text}`,
           dim: !machineUp(machine),
@@ -100,7 +100,7 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
         entry({
           key: `a/${machine.machine_id}/${item.ref.id}`,
           group: 'Apps',
-          icon: AppWindow,
+          icon: AppWindowIcon,
           label: item.label,
           detail: `${machine.alias} · ${resourceStatus(machine, item).text}`,
           dim: !machineUp(machine),
@@ -113,7 +113,7 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
         entry({
           key: `m/${m.machine_id}`,
           group: 'Machines',
-          icon: m.status === 'revoked' ? ServerOff : Server,
+          icon: m.status === 'revoked' ? ProhibitIcon : HardDrivesIcon,
           label: m.alias,
           detail: m.status === 'revoked' ? 'removed' : m.online ? 'online' : 'offline',
           target: { kind: 'machine', machine: m },

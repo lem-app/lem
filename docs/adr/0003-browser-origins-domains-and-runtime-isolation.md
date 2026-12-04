@@ -432,7 +432,10 @@ Chromium and WebKit are not affected: Chromium's navigation from that document c
 attributable, and WebKit sends it past the worker to the network, where the CP refuses it.
 
 **Pastejack.** An app's `copy` handler can put text on the clipboard that the user then pastes into
-a terminal on another machine. Multi-line paste confirmation is LATER.
+a terminal on another machine. Multi-line paste confirmation is LATER. The terminal's own copy
+(`term.js`, 2026-12-03) writes what xterm's `getSelection` returns for the selected cells, so text a
+program drew there concealed (SGR 8) or in the background's colour is copied with the rest; the
+touch Copy copies nothing if those cells changed after the selection was made.
 
 **A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no
 access to `D` or to other machines.

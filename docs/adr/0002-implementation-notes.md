@@ -409,7 +409,7 @@ Each choice is in `schema.json`, so the catalogue shows it.
   message's own members. ADR-0002's `auth.*` and `continuity.ack` use the same envelope. Frames use
   `{v:1, t}`, per ADR-0003. HTTP bodies are versioned by `/v1/` in the path. The operation document
   has no version of its own; the carrying channel's `v` and the permit's `pv` cover it.
-- **Encodings.** Times are Unix milliseconds (`server_time`, `agent_time`, `ts`, `created_at`, …);
+- **Encodings.** Times are Unix milliseconds (`server_time`, `engine_time`, `ts`, `created_at`, …);
   ADR-0004's Go types show `time.Time`. Binary values are unpadded base64url, with exact-length
   patterns, so a 16-byte ID ends in one of `AQgw`. Lengths are UTF-8 bytes. Integers are never
   negative.
@@ -437,7 +437,7 @@ Each choice is in `schema.json`, so the catalogue shows it.
   - The **lookup** endpoint is added. The approval page must show the hints, the key fingerprint and
     the start network before approving.
   - Pending exchange states are problems with the RFC 8628 codes. A rejecting confirm answers 204.
-  - `hints` is `{hostname?, os?, agent_version?}`.
+  - `hints` is `{hostname?, os?, engine_version?}`.
   - The approval response repeats `replaces_machine_id`, so the engine can show "this replaces
     machine X".
 - **Errors.** Every error body is an RFC 9457 (formerly 7807) problem:
@@ -476,7 +476,7 @@ Each choice is in `schema.json`, so the catalogue shows it.
   - lowers the prune watermark to the new CP time;
   - keeps every entry not yet pruned;
   - reports the regression: `SetSession` returns it, and the engine logs it and sends
-    `agent.notice{code: cp_clock_regression, value: ms}`.
+    `engine.notice{code: cp_clock_regression, value: ms}`.
 
   ADR-0002 §7.3 states the trade. A permit used and pruned before the regression is acceptable again
   until its `exp + 30 s` in corrected time, which needs re-delivery by a CP-equivalent.
@@ -685,8 +685,9 @@ Readings taken by the control core (sign-in, sessions, tenants, enrollment, sign
 (`internal/protocol/wire`): requests go through `wire.Decode` (4 KiB cap, strict), responses are
 checked with `wire.Validate` before they are sent, and every error is a `wire.Problem` with its
 fixed status. The hand-written body types are gone. Consequences: hints are
-`{hostname, os, agent_version}` (migration 2 renames the column and adds one), the confirm
-signature is `sig`, owner is `{iss, sub, ten}`, anchors are a list, user codes travel normalised
+`{hostname, os, agent_version}` (migration 2 renames the column and adds one; v0.1.4 renamed the
+member `engine_version` and migration 12 the column `hint_engine_version`), the confirm signature
+is `sig`, owner is `{iss, sub, ten}`, anchors are a list, user codes travel normalised
 with no dash, enrollment IDs are `enr_…`, approval echoes the lookup's `enrollment_id` and answers
 204, a reject answers 204, and `GET /v1/machines/{id}` is removed (the contract has no such body).
 Error codes map as: bad grant, bad signature, bad input → `bad_request`; Origin and Fetch Metadata
@@ -905,7 +906,7 @@ message's shape, the contract wins; those items are marked **(wire)**.
   end with 4009, 4002 or 4003 (review 1, S1: a CP closing right after `hello_ack`, or a clone and
   its original superseding each other, would otherwise reconnect at 1 s forever).
 - 4010 is recorded durably (`revoked` in the state directory, beside `enrollment.json`): `lem
-  agent run` then refuses to start with exit status 3 and tells the user to move the state
+  engine run` then refuses to start with exit status 3 and tells the user to move the state
   directory aside and enrol again, so a supervisor does not authenticate into 4010 on every
   restart (`RestartPreventExitStatus=3`); `lem status` shows the machine as removed.
 - At most 16 operations are in flight on the engine; one more is answered
@@ -918,7 +919,7 @@ message's shape, the contract wins; those items are marked **(wire)**.
   of blocking the engine's start.
 - `lem enroll` makes a fresh device key for every attempt (a key the CP ever recorded is refused at
   start) and sends the signed confirm once; a lost confirm response means enrolling again.
-- `lem status` reads `status.json`, which `lem agent run` writes on each control-channel change;
+- `lem status` reads `status.json`, which `lem engine run` writes on each control-channel change;
   there is no local socket (YAGNI).
 - pion's mDNS default is kept (ADR-0001's open item stays open).
 
@@ -968,7 +969,7 @@ types, generated vectors and catalogue together.
    test (`TestControlChannelBlipKeepsTheTerminal`) shows it end to end.
 7. **`lem enroll` refuses a removed machine's directory** (`ErrRevokedState`) before it makes a
    key: the engine would refuse to start in it, and its `state.json` belongs to the removed
-   machine. The directory is moved aside, not cleared. `lem-agent.service` gains
+   machine. The directory is moved aside, not cleared. `lem-engine.service` gains
    `RestartPreventExitStatus=3`, the status M's revocation rule relies on.
 8. **`display.Args`** sanitises every argument that is not a number, boolean or time value
    (agent-transport review 2, note 2).

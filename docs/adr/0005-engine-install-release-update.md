@@ -73,7 +73,7 @@ Evidence marks, as in ADR-0002 and ADR-0004:
 
 | Asset | Contents |
 |---|---|
-| `lem_V_linux_{amd64,arm64}.tar.gz` | `lem`; `units/` (`lem-agent.service`, `lem-tmux.service`, `tmux.conf`: the same files the binary embeds, R-13); `LICENSE`; `THIRD_PARTY_NOTICES.md`; `licenses/`; `SOURCE` (commit and source asset name) |
+| `lem_V_linux_{amd64,arm64}.tar.gz` | `lem`; `units/` (`lem-engine.service`, `lem-tmux.service`, `tmux.conf`: the same files the binary embeds, R-13); `LICENSE`; `THIRD_PARTY_NOTICES.md`; `licenses/`; `SOURCE` (commit and source asset name) |
 | `lem-V-src.tar.gz` | `git archive` of the commit plus `go mod vendor`: the tree the official binaries are built from (§4.3) |
 | `lem-release.txt`, `.minisig` | The manifest (§5.2) and its signature |
 | `install.sh`, `install.sh.minisig` | The bootstrap of this release, so a cautious user can check the script with `minisign`. The latest is also served at `https://lem.gg/install.sh` (and `.minisig`), with the key at `https://lem.gg/lem-release.pub` (Q3, `docs/release/README.md` §4) |
@@ -90,6 +90,13 @@ licences); the dashboard stays files, as `dashboard_dir` expects [V `internal/cp
   side has shipped since v0.1.0 (ADR-0004 §9); every wire addition is a new version. A 4003 shows as
   "update required" in `lem status` and the dashboard. The first release freezes wire v1's
   `auth.*`, `hello` and `hello_ack` [V `0004-engine-resources-execution-and-local-api.md:893-897`].
+- **v0.1.4 is a break, not a version:** it renamed members of the frozen messages and moved the
+  control channel to `/v1/engine/control`, retiring `/v1/agent/control`. A v0.1.3 engine gets the
+  control plane's 410 Gone on the upgrade request, shows "disconnected" in `lem status` and
+  retries on its backoff, never reset, until its machine is upgraded; a v0.1.4 engine against an
+  older control plane gets its 404 and does the same, and connects once the control plane is
+  upgraded. Machines reachable only through Lem are upgraded first, then the control plane
+  (`docs/operations/upgrade.md`, Upgrading to v0.1.4).
 
 ### 4.3 Reproducible builds
 
@@ -131,7 +138,7 @@ admin (§3). Integrity comes from the signature, so `lem update --from DIR` acce
 `lem-release.txt`: ASCII, LF, at most 16 KiB, exactly this grammar, parsed only by Go:
 
 ```text
-lem-release v1
+lem-release v2
 version X.Y.Z
 commit <40 lower-case hex>
 date YYYY-MM-DD
@@ -144,9 +151,18 @@ file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
   `^[a-z0-9][a-z0-9._-]{0,127}$` and are unique; anything else rejects the manifest.
 - `<kind>` is any `[a-z]+`, unique. A binary applies the floor (§8.3) only to kinds it knows; an
   unknown kind names a file it never touches.
-- **No other line type is ever added to v1.** A new one means `lem-release v2`, which v1 updaters
-  refuse; their users reinstall by hand, as the release notes say.
-- The trusted comment must be `lem-release v1 X.Y.Z` (checked in Go; the shell does not).
+- **No other line type is ever added to a grammar version.** A new one, or anything an older
+  updater must not install, means the next version, which older updaters refuse
+  (`ErrManifestVersion`: "this release uses a newer manifest format than this lem can read; install
+  it by hand as its release notes say"); their users reinstall by hand, as the release notes say.
+- **v2 (v0.1.4)** has v1's lines exactly; it exists so that v0.1.3 and older refuse v0.1.4, whose
+  archive renames the engine unit (§6.5) and whose engine dials an endpoint older control planes
+  do not serve. Their `lem update` and `lem update --check` stop at the manifest, before anything
+  is staged or changed; the way up is the installer (§6.9). `Verify` requires v2 (a validly signed
+  v1 release is `ErrManifestOld`, so no v0.1.4 `lem` installs a pre-v0.1.4 version);
+  `ParseManifest` still reads v1, only for the stored manifests of versions installed before
+  v0.1.4 (§8.3's floor reads their `format` lines). Reading v1 goes after v0.2.
+- The trusted comment must be `lem-release v2 X.Y.Z` (checked in Go; the shell does not).
 - The signature is verified over the exact bytes before the manifest is parsed.
 - **Copy, hash, use only the copy:** each file is copied into the 0700 staging directory while it
   is hashed, and the source is never reopened, so no one can swap it between check and use.
@@ -168,7 +184,7 @@ file <64 lower-case hex sha256> <decimal size> <name>      (one or more)
    containers and writes `lem-release.txt`. It refuses unless the checkout is clean, `HEAD` equals
    `SHA` and the **remote** tag does (`git ls-remote origin refs/tags/vX.Y.Z`), then compares its
    hashes with CI's (R-08).
-3. In a separate signing session: `minisign -S -s K -m lem-release.txt -t "lem-release v1 X.Y.Z"`.
+3. In a separate signing session: `minisign -S -s K -m lem-release.txt -t "lem-release v2 X.Y.Z"`.
 4. `scripts/release-publish.sh` checks the remote tag against `SHA` again, then runs
    `gh release create --draft`, uploads and publishes from the maintainer's machine; publishing makes
    the release immutable and attested to that tag's commit. R-10 then runs.
@@ -272,12 +288,12 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
    a refusal changes nothing.
 4. Switch `current` to `V` (a new symlink renamed over the old; the old target becomes `previous`),
    point `~/.local/bin/lem` at `current/lem` (if `~/.local/bin` is not on `PATH`, say so; never edit
-   shell profiles), and rename the rendered `lem-tmux.service`, `lem-agent.service` and `tmux.conf`
+   shell profiles), and rename the rendered `lem-tmux.service`, `lem-engine.service` and `tmux.conf`
    into `$XDG_CONFIG_HOME/systemd/user/` and `$XDG_CONFIG_HOME/lem/`. With `--ca-file F`, copy it to
    `$XDG_CONFIG_HOME/lem/ca.pem` (§12). `systemctl --user daemon-reload`.
 5. `systemctl --user enable --now lem-tmux.service`.
 6. Enroll (§7). Already enrolled to the same control plane: show `lem status` and continue.
-7. Only once enrolled: `systemctl --user enable --now lem-agent.service`, then the health check
+7. Only once enrolled: `systemctl --user enable --now lem-engine.service`, then the health check
    (§8.4).
 8. Linger: if off, explain that the engine and every shell stop at logout without it (ADR-0004 §11)
    and ask, with yes as the default (`[Y/n]`: the usual install is over SSH on a server, which
@@ -291,15 +307,17 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
 |---|---|
 | `~/.local/lib/lem/` (0700) | `V/` per version (binary, `units/`, licences, the verified manifest and signature), `current`, `previous`, `install.json`, `.lock`, `.staging-*` |
 | `~/.local/bin/lem` | symlink to `current/lem` |
-| `$XDG_CONFIG_HOME/systemd/user/lem-{agent,tmux}.service` | rendered units |
+| `$XDG_CONFIG_HOME/systemd/user/lem-{engine,tmux}.service` | rendered units |
 | `$XDG_CONFIG_HOME/lem/{tmux.conf,ca.pem}` | config |
 | `$XDG_STATE_HOME/lem/` | **the engine's** (ADR-0004 §8); the installer never writes there |
 
 - **Archive:** entries are read only from the staged, hashed copy, and only regular files matching
-  the allowlist **patterns** `lem`, `units/{lem-agent.service,lem-tmux.service,tmux.conf}`,
+  the allowlist **patterns** `lem`, `units/{lem-engine.service,lem-tmux.service,tmux.conf}`,
   `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SOURCE` and `licenses/[a-z0-9][a-z0-9._-]{0,127}` (depth 1,
   so a new Go module's licence passes), with no `..`, absolute path, link or device, mode at most
-  0755, 128 MiB in total.
+  0755, 128 MiB in total. The names are frozen at v0.1.4: v0.1.0 to v0.1.3 shipped the engine unit
+  under its earlier name, and v0.1.4 changed it together with the manifest's grammar (§5.2), so
+  that no older updater meets a name it would refuse halfway.
 - **Write-ahead record:** before each write, `install.json` records the path and the hash it is
   about to write (and, for a directory, that this installer is creating it). A file is "ours" if its
   content equals a template rendered for this machine or a recorded hash. `install.json` carries a
@@ -329,8 +347,8 @@ Prompts have flags; in a non-interactive run a missing flag means "no".
   `.lem-staging` marker or `install.json` records creating it.
 - If `current` differs from the running engine's `/proc/<MainPID>/exe` (an update interrupted between
   switch and restart), `lem install` and `lem update` run the pending health check; every other
-  command (`lem status`, `lem agent run`) only reports it.
-- **Inside Lem** (`/proc/self/cgroup` in `lem-tmux.service` or `lem-agent.service`), `lem uninstall`
+  command (`lem status`, `lem engine run`) only reports it.
+- **Inside Lem** (`/proc/self/cgroup` in `lem-tmux.service` or `lem-engine.service`), `lem uninstall`
   and `lem update --restart-terminals` ask their questions, then re-run in a transient unit
   (`systemd-run --user --collect`) and print how to follow it; otherwise they would kill themselves.
 
@@ -347,10 +365,65 @@ both. Then:
   `install.json` can only shrink the set. A directory goes (`rmdir`) only if empty and recorded as
   created by the installer. `~/.local/bin/lem` goes only if it is a symlink into `~/.local/lib/lem/`.
 - `loginctl disable-linger` runs only if this installer enabled linger, and only after asking.
+- On a machine still in the pre-v0.1.4 layout (§6.9), the old engine unit is stopped and disabled
+  too, and its file and its versions' old templates are removed by the same rule.
 - The state directory is kept. `--purge-state`, after a second confirmation and a reminder to remove
   the machine in the dashboard first (ADR-0002 §11), **renames** it to `lem.purged-<UTC time>` and
   prints the path. It deletes nothing, so the device private key stays on disk in the renamed
   directory until the owner deletes it.
+
+### 6.9 Machines installed before v0.1.4
+
+Until v0.1.4 the engine was called the agent, and a machine carries that name: the unit
+`lem-agent.service` (macOS: the job `gg.lem.agent`, its plist `gg.lem.agent.plist`), the marker
+`agent-stopped-itself` in the library, and version directories whose `units/` hold the old
+template. `internal/install/legacy.go` takes a machine from there (it removes the pre-v0.1.4 names;
+it goes after v0.2):
+
+- Before an install or update changes anything, an old unit file that is not the installer's (its
+  hash is not recorded: the user changed it) refuses the run, with what to do: left in place it
+  would start the old engine beside the new one. So does a drop-in directory
+  `lem-agent.service.d/` (Linux): the user's changes to the engine, which `lem-engine.service`
+  would run without; the refusal says to move it to `lem-engine.service.d/`. launchd has no
+  drop-ins: a changed plist is a changed file, which the hash finds.
+- During the update, after the new units are placed and before the engine restarts: the old unit is
+  stopped and disabled (`systemctl --user disable --now`; macOS: `launchctl bootout`), its file
+  removed by its recorded hash, the old marker removed, `daemon-reload`. If the old engine was
+  running or enabled (macOS: loaded), the new unit is enabled and started in its place, and the
+  health check compares against the old engine's connection. `lem install` then enables and starts
+  the engine as always, so on macOS an engine that was off in Login Items is started (the switch
+  belonged to `gg.lem.agent`).
+- Once the old unit is stopped and disabled, nothing in systemd or launchd says any more that it
+  was on. So before stopping it the installer writes `engine-on-before-v0.1.4` in the library (a
+  file, not a `pending` member: that would be a schema change, see `agent_off` below), and
+  removes it once the new engine has started (or was left off in Login Items). A run killed
+  anywhere in between leaves it, and the next `lem update` or `lem install` reads it, with or
+  without the old unit file, and starts the new unit enabled; `lem uninstall` removes it. (The
+  first fix derived the state from the version and the enrollment instead, and missed a kill
+  between the stop and the removal of the old file.) A step follows each call that changes
+  something (recorded, stopped, removed, retired, and on macOS the new plist placed), and a test
+  kills the migration after every step, by install and by update, on both platforms, and requires
+  exactly one enabled, running engine and no record left after the next run.
+- The old unit runs `current/lem` with the old command word, and the update switches `current`
+  before it retires that unit; in between, and after a kill or a reboot there, it starts the new
+  binary. `cmd/lem/legacy.go` keeps the old spelling as a hidden alias of `lem engine run` (not in
+  the usage or the help) that logs one line saying what started it and to run the installer again.
+  It goes with `legacy.go`.
+- Inside Lem (§6.7, the re-run outside the terminal) also counts the old unit's cgroup and, on
+  macOS, `gg.lem.agent`'s PID among the ancestors.
+- The tmux unit, the state directory (enrollment, device key, state, and on macOS the old log),
+  `install.json` and every terminal stay. `lem-tmux.service`, `tmux.conf` and `gg.lem.tmux.plist`
+  are byte for byte v0.1.3's (their comments keep the old word), so no "terminal server restart
+  pending" note appears.
+- A version from before v0.1.4 is never a rollback target (`--rollback`, or after a failed health
+  check: the floor refuses, §8.3, and the new version stays, started again): its units carry the
+  old names and its engine dials an endpoint the control plane no longer serves. When the new engine
+  runs and only did not connect, the refusal names the likely cause, a control plane not yet on
+  v0.1.4 (the engine connects when it is), and the run still exits non-zero: the installer cannot
+  tell that from a release that cannot connect, and a 0 would tell a script the machine is healthy.
+- `install.json` keeps the key `agent_off` (the macOS "off in Login Items" flag of an update in
+  flight): the record is under the format rule and read with unknown members refused, so renaming
+  the key would be a schema change that every older `lem` refuses.
 
 ## 7. Enrollment hand-off and the control-plane pin
 
@@ -358,8 +431,8 @@ both. Then:
   `yes`, or both `--expect-issuer` and `--expect-account`, confirm [V `cmd/lem/enroll.go:37-48`].
   Without them a non-interactive install stops at step 6 and prints the exact `lem install --from …`
   command that resumes it (§6.2). `lem enroll`'s closing hint is a command that works verbatim: on
-  a machine `lem install` set up, `systemctl --user enable --now lem-agent.service`; elsewhere, the
-  `install.sh` line (it keeps the enrollment). Never a foreground `lem agent run`.
+  a machine `lem install` set up, `systemctl --user enable --now lem-engine.service`; elsewhere, the
+  `install.sh` line (it keeps the enrollment). Never a foreground `lem engine run`.
 - The compiled-in default control plane is the hosted service, `https://app.lem.gg` (Q6, revised
   2026-11-29), used only to enrol an unenrolled machine when `--cp` is absent. The origin is stored as `cp_origin`, bound into every
   signed layout (ADR-0002 §5), and never changed by updates. Changing control plane is the manual
@@ -412,7 +485,7 @@ key may no longer be trusted).
   [V `devstate/enrollment.go:154`].
 - **Readers tolerate a newer schema without rewriting it.** `state.json` already does: degraded,
   never renamed or rewritten [V `internal/engine/resources/state/store.go:126-133`]. Given a newer
-  `enrollment.json`, `lem agent run` exits with a new status 4 ("written by a newer engine: run
+  `enrollment.json`, `lem engine run` exits with a new status 4 ("written by a newer engine: run
   `lem update`"), listed in `RestartPreventExitStatus`. It already fails before writing anything
   (`LoadEnrollment` comes before `state.json` is opened [V `cmd/lem/engine.go:74-85`]); status 4 only
   stops the crash loop. `install.json`: as §6.5.
@@ -430,7 +503,7 @@ key may no longer be trusted).
 - **Rollback floor, read from disk** after the engine is stopped (§8.4): a target whose manifest does
   not read the schema on disk is refused. Read rather than recorded, it cannot go stale.
 - **When the floor refuses:** the failed version stays `current`, and after
-  `systemctl --user reset-failed lem-agent.service` it is started again, since it is the only binary
+  `systemctl --user reset-failed lem-engine.service` it is started again, since it is the only binary
   that reads those files. `install.json` records "rollback refused: format change", and `lem status`
   and `lem update` say "update to V failed; cannot roll back across a format change; the fix is a
   newer release". **Honestly:** the data is safe, but if V cannot connect, a machine reachable only
@@ -442,11 +515,11 @@ key may no longer be trusted).
 **Update sequence:** check format consent (§8.3); record whether the old engine is connected
 (below); render `V/units/` into a scratch directory and verify it (§8.6), so a refusal leaves the
 installation untouched; switch `current` to `V`; rename the rendered units into place and
-`daemon-reload`; restart `lem-agent.service`; check health.
+`daemon-reload`; restart `lem-engine.service`; check health.
 
 **Healthy**, within 60 s, means:
 
-- `systemctl --user show lem-agent.service` reports `ActiveState=active` and `/proc/<MainPID>/exe`
+- `systemctl --user show lem-engine.service` reports `ActiveState=active` and `/proc/<MainPID>/exe`
   resolves into `V/`, with `NRestarts` unchanged for 20 s; and
 - **if the old engine was connected**, the new one reaches `connected`. Without this, a release that
   cannot reach the control plane (a TLS regression, a 4003) would pass and strand a machine
@@ -463,18 +536,18 @@ rolled back) [V `internal/engine/host/engine.go:188-230`], so an outage alone fa
 
 **Rollback sequence** (failure, or `--rollback`), all in the old binary:
 
-1. `systemctl --user stop lem-agent.service`, so nothing can migrate a file after the next step.
+1. `systemctl --user stop lem-engine.service`, so nothing can migrate a file after the next step.
 2. Check the floor on the files now on disk (§8.3); if it refuses, stop here (§8.3's end state).
 3. Mark `V` failed, switch `current` back.
 4. Re-render the **previous version's** `units/` over the files the update wrote (they are "ours" by
    recorded hash) and `daemon-reload`, so the old binary never runs under the new unit file.
-5. `systemctl --user reset-failed lem-agent.service` (start limits apply to manual starts [W 18]),
+5. `systemctl --user reset-failed lem-engine.service` (start limits apply to manual starts [W 18]),
    start, and **health-check the rollback** the same way; a failed rollback is reported as such.
 
 ### 8.5 Live terminals, and no automatic update
 
 - Shells live in `lem-tmux.service`, which the engine unit `Wants=`/`After=` without `PartOf=`
-  [V `units/lem-agent.service:13-16`]: an update restarts only the engine, shells survive (ADR-0004
+  [V `units/lem-engine.service:13-16`]: an update restarts only the engine, shells survive (ADR-0004
   T4), connections end and browsers reconnect. Operations in flight end too (P6 will want to wait).
 - A changed `lem-tmux.service` or `tmux.conf` is placed, but the running server is left alone:
   "terminal server restart pending: ends N terminals", restarted only by `--restart-terminals` and
@@ -508,7 +581,8 @@ migration (the store refuses a newer database [V `internal/cp/store/migrations.g
 rollback is restoring the copy, after which **every** machine raises `machine.clone_or_rollback`
 (ADR-0002 §7.2). That trains owners to dismiss the one clone signal, so the procedure warns and says
 to note which alerts followed the restore (dashboard labelling is LATER). Either side may be
-upgraded first (§4.2).
+upgraded first (§4.2), except across v0.1.4: machines reachable only through Lem first, then the
+control plane, then the rest (`docs/operations/upgrade.md`, Upgrading to v0.1.4).
 
 ## 10. Platforms, distribution floor, advisories
 
@@ -583,7 +657,7 @@ may legitimately differ.
 | I-06 | Non-interactive without both `--expect-*` → no machine, engine never started, the resume command printed; `lem install` again resumes. Enrolled to another `cp_origin` than `--cp` → refused | Enrollment never automatic; pin |
 | I-07 | Shell and manager differ in `HOME` or an `XDG_*` → stops before writing. `HOME` on NFS → refused. Another `lem` earlier on `PATH` → warned | Preflight |
 | I-08 | Older signed version, or same version with other hashes → refused; `--allow-downgrade` non-interactively → refused | Downgrade |
-| I-09 | A release whose `lem-agent.service` template differs from the installed binary's → after `lem update` the new text is placed | Templates as signed data |
+| I-09 | A release whose `lem-engine.service` template differs from the installed binary's → after `lem update` the new text is placed | Templates as signed data |
 | I-10 | Update, let the new version rewrite every persisted file with a bumped schema, force the rollback → refused by the floor, the failed version stays current, `lem status` reports it; with unchanged schemas → the old version starts with every resource row and the revocation list intact. A new engine that migrates while crash-looping is caught: the engine is stopped before the floor is read. After a refused floor, a V that had hit its start limit is started again (`reset-failed`). An old binary given a newer `enrollment.json` exits 4 and is not restarted. A release whose `format` lines change: non-interactive without `--accept-format-change` → refused before anything changes; interactive → the warning and prompt appear, and `no` changes nothing | Format rule; consent; floor after stop; tolerant readers |
 | I-11 | A test release that exits 1 at once → rolled back (after `reset-failed`), old version healthy, shell alive. A release whose unit file the old binary cannot run under (an extra `ExecStart` argument) → rolled back with the old units re-rendered, old version healthy. A release that never connects while the old one was connected → rolled back; the old engine killed with `SIGKILL` beforehand, leaving a stale `connected`, does not make it pass. CP stopped before the update → no rollback. A rollback target that also fails → reported as a failed rollback | Health check (pid and time); old units restored; rollback health |
 | I-12 | Update with a live terminal: shell PID survives; `lem-tmux.service`'s `MainPID` unchanged even when `tmux.conf` changed | Engine-only restart |
@@ -596,7 +670,7 @@ may legitimately differ.
 | ID | Check | Fails if |
 |---|---|---|
 | S-01 | `systemd-analyze --user verify` passes on the rendered units, including a tmux path with a space | A bad template or escaping |
-| S-02 | Shell PIDs are in `lem-tmux.service`'s cgroup; `systemctl --user restart lem-agent.service` (`KillMode=control-group` by default [W 15]) leaves them alive and removes the attach clients | Shells under the engine; `PartOf=` added |
+| S-02 | Shell PIDs are in `lem-tmux.service`'s cgroup; `systemctl --user restart lem-engine.service` (`KillMode=control-group` by default [W 15]) leaves them alive and removes the attach clients | Shells under the engine; `PartOf=` added |
 | S-03 | Stopping the engine removes `%t/lem` and leaves `%t/lem-tmux/tmux.sock`; stopping lem-tmux removes `%t/lem-tmux` [W 13], terminals become `unavailable` and no tmux server appears | Shared runtime directory; missing `-N` |
 | S-04 | `NoNewPrivs: 1` for the engine, `0` for a Lem terminal's shell, where a root-owned setuid test helper runs with euid 0 | NNP removed from the engine, or added to lem-tmux (it would break `sudo` in every terminal) |
 | S-05 | An engine exiting 1 at once ends `failed` with `Result=start-limit-hit` within 60 s and stays stopped; one exiting 3 or 4 is not restarted | The template's `StartLimitIntervalSec=60`, `StartLimitBurst=5` (§12); `RestartPreventExitStatus` |
@@ -623,7 +697,7 @@ may legitimately differ.
   `lem-control version`, `install.sh`, `scripts/release-build.sh`, `release-check.yml`,
   `scripts/installer-test.sh` and its image, the vectors. ADR-0001 defect 8 closes with R-01 to R-07.
 - **Required code and template changes:**
-  - `lem-agent.service`: `Environment=LEM_TMUX_BIN=@TMUX_BIN@` (S-08); `StartLimitIntervalSec=60`,
+  - `lem-engine.service`: `Environment=LEM_TMUX_BIN=@TMUX_BIN@` (S-08); `StartLimitIntervalSec=60`,
     `StartLimitBurst=5` (S-05); `RestartPreventExitStatus=3 4` (§8.3).
   - `lem-tmux.service` must **not** gain `NoNewPrivileges` (S-04).
   - The engine reads `$XDG_CONFIG_HOME/lem/ca.pem` when present; `LEM_CA_FILE` stays and wins when
@@ -631,7 +705,7 @@ may legitimately differ.
   - Exit 4 on a newer `enrollment.json`; lenient `status.json` (§8.3).
   - The templates also ship in the tarball (§4.1); `lem enroll`'s hint (§7).
 - **Future conflict:** NNP on the engine blocks rootless Podman's setuid helpers; revisit in P6.
-- **Text to align:** ADR-0002 §6 (line 314) says "`lem-agent enroll`"; the command is `lem enroll`.
+- **Text aligned:** ADR-0002 §6 names the command `lem enroll` (v0.1.4).
 - **Operations:** about 20 minutes per release, on a maintainer machine whose Docker disk is tight.
 
 ## 13. Deferred from v0.1.0

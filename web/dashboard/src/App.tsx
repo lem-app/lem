@@ -20,7 +20,7 @@
  * every terminal and app is a frame on its own origin.
  */
 
-import { LoaderCircle, LogIn, RotateCw } from 'lucide-react';
+import { ArrowClockwiseIcon, CircleNotchIcon, SignInIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
 import type { SignalingSocket } from '@/api/signaling';
@@ -169,9 +169,9 @@ export function SignedOut({
                     }}
                   >
                     {busy ? (
-                      <LoaderCircle className="animate-spin" aria-hidden="true" />
+                      <CircleNotchIcon className="animate-spin" aria-hidden="true" />
                     ) : (
-                      <LogIn aria-hidden="true" />
+                      <SignInIcon aria-hidden="true" />
                     )}
                     Sign in with {p.name}
                   </a>
@@ -402,7 +402,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     return (
       <Splash>
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
           Loading…
         </p>
       </Splash>
@@ -427,7 +427,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
             <p>{boot.message}</p>
           </Alert>
           <Button variant="outline" className="self-center" onClick={() => location.reload()}>
-            <RotateCw aria-hidden="true" />
+            <ArrowClockwiseIcon aria-hidden="true" />
             Reload
           </Button>
         </div>

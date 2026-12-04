@@ -25,7 +25,7 @@
 // The element to focus first carries data-autofocus (else the browser
 // focuses the first focusable one).
 
-import { X } from 'lucide-react';
+import { XIcon } from '@phosphor-icons/react';
 import {
   createContext,
   useContext,
@@ -150,7 +150,7 @@ export function Dialog({
               className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenChange(false)}
             >
-              <X className="size-4" aria-hidden="true" />
+              <XIcon className="size-4" aria-hidden="true" />
             </button>
           )}
         </Ids.Provider>

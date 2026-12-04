@@ -160,7 +160,7 @@ type Capability struct {
 type Hints struct {
 	Hostname      string `json:"hostname,omitempty"`
 	OS            string `json:"os,omitempty"`
-	EngineVersion string `json:"agent_version,omitempty"`
+	EngineVersion string `json:"engine_version,omitempty"`
 }
 
 // ---- control channel (engine <-> CP) ----
@@ -175,7 +175,7 @@ type AuthResponse struct {
 	MachineID       string `json:"machine_id"`
 	KeyVersion      uint32 `json:"key_version"`
 	ContinuityToken string `json:"continuity_token,omitempty"`
-	EngineTime      int64  `json:"agent_time"`
+	EngineTime      int64  `json:"engine_time"`
 	Sig             string `json:"sig"`
 }
 
@@ -187,7 +187,7 @@ type AuthOK struct {
 
 type Hello struct {
 	Envelope
-	EngineVersion string       `json:"agent_version"`
+	EngineVersion string       `json:"engine_version"`
 	Proto         []int        `json:"proto"`
 	MachineID     string       `json:"machine_id"`
 	StateID       string       `json:"state_id"`
@@ -205,9 +205,9 @@ type HelloAck struct {
 	OriginPort   int    `json:"origin_port,omitempty"` // 0: absent (443)
 }
 
-// AgentNotice reports something the owner should see; Value's unit is
+// EngineNotice reports something the owner should see; Value's unit is
 // given by Code (cp_clock_regression: milliseconds).
-type AgentNotice struct {
+type EngineNotice struct {
 	Envelope
 	Code  string `json:"code"`
 	Value uint64 `json:"value"`
@@ -299,8 +299,8 @@ type ConnectionICE struct {
 	Candidate string `json:"candidate"`
 }
 
-// AgentConnectionError is the host's refusal, with its audit reason.
-type AgentConnectionError struct {
+// EngineConnectionError is the host's refusal, with its audit reason.
+type EngineConnectionError struct {
 	Envelope
 	CID    string `json:"cid"`
 	Code   string `json:"code"`
@@ -479,9 +479,9 @@ type MachineSummary struct {
 	Online     bool   `json:"online"`
 	KeyVersion uint32 `json:"key_version"`
 	LastSeen   *int64 `json:"last_seen,omitempty"`
-	// EngineVersion is the agent_version of the machine's last hello:
+	// EngineVersion is the engine_version of the machine's last hello:
 	// display text, absent before one.
-	EngineVersion string `json:"agent_version,omitempty"`
+	EngineVersion string `json:"engine_version,omitempty"`
 }
 
 // MeUser is the signed-in user as GET /v1/me shows it.
@@ -508,7 +508,7 @@ type MeResponse struct {
 	// LatestEngineVersion is the release this control plane was built as
 	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
 	// machines' engine versions with it. Absent for any other build.
-	LatestEngineVersion string `json:"latest_agent_version,omitempty"`
+	LatestEngineVersion string `json:"latest_engine_version,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
@@ -660,6 +660,7 @@ type FrameInit struct {
 	MachineID  string         `json:"machine_id"`
 	ResourceID string         `json:"resource_id"`
 	Upstream   *FrameUpstream `json:"upstream,omitempty"`
+	Scroll     *bool          `json:"scroll,omitempty"`
 }
 
 type FramePrepare struct{ FrameEnvelope }

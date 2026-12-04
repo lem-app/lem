@@ -73,7 +73,7 @@ curl -fsSL https://lem.gg/install.sh | sh
 
 What is different on a Mac:
 
-- **Lem runs while you are logged in.** Its two LaunchAgents (`gg.lem.tmux`, `gg.lem.agent`) live
+- **Lem runs while you are logged in.** Its two LaunchAgents (`gg.lem.tmux`, `gg.lem.engine`) live
   in your login session: a locked screen or fast user switching keeps them running, logging out
   stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
   stay reachable after a reboot needs automatic login, which needs FileVault off.

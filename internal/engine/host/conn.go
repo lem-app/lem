@@ -513,7 +513,7 @@ func (hc *hostConn) close(r closeReason) {
 }
 
 func (a *Engine) sendConnError(cid string, reason protocol.Reason) {
-	a.send(&wire.AgentConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: string(reason)})
+	a.send(&wire.EngineConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: string(reason)})
 }
 
 func (a *Engine) conn(cid string) *hostConn {

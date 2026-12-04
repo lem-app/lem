@@ -29,7 +29,7 @@ import (
 )
 
 // TestDarwinEngineLogHelper is the child of TestDarwinEngineLogTakesStdio:
-// it does what lem agent run does first, then writes to stdout, logs to
+// it does what lem engine run does first, then writes to stdout, logs to
 // stderr and panics.
 func TestDarwinEngineLogHelper(t *testing.T) {
 	if os.Getenv("LEM_TEST_ENGINELOG_CHILD") != "1" {
@@ -45,7 +45,7 @@ func TestDarwinEngineLogHelper(t *testing.T) {
 // With LEM_LOG_FILE set, stdout, stderr and a Go panic all land in the
 // file, and nothing reaches the original fds (launchd's /dev/null).
 func TestDarwinEngineLogTakesStdio(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agent.log")
+	path := filepath.Join(t.TempDir(), "engine.log")
 	if err := os.WriteFile(path, []byte("earlier run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestSECUREDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
 		}
 		t.Skip("LEM_TEST_FOREIGN_USER is not set")
 	}
-	path := filepath.Join(t.TempDir(), "agent.log")
+	path := filepath.Join(t.TempDir(), "engine.log")
 	if err := os.WriteFile(path, []byte("theirs\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

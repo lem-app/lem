@@ -30,7 +30,7 @@ import (
 // is handed, the way dup2 would make it the engine's stderr.
 func testLog(t *testing.T, max int64) (*engineLog, string, *int) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agent.log")
+	path := filepath.Join(t.TempDir(), "engine.log")
 	opens := 0
 	l, err := newEngineLog(path, func(f *os.File) error {
 		opens++
@@ -54,12 +54,12 @@ func read(t *testing.T, path string) string {
 }
 
 func TestEngineLogPath(t *testing.T) {
-	for _, p := range []string{"", "agent.log", "./agent.log", "/a/../agent.log", "/a//agent.log", "/a/agent.log/"} {
+	for _, p := range []string{"", "engine.log", "./engine.log", "/a/../engine.log", "/a//engine.log", "/a/engine.log/"} {
 		if _, err := newEngineLog(p, nil); err == nil {
 			t.Errorf("accepted %q", p)
 		}
 	}
-	if l, err := newEngineLog("/Users/u/.local/state/lem/agent.log", nil); err != nil || l.max != 8<<20 {
+	if l, err := newEngineLog("/Users/u/.local/state/lem/engine.log", nil); err != nil || l.max != 8<<20 {
 		t.Fatalf("%+v %v", l, err)
 	}
 }

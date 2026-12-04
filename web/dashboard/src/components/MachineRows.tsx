@@ -21,7 +21,7 @@
  * version ("Update available" when it is behind the latest release).
  */
 
-import { ChevronRight, Server, ServerOff } from 'lucide-react';
+import { CaretRightIcon, HardDrivesIcon, ProhibitIcon } from '@phosphor-icons/react';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
@@ -55,13 +55,13 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
 
 /** The machine's engine version, as its last hello said it, and "Update
  * available" when it is known to be older than the latest release (only
- * shown: the owner updates it with lem update on the machine). Nothing for
+ * shown: the owner updates it on the machine, engineUpdateWay). Nothing for
  * a removed machine or one that has not said it. */
 export function EngineVersion({ m, className }: { m: MachineSummary; className?: string }) {
   const { session } = useLem();
-  const text = engineVersionText(m.agent_version);
+  const text = engineVersionText(m.engine_version);
   if (m.status === 'revoked' || text === null) return null;
-  const behind = engineStanding(m.agent_version, session.latest_agent_version) === 'behind';
+  const behind = engineStanding(m.engine_version, session.latest_engine_version) === 'behind';
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
       <span className="truncate">Engine {text}</span>
@@ -118,7 +118,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
                         : 'border-border bg-subtle text-muted-foreground',
                     )}
                   >
-                    {revoked ? <ServerOff className="size-4" /> : <Server className="size-4" />}
+                    {revoked ? <ProhibitIcon className="size-4" /> : <HardDrivesIcon className="size-4" />}
                   </span>
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className={cn('truncate font-medium', revoked && 'text-muted-foreground')}>
@@ -131,7 +131,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
                 <MachineStatus m={m} className="max-sm:hidden" />
                 <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-sm text-muted-foreground group-hover:text-foreground">
                   <span className="max-sm:sr-only">View</span>
-                  <ChevronRight
+                  <CaretRightIcon
                     className="size-4 transition-transform group-hover:translate-x-0.5"
                     aria-hidden="true"
                   />

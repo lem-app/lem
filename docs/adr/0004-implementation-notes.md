@@ -56,9 +56,9 @@ session ends may exit with status 0, which `Restart=on-failure` does not restart
 option documents the intent and costs nothing.) **[amend]**
 
 **B4. Paths the ADR leaves open.** `<lem>/tmux.conf` is `%E/lem/tmux.conf`
-(`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/agent/resources/tmux/units/`
+(`$XDG_CONFIG_HOME/lem`). The unit files are templates under `internal/engine/resources/internal/tmux/units/`
 (embedded as `tmux.Units`), with `@TMUX_BIN@` and `@LEM_BIN@` for the installer to fill in; the
-engine's `ExecStart` is `@LEM_BIN@ agent run`, the P5 CLI name.
+engine's `ExecStart` is `@LEM_BIN@ engine run`, the P5 CLI name.
 
 **B5. A pane can be dead before tmux has its status.** On tmux 3.3a in the test container,
 `pane_dead` is 1 while `pane_dead_status` and `pane_dead_signal` are both empty, sometimes for
@@ -384,7 +384,7 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   `TestRevocationMidSessionSurvivesRestart`). T4's process-level ⊕ run is the harness's
   `TestTerminalSurvivesEngineRestart`, with lem-tmux and the engine in sibling containers as two
   units of one user session.
-- **G5. The unit template** `lem-agent.service` has `RestartPreventExitStatus=3` (`TestUnits`).
+- **G5. The unit template** `lem-engine.service` has `RestartPreventExitStatus=3` (`TestUnits`).
 - **G6. The harness's stand-in for `systemd --user`** is `e2e/userd`: it runs each unit from the
   embedded templates (`ExecStart`, `RuntimeDirectory`, `Restart`, `RestartSec`,
   `RestartPreventExitStatus`, with `%t`, `%E`, `@TMUX_BIN@`, `@LEM_BIN@` filled in), places
@@ -469,3 +469,59 @@ alone. It arms a 1 ms timer and expects `Done()` to beat it, so it fails under l
   audits no other resource operation either (a create or a stop), a label grants nothing and is
   not shown to anyone but the owner, and a rename permit the engine refuses is audited like any
   other (`permit.rejected_by_host`).
+
+## S. Touch scroll: what a drag costs, and local scrollback (2026-12-03)
+
+- **S1. What tag 5 is today.** A drag at a shell prompt goes to the engine (§4.1.3), one tmux call
+  per message, and comes back as tmux's redraw: a round trip per step, over the relay when the
+  connection is relayed. The tmux call itself is 3 to 5 ms (`TestTerminalScrollRedraws` logs it);
+  the rest is the path. The frame keeps one scroll in flight and sums the steps made meanwhile, so
+  a drag costs one round trip per redraw, whatever the path's latency, and never queues work at
+  the engine (before, a step was sent every 50 ms whatever came back). Engines after v0.1.4
+  say they take tag 5 in the terminal's SYN reply (`{"scroll":true}`); for one that does not, the
+  dashboard's reading of its version decides (§4.1.3: v0.1.4 takes it silently, v0.1.3 and older
+  drop it and get a note instead of a drag into nothing). A second cause of the "slow and glitchy" drag was
+  in the page: a touch's events go to the node it started on, xterm replaces a row's text nodes on
+  every redraw, and from a node out of the document the events reach no ancestor. A drag that
+  started on text stopped at the first redraw (the e2e saw a second drag move 3 rows of 20, the
+  rest showing only at the next drag), and a long press on text never ended. The frame now listens
+  on that node as well. Measured in the runtime suite (fake host, redraw 20 ms after each
+  scroll), a 20-row drag over 20 steps of 16 ms: before, 10 to 12 messages of 1 to 3 lines, the
+  first 68 to 133 ms after the drag began (the 50 ms tick); now 19 or 20 messages of a line each,
+  the first 22 to 89 ms after, since a redraw this fast answers each step before the next. Over a
+  slower path the steps made while one is in flight go together, one message per round trip.
+- **S2. Why it cannot feel like Termius.** Termius scrolls a buffer on the phone: each frame of a
+  drag moves pixels already there. Here each step waits for the engine, and tmux redraws whole
+  rows, so a drag moves in row steps, a round trip behind the finger. Tuning the sending changes
+  how far behind, not that it is behind.
+- **S3. Local scrollback, the options.**
+  - *Outer screen without the alternate screen* (`terminal-overrides ',xterm*:smcup@:rmcup@'`):
+    tmux's own scrolling would push lines into xterm's scrollback. But tmux redraws without
+    scrolling (attach, resize, clear, a pane split), so the scrollback fills with repeats and
+    partial screens; a full-screen program's scrolling (vim, less, htop) lands in it as history;
+    a reload starts with none. One line of `tmux.conf`, and wrong in every case that matters.
+  - *Control mode* (`tmux -CC`): the page would parse `%output` per pane and draw the panes
+    itself, as iTerm2 does: real local scrollback, but a new terminal model in the page (layout,
+    panes, flow control and pause mode, resize negotiation). Far more than scrollback needs.
+  - *History on demand* (recommended): a scroll at a shell prompt opens a read-only history view
+    over the live terminal (a second xterm in the frame, scrollback only) and asks the engine for
+    the pane's history a page at a time: a new terminal DAT tag, request `[6][from i32][lines
+    u16]`, answer `[6][...]` chunks of `capture-pane -p -e -J -S <from> -E <to>` for the session's
+    active pane, at most 64 KiB an answer and `history-limit` (10000) lines in all. The view
+    scrolls natively and at once, with the platform's momentum; the next page is asked for as the
+    view nears its top, so only the first page of a gesture waits (and can be asked for on the
+    touch's start). Typing, or scrolling past the bottom, closes it. A pane in its alternate
+    screen (vim, less) has no history: scrolls go to it as Up and Down, as now (S1).
+    Correctness: `-J` joins wrapped lines, so the view reflows to the frame's width; `-e` keeps
+    colours; the history is read when asked, so a reload, a reconnect or a second viewer has it
+    too, and no one's view depends on another's. Memory: what was fetched, at most the history
+    limit (about 1 to 2 MB with escapes). Security: the bytes are the pane's own history, which
+    the viewer can already reach through tmux's copy mode; the tag needs the same
+    `terminal.attach` permit as the stream, a bound on the request and the answer, and the hostile-
+    output rules of the live view (no OSC 52, links http(s) only, no title). Cost: the engine
+    (one tmux call per page, a bounded reader), the frame (the view, paging, the handoff back to
+    the live screen), ADR-0004 §4.1.3, and tests at each level (tmux, fake host, e2e): a PR of its
+    own. Selection and copy then work in the history view exactly as in the live one.
+- **S4. Until then.** Tag 5 with one scroll in flight (S1), the hint on older engines, and copy of
+  what was scrolled to: tmux's copy mode holds the view still, so a selection made there stays on
+  its text until the next drag (which clears a touch selection) or keystroke.

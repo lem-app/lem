@@ -124,7 +124,7 @@ A machine is three containers sharing one network and PID namespace (the
 processes of one user session do:
 
 - **`*-tmux`** runs `lem-tmux.service`;
-- **`*-engine`** enrols (first start only) and then runs `lem-agent.service`
+- **`*-engine`** enrols (first start only) and then runs `lem-engine.service`
   ([`config/machine-engine.sh`](config/machine-engine.sh));
 - **`*-app`** is the test app ([`testapp/`](testapp/main.go)) on `127.0.0.1:8080`,
   as the same user; machine a's also on `127.0.0.1:8081`, a second loopback

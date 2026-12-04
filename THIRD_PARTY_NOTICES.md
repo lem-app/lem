@@ -320,3 +320,43 @@ upstream built them. Lem does not modify, rename or sell the fonts.
 The Lem logo (drawn inline in `web/dashboard/src/components/brand.tsx`) and
 the icons in `web/dashboard/src/assets/brand/` are Lem's own brand assets,
 from the lem.gg website; they are not third-party material.
+
+## 5. Dashboard icons: Phosphor (bundled)
+
+The dashboard's icons are Phosphor's, as on lem.gg, from the npm package
+below, installed from `web/dashboard/pnpm-lock.yaml` (which pins its
+integrity) and bundled into the dashboard's script at build time; nothing is
+loaded from another origin. Only the icons the dashboard imports are bundled,
+and of those only the bold and regular weights (`web/dashboard/vite.config.ts`).
+The licence is the package's own `LICENSE` file (and its `package.json` says
+`MIT`).
+
+| Package | Version | Source | Licence |
+|---|---|---|---|
+| @phosphor-icons/react | 2.1.10 | `https://registry.npmjs.org/@phosphor-icons/react/-/react-2.1.10.tgz` (integrity `sha512-vt8Tvq8GLjheAZZYa+YG/pW7HDbov8El/MANW8pOAz4eGxrwhnbfrQZq0Cp4q8zBEu8NIhHdnr+r8thnfRSNYA==`) | MIT |
+
+#### @phosphor-icons/react 2.1.10 (`LICENSE`)
+
+```text
+MIT License
+
+Copyright (c) 2020 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

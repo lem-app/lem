@@ -57,7 +57,7 @@ func TestTarballForDarwin(t *testing.T) {
 	m := strings.Replace(goodManifest, "lem_0.1.0_linux_amd64.tar.gz\n",
 		"lem_0.1.0_darwin_arm64.tar.gz\nfile 1111111111111111111111111111111111111111111111111111111111111111 2 lem_0.1.0_linux_amd64.tar.gz\n", 1)
 	k := NewKey()
-	r, err := release.Verify(KeySet(k), []byte(m), k.Sign([]byte(m), "lem-release v1 0.1.0"))
+	r, err := release.Verify(KeySet(k), []byte(m), k.Sign([]byte(m), "lem-release v2 0.1.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestTarballForDarwin(t *testing.T) {
 func darwinBase() []TarEntry {
 	return []TarEntry{
 		{Name: "lem", Body: MachO(0, "lem")},
-		{Name: "units/gg.lem.agent.plist", Body: []byte("<plist/>")},
+		{Name: "units/gg.lem.engine.plist", Body: []byte("<plist/>")},
 		{Name: "units/gg.lem.tmux.plist", Body: []byte("<plist/>")},
 		{Name: "units/tmux.conf", Body: []byte("set -g x\n")},
 	}
@@ -109,14 +109,14 @@ func TestDarwinArchive(t *testing.T) {
 		t.Fatalf("%+v", a.Entries)
 	}
 	cases := map[string][]TarEntry{
-		"a systemd unit":        append(darwinBase(), TarEntry{Name: "units/lem-agent.service", Body: []byte("x")}),
+		"a systemd unit":        append(darwinBase(), TarEntry{Name: "units/lem-engine.service", Body: []byte("x")}),
 		"an unknown plist":      append(darwinBase(), TarEntry{Name: "units/gg.lem.other.plist", Body: []byte("x")}),
 		"an ELF binary":         append([]TarEntry{{Name: "lem", Body: ELF("arm64", "lem")}}, darwinBase()[1:]...),
 		"an x86_64 Mach-O":      append([]TarEntry{{Name: "lem", Body: MachO(0x01000007, "lem")}}, darwinBase()[1:]...),
 		"no engine plist":       {darwinBase()[0], darwinBase()[2], darwinBase()[3]},
 		"no tmux plist":         {darwinBase()[0], darwinBase()[1], darwinBase()[3]},
 		"a symlink":             append(darwinBase(), TarEntry{Name: "LICENSE", Type: '2', Linkname: "/etc/passwd"}),
-		"a path outside units/": append(darwinBase(), TarEntry{Name: "gg.lem.agent.plist", Body: []byte("x")}),
+		"a path outside units/": append(darwinBase(), TarEntry{Name: "gg.lem.engine.plist", Body: []byte("x")}),
 		"a Mach-O object (not exec)": append([]TarEntry{{Name: "lem", Body: func() []byte {
 			b := MachO(0, "lem")
 			b[12] = 1 // MH_OBJECT
@@ -136,12 +136,12 @@ func TestDarwinArchive(t *testing.T) {
 	if _, err := release.OpenArchive(f, "arm64"); !errors.Is(err, release.ErrArchive) {
 		t.Fatalf("linux check of a darwin tarball: %v", err)
 	}
-	for _, n := range []string{"units/gg.lem.agent.plist", "units/gg.lem.tmux.plist"} {
+	for _, n := range []string{"units/gg.lem.engine.plist", "units/gg.lem.tmux.plist"} {
 		if release.Allowed(n) || !release.AllowedFor("darwin", n) {
 			t.Errorf("%s: linux %v, darwin %v", n, release.Allowed(n), release.AllowedFor("darwin", n))
 		}
 	}
-	for _, n := range []string{"units/lem-agent.service", "units/lem-tmux.service"} {
+	for _, n := range []string{"units/lem-engine.service", "units/lem-tmux.service"} {
 		if !release.Allowed(n) || release.AllowedFor("darwin", n) {
 			t.Errorf("%s: linux %v, darwin %v", n, release.Allowed(n), release.AllowedFor("darwin", n))
 		}

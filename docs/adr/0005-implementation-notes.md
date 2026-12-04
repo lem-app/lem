@@ -190,7 +190,7 @@ as the old `previous`.
 ## E. Engine changes (§12)
 
 All in: lenient `status.json`; `devstate.ErrNewerSchema` (the schema is peeked before the strict
-decode) and `lem agent run` exit status 4; `tlstrust` reads `$XDG_CONFIG_HOME/lem/ca.pem` when
+decode) and `lem engine run` exit status 4; `tlstrust` reads `$XDG_CONFIG_HOME/lem/ca.pem` when
 `LEM_CA_FILE` is unset (an unusable `ca.pem` is loud); the enroll hint; `-X main.commit`;
 `lem version --keys` and `--formats` (the release build can emit the manifest's `format` lines from
 the binary it ships).
@@ -206,7 +206,7 @@ ban also covers `syscall` and `golang.org/x/sys/unix` under any import name.
 *Status after `feat/installer-release` (§H to §M below): `install.sh` and R-07, the systemd
 image, `scripts/installer-test.sh`, the entry point and its guard, the release pipeline (R-08 to
 R-11's script half, R-13), and `lem-control version` and its tarball are built. Still open: the
-shared vectors file, the `lem agent run` report, and the rest of §M (fetching releases: §N).*
+shared vectors file, the `lem engine run` report, and the rest of §M (fetching releases: §N).*
 
 - **`install.sh`** (§6.2) and R-07. Its staging contract with `lem install` is fixed here:
   `~/.local/lib/lem/.staging-<1..64 letters or digits>/` holding the marker `.lem-staging`,
@@ -223,7 +223,7 @@ shared vectors file, the `lem agent run` report, and the rest of §M (fetching r
   (R-08 to R-10), R-11's script half (refuse `lem_testkeys`), R-13's byte comparison of the tarball's
   `units/` with the embedded templates, and `lem-control version` and its tarball (Q7).
 - **Fetching releases** (`lem update` without `--from`, `--check` against `releases/latest`).
-- **`lem agent run` reporting** a `current` that differs from its own executable (§6.7 "only
+- **`lem engine run` reporting** a `current` that differs from its own executable (§6.7 "only
   reports"); `lem status` does.
 
 ## G. Controls and the tests that fail without them
@@ -405,7 +405,7 @@ binary of the host architecture. Before writing it, the tool runs the installer'
 source tree's templates byte for byte (R-13).
 
 **I6. The gate (`lem-release verify`).** Before publication, and in R-10: the manifest signed by the
-key (prehashed, both signatures, trusted comment `lem-release v1 V`), every listed file with its
+key (prehashed, both signatures, trusted comment `lem-release v2 V`; v1 before v0.1.4), every listed file with its
 signed size and hash, both engine tarballs and the source tarball present, `install.sh.minisig` by the
 same key with trusted comment `lem install.sh v1 V`, and `install.sh` pinning exactly that key.
 `-pinned` uses the production key set and refuses in a test-key build; it refuses a release signed
@@ -570,7 +570,7 @@ installer core's and was planted over fakes on that branch (§G).
 8. **The homepage deploy** of `docs/release/README.md` §4, and the owner's decision whether it and
    its key copy are out of the GitHub account's reach (ADR-0005 §15, Q3: open).
 9. **One local VM run** (a real reboot and SSH login, §11.5), and the README's install section.
-10. Smaller: `lem agent run` reporting a `current` other than its own executable (§6.7); failed
+10. Smaller: `lem engine run` reporting a `current` other than its own executable (§6.7); failed
     versions never cleaned up (D8a); ADR-0002 §6's `lem-agent enroll` wording (§12); a run of
     `lem update` against the real GitHub release URLs (the fetcher is tested against a local TLS
     server only).
@@ -837,7 +837,7 @@ again", and `lem install` alone answered "needs --from DIR".
   `export PATH="…/.local/bin:$PATH"` line (Ubuntu's `~/.profile` adds `~/.local/bin` only at a
   login after it exists).
 - **`lem enroll`'s last line** works verbatim: on a machine `lem install` set up (its engine unit
-  is present) `systemctl --user enable --now lem-agent.service`; otherwise the `install.sh` line.
+  is present) `systemctl --user enable --now lem-engine.service`; otherwise the `install.sh` line.
 - **Tests.** Go: `TestConsoleSource` (real pseudo-terminals: stdin+stdout terminals, piped stdin
   with a controlling terminal, none, a regular file as `/dev/tty`, stdout redirected);
   `TestConsentIsNeverReadFromPipedStdin` (SECURE: "yes" piped, "no" typed on the terminal →
@@ -927,15 +927,15 @@ Display only: updating stays manual, the owner's `lem update` on the machine (§
 background download, no CP-triggered update). Nothing here adds a way for the control plane or
 the dashboard to start one.
 
-- **Stored:** the `agent_version` of each machine's most recent `hello` (already checked on
-  intake: `printable64`), in `machines.agent_version` (CP store migration 10), written with
-  `last_seen_at` when the hello is answered (`store.RecordHello`). Kept across restarts, so an
-  offline machine shows it; empty before the machine's first hello after the migration, and
-  cleared by a re-key until the new key's engine says hello. Untrusted display text: rendered as
-  text, never parsed by the CP.
-- **Listed:** `machine.list.response`'s optional `agent_version`, in the owner's tenant-scoped
+- **Stored:** the `engine_version` of each machine's most recent `hello` (already checked on
+  intake: `printable64`), in `machines.engine_version` (CP store migration 10, as
+  `agent_version`; migration 12 renamed it), written with `last_seen_at` when the hello is
+  answered (`store.RecordHello`). Kept across restarts, so an offline machine shows it; empty
+  before the machine's first hello after the migration, and cleared by a re-key until the new
+  key's engine says hello. Untrusted display text: rendered as text, never parsed by the CP.
+- **Listed:** `machine.list.response`'s optional `engine_version`, in the owner's tenant-scoped
   list only.
-- **"Latest":** `me.response`'s optional `latest_agent_version` is `v` and the control plane's
+- **"Latest":** `me.response`'s optional `latest_engine_version` is `v` and the control plane's
   own `-X main.version` when that is a release (`X.Y.Z`; `server.LatestEngineVersion`), absent for
   `dev`, untagged and `-rc.N` builds. A release ships `lem` and `lem-control` at one version, so
   that engine is published by construction, and `lem update` (which takes `releases/latest`) gets

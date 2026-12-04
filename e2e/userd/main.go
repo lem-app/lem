@@ -20,7 +20,7 @@
 // (internal/engine/resources/internal/tmux/units, resources.Units):
 //
 //	lem-e2e-userd lem-tmux.service    the tmux server (one container)
-//	lem-e2e-userd lem-agent.service   the engine (a sibling container)
+//	lem-e2e-userd lem-engine.service   the engine (a sibling container)
 //
 // For each it reads [Service]: ExecStart, with @TMUX_BIN@ and @LEM_BIN@
 // replaced as the installer does and %t (XDG_RUNTIME_DIR) and %E
@@ -63,7 +63,7 @@ func main() {
 	log.SetPrefix("userd: ")
 	log.SetFlags(log.LstdFlags)
 	if len(os.Args) != 2 {
-		log.Fatal("usage: lem-e2e-userd lem-tmux.service|lem-agent.service")
+		log.Fatal("usage: lem-e2e-userd lem-tmux.service|lem-engine.service")
 	}
 	name := os.Args[1]
 	rt, cfg := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("XDG_CONFIG_HOME")

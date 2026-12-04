@@ -79,6 +79,11 @@ const (
 	tagScroll byte = 5
 )
 
+// synScroll is the SYN reply of a terminal that takes tag 5, so the page
+// knows: an engine from before tag 5 (v0.1.3 and older) replies with an
+// empty SYN, and the page says so instead of sending drags into nothing.
+var synScroll = []byte(`{"scroll":true}`)
+
 // terminalScroller is a TerminalStream that can scroll its terminal's
 // history (resources.TerminalStream does, through the tmux provider).
 type terminalScroller interface {
@@ -137,7 +142,11 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	h.mu.Lock()
 	h.ts = ts
 	h.mu.Unlock()
-	if err := s.WriteSYN(nil); err != nil {
+	var reply []byte
+	if _, ok := ts.(terminalScroller); ok {
+		reply = synScroll
+	}
+	if err := s.WriteSYN(reply); err != nil {
 		_ = ts.Close()
 		return nil
 	}

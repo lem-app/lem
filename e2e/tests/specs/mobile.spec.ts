@@ -24,7 +24,7 @@
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
-import { createTerminal, machineId, resourceFrame, signIn, typeIn } from '../lib/lem.ts';
+import { createTerminal, machineId, relayOnly, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 
@@ -97,5 +97,80 @@ test('a phone: 80 columns, a drag scrolls tmux\'s history and typing comes back,
     expect([b, col]).toEqual(['64', '10']);
     expect(Number(row)).toBeGreaterThanOrEqual(5);
     expect(Number(row)).toBeLessThanOrEqual(8);
+  }
+});
+
+/**
+ * One drag's timing in the frame: from its first touchmove to the first
+ * change of the grid (the engine's tmux redraw arriving), and from its last
+ * touchmove to the last change (the scroll settling), in ms.
+ */
+async function timedDrag(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number) {
+  await f.evaluate(() => {
+    const w = window as unknown as { __m?: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } };
+    w.__m?.obs?.disconnect();
+    const m: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } = { moves: [], changes: [], trail: [] };
+    w.__m = m;
+    window.addEventListener('touchmove', () => m.moves.push(performance.now()), { capture: true });
+    const rows = document.querySelector('.xterm-rows');
+    m.obs = new MutationObserver(() => {
+      m.changes.push(performance.now());
+      const pos = /\[(\d+)\/\d+\]/.exec(rows?.textContent ?? '')?.[1] ?? '-';
+      if (m.trail.at(-1)?.[1] !== pos) m.trail.push([Math.round(performance.now() - (m.moves[0] ?? 0)), pos]);
+    });
+    if (rows) m.obs.observe(rows, { childList: true, subtree: true, characterData: true });
+  });
+  await drag(page, cdp, f, x, y0, y1);
+  await page.waitForTimeout(1500);
+  return f.evaluate(() => {
+    const m = (window as unknown as { __m: { moves: number[]; changes: number[]; trail: [number, string][]; obs?: MutationObserver } }).__m;
+    m.obs?.disconnect();
+    const first = m.moves[0] ?? 0;
+    const last = m.moves.at(-1) ?? 0;
+    const after = m.changes.filter((t) => t >= first);
+    return {
+      firstRedrawMs: after.length > 0 ? Math.round((after[0] ?? 0) - first) : -1,
+      settleMs: after.length > 0 ? Math.round((after.at(-1) ?? 0) - last) : -1,
+      redraws: after.length,
+      moves: m.moves.length,
+      trail: m.trail,
+    };
+  });
+}
+
+// Measured, not a gate beyond sanity: what a drag at the prompt costs over
+// the real engine and tmux (the numbers go to the report's annotations).
+test('touch scroll at the prompt: time to the first redraw and to settle, direct and relayed', async ({ page }) => {
+  test.setTimeout(240_000);
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  let f = await resourceFrame(page, t);
+  const cdp = await page.context().newCDPSession(page);
+  for (const path of ['direct', 'relay'] as const) {
+    if (path === 'relay') {
+      await relayOnly(page, t);
+      await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      f = await resourceFrame(page, t);
+    }
+    await typeIn(page, f, `seq 1 3000 | sed s/^/${path}-/\r`, `${path}-3000`);
+    const g = await grid(f);
+    const ch = g.height / g.rows;
+    const x = g.width / 2;
+    const position = async () => Number(/\[(\d+)\/\d+\]/.exec(await f.locator('.xterm-rows').innerText())?.[1] ?? 0);
+    const runs = [];
+    for (const [a, b] of [[3.5, 23.5], [3.5, 23.5], [23.5, 13.5]] as const) {
+      const before = await position();
+      const r = await timedDrag(page, cdp, f, x, g.top + a * ch, g.top + b * ch);
+      runs.push({ ...r, rows: b - a, moved: (await position()) - before });
+    }
+    test.info().annotations.push({ type: `scroll-${path}`, description: JSON.stringify(runs) });
+    console.log(`scroll-${path}`, JSON.stringify(runs));
+    for (const r of runs) {
+      expect(r.firstRedrawMs, `${path}: a drag redrew nothing`).toBeGreaterThanOrEqual(0);
+      // One line per row of travel (the slop's 10 px included).
+      expect(Math.abs(r.moved - r.rows), `${path}: ${JSON.stringify(r)}`).toBeLessThanOrEqual(1);
+    }
+    await page.keyboard.type('echo live\r');
+    await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
   }
 });

@@ -116,7 +116,7 @@ func TestAuthenticationFailures(t *testing.T) {
 	})
 	t.Run("a page cannot open the control channel", func(t *testing.T) {
 		w := enrolled(t)
-		_, resp, err := w.b.DialSignalPath("/v1/agent/control", http.Header{"Origin": {cptest.Origin}})
+		_, resp, err := w.b.DialSignalPath("/v1/engine/control", http.Header{"Origin": {cptest.Origin}})
 		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("control channel with an Origin: %v %v", err, resp)
 		}
@@ -216,7 +216,7 @@ func TestProtocolViolations(t *testing.T) {
 		"unknown member": func(w *world, s *cptest.Socket) {
 			s.SendRaw([]byte(`{"v":1,"type":"heartbeat","id":"` + cptest.Env().ID + `","ts":1,"x":1}`))
 		},
-		"a CP→agent type": func(w *world, s *cptest.Socket) {
+		"a CP→engine type": func(w *world, s *cptest.Socket) {
 			s.Send(&wire.LeaseExtend{Envelope: cptest.Env(), CID: "AAAAAAAAAAAAAAAAAAAAAA"})
 		},
 		"hello again": func(w *world, s *cptest.Socket) { s.Send(w.m.Hello()) },

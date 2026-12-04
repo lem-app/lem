@@ -15,7 +15,7 @@
 
 /** Terminals (/terminals): every terminal on every active machine. */
 
-import { Plus } from 'lucide-react';
+import { PlusIcon } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ export function TerminalsPage() {
         description="Shells on your machines. They keep running when you close the tab."
         actions={
           <Button onClick={() => dialogs.open({ kind: 'terminal' })}>
-            <Plus aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             New terminal
           </Button>
         }

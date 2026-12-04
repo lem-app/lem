@@ -2,7 +2,7 @@
 
 <!-- Generated from internal/protocol/wire/schema.json by internal/protocol/wire/gen. Do not edit. -->
 
-Every message that crosses a boundary between the control plane (CP), the host agent, the
+Every message that crosses a boundary between the control plane (CP), the host engine (Lem Engine), the
 dashboard (D) and a resource frame. The contract is `internal/protocol/wire/schema.json`; the Go
 types are `internal/protocol/wire`, the browser validator is `internal/control/web/lem-wire.js`,
 and golden examples are in `protocol/vectors/wire/`.
@@ -26,33 +26,33 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 
 ## control
 
-Agent ↔ control plane control channel. WSS /v1/agent/control; the agent dials with full TLS validation. Defined by ADR-0002 §7.1; ADR-0004 §9. Cap: 256 KiB per message.
+Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Defined by ADR-0002 §7.1; ADR-0004 §9. Cap: 256 KiB per message.
 
 Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `auth.challenge` | cp→agent | first message after the socket opens; single use, valid 30 s | `challenge` `b64_32` | — | ADR-0002 §7.1 step 2 |
-| `auth.response` | agent→cp | answer to auth.challenge; sig is Ed25519(M_auth) by the device key | `machine_id` `str16`; `key_version` `key_version`; `continuity_token?` `b64_32`; `agent_time` `unix_ms`; `sig` `b64_64` | — | ADR-0002 §7.1 step 3 |
-| `auth.ok` | cp→agent | after the checks of §7.1 step 4 pass; carries the session's permit anchors (a changed set closes every socket with 4000, there is no separate trust update) | `continuity_next` `b64_32`; `permit_anchors` `anchors` | — | ADR-0002 §7.1 step 5, §11 |
-| `hello` | agent→cp | after auth.ok; proto lists the versions the agent speaks and always holds 1. auth.*, hello and hello_ack are frozen at v1 forever | `agent_version` `printable64`; `proto` array of `proto_version` (1..8), containing `1`; `machine_id` `str16`; `state_id` `id16`; `inventory_seq` `u53`; `degraded?` `"state_lost"` \| `"newer_schema"`; `capabilities` array of {provider: string `^[a-z0-9_.-]{1,32}$`, available: boolean, reason?: string text 1..128 B, version?: `printable64`, has: array of `"terminal.persistent"` \| `"terminal.survives_agent_restart"` \| `"terminal.view_only"` \| `"app.upstream.loopback"` \| `"app.upstream.container"` \| `"host.linger"` (0..8)} (0..8) | — | ADR-0004 §9 |
-| `hello_ack` | cp→agent | answer to hello, frozen at v1 forever because it is sent before the choice takes effect; proto is the chosen version, one the agent listed (else the agent closes 4003); from here on both sides send only that version's types and members. server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max. origin_suffix and origin_port are the CP's resource-origin configuration (ADR-0003 §3, §8.4), from which the agent computes an app's own origin for the Origin rule (ADR-0003 §6.2); origin_port is absent for 443, never 443 itself (agents refuse it with 4002, and lem-control refuses to start so configured) | `proto` `proto_version`; `server_time` `unix_ms`; `policy_epoch` `u53`; `origin_suffix` string `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$` 0..200 B; `origin_port?` integer 1..65535 except 443 | — | ADR-0004 §9; ADR-0002 §7.3; ADR-0003 §6.2 |
-| `agent.notice` | agent→cp | the agent detected something the owner should see; cp_clock_regression: a re-anchor moved CP time back by value ms, more than the 30 s tolerance (ADR-0002 §7.3) | `code` `"cp_clock_regression"`; `value` `u53` | — | ADR-0002 §7.3 (ruling A1) |
-| `continuity.ack` | agent→cp | after continuity_next is persisted (fsync, rename, directory fsync); the CP routes nothing before it | none | — | ADR-0002 §7.1 step 6 |
+| `auth.challenge` | cp→engine | first message after the socket opens; single use, valid 30 s | `challenge` `b64_32` | — | ADR-0002 §7.1 step 2 |
+| `auth.response` | engine→cp | answer to auth.challenge; sig is Ed25519(M_auth) by the device key | `machine_id` `str16`; `key_version` `key_version`; `continuity_token?` `b64_32`; `engine_time` `unix_ms`; `sig` `b64_64` | — | ADR-0002 §7.1 step 3 |
+| `auth.ok` | cp→engine | after the checks of §7.1 step 4 pass; carries the session's permit anchors (a changed set closes every socket with 4000, there is no separate trust update) | `continuity_next` `b64_32`; `permit_anchors` `anchors` | — | ADR-0002 §7.1 step 5, §11 |
+| `hello` | engine→cp | after auth.ok; proto lists the versions the engine speaks and always holds 1. auth.*, hello and hello_ack are frozen at v1 forever on /v1/engine/control (v0.1.4 renamed their members by moving the channel to this endpoint, not by raising v: ADR-0002 §7.1) | `engine_version` `printable64`; `proto` array of `proto_version` (1..8), containing `1`; `machine_id` `str16`; `state_id` `id16`; `inventory_seq` `u53`; `degraded?` `"state_lost"` \| `"newer_schema"`; `capabilities` array of {provider: string `^[a-z0-9_.-]{1,32}$`, available: boolean, reason?: string text 1..128 B, version?: `printable64`, has: array of `"terminal.persistent"` \| `"terminal.survives_engine_restart"` \| `"terminal.view_only"` \| `"app.upstream.loopback"` \| `"app.upstream.container"` \| `"host.linger"` (0..8)} (0..8) | — | ADR-0004 §9; ADR-0002 §7.1 |
+| `hello_ack` | cp→engine | answer to hello, frozen at v1 forever on /v1/engine/control because it is sent before the choice takes effect; proto is the chosen version, one the engine listed (else the engine closes 4003); from here on both sides send only that version's types and members. server_time anchors CP time (ADR-0002 §7.3), policy_epoch only ever raises policy_epoch_max. origin_suffix and origin_port are the CP's resource-origin configuration (ADR-0003 §3, §8.4), from which the engine computes an app's own origin for the Origin rule (ADR-0003 §6.2); origin_port is absent for 443, never 443 itself (engines refuse it with 4002, and lem-control refuses to start so configured) | `proto` `proto_version`; `server_time` `unix_ms`; `policy_epoch` `u53`; `origin_suffix` string `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$` 0..200 B; `origin_port?` integer 1..65535 except 443 | — | ADR-0004 §9; ADR-0002 §7.3; ADR-0003 §6.2 |
+| `engine.notice` | engine→cp | the engine detected something the owner should see; cp_clock_regression: a re-anchor moved CP time back by value ms, more than the 30 s tolerance (ADR-0002 §7.3) | `code` `"cp_clock_regression"`; `value` `u53` | — | ADR-0002 §7.3 (ruling A1) |
+| `continuity.ack` | engine→cp | after continuity_next is persisted (fsync, rename, directory fsync); the CP routes nothing before it | none | — | ADR-0002 §7.1 step 6 |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | ADR-0004 §9 |
-| `inventory.snapshot` | agent→cp | after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes | `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000) | — | ADR-0004 §8, §9 |
-| `inventory.ack` | cp→agent | after a snapshot is stored; carries seq and nothing else | `seq` `u53` | — | ADR-0004 §6.3, §9 |
-| `operation.request` | cp→agent | the owner asked for an operation; request is base64url of the exact operation document bytes the CP hashed into the permit's rqh | `request` string base64url 2..21846 B; `permit` `permit` | — | ADR-0004 §9; ADR-0002 §8.2 |
-| `operation.result` | agent→cp | on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed | `request_id` `ulid`; `key?` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `reason?` `audit_reason` | — | ADR-0004 §9; ADR-0002 §8.3 |
-| `policy.revoke` | cp→agent | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max | `epoch` `u53`; `permit_ids` array of `id16` (0..1000) | — | ADR-0004 §9; ADR-0002 §10 |
-| `lease.extend` | cp→agent | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — | ADR-0002 §10 |
-| `connection.request` | cp→agent | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB | ADR-0002 §9 |
-| `connection.offer` | agent→cp | after the §8.3 checks pass; hp is Ed25519(M_host) | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
-| `connection.answer` | cp→agent | the browser's answer, relayed | `cid` `id16`; `sdp` `sdp` | — | ADR-0002 §9 |
+| `inventory.snapshot` | engine→cp | after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes | `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000) | — | ADR-0004 §8, §9 |
+| `inventory.ack` | cp→engine | after a snapshot is stored; carries seq and nothing else | `seq` `u53` | — | ADR-0004 §6.3, §9 |
+| `operation.request` | cp→engine | the owner asked for an operation; request is base64url of the exact operation document bytes the CP hashed into the permit's rqh | `request` string base64url 2..21846 B; `permit` `permit` | — | ADR-0004 §9; ADR-0002 §8.2 |
+| `operation.result` | engine→cp | on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed | `request_id` `ulid`; `key?` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `reason?` `audit_reason` | — | ADR-0004 §9; ADR-0002 §8.3 |
+| `policy.revoke` | cp→engine | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max | `epoch` `u53`; `permit_ids` array of `id16` (0..1000) | — | ADR-0004 §9; ADR-0002 §10 |
+| `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — | ADR-0002 §10 |
+| `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB | ADR-0002 §9 |
+| `connection.offer` | engine→cp | after the §8.3 checks pass; hp is Ed25519(M_host) | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
+| `connection.answer` | cp→engine | the browser's answer, relayed | `cid` `id16`; `sdp` `sdp` | — | ADR-0002 §9 |
 | `connection.ice` | both | trickled candidates, relayed; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0002 §9; ADR-0003 §5 |
-| `connection.error` | agent→cp | the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed | `cid` `id16`; `code` `"rejected"`; `reason` `audit_reason` | — | ADR-0002 §8.3 |
-| `connection.established` | agent→cp | after the post-DTLS certificate check passes | `cid` `id16` | — | ADR-0002 §9 |
-| `connection.closed` | agent→cp | the host ended an established connection (lease end, revocation, peer close) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 (CP-relayed host close) |
+| `connection.error` | engine→cp | the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed | `cid` `id16`; `code` `"rejected"`; `reason` `audit_reason` | — | ADR-0002 §8.3 |
+| `connection.established` | engine→cp | after the post-DTLS certificate check passes | `cid` `id16` | — | ADR-0002 §9 |
+| `connection.closed` | engine→cp | the host ended an established connection (lease end, revocation, peer close) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 (CP-relayed host close) |
 | `disconnect` | both | before closing the socket with the same code | `code` `4000` \| `4001` \| `4002` \| `4003` \| `4009` \| `4010`; `reason` string `^[\x20-\x7e]{0,123}$` | — | ADR-0004 §9; ADR-0002 §7.1, App. B |
 
 ## signaling
@@ -71,7 +71,7 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `connection.established` | cp→browser | the host reported the connection established | `cid` `id16` | — | ADR-0002 §9 |
 | `connection.closed` | cp→browser | the host ended the connection; a reconnect is the dashboard's decision (3 per resource per 5 min) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 |
 | `connection.client_error` | browser→cp | the browser aborted: host identity check failed, or the answer's fingerprint was not fp_B | `cid` `id16`; `code` `"host_identity_check_failed"` \| `"answer_fingerprint_mismatch"` | — | ADR-0002 §9 |
-| `operation.result` | cp→browser | the agent's operation.result, relayed to the session that requested the operation and to no other. error.message comes from the agent (format-checked on intake): the dashboard renders it as text, never as markup | `machine_id` `str16`; `key` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error` | — | ADR-0004 §9 (relay: this contract) |
+| `operation.result` | cp→browser | the engine's operation.result, relayed to the session that requested the operation and to no other. error.message comes from the engine (format-checked on intake): the dashboard renders it as text, never as markup | `machine_id` `str16`; `key` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error` | — | ADR-0004 §9 (relay: this contract) |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | this contract |
 
 ## http
@@ -82,12 +82,12 @@ No envelope: the endpoint names the body.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `enrollment.start.request` | agent→cp | `POST /v1/enrollments`. the agent generated its key; unauthenticated, rate limited | `device_pub` `b64_32`; `hints` `hints` | 4 KiB | ADR-0002 §6 |
-| `enrollment.start.response` | cp→agent | `201` | `enrollment_id` `str16`; `device_code` `b64_32`; `user_code` `user_code`; `verification_uri` `https_url`; `enroll_challenge` `b64_32`; `expires_in` integer 1..600; `interval` integer 1..60 | — | ADR-0002 §6 |
-| `enrollment.exchange.request` | agent→cp | `POST /v1/enrollments/exchange`. polled every interval; slow_down adds 5 s; pending states are problems (authorization_pending, slow_down, expired_token, access_denied) | `device_code` `b64_32` | 4 KiB | ADR-0002 §6 |
-| `enrollment.exchange.response` | cp→agent | `200`. the enrollment was approved; reveals the approver to the holder of device_code. approver.email is absent when the provider sent none: the agent then warns that the account has no email address, shows the issuer and owner_user_id as the identity, and refuses non-interactive enrollment; email_verified is then false | `enrollment_id` `str16`; `approver` {name: string text 1..128 B, email?: string text 3..254 B, email_verified: boolean, issuer: `https_url`}; `tenant` {id: `str16`, name: string text 1..64 B}; `owner_user_id` `str16`; `replaces_machine_id?` `str16` | — | ADR-0002 §6 |
-| `enrollment.confirm.request` | agent→cp | `POST /v1/enrollments/confirm`. after the local yes or the --expect-* match; sig is Ed25519(M_confirm) | `device_code` `b64_32`; `decision` `"accept"` \| `"reject"`; `sig` `b64_64` | 4 KiB | ADR-0002 §6 |
-| `enrollment.confirm.response` | cp→agent | `200 (accept; reject answers 204 with no body)`. the Machine was created | `machine_id` `str16`; `key_version` `key_version`; `owner` `principal`; `continuity_token` `b64_32`; `permit_anchors` `anchors` | — | ADR-0002 §6 |
+| `enrollment.start.request` | engine→cp | `POST /v1/enrollments`. the engine generated its key; unauthenticated, rate limited | `device_pub` `b64_32`; `hints` `hints` | 4 KiB | ADR-0002 §6 |
+| `enrollment.start.response` | cp→engine | `201` | `enrollment_id` `str16`; `device_code` `b64_32`; `user_code` `user_code`; `verification_uri` `https_url`; `enroll_challenge` `b64_32`; `expires_in` integer 1..600; `interval` integer 1..60 | — | ADR-0002 §6 |
+| `enrollment.exchange.request` | engine→cp | `POST /v1/enrollments/exchange`. polled every interval; slow_down adds 5 s; pending states are problems (authorization_pending, slow_down, expired_token, access_denied) | `device_code` `b64_32` | 4 KiB | ADR-0002 §6 |
+| `enrollment.exchange.response` | cp→engine | `200`. the enrollment was approved; reveals the approver to the holder of device_code. approver.email is absent when the provider sent none: the engine then warns that the account has no email address, shows the issuer and owner_user_id as the identity, and refuses non-interactive enrollment; email_verified is then false | `enrollment_id` `str16`; `approver` {name: string text 1..128 B, email?: string text 3..254 B, email_verified: boolean, issuer: `https_url`}; `tenant` {id: `str16`, name: string text 1..64 B}; `owner_user_id` `str16`; `replaces_machine_id?` `str16` | — | ADR-0002 §6 |
+| `enrollment.confirm.request` | engine→cp | `POST /v1/enrollments/confirm`. after the local yes or the --expect-* match; sig is Ed25519(M_confirm) | `device_code` `b64_32`; `decision` `"accept"` \| `"reject"`; `sig` `b64_64` | 4 KiB | ADR-0002 §6 |
+| `enrollment.confirm.response` | cp→engine | `200 (accept; reject answers 204 with no body)`. the Machine was created | `machine_id` `str16`; `key_version` `key_version`; `owner` `principal`; `continuity_token` `b64_32`; `permit_anchors` `anchors` | — | ADR-0002 §6 |
 | `enrollment.lookup.request` | browser→cp | `POST /v1/enrollments/lookup`. the signed-in human typed a user_code; counts towards the failure limit | `user_code` `user_code` | 4 KiB | ADR-0002 §6 (approval page) |
 | `enrollment.lookup.response` | cp→browser | `200`. what the approval page shows before approving; start_network is the IPv4 /24 or the IPv6 /48 the start came from, never the address | `enrollment_id` `str16`; `hints` `hints`; `key_fingerprint` `key_fingerprint`; `start_network` string `^[0-9a-f.:/]{3,49}$`; `expires_at` `unix_ms` | — | ADR-0002 §6 |
 | `enrollment.approve.request` | browser→cp | `POST /v1/enrollments/approve (answers 204)`. approval with step-up and the Origin check; enrollment_id echoes the lookup, so the human approves exactly what was shown; the replaced machine comes from this body, never from the URL. Exactly one of: alias, for a new machine; or replaces_machine_id, and no alias, because a replacement keeps the machine's alias (ADR-0002 §11) | `user_code` `user_code`; `enrollment_id` `str16`; `tenant_id` `str16`; and exactly one of {`alias` `label`} \| {`replaces_machine_id` `str16`} | 4 KiB | ADR-0002 §6, §11 |
@@ -96,10 +96,10 @@ No envelope: the endpoint names the body.
 | `relay.usage.response` | cp→browser | `GET /v1/relay/usage → 200 (404 not_found when the deployment sets no allowance)`. the signed-in user's relayed bytes this UTC month, in and out at both ends, the monthly allowance, and when the month resets (the next UTC month's start) | `used` `u53`; `allowance` `u53`; `resets_at` `unix_ms` | — | ADR-0006 Appendix C |
 | `operation.create.request` | browser→cp | `POST /v1/operations (answers 202 with operation.create.response)`. the owner asked for an operation; request is base64url of the operation document, hashed and relayed as is | `machine_id` `str16`; `request` string base64url 2..21846 B | 32 KiB | ADR-0004 §9; ADR-0002 §8.2 |
 | `operation.create.response` | cp→browser | `202`. the request was relayed; results arrive as signaling operation.result | `key` `str16` | — | this contract |
-| `machine.list.response` | cp→browser | `GET /v1/machines → 200`. the dashboard's machine list. agent_version is that of the machine's most recent hello, kept across restarts so an offline machine shows it too, absent before one (and after a re-key until the new key's agent says hello): display text only, compared with me.response's latest_agent_version and never acted on; updating is the owner's lem update on the machine (ADR-0005 §8.5) | `machines` array of {machine_id: `str16`, alias: `label`, status: `"active"` \| `"revoked"`, online: boolean, key_version: `key_version`, last_seen?: `unix_ms`, agent_version?: `printable64`} (0..1000) | — | ADR-0002 §4; ADR-0004 §8; ADR-0005 §8.5 |
-| `resource.list.response` | cp→browser | `GET /v1/machines/{machine_id}/resources → 200 (409 not_reported before the machine's first snapshot)`. the CP's cached view of one machine; unknown lists resources absent since a state_id change. Labels come from the agent (format-checked on intake, as every agent message is): the dashboard renders them as text, never as markup | `machine_id` `str16`; `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `unknown` array of `resource_ref` (0..1000) | — | ADR-0004 §8, T37 |
-| `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin. session_id tells this sign-in session apart from another of the same user: sd_ and a truncated hash, under a domain tag, of the session identifier (sid) that the session's permits carry, so anyone holding one of its permits can compute it and it is not a secret; it is never the cookie or derived from it, and nothing looks a session up by it, so it is useless as a credential; the dashboard binds a pending logout to it, so a retry never ends a newer session (ADR-0003 §9.4). notices are the machines added to, or re-keyed in, the user's tenant in the last 14 days and after the seq the user last acknowledged (notice.ack.request), newest first, at most 20 (notices_more true when there were more: the newest are given): what the dashboard's banner shows on every session (ADR-0007 §3.4); seq is the confirmation's audit event id, which orders confirmations exactly, two in one second included; alias is the machine's alias at the confirmation, which a later rename does not change, and current_alias its alias now when it was renamed since; network is that of the browser that approved, absent when unknown. latest_agent_version is the release this control plane was built as, so a release whose agent is published: present only for a release build (vX.Y.Z, never a pre-release), absent otherwise; the dashboard shows a machine's agent as behind only when both versions parse and the agent's is lower | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin`; `session_id?` string `^sd_[A-Za-z0-9_-]{20}$`; `notices?` array of {seq: `u53`, kind: `"added"` \| `"rekeyed"`, machine_id: `str16`, alias: `label`, current_alias?: string label 1..64 B, at: `unix_ms`, network?: string `^[0-9a-f.:/]{3,49}$`} (0..20); `notices_more?` boolean; `latest_agent_version?` string `^v(0\|[1-9][0-9]{0,8})\.(0\|[1-9][0-9]{0,8})\.(0\|[1-9][0-9]{0,8})$` | — | ADR-0002 §4; ADR-0003 §9.4; ADR-0007 §3.4; ADR-0005 §8.5 |
-| `machine.revoke.request` | browser→cp | `POST /v1/machines/{machine_id}/revoke (answers 204)`. the owner removes a machine (ADR-0002 §10, §11): a live session and the Origin check, no step-up (ADR-0007 §3.3); idempotent, and the uniform not_found for anyone but the owner. The machine is revoked for good: its live connections close, its agent is closed with 4010 and its key is refused; it stays in machine.list with status revoked. The body is empty | empty body | — | ADR-0002 §10, §11; ADR-0007 §3.3 |
+| `machine.list.response` | cp→browser | `GET /v1/machines → 200`. the dashboard's machine list. engine_version is that of the machine's most recent hello, kept across restarts so an offline machine shows it too, absent before one (and after a re-key until the new key's engine says hello): display text only, compared with me.response's latest_engine_version and never acted on; updating is the owner's lem update on the machine (ADR-0005 §8.5) | `machines` array of {machine_id: `str16`, alias: `label`, status: `"active"` \| `"revoked"`, online: boolean, key_version: `key_version`, last_seen?: `unix_ms`, engine_version?: `printable64`} (0..1000) | — | ADR-0002 §4; ADR-0004 §8; ADR-0005 §8.5 |
+| `resource.list.response` | cp→browser | `GET /v1/machines/{machine_id}/resources → 200 (409 not_reported before the machine's first snapshot)`. the CP's cached view of one machine; unknown lists resources absent since a state_id change. Labels come from the engine (format-checked on intake, as every engine message is): the dashboard renders them as text, never as markup | `machine_id` `str16`; `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `unknown` array of `resource_ref` (0..1000) | — | ADR-0004 §8, T37 |
+| `me.response` | cp→browser | `GET /v1/me → 200 (401 unauthenticated when signed out)`. the dashboard's view of who is signed in: the user (email absent when the provider sent none), the personal tenant an approval names, whether approval can go ahead without a step-up, and cp_origin. session_id tells this sign-in session apart from another of the same user: sd_ and a truncated hash, under a domain tag, of the session identifier (sid) that the session's permits carry, so anyone holding one of its permits can compute it and it is not a secret; it is never the cookie or derived from it, and nothing looks a session up by it, so it is useless as a credential; the dashboard binds a pending logout to it, so a retry never ends a newer session (ADR-0003 §9.4). notices are the machines added to, or re-keyed in, the user's tenant in the last 14 days and after the seq the user last acknowledged (notice.ack.request), newest first, at most 20 (notices_more true when there were more: the newest are given): what the dashboard's banner shows on every session (ADR-0007 §3.4); seq is the confirmation's audit event id, which orders confirmations exactly, two in one second included; alias is the machine's alias at the confirmation, which a later rename does not change, and current_alias its alias now when it was renamed since; network is that of the browser that approved, absent when unknown. latest_engine_version is the release this control plane was built as, so a release whose engine is published: present only for a release build (vX.Y.Z, never a pre-release), absent otherwise; the dashboard shows a machine's engine as behind only when both versions parse and the engine's is lower | `user` {id: `str16`, issuer: `https_url`, email?: string text 3..254 B, name: string text 1..128 B}; `tenant` {id: `str16`, name: string text 1..64 B}; `step_up_fresh` boolean; `cp_origin` `origin`; `session_id?` string `^sd_[A-Za-z0-9_-]{20}$`; `notices?` array of {seq: `u53`, kind: `"added"` \| `"rekeyed"`, machine_id: `str16`, alias: `label`, current_alias?: string label 1..64 B, at: `unix_ms`, network?: string `^[0-9a-f.:/]{3,49}$`} (0..20); `notices_more?` boolean; `latest_engine_version?` string `^v(0\|[1-9][0-9]{0,8})\.(0\|[1-9][0-9]{0,8})\.(0\|[1-9][0-9]{0,8})$` | — | ADR-0002 §4; ADR-0003 §9.4; ADR-0007 §3.4; ADR-0005 §8.5 |
+| `machine.revoke.request` | browser→cp | `POST /v1/machines/{machine_id}/revoke (answers 204)`. the owner removes a machine (ADR-0002 §10, §11): a live session and the Origin check, no step-up (ADR-0007 §3.3); idempotent, and the uniform not_found for anyone but the owner. The machine is revoked for good: its live connections close, its engine is closed with 4010 and its key is refused; it stays in machine.list with status revoked. The body is empty | empty body | — | ADR-0002 §10, §11; ADR-0007 §3.3 |
 | `machine.rename.request` | browser→cp | `POST /v1/machines/{machine_id}/rename (answers 204; 409 alias_taken; 429 rate_limited past the user's 60 operations a minute, which renames share)`. the owner renames a machine: a live session and the Origin check, no step-up; the uniform not_found for anyone but the owner and for a removed machine. Works while the machine is offline: the alias is the control plane's, and the machine is never told it. Aliases are unique among a tenant's active machines (and the new machines approved but not yet confirmed), compared case-insensitively after trimming: another's is 409 alias_taken and changes nothing; the machine's own, in any case or spacing, is not. Audited with the old and the new alias; a machine notice keeps the alias the machine had at the time | `alias` `label` | 4 KiB | ADR-0002 §4, §11 (notes, rename) |
 | `auth.logout.request` | browser→cp | `POST /auth/logout[?session={session_id}] (answers 204; 409 conflict when bound to another session)`. sign-out, sent with keepalive before teardown; the body is empty. ?session= binds it to the session it was decided for (me.response's session_id): when the cookie's live session is another one, a sign-in happened since, and nothing is revoked (409), so a delayed or retried logout never ends a newer session (ADR-0003 §9.4). A bound logout never sends the clearing Set-Cookie: the browser may hold a newer session's cookie by the time the answer arrives, and the revoked one is inert; an unbound logout clears the cookie | empty body | — | ADR-0002 §10; ADR-0003 §9.4 |
 | `auth.logout_all.request` | browser→cp | `POST /auth/logout-all (answers 204)`. sign out everywhere (ADR-0007 §3.4): a live session and the Origin check; every live session of the user is revoked, this one included, and their connections end (other browsers get signaling close 4001). No Set-Cookie: the revoked cookie is inert, and the dashboard then runs its own sign-out teardown. The body is empty | empty body | — | ADR-0007 §3.4; ADR-0002 §10 |
@@ -119,7 +119,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3) | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — | ADR-0003 §5 |
 | `offer` | D→frame | only after D verified HP | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport` | — | ADR-0003 §5 |
 | `ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0003 §5 |
@@ -134,16 +134,16 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 ## operation
 
-Operation request document. opaque bytes: browser → CP (base64url in operation.create.request) → agent (in operation.request); rqh = SHA-256(D("lem-op-request-v1") ‖ bytes). Defined by ADR-0004 §3.4, §9; ADR-0002 §8.2. Cap: 16 KiB per message.
+Operation request document. opaque bytes: browser → CP (base64url in operation.create.request) → engine (in operation.request); rqh = SHA-256(D("lem-op-request-v1") ‖ bytes). Defined by ADR-0004 §3.4, §9; ADR-0002 §8.2. Cap: 16 KiB per message.
 
 Envelope: `kind` (the message name), beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `terminal.create` | browser→agent | create a terminal; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, cols: integer 2..1000, rows: integer 2..1000, cwd?: string path 1..4096 B} | — | ADR-0004 §3.2, §9 |
-| `terminal.stop` | browser→agent | stop a terminal | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
-| `app.create` | browser→agent | publish an app route; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, port: `port`, addr?: `"127.0.0.1"` \| `"::1"`, listener_uid?: one of integer 0..4294967295 \| `"none"`} | — | ADR-0004 §3.3, §9 |
-| `app.delete` | browser→agent | remove an app route | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
+| `terminal.create` | browser→engine | create a terminal; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, cols: integer 2..1000, rows: integer 2..1000, cwd?: string path 1..4096 B} | — | ADR-0004 §3.2, §9 |
+| `terminal.stop` | browser→engine | stop a terminal | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
+| `app.create` | browser→engine | publish an app route; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, port: `port`, addr?: `"127.0.0.1"` \| `"::1"`, listener_uid?: one of integer 0..4294967295 \| `"none"`} | — | ADR-0004 §3.3, §9 |
+| `app.delete` | browser→engine | remove an app route | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `terminal.rename` | browser→engine | rename a terminal in any state it is listed in (a stopped or exited one keeps a name); only its label and updated_at change: its session, streams and origin (derived from IDs) are untouched. A label another terminal on the machine holds is refused name_taken; the terminal's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
 | `app.rename` | browser→engine | rename an app; only its label and updated_at change: its route, origin (derived from IDs) and open connections are untouched. A label another app on the machine holds is refused name_taken; the app's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
 
@@ -159,7 +159,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `build` | string `^[0-9a-f]{12}$`. the runtime build stamp |
 | `candidate` | string `^(candidate:[\x20-\x7e]+)?$` 0..2048 B. an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid "0" and sdpMLineIndex 0 |
 | `family` | `"v4"` \\| `"v6"` |
-| `hints` | {hostname?: string text 1..64 B, os?: string `^[a-z0-9_.-]{1,32}$`, agent_version?: `printable64`} |
+| `hints` | {hostname?: string text 1..64 B, os?: string `^[a-z0-9_.-]{1,32}$`, engine_version?: `printable64`} |
 | `https_url` | string `^https://[\x21-\x7e]{1,500}$` |
 | `ice_server` | {urls: array of string `^(stun\\|turn\\|turns):[\x21-\x7e]{1,250}$` (1..4), username?: string `^[\x21-\x7e]{1,256}$`, credential?: string `^[\x21-\x7e]{1,256}$`} |
 | `ice_servers` | array of `ice_server` (0..8). TURN credentials reach the resource frame, whose origin app script shares (ADR-0003 §7), so the CP mints them per connection and short-lived (ADR-0001) |
@@ -199,9 +199,9 @@ Envelope: `kind` (the message name), beside the message's own members.
 | 4000 | Re-authenticate: session limit (24 h) or a changed anchor set |
 | 4001 | Any authentication failure, unknown machine included |
 | 4002 | Protocol: oversize, malformed, unknown type or member, other `v` |
-| 4003 | No common version. The agent retries on its normal backoff (1 s doubling to 60 s, ±20 %) and a 4003 session never resets that backoff, so it settles at one attempt a minute |
+| 4003 | No common version. The engine retries on its normal backoff (1 s doubling to 60 s, ±20 %) and a 4003 session never resets that backoff, so it settles at one attempt a minute |
 | 4009 | Superseded by a newer session of the same machine |
-| 4010 | Machine revoked: the agent stops retrying |
+| 4010 | Machine revoked: the engine stops retrying |
 
 ## Signaling close codes
 
@@ -227,7 +227,7 @@ unless it is the session's user (ADR-0003 implementation notes §H):
   user is 403 `user_mismatch`, none (absent, empty or repeated) is 400 `bad_request`; on an
   upgrade, the socket is closed at once with 4003 or 4002 instead;
 - exempt: `GET /v1/me` alone, from which the page learns its user. `POST /auth/logout` is bound by
-  its `?session=` instead; the sign-in, callback and step-up navigations and the agent routes carry
+  its `?session=` instead; the sign-in, callback and step-up navigations and the engine routes carry
   no such header;
 - `user_mismatch` from any request ends the page's sign-in: the dashboard tries nothing again.
   `workspace.put.request` and `connection.create.request` also name the user in their body.
@@ -235,18 +235,26 @@ unless it is the session's user (ADR-0003 implementation notes §H):
 ## Versions and upgrades (control channel)
 
 The control channel is the one hop across which the two ends upgrade independently: self-hosted
-agents upgrade apart from the CP. The dashboard and frames are served by the CP itself.
+engines upgrade apart from the CP. The dashboard and frames are served by the CP itself.
 
-- `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**:
-  every version of either end sends and accepts them exactly as defined here, with `v: 1`.
-  `hello_ack` is included because it is sent before the chosen version takes effect. The freeze
-  takes effect at the first release; until then v1 may still be amended (`hello_ack` gained
-  `origin_suffix` and `origin_port` that way, ADR-0002 implementation notes N1).
-- `hello.proto` lists every version the agent speaks (1 to 8 of them) and always contains 1.
+- `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**
+  on `/v1/engine/control`: every version of either end sends and accepts them exactly as defined
+  here, with `v: 1`. `hello_ack` is included because it is sent before the chosen version takes
+  effect. The freeze takes effect at v0.1.4, the first release that serves the channel at this
+  endpoint (`hello_ack` gained `origin_suffix` and `origin_port` before any release, ADR-0002
+  implementation notes N1).
+- A change to the frozen messages themselves cannot be negotiated, since `hello` carries the
+  negotiation: it moves the channel to a new endpoint and retires the old one. v0.1.4 did that when
+  it renamed their members, and `v` stayed 1: the freeze holds per endpoint, v1 at
+  `/v1/engine/control` has only ever meant the renamed messages, and a 2 would buy nothing (no engine
+  speaks the old ones there, and `hello.proto` holds 1 forever) (ADR-0002 §7.1). An engine that
+  dials a retired endpoint gets 410 Gone on the upgrade request, before any message, and retries
+  on its normal backoff, never reset.
+- `hello.proto` lists every version the engine speaks (1 to 8 of them) and always contains 1.
 - `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only
   that version's message types and members, with `v` equal to it. Anything else is still refused
   (4002), because both ends know what they agreed.
-- No common version: the CP closes with 4003 instead of sending `hello_ack`. An agent given a
+- No common version: the CP closes with 4003 instead of sending `hello_ack`. An engine given a
   `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal
   backoff.
 - A change is a new version. Additive changes go through `hello.capabilities` and a new version
@@ -267,7 +275,7 @@ agents upgrade apart from the CP. The dashboard and frames are served by the CP 
 - A result goes to the session's sockets open when it arrives and is not kept. A browser that may
   have missed one (its socket reopened, or no final result came) sends the same
   `operation.create.request` again: the same document bytes, so the same key. The CP signs it
-  with a fresh permit and the agent answers from its operation log (ADR-0004 §3.4). A final
+  with a fresh permit and the engine answers from its operation log (ADR-0004 §3.4). A final
   result for a key ends the session's other routes for that key on that machine. A key-less
   final result ends only its own route, and is not relayed while the session holds another
   route for that machine and key.

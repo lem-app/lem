@@ -16,7 +16,7 @@
 /** Home (/): what to pick up (terminals on online machines only), the apps,
  * the machines (spec §2 "Home"). */
 
-import { Plus } from 'lucide-react';
+import { PlusIcon } from '@phosphor-icons/react';
 import type { TerminalItem } from '@/api/types';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -58,7 +58,7 @@ export function HomePage() {
       action={
         !failed && (
           <Button size="sm" variant="outline" onClick={() => navigate('/enroll')}>
-            <Plus aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             Add machine
           </Button>
         )
@@ -87,7 +87,7 @@ export function HomePage() {
               }
               emptyAction={
                 <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
-                  <Plus aria-hidden="true" />
+                  <PlusIcon aria-hidden="true" />
                   New terminal
                 </Button>
               }
@@ -101,7 +101,7 @@ export function HomePage() {
               empty="No apps connected yet."
               emptyAction={
                 <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'app' })}>
-                  <Plus aria-hidden="true" />
+                  <PlusIcon aria-hidden="true" />
                   Connect app
                 </Button>
               }

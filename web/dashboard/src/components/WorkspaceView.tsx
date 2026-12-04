@@ -29,7 +29,7 @@
  * too. Only the dashboard starts or ends it: no frame message can.
  */
 
-import { AppWindow, LoaderCircle, Plus, SquareTerminal } from 'lucide-react';
+import { AppWindowIcon, CircleNotchIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
@@ -156,7 +156,7 @@ function LoadingWorkspace() {
   return (
     <div className="flex flex-1 items-center justify-center p-4">
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
         Loading your workspace…
       </p>
     </div>
@@ -172,7 +172,7 @@ function EmptyWorkspace() {
           aria-hidden="true"
           className="grid size-12 place-items-center rounded-xl border border-border bg-surface text-secondary-foreground"
         >
-          <SquareTerminal className="size-5" />
+          <TerminalWindowIcon className="size-5" weight="regular" />
         </span>
         <p className="text-lg font-semibold">Nothing open yet</p>
         <p className="text-sm text-muted-foreground">
@@ -180,11 +180,11 @@ function EmptyWorkspace() {
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={() => dialogs.open({ kind: 'terminal' })}>
-            <Plus aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             New terminal
           </Button>
           <Button variant="outline" onClick={() => dialogs.open({ kind: 'app' })}>
-            <AppWindow aria-hidden="true" />
+            <AppWindowIcon aria-hidden="true" />
             Connect app
           </Button>
         </div>

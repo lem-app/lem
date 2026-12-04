@@ -99,7 +99,7 @@ type Options struct {
 	Timing *live.Timing
 	// Version is the version lem-control was built as (its -X main.version:
 	// "0.1.4" for the release v0.1.4, "dev" otherwise). A release's version
-	// is me.response's latest_agent_version (LatestEngineVersion).
+	// is me.response's latest_engine_version (LatestEngineVersion).
 	Version string
 }
 
@@ -277,12 +277,30 @@ func (c *Core) routes() {
 	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
 	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
 
+	// The engine's endpoint before v0.1.4 (ADR-0002 §7.1): an engine still
+	// on v0.1.3 is told it is gone, not that nothing is there. A plain
+	// handler: no upgrade, no authentication, no audit row, any method.
+	// Delete after v0.2, with the installer's legacy.go.
+	c.mux.HandleFunc(retiredEnginePath, retiredEngine)
+
 	// Anything else under an API prefix, a wrong method included, gets the
 	// problem body rather than the mux's plain-text 404 (review
 	// control-live 1, N4). More specific patterns win over these.
 	for _, prefix := range []string{"/auth/", "/v1/", "/__lem/"} {
 		c.mux.HandleFunc(prefix, func(w http.ResponseWriter, _ *http.Request) { httpx.NotFound(w) })
 	}
+}
+
+// retiredEnginePath is the engine's control endpoint before v0.1.4, when
+// Lem Engine was called the agent.
+const retiredEnginePath = "/v1/agent/control"
+
+// retiredEngine answers 410 Gone with one line a person reading the
+// engine's log or a curl can act on.
+func retiredEngine(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusGone)
+	_, _ = w.Write([]byte("Lem Engine's control endpoint is /v1/engine/control since v0.1.4: run the Lem installer on this machine to upgrade it\n"))
 }
 
 // HealthPath answers 200 "ok" on any host and reveals nothing else.

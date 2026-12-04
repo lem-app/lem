@@ -110,11 +110,11 @@ func TestLayoutFrom(t *testing.T) {
 // that breaks it, before anything is switched.
 func TestRender(t *testing.T) {
 	v := renderValues{LemBin: "/home/u/.local/lib/lem/current/lem", TmuxBin: "/opt/my tmux/100%/$x/tmux"}
-	out, err := render(unitEngine, []byte("[Service]\nExecStart=@LEM_BIN@ agent run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\n"), v)
+	out, err := render(unitEngine, []byte("[Service]\nExecStart=@LEM_BIN@ engine run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\n"), v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[Service]\nExecStart=\"/home/u/.local/lib/lem/current/lem\" agent run\nEnvironment=\"LEM_TMUX_BIN=/opt/my tmux/100%%/$x/tmux\"\n"
+	want := "[Service]\nExecStart=\"/home/u/.local/lib/lem/current/lem\" engine run\nEnvironment=\"LEM_TMUX_BIN=/opt/my tmux/100%%/$x/tmux\"\n"
 	if string(out) != want {
 		t.Fatalf("got\n%s\nwant\n%s", out, want)
 	}
@@ -126,16 +126,16 @@ func TestRender(t *testing.T) {
 		"tmux.conf":            {tmuxConf, "run-shell @TMUX_BIN@\n"},
 		"WorkingDirectory":     {unitEngine, "WorkingDirectory=@LEM_BIN@\n"},
 		"a comment":            {unitEngine, "# runs @LEM_BIN@\n"},
-		"part of a word":       {unitEngine, "ExecStart=@LEM_BIN@x agent run\n"},
-		"prefixed word":        {unitEngine, "ExecStart=-@LEM_BIN@ agent run\n"},
+		"part of a word":       {unitEngine, "ExecStart=@LEM_BIN@x engine run\n"},
+		"prefixed word":        {unitEngine, "ExecStart=-@LEM_BIN@ engine run\n"},
 		"unknown token":        {unitEngine, "ExecStart=@LEM_BIN@ --x=@HOME_DIR@\n"},
 		"unknown alone":        {unitEngine, "ExecStart=@FOO@\n"},
-		"quoted ExecStart":     {unitEngine, "ExecStart=@LEM_BIN@ \"agent run\"\n"},
+		"quoted ExecStart":     {unitEngine, "ExecStart=@LEM_BIN@ \"engine run\"\n"},
 		"Environment prefixed": {unitEngine, "Environment=X=a@TMUX_BIN@\n"},
 		"Environment two":      {unitEngine, "Environment=X=@TMUX_BIN@ Y=1\n"},
 		"Environment name":     {unitEngine, "Environment=1X=@TMUX_BIN@\n"},
 		"indented":             {unitEngine, " ExecStart=@LEM_BIN@\n"},
-		"CR":                   {unitEngine, "ExecStart=@LEM_BIN@ agent run\r\n"},
+		"CR":                   {unitEngine, "ExecStart=@LEM_BIN@ engine run\r\n"},
 	} {
 		if _, err := render(c.file, []byte(c.tmpl), v); !errors.Is(err, ErrTemplate) {
 			t.Errorf("%s: %v", name, err)
@@ -189,12 +189,12 @@ func TestSystemctlAdapter(t *testing.T) {
 		t.Fatalf("linger %v %v", on, err)
 	}
 	r.argv = nil
-	_ = s.Verify(ctx, "/s/runtime", []string{"/s/lem-tmux.service", "/s/lem-agent.service"})
+	_ = s.Verify(ctx, "/s/runtime", []string{"/s/lem-tmux.service", "/s/lem-engine.service"})
 	_ = s.RunTransient(ctx, "lem-uninstall-1", []string{"/l/lem", "uninstall", "--yes"})
 	_ = s.SetLinger(ctx, true)
 	_ = s.EnableNow(ctx, unitEngine)
 	want := [][]string{
-		{"env", "XDG_RUNTIME_DIR=/s/runtime", "systemd-analyze", "--user", "verify", "/s/lem-tmux.service", "/s/lem-agent.service"},
+		{"env", "XDG_RUNTIME_DIR=/s/runtime", "systemd-analyze", "--user", "verify", "/s/lem-tmux.service", "/s/lem-engine.service"},
 		{"systemd-run", "--user", "--collect", "--quiet", "--unit=lem-uninstall-1", "--", "/l/lem", "uninstall", "--yes"},
 		{"loginctl", "enable-linger"},
 		{"systemctl", "--user", "enable", "--now", unitEngine},
@@ -231,7 +231,8 @@ func TestMountinfo(t *testing.T) {
 func TestInsideLem(t *testing.T) {
 	for cg, want := range map[string]bool{
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-tmux.service\n":     true,
-		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-agent.service\n":    true,
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-engine.service\n":   true,
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-agent.service\n":    true, // before v0.1.4 (legacy.go)
 		"12:pids:/user.slice/user-1000.slice/user@1000.service/lem-tmux.service\n":          true,
 		"0::/user.slice/user-1000.slice/session-2.scope\n":                                  false,
 		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/not-lem-tmux.service\n": false,

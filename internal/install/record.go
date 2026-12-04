@@ -73,7 +73,11 @@ type pending struct {
 	// EngineOff (macOS): the engine was off in Login Items when the operation
 	// began (engineOff), so it is not started. Read then, before anything of
 	// this run's boots the job out, so that a resumed run decides as the
-	// first did (owner's checks 2026-12-01, F7).
+	// first did (owner's checks 2026-12-01, F7). The JSON key keeps the
+	// engine's earlier name: install.json is under the format rule and read
+	// with unknown members refused, so renaming the key is a schema change
+	// (RecordSchema 2) that every older lem would refuse, for a key that
+	// exists only while an update is in flight.
 	EngineOff bool `json:"agent_off,omitempty"`
 }
 

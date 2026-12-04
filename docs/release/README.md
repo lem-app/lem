@@ -127,7 +127,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    §1 step 5 has proved the key pair):
 
    ```sh
-   minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/lem-release.txt -t 'lem-release v1 X.Y.Z'
+   minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/lem-release.txt -t 'lem-release v2 X.Y.Z'
    minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/install.sh      -t 'lem install.sh v1 X.Y.Z'
    minisign -Vm dist/vX.Y.Z/lem-release.txt -p lem-release.pub
    minisign -Vm dist/vX.Y.Z/install.sh -p lem-release.pub

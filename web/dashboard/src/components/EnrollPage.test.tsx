@@ -65,7 +65,7 @@ function renderWith(
 
 const lookup = async () => ({
   enrollment_id: 'enr_1',
-  hints: { hostname: 'build-box', os: 'linux', agent_version: '0.1.0' },
+  hints: { hostname: 'build-box', os: 'linux', engine_version: '0.1.0' },
   key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
   start_network: '203.0.113.0/24',
   expires_at: NOW + 600_000,

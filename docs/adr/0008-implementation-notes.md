@@ -5,6 +5,9 @@ Branch `feat/macos-installer` (P1.4, P1.5, P1.6 and P1.9's install step). The en
 changed here except two new template files in the tmux provider's `units/` directory, which the
 engine does not embed.
 
+v0.1.4 renamed the engine's job `gg.lem.agent` to `gg.lem.engine` (and its log, marker and
+`lem engine run`); these notes use the current names. ADR-0005 §6.9 says how a Mac moves over.
+
 ## What is where
 
 | ADR task | Code |
@@ -12,8 +15,8 @@ engine does not embed.
 | P1.4 `launchdSupervisor` | `internal/install/launchd.go`: `NewLaunchd` implements the existing `Systemd` interface over `/bin/launchctl` in `gui/<uid>` (§6.1's table, with §14.3's exit statuses: print 0/113, bootstrap 5, bootout 3, gui domain 125; anything else fails closed). `Stop` polls `print` until 113, bounded at 20 s; `Restart` is `Stop` then bootstrap. `Show` reads the table form of `launchctl list`. `Environment` is `id -P <uid>`'s home plus `launchctl getenv` of the XDG names |
 | P1.4 `darwinHost` | `internal/install/host_darwin.go` (getfsstat, `kern.procargs2`), parsers in `darwinhost.go` |
 | P1.4 seam | `cmd/lem/supervisor_darwin.go` and `supervisor_other.go` (`!darwin`, the Linux code as before); `Layout.OS` selects the darwin layout |
-| P1.4 per-OS names, `run/` | `internal/install/layout.go`: `~/Library/LaunchAgents`, `gg.lem.{agent,tmux}.plist`, `RunDir`, `TmuxSock`, `EngineLog` |
-| P1.5 templates, renderer, verifier | `units/gg.lem.{tmux,agent}.plist` (§6.2 as written, plus an XML comment header); `internal/install/plist.go` (`renderPlist`, `parsePlist`, `checkPlist`); golden files `internal/install/testdata/plist/` |
+| P1.4 per-OS names, `run/` | `internal/install/layout.go`: `~/Library/LaunchAgents`, `gg.lem.{engine,tmux}.plist`, `RunDir`, `TmuxSock`, `EngineLog` |
+| P1.5 templates, renderer, verifier | `units/gg.lem.{tmux,engine}.plist` (§6.2 as written, plus an XML comment header); `internal/install/plist.go` (`renderPlist`, `parsePlist`, `checkPlist`); golden files `internal/install/testdata/plist/` |
 | P1.5 allowlist, `TarballName(goos, arch)` | `internal/release`: `TarballNameFor`, `(*Release).TarballFor`, `OpenArchiveFor`, `AllowedFor`, a Mach-O arm64 check. The Linux functions are unchanged and keep their behaviour |
 | P1.6 `install.sh` | Darwin/arm64 and macOS 15 or later only (Rosetta and older releases refused), `launchctl print gui/<uid>`, one `brew install tmux minisign` line, `sha256sum` or else `shasum -a 256`, the tarball name from `goos` |
 | P1.6 `package.sh` | The darwin tarball is built by every run. `DARWIN_IN_RELEASE=0` is the one switch that keeps it out of `OUT` and the manifest; a `lem_testkeys` build may list it with `LEM_TEST_DARWIN=1`, refused for a release build. `scripts/test/release-test.sh` checks the gate, reproducibility, the allowlist, R-13 and the Mach-O header |
@@ -55,7 +58,7 @@ engine does not embed.
   `TestSECUREMacRun` asserts. A fresh install whose `EnableNow(gg.lem.tmux)` fails takes the tmux
   plist back. On macOS a plist in `~/Library/LaunchAgents` is loaded at the next login whether this
   run bootstraps it or not.
-- **S2:** `gg.lem.agent.plist` is placed only in `startEngine`, once the machine is enrolled, as Linux
+- **S2:** `gg.lem.engine.plist` is placed only in `startEngine`, once the machine is enrolled, as Linux
   enables its engine unit only then. `--no-enroll` leaves no engine plist. A run that placed the plist
   where there was none, and whose engine does not start or become healthy, boots the job out and
   removes the plist. Revoked is the exception: the engine exits on its own there.
@@ -101,7 +104,7 @@ It proves, on a GitHub-hosted `macos-15` VM:
 - **The terminal server:** `gg.lem.tmux` is bootstrapped into `gui/<uid>`, runs Homebrew's tmux on
   `run/tmux.sock`, and serves a session.
 - **Before enrollment:** there is no engine plist.
-- **Once the fixture's enrollment is in place:** `lem install` places `gg.lem.agent.plist` (lints,
+- **Once the fixture's enrollment is in place:** `lem install` places `gg.lem.engine.plist` (lints,
   `V/lem`, the three variables) and bootstraps it, so both jobs are loaded.
   - With the runtime half (#123) in the tree, the health check passes and the engine writes
     `LEM_LOG_FILE`.
@@ -123,16 +126,16 @@ manual checklist.
 
 Branch `feat/macos-phase2` (P2.1 to P2.5, and V1 to V3 of review macos-installer-1). Linux takes
 every old branch: each new one is behind `Layout.darwin()`, and the names the Linux code passes are
-the same strings as before (`in.Layout.engineUnit()` is `lem-agent.service` there).
+the same strings as before (`in.Layout.engineUnit()` is `lem-engine.service` there).
 
 ## What is where
 
 | ADR task | Code |
 |---|---|
 | P2.1 health | `health.go`: the same loop over launchd's `Show` (a PID, `Host.Exe` under `V/`, the PID unchanged for 20 s, `status.json`'s pid when the old engine was connected). On darwin a row without a PID and last status 3 is "revoked" only with the engine's own record, the state directory's `revoked` file (`enginestate.go` `revokedOnDisk`); status 3 without it is a crash loop and fails at 60 s |
-| P2.2 update | `update.go`: the phase-1 refusal is gone, and so is `lem install`'s over another version. `finishUpdate` treats a placed `gg.lem.agent.plist` as the enabled engine; `placeUnits` re-renders it with the rest once it exists (it names `V/lem`), and `Restart` is launchd's bootout, polled until `print` exits 113, then bootstrap. `restartTerminals` restarts `gg.lem.tmux` only with `--restart-terminals`; otherwise the note says "next login, or lem update --restart-terminals" |
+| P2.2 update | `update.go`: the phase-1 refusal is gone, and so is `lem install`'s over another version. `finishUpdate` treats a placed `gg.lem.engine.plist` as the enabled engine; `placeUnits` re-renders it with the rest once it exists (it names `V/lem`), and `Restart` is launchd's bootout, polled until `print` exits 113, then bootstrap. `restartTerminals` restarts `gg.lem.tmux` only with `--restart-terminals`; otherwise the note says "next login, or lem update --restart-terminals" |
 | P2.2 rollback | `update.go` `rollback`: §6.7's five steps through the same code: `Stop` (bootout, waited for), the floor, failed mark and `current` back, `placeUnits(target, …, failed)` (the previous version's plist, naming its own `lem`), `Start` (bootstrap) and the health check. A machine never enrolled has no engine plist, and nothing is started. The "rollback failed" hint names the engine log |
-| P2.3 inside Lem | `macos.go` `insideLemDarwin`: `TMUX` naming the Lem socket, or an ancestor (`DarwinHost.Ancestors`, `kern.proc.pid` `e_ppid`) that is the `gg.lem.tmux` or `gg.lem.agent` row's PID. Unreadable rows or ancestry count as inside: the re-run outside is safe from anywhere |
+| P2.3 inside Lem | `macos.go` `insideLemDarwin`: `TMUX` naming the Lem socket, or an ancestor (`DarwinHost.Ancestors`, `kern.proc.pid` `e_ppid`) that is the `gg.lem.tmux` or `gg.lem.engine` row's PID. Unreadable rows or ancestry count as inside: the re-run outside is safe from anywhere |
 | P2.3 detached re-run | `cmd/lem/supervisor_darwin.go` `detachedLaunchd.RunTransient` → `spawnDetached`: `Setsid`, stdin `/dev/null`, output to a new 0600 file (`O_EXCL\|O_NOFOLLOW`), `TMUX` and `TMUX_PANE` removed, not waited for. `uninstall.go` `reRun` prints `tail -f <log>` |
 | P2.4 status | `status.go` `DarwinReport`: both jobs' rows (running with PID, loaded and not running with the last status or signal, not loaded), the lifetime line, the engine log. `cmd/lem` `platformStatus` prints it after `Report`, whose interrupted-update check already goes through `Host.Exe` |
 | P2.5 launchd fake | `installtest.Systemd.Launchd`: loaded is bootstrapped; a bootstrap needs the plist and runs the program it names (not `current/lem`); `Stop`/`Restart` boot out; `EnableNow` leaves a loaded job alone; no "failed", start limit or restart counter; an exited engine is a row without a PID. `macMachine` turns it on, so the phase-1 tests run over it too |
@@ -163,7 +166,7 @@ the same strings as before (`in.Layout.engineUnit()` is `lem-agent.service` ther
   (`devstate.RevokedFile`), written before the exit, while `status.json` is a report another start
   may overwrite.
 - **The engine plist is placed by an update only where it was placed before.** §6.7 says "place
-  `gg.lem.agent.plist` (with `V/lem`)"; on a machine installed with `--no-enroll` there is none, and
+  `gg.lem.engine.plist` (with `V/lem`)"; on a machine installed with `--no-enroll` there is none, and
   placing one would enable an engine that cannot run (review macos-installer-1, S2). Such an update
   restarts nothing, and its rollback starts nothing.
 - **`lem status` runs `launchctl list`** (read only) for §6.8's rows; `Report` stays free of commands
@@ -367,7 +370,7 @@ deviations D1 to D8.
   an ad-hoc binary) and shown to the user as **"lem"**, which answers Q9. It survived
   0.1.0 → 0.2.0 → 0.1.0 without being asked again.
 - **F7, Login Items "off" (§6.11, N4). Fixed: the user's choice is respected.** The toggle unloads
-  `gg.lem.agent` and marks its BTM entry `disallowed`; `launchctl print-disabled` shows nothing, and
+  `gg.lem.engine` and marks its BTM entry `disallowed`; `launchctl print-disabled` shows nothing, and
   `lem update` used to bootstrap the plist again, so the engine ran while Settings showed it off.
   Now "off" is the engine's plist in `~/Library/LaunchAgents` with its job not loaded in the gui
   domain (`launchctl list` has no row) and no "Lem stopped itself" marker (below): no administrator, no `sfltool`. Then `lem update`,
@@ -376,10 +379,10 @@ deviations D1 to D8.
   health-check the engine and do not roll back; they exit 0 and say: Lem is turned off in System
   Settings > General > Login Items & Extensions, the version is in place and starts when "lem" is
   turned back on there (and, if it already shows on, log out and in, or toggle it off and on).
-  `lem status` prints `gg.lem.agent: not loaded: off in Login Items (…)` for a placed, unloaded
+  `lem status` prints `gg.lem.engine: not loaded: off in Login Items (…)` for a placed, unloaded
   plist (the same for `gg.lem.tmux`). "Off" is read when an update or `--rollback` begins, before
-  the run boots anything out, and kept in the pending record (`agent_off`), so a resumed run decides
-  as the first did. Cases:
+  the run boots anything out, and kept in the pending record (`EngineOff`, JSON key `agent_off`:
+  ADR-0005 §6.9), so a resumed run decides as the first did. Cases:
   - a crashed engine: launchd keeps it loaded (KeepAlive), so it is not off and is restarted;
   - a revoked engine that booted its own job out (F9): its marker (`install.StoppedItself`) says
     so, and that is not off: update, rollback and install start the job (and clear the marker
@@ -434,9 +437,9 @@ found F7 to F10. F7 (the Login Items toggle undone by `lem update`) is fixed abo
     empty trailer (the stream closes before the client's exit is known); nothing reads it there.
   The attach tests run on the macOS job too (`macos.yml`).
 - **F9, revoked-engine respawn noise (§12 Q4).** Decided: on exit status 3, an engine launchd
-  started as `gg.lem.agent` (its `XPC_SERVICE_NAME`, compared with `install.EngineLabel`, from which
+  started as `gg.lem.engine` (its `XPC_SERVICE_NAME`, compared with `install.EngineLabel`, from which
   the installer's plist name is derived) boots its own job out: `stopRevokedJob` (`cmd/lem/engine.go`)
-  calls `selfBootout` (macOS: `launchctl bootout gui/<uid>/gg.lem.agent`, SIGTERM ignored so the
+  calls `selfBootout` (macOS: `launchctl bootout gui/<uid>/gg.lem.engine`, SIGTERM ignored so the
   status stays 3; bootout is asynchronous, so the engine does not wait on its own removal; nil
   elsewhere). Only with the engine's `revoked` record on disk (N4): without it the health check
   could not tell the exit from a crash, and launchd's respawning stays the safe default. The
@@ -448,10 +451,10 @@ found F7 to F10. F7 (the Login Items toggle undone by `lem update`) is fixed abo
   since the row may be gone before the loop sees `- 3` (`TestMacRevokedDuringUpdate`).
   `TestDarwinRevokedJobBootsItselfOut` runs a KeepAlive job of the test binary on the macOS job:
   one run, then not loaded, not respawned. `TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel` runs
-  `lem agent run` with the bootout replaced: once on exit 3 under the label, never otherwise.
+  `lem engine run` with the bootout replaced: once on exit 3 under the label, never otherwise.
 - **"Lem stopped itself" (F9 with F7).** A self-bootout leaves the plist placed and the job not
   loaded, which is also what turning Lem off in Login Items leaves (F7: then `lem update` installs
-  but does not start the engine). Before the bootout the engine writes `~/.local/lib/lem/agent-stopped-itself`
+  but does not start the engine). Before the bootout the engine writes `~/.local/lib/lem/engine-stopped-itself`
   (`install.MarkStoppedItself`; no bootout if that fails). It is in the library, not the state
   directory, because re-enrolment moves the state directory aside, and every command has the
   layout that names it; uninstall removes it. `install.StoppedItself(layout)` is the test: marker

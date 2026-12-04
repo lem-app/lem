@@ -16,11 +16,11 @@
 // Command fakelem is a broken "new release" for the installer harness
 // (docker/installer-test.Dockerfile): it is packed as `lem` into signed
 // TEST releases that an installed, real lem updates to, and it runs only as
-// the restarted lem-agent.service (ADR-0005 §8.1: the old binary does the
+// the restarted lem-engine.service (ADR-0005 §8.1: the old binary does the
 // whole update). Its mode is set at build time (-ldflags -X main.mode=...):
 //
-//	crash   `lem agent run` exits 1 at once (I-11: the update rolls back)
-//	format  `lem agent run` rewrites state.json in schema 2, as a migrating
+//	crash   `lem engine run` exits 1 at once (I-11: the update rolls back)
+//	format  `lem engine run` rewrites state.json in schema 2, as a migrating
 //	        release would, then exits 1 (I-10: the rollback floor refuses)
 //
 // It is never part of a real release: the harness builds it into test
@@ -36,7 +36,7 @@ import (
 var mode = "crash"
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "agent" && os.Args[2] == "run" {
+	if len(os.Args) == 3 && os.Args[1] == "engine" && os.Args[2] == "run" {
 		fmt.Fprintf(os.Stderr, "fakelem (%s): failing on purpose\n", mode)
 		if mode == "format" {
 			dir := os.Getenv("XDG_STATE_HOME")
@@ -50,6 +50,6 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "fakelem (%s): only `agent run`\n", mode)
+	fmt.Fprintf(os.Stderr, "fakelem (%s): only `engine run`\n", mode)
 	os.Exit(2)
 }

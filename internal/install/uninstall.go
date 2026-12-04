@@ -54,9 +54,9 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
 	}
 	inside := in.insideLem(ctx)
-	warning := "This stops and disables lem-agent.service and lem-tmux.service. Stopping lem-tmux.service ends every terminal."
+	warning := "This stops and disables lem-engine.service and lem-tmux.service. Stopping lem-tmux.service ends every terminal."
 	if in.Layout.darwin() {
-		warning = "This boots out the LaunchAgents gg.lem.agent and gg.lem.tmux. Stopping gg.lem.tmux ends every terminal."
+		warning = "This boots out the LaunchAgents gg.lem.engine and gg.lem.tmux. Stopping gg.lem.tmux ends every terminal."
 	}
 	if inside {
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."
@@ -111,7 +111,14 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	defer s.close()
 
-	for _, u := range []string{in.Layout.engineUnit(), in.Layout.tmuxUnit()} {
+	units := []string{in.Layout.engineUnit(), in.Layout.tmuxUnit()}
+	if s.legacyPresent() {
+		// A machine installed before v0.1.4 that the installer never ran on
+		// since (legacy.go; delete after v0.2): its engine unit has the old
+		// name.
+		units = append([]string{in.Layout.legacyEngineUnit()}, units...)
+	}
+	for _, u := range units {
 		if err := in.Systemd.DisableNow(ctx, u); err != nil {
 			if in.Layout.darwin() {
 				in.say("note: launchctl bootout %s: %v", u, err)
@@ -171,6 +178,7 @@ func (s *session) removeAll() (kept int, err error) {
 	}
 	for _, f := range []struct{ dir, name string }{
 		{l.UnitDir(), l.engineUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
+		{l.UnitDir(), l.legacyEngineUnit()}, // legacy.go: the pre-v0.1.4 name, delete after v0.2
 	} {
 		d, err := openDir(f.dir)
 		if err != nil {
@@ -233,6 +241,8 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
+	s.removeLegacyMarker() // legacy.go: the pre-v0.1.4 marker, delete after v0.2
+	s.forgetLegacyOn()     // legacy.go: a move from before v0.1.4 cut short, delete after v0.2
 	// The engine's own marker (F9): it wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
@@ -330,7 +340,7 @@ func (in *Installer) purge(yes bool) error {
 }
 
 // reRun asks its question (if any) here, then re-runs the command in a
-// transient unit outside lem-tmux.service and lem-agent.service, so that
+// transient unit outside lem-tmux.service and lem-engine.service, so that
 // stopping them does not kill it half-way (§6.7).
 func (in *Installer) reRun(ctx context.Context, warning string, args []string) error {
 	if warning != "" {
