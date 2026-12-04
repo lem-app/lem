@@ -95,9 +95,18 @@ docs/adr/0008-implementation-notes.md	(gg\.lem\.agent|agent_off)	the old label i
 docs/reorientation/PLAN.md	"the agent"	the glossary's note on the earlier name
 # The rename itself: what v0.1.4 changes from.
 docs/operations/upgrade.md	(hint_agent_version|agent_version|agent_rejected|/v1/agent/control|lem-agent\.service|gg\.lem\.agent|agent\.log|lem agent run)	Upgrading to v0.1.4 names what it renames
-docs/adr/0002-identity-enrollment-and-connection-permits.md	(agent_rejected|lem-agent-auth-v1)	the rename's note: the old audit reason and M_auth tag
+docs/adr/0002-identity-enrollment-and-connection-permits.md	(agent_rejected|lem-agent-auth-v1|/v1/agent/control|the agent became)	the rename's note: the old audit reason and M_auth tag
 docs/adr/0005-engine-install-release-update.md	(called the agent|lem-agent\.service|gg\.lem\.agent(\.plist)?|agent-stopped-itself|/v1/agent/control|agent_off)	§6.9: what the installer migrates; install.json's kept key
-cmd/lem/main_test.go	\{"agent", "run"\}	the pre-v0.1.4 spelling, tested to get the usage error
+cmd/lem/legacy.go	(lem-agent\.service|= "agent"|called the agent)	the hidden alias for the pre-v0.1.4 unit's command (delete after v0.2)
+cmd/lem/main_test.go	(\{"agent"(, "[a-z]+")*\}|LegacyAgentRun|"agent", "run"|agent run|"agent"\))	the hidden alias's tests (delete after v0.2)
+internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
+internal/install/internal_test.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
+internal/cp/server/server.go	(/v1/agent/control|called the agent)	the retired endpoint, answered 410 Gone (delete after v0.2)
+internal/cp/server/retired_test.go	/v1/agent/control	the retired endpoint, answered 410 Gone (delete after v0.2)
+internal/engine/resources/internal/tmux/units/*	(The agent never starts a tmux|the agent sets it on)	placed on machines as v0.1.3 placed them, byte for byte: a change would report a terminal server restart pending on every upgraded machine
+internal/install/testdata/plist/gg.lem.tmux.plist.golden	The agent never starts a tmux	the rendered gg.lem.tmux.plist, kept as v0.1.3 placed it
+e2e/macos/legacy-test.sh	(gg\.lem\.agent|\(agent\||lem agent run|called the agent|agent-stopped-itself)	the macOS legacy case: a Mac installed by v0.1.3 (delete after v0.2)
+docs/macos/manual-checks.md	(gg\.lem\.agent(\.plist)?|called the agent|"agent","run"|\(agent\||agent\.log|agent-stopped-itself)	step 13a: a Mac on v0.1.3 (delete after v0.2)
 EOF
 )"
 
