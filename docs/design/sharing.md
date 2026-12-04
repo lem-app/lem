@@ -1,8 +1,10 @@
 # Sharing between Lem users: flows and screens
 
-Status: proposed, with [ADR-0010](../adr/0010-sharing-between-users.md). Nothing here is built.
-The ADR holds the rules and their reasons; this file holds the flows and the key screens, as
-ASCII wireframes. Components are the dashboard's own (`components/ui`, Tailwind, native
+Status: accepted with [ADR-0010](../adr/0010-sharing-between-users.md) on 2026-12-04. Nothing
+here is built. The ADR holds the rules and their reasons; this file holds the flows and the key
+screens, as ASCII wireframes. Its companion for publishing is [`publishing.md`](publishing.md):
+the two draw **one** Share dialog (people here; "General access" on apps there) and one Sharing
+page. Components are the dashboard's own (`components/ui`, Tailwind, native
 `<dialog>`, CSP `style-src 'self'`; see `dashboard-workspace.md` §1). Copy follows Lem's style:
 short, plain, no hedging.
 
@@ -17,6 +19,13 @@ short, plain, no hedging.
 | Cutting one live connection | **Disconnect** | "Kick" |
 | What others shared with you | **Shared with me** | "Guest access" |
 | An unaccepted share | **Invitation** | "Request" |
+| Apps only you can open | **Your own apps** | "Private apps" |
+| Apps named Lem users can open | **Shared apps** | "Team apps" |
+| Apps people without a Lem account can open | **Published apps**, **publications** ([`publishing.md`](publishing.md)) | "Public apps" for link or people audiences |
+| The section of the Share dialog for people without a Lem account | **General access** | "Visibility" |
+
+No screen shows `lemhost.app` (where frames of your own and shared apps live); published apps show
+their `lemhosted.app` address.
 
 ## 2. Flow: share a terminal (owner)
 
@@ -63,6 +72,9 @@ Workspace tab ⋯ / Terminals row ⋯ ──► Share…
 ⋯ on a row: Renew · Disconnect (if connected) · Stop sharing
 ```
 
+- This is a terminal's dialog: people only, with "Terminals can be shared only with people who use
+  Lem." under the list. An app's dialog has the same People section (role **Can use**) and
+  **General access** below it ([`publishing.md`](publishing.md) §2).
 - The role menu lists **Can view** first and selected by default.
 - Expiry options: 1 hour, 8 hours, 24 hours, 7 days, 30 days (90 days for view and apps). No
   "never". Defaults: Can view 7 days, Can type 24 hours.
@@ -203,6 +215,12 @@ Shared by you
   grafana · nas      dave@example.net         Invitation in 5 d    —              ⋯
                                          ⋯ : Renew · Disconnect · Stop sharing · History
 
+Published
+  App · machine      Address                              Who      Ends     Visitors now
+  notes · laptop     k3v9q2xr7m4tz8pw5hcn.lemhosted.app   Link     in 6 d   2         ⋯
+  docs · nas         docs.lemhosted.app                   Public   in 29 d  0         ⋯
+                                         ⋯ : Extend · New link · Unpublish · History
+
 Blocked people
   mallory@example.com (Google)                                       [ Unblock ]
 ─────────────────────────────────────────────────────────────────────────────────────
@@ -213,6 +231,8 @@ History (90 days): invited · accepted · access given · connected · disconnec
 
 - Owner, on every session for 14 days (ADR-0007 §3.4 pattern): "build on laptop shared with Bob
   (can type) on 4 Dec from 203.0.113.0/24. Not you? [Review] [Dismiss]".
+- Owner, on every session for 14 days, for a publication: "notes on laptop published on 4 Dec
+  from 203.0.113.0/24. Not you? [Review] [Dismiss]".
 - Owner, once per grant: "Bob connected to build for the first time."
 - Grantee: "Alice shared build with you", "Alice gave you access", "Your access to build ended".
 - Sign out everywhere (owner):
@@ -221,9 +241,10 @@ History (90 days): invited · accepted · access given · connected · disconnec
 ┌─ Sign out everywhere ─────────────────────────────────────────────┐
 │  Every session except this one will be signed out.                 │
 │                                                                    │
-│  Also stop these shares, given in the last 14 days:                │
+│  Also stop these, given in the last 14 days:                       │
 │   [x] build · laptop → Bob Smith   given from another session      │
 │   [ ] grafana · nas → Dave         given from this session         │
+│   [x] notes · laptop → published   from another session            │
 │                                                                    │
 │                               [ Cancel ]  [ Sign out everywhere ]  │
 └────────────────────────────────────────────────────────────────────┘
@@ -234,7 +255,7 @@ History (90 days): invited · accepted · access given · connected · disconnec
 | Where | Text |
 |---|---|
 | Share on a machine whose engine is too old | "laptop runs Lem Engine 0.1.4. Sharing needs 0.1.N or later. Update it with `lem update`." |
-| Share an app before the app domain exists (phase 1b) | No Share entry on apps |
+| Share an app before app frames move to `lemhost.app` (phase 1b) | The app's Share dialog has no People section; it says "Sharing apps with people who use Lem is coming." |
 | Limit reached | "You have 20 open invitations. Cancel one, or wait for one to be accepted." |
 | Link reused or expired | "This invitation has already been used or has expired. Ask Alice for a new one." |
 | Grantee re-authentication for Can type | "Confirm it's you to type in Alice's terminal." → re-authentication → back |

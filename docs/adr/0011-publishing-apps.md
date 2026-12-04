@@ -1,15 +1,25 @@
 # ADR-0011: Publishing apps at public and custom URLs
 
-- **Status:** Proposed, revision 1, for owner decision (§17). Design only; nothing is built.
+- **Status:** Accepted 2026-12-04, with the owner's decisions in §17. **Design only; nothing is
+  built.** The phase plan is §14; the build order for this ADR and ADR-0010 together is §20.
 - **Date:** 2026-12-04 · **Deciders:** project owner, architect thread
 - **Depends on:** [`PLAN.md`](../reorientation/PLAN.md) (decision 8 and the YAGNI line, both
-  amended here, §2); ADR-0002 (permits, peer binding, trust levels); ADR-0003 (origins, worker
+  amended, §2); ADR-0002 (permits, peer binding, trust levels); ADR-0003 (origins, worker
   rules, domains); ADR-0004 (admission, upstream pinning, stream limits); ADR-0006 (deployment,
-  relay allowance); ADR-0007 (re-authentication). **Coordinates with** ADR-0010 (sharing between Lem
-  users, proposed in parallel), which owns the grant model (§13). ADR-0009 is the post-quantum draft
-  (PR #169); 0011 is the next free number after it and ADR-0010.
+  relay allowance); ADR-0007 (re-authentication). **Accepted with**
+  [ADR-0010](0010-sharing-between-users.md) (sharing between Lem users), which owns the grant
+  model, the permit family, the audit vocabulary and block and report; this ADR owns the one
+  limits table and the entitlements lookup (§10), which both use (§13). ADR-0009 is the
+  post-quantum draft (PR #169); 0011 is the next free number after it and ADR-0010.
 - **UX:** [`docs/design/publishing.md`](../design/publishing.md) draws the dialogs and the visitor's
   pages.
+
+**Terms** (the same as ADR-0010's): **your own apps** (only you, signed in), **shared apps**
+(named Lem users, signed in, inside `app.lem.gg`; ADR-0010) and **publications** or "published
+apps" (people without a Lem account: anyone with the link, named people who sign in with Google or
+GitHub without a Lem account, or the public; this ADR). Frames of your own and shared apps live on
+**`lemhost.app`** once they move there (ADR-0010 §7.4); publications live on **`lemhosted.app`**,
+registered 2026-12-04 for publications only (§7.1). Both are owned; users never see `lemhost.app`.
 
 Evidence marks: **[V path]** read in this tree at `3485b20`; **[U n]** read in the upstream
 checkouts (`~/dev/lem-upstream`, MIT); **[S-x]**, **[T-x]**, **[P-x]**, **[L-x]** a public source in
@@ -51,22 +61,21 @@ reverses that line for publishing.** It is justified now because:
 
 **Bounds,** each enforced by configuration or code rather than by intent:
 
-1. **A separate domain** (§7.1) and a separate `server` block with its own rate limits: nothing a
+1. **A separate domain**, `lemhosted.app` (§7.1), and a separate `server` block with its own rate limits: nothing a
    publication does can reach `app.lem.gg`'s cookies, reputation or capacity budget.
 2. **No app plaintext through Lem in phases 1-2.** The phase-3 edge is opt-in per publication,
    labelled in the dialog, metered and capped, on its own instance (§14).
 3. **No CDN, cache, WAF product, anycast or DDoS scrubbing** is built or bought; AWS's included
    protections, nginx limits and caps are the whole defence, and the kill switch is the last one (§12.6).
-4. **The engine stays the final authority**: a publication exists only in the engine's own state,
-   made by an owner operation (§8.2).
+4. **The engine stays the final authority**: a publication is a grant in the engine's own grant
+   list (ADR-0010 §5.1), made only by an owner operation (§8.2).
 5. **One switch** turns publishing off service-wide (`lem-control admin publishing off`), and
    publishing is off unless `control.json` enables it, so self-hosters opt in.
 6. **Free-tier limits are enforced in code from day one** (§10), with a plan field that billing can
    later set.
 
-`CLAUDE.md`'s closing YAGNI line and PLAN.md's must be edited to "no scheduler, plugin system, native
-QUIC or own IdP; a public edge only as ADR-0011 bounds it" **when the owner accepts this ADR**, not
-before.
+`CLAUDE.md`'s closing YAGNI line and PLAN.md's were edited on acceptance (2026-12-04) to "no
+scheduler, plugin system, native QUIC or own IdP; a public edge only as ADR-0011 bounds it".
 
 ## 3. What comparable products do
 
@@ -137,22 +146,26 @@ of free hosting without abuse controls.
    plaintext to Lem; the publish dialog says so, it is off by default, metered and capped, and it
    is the first thing a paid plan would sell.
 3. **SNI passthrough with certificates on the engine (option b) is rejected** (§5.4).
-4. **Publications live on a new registrable domain, never on `lem.gg`**. Lem applies for its
-   listing in the private section of the Public Suffix List at once, but nothing depends on the
-   listing, which volunteers may refuse or delay for a young service (§7.2). Called `<pub>` below (for example `lem.page`; the name is the owner's choice, Q1).
-5. **The engine is the final authority.** A publication is a record in the engine's own state,
-   created and removed by signed owner operations. The engine admits a visitor permit only for an
-   app it holds a live publication for, only for `http` and `websocket` streams, never for a
-   terminal, and only within the publication's audience and expiry. A control-plane bug cannot
-   publish anything.
+4. **Publications live on `lemhosted.app`**, a registrable domain of their own, never on `lem.gg`
+   and never on `lemhost.app` (§7.1). Hostnames are flat, one label: `my-app.lemhosted.app`
+   (§6.1). Lem applies for its listing in the private section of the Public Suffix List, but
+   nothing depends on the listing, which volunteers may refuse or delay for a young service
+   (§7.2).
+5. **The engine is the final authority.** A publication is a grant in the engine's grant list
+   (ADR-0010 §5.1) whose grantee is `link`, `people` or `public`, created and changed only by the
+   owner operation `share.grant` and removed by `policy.revoke{grants}` (ADR-0010 §6.2). The engine
+   admits a visitor permit only for an app it holds a live publication for, only for `http` and
+   `websocket` streams, never for a terminal, and only within the publication's audience and
+   expiry. A bug in the control plane's permit path cannot publish anything; only an owner
+   operation permit can.
 6. **Safe by default.** The default audience is **anyone with the link** (a 128-bit token in the URL
    fragment), the link **expires** (7 days by default, 30 at most on the free plan), visitors see a
    **warning page** before a link or public publication opens, and Lem can take any publication down
    at once.
 7. **Limits are entitlements, not billing.** One `entitlements` lookup returns each user's limits
-   (publications, visitor relay bytes, custom domains, edge bytes); a `plan` column defaults to
-   `free`. No billing is built (§10).
-8. **Reuse, do not build, the TLS edge.** nginx and lego for the `*.<pub>` wildcard (as today for
+   for shares and publications alike (one table, §10.1); a `plan` column defaults to `free`. No
+   billing is built (§10).
+8. **Reuse, do not build, the TLS edge.** nginx and lego for the `*.lemhosted.app` wildcard (as today for
    `*.u.lem.gg`); Caddy's on-demand TLS with an `ask` endpoint for custom domains (phase 2); pion,
    already in the engine, for the phase-3 edge (§11).
 
@@ -162,9 +175,9 @@ of free hosting without abuse controls.
 |---|---|---|
 | App bytes never pass through Lem's servers except as relayed ciphertext | Unchanged | **Changed:** edge traffic is decrypted on Lem's edge instance, in memory, and not stored |
 | Only the signed-in owner can reach an app | **Changed** for apps the owner publishes, to the audience the owner picks | Same |
-| Lem serves no content to people without a Lem account | **Changed:** Lem serves a bootstrap page, a warning page and an abuse form to anyone on `<pub>` | Same, plus proxied app responses |
+| Lem serves no content to people without a Lem account | **Changed:** Lem serves a bootstrap page, a warning page and an abuse form to anyone on `lemhosted.app` | Same, plus proxied app responses |
 | The machine's IP address is seen only by the owner's browsers | **Changed:** visitors' browsers that connect directly see the machine's public address (never its LAN addresses); "Hide this machine's address" relays every visitor instead (§6.6) | Edge visitors see only Lem's edge |
-| Whoever serves the dashboard's JavaScript can read what the page shows (ADR-0002 §12) | The same holds for the bootstrap Lem serves on `<pub>`: a compromised control plane could serve a bootstrap that reads what visitors see | Same |
+| Whoever serves the dashboard's JavaScript can read what the page shows (ADR-0002 §12) | The same holds for the bootstrap Lem serves on `lemhosted.app`: a compromised control plane could serve a bootstrap that reads what visitors see | Same |
 
 ## 5. The architecture decision
 
@@ -211,7 +224,7 @@ of free hosting without abuse controls.
   already enforces. There is no per-GB exposure Lem has not already bounded.
 - **It reuses what exists.** The browser runtime, the worker, the permit format, peer binding, the
   engine's admission and stream limits, the relay allowance. The new parts are a visitor principal,
-  a bootstrap that runs at top level, and the publication record.
+  a bootstrap that runs at top level, and the publication's fields on a grant (§8.2).
 - **Its gaps are known and bounded.** No non-browser clients, a slower first load, no app content
   for link previews. Phase 3 closes the first and third for the publications that need it, at a
   price that is visible to the user and capped for Lem.
@@ -230,10 +243,10 @@ confidentiality for non-browser traffic only, at these costs:
   feature (link tokens, OIDC, the warning page) reimplemented in the engine and shipped in an engine
   release. Today the engine accepts nothing from the internet that has not passed a permit check.
 - **Lem cannot interpose a warning page or an abuse block** on its own domain: it sees only
-  ciphertext. A phishing page on `<pub>` would be served to the visitor untouched until the SNI is
+  ciphertext. A phishing page on `lemhosted.app` would be served to the visitor untouched until the SNI is
   refused. The free tier's main abuse control is gone.
 - **All bytes still transit Lem**, so the cost is (a)'s.
-- **It does not remove trust in Lem.** Lem controls `<pub>`'s DNS and the CNAME targets of custom
+- **It does not remove trust in Lem.** Lem controls `lemhosted.app`'s DNS and the CNAME targets of custom
   domains, so it could obtain a certificate for any published name. Certificate Transparency would
   show it; it would not prevent it.
 - **The engine holds a certificate for a name under Lem's domain**, which a malicious owner can
@@ -260,16 +273,31 @@ for custom domains only, where the user's own DNS and certificate make it meanin
 
 ### 6.1 Names
 
-A publication has one Lem hostname, `<name>.<pub>`:
+A publication has one Lem hostname, **one flat label** under `lemhosted.app`:
 
-- `<name>` is 3-40 characters of `[a-z0-9-]`, not starting or ending with `-` and with no `--`.
-  The default is generated (`brisk-otter-4821`); the owner may choose another that is free.
-- Names are first come, first served, across all users. Refused: a reserved list (`www`, `app`,
+- **Public and "specific people":** `<name>.lemhosted.app`, where `<name>` defaults to the app's
+  name made into a label (`notes.lemhosted.app`) and the owner may change it. Names are first
+  come, first served across all users; when the name is taken, Lem appends a hyphen and a short
+  random suffix (`notes-4fk2.lemhosted.app`, four characters of `[a-z0-9]`), which the owner may
+  edit to another free name.
+- **Anyone with the link:** an unguessable random name, 20 characters of lower-case base32
+  (100 bits, `k3v9q2xr7m4tz8pw5hcn.lemhosted.app`), plus the token in the fragment (§6.4). The
+  random name keeps the app's name out of the link and makes publications impossible to
+  enumerate; the **token** is the access control, because names leak (below). Changing the
+  audience between link and the other two changes the address; the dialog says so.
+- **Grammar:** 3-40 characters of `[a-z0-9-]` for a chosen name (exactly 20 for a random one),
+  not starting or ending with `-` and with no `--`.
+- **Never** a nested per-user subdomain (`app.user.lemhosted.app`) and **never** anything
+  derived from an email address: one wildcard certificate covers one level (§7.3), and a link
+  must not leak who published it. A user-chosen handle hyphenated into the label
+  (`my-app-handle.lemhosted.app`) is a possible later addition, not designed here.
+- **Refused:** a reserved list (`www`, `app`,
   `api`, `admin`, `login`, `signin`, `auth`, `account`, `mail`, `status`, `support`, `security`,
   `abuse`, `lem`, anything starting `lem`, `cname`, `edge`, `custom`, `_*`) and a small list of
   impersonation-prone words (bank and payment brands, `paypal`, `google`, `apple`, `microsoft`,
   `github`, `metamask`, `wallet`, `verify`, `secure`, `update`); a takedown covers the rest.
-- A released name is held for its owner for 30 days, then free. A name taken down is never reissued.
+- A released chosen name is held for its owner for 30 days, then free. A name taken down is
+  never reissued.
 - **Names are not secrets.** They appear in DNS queries and SNI. With a wildcard certificate they do
   not appear in CT logs; per-host certificates would put them there (§7.3). Confidentiality comes
   from the audience (§6.4), never from the name.
@@ -277,9 +305,9 @@ A publication has one Lem hostname, `<name>.<pub>`:
 ### 6.2 Frames on the visitor's side
 
 ```
-tab https://<name>.<pub>/<path>              P  bootstrap: warning page, visitor session,
+tab https://<name>.lemhosted.app/<path>              P  bootstrap: warning page, visitor session,
 │                                               signaling, the RTCPeerConnection, address-bar mirror
-└─ iframe https://<name>.<pub>/<path>        P  content frame: the app's documents
+└─ iframe https://<name>.lemhosted.app/<path>        P  content frame: the app's documents
    worker  /__lem/sw.js (scope /)               serves the content frame over the data channel;
                                                  lets top-level navigations and /__lem/* go to the network
 ```
@@ -291,16 +319,16 @@ tab https://<name>.<pub>/<path>              P  bootstrap: warning page, visitor
 - **One origin, unlike the owner's layout.** The owner's dashboard keeps the session on `D` and the
   connection on the app's origin (ADR-0003 §4). A visitor has no Lem session worth protecting: the
   visitor session grants this one publication only, which the app's own author already controls.
-  So the bootstrap and the app share `https://<name>.<pub>`, which is what the address bar must show
+  So the bootstrap and the app share `https://<name>.lemhosted.app`, which is what the address bar must show
   anyway. App script can therefore reach the connection and the bootstrap: the ADR-0003 §7
   residual, unchanged in kind.
 - **Address bar.** The bootstrap mirrors the content frame's path into the top-level URL with
   `history.replaceState` (same origin, so it can read it), so reloads, bookmarks and shared links
   land on the same page. Top-level loads of any path serve the bootstrap, which frames that path:
   deep links and an app's own OAuth callbacks (`/callback?code=…`) work.
-- **Worker rules (amending ADR-0003 §6 for `<pub>` only):**
+- **Worker rules (amending ADR-0003 §6 for `lemhosted.app` only):**
   - a top-level navigation goes to the network, which serves the bootstrap (ADR-0003 §6.1 serves a
-    refusal page instead; for `<pub>` the bootstrap **is** the network's answer);
+    refusal page instead; for `lemhosted.app` the bootstrap **is** the network's answer);
   - `/__lem/*` always goes to the network and is never forwarded to the app;
   - the content frame's requests go over the data channel, with the jar's cookies (ADR-0003 §6.2,
     unchanged);
@@ -315,7 +343,7 @@ tab https://<name>.<pub>/<path>              P  bootstrap: warning page, visitor
 
 ```
 visitor browser                    control plane (lem-control)              engine
-GET https://<name>.<pub>/x  ─────▶ bootstrap HTML (warning page if due)
+GET https://<name>.lemhosted.app/x  ─────▶ bootstrap HTML (warning page if due)
 POST /__lem/v1/visit {token?} ───▶ checks audience, expiry, takedown;
                                    sets __Host-lem_visit (HttpOnly, Secure,
                                    SameSite=Strict, 24 h, bound to the token
@@ -337,18 +365,18 @@ DTLS data channel  ◀═══════════════════�
 - The visitor connection is bound to the visitor's DTLS certificate exactly as the owner's is
   (ADR-0002 §9, `cnf`).
 - Leases: the control plane extends a visitor connection's lease while the visitor session and the
-  publication are live (ADR-0002 §10), so an unpublish, a link rotation, an expiry or a takedown ends
-  every visitor connection within one lease period (≤ 300 s), and at once through `policy.revoke`
-  for the permits the control plane minted (§8.2, §12.2).
+  publication are live (ADR-0002 §10). An unpublish or a takedown is `policy.revoke{grants}`; a link
+  rotation or a person removed is a `share.grant` update the engine applies at once; an expiry is
+  the engine's own timer (ADR-0010 §6.5). Each ends the affected visitor connections within
+  seconds, and within one lease period (≤ 300 s) if the engine cannot hear the control plane.
 
 ### 6.4 Audiences
 
 | Audience | Who gets in | Where it is checked | Phase |
 |---|---|---|---|
-| **Anyone with the link** (default) | Whoever holds `https://<name>.<pub>/#lem=<token>`. The token is 128 random bits, base64url, stored hashed. The bootstrap reads it from the fragment, exchanges it for the visitor session, and removes it from the address bar | Control plane (token); engine (audience kind, expiry) | 1 |
-| **Specific people** | Visitors who sign in with Google or GitHub (Lem's existing OIDC clients, ADR-0007) whose verified email is on the publication's list (up to 10 on the free plan). The sign-in runs at top level on `app.lem.gg`, never inside `<pub>`; no Lem account is created | Control plane (sign-in, list); engine (the permit's email is on its own copy of the list) | 1 |
+| **Anyone with the link** (default) | Whoever holds `https://<name>.lemhosted.app/#lem=<token>`. The token is 128 random bits, base64url, stored hashed. The bootstrap reads it from the fragment, exchanges it for the visitor session, and removes it from the address bar | Control plane (token); engine (audience kind, expiry) | 1 |
+| **Specific people** | Visitors who sign in with Google or GitHub (Lem's existing OIDC clients, ADR-0007) whose verified email is on the publication's list (up to the limit in §10.1), from an issuer marked email-trusted (ADR-0007 §3.1, the same rule as ADR-0010 §5.3's invitations). The sign-in runs at top level on `app.lem.gg`, never inside `lemhosted.app`; no Lem account is created | Control plane (sign-in, list); engine (the permit's email is on its own copy of the list) | 1 |
 | **Public** | Anyone with the bare URL | Engine (audience kind, expiry) | 1 |
-| Any signed-in Lem user | Any Lem account | Control plane; engine | 2, if ADR-0010 wants it |
 | Password | A shared password, Argon2id-hashed at the control plane | Control plane | 4, only on demand |
 | Email one-time code | A code mailed to an address on the list | Control plane | 4, only on demand (needs mail sending, §18) |
 
@@ -364,9 +392,11 @@ tenant, and is not subject to the sign-up gate. The control plane verifies the I
 verified email (lower-cased, no provider-specific folding) with the list, and records a visitor
 session `{publication, issuer, sub, email}`. The session reaches the publication's origin the way
 Cloudflare Access hands a sign-in from its team domain to an application: the callback on
-`app.lem.gg` redirects to `https://<name>.<pub>/__lem/v1/visit/complete?code=…` with a single-use
-code valid for 60 seconds, which the control plane exchanges for the `__Host-lem_visit` cookie. ADR-0010 may later let a Lem user see a shared app in
-their own dashboard; that is sharing, not publishing (§13).
+`app.lem.gg` redirects to `https://<name>.lemhosted.app/__lem/v1/visit/complete?code=…` with a single-use
+code valid for 60 seconds, which the control plane exchanges for the `__Host-lem_visit` cookie. A
+Lem user who should see the app in their own dashboard gets a share (ADR-0010), not a place on
+this list; the two are never the same grant (§13). A separate "any signed-in Lem user" audience is
+not planned: shares cover Lem users.
 
 **What the app learns about the visitor.** For "specific people", the engine adds `Lem-Visitor-Email`
 and `Lem-Visitor-Issuer` to each request and WebSocket open; for every audience, `X-Forwarded-Proto:
@@ -381,7 +411,7 @@ Cloudflare Access's `Cf-Access-Jwt-Assertion` [S-iap, S-cfaccess], is phase 4.
 Shown at top level by the bootstrap, before any connection, for **link and public** audiences on
 the free plan: once per browser per publication, remembered for 7 days in a `__Host-` cookie on the
 publication's origin. Not shown to "specific people" (they just signed in on `app.lem.gg`, which names
-the publication), nor on a verified custom domain (Q5).
+the publication), nor on a verified custom domain (§17 item 5).
 
 It says: this app runs on someone's own computer and was published with Lem; Lem has not reviewed
 it; do not enter passwords or payment details unless you know who published it; the address; a
@@ -397,11 +427,15 @@ T-devtunnels, T-zrok].
   unchanged.)
 - A direct visitor still sees the machine's public address, and the machine sees the visitor's, as
   with any web server. The publish dialog says so.
-- **"Hide this machine's address"** (off by default; Q4) makes the engine send relay candidates only
-  and close a visitor connection whose selected pair is not relayed, as `trn: "relay"` does today and
-  as the v0.1.5 direct-only design does in the other direction. It is enforced from the engine's own
-  publication record, not from the permit alone, and it spends the visitor relay allowance on every
-  byte.
+- **"Hide this machine's address"** (off by default; §17 item 4) makes the engine send relay
+  candidates only and close a visitor connection whose selected pair is not relayed, as
+  `trn: "relay"` does today and as the v0.1.5 direct-only design does in the other direction. It is
+  enforced from the publication's grant in the engine (`hide_address`), not from the permit alone,
+  and it spends the visitor relay allowance on every byte.
+- **"Direct only" wins.** If the owner's effective v0.1.5 setting for the app is "Direct only",
+  visitors connect direct only too, as grantees do (ADR-0010 §6.4): the control plane mints no
+  visitor TURN credentials and the engine refuses a relayed pair. "Hide this machine's address" is
+  then unavailable, and the dialog says why.
 
 ### 6.7 The engine's limits for visitors
 
@@ -410,22 +444,25 @@ the owner a stream, a terminal anything, or one publication another publication'
 
 | Limit | Value (free plan) | Over it |
 |---|---|---|
-| Visitor connections per publication | 20 | permit refused at the engine (`busy`); the bootstrap says "This app is busy, try again shortly" |
-| Visitor connections per engine | 50 | the same |
+| Visitor connections per publication | §10.1 (free: 20) | permit refused at the engine (`busy`); the bootstrap says "This app is busy, try again shortly" |
+| Visitor connections per engine | §10.1 (free: 50) | the same |
 | Open streams per visitor connection | 32 | SYN refused (`busy`) |
 | Open streams, all visitor connections | 256 | new visitor SYN refused |
 | Received, not yet taken, all visitor connections | 32 MiB (hard 64 MiB) | as ADR-0004 §6.5 |
 
-The connection counts come from the entitlement in the publication record (§10), so a paid plan can
-raise them without an engine release.
+The connection counts come from the entitlement, carried in the publication's grant (`limits`,
+§8.2), so a paid plan can raise them without an engine release.
 
 ## 7. Hostnames, origins and TLS
 
 ### 7.1 A separate registrable domain, not `lem.gg`
 
-Publications go on a new domain `<pub>`, bought for this purpose, never under `lem.gg` and never
-under the owner-only resource suffix (`*.u.lem.gg`, or the second domain ADR-0003 §8.2 and ADR-0006
-§5 consider for it). Every reason is documented by someone who learned it the hard way:
+Publications go on **`lemhosted.app`**, registered on 2026-12-04 for this purpose only, never under
+`lem.gg` and never under the frame domain of your own and shared apps (`*.u.lem.gg` today,
+**`lemhost.app`** from the move of ADR-0010 §7.4, ADR-0003 §8.2's second registrable domain).
+`lemhosted.app` is the hosted service's value of the publication domain in `control.json`; a
+self-hoster sets their own (P-21 refuses overlaps). Every reason is documented by someone who
+learned it the hard way:
 
 - **Cookies.** A page on `x.lem.gg` can set `Domain=lem.gg` cookies that reach `app.lem.gg`. GitHub
   moved Pages to `github.io` in 2013 for exactly this: Pages sites could write `github.com` cookies,
@@ -433,29 +470,29 @@ under the owner-only resource suffix (`*.u.lem.gg`, or the second domain ADR-000
   that, on the same site, about 180 tossed cookies can evict `__Host-lem_session` (sign-out denial of
   service). A stranger's publication must not have that lever over the dashboard.
 - **Phishing of Lem itself.** A page at `login-lem.lem.gg` imitating Lem's sign-in would carry Lem's
-  domain. On `<pub>` it carries a domain Lem never signs in on, which the warning page and the
+  domain. On `lemhosted.app` it carries a domain Lem never signs in on, which the warning page and the
   docs say plainly.
 - **Reputation blast radius.** Google Safe Browsing matches a URL against the exact host and up to
   four parent hostnames [S-gsb], so a listing of a parent covers its children; in 2025 Immich's
   production domain went "dangerous" because of one preview subdomain, and statichost.eu's whole
   domain was flagged for six hours because of customers' phishing sites; both moved user content to
   a separate domain [S-immich, S-statichost]. Corporate filters and mail filters behave the same way.
-  If `<pub>` is ever blocked, `app.lem.gg`, `lem.gg` and owners' private apps keep working.
+  If `lemhosted.app` is ever blocked, `app.lem.gg`, `lem.gg` and owners' private apps keep working.
 - **Google's own practice** is a separate sandbox domain for user content, and now a separate one
   on the PSL [S-gucc, S-webdev].
 
 Not on `lem.gg` also means: no HSTS preload interaction with `lem.gg` (ADR-0006 §4.2 keeps it
 unpreloaded), and no CAA on `lem.gg` needs to change.
 
-**Choice of TLD.** A TLD on the HSTS preload list as a whole (Google Registry's `.app`, `.page`,
-`.dev`) makes every publication HTTPS-only in browsers with no action of Lem's; that is what
-publications need anyway. Q1.
+**TLD.** `.app` is on the HSTS preload list as a whole, so every publication is HTTPS-only in
+browsers with no action of Lem's; that is what publications need anyway. The same holds for
+`lemhost.app`.
 
 ### 7.2 The Public Suffix List: apply, but do not depend on it
 
-Listing `<pub>` in the PSL's private section makes each `x.<pub>` its own site: browsers refuse
-`Domain=<pub>` cookies, Chromium's site isolation separates publications, storage partitioning treats
-them as cross-site, and Let's Encrypt counts each `x.<pub>` as its own registered domain for rate
+Listing `lemhosted.app` in the PSL's private section makes each `x.lemhosted.app` its own site: browsers refuse
+`Domain=lemhosted.app` cookies, Chromium's site isolation separates publications, storage partitioning treats
+them as cross-site, and Let's Encrypt counts each `x.lemhosted.app` as its own registered domain for rate
 limits [S-psl-learn, S-le-psl]. Google's current guidance for user content is exactly this
 [S-webdev]; `github.io`, `vercel.app`, `netlify.app`, `pages.dev`, `trycloudflare.com`,
 `ngrok-free.app` and `fly.dev` are all listed [S-psl-dat].
@@ -466,14 +503,15 @@ work around rate limits, and had a record 762 pull requests in 2026 with 495 clo
 [S-psl-guide, S-psl-submit, S-ngrok-psl]. A pre-launch service is likely to wait or be refused. So:
 
 - **Apply in phase 0** (the `_psl` TXT record; a registration more than two years out, as the
-  guidelines require [S-psl-guide]), and re-apply once there is real use.
+  guidelines require [S-psl-guide]), and re-apply once there is real use. **An owner action, not
+  done** (§20).
 - **Design so nothing depends on it.** What (c) already isolates without the PSL:
   - *App cookies.* The app's cookies live in the worker's jar (ADR-0003 §6.2, BitBang's design
-    [U1]), not in the browser's cookie store, so a `Domain=<pub>` cookie that one app's script sets
+    [U1]), not in the browser's cookie store, so a `Domain=lemhosted.app` cookie that one app's script sets
     with the native setter never reaches another app's requests: those go over the data channel with
     that app's own jar.
   - *Browser cookies Lem uses.* Only `__Host-lem_visit` and `__Host-lem_consent`, which cannot be set
-    with `Domain` [S-mdn-cookie]. nginx strips every other `Cookie` on `<pub>` (ADR-0003 §8.3's rule
+    with `Domain` [S-mdn-cookie]. nginx strips every other `Cookie` on `lemhosted.app` (ADR-0003 §8.3's rule
     for label hosts) and accepts 1 MB of headers, so a flood from another publication cannot break a
     publication's bootstrap.
   - *Storage, workers, `localStorage`* are per origin, and each publication is its own origin.
@@ -485,23 +523,23 @@ work around rate limits, and had a record 762 pull requests in 2026 with 495 clo
   issues wildcards under private-section entries and uses that section only for rate limits
   [S-br, S-le-psl].
 
-### 7.3 Certificates for `*.<pub>`
+### 7.3 Certificates for `*.lemhosted.app`
 
-- **One wildcard, `*.<pub>` plus `<pub>`, by DNS-01** through lego and Route 53, exactly as
+- **One wildcard, `*.lemhosted.app` plus `lemhosted.app`, by DNS-01** through lego and Route 53, exactly as
   `*.u.lem.gg` is issued today (ADR-0006 §4.2), with the IAM policy extended to
-  `_acme-challenge.<pub>`. DNS-01 is the only challenge for a wildcard [S-le-chal].
+  `_acme-challenge.lemhosted.app`. DNS-01 is the only challenge for a wildcard [S-le-chal].
 - **Why a wildcard, not a certificate per publication:** no issuance on the publish path (instant
   publish, no rate limit: 50 new certificates per registered domain per week, 300 new orders per
   account per 3 hours [S-le-rl]); and names do not appear in Certificate Transparency logs, which
   scanners watch within minutes of issuance [S-ct-scan]. Names are still not secret (§6.1).
-- **CAA** on `<pub>`: `issue` and `issuewild` for Let's Encrypt with `accounturi` and
+- **CAA** on `lemhosted.app`: `issue` and `issuewild` for Let's Encrypt with `accounturi` and
   `validationmethods=dns-01` (RFC 8657), as ADR-0006 §4.1 does for `lem.gg` [S-caa]. From phase 2,
-  custom-domain certificates are issued for the customers' names, which `<pub>`'s CAA does not
+  custom-domain certificates are issued for the customers' names, which `lemhosted.app`'s CAA does not
   govern.
 - **Lifetimes** fall to 64 days in February 2027 and 45 days in February 2028 [S-le-45]; the
   renewal timer of ADR-0006 already renews at a third of the lifetime.
-- **HSTS** `max-age=31536000` on every `<pub>` response; preloading follows from a preloaded TLD
-  (Q1) and is otherwise not requested (it cannot easily be undone [S-hsts]).
+- **HSTS** `max-age=31536000` on every `lemhosted.app` response; `.app` is already preloaded as a
+  whole, so nothing is requested (a preload cannot easily be undone [S-hsts]).
 
 ### 7.4 Custom domains (phase 2)
 
@@ -511,15 +549,19 @@ S-azure-takeover]:
 1. The owner enters `notes.example.com` (subdomains only in phase 2).
 2. Lem shows two records: TXT `_lem-verify.notes.example.com` = `lem-verify=<token>`, where the
    token is random and **bound to the account and the hostname**, and CNAME
-   `notes.example.com` → `custom.<pub>`.
-3. The control plane polls DNS (every minute for 48 hours, then on demand). When both are present it
-   attaches the host to the publication (an `app.publication.update` adds it to the engine's host
-   list for the Origin rule).
+   `notes.example.com` → `custom.lemhosted.app`.
+3. Adding the domain is a `share.grant` update, made while the owner is present and
+   re-authenticated, that puts the host in the grant's `hosts` (for the engine's Origin rule). The
+   control plane then polls DNS (every minute for 48 hours, then on demand) and **attaches** the
+   host, that is routes it and answers Caddy's `ask`, only when both records are present. The
+   control plane never adds a host to the engine on its own.
 4. The first TLS handshake for the name makes **Caddy** obtain a certificate on demand, after its
    `ask` request to lem-control returns 2xx only for attached hostnames [S-caddy-od]; HTTP-01 or
    TLS-ALPN-01 complete at Caddy because the CNAME already points there.
 5. Renewals are Caddy's. The TXT record stays: it is re-checked weekly, and a host whose TXT is gone
-   is detached after 7 days' notice.
+   is detached after 7 days' notice: the control plane stops routing it and answering `ask` for it.
+   The host leaves the engine's grant at the owner's next change; until then it is inert, since
+   nothing reaches it.
 
 **Takeover and dangling DNS.** A CNAME left behind after unpublishing points at Lem. Without the
 account-bound TXT anyone could attach the name and get a certificate for it; with it, no other
@@ -541,74 +583,89 @@ becomes the bottleneck.
 
 ### 8.1 The visitor permit
 
-A new permit type, so that no engine that predates it can mistake one for an owner's permit:
+A new permit type, so that no engine that predates it can mistake one for an owner's permit. It
+belongs to the one permit family of ADR-0010 §6.2, which lists the claims it shares with the owner's
+and the guest's connection permits and where it differs; this section adds only what is visitors'
+own:
 
 ```json
 header {"alg":"EdDSA","typ":"lem-visit+jwt","kid":…}
-{"iss":"https://app.lem.gg","aud":"lem:machine:m_01J…","pub":"pub_01J…","res":"app_01J…",
+{"iss":"https://app.lem.gg","aud":"lem:machine:m_01J…","grt":"shr_01J…","res":"app_01J…",
  "act":"app.visit","who":"link","gen":3,"eml":"…"?,"vid":"<22-char visitor session id>",
  "jti":…,"cid":…,"iat":…,"nbf":…,"exp":…,"pev":…,"mkv":…,"trn":"auto",
  "cnf":{"x5t#S256":"…"},"pv":1}
 ```
 
-- `sub`, `ten` and `sid` are absent: a visitor is not a principal of the tenant. `pub` names the
-  publication, `vid` the visitor session (for revocation and the journal), `eml` the verified email
-  for "specific people" only, `who` the audience kind
-  (`public`, `link` or `people`) and `gen` the publication's link generation.
+- `sub`, `ten` and `sid` are absent: a visitor is not a principal of the tenant, so ADR-0002 §8.3
+  item 5's `ten` binding does not apply and item 9 is replaced by §8.2's checks. `grt` names the
+  publication's grant, `vid` the visitor session (for revocation and the journal), `eml` the
+  verified email for "specific people" only, `who` the audience kind (`public`, `link` or `people`,
+  the grant's grantee kind) and `gen` the publication's link generation.
 - `act` is exactly `app.visit`, which admits `http` and `websocket` streams to `res` and nothing
   else. It is not `app.open`, so no code path that admits the owner can admit a visitor by mistake.
 - The claim rules, lifetimes and the `cnf` binding are ADR-0002 §8.1's. `trn` is `relay` when the
-  publication hides the machine's address.
+  publication hides the machine's address. `pv` starts at 1 for this `typ` (ADR-0010 §6.2).
 
-### 8.2 The publication record and the engine's checks
+### 8.2 The publication's grant and the engine's checks
 
-The engine stores publications in its state (ADR-0004 §8), created by the owner operation
-`app.publish` and removed by `app.unpublish`, both through operation permits (ADR-0002 §8.2), with a
-fresh re-authentication (ADR-0007) for `app.publish`, because it widens who can reach the machine:
+A publication is a grant in the engine's grant list (ADR-0010 §5.1, §6.1) with grantee `link`,
+`people` or `public`, role `app.visitor`, and this `publication` block:
 
 ```
-pub_<ULID>  app: app_<ULID>  audience: public | link | people
-            people: [email]        (people only, ≤ the entitlement)
-            hosts: [<name>.<pub>, custom hosts]   (for the Origin rule, ADR-0004 §6.3)
-            expires_at             (absent only if the entitlement allows no expiry)
-            hide_address: bool
-            limits: {connections, engine_connections}   (from the entitlement at publish time)
-            generation: u32        (raised by a link rotation; permits carry it in "gen")
+publication {
+  hosts: [<name>.lemhosted.app, custom hosts]   (for the Origin rule, ADR-0004 §6.3)
+  people: [email]       (people only, ≤ the entitlement)
+  gen: u32              (raised by a link rotation; permits carry it in "gen")
+  hide_address: bool
+  limits: {connections, engine_connections}     (from the entitlement at publish time)
+}
 ```
+
+Its `not_after` is required, as for every grant (ADR-0010 §5.1): at most the entitlement's longest
+publication (§10.1) and never more than the engine's 90-day ceiling. Publishing, rotating the link,
+changing the people list, the address option or the expiry, and adding a custom host are all
+`share.grant` (ADR-0010 §6.2), each after a fresh re-authentication (ADR-0007 §3.3), because each
+can widen who reaches the machine. Unpublishing and takedown are `policy.revoke{grants}`.
 
 On `connection.request` with a visitor permit the engine checks, after ADR-0002 §8.3's signature,
 time, audience-of-machine and epoch checks:
 
-1. a publication `pub` exists, is for `res`, and `res` is an active app;
-2. the publication has not expired by the engine's clock (ADR-0002 §7.3);
-3. `who` equals the record's audience, and for `people`, `eml` is on the record's list;
-4. `gen` equals the record's generation;
-5. the visitor pool has room (§6.7).
+1. a grant `grt` exists, is not tombstoned, has a `link`, `people` or `public` grantee, and is for
+   `res`, and `res` is an active app;
+2. the grant has not expired by the engine's clock (`not_after`, ADR-0002 §7.3);
+3. `who` equals the grant's grantee kind, and for `people`, `eml` is on the grant's list;
+4. `gen` equals the grant's generation;
+5. `act` is `app.visit`;
+6. the visitor pool has room (§6.7).
 
 Any failure is the uniform `rejected` (ADR-0002 §8.3). On every SYN: `act` is `app.visit`, the
-stream is `http` or `websocket`, the resource is `res`, and the publication is still live
-(ADR-0004 §6.3 step 1 and step 5, applied to the visitor principal). Unpublishing, an expiry and a
-`policy.revoke` close every visitor stream of that publication at once.
+stream is `http` or `websocket`, the resource is `res`, and the grant is still live
+(ADR-0004 §6.3 step 1 and step 5, applied to the visitor principal). `policy.revoke{grants}`, an
+expiry or a `share.grant` that no longer admits a connection closes its visitor streams at once.
 
-**What this bounds.** A control plane with a bug, or one that mints the wrong permit, still cannot
-open a terminal to a visitor, reach an app that is not published, reach it after expiry, or let in an
-email the owner did not list. A **compromised** control plane can still do anything the owner can,
-including publishing (ADR-0002 §12): unchanged.
+**What this bounds.** A control plane with a bug in its permit path, or one that mints the wrong
+permit, still cannot open a terminal to a visitor, reach an app that is not published, reach it
+after expiry, or let in an email the owner did not list. A **compromised** control plane can still
+do anything the owner can, including publishing (ADR-0002 §12): unchanged.
 
 ### 8.3 Wire additions (sketch for `docs/protocol/messages.md`)
 
+Publishing extends what ADR-0010 §6.2 adds; it adds no operation kind of its own.
+
 | Message | Direction | Content |
 |---|---|---|
-| `operation.request` kinds `app.publish`, `app.unpublish`, `app.publication.update` | cp→engine | the record of §8.2 (update: audience list, expiry, hide_address, generation) |
-| `inventory.snapshot` | engine→cp | publications reported as an inventory item kind, so the dashboard shows them and the control plane can refuse permits for one the engine dropped |
+| `operation.request` kind `share.grant` | cp→engine | ADR-0010 §6.2's document with grantee kind `link`, `people` or `public` and the `publication` block of §8.2 |
+| `policy.revoke` | cp→engine | `grants` (ADR-0010 §6.2): unpublish, takedown, suspend-publishing |
+| `inventory.snapshot` | engine→cp | `grants` (ADR-0010 §6.2), publications included, so the dashboard shows them and the control plane refuses permits for one the engine dropped (reconciliation, ADR-0010 §6.4) |
 | `connection.request` | cp→engine | unchanged envelope; `permit` may be a `lem-visit+jwt` |
-| `hello.capabilities.has` | engine→cp | `"app.publish"`; the dashboard offers Publish only on engines that report it |
-| HTTP on `<name>.<pub>` | browser↔cp | `POST /__lem/v1/visit`, `POST /__lem/v1/connect`, `WSS /__lem/v1/signal`, `POST /__lem/v1/report`, `GET /__lem/v1/consent` |
+| HTTP on `<name>.lemhosted.app` | browser↔cp | `POST /__lem/v1/visit`, `POST /__lem/v1/connect`, `WSS /__lem/v1/signal`, `POST /__lem/v1/report`, `GET /__lem/v1/consent` |
 | HTTP on `app.lem.gg` | browser↔cp | `POST /v1/publications`, `GET /v1/publications`, `PATCH`/`DELETE /v1/publications/{id}`, `POST /v1/publications/{id}/rotate`, `GET /v1/entitlements`; `GET /visit/signin?pub=…` for "specific people" |
 | `problem` codes | cp→browser | `limit_reached`, `name_taken`, `name_reserved`, `publication_expired`, `taken_down` |
 
-`proto` rises by one for the new operation kinds and the inventory item; engines that do not report
-`app.publish` are never sent them.
+**Protocol version.** The visitor permit, the non-user grantee kinds and the `publication` block
+arrive in the `proto` version after sharing's (ADR-0010 §6.2), not as a `hello` capability:
+`hello` is frozen at v1. The dashboard offers Publish only on machines whose control session
+negotiated that version.
 
 ## 9. Cost
 
@@ -674,7 +731,7 @@ but they do not support multi-tenant distributions [P-cf-flat].
 
 | Phase | New recurring cost | One-off | Notes |
 |---|---|---|---|
-| 0 | Zone $0.50/month; domain ≈ $1-3/month [E] | DMCA designation $6 (3 years) | Domain price depends on the TLD (Q1) |
+| 0 | Zone $0.50/month; the domain's renewal [E] | DMCA designation $6 (3 years) | `lemhosted.app` is registered (2026-12-04) |
 | 1 | **$0** in instances | — | Visitor relay rides the TURN instance and its stop. When the sum of allowances in use nears the stop, the next step is the TURN instance's $12 bundle (3 TB) or Cloudflare's TURN (1 TB free, then $0.05/GB, a third of AWS's rate) |
 | 2 | $0, or $5 to move the CP to the 2 GB bundle if Caddy and nginx `stream` crowd 1 GB [A] | — | Certificates free |
 | 3 | $7-12 for `lem-edge`, plus egress past its allowance, capped per publication by entitlement | — | If edge traffic grows, the edge is the one component worth moving to a cheap-egress provider (Hetzner €1/TB, DigitalOcean $0.01/GiB): it holds no state and no AWS credential |
@@ -684,27 +741,45 @@ egress.
 
 ## 10. Limits and entitlements
 
-### 10.1 Free-plan limits
+### 10.1 Limits: one table for shares and publications
 
-| Limit | Free | How it is enforced | Where it shows |
-|---|---|---|---|
-| Active publications | 3 | Control plane at `POST /v1/publications` (`limit_reached`) | Dialog footer, Usage |
-| Link lifetime | 7 days default, 30 days at most; renewable by the owner at any time | Control plane at create and extend; **engine** at every permit (`expires_at`) | Dialog, publication row |
-| Visitors at once | 20 per publication, 50 per engine | **Engine** (§6.7), from the record's `limits` | "Visitors now" |
-| Visitor relay | 5 GB per user per UTC month, separate from the user's own 7 GB | The relay meter, on the visitor handle (§10.2) | Dialog, Usage |
-| People per publication | 10 | Control plane; engine checks membership | List editor |
-| Permit mints | 600 per publication per hour, 30 per visitor IP per minute | Control plane rate limiter | Visitor's "busy" page |
-| Custom hostnames (phase 2) | 1 (Q5) | Control plane | Usage |
-| API and webhook access (phase 3) | Off (Q7) | Edge refuses unless entitled | Dialog |
-| Warning page | On for link and public | Bootstrap | — |
-| Publication creates | 20 per user per day | Control plane | Dialog |
+This is the **only** limits table for ADR-0010 and this ADR; both refer here. "Entitlement" rows
+are read through `entitlements.For(user)` (§10.3), so an admin override or a future plan changes
+them without a release; "Fixed" rows are safety rules that no plan changes.
 
-Why these numbers: three publications covers "a demo, a tool for a friend, a personal page" while
-keeping one free account from becoming a hosting farm; 20 concurrent visitors is a meeting, not a
-launch; 5 GB of visitor relay is about 1,000 relayed page views of 5 MB [E]; 30 days matches the
-longest free expiry among the products in §3 that expire links at all, and keeps forgotten
-publications from living forever. All are entitlements, so an admin override or a future plan
-changes them without a release.
+| Limit | Free | Kind | Enforced by | Where it shows |
+|---|---|---|---|---|
+| **Shares (ADR-0010)** | | | | |
+| Invitations created | 20 a day per owner | Entitlement | Control plane | Share dialog |
+| Pending invitations (sent) | 20 per owner | Entitlement | Control plane (`limit_reached`) | Share dialog |
+| Pending invitations shown (received) | 20 per grantee, oldest dropped | Fixed | Control plane | Shared with me |
+| Active shares | 25 per owner | Entitlement | Control plane | Sharing page, Usage |
+| People per shared resource | 10 | Entitlement | Control plane | Share dialog |
+| Guest connections at once | 8 per resource | Entitlement | Control plane | — |
+| Failed invitation-link attempts | 10 per user per 10 min (as `user_code`, ADR-0002 §6) | Fixed | Control plane rate limiter | — |
+| Share expiry | ADR-0010 §8.2 (invitation 7 days; Can type 24 h, at most 30 days; Can view and Can use 7 days, at most 90 days) | Fixed | Control plane; **engine** at `not_after` | Share dialog |
+| **Publications (this ADR)** | | | | |
+| Active publications | 3 | Entitlement | Control plane at `POST /v1/publications` (`limit_reached`) | Dialog footer, Usage |
+| Publication creates | 20 per user per day | Entitlement | Control plane | Dialog |
+| Publication lifetime | 7 days default, 30 days at most; renewable by the owner at any time | Entitlement (the maximum) | Control plane at create and extend; **engine** at every permit (`not_after`) | Dialog, publication row |
+| Visitors at once | 20 per publication, 50 per engine | Entitlement, carried in the grant | **Engine** (§6.7) | "Visitors now" |
+| Visitor relay | 5 GB per user per UTC month, separate from the user's own relay | Entitlement | The relay meter, on the visitor handle (§10.2) | Dialog, Usage |
+| People per publication ("specific people") | 10 | Entitlement | Control plane; engine checks membership | List editor |
+| Visitor permit mints | 600 per publication per hour, 30 per visitor IP per minute | Fixed | Control plane rate limiter | Visitor's "busy" page |
+| Warning page | On for link and public | Entitlement | Bootstrap | — |
+| Custom hostnames (phase 2) | 1 | Entitlement | Control plane | Usage |
+| API and webhook access (phase 3) | Off | Entitlement | Edge refuses unless entitled | Dialog |
+| **Both** | | | | |
+| Own relay | 7 GB per user per UTC month (ADR-0006 §3.6); a grantee relays on their own | Entitlement | The relay meter | Usage |
+| Longest grant at the engine | 90 days from the operation that set `not_after` | Fixed | **Engine** | — |
+
+Why these numbers: shares cost Lem almost nothing, because a guest relays on the guest's own
+allowance (ADR-0006 §3.6), so their caps are anti-spam, not cost; 10 people per resource and 20
+pending invitations keep one account from mass-inviting. Three publications covers "a demo, a tool
+for a friend, a personal page" while keeping one free account from becoming a hosting farm; 20
+concurrent visitors is a meeting, not a launch; 5 GB of visitor relay is about 1,000 relayed page
+views of 5 MB [E]; 30 days matches the longest free expiry among the products in §3 that expire
+links at all, and keeps forgotten publications from living forever.
 
 ### 10.2 Metering visitor relay with what exists
 
@@ -733,10 +808,12 @@ CREATE TABLE entitlement_overrides (user_id TEXT NOT NULL, key TEXT NOT NULL,
 ```
 
 - `entitlements.For(user) Entitlements` reads the plan's defaults from `control.json`
-  (`plans.free.publications: 3`, …) and applies overrides. **Every** limit, the existing
-  `relay.Allowance(user)` included (ADR-0006 Appendix C.1 anticipates "until a plan field does"),
-  goes through it.
-- `lem-control admin entitle <user> <key>=<value> --note "<why>"` sets an override (audited).
+  (`plans.free.publications: 3`, …) and applies overrides. **Every** entitlement row of §10.1,
+  for shares and publications alike, and the existing `relay.Allowance(user)` (ADR-0006 Appendix
+  C.1 anticipates "until a plan field does") goes through it. It is shared groundwork, built with
+  ADR-0010's phase 1, the first to need it (§20).
+- `lem-control admin entitle <user> <key>=<value> --note "<why>"` sets an override (audited as
+  `entitlement.set`).
 - `GET /v1/entitlements` returns limits and current use for the Usage panel.
 - **Not built:** prices, checkout, invoices, a billing provider, plan changes by users, proration,
   trials. When billing comes, it writes `users.plan`; nothing else changes.
@@ -765,7 +842,7 @@ for a small VM are not published by any of them; ours will be measured in the bu
 
 | Need | Chosen | Why | Considered, not chosen |
 |---|---|---|---|
-| TLS for `*.<pub>` (phases 1-2) | **nginx + lego**, already in the bundle (ADR-0006) | Same wildcard-by-DNS-01 path as `*.u.lem.gg`; nothing new to operate | Caddy for everything: would replace a tested nginx configuration for no gain on a wildcard |
+| TLS for `*.lemhosted.app` (phases 1-2) | **nginx + lego**, already in the bundle (ADR-0006) | Same wildcard-by-DNS-01 path as `*.u.lem.gg`; nothing new to operate | Caddy for everything: would replace a tested nginx configuration for no gain on a wildcard |
 | SNI routing of custom hostnames (phase 2) | **nginx `stream` + `ssl_preread`** in front, PROXY protocol to the `http` blocks and to Caddy [S-nginx-preread] | Keeps every existing `server` block; routes by `$ssl_preread_server_name` without terminating TLS | Traefik `HostSNI` (MIT): a second proxy to learn for one rule; caddy-l4: "still in development, expect breaking changes" |
 | On-demand certificates for custom hostnames (phase 2) | **Caddy** (Apache-2.0, ~80k stars, since 2015) with `on_demand_tls { ask … }` [S-caddy-od] | The reference implementation of the pattern, documented for "tens of thousands of sites", HTTP-01 and TLS-ALPN-01 built in, `ask` keeps it from issuing for arbitrary SNI | **certmagic** inside lem-control (the same engine as a Go library, Apache-2.0): fewer moving parts but ACME state and challenge serving inside the control plane process, which ADR-0006 keeps small; the fallback if a second container is unwelcome. Cloudflare for SaaS, CloudFront SaaS Manager: §7.4 |
 | ACME client for the wildcard | **lego** (MIT), already used | — | acme.sh (GPL-3.0) |
@@ -789,26 +866,30 @@ assumes it will be abused and makes abuse cheap to stop.
 
 | Threat | Control |
 |---|---|
-| Phishing page on `<pub>` (including one imitating Lem's sign-in) | Separate domain (§7.1); Lem never signs anyone in on `<pub>` (visitor sign-in is top level on `app.lem.gg`); warning page on link and public publications (§6.5); impersonation-prone names refused (§6.1); report link on every page; takedown in seconds |
-| Malware distribution | The same; downloads come only through the bootstrap, so a takedown stops them at once; Safe Browsing monitoring of `<pub>` |
-| Throwaway accounts at scale | Publishing needs an enrolled machine running the engine and a re-authentication; 20 publication creates a day; the operator alert on first publications (Q8); Google or GitHub accounts as the only sign-up path (ADR-0007) |
+| Phishing page on `lemhosted.app` (including one imitating Lem's sign-in) | Separate domain (§7.1); Lem never signs anyone in on `lemhosted.app` (visitor sign-in is top level on `app.lem.gg`); warning page on link and public publications (§6.5); impersonation-prone names refused (§6.1); report link on every page; takedown in seconds |
+| Malware distribution | The same; downloads come only through the bootstrap, so a takedown stops them at once; Safe Browsing monitoring of `lemhosted.app` |
+| Throwaway accounts at scale | Publishing needs an enrolled machine running the engine and a re-authentication; 20 publication creates a day; the operator alert on first publications (§17 item 8); Google or GitHub accounts as the only sign-up path (ADR-0007) |
 | Open proxy or SSRF through a published app | The engine forwards only to the registered loopback port with the listener-UID check, refuses redirects to other ports and has no dynamic target (ADR-0004 §4.2, T16-T20). An app that is itself a proxy is the publisher's choice, named in the acceptable-use policy |
 | Exposing the publisher's machine | The dialog's warning about apps without their own login (`docs/design/publishing.md` §2.2); `app.visit` cannot reach a terminal (P-02); no LAN candidates to visitors (P-08) |
 | Visitor flooding the publisher's machine | Per-publication and per-engine visitor caps in the engine (§6.7); permit-mint rate limits at the control plane |
-| Flooding Lem | nginx `limit_req` and `limit_conn` per IP on `<pub>` (429), separate zones from `app.lem.gg`; visitor signaling on its own limits; AWS's included network-layer protection [L-shield]; the CP instance's transfer alarm and budget; the kill switch |
+| Flooding Lem | nginx `limit_req` and `limit_conn` per IP on `lemhosted.app` (429), separate zones from `app.lem.gg`; visitor signaling on its own limits; AWS's included network-layer protection [L-shield]; the CP instance's transfer alarm and budget; the kill switch |
 | Burning Lem's relay | The visitor relay pool (§10.2) and the TURN byte stop |
 | Cookie and storage attacks between publications | §7.2: app cookies in the worker's jar, `__Host-` cookies only, nginx strips the rest |
 | Abuse of mail or SMS | Not built: no email codes in phases 1-3, and **never SMS** (pumping fraud [L-sms]) |
 
 ### 12.2 Takedown
 
-- `lem-control admin takedown <host|pub_id> --reason <phishing|malware|csam|copyright|other>
-  --note "…"`: marks the publication taken down, refuses every new visitor permit (410
-  `taken_down`), sends `policy.revoke` for its live visitor permits so connections close within
-  seconds, serves the "taken down" page, and records an audit event. The owner's own access to the
-  app is untouched. The name is never reissued.
-- The owner is told by email and in the dialog, with the reason category (the DSA's "statement of
-  reasons", Art. 17 [L-dsa]) and an appeal address. `admin restore` reverses it.
+- `lem-control admin takedown <host|shr_id> --reason <phishing|malware|csam|copyright|other>
+  --note "…"`: marks the grant `taken_down`, refuses every new visitor permit (410 `taken_down`),
+  sends `policy.revoke{grants}` so the engine drops the grant and its connections close within
+  seconds, serves the "taken down" page, and records `share.taken_down`. The owner's own access to
+  the app is untouched. The name is never reissued. The same command works on a share between Lem
+  users (ADR-0010 §9).
+- The owner is told **in the dashboard** (a notice and the dialog; Lem has no email channel,
+  ADR-0010 §8.3), with the reason category (the DSA's "statement of reasons", Art. 17 [L-dsa]) and
+  the appeal address. `admin restore` lifts the mark and gives the name back; because the control
+  plane can take access away but never give it (ADR-0010 §2 item 4), the publication comes back
+  only when the owner publishes again (one click, with re-authentication).
 - `admin suspend-publishing <user>` sets the user's publication entitlement to 0 and takes all their
   publications down; `admin publishing off` is the service-wide switch.
 - Lem cannot delete content: it lives on the publisher's machine. Like Cloudflare for proxied sites
@@ -817,14 +898,14 @@ assumes it will be abused and makes abuse cheap to stop.
 ### 12.3 Reports and reputation
 
 - **Intake:** the report form on every publication (`/__lem/report`, no account, rate-limited) and
-  `abuse@<pub>`. Reports are stored with the publication ID and alert the operator by the existing
-  alarm mail. ngrok and Cloudflare run the same shape: a mailbox, a form, automated disabling
+  `abuse@lemhosted.app`. Reports go to the one `reports` table (ADR-0010 §9) with the grant's ID,
+  are read with `lem-control admin reports`, and alert the operator by the existing alarm mail. ngrok and Cloudflare run the same shape: a mailbox, a form, automated disabling
   [T-ngrok-abuse, L-cf-abuse].
-- **Safe Browsing:** `<pub>` is registered in Google Search Console so the operator sees Security
+- **Safe Browsing:** `lemhosted.app` is registered in Google Search Console so the operator sees Security
   Issues and can request review (reviews take "a few days to a few weeks"; a repeat-offender status
-  blocks review for 30 days) [L-gsb-review]. A whole-domain listing of `<pub>` takes down every
+  blocks review for 30 days) [L-gsb-review]. A whole-domain listing of `lemhosted.app` takes down every
   publication's link at once; it cannot touch `lem.gg` (§7.1).
-- **Corporate filters** will block `<pub>` as they block tunnel domains (ngrok documents being blocked
+- **Corporate filters** will block `lemhosted.app` as they block tunnel domains (ngrok documents being blocked
   by Fortinet [L-ngrok-fw]). Custom domains are the answer for publishers who need to reach such
   networks.
 
@@ -832,8 +913,8 @@ assumes it will be abused and makes abuse cheap to stop.
 
 | Record | Content | Retention |
 |---|---|---|
-| nginx on `<pub>` | Time, host, status, bytes, client IP truncated to /24 (IPv4) or /48 (IPv6); **no path or query** (top-level navigations carry the app's paths, which are the publisher's and visitors' business) | 14 days |
-| Visitor permit audit | Publication, visitor session, time, /24 or /48, outcome; for "specific people" the email | 30 days |
+| nginx on `lemhosted.app` | Time, host, status, bytes, client IP truncated to /24 (IPv4) or /48 (IPv6); **no path or query** (top-level navigations carry the app's paths, which are the publisher's and visitors' business) | 14 days |
+| Visitor permit audit (`share.visited`, ADR-0010 §8.5) | Grant, visitor session, time, /24 or /48, outcome; for "specific people" the email | 30 days |
 | Engine journal | Each visitor session's admission and refusals (ADR-0004 §9, existing) | 30 days, on the publisher's machine |
 | Abuse reports and takedowns | Everything in the report; the evidence the operator saved | 1 year; CSAM reports per §12.5 |
 
@@ -869,37 +950,28 @@ These are reconsidered only on evidence of abuse the controls above do not stop.
 
 ## 13. The seam with sharing (ADR-0010)
 
-ADR-0010 owns grants between signed-in Lem users. Publishing needs these things from it, and adopts
-its model wherever it has one:
+Settled with ADR-0010's acceptance; ADR-0010 §12 lists where each fact is stated. What publishing
+takes from it, and the two things it owns:
 
-1. **One grant shape with an audience field** that can say `user:<id>`, `email:<address>`,
-   `link` and `anyone`. A publication is then a grant on one app with role **visitor** and audience
-   `link`, `anyone` or a set of emails, plus a hostname binding. If ADR-0010 lands a different
-   shape, the publication record of §8.2 stays and maps onto it.
-2. **A role ladder in which "visitor" is the floor:** `app.visit` (http and websocket to one app,
-   nothing else) is below anything a share grants, and no share role implies terminal access
-   through a publication.
-3. **Engine-held grants through signed owner operations** (ADR-0004 §6.4): the same store, the same
-   inventory reporting, the same `policy.revoke` path. Publications must not invent a second one.
-4. **A principal for non-members.** ADR-0002 permits assume `sub` and `ten`. Visitors need the
-   `lem-visit+jwt` type of §8.1; if ADR-0010 defines a guest permit, the two should share claim rules
-   and differ only in `typ` and `act`.
-5. **One entitlements lookup** (§10) for both: shares and publications count against limits in the
-   same table, and the dashboard shows them on one Usage panel.
-6. **One dialog.** The app's **Share** dialog has the people the owner shares with (ADR-0010) above,
-   and **Publish** ("General access") below, as Google Docs does with "Restricted / Anyone with the
-   link". `docs/design/publishing.md` draws it.
-7. **"Specific people" vs a share.** A share gives a Lem user the app in their own dashboard, under
-   their own relay allowance. A "specific people" publication lets a person with no Lem account open a
-   URL after signing in with Google or GitHub, under the publisher's visitor allowance. If ADR-0010
-   adds email invitations for people who are not yet users, an invitee who later signs up can be
-   moved from the publication's list to a share; the two must not be the same grant.
-
-**Recommended free limits for shares (ADR-0010's decision; stated so the two plans agree):** shares
-cost Lem almost nothing, because a guest relays on the guest's own allowance (ADR-0006 §3.6), so do
-not cap them tightly: up to 10 people per resource and 25 pending invitations at once per account,
-with a daily cap on invitation emails (anti-spam, not cost). Terminal shares need step-up
-(ADR-0002 §14).
+1. **One grant store.** A publication is a grant (ADR-0010 §5.1) with grantee `link`, `people` or
+   `public`, role `app.visitor` and a `publication` block (§8.2); the same engine list, the same
+   `share.grant` operation, the same `policy.revoke{grants}`, the same inventory reporting and
+   reconciliation. There is no second store.
+2. **"Visitor" is the floor.** `app.visit` (http and websocket to one app, nothing else) is below
+   anything a share grants, and no grantee kind but `user:` can apply to a terminal or a machine.
+3. **One permit family** (ADR-0010 §6.2): the visitor permit differs from the guest permit in
+   `typ`, `act`, and in carrying `who`, `gen`, `vid`, `eml` instead of `sub`, `ten`, `sid`.
+4. **One Share dialog** per app: people (ADR-0010) on top, **General access** (publishing) below,
+   as Google Docs does with "Restricted / Anyone with the link"; one Sharing page
+   ([`docs/design/publishing.md`](../design/publishing.md), [`docs/design/sharing.md`](../design/sharing.md)).
+5. **One audit vocabulary** (`share.*`, ADR-0010 §8.5) and **one reports table** (ADR-0010 §9).
+6. **Owned here:** the one limits table (§10.1) and the one entitlements lookup (§10.3), which
+   sharing uses too.
+7. **"Specific people" is not a share.** A share gives a Lem user the app in their own dashboard,
+   under their own relay allowance. A "specific people" publication lets a person with no Lem
+   account open a URL after signing in with Google or GitHub, under the publisher's visitor
+   allowance. A visitor who later signs up to Lem can be given a share; the two are never the same
+   grant.
 
 ## 14. Phasing
 
@@ -909,28 +981,33 @@ visitor connections within one lease.
 
 ### Phase 0: before any code (owner and operations)
 
-| Item | Why | Cost |
-|---|---|---|
-| Choose and buy `<pub>` (Q1), at a registrar with DNSSEC; create its Route 53 zone | Separate domain (§7.1) | Domain ≈ $1-3/month [E]; zone $0.50/month |
-| Submit `<pub>` to the PSL private section, with the `_psl` TXT record | Months of lead time; must precede the first publication (§7.2) | 0 |
-| Register in the Copyright Office's DMCA directory; add an acceptable-use section and a takedown section to the terms; create `abuse@` | §12.5 | $6 per 3 years [L-dmca] |
-| Google Search Console for `<pub>` | Safe Browsing reports and reviews (§12.3) | 0 |
+| Item | Why | Cost | State on 2026-12-04 |
+|---|---|---|---|
+| Register `lemhosted.app` | Separate domain (§7.1) | The registration's renewal | **Done** (registered 2026-12-04) |
+| Its Route 53 zone; DNSSEC at the registrar if it offers it; CAA | §7.3 | Zone $0.50/month | Operations, with phase 1's deploy work |
+| Submit `lemhosted.app` to the PSL private section, with the `_psl` TXT record and a registration more than two years out | Months of lead time; should precede the first publication, though nothing depends on it (§7.2) | 0 | **Owner action, open** |
+| Register in the Copyright Office's DMCA directory; publish an acceptable-use policy and a takedown process in the terms; an hour of counsel on CSAM reporting and the DSA | §12.5 | $6 per 3 years [L-dmca], plus counsel | **Owner action, open; must be done before phase 1 ships** |
+| An inbound `abuse@lemhosted.app` mailbox | §12.3 | Small | Operations, before phase 1 ships |
+| Google Search Console for `lemhosted.app` | Safe Browsing reports and reviews (§12.3) | 0 | Operations, before phase 1 ships |
 
 ### Phase 1: "Publish a link" (smallest valuable release)
 
-**What the user gets:** Publish on any app; a `<name>.<pub>` address; audience link (default),
-specific people (Google or GitHub) or public; an expiry; the warning page; unpublish and rotate;
-limits shown on the dialog and a Usage panel.
+**Starts** once ADR-0010's phase 1 has landed the grant store, the guest permit and the
+entitlements lookup (§20); it does not wait for the frame move to `lemhost.app`.
+
+**What the user gets:** Publish on any app; an address on `lemhosted.app` (§6.1); audience link
+(default), specific people (Google or GitHub) or public; an expiry; the warning page; unpublish and
+rotate; limits shown on the dialog and a Usage panel.
 
 | Area | Work |
 |---|---|
-| Wire and protocol | §8.3; `proto` + 1; `protocol/` vectors for `lem-visit+jwt` |
-| Engine release | Publication record and operations; visitor admission (§8.2); visitor pool (§6.7); no host candidates for visitors, `hide_address` (§6.6); `X-Forwarded-*`, `Lem-Visitor-*` headers with stripping; the Origin rule with publication hosts; journal entries per visitor session |
-| Control plane | Migration: `publications`, `publication_people`, `visitor_sessions`, `takedowns`, `abuse_reports`, `users.plan` and `entitlement_overrides`; host routing for `*.<pub>`; the `/__lem/v1/*` endpoints and visitor signaling; visitor relay handle and pool on the existing meter (§10.2); per-IP and per-publication rate limits; `lem-control admin takedown|restore|publishing|entitle` |
-| Runtime | The bootstrap and its warning page; the worker's `<pub>` rules (§6.2); address-bar mirroring |
-| Dashboard | Share/Publish dialog, publication list on the app and on a Publications page, Usage panel (`docs/design/publishing.md`) |
-| Deploy bundle | `*.<pub>` in nginx (its own `server` block: `limit_req`, `limit_conn`, 1 MB headers, logs as §12.7); lego DNS-01 for `*.<pub>` and `<pub>`; the IAM policy extended to `_acme-challenge.<pub>`; CAA on `<pub>` |
-| DNS | `<pub>` zone: apex and `*` A records to the CP instance; CAA; `_psl` TXT |
+| Wire and protocol | §8.3: the `proto` version after sharing's; `protocol/` vectors for `lem-visit+jwt` and the `publication` block |
+| Engine release (signed by the owner) | Grantee kinds `link`, `people`, `public` and the `publication` block in the grant list (ADR-0010 §5.1); visitor admission (§8.2); visitor pool (§6.7); no host candidates for visitors, `hide_address` (§6.6); `X-Forwarded-*`, `Lem-Visitor-*` headers with stripping; the Origin rule with publication hosts; journal entries per visitor session |
+| Control plane | Migration: `publications` (the publication side of a `shares` row: names, link token hash, generation), `publication_people`, `visitor_sessions`; host routing for `*.lemhosted.app`; the `/__lem/v1/*` endpoints and visitor signaling; visitor relay handle and pool on the existing meter (§10.2); per-IP and per-publication rate limits; the publication rows of §10.1 in `entitlements.For`; `lem-control admin takedown|restore|publishing|suspend-publishing` (`reports` and `entitle` come with ADR-0010 phase 1) |
+| Runtime | The bootstrap and its warning page; the worker's `lemhosted.app` rules (§6.2); address-bar mirroring |
+| Dashboard | General access in the one Share dialog, publications on the app's row and on the Sharing page, Usage panel ([`docs/design/publishing.md`](../design/publishing.md)) |
+| Deploy bundle | `*.lemhosted.app` in nginx (its own `server` block: `limit_req`, `limit_conn`, 1 MB headers, logs as §12.4); lego DNS-01 for `*.lemhosted.app` and `lemhosted.app`; the IAM policy extended to `_acme-challenge.lemhosted.app`; CAA on `lemhosted.app` |
+| DNS | `lemhosted.app` zone: apex and `*` A records to the CP instance; CAA; `_psl` TXT |
 | Runbooks | `docs/operations/abuse.md` (reports, takedown, restore, evidence, NCMEC and DMCA steps), `publishing.md` (kill switch, rate limits, the PSL record) |
 | Harness | A third Playwright context with no Lem session; a fake OIDC visitor; a fourth DNS name `*.pub.test`; the forced-relay lane for visitors |
 
@@ -940,19 +1017,19 @@ allowance and the TURN byte stop (§9.3).
 ### Phase 2: "Use your own domain"
 
 Custom hostnames (subdomains only, `app.example.com`): the owner adds a TXT record
-`_lem-verify.app.example.com` with an account-bound token and a CNAME to `custom.<pub>`; the
+`_lem-verify.app.example.com` with an account-bound token and a CNAME to `custom.lemhosted.app`; the
 control plane checks both; Caddy, beside nginx on the CP instance, obtains the certificate on demand
-after asking lem-control (§7.4). Free plan: one custom hostname (Q5). No warning page on a verified
-custom domain (Q5). Needs: no engine release (the host list is in the publication record and an
-update operation already exists); a migration (`custom_hosts`); nginx `stream` with `ssl_preread` in
-front, routing SNI outside `lem.gg` and `<pub>` to Caddy with the PROXY protocol; Caddy pinned and
+after asking lem-control (§7.4). Free plan: one custom hostname (§17 item 5). No warning page on a
+verified custom domain (§17 item 5). Needs: no engine release (the host list is in the
+publication's grant and `share.grant` already updates it); a migration (`custom_hosts`); nginx `stream` with `ssl_preread` in
+front, routing SNI outside `lem.gg` and `lemhosted.app` to Caddy with the PROXY protocol; Caddy pinned and
 in the bundle tests; runbook for custom-domain support and releases.
 
 **Operating cost:** none new beyond about 50 MB of memory for Caddy [E]; certificates are free.
 
 ### Phase 3: "API and webhook access" (the opt-in edge)
 
-A third Lightsail instance, `lem-edge`, takes over `*.<pub>` and custom hosts: Caddy terminates TLS,
+A third Lightsail instance, `lem-edge`, takes over `*.lemhosted.app` and custom hosts: Caddy terminates TLS,
 a small Go service (`lem-edge`) serves the bootstrap for browser navigations and, for publications
 with **API access** on, carries every other request to the engine as a headless visitor (pion, one
 pooled connection per publication, visitor permits minted for the edge's own key). Requests with
@@ -961,7 +1038,7 @@ with API access off, a short explanation (406 for non-HTML clients). Link previe
 app's own `og:` tags.
 
 Edge traffic is plaintext on the edge, metered per publication, capped by the entitlement (free:
-off; Q7), and counted in the Usage panel. Needs: the edge service, an edge credential and a
+off; §17 item 7), and counted in the Usage panel. Needs: the edge service, an edge credential and a
 `lem-edge` permit audience (no engine release: the edge holds a visitor permit like any browser),
 the instance, DNS moved to it, alarms and a byte stop as on the TURN instance (ADR-0006 §3.6).
 
@@ -983,16 +1060,16 @@ Each is written to fail first with the control removed (CLAUDE.md), `SECURE:` in
 |---|---|---|---|
 | P-01 | Engine admits visitors only to published apps | A control plane patched to mint a `lem-visit+jwt` for an unpublished app: `connection.request` is rejected, the upstream records zero accepts | P1 |
 | P-02 | `app.visit` never reaches a terminal | A visitor permit naming a `trm_` resource, and a visitor SYN of type `terminal` on an admitted connection: both refused | P1 |
-| P-03 | Expiry at the engine | Engine clock past `expires_at` with the control plane still minting: rejected; a live connection is closed at expiry | P1 |
+| P-03 | Expiry at the engine | Engine clock past the grant's `not_after` with the control plane still minting: rejected; a live connection is closed at expiry | P1 |
 | P-04 | "Specific people" at the engine | A permit whose `eml` is not on the engine's list: rejected even though the control plane signed it | P1 |
-| P-05 | Link rotation | After a rotation, the old visitor session cannot mint; a permit with the old `gen` is rejected by the engine; live connections end within one lease | P1 |
-| P-06 | Takedown | `admin takedown`: the next `/__lem/v1/connect` is 410 `taken_down`; live visitor connections close within 5 s through `policy.revoke`; the owner's own connection to that app keeps working | P1 |
+| P-05 | Link rotation | After a rotation, the old visitor session cannot mint; a permit with the old `gen` is rejected by the engine; live connections end within 5 s of the `share.grant` update, and within one lease with the control plane partitioned | P1 |
+| P-06 | Takedown | `admin takedown`: the next `/__lem/v1/connect` is 410 `taken_down`; live visitor connections close within 5 s through `policy.revoke{grants}`; the owner's own connection to that app keeps working; `admin restore` alone admits no visitor until the owner publishes again | P1 |
 | P-07 | Kill switch | `admin publishing off`: no visitor permit anywhere; owners unaffected | P1 |
 | P-08 | No LAN addresses to visitors | The engine's offer to a visitor holds no `host` candidate (SDP inspected) while an owner connection on the same machine still gets them | P1 |
 | P-09 | Hide address | With `hide_address`, only relay candidates are offered, and a visitor that forces a direct pair (planted remote host candidate) is closed by the engine | P1 |
 | P-10 | Visitor pool isolation | 50 visitor connections saturating their pool: the owner still opens a terminal and an app stream; a second publication still admits its own visitors up to its share | P1 |
 | P-11 | Header stripping | A visitor SYN carrying `Lem-Visitor-Email: owner@…` and `X-Forwarded-Host: evil`: the upstream receives only the engine's values | P1 |
-| P-12 | Origin rule on `<pub>` | A POST with `Origin: https://evil.test` to a published app: 403 before the dial; the publication's own origin passes | P1 |
+| P-12 | Origin rule on `lemhosted.app` | A POST with `Origin: https://evil.test` to a published app: 403 before the dial; the publication's own origin passes | P1 |
 | P-13 | `/__lem/*` never reaches the app | The content frame fetches `/__lem/v1/connect` and `/__lem/x`: none reaches the upstream (a probe app records all paths) | P1 |
 | P-14 | Visitor cookie | `__Host-lem_visit` is HttpOnly (app script reads nothing), and an app script that writes a cookie of the same name changes nothing the control plane accepts | P1 |
 | P-15 | Separate site | A published app's script on `<name>.pub.test`: no request it makes carries the dashboard's session cookie; `Domain=pub.test` cookies are refused by the browser (the harness's PSL override) | P1 |
@@ -1001,8 +1078,11 @@ Each is written to fail first with the control removed (CLAUDE.md), `SECURE:` in
 | P-18 | Visitor relay pool | Visitor relay traffic is charged to the visitor pool, never to the owner's own allowance; with the visitor pool exhausted visitors get no TURN entry while the owner still relays | P1 |
 | P-19 | Entitlement | A fourth active publication on the free plan: 403 `limit_reached`; an expiry past 30 days: refused; an admin override lifts both | P1 |
 | P-20 | Rate limits | Mints per IP and per publication past their limits get 429; the owner's dashboard is unaffected | P1 |
-| P-21 | Startup checks | `lem-control` refuses to start when `<pub>` equals, contains or is contained in `cp_origin`'s host or `origin_suffix` | P1 |
-| P-22 | Names | Reserved and impersonation-list names are refused; a taken-down name is never reissued | P1 |
+| P-21 | Startup checks | `lem-control` refuses to start when the publication domain (`lemhosted.app` on the hosted service) equals, contains or is contained in `cp_origin`'s host or `origin_suffix` (`lemhost.app` after the frame move) | P1 |
+| P-22 | Names | Reserved and impersonation-list names are refused; a taken-down name is never reissued; a link publication's name is 20 random base32 characters and never the app's name | P1 |
+| P-28 | "Direct only" wins | An app whose owner's effective setting is "Direct only": no visitor TURN credentials are minted, a forced relayed pair is closed by the engine, and `hide_address` is refused | P1 |
+| P-29 | "Specific people" issuer rule | A visitor whose listed email is verified at an issuer not marked email-trusted, or unverified: no visitor session | P1 |
+| P-30 | Grantee kinds | A `share.grant` with a `link`, `people` or `public` grantee on a `trm_` or machine resource: refused by the engine (ADR-0010 S-05) | P1 |
 | P-23 | Custom domain ownership | A hostname whose TXT carries another account's token, or none: not attached | P2 |
 | P-24 | On-demand TLS `ask` | Caddy asks for an unknown SNI: lem-control answers no, and no ACME order is placed (the ACME fake records zero orders) | P2 |
 | P-25 | Dangling custom domain | After unpublish, a second account cannot claim the hostname without its own TXT | P2 |
@@ -1011,52 +1091,51 @@ Each is written to fail first with the control removed (CLAUDE.md), `SECURE:` in
 
 ## 16. What this reverses or extends
 
-Each takes effect only when the owner accepts this ADR, as its own commit that changes nothing else.
+Accepted 2026-12-04. Each row below carries a dated amendment note in the document it changes (the
+YAGNI lines are reworded); `docs/protocol/messages.md` changes with the code, not before.
 
 | Document | Change | Kind |
 |---|---|---|
 | PLAN.md, YAGNI line; CLAUDE.md, last line | "public edge" removed from the list, with "only as ADR-0011 bounds it" (§2) | **Reversal** |
 | PLAN.md decision 8 | Non-owner access arrives through two doors: shares (ADR-0010) and publications (this ADR); still enabled from the dashboard | Extension |
-| ADR-0002 §8 | A third permit type, `lem-visit+jwt`, for a non-member principal; `act: "app.visit"` | Extension |
-| ADR-0002 §3, §12 | New party: the visitor. New trust statement: the control plane authenticates visitors; the engine bounds them to published apps (§8.2). The bootstrap on `<pub>` joins "malicious bootstrap origin" | Extension |
-| ADR-0003 §6.1 | On `<pub>`, a top-level navigation is answered with the bootstrap, not a refusal page; the worker sends `/__lem/*` to the network; `X-Frame-Options` and `frame-ancestors` rewritten for the one same-origin content frame (§6.2) | **Reversal for `<pub>` only**; `*.u.lem.gg` unchanged |
+| ADR-0002 §8 | A third permit type, `lem-visit+jwt`, for a non-member principal; `act: "app.visit"`; it names its grant (`grt`, ADR-0010 §6.2) | Extension |
+| ADR-0002 §3, §12 | New party: the visitor. New trust statement: the control plane authenticates visitors; the engine bounds them to published apps (§8.2). The bootstrap on `lemhosted.app` joins "malicious bootstrap origin" | Extension |
+| ADR-0003 §6.1 | On `lemhosted.app`, a top-level navigation is answered with the bootstrap, not a refusal page; the worker sends `/__lem/*` to the network; `X-Frame-Options` and `frame-ancestors` rewritten for the one same-origin content frame (§6.2) | **Reversal for `lemhosted.app` only**; label hosts (`*.u.lem.gg`, later `lemhost.app`) unchanged |
 | ADR-0003 §4 | The visitor layout puts the connection and the app on one origin with no `D` (§6.2) | Extension |
-| ADR-0003 §3 | Publication origins are named by the owner, not derived from IDs; the label regex never matches `<pub>`, and the CP refuses overlapping configuration (P-21) | Extension |
-| ADR-0004 §6.3 | Step 2 admits a visitor principal for `app.visit` only; §6.4's audience field is the publication record | Extension |
+| ADR-0003 §3 | Publication origins are named by the owner or random (§6.1), not derived from IDs; the label regex never matches `lemhosted.app`, and the CP refuses overlapping configuration (P-21) | Extension |
+| ADR-0004 §6.3 | Step 2 admits a visitor principal for `app.visit` only, under a publication's grant (ADR-0010 §6.3) | Extension |
 | ADR-0004 §6.5 | A separate visitor pool (§6.7) | Extension |
 | ADR-0004 §4.2 | `X-Forwarded-Proto`, `X-Forwarded-Host` and, for "specific people", `Lem-Visitor-*` headers, with stripping | Extension |
 | ADR-0006 §3.2 | "PLAN rules out a public edge" no longer holds; the managed-edge rejection stands on its other grounds (a TLS terminator in front of the CP is CP-equivalent) | Reversal of a reason |
-| ADR-0006 §3.6, App. C | A second relay pool per user, for visitors, metered by the same meter (§10.2) | Extension |
-| ADR-0006 §4 | A second zone, its wildcard certificate, CAA, the IAM policy, the nginx `server` block; from phase 2, `stream` + Caddy | Extension |
-| ADR-0007 | Re-authentication also before `app.publish`; visitor sign-in reuses the providers without creating users | Extension |
+| ADR-0006 §3.6, App. C | A second relay pool per user, for visitors, metered by the same meter (§10.2); every allowance read through `entitlements.For` (§10.3) | Extension |
+| ADR-0006 §4 | A second zone (`lemhosted.app`), its wildcard certificate, CAA, the IAM policy, the nginx `server` block; from phase 2, `stream` + Caddy | Extension |
+| ADR-0007 §3.3 | Re-authentication also before every `share.grant` for a publication; visitor sign-in reuses the providers without creating users | Extension |
 
-## 17. Owner questions, each with a recommendation
+## 17. Owner decisions (2026-12-04)
 
-1. **The publication domain.** *Recommend:* buy a short new domain on a preloaded-HTTPS TLD
-   (`.page` or `.app`), for publications only, separate from `lem.gg` and from any second domain for
-   owner-only app frames (`lemhost.app` in ADR-0006 stays for that, if bought). Apply to the PSL at
-   once.
-2. **Approve option (c) now and (a) as phase 3, and the reversal of "no public edge" (§2).**
-   *Recommend:* yes.
-3. **Default audience and expiry.** *Recommend:* anyone with the link, 7 days by default, 30 days at
-   most on the free plan; public and specific people one click away.
-4. **The machine's address.** Direct visitors see the machine's public IP. *Recommend:* direct by
-   default with the disclosure in the dialog; "Hide this machine's address" as an option that relays
-   every visitor. The alternative, hiding by default, makes every visitor relayed: slower (≈4 Mbit/s)
-   and a larger visitor relay allowance needed.
-5. **Custom domains on the free plan, and the warning page there.** *Recommend:* one custom
-   hostname free, with no warning page on a verified custom domain (the domain's owner is accountable
-   for it, and the page defeats the purpose of a custom domain); more on a paid plan later.
-6. **Free limits** (§10.1). *Recommend:* 3 active publications, 20 visitors at once per publication,
-   5 GB of visitor relay a month, 10 people per publication, 1 custom hostname, no API access.
-7. **API and webhook access (phase 3).** *Recommend:* build it only when users ask; then a paid
-   feature or an admin-granted entitlement, never free by default, because it is the only part whose
-   cost scales with visitors' bytes and the only part where Lem sees plaintext.
-8. **Who may publish.** *Recommend:* any account, with a re-authentication at publish time; no
-   account-age rule now, but the admin command can set a user's publications to 0, and a new
-   account's first publication triggers an alert to the operator for the first months.
-9. **Legal set-up** (§12.5). *Recommend:* register the DMCA designation, publish an acceptable-use policy
-   and a takedown process before phase 1 ships, and get a lawyer's hour on CSAM reporting and the DSA.
+The owner accepted every recommendation as written. Recorded with each:
+
+1. **The publication domain: `lemhosted.app`**, registered 2026-12-04 for publications only;
+   `.app` is HSTS-preloaded. Separate from `lem.gg` and from `lemhost.app`, which holds the frames
+   of your own and shared apps (ADR-0010 §7.4). Hostnames are flat (§6.1). The PSL application is
+   an owner action (§14 phase 0).
+2. **Option (c) now, (a) only as phase 3, and the bounded reversal of "no public edge" (§2): yes.**
+   The phase-3 edge is opt-in and never free by default (item 7).
+3. **Default audience and expiry:** anyone with the link, 7 days by default, 30 days at most on
+   the free plan; public and specific people one click away.
+4. **The machine's address:** direct by default with the disclosure in the dialog; "Hide this
+   machine's address" as an option that relays every visitor (§6.6).
+5. **Custom domains on the free plan:** one custom hostname, with no warning page on a verified
+   custom domain; more on a paid plan later.
+6. **Free limits:** §10.1.
+7. **API and webhook access (phase 3):** built only when users ask; then a paid feature or an
+   admin-granted entitlement, never free by default.
+8. **Who may publish:** any account, with a re-authentication at publish time; no account-age rule
+   now; the admin command can set a user's publications to 0, and a new account's first
+   publication alerts the operator for the first months.
+9. **Legal groundwork before phase 1 ships:** the DMCA designation, an acceptable-use policy and a
+   takedown process, and an hour of counsel on CSAM reporting and the DSA. **Owner actions, open**
+   (§14 phase 0); not done as of 2026-12-04.
 
 ## 18. Alternatives rejected
 
@@ -1065,16 +1144,17 @@ Each takes effect only when the owner accepts this ADR, as its own commit that c
 | (a) for everything, now | Lem would read every published byte and pay for every one; the abusive worst case is unbounded without caps (§9.2). Kept as the opt-in phase 3 |
 | (b) SNI passthrough to the engine | §5.4: a public TLS server on every machine, no warning page possible, the same bytes through Lem |
 | Publications under `lem.gg` (`*.p.lem.gg`) | Cookie tossing and eviction against `app.lem.gg`, Lem-branded phishing, Safe Browsing blast radius to the product (§7.1) |
-| Publications on the owner-only resource suffix (`*.u.lem.gg`, or its future second domain) | A Safe Browsing or filter listing caused by strangers would break owners' private apps |
-| Unguessable hostnames instead of a link token | Names leak through DNS, SNI and (with per-host certificates) CT within minutes [S-ct-scan]; a name cannot be rotated without breaking the address |
+| Publications on the frame domain of your own and shared apps (`*.u.lem.gg`, or `lemhost.app`) | A Safe Browsing or filter listing caused by strangers would break owners' private apps |
+| Unguessable hostnames instead of a link token | Names leak through DNS, SNI and (with per-host certificates) CT within minutes [S-ct-scan]; a name cannot be rotated without breaking the address. Link publications do get a random name (§6.1), but only beside the token, which stays the control |
 | Token in the path or query | Lands in logs, history and `Referer` [S-capurl]; the fragment avoids all three |
 | A certificate per publication | Puts every name in CT and an issuance on the publish path; the wildcard does neither (§7.3) |
-| Cloudflare in front (Tunnel, for SaaS, or proxying `<pub>`) | Cloudflare would terminate TLS for the bootstrap and see signaling; its CDN terms limit large-file traffic [P-cf-terms]; a second provider to operate; no gain for (c), whose bytes do not pass the edge |
+| Cloudflare in front (Tunnel, for SaaS, or proxying `lemhosted.app`) | Cloudflare would terminate TLS for the bootstrap and see signaling; its CDN terms limit large-file traffic [P-cf-terms]; a second provider to operate; no gain for (c), whose bytes do not pass the edge |
 | CloudFront SaaS Manager | An AWS-managed TLS edge and per-GB pricing for a bootstrap; flat-rate plans exclude multi-tenant distributions [P-cf-flat] |
 | Visitors as Lem users (accounts created at first visit) | Makes every visitor a tenant subject to sign-up rules and deletion duties; a visitor needs a session for one publication, nothing more |
 | Passwords in phase 1 | Shared secrets that leak and cannot say who visited; "specific people" covers the private case better; added only on demand (phase 4) |
 | Email one-time codes in phase 1 | Needs mail sending, bounce and complaint handling (SES pauses accounts at 0.5 % complaints [P-ses-enf]); Google and GitHub sign-in covers almost every visitor |
 | An expiry-free free tier | Forgotten publications stay reachable forever; every link-sharing product that targets developers expires or idles them (§3.1) |
+| Nested per-user or email-derived hostnames (`app.user.lemhosted.app`) | Needs a certificate per user or level (a wildcard covers one); leaks who published in every link (§6.1) |
 | Building billing now | YAGNI: the plan field and overrides are enough until there is something to sell (§10.3) |
 
 ## 19. Sources (all read 2026-12-04 unless dated otherwise)
@@ -1193,3 +1273,22 @@ narrows a Safe Browsing listing; a current, large-scale figure for the share of 
 need TURN (the 22 % is from 2015-2016); a median first-connection time for WebRTC; Lightsail's
 coverage by Shield Standard (community answers only); memory footprints of Caddy and nginx on a
 1 GB instance; the price of a `.page` or `.app` registration; PSL review times.
+
+## 20. Combined build order (this ADR and ADR-0010)
+
+Engine releases are signed by the owner only (ADR-0005 §5.4); the "Engine release" column says
+which steps need one. Steps on the same line of the "after" column can run in parallel.
+
+| Step | What ships | After | Engine release |
+|---|---|---|---|
+| 0 | **Owner actions, open:** the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered | — | No |
+| 1 | **Shared groundwork, control plane:** `entitlements.For` with `users.plan` and `entitlement_overrides`, the relay allowance moved onto it (§10.3); the `reports` table and `lem-control admin reports` (ADR-0010 §9) | — | No |
+| 2 | **Sharing phase 1, ships first:** one terminal with one named Lem user, "Can view" or "Can type", with presence and revocation (ADR-0010 §11). Brings the **grant store** (engine list, `shares` table, `share.grant`, `policy.revoke{grants}`, reconciliation), the guest permit and sharing's `proto` version | 1 | **Yes** |
+| 3 | **Frame-domain move:** B-4, B-6 and B-8 in the cross-site profile on the lab instance (ADR-0006 §5.3), then `*.u.lem.gg` → `*.lemhost.app` (configuration, DNS, certificate; app storage resets once) | — (parallel with 1-2) | No |
+| 4 | **Sharing phase 1b:** "Can use" on apps | 2 and 3 | No |
+| 5 | **Publishing phase 1:** "Publish a link" on `lemhosted.app` (§14). Extends the grant store with `link`, `people`, `public` and the visitor permit; publishing's `proto` version | 2, and step 0's legal items done | **Yes** |
+| 6 | Publishing phase 2 (custom domains); sharing phase 2 (requests, reminders, input attribution, local CLI, an email channel if decided) | 5; 2 | No; **yes** for sharing phase 2 |
+| 7 | On demand only: publishing phase 3 (the opt-in edge, never free by default), sharing phase 3 (machine sharing, container shells), publishing phase 4 | 6 | No for publishing phase 3; **yes** for sharing phase 3 |
+
+Publishing phase 1 does not wait for step 3: publications are on their own site. App sharing does.
+
