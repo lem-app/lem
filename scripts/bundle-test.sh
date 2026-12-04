@@ -902,6 +902,49 @@ say "plants: TLS and response headers"
 plant "HSTS (app and label hosts)" "TestBundleHeaders/hsts-*" "add_header Strict-Transport-Security removed" p_hsts nginx_restore c_hsts
 plant "unknown names refused (TLS)" "TestBundleTLS/reject-unknown-name" "ssl_reject_handshake removed" p_reject nginx_restore c_reject
 plant "TLS 1.2+ only" "TestBundleTLS/protocols" "ssl_protocols TLSv1 TLSv1.1 added, SECLEVEL 0" p_tls nginx_restore c_tls
+# Key exchange (ADR-0006 §4.3, amended 2026-12-03). Without the line,
+# OpenSSL 3.5's default list still puts the hybrid first, so (a) holds and
+# only the P-384 preference goes: the log records (a)'s verdict there. The
+# colon list is one tuple, where a client's key share decides: P-384 goes too.
+p_hybrid() { nginx_plant 's|^ssl_ecdh_curve X25519MLKEM768/|ssl_ecdh_curve |' templates/lem.conf.template; }
+p_groups() { nginx_plant '/^ssl_ecdh_curve /d' templates/lem.conf.template; }
+p_tuples() { nginx_plant 's|^ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1;|ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519:prime256v1;|' templates/lem.conf.template; }
+c_hybrid() { check_probe hybrid '^TestBundleTLS$' 'TestBundleTLS/hybrid'; }
+c_p384() {
+  local rc=0
+  check_probe p384 '^TestBundleTLS$' 'TestBundleTLS/classical-p384' || rc=1
+  echo "in the same run, TestBundleTLS/hybrid: $(verdict p384 TestBundleTLS/hybrid)"
+  return "$rc"
+}
+plant "hybrid key exchange (X25519MLKEM768)" "TestBundleTLS/hybrid (app, label)" "X25519MLKEM768 dropped from ssl_ecdh_curve" p_hybrid nginx_restore c_hybrid
+plant "P-384 over X25519 and P-256 (HRR)" "TestBundleTLS/classical-p384" "ssl_ecdh_curve removed (OpenSSL's default)" p_groups nginx_restore c_p384
+plant "P-384 over X25519 and P-256 (HRR)" "TestBundleTLS/classical-p384" "ssl_ecdh_curve as one colon list, no tuples" p_tuples nginx_restore c_p384
+# The certificate keys: P-384 on both instances (LEGO_KEY_TYPE EC384). The
+# plant is lego's old EC256 in a compose override, and a forced renewal on
+# each instance. The restore renews again without the override: first
+# plainly, which must keep the P-256 certificate (a key type change alone
+# re-issues nothing: the operator forces one renewal on the live hosts,
+# docs/operations/deploy.md), then forced.
+p_keytype() {
+  printf 'services:\n  lego:\n    environment: { LEGO_KEY_TYPE: EC256 }\n' >"$STAGE/plant/lego-ec256.yaml"
+  cp_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml $STAGE/plant/lego-ec256.yaml" deploy/bin/lem-renew --renew-force &&
+    turn_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml $STAGE/plant/lego-ec256.yaml" deploy/bin/lem-renew --renew-force &&
+    sleep 2
+}
+KEYTYPE_ALONE="not run"
+r_keytype() {
+  local out
+  out="$(cp_x deploy/bin/lem-renew 2>&1)" || { echo "$out"; return 1; }
+  echo "$out"
+  if grep -q 'unchanged; nothing reloaded' <<<"$out"; then KEYTYPE_ALONE=pass; else KEYTYPE_ALONE=FAIL; fi
+  cp_x deploy/bin/lem-renew --renew-force && turn_x deploy/bin/lem-renew --renew-force && sleep 2
+}
+c_keytype() { check_probe keytype '^TestBundleTLS$' 'TestBundleTLS/key-type'; }
+plant "certificate keys P-384" "TestBundleTLS/key-type (app, label, turns:)" "LEGO_KEY_TYPE EC256 (override), renewal forced" p_keytype r_keytype c_keytype
+if [ -z "${BUNDLE_SKIP_PLANTS:-}" ]; then
+  [ "$KEYTYPE_ALONE" = pass ] || fail "a key type change alone re-issued the certificate (or lem-renew failed): docs/operations/deploy.md says it does not"
+  row "a key type change alone" "lem-renew, EC256 cert, EC384 set: unchanged" "-" "$KEYTYPE_ALONE"
+fi
 plant "CP response headers unchanged" "TestBundleHeaders/cp-headers-unchanged" "add_header X-Frame-Options DENY" p_xfo nginx_restore c_xfo
 plant "port 80: the app host only" "TestBundleHeaders/redirect-app-only" "default port-80 server redirects too" p_redirect nginx_restore c_redirect
 plant "access log without query" "nginx log after ?code=LEMQUERYMARK" "log_format path \$request_uri" p_log nginx_restore c_log
@@ -1068,6 +1111,21 @@ r_relay() {
 }
 say "plants: coturn"
 plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the template's denied-peer-ip lines removed" p_relay r_relay c_relay
+# turns: TLS 1.3 only, with the hybrid (ADR-0006 §4.4, amended 2026-12-03).
+coturn_tls_plant() { # sed-expression on the template
+  rm -rf "$STAGE/plant/coturn" && cp -r deploy/coturn "$STAGE/plant/coturn"
+  sed -i "$1" "$STAGE/plant/coturn/turnserver.conf"
+  if cmp -s deploy/coturn/turnserver.conf "$STAGE/plant/coturn/turnserver.conf"; then echo "plant: $1 changed nothing"; return 1; fi
+  seed "$TURN" coturn-template "$STAGE/plant/coturn" 0:0 0755 0644
+  "${TURNC[@]}" restart coturn >/dev/null
+  sleep 3
+}
+p_turn_tls12() { coturn_tls_plant '/^no-tlsv1_2$/d'; }
+p_turn_hybrid() { coturn_tls_plant 's|^no-tlsv1_2$|no-tlsv1_2\nec-curve-name=secp384r1|'; }
+c_turn_tls() { check_probe turntls '^TestBundleTLS$' 'TestBundleTLS/protocols-turn'; }
+c_turn_hybrid() { check_probe turnhybrid '^TestBundleTLS$' 'TestBundleTLS/hybrid-turn'; }
+plant "turns: TLS 1.3 only" "TestBundleTLS/protocols-turn" "no-tlsv1_2 removed from the template" p_turn_tls12 r_relay c_turn_tls
+plant "turns: hybrid key exchange" "TestBundleTLS/hybrid-turn" "ec-curve-name=secp384r1 added" p_turn_hybrid r_relay c_turn_hybrid
 # turns: on 443 with the provisioned TURN host's port floor (turn.yaml:
 # ip_unprivileged_port_start 443, as provision.sh sets on the host):
 # coturn binds it under no-new-privileges with no capability in effect
