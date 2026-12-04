@@ -19,9 +19,10 @@
 # boot (lem-stack.service), and by hand after changing lem.env or the
 # bundle. Idempotent: compose recreates only what changed.
 #
-#   CP:   renders control.json into /etc/lem/control/ (a change restarts
-#         lem-control, which ends every connection: ADR-0006 §9.2), then
-#         nginx and lem-control.
+#   CP:   makes the admin dashboard's socket directory (/run/lem-admin,
+#         ADR-0012; on or off by LEM_ADMIN_DASHBOARD), renders control.json
+#         into /etc/lem/control/ (a change restarts lem-control, which ends
+#         every connection: ADR-0006 §9.2), then nginx and lem-control.
 #   TURN: fills the instance's addresses (lem.env, or the instance
 #         metadata), then coturn and the warning listener; coturn stays
 #         stopped while this month's byte stop holds (lem-selfcheck). With
@@ -44,6 +45,9 @@ fi
 
 if [ "$LEM_ROLE" = cp ]; then
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
+  # The admin dashboard's socket directory, before lem-control starts: the
+  # bind mount needs it, and /run is empty after a boot (ADR-0012 §2.1).
+  lem_admin_dir
   new="$("$LEM_BUNDLE/deploy/bin/lem-render" control-json)"
   dst="$LEM_ETC/control/control.json"
   changed=0

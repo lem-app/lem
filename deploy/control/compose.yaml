@@ -17,7 +17,8 @@
 # the host (/etc/lem/secrets/<reader>/, mode 0600, owned by the reader's
 # uid), mounted read-only into the one container that reads them.
 #
-# Host paths: /etc/lem (configuration, secrets; root), /var/lib/lem (data).
+# Host paths: /etc/lem (configuration, secrets; root), /var/lib/lem (data),
+# /run/lem-admin (the admin dashboard's socket, ADR-0012).
 # /etc/lem/enabled is the restore gate: a restore boots with it removed
 # (deploy/host/restore-user-data.yaml), so Docker cannot start nginx or
 # lem-control from the snapshot until deploy/bin/lem-restore has run.
@@ -115,6 +116,13 @@ services:
       # The database and the permit-signing key (0600, uid 10001).
       - { type: bind, source: /var/lib/lem/control, target: /var/lib/lem-control }
       - *gate
+      # The admin dashboard's socket directory (ADR-0012 §2.1): lem-control
+      # creates admin.sock in it, 0660, when control.json has "admin"
+      # (LEM_ADMIN_DASHBOARD=on). lem-up makes it 2750 10001:lem-admin
+      # (setgid, so the socket gets the group), or 0700 root when off. A
+      # socket, never a port: no container network reaches it, and the
+      # operator's SSH forward does (docs/operations/admin-dashboard.md).
+      - { type: bind, source: /run/lem-admin, target: /run/lem-admin, bind: { create_host_path: false } }
     tmpfs:
       - /tmp:uid=10001,gid=10001,mode=0700,size=16m
     # Hub.Close and the HTTP shutdown take up to 10 s (ADR-0006 §9.2: >= 20 s).

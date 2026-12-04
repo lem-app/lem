@@ -34,6 +34,10 @@
 #   - every container is read-only, unprivileged and limited; no secret is
 #     in an image, a compose file or a container's configuration; every
 #     secret file is 0600 and its reader's;
+#   - the admin dashboard (ADR-0012) is a socket, never a port: lem-control
+#     listens on TCP 8082 alone, the socket is 0660 in a 2750 setgid
+#     directory, only its group connects, the API answers over it, and the
+#     public name answers /admin with nginx's own 404;
 #   - the terminator conformance checks, with an echo backend in
 #     lem-control's place; the self-check's warnings and the byte stop;
 #     renewal reloads only on a changed certificate;
@@ -59,8 +63,9 @@
 # start (images, the world, certificates, both stacks, containment,
 # hardening, secrets, the main probe run) and then one half of what
 # follows: 1 the release image, nginx, the terminator, container hardening,
-# secrets, sign-up, Route 53 and coturn; 2 the self-check, the byte stop,
-# renewal, CAA, the restore gate, the failure signal, backup and restore.
+# secrets, the admin dashboard, sign-up, Route 53 and coturn; 2 the
+# self-check, the byte stop, renewal, CAA, the restore gate, the failure
+# signal, backup and restore.
 # Neither half needs anything the other does (each section starts from a
 # known state), so 1 and 2 together run every check and plant "all" runs.
 # ---------------------------------------------------------------------------
@@ -137,7 +142,7 @@ cp_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/cp.env" LEM_PROJECT="$CP" \
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml" LEM_GATE="$STAGE/cp-gate" LEM_ETC="$STAGE/cp-etc" \
     LEM_STATE_DIR="$STAGE/cp-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes \
-    LEM_INSTANCE_ID_FILE="$STAGE/cp-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-cp" "$@"
+    LEM_INSTANCE_ID_FILE="$STAGE/cp-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-cp" LEM_ADMIN_DIR="$STAGE/cp-admin" "$@"
 }
 turn_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/turn.env" LEM_PROJECT="$TURN" \
@@ -336,6 +341,8 @@ LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
 LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
+LEM_ADMIN_DASHBOARD=on
+LEM_ADMIN_RELAY_BUDGET=900GB
 EOF
 } >"$STAGE/cp.env"
 {
@@ -393,6 +400,11 @@ seed "$CP" control-data "$STAGE/empty" 10001:10001 0700 0600
 seed "$CP" lego-secrets "$STAGE/cp-secrets-lego" 64101:64101 0700 0600
 seed "$CP" lego-data "$STAGE/lego-empty" 64101:64101 0700 0600
 seed "$CP" gate "$STAGE/gate-open" 0:0 0755 0644
+# The admin socket directory, as lem-up makes /run/lem-admin on a host with
+# the dashboard on: 2750, lem-control's uid, and ADMIN_GID standing in for
+# the lem-admin group (setgid: lem-control's socket gets it).
+ADMIN_GID=10900
+seed "$CP" admin-sock "$STAGE/empty" "10001:$ADMIN_GID" 2750 0600
 seed "$TURN" turn-bundle deploy/turn 0:0 0755 0644
 seed "$TURN" coturn-template deploy/coturn 0:0 0755 0644
 seed "$TURN" nginx-conf deploy/nginx 0:0 0755 0644
@@ -527,11 +539,16 @@ hardening() {
 # networking for coturn alone, ports only where the ADR has them,
 # lem-control on the edge and outbound networks only and alone on
 # outbound, the edge holding nginx and lem-control only, no Docker socket,
-# every image pinned by digest. STATIC_CP: the CP file to check.
+# every image pinned by digest; lem-control's admin socket directory
+# (ADR-0012 §2.1) a bind mount of /run/lem-admin that is never created
+# for it, in lem-control alone, and lem-control publishing no port.
+# STATIC_CP: the CP file to check; STATIC_CP_OVERRIDE: a file over it.
 STATIC_CP=deploy/control/compose.yaml
+STATIC_CP_OVERRIDE=
 static_checks() {
   local f="$STAGE/static.json"
   docker compose --project-name static --project-directory deploy/control --file "$STATIC_CP" \
+    ${STATIC_CP_OVERRIDE:+--file "$STATIC_CP_OVERRIDE"} \
     --env-file deploy/pins.env --env-file "$STAGE/cp.env" --profile acme --profile admin config --format json >"$f.cp"
   docker compose --project-name static --project-directory deploy/turn --file deploy/turn/compose.yaml \
     --env-file deploy/pins.env --env-file "$STAGE/turn.env" --profile acme config --format json >"$f.turn"
@@ -546,6 +563,11 @@ static_checks() {
       (on("outbound") | if . != ["control"] then "on the outbound network: \(.)" else empty end),
       (on("edge") | if . != ["control", "nginx"] then "on the edge network: \(.)" else empty end),
       (on("public") | if . != ["nginx"] then "on the public network: \(.)" else empty end),
+      ([.[0].services.control.volumes[]? | select(.type == "bind" and .source == "/run/lem-admin" and
+          .target == "/run/lem-admin" and (.read_only // false) == false and .bind.create_host_path == false)] |
+        if length != 1 then "control: no /run/lem-admin bind mount (read-write, create_host_path false)" else empty end),
+      (svc | select(.key != "control") | select([.value.volumes[]? | .source // "", .target // ""] | any(test("^/run/lem-admin"))) |
+        "the admin socket directory mounted in \(.key)"),
       (svc | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | "docker socket: \(.key)"),
       (svc | select(.value.image | test("@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$") | not) | "not pinned: \(.key) \(.value.image)"),
       (svc | select(.value.privileged == true) | "privileged: \(.key)")'
@@ -808,7 +830,7 @@ bin_plant() { # script pattern
 }
 
 # ==== half 1 (BUNDLE_PART=1): the release image, nginx, the terminator, hardening, secrets,
-# sign-up, Route 53, coturn ===========================================================================
+# the admin dashboard, sign-up, Route 53, coturn ======================================================
 if part 1; then
 say "plants: the host scripts"
 plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
@@ -822,13 +844,16 @@ c_release_bits() {
   [ "$v" = "lem-control $RELV (commit $c)" ] || { echo "the image's lem-control says: $v"; return 1; }
   m="$(docker image inspect --format '{{index .Config.Labels "org.lem.release.manifest-sha256"}}' "$CONTROL_IMAGE")"
   [ "$m" = "$(sha256sum <"$REL/good/lem-release.txt" | cut -d' ' -f1)" ] || { echo "manifest label $m"; return 1; }
+  # The admin pages (ADR-0012 §4): the release tarball's share/admin, in the image.
+  docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint sh "$CONTROL_IMAGE" \
+    -c 'test -f /usr/share/lem-control/admin/admin.html' || { echo "the release image has no admin pages"; return 1; }
   [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$CONTROL_IMAGE" ]
 }
 if c_release_bits >>"$OUT/plants.log" 2>&1; then
-  row "release image: the signed bits" "lem-control version, manifest label; the CP runs it" "-" "pass"
+  row "release image: the signed bits" "lem-control version, manifest label, admin pages; the CP runs it" "-" "pass"
 else
   fail "the CP does not run the signed release's lem-control"
-  row "release image: the signed bits" "lem-control version, manifest label; the CP runs it" "-" "FAIL"
+  row "release image: the signed bits" "lem-control version, manifest label, admin pages; the CP runs it" "-" "FAIL"
 fi
 # Each hostile release refused by the verification itself (its message),
 # and no image written. LEM_ALLOW_DIRTY lets the plant's changed
@@ -1064,6 +1089,86 @@ plant "memory limit" "inspect: Memory" "nginx mem_limit reset" p_mem hard_restor
 plant "log rotation" "inspect: LogConfig max-size" "nginx logging without max-size" p_logs hard_restore c_hard
 plant "restart policy" "inspect: RestartPolicy" "nginx restart: no" p_restart hard_restore c_hard
 plant "lem-control off the public network" "the production file: control's networks" "control joins nginx's public network" p_cpnet r_cpnet c_static
+# The admin dashboard is a socket, never a port (ADR-0012 §2.1).
+p_ctlport() {
+  printf 'services:\n  control:\n    ports: ["8090:8082"]\n' >"$STAGE/plant/control-port.yaml"
+  STATIC_CP_OVERRIDE="$STAGE/plant/control-port.yaml"
+}
+r_ctlport() { STATIC_CP_OVERRIDE=; }
+p_adminmount() {
+  sed '/source: \/run\/lem-admin, target: \/run\/lem-admin/d' deploy/control/compose.yaml >"$STAGE/plant/compose.yaml"
+  cmp -s deploy/control/compose.yaml "$STAGE/plant/compose.yaml" && return 1
+  STATIC_CP="$STAGE/plant/compose.yaml"
+}
+plant "lem-control publishes no port" "the production file: published ports" "an override publishing 8090:8082 for control" p_ctlport r_ctlport c_static
+plant "the admin socket's directory" "the production file: /run/lem-admin bind mount" "the /run/lem-admin mount removed" p_adminmount r_cpnet c_static
+
+# ---- the admin dashboard (ADR-0012): a socket in a group's directory, never a port ----------------
+# lem-up made LEM_ADMIN_DIR (the stage's stand-in for /run/lem-admin) 2750;
+# the admin-sock volume, which lem-control sees there, the test seeded as a
+# host's would be. The probe container mounts the volume as the operator's
+# SSH forward reaches the socket: in the group (ADMIN_GID), or outside it.
+say "the admin dashboard"
+admin_curl() { # USER:GROUP curl-arguments...
+  local u="$1"
+  shift
+  docker run --rm --network none --label "$LEM_LABEL=bundle" --user "$u" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges -v "$(vol "$CP" admin-sock):/run/lem-admin" \
+    --entrypoint curl "$(image_of tools)" --unix-socket /run/lem-admin/admin.sock "$@"
+}
+c_admin_listen() {
+  local ports
+  ports="$("${CPC[@]}" exec -T control cat /proc/net/tcp /proc/net/tcp6 |
+    awk '$4 == "0A" { n = split($2, a, ":"); print a[n] }' | sort -u | tr '\n' ' ')"
+  [ "$ports" = "1F92 " ] || { echo "control's listening TCP ports (hex): $ports"; return 1; }
+}
+if c_admin_listen >>"$OUT/plants.log" 2>&1; then row "admin: no TCP listener" "control's LISTEN sockets: 8082 only" "-" "pass"
+else fail "lem-control listens on a TCP port other than 8082"; row "admin: no TCP listener" "control's LISTEN sockets: 8082 only" "-" "FAIL"; fi
+c_admin_modes() {
+  local got
+  [ "$(stat -c %a "$STAGE/cp-admin")" = 2750 ] || { echo "lem-up made $STAGE/cp-admin $(stat -c %a "$STAGE/cp-admin")"; return 1; }
+  got="$(in_vol "$CP" admin-sock 'stat -c "%a %u %g %F" /d /d/admin.sock')"
+  [ "$got" = "2750 10001 $ADMIN_GID directory
+660 10001 $ADMIN_GID socket" ] || { echo "admin socket and directory: $got"; return 1; }
+}
+p_admindir() { in_vol "$CP" admin-sock 'chmod 0777 /d'; }
+r_admindir() { in_vol "$CP" admin-sock 'chmod 2750 /d'; }
+plant "admin: the socket's modes" "dir 2750 10001:gid, socket 0660, lem-up's 2750" "the directory chmod 0777" p_admindir r_admindir c_admin_modes
+# Outside the group, no connection: the plant opens the directory and the
+# socket to everyone, so the check is seen to connect when it can.
+c_admin_outsider() {
+  local st=0
+  admin_curl 4242:4242 -sS -o /dev/null -H 'Host: 127.0.0.1:8445' -H 'Lem-Admin: 1' http://x/admin/api/v1/system || st=$?
+  # curl's 7: it could not connect (the directory's search permission).
+  [ "$st" = 7 ] || { echo "outside the group: curl exited $st, not 7 (no connection)"; return 1; }
+}
+p_adminopen() { in_vol "$CP" admin-sock 'chmod 0755 /d && chmod 0666 /d/admin.sock'; }
+r_adminopen() { in_vol "$CP" admin-sock 'chmod 2750 /d && chmod 0660 /d/admin.sock'; }
+plant "admin: only the group connects" "uid 4242 outside the gid: no connection" "directory 0755, socket 0666" p_adminopen r_adminopen c_admin_outsider
+c_admin_api() {
+  local out
+  out="$(admin_curl "4242:$ADMIN_GID" -sS -w '\n%{http_code} %{content_type}' -H 'Host: 127.0.0.1:8445' -H 'Lem-Admin: 1' \
+    http://x/admin/api/v1/system)" || { echo "in the group: $out"; return 1; }
+  [[ "$(tail -n 1 <<<"$out")" =~ ^200\ application/json ]] || { echo "system: $(tail -n 1 <<<"$out")"; return 1; }
+  sed '$d' <<<"$out" | docker run --rm -i --network none "$(image_of tools)" jq -e 'type == "object"' >/dev/null ||
+    { echo "system: not a JSON object"; return 1; }
+  out="$(admin_curl "4242:$ADMIN_GID" -sS -o /dev/null -w '%{http_code}' -H 'Host: evil.test:8445' -H 'Lem-Admin: 1' \
+    http://x/admin/api/v1/system)" || { echo "Host evil.test: $out"; return 1; }
+  [ "$out" = 421 ] || { echo "Host evil.test:8445 answered $out, not 421"; return 1; }
+}
+if c_admin_api >>"$OUT/plants.log" 2>&1; then row "admin: the API over the socket" "in the group: system 200 JSON; Host evil 421" "-" "pass"
+else fail "the admin API over the socket"; row "admin: the API over the socket" "in the group: system 200 JSON; Host evil 421" "-" "FAIL"; fi
+# The public name: nginx answers /admin itself (ADR-0012 §2.4), so no
+# lem-control answer (application/problem+json, or the dashboard) is seen.
+c_admin_public() {
+  local path got
+  for path in /admin /admin/ /admin/api/v1/system; do
+    got="$(tb curl -sS -o /dev/null -w '%{http_code} %{content_type}' --cacert /certs/ca.crt "https://app.lem.test$path")"
+    [[ "$got" =~ ^404\ text/html ]] || { echo "https://app.lem.test$path: $got"; return 1; }
+  done
+}
+p_adminloc() { nginx_plant '/^    location = \/admin {$/,+5d' templates/lem.conf.template; }
+plant "admin: not on the public name" "/admin, /admin/, /admin/api/v1/system: nginx 404" "the template without the /admin locations" p_adminloc nginx_restore c_admin_public
 
 # ---- secrets plants ---------------------------------------------------------------------------------
 c_secrets() { [ -z "$(scan_secrets "${IMAGES_DEPLOYED[@]}" "${PLANTED_IMAGE:-}")" ]; }

@@ -169,6 +169,16 @@ server {
     location /__lem/ {
         include /etc/lem-nginx/lem-proxy.inc;
     }
+    # The admin dashboard is served only on lem-control's admin socket
+    # (ADR-0012 §2.4): its paths end here, never reaching lem-control from
+    # the public name (which answers 404 to them too). ^~ keeps a regex
+    # location from taking them.
+    location = /admin {
+        return 404;
+    }
+    location ^~ /admin/ {
+        return 404;
+    }
     location / {
         limit_req zone=lem_static burst=600 nodelay;
         include /etc/lem-nginx/lem-proxy.inc;

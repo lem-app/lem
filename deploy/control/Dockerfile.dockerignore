@@ -12,5 +12,6 @@ internal/deploytest
 !web/dashboard/
 web/dashboard/node_modules
 web/dashboard/dist
+web/dashboard/dist-admin
 !LICENSE
 !THIRD_PARTY_NOTICES.md

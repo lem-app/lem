@@ -47,7 +47,7 @@ COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-RUN pnpm exec vite build
+RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 FROM ${GO_IMAGE} AS release
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends minisign >/dev/null \
@@ -58,6 +58,7 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . ./
 COPY --from=dashboard /src/web/dashboard/dist /w/dashboard
+COPY --from=dashboard /src/web/dashboard/dist-admin /w/admin
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     mkdir -p /k /out/good /out/other-key; \
     minisign -G -W -p /k/test.pub -s /k/test.key >/dev/null; \
@@ -83,7 +84,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
       sed -i '/^# ---- 6\. the control plane/,/^# ---- 7\./ s/amd64/'"$host"'/g' /w/pkg/scripts/release/package.sh; \
       grep -q "lem-control_\${V}_linux_$host.tar.gz" /w/pkg/scripts/release/package.sh; \
     fi; \
-    GOFLAGS=-mod=vendor GOPROXY=off bash /w/pkg/scripts/release/package.sh /w/pkg /out/good 0.1.0 "$commit" 2025-11-29 "$epoch" /w/dashboard >/w/package.log 2>&1 \
+    GOFLAGS=-mod=vendor GOPROXY=off bash /w/pkg/scripts/release/package.sh /w/pkg /out/good 0.1.0 "$commit" 2025-11-29 "$epoch" /w/dashboard /w/admin >/w/package.log 2>&1 \
       || { cat /w/package.log >&2; exit 1; }; \
     rm -f /out/good/SHA256SUMS; \
     minisign -S -s /k/test.key -m /out/good/lem-release.txt -t 'lem-release v2 0.1.0' >/dev/null; \

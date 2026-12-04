@@ -37,7 +37,17 @@ case "${1:-}" in
       if [ -z "$issuers" ]; then issuers="$one"; else issuers="$issuers,
 $one"; fi
     done
-    LEM_ISSUERS="$issuers" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
+    # The admin dashboard (ADR-0012): its own line after runtime_dir when
+    # on; nothing at all when off, so an existing control.json renders
+    # byte for byte as before (lem-up restarts lem-control only on a change).
+    admin=""
+    if [ "$LEM_ADMIN_DASHBOARD" = on ]; then
+      budget=""
+      [ -z "$LEM_ADMIN_RELAY_BUDGET" ] || budget=", \"relay_budget\": \"$LEM_ADMIN_RELAY_BUDGET\""
+      admin="
+  \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
+    fi
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)
     [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"

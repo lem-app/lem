@@ -17,6 +17,7 @@ internal/deploytest
 !web/dashboard/
 web/dashboard/node_modules
 web/dashboard/dist
+web/dashboard/dist-admin
 !deploy/bin/lem-build-image
 !deploy/pins.env
 !deploy/control/Dockerfile.release

@@ -77,14 +77,15 @@ PRODID=7203A5CFE7822481
 PINKEY="$SRC/scripts/release/pin-key.sh"
 EPOCH=1764374400 # 2025-11-29
 DATE=2025-11-29
-mkdir -p "$T/dash"
+mkdir -p "$T/dash" "$T/admin"
 echo '<!doctype html><title>dashboard stand-in</title>' >"$T/dash/index.html"
+echo '<!doctype html><title>admin stand-in</title>' >"$T/admin/admin.html"
 
 # ---- R-08: reproducible ------------------------------------------------------------
 pkg() { # SRC-COPY OUT COMMIT
   rm -rf "$1" "$2"
   mkdir -p "$(dirname "$1")" && cp -a "$SRC" "$1" && mkdir "$2" &&
-    bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$3" "$DATE" "$EPOCH" "$T/dash" >"$2.log" 2>&1
+    bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$3" "$DATE" "$EPOCH" "$T/dash" "$T/admin" >"$2.log" 2>&1
 }
 echo "==> R-08: building 0.1.0 twice"
 check "R-08: build A" pkg "$T/a/src" "$T/outA" "$COMMIT"
@@ -155,9 +156,10 @@ check "install.sh as built pins the production key $PRODID too" test "$(lem-rele
 check "SOURCE names the commit and the source asset" grep -qx "commit $COMMIT" "$T/x/SOURCE"
 check "the source asset unpacks to lem-0.1.0/ with vendor/ and no .git" bash -c '
   l=$(tar -tzf "$1"); ! grep -qv "^lem-0\.1\.0/" <<<"$l" && grep -q "^lem-0\.1\.0/vendor/modules\.txt$" <<<"$l" && ! grep -q "/\.git/" <<<"$l"' _ "$A/lem-0.1.0-src.tar.gz"
-check "the control-plane tarball: binary, dashboard, runtime without its tests, licences" bash -c '
+check "the control-plane tarball: binary, dashboard, admin pages, runtime without its tests, licences" bash -c '
   l=$(tar -tzf "$1"); p=lem-control_0.1.0_linux_amd64
   grep -qx "$p/lem-control" <<<"$l" && grep -qx "$p/share/dashboard/index.html" <<<"$l" &&
+  grep -qx "$p/share/admin/admin.html" <<<"$l" &&
   grep -qx "$p/share/runtime/lem-frame.js" <<<"$l" && ! grep -q "$p/share/runtime/test/" <<<"$l" &&
   grep -qx "$p/licenses/go" <<<"$l" && grep -qx "$p/LICENSE" <<<"$l"' _ "$A/lem-control_0.1.0_linux_amd64.tar.gz"
 check "manifest: unsigned, lists every asset but itself, with the binary's format lines" bash -c '
@@ -186,6 +188,11 @@ refuses "pin-key.sh refuses a keys_production.go with two key sets" "pinnedKeys 
   rm -rf "$1/pkt" && mkdir -p "$1/pkt/internal/release" && cp "$2/install.sh" "$1/pkt/" &&
   { cat "$2/internal/release/keys_production.go"; grep "^var pinnedKeys" "$2/internal/release/keys_production.go"; } >"$1/pkt/internal/release/keys_production.go" &&
   bash "$3" tree "$1/pkt" "$4"' _ "$T" "$SRC" "$PINKEY" "$TKA"
+# ADMIN_DIST (ADR-0012 §4) is checked before anything is built.
+refuses "package.sh refuses ADMIN_DIST without admin.html" "holds no built admin pages (admin.html)" bash -c '
+  mkdir -p "$1/outA8" && bash "$2/scripts/release/package.sh" "$2" "$1/outA8" 0.1.0 "$3" 2025-11-29 1 "$1/dash" "$1/dash"' _ "$T" "$SRC" "$COMMIT"
+refuses "package.sh refuses ADMIN_DIST without DASHBOARD_DIST" "ADMIN_DIST needs DASHBOARD_DIST" bash -c '
+  mkdir -p "$1/outA9" && bash "$2/scripts/release/package.sh" "$2" "$1/outA9" 0.1.0 "$3" 2025-11-29 1 "" "$1/admin"' _ "$T" "$SRC" "$COMMIT"
 check "package.sh refuses any build tag but lem_testkeys" bash -c '
   mkdir -p "$1/outT" && ! LEM_BUILD_TAGS=netgo bash "$2/scripts/release/package.sh" "$2" "$1/outT" 0.1.0 "$3" 2025-11-29 1 >/dev/null 2>&1' _ "$T" "$SRC" "$COMMIT"
 check "package.sh refuses to run without the builder image's marker" bash -c '
