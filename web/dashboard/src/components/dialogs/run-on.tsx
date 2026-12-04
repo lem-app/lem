@@ -17,7 +17,7 @@
 // app dialogs. Only an online machine can take one: offline ones are listed,
 // but cannot be chosen.
 
-import { Plus, ServerOff } from 'lucide-react';
+import { PlusIcon, WifiSlashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { MachineSummary } from '@/api/types';
 import { Button } from '@/components/ui/button';
@@ -90,7 +90,7 @@ export function RunOnUnavailable({ runOn, onLeave }: { runOn: RunOn; onLeave: ()
       </Alert>
     );
   return (
-    <Alert icon={ServerOff}>
+    <Alert icon={WifiSlashIcon}>
       <p className="font-medium">No machine is online.</p>
       <p className="mt-1">
         {runOn.machines.length === 0
@@ -105,7 +105,7 @@ export function RunOnUnavailable({ runOn, onLeave }: { runOn: RunOn; onLeave: ()
           navigate('/enroll');
         }}
       >
-        <Plus aria-hidden="true" />
+        <PlusIcon aria-hidden="true" />
         Connect a machine
       </Button>
     </Alert>

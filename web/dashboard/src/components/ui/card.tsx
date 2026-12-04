@@ -17,7 +17,7 @@
 // (new-york style), in Lem's brand tokens (index.css).
 
 import { cva, type VariantProps } from 'class-variance-authority';
-import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { CheckCircleIcon, InfoIcon, WarningCircleIcon, WarningIcon, type Icon } from '@phosphor-icons/react';
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -109,11 +109,11 @@ const alertStyle: Record<AlertVariant, string> = {
   success: 'border-green-200 bg-green-50 text-green-950 [&_svg]:text-green-700',
 };
 
-const alertIcon: Record<AlertVariant, LucideIcon> = {
-  default: Info,
-  destructive: CircleAlert,
-  warning: TriangleAlert,
-  success: CircleCheck,
+const alertIcon: Record<AlertVariant, Icon> = {
+  default: InfoIcon,
+  destructive: WarningCircleIcon,
+  warning: WarningIcon,
+  success: CheckCircleIcon,
 };
 
 /**
@@ -127,7 +127,7 @@ export function Alert({
   icon,
   children,
   ...props
-}: ComponentProps<'div'> & { variant?: AlertVariant; icon?: LucideIcon | null }) {
+}: ComponentProps<'div'> & { variant?: AlertVariant; icon?: Icon | null }) {
   const Icon = icon === undefined ? alertIcon[variant] : icon;
   return (
     <div

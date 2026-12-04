@@ -15,7 +15,13 @@
 
 /** Create: what to make. Each choice leads to its own dialog, or the enroll page. */
 
-import { AppWindow, ChevronRight, Server, SquareTerminal, type LucideIcon } from 'lucide-react';
+import {
+  AppWindowIcon,
+  CaretRightIcon,
+  HardDrivesIcon,
+  TerminalWindowIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { navigate } from '@/lib/router';
 import { useDialogs, type DialogProps } from './controller';
@@ -26,7 +32,7 @@ function Choice({
   hint,
   onClick,
 }: {
-  icon: LucideIcon;
+  icon: Icon;
   title: string;
   hint: string;
   onClick: () => void;
@@ -47,7 +53,7 @@ function Choice({
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">{hint}</span>
       </span>
-      <ChevronRight
+      <CaretRightIcon
         className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
         aria-hidden="true"
       />
@@ -65,19 +71,19 @@ export function CreateDialog({ close }: DialogProps<'create'>) {
       </DialogHeader>
       <DialogBody className="gap-2 pb-5">
         <Choice
-          icon={SquareTerminal}
+          icon={TerminalWindowIcon}
           title="New terminal"
           hint="A shell on one of your machines that keeps running when you close it."
           onClick={() => dialogs.open({ kind: 'terminal' })}
         />
         <Choice
-          icon={AppWindow}
+          icon={AppWindowIcon}
           title="Connect an app"
           hint="A web app already running on one of your machines."
           onClick={() => dialogs.open({ kind: 'app' })}
         />
         <Choice
-          icon={Server}
+          icon={HardDrivesIcon}
           title="Connect a machine"
           hint="Install Lem Engine on a Linux machine or a Mac."
           onClick={() => {

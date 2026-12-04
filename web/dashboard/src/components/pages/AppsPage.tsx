@@ -15,7 +15,7 @@
 
 /** Apps (/apps): every app on every active machine. */
 
-import { Plus } from 'lucide-react';
+import { PlusIcon } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ export function AppsPage() {
         description="Web apps on your machines, each opened on its own isolated origin."
         actions={
           <Button onClick={() => dialogs.open({ kind: 'app' })}>
-            <Plus aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             Connect app
           </Button>
         }

@@ -21,16 +21,16 @@
  */
 
 import {
-  AppWindow,
-  Columns2,
-  PanelLeft,
-  Plus,
-  Rows2,
-  Square,
-  SquareTerminal,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+  AppWindowIcon,
+  PlusIcon,
+  SidebarSimpleIcon,
+  SquareIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
+  TerminalWindowIcon,
+  XIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { useEffect, useRef } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -39,7 +39,8 @@ import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
 
-export const kindIcon = (tab: Tab): LucideIcon => (tab.ref.kind === 'terminal' ? SquareTerminal : AppWindow);
+export const kindIcon = (tab: Tab): Icon =>
+  tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
 
 function TabButton({
   tab,
@@ -97,13 +98,17 @@ function TabButton({
         className="mr-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClose}
       >
-        <X className="size-3.5" aria-hidden="true" />
+        <XIcon className="size-3.5" aria-hidden="true" />
       </button>
     </div>
   );
 }
 
-const LAYOUT_ICON: Record<Layout, LucideIcon> = { single: Square, split: Columns2, stack: Rows2 };
+const LAYOUT_ICON: Record<Layout, Icon> = {
+  single: SquareIcon,
+  split: SquareSplitHorizontalIcon,
+  stack: SquareSplitVerticalIcon,
+};
 /** A layout's name, as the layout button says it. */
 export const LAYOUT_NAME: Record<Layout, string> = {
   single: 'one pane',
@@ -185,7 +190,7 @@ export function TabStrip({
           title="Add a terminal or app to this workspace"
           onClick={() => dialogs.open({ kind: 'add' })}
         >
-          <Plus aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
         </Button>
       </div>
       <Button
@@ -197,7 +202,7 @@ export function TabStrip({
         title={rail ? 'Hide the resources list' : 'Show the resources list'}
         onClick={onRail}
       >
-        <PanelLeft aria-hidden="true" />
+        <SidebarSimpleIcon aria-hidden="true" />
         <span className="max-lg:hidden">Resources</span>
       </Button>
       {tabs.length > 0 && (

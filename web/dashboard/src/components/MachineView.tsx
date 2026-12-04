@@ -23,15 +23,15 @@
  */
 
 import {
-  ArrowLeft,
-  CircleArrowUp,
-  LoaderCircle,
-  Pencil,
-  Plus,
-  RefreshCw,
-  ServerOff,
-  Trash2,
-} from 'lucide-react';
+  ArrowCircleUpIcon,
+  ArrowLeftIcon,
+  ArrowsClockwiseIcon,
+  CircleNotchIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  ProhibitIcon,
+  TrashIcon,
+} from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AppItem, InventoryItem, TerminalItem } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -109,9 +109,9 @@ function RemoveMachineDialog({
         </Button>
         <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
           {busy ? (
-            <LoaderCircle className="animate-spin" aria-hidden="true" />
+            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
           ) : (
-            <Trash2 aria-hidden="true" />
+            <TrashIcon aria-hidden="true" />
           )}
           {busy ? 'Removing…' : `Remove ${alias}`}
         </Button>
@@ -139,7 +139,7 @@ function EngineUpdate({
   way: EngineUpdateWay;
 }) {
   return (
-    <Alert icon={CircleArrowUp} role="region" aria-label="Engine update">
+    <Alert icon={ArrowCircleUpIcon} role="region" aria-label="Engine update">
       <p className="font-medium">Update available: Lem Engine {to}</p>
       {way.by === 'lem-update' ? (
         <>
@@ -217,7 +217,7 @@ export function MachineView({ machineId }: { machineId: string }) {
     <div className="flex flex-col gap-6">
       {waiting > 0 && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
           Waiting for sign-out clean-up in this browser to finish before opening…
         </p>
       )}
@@ -230,7 +230,7 @@ export function MachineView({ machineId }: { machineId: string }) {
             navigate('/machines');
           }}
         >
-          <ArrowLeft className="size-4" aria-hidden="true" />
+          <ArrowLeftIcon className="size-4" aria-hidden="true" />
           Machines
         </a>
         <PageHeader
@@ -251,7 +251,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                   size="sm"
                   onClick={() => dialogs.open({ kind: 'rename-machine', machineId })}
                 >
-                  <Pencil aria-hidden="true" />
+                  <PencilSimpleIcon aria-hidden="true" />
                   Rename
                 </Button>
               )}
@@ -263,7 +263,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                   void inv.reload();
                 }}
               >
-                <RefreshCw aria-hidden="true" />
+                <ArrowsClockwiseIcon aria-hidden="true" />
                 Refresh
               </Button>
             </>
@@ -271,7 +271,7 @@ export function MachineView({ machineId }: { machineId: string }) {
         />
       </div>
       {revoked && (
-        <Alert icon={ServerOff}>
+        <Alert icon={ProhibitIcon}>
           This machine was removed. Its engine stopped, and it can only come back by enrolling again.
         </Alert>
       )}
@@ -279,7 +279,7 @@ export function MachineView({ machineId }: { machineId: string }) {
       {update !== null && <EngineUpdate alias={alias} from={update.from} to={update.to} way={update.way} />}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
           Refreshing the list…
         </p>
       )}
@@ -309,7 +309,7 @@ export function MachineView({ machineId }: { machineId: string }) {
             count={apps.length}
             action={
               <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'app', machineId })}>
-                <Plus aria-hidden="true" />
+                <PlusIcon aria-hidden="true" />
                 Connect app
               </Button>
             }
@@ -329,7 +329,7 @@ export function MachineView({ machineId }: { machineId: string }) {
                 variant="outline"
                 onClick={() => dialogs.open({ kind: 'terminal', machineId })}
               >
-                <Plus aria-hidden="true" />
+                <PlusIcon aria-hidden="true" />
                 New terminal
               </Button>
             }
@@ -368,7 +368,7 @@ export function MachineView({ machineId }: { machineId: string }) {
               className="self-start sm:self-auto"
               onClick={() => setRemoving(true)}
             >
-              <Trash2 aria-hidden="true" />
+              <TrashIcon aria-hidden="true" />
               Remove machine
             </Button>
           </section>

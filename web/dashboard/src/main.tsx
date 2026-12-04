@@ -16,8 +16,13 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { readConfig } from './lib/config';
+import { IconDefaults } from './lib/icons';
 import './index.css';
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
-createRoot(root).render(<App cfg={readConfig()} />);
+createRoot(root).render(
+  <IconDefaults>
+    <App cfg={readConfig()} />
+  </IconDefaults>,
+);

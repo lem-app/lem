@@ -21,20 +21,20 @@
  */
 
 import {
-  Ellipsis,
-  Info,
-  LoaderCircle,
-  Maximize2,
-  Minimize2,
-  Pencil,
-  Plus,
-  RotateCw,
-  ServerOff,
-  ShieldAlert,
-  Square,
-  Unplug,
-  type LucideIcon,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowsInSimpleIcon,
+  ArrowsOutSimpleIcon,
+  CircleNotchIcon,
+  DotsThreeIcon,
+  HourglassIcon,
+  InfoIcon,
+  PencilSimpleIcon,
+  PlugsIcon,
+  PlusIcon,
+  ShieldWarningIcon,
+  WifiSlashIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -136,7 +136,7 @@ export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void
           disabled={beside.disabled}
           onClick={beside.run}
         >
-          <Plus aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
         </Button>
         <Button
           size="xs"
@@ -145,7 +145,7 @@ export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void
           aria-label={`Full screen: ${label}`}
           title="Full screen: this pane fills the screen. Exit with the button at its top right."
         >
-          <Maximize2 aria-hidden="true" />
+          <ArrowsOutSimpleIcon aria-hidden="true" />
           <span className="max-sm:hidden">Full screen</span>
         </Button>
         <MenuButton
@@ -157,17 +157,17 @@ export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void
           items={[
             {
               label: 'Rename…',
-              icon: <Pencil aria-hidden="true" />,
+              icon: <PencilSimpleIcon aria-hidden="true" />,
               onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
             },
             {
               label: 'Details',
-              icon: <Info aria-hidden="true" />,
+              icon: <InfoIcon aria-hidden="true" />,
               onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
             },
           ]}
         >
-          <Ellipsis aria-hidden="true" />
+          <DotsThreeIcon aria-hidden="true" />
         </MenuButton>
       </span>
     </div>
@@ -201,13 +201,13 @@ export function PaneFocus({
   );
 }
 
-const STATE_ICON: Partial<Record<TabStatus, LucideIcon>> = {
-  failed: Unplug,
-  closed: Unplug,
-  identity_failed: ShieldAlert,
-  limited: Square,
-  stale: RotateCw,
-  offline: ServerOff,
+const STATE_ICON: Partial<Record<TabStatus, Icon>> = {
+  failed: PlugsIcon,
+  closed: PlugsIcon,
+  identity_failed: ShieldWarningIcon,
+  limited: HourglassIcon,
+  stale: ArrowClockwiseIcon,
+  offline: WifiSlashIcon,
 };
 
 /** Over a pane: what it waits for, as a pill over the frame, and what can
@@ -219,7 +219,7 @@ function Waiting({ at, children, action }: { at: string; children: string; actio
         role="status"
         className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
       >
-        <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+        <CircleNotchIcon className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
         {children}
       </p>
       {action !== undefined && <div className="pointer-events-auto">{action}</div>}
@@ -236,7 +236,7 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
     <Button size="sm" variant="outline" onClick={() => void inv.reload()}>
-      <RotateCw aria-hidden="true" />
+      <ArrowClockwiseIcon aria-hidden="true" />
       Check again
     </Button>
   );
@@ -250,7 +250,7 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
       </Waiting>
     );
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
-  const Icon = STATE_ICON[s.status] ?? Unplug;
+  const Icon = STATE_ICON[s.status] ?? PlugsIcon;
   const conn = tab.conn;
   return (
     <div
@@ -266,7 +266,7 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
             tone(s) === 'grey' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
           )}
         >
-          <Icon className="size-5" />
+          <Icon className="size-5" weight="regular" />
         </span>
         <div className="flex flex-col gap-1">
           <p className="font-medium">{statusLabel(s)}</p>
@@ -282,13 +282,13 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           again
         ) : s.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
-            <RotateCw aria-hidden="true" />
+            <ArrowClockwiseIcon aria-hidden="true" />
             Reload page
           </Button>
         ) : (
           s.status !== 'identity_failed' && (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
-              <RotateCw aria-hidden="true" />
+              <ArrowClockwiseIcon aria-hidden="true" />
               Try again
             </Button>
           )
@@ -335,7 +335,7 @@ export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
         onClick={onExit}
         data-testid="exit-full"
       >
-        <Minimize2 aria-hidden="true" />
+        <ArrowsInSimpleIcon aria-hidden="true" />
       </Button>
     </div>
   );

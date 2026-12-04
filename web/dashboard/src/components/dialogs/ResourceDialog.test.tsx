@@ -140,7 +140,10 @@ describe('a terminal', () => {
     expect(await within(dialog).findByText('The machine is busy.')).toBeTruthy();
     expect(within(dialog).queryByRole('alertdialog')).toBeNull();
     expect(screen.getByRole('dialog', { name: 'shell' })).toBe(dialog);
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Stop terminal' }));
+    // Focus moves in an effect, which may run after the text shows.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Stop terminal' })),
+    );
   });
 
   it('says so when it is no longer on the machine', async () => {

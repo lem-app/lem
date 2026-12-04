@@ -29,7 +29,7 @@
  * but not once removed.
  */
 
-import { LoaderCircle } from 'lucide-react';
+import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
 import { resourceRename } from '@/api/operations';
@@ -160,7 +160,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
             Cancel
           </Button>
           <Button type="submit" disabled={!canSave}>
-            {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </DialogFooter>

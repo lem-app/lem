@@ -25,7 +25,7 @@
  * Activating one opens it in the workspace, or shows its tab.
  */
 
-import { AppWindow, SquareTerminal } from 'lucide-react';
+import { AppWindowIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import { useMemo, useSyncExternalStore } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -111,7 +111,7 @@ function ResourceItem({
   onOpen: (machine: MachineSummary, item: InventoryItem) => void;
 }) {
   const terminal = item.ref.kind === 'terminal';
-  const Icon = terminal ? SquareTerminal : AppWindow;
+  const Icon = terminal ? TerminalWindowIcon : AppWindowIcon;
   const status = resourceStatus(machine, item);
   return (
     <li>

@@ -23,19 +23,19 @@
  */
 
 import {
-  AppWindow,
-  ChevronRight,
-  House,
-  LogOut,
-  PanelsTopLeft,
-  Plus,
-  Search,
-  Server,
-  Settings,
-  ShieldAlert,
-  SquareTerminal,
-  type LucideIcon,
-} from 'lucide-react';
+  AppWindowIcon,
+  CaretRightIcon,
+  GearSixIcon,
+  HardDrivesIcon,
+  HouseIcon,
+  LayoutIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  ShieldWarningIcon,
+  SignOutIcon,
+  TerminalWindowIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
 import { LemLogo } from '@/components/brand';
@@ -79,7 +79,7 @@ function Breadcrumb({ route }: { route: Route }) {
           <Fragment key={i}>
             {i > 0 && (
               <li aria-hidden="true" className="text-muted-foreground">
-                <ChevronRight className="size-3.5" />
+                <CaretRightIcon className="size-3.5" />
               </li>
             )}
             <li className="min-w-0 truncate">
@@ -119,7 +119,7 @@ function revealCurrent(strip: HTMLElement): void {
 }
 
 function MobileNav({ route, open }: { route: Route; open: number }) {
-  const item = (path: string, current: boolean, icon: LucideIcon, label: ReactNode) => (
+  const item = (path: string, current: boolean, icon: Icon, label: ReactNode) => (
     <NavLink variant="strip" path={path} current={current} icon={icon}>
       {label}
     </NavLink>
@@ -143,13 +143,13 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
       className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden"
       aria-label="Main"
     >
-      {item('/', route.name === 'home', House, 'Home')}
-      {item('/apps', route.name === 'apps', AppWindow, 'Apps')}
-      {item('/terminals', route.name === 'terminals', SquareTerminal, 'Terminals')}
+      {item('/', route.name === 'home', HouseIcon, 'Home')}
+      {item('/apps', route.name === 'apps', AppWindowIcon, 'Apps')}
+      {item('/terminals', route.name === 'terminals', TerminalWindowIcon, 'Terminals')}
       {item(
         '/workspace',
         route.name === 'workspace',
-        PanelsTopLeft,
+        LayoutIcon,
         <>
           Workspace
           <OpenCount n={open} />
@@ -158,10 +158,10 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
       {item(
         '/machines',
         route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
-        Server,
+        HardDrivesIcon,
         'Machines',
       )}
-      {item('/settings', route.name === 'settings', Settings, 'Settings')}
+      {item('/settings', route.name === 'settings', GearSixIcon, 'Settings')}
     </nav>
   );
 }
@@ -200,14 +200,14 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
             aria-keyshortcuts="Meta+K Control+K"
             onClick={() => dialogs.open({ kind: 'search' })}
           >
-            <Search aria-hidden="true" />
+            <MagnifyingGlassIcon aria-hidden="true" />
             <span className="max-md:sr-only">Search</span>
             <Kbd aria-hidden="true" className="ml-auto max-md:hidden">
               {modShortcut('K')}
             </Kbd>
           </Button>
           <Button size="sm" onClick={() => dialogs.open({ kind: 'create' })}>
-            <Plus aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             Create
           </Button>
           <Button
@@ -218,7 +218,7 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
             title={activity}
             onClick={() => dialogs.open({ kind: 'activity' })}
           >
-            <ShieldAlert aria-hidden="true" />
+            <ShieldWarningIcon aria-hidden="true" />
             {fresh && (
               <span
                 aria-hidden="true"
@@ -227,7 +227,7 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
             )}
           </Button>
           <Button variant="ghost" size="icon-sm" className="md:hidden" title="Sign out" onClick={lem.signOut}>
-            <LogOut aria-hidden="true" />
+            <SignOutIcon aria-hidden="true" />
             <span className="sr-only">Sign out</span>
           </Button>
         </div>

@@ -35,7 +35,7 @@
  */
 
 import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
-import { LoaderCircle, ShieldAlert } from 'lucide-react';
+import { CircleNotchIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import type { MachineNotice } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
@@ -110,7 +110,7 @@ export function MachineNotices() {
   return (
     <Alert
       variant="warning"
-      icon={ShieldAlert}
+      icon={ShieldWarningIcon}
       className="mb-4 py-2"
       data-testid="machine-notices"
       aria-label="Recent machine changes"
@@ -125,7 +125,7 @@ export function MachineNotices() {
             Review
           </Button>
           <Button size="xs" variant="ghost" disabled={busy} onClick={onDismiss}>
-            {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
             Dismiss
           </Button>
         </div>

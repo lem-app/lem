@@ -20,7 +20,7 @@
  * dialog closes when its tab does.
  */
 
-import { RotateCw } from 'lucide-react';
+import { ArrowClockwiseIcon } from '@phosphor-icons/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Transport } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -117,7 +117,7 @@ function Details({ tab, close }: { tab: Tab; close: () => void }) {
           disabled={spent}
           title={`Connect again (${s.reconnectsLeft} left for now)`}
         >
-          <RotateCw aria-hidden="true" />
+          <ArrowClockwiseIcon aria-hidden="true" />
           Reconnect ({s.reconnectsLeft})
         </Button>
       </DialogFooter>

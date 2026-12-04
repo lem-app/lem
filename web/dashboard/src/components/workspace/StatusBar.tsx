@@ -17,7 +17,7 @@
  * connection dialog), that closing a tab stops nothing, and, quietly, when
  * the workspace could not be saved to the control plane. */
 
-import { CloudOff } from 'lucide-react';
+import { CloudSlashIcon } from '@phosphor-icons/react';
 
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -70,7 +70,7 @@ export function StatusBar({
           data-testid="workspace-unsaved"
           title="Your workspace could not be saved to Lem, so other devices do not have these changes yet. Lem keeps trying."
         >
-          <CloudOff className="size-3.5" aria-hidden="true" />
+          <CloudSlashIcon className="size-3.5" aria-hidden="true" />
           Not saved
         </span>
       )}

@@ -20,7 +20,7 @@
  * every page (hidden off it), so its frames never reload.
  */
 
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeftIcon } from '@phosphor-icons/react';
 import { useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
@@ -53,7 +53,7 @@ function NotFound() {
       </CardHeader>
       <CardContent className="flex justify-center p-8 pt-4">
         <Button variant="outline" onClick={() => navigate('/')}>
-          <ArrowLeft aria-hidden="true" />
+          <ArrowLeftIcon aria-hidden="true" />
           Back to home
         </Button>
       </CardContent>

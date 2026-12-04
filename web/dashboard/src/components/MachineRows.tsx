@@ -21,7 +21,7 @@
  * version ("Update available" when it is behind the latest release).
  */
 
-import { ChevronRight, Server, ServerOff } from 'lucide-react';
+import { CaretRightIcon, HardDrivesIcon, ProhibitIcon } from '@phosphor-icons/react';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
@@ -118,7 +118,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
                         : 'border-border bg-subtle text-muted-foreground',
                     )}
                   >
-                    {revoked ? <ServerOff className="size-4" /> : <Server className="size-4" />}
+                    {revoked ? <ProhibitIcon className="size-4" /> : <HardDrivesIcon className="size-4" />}
                   </span>
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className={cn('truncate font-medium', revoked && 'text-muted-foreground')}>
@@ -131,7 +131,7 @@ export function MachineRows({ machines, className }: { machines: MachineSummary[
                 <MachineStatus m={m} className="max-sm:hidden" />
                 <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-sm text-muted-foreground group-hover:text-foreground">
                   <span className="max-sm:sr-only">View</span>
-                  <ChevronRight
+                  <CaretRightIcon
                     className="size-4 transition-transform group-hover:translate-x-0.5"
                     aria-hidden="true"
                   />

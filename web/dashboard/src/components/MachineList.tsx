@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { Plus, RefreshCw } from 'lucide-react';
+import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { CommandBox, Eyebrow, MacNote, PageHeader } from '@/components/brand';
 import { MachineRows } from '@/components/MachineRows';
@@ -135,11 +135,11 @@ export function MachineList() {
               aria-label="Refresh"
               title="Refresh"
             >
-              <RefreshCw aria-hidden="true" />
+              <ArrowsClockwiseIcon aria-hidden="true" />
             </Button>
             {!empty && (
               <Button onClick={() => navigate('/enroll')}>
-                <Plus aria-hidden="true" />
+                <PlusIcon aria-hidden="true" />
                 Add machine
               </Button>
             )}
