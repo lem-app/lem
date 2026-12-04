@@ -490,6 +490,26 @@ in, mouse option off, measured on tmux 3.3a), with no engine involvement. The mo
 on, it would make a desktop drag tmux's selection (Shift-drag for the browser's) and the right-click
 tmux's menu.
 
+**History (tag 6, Lem's own; 2026-12-04).** A history view in the frame, scrolled locally (notes
+§S5). An engine that has it replies `{"scroll":true,"history":true}` to the terminal's SYN; the
+frame sends tag 6 only then, and otherwise uses tag 5 as above. Request `[6][op u8][snap u32]
+[from u32][lines u16]` (LE, exactly 12 bytes): open (snap 0, from 0), page (a snapshot's lines
+from `from` back, newest first) or close (no answer); lines 1 to 1000. Answer `[6][op][snap u32]
+[total u32][from u32][count u16][flags u8][text]`, at most 32768 bytes (one SWSP chunk), in request
+order; flags 1 alt (the pane is in its alternate screen: no history view, the frame uses tag 5),
+2 unavailable, 4 gone (no such snapshot now), 8 cut (older lines dropped). Open reads the session's
+active pane once, `capture-pane -p -e -J -S - ; display-message -p '#{alternate_on}'` with a fixed
+argv and the exact target, kept as that stream's snapshot (one per stream; a second open replaces
+it); pages are cut from it, each starting from the default rendition (the SGR state at its first
+line is prefixed), so a page renders alone. Bounds: the read keeps the last 4 MiB, at most 20000
+lines; 64 MiB of snapshots engine-wide (over it, unavailable); two reads at a time engine-wide; one
+per stream every 500 ms; four requests queued per stream, the rest dropped; a snapshot is freed on
+close, after 10 minutes unused, or when the stream ends. The tag is served only on a terminal
+stream attached under `terminal.attach` for that terminal, and the text is that pane's own history,
+which the viewer can already reach in tmux's copy mode. The frame keeps SGR only, drops every other
+escape and control character, and puts the text in as text. An engine without it (v0.1.4 and
+older) ignores the tag and never advertises it.
+
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 
 ### 4.2 App upstream resolution (ALPHA, `loopback`)

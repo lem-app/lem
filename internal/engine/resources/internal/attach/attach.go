@@ -38,6 +38,7 @@
 package attach
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -72,6 +73,8 @@ type Stream struct {
 	s *memStream
 	// scroll scrolls the terminal's history (SetScroll), or is nil.
 	scroll func(lines int)
+	// history reads the terminal's history (SetHistory), or is nil.
+	history func(ctx context.Context) (text []byte, alt, cut bool, err error)
 
 	closeOnce sync.Once
 }
@@ -128,6 +131,22 @@ func (st *Stream) Scroll(lines int) {
 		return
 	}
 	st.scroll(lines)
+}
+
+// SetHistory sets what History does: the provider's TerminalHistory for
+// this attachment's terminal. Called once, before the stream is handed out.
+func (st *Stream) SetHistory(f func(ctx context.Context) ([]byte, bool, bool, error)) { st.history = f }
+
+// HasHistory reports whether History can read anything.
+func (st *Stream) HasHistory() bool { return st.history != nil }
+
+// History reads a snapshot of the terminal's history and screen
+// (provider.TerminalHistory), while the attachment is open.
+func (st *Stream) History(ctx context.Context) ([]byte, bool, bool, error) {
+	if st.history == nil || st.s.isClosed() {
+		return nil, false, false, io.ErrClosedPipe
+	}
+	return st.history(ctx)
 }
 
 // Resize sets this attachment's PTY size.

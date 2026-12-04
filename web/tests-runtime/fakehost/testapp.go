@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 	"github.com/pion/turn/v4"
 )
 
@@ -158,11 +159,15 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // turns it on, on "lines" 200 numbered lines (scrollback to scroll), on
 // "ruler" a 120-column ruler and an 80-column box (screenshots), and on
 // "alt" the alternate screen with no mouse tracking, as tmux's attach client
-// shows a shell, and on "redraw" a line that the program draws over 1.5 s
-// later (other text in the same cells, as a full-screen program would). Every input is logged, so a terminal that answered a title
-// report would show it; a mouse report is logged and not echoed. A scroll
+// shows a shell (its pane's history is history.go's), on "fullscreen" a
+// full-screen program in that pane (no history: tag 5), on "more" two
+// lines of output, and on "redraw" a line that the program draws over 1.5 s
+// later (other text in the same cells, as a full-screen program would).
+// Every input is logged, so a terminal that answered a title report would
+// show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
+	s.historyWrote(id, text)
 	// In DATs of at most 16 KiB of output each, as the engine sends them
 	// (a frame drops one over the SWSP chunk size).
 	for off := 0; off < len(text) || off == 0; off += 16384 {
@@ -265,6 +270,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if payload[0] == 4 && len(payload) == 5 { // resize: cols u16 LE, rows u16 LE
 		logbook.add("resize", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"cols": int(payload[1]) | int(payload[2])<<8, "rows": int(payload[3]) | int(payload[4])<<8})
+		historyResized(st, int(payload[3])|int(payload[4])<<8)
+		return
+	}
+	if payload[0] == wire.TagHistory { // the history view (history.go)
+		s.historyRequest(id, st, payload)
 		return
 	}
 	if payload[0] == 5 && len(payload) == 3 { // scroll: lines i16 LE
@@ -316,6 +326,15 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			if later != "" {
 				time.AfterFunc(after, func() { s.termWrite(id, later) })
 			}
+			return
+		}
+		if cmd == "fullscreen" {
+			historyFullscreen(st)
+			s.termWrite(id, echo+"full screen\r\n$ ")
+			return
+		}
+		if cmd == "more" {
+			s.termWrite(id, echo+"more-output-1\r\nmore-output-2\r\n$ ")
 			return
 		}
 		if cmd == "redraw" {

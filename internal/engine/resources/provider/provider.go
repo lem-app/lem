@@ -105,6 +105,26 @@ type TerminalScroller interface {
 	Scroll(ctx context.Context, id string, lines int) error
 }
 
+// TerminalHistory is an optional TerminalProvider extension: a snapshot of
+// what a terminal's active pane holds, its history and its screen, for the
+// frame's history view (terminal stream tag 6, ADR-0004 §4.1.3). It only
+// reads: the pane, its mode and other viewers are untouched.
+type TerminalHistory interface {
+	History(ctx context.Context, id string) (History, error)
+}
+
+// History is one snapshot. Text is the lines, oldest first, each ended by
+// "\n", wrapped lines joined, with SGR sequences for colours and
+// attributes and nothing else (tmux's capture-pane -p -e -J). Alt: the
+// pane is in its alternate screen (a full-screen program), which has no
+// history, and Text is empty. Cut: older lines were dropped to keep the
+// snapshot within the provider's bound.
+type History struct {
+	Text []byte
+	Alt  bool
+	Cut  bool
+}
+
 // Target is a resolved upstream: always a literal address and port.
 type Target struct {
 	Addr netip.AddrPort

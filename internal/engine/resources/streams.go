@@ -63,6 +63,10 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		Resource: ref.ID, Action: string(act), Outcome: outcome})
 }
 
+// historyTimeout bounds one read of a terminal's history (one tmux call;
+// 10000 lines take tens of milliseconds).
+const historyTimeout = 3 * time.Second
+
 // scrollTimeout bounds one scroll of a terminal's history (one tmux call).
 const scrollTimeout = 2 * time.Second
 
@@ -113,6 +117,15 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 			ctx, cancel := context.WithTimeout(context.Background(), scrollTimeout)
 			defer cancel()
 			_ = sc.Scroll(ctx, id, lines)
+		})
+	}
+	if hp, ok := m.terminals.(provider.TerminalHistory); ok {
+		id := ref.ID
+		s.SetHistory(func(ctx context.Context) ([]byte, bool, bool, error) {
+			ctx, cancel := context.WithTimeout(ctx, historyTimeout)
+			defer cancel()
+			h, err := hp.History(ctx, id)
+			return h.Text, h.Alt, h.Cut, err
 		})
 	}
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })

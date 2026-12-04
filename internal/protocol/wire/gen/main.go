@@ -16,6 +16,7 @@
 // Command gen writes the wire contract's derived files:
 //
 //	protocol/vectors/wire/<channel>.json      golden examples, accept and reject
+//	protocol/vectors/wire/terminal-history.json  terminal DAT tag 6, accept and reject
 //	docs/protocol/messages.md                 the message catalogue
 //	internal/control/web/lem-wire-frame.js    the frame channel's contract, for frames
 //
@@ -32,6 +33,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -92,6 +94,11 @@ func generate() (map[string][]byte, error) {
 		"docs/protocol/messages.md":              wire.Catalogue(),
 		"internal/control/web/lem-wire-frame.js": frame,
 	}
+	hist, err := historyVectors()
+	if err != nil {
+		return nil, err
+	}
+	files["protocol/vectors/wire/terminal-history.json"] = hist
 	ex := examples()
 	for _, c := range wire.Contract().Channels {
 		var cases []Case
@@ -133,6 +140,128 @@ func generate() (map[string][]byte, error) {
 	}
 	return files, nil
 }
+
+// ---------------------------------------------------------------------------
+// Terminal DAT tag 6 (wire/termhistory.go)
+
+type histReq struct {
+	ID    string `json:"id"`
+	Hex   string `json:"hex"`
+	OK    bool   `json:"ok"`
+	Op    byte   `json:"op,omitempty"`
+	Snap  uint32 `json:"snap,omitempty"`
+	From  uint32 `json:"from,omitempty"`
+	Lines uint16 `json:"lines,omitempty"`
+}
+
+type histAns struct {
+	ID    string `json:"id"`
+	Hex   string `json:"hex"`
+	OK    bool   `json:"ok"`
+	Op    byte   `json:"op,omitempty"`
+	Snap  uint32 `json:"snap,omitempty"`
+	Total uint32 `json:"total,omitempty"`
+	From  uint32 `json:"from,omitempty"`
+	Count uint16 `json:"count,omitempty"`
+	Flags byte   `json:"flags,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+// historyVectors: every case is checked here against the Go decoder, so a
+// vector that disagrees with it stops the generator.
+func historyVectors() ([]byte, error) {
+	enc := wire.EncodeHistoryRequest
+	req := func(id string, r wire.HistoryRequest) histReq {
+		return histReq{ID: id, Hex: fmt.Sprintf("%x", enc(r)), OK: true, Op: r.Op, Snap: r.Snap, From: r.From, Lines: r.Lines}
+	}
+	bad := func(id string, b []byte) histReq { return histReq{ID: id, Hex: fmt.Sprintf("%x", b)} }
+	open := enc(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 200})
+	reqs := []histReq{
+		req("open", wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 200}),
+		req("page", wire.HistoryRequest{Op: wire.HistoryPage, Snap: 7, From: 200, Lines: 1000}),
+		req("page-from-0", wire.HistoryRequest{Op: wire.HistoryPage, Snap: 0xfffffffe, Lines: 1}),
+		req("close", wire.HistoryRequest{Op: wire.HistoryClose, Snap: 7}),
+		bad("short", open[:11]),
+		bad("long", append(append([]byte{}, open...), 0)),
+		bad("other-tag", append([]byte{5}, open[1:]...)),
+		bad("op-0", enc(wire.HistoryRequest{Op: 0, Lines: 1})),
+		bad("op-4", enc(wire.HistoryRequest{Op: 4, Snap: 1, Lines: 1})),
+		bad("open-with-snap", enc(wire.HistoryRequest{Op: wire.HistoryOpen, Snap: 1, Lines: 1})),
+		bad("open-with-from", enc(wire.HistoryRequest{Op: wire.HistoryOpen, From: 1, Lines: 1})),
+		bad("open-0-lines", enc(wire.HistoryRequest{Op: wire.HistoryOpen})),
+		bad("open-too-many", enc(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: wire.MaxHistoryPage + 1})),
+		bad("page-no-snap", enc(wire.HistoryRequest{Op: wire.HistoryPage, Lines: 1})),
+		bad("page-0-lines", enc(wire.HistoryRequest{Op: wire.HistoryPage, Snap: 1})),
+		bad("close-with-lines", enc(wire.HistoryRequest{Op: wire.HistoryClose, Snap: 1, Lines: 1})),
+		bad("close-no-snap", enc(wire.HistoryRequest{Op: wire.HistoryClose})),
+	}
+	for _, c := range reqs {
+		b, _ := hexBytes(c.Hex)
+		if _, err := wire.DecodeHistoryRequest(b); (err == nil) != c.OK {
+			return nil, fmt.Errorf("history request %s: ok %v, decoder %v", c.ID, c.OK, err)
+		}
+	}
+	ans := func(id string, a wire.HistoryAnswer) histAns {
+		return histAns{ID: id, Hex: fmt.Sprintf("%x", wire.EncodeHistoryAnswer(a)), OK: true, Op: a.Op, Snap: a.Snap,
+			Total: a.Total, From: a.From, Count: a.Count, Flags: a.Flags, Text: string(a.Text)}
+	}
+	badA := func(id string, a wire.HistoryAnswer) histAns {
+		return histAns{ID: id, Hex: fmt.Sprintf("%x", wire.EncodeHistoryAnswer(a))}
+	}
+	text := []byte("\x1b[0;1;38;5;208mone\x1b[0m\n\nthree \xe4\xb8\xad\n")
+	page := wire.HistoryAnswer{Op: wire.HistoryPage, Snap: 7, Total: 500, From: 200, Count: 3, Text: text}
+	with := func(f func(a *wire.HistoryAnswer)) wire.HistoryAnswer {
+		a := page
+		f(&a)
+		return a
+	}
+	answers := []histAns{
+		ans("open", wire.HistoryAnswer{Op: wire.HistoryOpen, Snap: 7, Total: 500, Count: 3, Text: text}),
+		ans("page", page),
+		ans("start-of-history", with(func(a *wire.HistoryAnswer) { a.From = 497 })),
+		ans("cut", with(func(a *wire.HistoryAnswer) { a.Flags = wire.HistoryCut })),
+		ans("empty-history", wire.HistoryAnswer{Op: wire.HistoryOpen, Snap: 1}),
+		ans("alt", wire.HistoryAnswer{Op: wire.HistoryOpen, Flags: wire.HistoryAlt}),
+		ans("unavailable", wire.HistoryAnswer{Op: wire.HistoryOpen, Flags: wire.HistoryUnavailable}),
+		ans("gone", wire.HistoryAnswer{Op: wire.HistoryPage, Flags: wire.HistoryGone}),
+		badA("op-close", with(func(a *wire.HistoryAnswer) { a.Op = wire.HistoryClose })),
+		badA("unknown-flag", with(func(a *wire.HistoryAnswer) { a.Flags = 16 })),
+		badA("past-total", with(func(a *wire.HistoryAnswer) { a.From = 498 })),
+		badA("count-more-than-lines", with(func(a *wire.HistoryAnswer) { a.Count = 4 })),
+		badA("count-fewer-than-lines", with(func(a *wire.HistoryAnswer) { a.Count = 2 })),
+		badA("unended-line", with(func(a *wire.HistoryAnswer) { a.Text = append(append([]byte{}, text...), 'x') })),
+		badA("no-snap", with(func(a *wire.HistoryAnswer) { a.Snap = 0 })),
+		badA("alt-with-lines", with(func(a *wire.HistoryAnswer) { a.Flags = wire.HistoryAlt })),
+		badA("gone-with-snap", wire.HistoryAnswer{Op: wire.HistoryPage, Snap: 7, Flags: wire.HistoryGone}),
+		{ID: "short", Hex: fmt.Sprintf("%x", wire.EncodeHistoryAnswer(page)[:wire.HistoryAnswerHead-1])},
+		{ID: "over-a-chunk", Hex: fmt.Sprintf("%x", wire.EncodeHistoryAnswer(wire.HistoryAnswer{Op: wire.HistoryPage, Snap: 1,
+			Total: 1, Count: 1, Text: append(bytes.Repeat([]byte{'x'}, wire.MaxHistoryAnswer-wire.HistoryAnswerHead), '\n')}))},
+	}
+	for _, c := range answers {
+		b, _ := hexBytes(c.Hex)
+		if _, err := wire.DecodeHistoryAnswer(b); (err == nil) != c.OK {
+			return nil, fmt.Errorf("history answer %s: ok %v, decoder %v", c.ID, c.OK, err)
+		}
+	}
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	err := e.Encode(struct {
+		Comment  string    `json:"$comment"`
+		Requests []histReq `json:"requests"`
+		Answers  []histAns `json:"answers"`
+	}{
+		Comment: "Terminal stream DAT tag 6 (the history view), generated by internal/protocol/wire/gen from " +
+			"internal/protocol/wire/termhistory.go. hex is the whole DAT payload, tag included; ok says whether it " +
+			"is valid, and the other members are its decoded fields. Go (wire.DecodeHistoryRequest, " +
+			"wire.DecodeHistoryAnswer) and the frame (term.js) must both agree.",
+		Requests: reqs, Answers: answers,
+	})
+	return buf.Bytes(), err
+}
+
+func hexBytes(s string) ([]byte, error) { return hex.DecodeString(s) }
 
 // ---------------------------------------------------------------------------
 // The frame contract as an ES module
