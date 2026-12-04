@@ -23,7 +23,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
-import { machineUp } from '@/lib/resource-status';
+import { machineUp, stopped } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
@@ -32,8 +32,8 @@ import { Unreadable } from './Unreadable';
 /** How many cards Continue working and Your apps show. */
 export const HOME_CARDS = 3;
 
-/** Most recently attached first (never attached last), then the most
- * recently changed. */
+/** Those not stopped first, then most recently attached first (never
+ * attached last), then the most recently changed. */
 export function recentTerminals(
   terminals: readonly InventoryEntry<TerminalItem>[],
   n = HOME_CARDS,
@@ -41,6 +41,7 @@ export function recentTerminals(
   return [...terminals]
     .sort(
       (a, b) =>
+        Number(stopped(a.item)) - Number(stopped(b.item)) ||
         (b.item.last_attached_at ?? -1) - (a.item.last_attached_at ?? -1) ||
         b.item.updated_at - a.item.updated_at,
     )

@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import { app, machine, terminal } from '@/test-utils';
 import { canOpen } from './open-resource';
-import { machineUp, resourceStatus, upFirst } from './resource-status';
+import { machineUp, resourceStatus, splitStopped, stopped, upFirst } from './resource-status';
 
 const NOW = 1_000_000_000_000;
 const HOUR = 3600_000;
@@ -93,5 +93,34 @@ describe('upFirst', () => {
     expect(upFirst([e(DOWN, 1), e(UP, 2), e(REMOVED, 3), e(UP, 4), e(NEVER, 5)]).map((x) => x.n)).toEqual([
       2, 4, 1, 3, 5,
     ]);
+  });
+});
+
+describe('stopped', () => {
+  it('a terminal stopped, exited, lost or failed; an app not connected; nothing else', () => {
+    for (const state of ['stopped', 'exited', 'lost', 'failed'] as const)
+      expect(stopped(terminal('t', 't', { state }))).toBe(true);
+    for (const state of ['starting', 'running', 'stopping'] as const)
+      expect(stopped(terminal('t', 't', { state }))).toBe(false);
+    expect(stopped(app('a', 'a', 1, { published: false }))).toBe(true);
+    for (const reachability of ['reachable', 'unreachable', 'foreign_listener'] as const)
+      expect(stopped(app('a', 'a', 1, { reachability }))).toBe(false);
+  });
+
+  it('splitStopped: the others, then the stopped ones, each in the order given, whatever the machine', () => {
+    const e = (machine: typeof UP, id: string, state: 'running' | 'exited' | 'stopped' = 'running') => ({
+      machine,
+      item: terminal(id, id, { state }),
+    });
+    const { live, stopped: done } = splitStopped([
+      e(UP, 'a'),
+      e(UP, 'b', 'exited'),
+      e(DOWN, 'c'),
+      e(DOWN, 'd', 'stopped'),
+      e(UP, 'e'),
+    ]);
+    expect(live.map((x) => x.item.label)).toEqual(['a', 'c', 'e']);
+    expect(done.map((x) => x.item.label)).toEqual(['b', 'd']);
+    expect(splitStopped([])).toEqual({ live: [], stopped: [] });
   });
 });

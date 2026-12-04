@@ -50,7 +50,10 @@ beforeEach(() => {
   awaited.mockClear();
   history.replaceState(null, '', '/machines/m_1');
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe('the machine page', () => {
   it('shows the machine, its apps and terminals as cards', async () => {
@@ -64,6 +67,28 @@ describe('the machine page', () => {
     expect(terminals[0]?.textContent).toContain('shell');
     expect(terminals[0]?.textContent).toContain('running');
     expect(screen.getByRole('link', { name: 'Machines' }).getAttribute('href')).toBe('/machines');
+  });
+
+  it('its stopped terminals folded under Stopped, closed until opened', async () => {
+    renderView({
+      resources: async (id: string) =>
+        list(id, [
+          TERMINAL,
+          terminal('t_2', 'build', { state: 'exited' }),
+          terminal('t_3', 'old', { state: 'stopped' }),
+          APP,
+        ]),
+    });
+    const terminals = within(await screen.findByRole('list', { name: 'Terminals' })).getAllByRole('listitem');
+    expect(terminals.map((li) => li.querySelector('h3')?.textContent)).toEqual(['shell']);
+    // Apps have none stopped: no fold there.
+    const folds = screen.getAllByRole('button', { name: /^Stopped/ });
+    expect(folds).toHaveLength(1);
+    expect(folds[0]?.textContent).toBe('Stopped2');
+    expect(folds[0]?.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(folds[0] as HTMLElement);
+    const stopped = within(screen.getByRole('list', { name: 'Stopped terminals' })).getAllByRole('listitem');
+    expect(stopped.map((li) => li.querySelector('h3')?.textContent)).toEqual(['build', 'old']);
   });
 
   it('offline: its last reported cards say "machine offline" and cannot be opened', async () => {

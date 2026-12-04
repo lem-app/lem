@@ -65,7 +65,8 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
 - **Machines**: the machine list, primary action `Add machine`. Each row (here and on Home) shows
   the engine's version under the alias, "Engine v0.1.3" (the raw text when it is not a release
   version; nothing before the engine has said one), and an outline badge "Update available" when
-  it is known to be older than the latest release (below).
+  it is known to be older than the latest release (below). Removed machines are folded under the
+  others (below, "Folded lists").
 - **Machine detail**: back link, alias, status and engine version, `Refresh`. When the engine is
   behind: a region `Engine update`, "Update available: Lem Engine vX.Y.Z", "<alias> runs Lem Engine vA.B.C.
   To update it, run this in a terminal on <alias>:" and `lem update` in the copyable command box.
@@ -108,6 +109,19 @@ terminal` / `Delete app` are disabled too, with one line saying they can be used
 back. Lists put an offline machine's resources after the online ones (otherwise in order) and dim
 them; Home's **Continue working** lists terminals on online machines only. Tabs already open are left alone: a direct
 connection can outlive the machine's control channel, so only new opens are gated.
+
+### Folded lists
+
+What is no longer live is folded under the rest, in a part closed by default: removed machines
+under `Removed` (the list "Removed machines"; with no other machine, "All your machines were
+removed." above it), and stopped terminals and apps under `Stopped` (the list "Stopped terminals"
+or "Stopped apps") wherever cards are listed: Home, Apps, Terminals, a machine's page. Stopped is
+the item's own state, whatever its machine's: a terminal stopped, exited, lost or failed, or an
+app not connected; a terminal starting or stopping is not. The fold is a button with its count
+and `aria-expanded`; nothing is shown when it would be empty. Whether a fold is open is this
+browser's, per user and per fold (§4, "The rail"): opening `Stopped` opens it in every list.
+Continue working takes terminals not stopped first. The workspace rail and the `add` picker list
+only what can be opened, so they have nothing to fold; search lists everything.
 
 ## 3. Dialogs
 
@@ -263,8 +277,9 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   to the pane it is in, or puts it in the focused pane. The layout and the other pane are left as
   they are, so a phone does not undo a desktop's split. The layout button is not shown there.
 - **The rail** (shown or hidden) is a preference of this browser, not of the workspace: one
-  `localStorage` key per user, `lem.workspace.rail.v1.<user id>`, `hidden` or absent. Nothing
-  else about the workspace is kept in the browser.
+  `localStorage` key per user, `lem.workspace.rail.v1.<user id>`, `hidden` or absent. So are the
+  open folds of the lists (§2): `lem.workspace.open.v1.<user id>.<fold>` (`removed`, `stopped`),
+  `open` or absent. Nothing else about the workspace is kept in the browser.
 - **Sign-out** removes every `lem.workspace…` key with the rest (`signOut` removes them at once
   and again at its end; a tab that hears the broadcast removes them too; a sign-out finished on a
   later load does as well). A sign-in removes every other user's. The document stays on the
@@ -323,7 +338,9 @@ them apart). Also new: `workspace-notice` (a refused open, dismissable). Changed
 (`aria-haspopup="menu"`) whose `menu`, also named `More: <label>`, has the `menuitem`s `Rename…` and
 `Details`. `Reconnect (n)` and `Relay only` are inside the
 `connection` dialog, opened by the pane's button named `Connection: <label>`. Dialogs are `dialog`
-elements named by their title.
+elements named by their title. New: the folds are buttons whose names start `Removed` and
+`Stopped` (then the count), with `aria-expanded`; inside, the `list`s `Removed machines`, `Stopped
+terminals` and `Stopped apps`; `Machines`, `Terminals` and `Apps` hold the rest.
 
 ## 6. Work order
 

@@ -101,3 +101,25 @@ export function upFirst<T extends { machine: Pick<MachineSummary, 'status' | 'on
 ): T[] {
   return [...entries].sort((a, b) => Number(!machineUp(a.machine)) - Number(!machineUp(b.machine)));
 }
+
+/** Terminal states that are over: the terminal will not run again. */
+const ENDED: ReadonlySet<TerminalItem['state']> = new Set(['stopped', 'exited', 'lost', 'failed']);
+
+/** The item has stopped, by its own state: a terminal that stopped, exited,
+ * was lost or failed, or an app not connected. Lists fold these under
+ * "Stopped" (components/Collapsible.tsx). A terminal starting or stopping
+ * has not stopped yet, and an item on an offline machine is judged by what
+ * it last reported. */
+export function stopped(item: InventoryItem): boolean {
+  return 'state' in item ? ENDED.has(item.state) : !item.published;
+}
+
+/** The entries not stopped, and the stopped ones, each in the order given. */
+export function splitStopped<T extends { item: InventoryItem }>(
+  entries: readonly T[],
+): { live: T[]; stopped: T[] } {
+  const live: T[] = [];
+  const done: T[] = [];
+  for (const e of entries) (stopped(e.item) ? done : live).push(e);
+  return { live, stopped: done };
+}
