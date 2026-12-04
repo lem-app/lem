@@ -176,6 +176,17 @@
       }
     ]
   },
+  "term-copy-syn-off": {
+    "control": "ADR-0003 §7: with program copy Off for the machine, the frame's terminal SYN declines copies (\"copy\":false), so the engine starts no watch for it",
+    "spec": "the terminal SYN declines copies",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "                    ...synCopyMember(copyAllowed, copyOff),\n",
+        "replace": ""
+      }
+    ]
+  },
   "term-copy-window": {
     "control": "ADR-0003 §7: a program's copy is honoured only within PROGRAM_COPY.window of the user's own input in the frame",
     "spec": "long after the user's last input there",

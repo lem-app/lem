@@ -229,7 +229,7 @@ func (r *fakeResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Time
 	return r.store.Revoke(epoch, ids, cpNow)
 }
 
-func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error) {
+func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", cols: cols, rows: rows})

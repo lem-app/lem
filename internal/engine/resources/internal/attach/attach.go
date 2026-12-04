@@ -44,6 +44,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/streamtype"
@@ -75,6 +76,9 @@ type Stream struct {
 	scroll func(lines int)
 	// history reads the terminal's history (SetHistory), or is nil.
 	history func(ctx context.Context) (text []byte, alt, cut bool, err error)
+	// copies: the engine can carry the terminal's program copies to this
+	// attachment (SetCopies); wants: the attachment asked for them.
+	copies, wants bool
 
 	closeOnce sync.Once
 }
@@ -183,6 +187,39 @@ func (st *Stream) Close() error {
 // started (the client may still be exiting then).
 func (st *Stream) Done() <-chan struct{} { return st.s.done }
 
+// Copy limits (ADR-0003 §7 "Program copy"). A copy is put into the output
+// at the next point where the frame's parser is in its ground state (vt):
+// at once when it is there already, else when tmux's output gets back to
+// it, provided that happens within CopyHold; one copy waits at most, the
+// later replacing it. A copy is dropped when the output not yet read is
+// over CopyMaxBuffered (the fork's backpressure threshold): a slow page
+// gets no copy rather than more to read.
+const (
+	CopyHold        = time.Second
+	CopyMaxBuffered = 1 << 20
+)
+
+// Copy puts seq, a complete OSC 52 set the engine built (osc52.Set), into
+// this attachment's output, for the frame to take or refuse under its own
+// rules. It reports whether the copy went in or waits to (false: the
+// attachment is closed or its reader is behind). Nothing is kept past
+// CopyHold, and nothing at all once the attachment closes.
+func (st *Stream) Copy(seq []byte) bool { return st.s.copy(seq, time.Now()) }
+
+// SetCopies records, before the stream is handed out, whether the engine
+// can carry program copies on this terminal (can) and whether this
+// attachment asked for them (wants: its SYN did not say "copy":false).
+func (st *Stream) SetCopies(can, wants bool) { st.copies, st.wants = can, wants }
+
+// CarriesCopies reports whether the engine can carry program copies on
+// this terminal: the SYN reply says "copy":true then, whether or not this
+// attachment asked for them.
+func (st *Stream) CarriesCopies() bool { return st.copies }
+
+// WantsCopies reports whether this attachment takes the terminal's
+// program copies (it can, and its SYN did not decline them).
+func (st *Stream) WantsCopies() bool { return st.copies && st.wants }
+
 // Exit returns the attach client's exit trailer, the fork's FIN payload
 // {"exit_code":N[,"signal":S]}, once the client has exited by itself. After
 // an end from this side (Close) it is usually empty when Done closes: the
@@ -200,6 +237,12 @@ type memStream struct {
 	synErr  *string
 	done    chan struct{}
 	once    sync.Once
+
+	// vt follows what has been appended to buf (Copy's insertion point);
+	// held is a copy waiting for it to reach ground, since heldAt.
+	vt     vt
+	held   []byte
+	heldAt time.Time
 }
 
 var _ streamtype.Stream = (*memStream)(nil)
@@ -237,9 +280,32 @@ func (m *memStream) WriteDAT(payload []byte) error {
 	}
 	if payload[0] == tagStdout || payload[0] == tagStderr {
 		m.buf = append(m.buf, payload[1:]...)
+		m.vt.feed(payload[1:])
+		if m.held != nil && m.vt.ground() {
+			if time.Since(m.heldAt) <= CopyHold && len(m.buf) <= CopyMaxBuffered {
+				m.buf = append(m.buf, m.held...)
+			}
+			m.held = nil
+		}
 		m.cond.Broadcast()
 	}
 	return nil
+}
+
+// copy is Stream.Copy at now.
+func (m *memStream) copy(seq []byte, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.fin || len(m.buf)+len(seq) > CopyMaxBuffered {
+		return false
+	}
+	if !m.vt.ground() {
+		m.held, m.heldAt = append([]byte(nil), seq...), now
+		return true
+	}
+	m.buf = append(m.buf, seq...)
+	m.cond.Broadcast()
+	return true
 }
 
 func (m *memStream) WriteFIN(payload []byte) error {
@@ -295,6 +361,7 @@ func (m *memStream) close() {
 	m.mu.Lock()
 	m.closed = true
 	m.buf = nil
+	m.held = nil
 	m.cond.Broadcast()
 	m.mu.Unlock()
 	m.once.Do(func() { close(m.done) })

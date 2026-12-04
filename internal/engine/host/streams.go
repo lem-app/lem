@@ -19,7 +19,7 @@ package host
 // (ADR-0004 §4.1.3, §4.2, §6.3), as the browser runtime speaks it
 // (internal/control/web/term.js and connection.js):
 //
-//	terminal   SYN  {type:"terminal", resource, mode:"control", cols, rows}
+//	terminal   SYN  {type:"terminal", resource, mode:"control", cols, rows[, copy]}
 //	           DAT  in:  [0 stdin | 4 resize (cols u16 LE, rows u16 LE)][bytes]
 //	                out: [1 stdout][bytes]
 //	           FIN  either way ends the attachment; ours carries the exit trailer
@@ -37,6 +37,7 @@ package host
 // one upstream the resource side bound the stream to.
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -80,15 +81,33 @@ const (
 	tagScroll byte = 5
 )
 
-// synScroll is the SYN reply of a terminal that takes tag 5, so the page
-// knows: an engine from before tag 5 (v0.1.3 and older) replies with an
-// empty SYN, and the page says so instead of sending drags into nothing.
-// synHistory adds tag 6 (wire.TagHistory, the history view): a page that
-// is not told so scrolls with tag 5, as on v0.1.4.
-var (
-	synScroll  = []byte(`{"scroll":true}`)
-	synHistory = []byte(`{"scroll":true,"history":true}`)
-)
+// synReply is a terminal's SYN reply, so the page knows what the engine
+// takes: scroll, tag 5 (an engine from before it, v0.1.3 and older,
+// replies with an empty SYN, and the page says so instead of sending drags
+// into nothing); history, tag 6 (wire.TagHistory, the history view: a
+// page not told so scrolls with tag 5, as on v0.1.4); copy, the engine
+// carries the terminal's program copies (ADR-0003 §7), whether or not this
+// attachment asked for them (the dashboard then offers the machine's
+// setting). Nothing set: an empty reply.
+type synReply struct {
+	Scroll  bool `json:"scroll,omitempty"`
+	History bool `json:"history,omitempty"`
+	Copy    bool `json:"copy,omitempty"`
+}
+
+func (r synReply) bytes() []byte {
+	if r == (synReply{}) {
+		return nil
+	}
+	b, _ := json.Marshal(r)
+	return b
+}
+
+// terminalCopier is a TerminalStream whose engine can carry the terminal's
+// program copies (resources.TerminalStream, on a tmux of 3.2 or later).
+type terminalCopier interface {
+	CarriesCopies() bool
+}
 
 // terminalScroller is a TerminalStream that can scroll its terminal's
 // history (resources.TerminalStream does, through the tmux provider).
@@ -132,6 +151,19 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 			return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 		}
 	}
+	// "copy":false: this attachment declines program copies (its browser
+	// has them Off for the machine), so it adds no watch. Absent or true:
+	// it takes them, as every attachment did before the member.
+	copies := true
+	if raw, ok := m["copy"]; ok {
+		switch string(bytes.TrimSpace(raw)) {
+		case "true":
+		case "false":
+			copies = false
+		default: // null included, which json.Unmarshal would let pass
+			return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
+		}
+	}
 	// Out of range becomes 0, which the resource side refuses as
 	// invalid_argument (cols and rows are 2 to 1000).
 	clamp := func(n int) uint16 {
@@ -141,25 +173,28 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return uint16(n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, clamp(syn.Cols), clamp(syn.Rows))
+	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, clamp(syn.Cols), clamp(syn.Rows), copies)
 	cancel()
 	if err != nil {
 		return refusalFor(err)
 	}
-	var reply []byte
+	var reply synReply
 	var hist *historyServer
 	if _, ok := ts.(terminalScroller); ok {
-		reply = synScroll
+		reply.Scroll = true
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
-			reply = synHistory
+			reply.History = true
 			hist = newHistoryServer(hi, s)
 		}
+	}
+	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
+		reply.Copy = true
 	}
 	h.mu.Lock()
 	h.ts = ts
 	h.hist = hist
 	h.mu.Unlock()
-	if err := s.WriteSYN(reply); err != nil {
+	if err := s.WriteSYN(reply.bytes()); err != nil {
 		h.closeHistory()
 		_ = ts.Close()
 		return nil

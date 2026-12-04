@@ -140,6 +140,7 @@ func init() {
 		{"close", FrameClose{}}, {"ready", FrameReady{}}, {"fp", FrameFP{}}, {"answer", FrameAnswer{}},
 		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"copy_ask", FrameCopyAsk{}},
+		{"copy_supported", FrameCopySupported{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}

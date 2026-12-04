@@ -25,7 +25,7 @@ import { test } from 'node:test';
 import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
-    storedFont, synScroll, touchScroll, wordAt,
+    WATCH_WHEN_ASKING, storedFont, synCopy, synCopyMember, synScroll, touchScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -299,6 +299,29 @@ test('program copy: the clipboard and the default selection, as programs send th
     for (const pc of ['p', 'q', '1', '7', 'pq']) assert.deepEqual(programCopy(`${pc};${b64('x')}`), { kind: 'invalid' }, pc);
     assert.deepEqual(programCopy(`x;${b64('x')}`), { kind: 'invalid' });
     assert.deepEqual(programCopy(b64('x')), { kind: 'invalid' });
+});
+
+test('[secure] program copy: the SYN declines copies when the machine is Off, and only then by default', () => {
+    // Off: copy:false, whatever else; the engine starts no watch for it.
+    assert.deepEqual(synCopyMember(false, true), { copy: false });
+    assert.deepEqual(synCopyMember(true, true), { copy: false });
+    // Allowed, and Ask first (the default watches, so the first copy can ask).
+    assert.equal(WATCH_WHEN_ASKING, true);
+    assert.deepEqual(synCopyMember(true, false), {});
+    assert.deepEqual(synCopyMember(false, false), {});
+    // Opt-in (the one constant flipped): only Allowed takes copies.
+    assert.deepEqual(synCopyMember(false, false, false), { copy: false });
+    assert.deepEqual(synCopyMember(true, false, false), {});
+});
+
+test('program copy: the SYN reply says whether the engine carries copies', () => {
+    const text = (s) => new TextEncoder().encode(s).buffer;
+    assert.equal(synCopy(text('{"scroll":true,"history":true,"copy":true}')), true);
+    assert.equal(synCopy(text('{"copy":true}')), true);
+    assert.equal(synCopy(text('{"scroll":true,"history":true}')), false);
+    assert.equal(synCopy(text('{"copy":"true"}')), false);
+    assert.equal(synCopy(text('')), false);
+    assert.equal(synCopy(text('null')), false);
 });
 
 test('[secure] program copy: a query is a query, never text to write', () => {

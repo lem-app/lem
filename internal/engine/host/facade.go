@@ -71,7 +71,7 @@ type Resources interface {
 
 	// OpenTerminalStream attaches to a terminal for one admitted
 	// "terminal" stream (ADR-0004 §4.1.3). It may block briefly (tmux).
-	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error)
+	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error)
 	// OpenAppStream binds one admitted "http" or "websocket" stream to the
 	// app's fixed upstream (ADR-0004 §4.2).
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
@@ -169,8 +169,8 @@ func (r managerResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Ti
 	return r.m.PolicyRevoke(epoch, ids, cpNow)
 }
 
-func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16) (TerminalStream, error) {
-	s, err := r.m.OpenTerminalStream(ctx, l, ref, "control", cols, rows)
+func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error) {
+	s, err := r.m.OpenTerminalStream(ctx, l, ref, "control", cols, rows, copies)
 	if err != nil {
 		return nil, err
 	}

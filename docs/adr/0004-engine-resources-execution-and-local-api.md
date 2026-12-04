@@ -525,6 +525,20 @@ at), an IME's commit or a phone keyboard's text, dropped where xterm hands input
 xterm's own replies (ESC first) still going. An engine without it (v0.1.4 and older) ignores the
 tag and never advertises it.
 
+**Program copy (2026-12-04; ADR-0003 §7 "How a copy leaves tmux").** tmux keeps `set-clipboard off`,
+so it drops a program's OSC 52. While a terminal has at least one attachment that takes copies (its
+SYN did not say `"copy":false`), the provider (`TerminalCopies`, tmux 3.2 or later) runs one tmux
+control-mode client on its session, `tmux -N -u -S <sock> -C attach-session -f
+ignore-size,pause-after=1 -t =lem-<id>`, and takes OSC 52 sets (never a query) from the panes' raw
+output (`%output`); the Manager keeps those from a pane in the session's current window, not behind
+another's zoom (`list-panes` on the exact session's current window, per copy), and puts each into
+the output (tag 1) of that terminal's attachments that take copies, as `ESC ] 52 ; c ; <base64>
+BEL`, between sequences, four a second at most, and keeps none. The SYN reply says `"copy":true`
+where the engine carries copies. The client is not an attachment: it is not counted against the 8,
+and it ends with the last attachment that takes copies (FIN, stop, revocation), and when the engine
+stops (its stdin closes). An older engine ignores the SYN member and sends no copy; an older frame
+sends no member and takes copies under its rules.
+
 **Concurrent writers.** In the ALPHA only the owner attaches. Several control attachments from the owner's devices may type at once, which is ordinary tmux multi-client behaviour with `window-size latest`. There is no displacement.
 
 ### 4.2 App upstream resolution (ALPHA, `loopback`)

@@ -15,22 +15,42 @@
 
 /**
  * A machine's page: whether programs on it may copy to this device's
- * clipboard (runtime/program-copy.ts), to review and change. This browser's
- * decision, so it says so. Shown only once a terminal frame here has asked
- * for the machine (or it is allowed): until then no program copy has
- * reached this browser from it, and the setting would promise nothing.
+ * clipboard (runtime/program-copy.ts), to review and change: Ask first,
+ * Allowed or Off. This browser's decision, so it says so. Shown once an
+ * engine of the machine said it carries program copies (or a frame here
+ * asked): until then the setting would promise nothing.
  */
 
 import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
+import type { CopyMode } from '@/runtime/program-copy';
+
+const MODES: Record<CopyMode, { label: string; detail: string }> = {
+  ask: {
+    label: 'Ask first',
+    detail: 'The first time a program in a terminal here copies, you are asked.',
+  },
+  allow: {
+    label: 'Allowed',
+    detail:
+      'Anything printed in a terminal on this machine, including hosts you connect to from it, can replace your clipboard while you are using that terminal. Each copy is shown.',
+  },
+  off: {
+    label: 'Off',
+    detail: 'Programs here cannot copy to this clipboard, and the machine does not watch for their copies.',
+  },
+};
+
+const ORDER: readonly CopyMode[] = ['ask', 'allow', 'off'];
 
 export function ProgramCopySetting({ machineId }: { machineId: string }) {
   const { workspace } = useLem();
   const copy = workspace.copy;
-  const allowed = useSyncExternalStore(copy.subscribe, () => copy.allowed(machineId));
-  const asked = useSyncExternalStore(copy.subscribe, () => copy.asked(machineId));
-  if (!asked) return null;
+  const mode = useSyncExternalStore(copy.subscribe, () => copy.mode(machineId));
+  const known = useSyncExternalStore(copy.subscribe, () => copy.known(machineId));
+  if (!known) return null;
+  const current = MODES[mode];
   return (
     <section
       aria-label="Program copy"
@@ -38,22 +58,23 @@ export function ProgramCopySetting({ machineId }: { machineId: string }) {
     >
       <div className="flex flex-col gap-0.5">
         <h2 className="text-sm font-semibold">
-          Programs can copy to this device&apos;s clipboard: {allowed ? 'Allowed' : 'Ask'}
+          Programs can copy to this device&apos;s clipboard: {current.label}
         </h2>
-        <p className="text-sm text-muted-foreground">
-          {allowed
-            ? 'Anything printed in a terminal on this machine, including hosts you connect to from it, can replace your clipboard while you are using that terminal. Each copy is shown.'
-            : 'The first time a program in a terminal here copies, you are asked.'}{' '}
-          This browser only.
-        </p>
+        <p className="text-sm text-muted-foreground">{current.detail} This browser only.</p>
       </div>
-      <Button
-        variant="outline"
-        className="self-start sm:self-auto"
-        onClick={() => copy.set(machineId, !allowed)}
-      >
-        {allowed ? 'Ask first' : 'Allow'}
-      </Button>
+      <div role="group" aria-label="Program copy mode" className="flex gap-1 self-start sm:self-auto">
+        {ORDER.map((m) => (
+          <Button
+            key={m}
+            variant={m === mode ? 'default' : 'outline'}
+            size="sm"
+            aria-pressed={m === mode}
+            onClick={() => copy.set(machineId, m)}
+          >
+            {MODES[m].label}
+          </Button>
+        ))}
+      </div>
     </section>
   );
 }

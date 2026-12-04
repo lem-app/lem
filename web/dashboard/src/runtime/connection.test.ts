@@ -334,16 +334,59 @@ describe('ResourceConnection', () => {
     s.frame({ v: 1, t: 'copy_ask' });
     expect(copy.asking(s.conn)).toBe(false);
     // Allow (the machine's page): the frame is told; Ask first: told again.
-    copy.set(base.machine_id, true);
+    copy.set(base.machine_id, 'allow');
     expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: true });
-    copy.set(base.machine_id, false);
+    copy.set(base.machine_id, 'ask');
     expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: false });
     // Another machine's decision is not this frame's.
     const n = s.posted.length;
-    copy.set('m_other', true);
+    copy.set('m_other', 'allow');
     expect(s.posted.length).toBe(n);
+    // Off: the frame is told, so its next SYN declines copies.
+    copy.set(base.machine_id, 'off');
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({
+      v: 1,
+      t: 'copy',
+      allow: false,
+      off: true,
+    });
     s.conn.close();
     copy.close();
+  });
+
+  it("[secure] program copy Off: init says copy_off; the frame's copy_supported only shows the setting", async () => {
+    localStorage.clear();
+    const copy = new ProgramCopy(localStorage, 'u_1');
+    const s = setup(base, { copy });
+    expect(copy.known(base.machine_id)).toBe(false);
+    copy.set(base.machine_id, 'off');
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.posted.find((m) => m.t === 'init')).toMatchObject({
+      kind: 'terminal',
+      copy: false,
+      copy_off: true,
+    });
+    s.frame({ v: 1, t: 'copy_supported' });
+    expect(copy.off(base.machine_id)).toBe(true);
+    copy.set(base.machine_id, 'ask');
+    s.conn.close();
+    copy.close();
+    // Not Off: no copy_off member; copy_supported shows the setting and grants nothing.
+    localStorage.clear();
+    const copy2 = new ProgramCopy(localStorage, 'u_1');
+    const s2 = setup(base, { copy: copy2 });
+    void s2.conn.start(document.createElement('div'));
+    s2.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s2.posted.find((m) => m.t === 'init')).not.toHaveProperty('copy_off');
+    s2.frame({ v: 1, t: 'copy_supported' });
+    expect(copy2.known(base.machine_id)).toBe(true);
+    expect(copy2.allowed(base.machine_id)).toBe(false);
+    expect(copy2.asking(s2.conn)).toBe(false);
+    s2.conn.close();
+    copy2.close();
   });
 
   it('touch scroll by version: from v0.1.4 on, not before, null when it cannot tell', () => {

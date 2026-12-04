@@ -83,15 +83,27 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {
             "allow": {
               "type": "boolean"
+            },
+            "off": {
+              "type": "boolean"
             }
           },
-          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. The frame takes it only as it takes every D message (source window.parent, origin D)"
+          "optional": [
+            "off"
+          ],
+          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says (\"copy\":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D)"
         },
         "copy_ask": {
           "adr": "ADR-0003 §9.1",
           "dir": "frame→D",
           "fields": {},
           "when": "a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome"
+        },
+        "copy_supported": {
+          "adr": "ADR-0003 §7, §9.1",
+          "dir": "frame→D",
+          "fields": {},
+          "when": "a terminal's: the engine said in its SYN reply that it carries program copies (\"copy\":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing"
         },
         "fp": {
           "adr": "ADR-0003 §5",
@@ -123,6 +135,9 @@ export const FRAME_CONTRACT = Object.freeze({
                 "copy": {
                   "type": "boolean"
                 },
+                "copy_off": {
+                  "type": "boolean"
+                },
                 "kind": {
                   "const": "terminal"
                 },
@@ -133,7 +148,8 @@ export const FRAME_CONTRACT = Object.freeze({
               },
               "optional": [
                 "scroll",
-                "copy"
+                "copy",
+                "copy_off"
               ]
             },
             {
@@ -152,7 +168,7 @@ export const FRAME_CONTRACT = Object.freeze({
               }
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed (ADR-0003 §9.1)"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1)"
         },
         "offer": {
           "adr": "ADR-0003 §5",

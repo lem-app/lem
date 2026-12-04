@@ -347,6 +347,7 @@ export type FrameIn =
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
   | { v: 1; t: 'copy_ask' }
+  | { v: 1; t: 'copy_supported' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
@@ -364,6 +365,9 @@ export type FrameInit =
       /** Whether this browser lets programs on the machine copy to its
        * clipboard (OSC 52; ADR-0003 §9.1). */
       copy?: boolean;
+      /** Program copy is Off for the machine in this browser: the frame's
+       * terminal SYN declines copies, so the engine watches nothing for it. */
+      copy_off?: boolean;
     }
   | {
       v: 1;
@@ -381,7 +385,7 @@ export type FrameOut =
   | { v: 1; t: 'offer'; cid: string; sdp: string; ice_servers: IceServer[]; transport: Transport }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
-  | { v: 1; t: 'copy'; allow: boolean }
+  | { v: 1; t: 'copy'; allow: boolean; off?: boolean }
   | { v: 1; t: 'clear' };
 
 // ---- operation documents ----

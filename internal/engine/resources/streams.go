@@ -75,12 +75,20 @@ const scrollTimeout = 2 * time.Second
 // verifier's lease for this connection. cols and rows are the SYN's
 // (2..1000). The stream is closed by the engine when the lease ends or is
 // revoked and when the terminal is stopped; the caller closes it on FIN or
-// reset.
-func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*TerminalStream, error) {
-	return m.openTerminal(ctx, l, ref, mode, cols, rows)
+// reset. copies says whether the attachment takes the terminal's program
+// copies (its SYN did not say "copy":false): the terminal is watched for
+// them only while at least one of its attachments does (copies.go).
+func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TerminalStream, error) {
+	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, copies)
 }
 
+// openTerminal is an attachment that takes copies, as a SYN without the
+// copy member is.
 func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*attach.Stream, error) {
+	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, true)
+}
+
+func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
 	g, live := l.Grant()
 	r, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
 	if err == nil && !active(*r) {
@@ -128,16 +136,26 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 			return h.Text, h.Alt, h.Cut, err
 		})
 	}
+	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
+		s.SetCopies(tc.CopiesSupported(ctx), copies)
+	}
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()
 		return nil, resource.NotFound()
+	}
+	// Program copy: this attachment, admitted and registered, now takes
+	// the terminal's copies (copies.go), unless it declined them; it stops
+	// as it closes.
+	if s.WantsCopies() {
+		m.addCopySink(ref.ID, s)
 	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
+		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
 	}()

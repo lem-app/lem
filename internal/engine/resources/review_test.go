@@ -319,7 +319,7 @@ func TestS9OnlyVerifierValues(t *testing.T) {
 		t.Fatalf("zero VerifiedOperation: %+v", o)
 	}
 	for _, l := range []*protocol.ConnectionLease{nil, {}} {
-		if _, err := e.m.OpenTerminalStream(context.Background(), l, trm(tid), provider.AttachControl, 80, 24); resource.CodeOf(err) != resource.ErrNotFound {
+		if _, err := e.m.OpenTerminalStream(context.Background(), l, trm(tid), provider.AttachControl, 80, 24, true); resource.CodeOf(err) != resource.ErrNotFound {
 			t.Fatalf("terminal with a forged lease: %v", err)
 		}
 		if _, err := e.m.OpenAppStream(context.Background(), l, app(aid), netip.Addr{}); resource.CodeOf(err) != resource.ErrNotFound {

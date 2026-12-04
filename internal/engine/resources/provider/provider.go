@@ -21,6 +21,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sort"
 
@@ -112,6 +113,28 @@ type TerminalScroller interface {
 type TerminalHistory interface {
 	History(ctx context.Context, id string) (History, error)
 }
+
+// TerminalCopies is an optional TerminalProvider extension: it watches a
+// terminal's panes for a program's copy, an OSC 52 set (ADR-0003 §7
+// "Program copy"), which the provider's own multiplexer does not pass on.
+// WatchCopies runs until ctx ends or the watch fails, calling emit with
+// the pane that wrote each set and its base64 (strict, at most
+// osc52.MaxPayload; the slice is valid only during the call). A query is
+// never emitted, and nothing is kept: a set emit is not given is gone.
+// It returns ErrCopiesUnsupported, at once, where the multiplexer cannot
+// be watched soundly; CopiesSupported says so beforehand (cached).
+// PaneVisible reports whether pane is one the terminal's viewers see: in
+// the session's current window, and not hidden by another pane's zoom.
+type TerminalCopies interface {
+	CopiesSupported(ctx context.Context) bool
+	WatchCopies(ctx context.Context, id string, emit func(pane string, b64 []byte)) error
+	PaneVisible(ctx context.Context, id, pane string) (bool, error)
+}
+
+// ErrCopiesUnsupported: the terminal's multiplexer cannot be watched for
+// copies (tmux before 3.2, which has no pause-after); the watch is not
+// retried.
+var ErrCopiesUnsupported = errors.New("program copy is not supported by this tmux")
 
 // History is one snapshot. Text is the lines, oldest first, each ended by
 // "\n", wrapped lines joined, with SGR sequences for colours and

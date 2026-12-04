@@ -20,19 +20,30 @@
  * the dashboard's own localStorage (removed at sign-out with the rest of
  * lem.workspace). Only the dashboard's own chrome sets it: Allow in a pane
  * (CopyAsk) and the machine's page. A terminal frame can only ask
- * (copy_ask, which carries no text and grants nothing); it learns the
- * decision from init's copy and copy messages, which it takes from its
- * parent at the dashboard's origin only.
+ * (copy_ask, which carries no text and grants nothing) and say that its
+ * engine carries copies (copy_supported, which grants nothing either); it
+ * learns the decision from init's copy and copy_off and from copy messages,
+ * which it takes from its parent at the dashboard's origin only.
  *
- * The key holds 'allow', or 'asked' once a frame here has asked for the
- * machine: the machine's page shows the setting only then (a program copy
- * reaches a frame only where the engine lets one out; until one has, the
- * setting would promise nothing).
+ * Three modes: Ask first (the default), Allowed, Off. Off also keeps the
+ * engine from watching the machine's terminals for this browser: the frame's
+ * SYN declines copies (term.js synCopyMember). The key holds 'allow',
+ * 'off', or 'asked' (Ask first, kept once a frame asked or the user chose
+ * it): the setting is shown once an engine of the machine said it carries
+ * copies (in this page, nothing kept), or a frame asked; until then it would
+ * promise nothing.
  */
 
 export const COPY_KEY = 'lem.workspace.copy.v1.';
 
 export const copyKey = (userId: string, machineId: string): string => `${COPY_KEY}${userId}.${machineId}`;
+
+export type CopyMode = 'ask' | 'allow' | 'off';
+
+const stored: Record<CopyMode, string> = { ask: 'asked', allow: 'allow', off: 'off' };
+
+const modeOf = (v: string | null | undefined): CopyMode =>
+  v === 'allow' ? 'allow' : v === 'off' ? 'off' : 'ask';
 
 /** A connection that asked: told again when the decision is made. */
 export interface CopyAsker {
@@ -50,45 +61,61 @@ export class ProgramCopy {
   private readonly listeners = new Set<(machineId: string | null) => void>();
   /** A decision (or a frame to be told it again): the connections. */
   private readonly deciders = new Set<(machineId: string | null) => void>();
-  /** Where the browser keeps no storage: this page's decisions (a key:
-   * the machine was asked for). */
-  private readonly memo = new Map<string, boolean>();
+  /** Where the browser keeps no storage: this page's modes (a key: the
+   * machine is known). */
+  private readonly memo = new Map<string, CopyMode>();
+  /** Machines whose engine said it carries copies, in this page: shows the
+   * setting without keeping anything (the workspace keeps nothing a user
+   * did not choose; a reload learns it again from the next SYN reply). */
+  private readonly seen = new Set<string>();
   private readonly onStorage: (e: StorageEvent) => void;
 
   constructor(store: Storage | null, userId: string) {
     this.store = store;
     this.userId = userId;
-    // Another tab of this browser allowed or revoked: its frames here learn it too.
+    // Another tab of this browser changed the mode: its frames here learn it too.
     this.onStorage = (e: StorageEvent) => {
       const prefix = copyKey(userId, '');
       if (e.key === null) this.decided(null);
       else if (!e.key.startsWith(prefix)) return;
-      else if ((e.oldValue === 'allow') !== (e.newValue === 'allow'))
-        this.decided(e.key.slice(prefix.length));
+      else if (modeOf(e.oldValue) !== modeOf(e.newValue)) this.decided(e.key.slice(prefix.length));
       else this.changed(e.key.slice(prefix.length));
     };
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage);
   }
 
-  /** Whether programs on the machine may copy here. */
-  allowed(machineId: string): boolean {
+  /** The stored value for the machine, or null; undefined: storage refused. */
+  private raw(machineId: string): string | null | undefined {
     try {
-      if (this.store !== null) return this.store.getItem(copyKey(this.userId, machineId)) === 'allow';
-    } catch {
-      // Storage refused: this page's decision.
-    }
-    return this.memo.get(machineId) ?? false;
-  }
-
-  /** Whether a frame here has asked for the machine (or it is allowed):
-   * whether its page shows the setting. */
-  asked(machineId: string): boolean {
-    try {
-      if ((this.store?.getItem(copyKey(this.userId, machineId)) ?? null) !== null) return true;
+      if (this.store !== null) return this.store.getItem(copyKey(this.userId, machineId));
     } catch {
       // Storage refused: this page's.
     }
-    return this.memo.has(machineId);
+    return undefined;
+  }
+
+  /** The machine's mode in this browser. */
+  mode(machineId: string): CopyMode {
+    const v = this.raw(machineId);
+    return v === undefined ? (this.memo.get(machineId) ?? 'ask') : modeOf(v);
+  }
+
+  /** Whether programs on the machine may copy here. */
+  allowed(machineId: string): boolean {
+    return this.mode(machineId) === 'allow';
+  }
+
+  /** Whether program copy is Off for the machine here. */
+  off(machineId: string): boolean {
+    return this.mode(machineId) === 'off';
+  }
+
+  /** Whether the machine's page shows the setting: an engine of the
+   * machine said it carries copies, a frame here asked, or a mode was set. */
+  known(machineId: string): boolean {
+    if (this.seen.has(machineId)) return true;
+    const v = this.raw(machineId);
+    return v === undefined ? this.memo.has(machineId) : v !== null;
   }
 
   /** Whether this pane shows the question. */
@@ -96,12 +123,22 @@ export class ProgramCopy {
     return this.asks.has(c);
   }
 
+  /** A terminal frame's engine carries program copies (copy_supported): the
+   * machine's page shows the setting, at Ask first unless one was set. It
+   * grants nothing, and is kept in this page only. */
+  supported(machineId: string): void {
+    if (this.known(machineId)) return;
+    this.seen.add(machineId);
+    this.changed(machineId);
+  }
+
   /** A terminal frame asked (copy_ask). It grants nothing: the question is
-   * shown, unless the machine is allowed already (the frame is told again)
-   * or Not now was chosen in this page (the frame is told no again). */
+   * shown, unless the machine is allowed already (the frame is told again),
+   * Off (told no: an engine that ignores the SYN's copy:false can still
+   * send copies), or Not now was chosen in this page (told no again). */
   ask(c: CopyAsker): void {
-    if (!this.asked(c.machineId)) this.mark(c.machineId, false);
-    if (this.allowed(c.machineId) || this.dismissed.has(c.machineId)) {
+    if (!this.known(c.machineId)) this.mark(c.machineId, 'ask');
+    if (this.mode(c.machineId) !== 'ask' || this.dismissed.has(c.machineId)) {
       this.decided(c.machineId);
       return;
     }
@@ -112,21 +149,21 @@ export class ProgramCopy {
 
   /** Allow for this machine (a click in the dashboard). */
   allow(machineId: string): void {
-    this.set(machineId, true);
+    this.set(machineId, 'allow');
   }
 
   /** Not now: no question for the machine again in this page, and the
-   * frames drop the write they hold. */
+   * frames drop the write they hold. Kept in this page only. */
   notNow(machineId: string): void {
     this.dismissed.add(machineId);
     this.drop(machineId);
     this.decided(machineId);
   }
 
-  /** The machine's page: Allowed or Ask. */
-  set(machineId: string, allowed: boolean): void {
-    this.mark(machineId, allowed);
-    if (allowed) this.dismissed.delete(machineId);
+  /** The machine's page: Ask first, Allowed or Off. */
+  set(machineId: string, mode: CopyMode): void {
+    this.mark(machineId, mode);
+    if (mode === 'allow') this.dismissed.delete(machineId);
     this.drop(machineId);
     this.decided(machineId);
   }
@@ -156,11 +193,10 @@ export class ProgramCopy {
     this.deciders.clear();
   }
 
-  /** Kept: 'allow', or 'asked' (Ask). */
-  private mark(machineId: string, allowed: boolean): void {
-    this.memo.set(machineId, allowed);
+  private mark(machineId: string, mode: CopyMode): void {
+    this.memo.set(machineId, mode);
     try {
-      this.store?.setItem(copyKey(this.userId, machineId), allowed ? 'allow' : 'asked');
+      this.store?.setItem(copyKey(this.userId, machineId), stored[mode]);
     } catch {
       // Not kept: this page still follows it (memo).
     }

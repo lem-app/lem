@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package tmux
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
+	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+)
+
+// The control client's argv is fixed but for the exact session of a
+// validated terminal ID: nothing a pane writes reaches it.
+func TestCopyArgs(t *testing.T) {
+	got := copyArgs("/run/user/1000/lem-tmux/tmux.sock", "trm_X")
+	want := []string{"-N", "-u", "-S", "/run/user/1000/lem-tmux/tmux.sock", "-C", "attach-session", "-f", "ignore-size,pause-after=1", "-t", "=lem-trm_X"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("argv %q", got)
+	}
+	p := New(Config{Runner: &ExecRunner{Bin: "/bin/false"}, Bin: "/bin/false", Supervisor: func() error { return nil }})
+	if err := p.WatchCopies(context.Background(), "trm_x;kill-server", func(string, []byte) {}); err == nil {
+		t.Fatal("a bad terminal ID was accepted")
+	}
+}
+
+// chunkReader returns its input in pieces of the given sizes.
+type chunkReader struct {
+	b []byte
+	n []int
+	i int
+}
+
+func (c *chunkReader) Read(p []byte) (int, error) {
+	if len(c.b) == 0 {
+		return 0, io.EOF
+	}
+	k := min(len(p), len(c.b), c.n[c.i%len(c.n)])
+	c.i++
+	copy(p, c.b[:k])
+	c.b = c.b[k:]
+	return k, nil
+}
+
+func runCtl(t *testing.T, session string, in string, chunks ...int) (emits []string, sent []string, err error) {
+	t.Helper()
+	if len(chunks) == 0 {
+		chunks = []int{1 << 20}
+	}
+	cr := newCtlReader(session, func(_ string, b []byte) { emits = append(emits, string(b)) }, func(s string) error { sent = append(sent, s); return nil })
+	err = cr.run(&chunkReader{b: []byte(in), n: chunks})
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return emits, sent, err
+}
+
+// esc is tmux's control-mode escaping: bytes below 0x20 and '\' as \ooo.
+func esc(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < ' ' || c == '\\' {
+			fmt.Fprintf(&b, "\\%03o", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func set(s string) string { return "\x1b]52;c;" + b64(s) + "\x07" }
+
+func TestCtlReader(t *testing.T) {
+	const ready = "%begin 1 2 0\n%end 1 2 0\n%session-changed $0 lem-trm_A\n"
+	for _, c := range []struct {
+		name  string
+		in    string
+		emits []string
+		sent  []string
+		err   error
+	}{
+		{"set", ready + "%output %0 " + esc("ls\r\n"+set("one")+"$ ") + "\n", []string{b64("one")}, nil, nil},
+		{"extended", ready + "%extended-output %3 12 : " + esc(set("two")) + "\n", []string{b64("two")}, nil, nil},
+		{"ST form", ready + "%output %0 " + esc("\x1b]52;c;"+b64("st")+"\x1b\\") + "\n", []string{b64("st")}, nil, nil},
+		{"query", ready + "%output %0 " + esc("\x1b]52;c;?\x07") + "\n", nil, nil, nil},
+		{"before the session is named", "%output %0 " + esc(set("early")) + "\n" + ready, nil, nil, nil},
+		{"split over lines of one pane", ready + "%output %0 " + esc("\x1b]52;c;"+b64("joined")[:4]) + "\n%output %0 " + esc(b64("joined")[4:]+"\x07") + "\n", []string{b64("joined")}, nil, nil},
+		{"another pane's bytes do not complete it", ready + "%output %0 " + esc("\x1b]52;c;QUFB") + "\n%output %1 " + esc("QUFB\x07") + "\n", nil, nil, nil},
+		{"inside a command reply", ready + "%begin 3 4 1\n%output %0 " + esc(set("block")) + "\n%end 3 4 1\n", nil, nil, nil},
+		{"pause: continued, and the set in progress cut", ready + "%output %0 " + esc("\x1b]52;c;QUFB") + "\n%pause %0\n%output %0 " + esc("QUFB\x07") + "\n",
+			nil, []string{"refresh-client -A '%0:continue'"}, nil},
+		{"pause with junk", ready + "%pause %0'; kill-server\n%pause %x\n%pause %12345678901\n", nil, nil, nil},
+		{"bad pane id", ready + "%output %0x " + esc(set("x")) + "\n%output 0 " + esc(set("x")) + "\n%output %01234567890 " + esc(set("x")) + "\n", nil, nil, nil},
+		{"switched to another session", ready + "%session-changed $1 lem-trm_B\n%output %4 " + esc(set("other")) + "\n", nil, nil, errWrongSession},
+		{"attached to another session", "%session-changed $1 lem-trm_B\n", nil, nil, errWrongSession},
+		{"a backslash in output", ready + "%output %0 " + esc("a\\b"+set("bs")) + "\n", []string{b64("bs")}, nil, nil},
+	} {
+		for _, chunks := range [][]int{nil, {1}, {7, 3}} {
+			emits, sent, err := runCtl(t, "lem-trm_A", c.in, chunks...)
+			if !slices.Equal(emits, c.emits) || !slices.Equal(sent, c.sent) || !errors.Is(err, c.err) && !(err == nil && c.err == nil) {
+				t.Errorf("SECURE: %s (chunks %v): emits %q sent %q err %v; want %q %q %v", c.name, chunks, emits, sent, err, c.emits, c.sent, c.err)
+			}
+		}
+	}
+}
+
+// A line longer than the reader's buffer is read in pieces: the largest
+// set, with its escapes falling across every piece boundary, is taken.
+func TestCtlReaderLongLines(t *testing.T) {
+	payload := strings.Repeat("QUFB", osc52.MaxPayload/4)
+	for pad := 0; pad < 14; pad++ {
+		// The escapes \015\012\033 fall across the first piece's end
+		// (ctlLineBuf bytes), one offset after another.
+		line := "%output %0 " + strings.Repeat("x", ctlLineBuf-len("%output %0 ")-8+pad) + esc("\r\n\x1b]52;c;"+payload+"\x07\r\n") + "\n"
+		emits, _, err := runCtl(t, "lem-trm_A", "%session-changed $0 lem-trm_A\n"+line+line, 4096)
+		if err != nil || len(emits) != 2 || emits[0] != payload {
+			t.Fatalf("pad %d: %d emits, err %v", pad, len(emits), err)
+		}
+	}
+}
+
+type copies struct {
+	mu    sync.Mutex
+	got   []string
+	panes map[string]string // base64 -> the pane named
+}
+
+func (c *copies) emit(pane string, b []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.got = append(c.got, string(b))
+	if c.panes == nil {
+		c.panes = map[string]string{}
+	}
+	c.panes[string(b)] = pane
+}
+func (c *copies) pane(b64 string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.panes[b64]
+}
+func (c *copies) has(s string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Contains(c.got, s)
+}
+func (c *copies) list() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.got)
+}
+
+// Against the real tmux, with set-clipboard off: a set from the initial
+// pane, a split and a later window reaches the watch; a query and another
+// session's set do not; tmux keeps no buffer; the client goes when the
+// watch ends.
+func TestWatchCopies(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	a, b := newID(), newID()
+	create(t, p, a)
+	create(t, p, b)
+	ctx, cancel := context.WithCancel(context.Background())
+	var got copies
+	done := make(chan error, 1)
+	go func() { done <- p.WatchCopies(ctx, a, got.emit) }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
+		t.Fatal("no control client")
+	}
+	if n := s.Clients(t, "lem-"+a); n != 0 {
+		t.Fatalf("%d ordinary clients", n)
+	}
+	time.Sleep(200 * time.Millisecond) // attached, and %session-changed read
+	pa := "=lem-" + a + ":"
+	printf := func(target, text string) {
+		s.Must(t, "send-keys", "-t", target, "printf '\\033]52;c;%s\\007' "+b64(text), "Enter")
+	}
+	printf(pa, "from the initial pane")
+	split := s.Must(t, "split-window", "-t", pa, "-P", "-F", "#{pane_id}")
+	win := s.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	printf(split, "from a split")
+	printf(win, "from a window not shown")
+	s.Must(t, "send-keys", "-t", pa, "printf '\\033]52;c;?\\007'", "Enter")
+	printf("=lem-"+b+":", "from another terminal")
+	for _, want := range []string{"from the initial pane", "from a split", "from a window not shown"} {
+		if !tmuxtest.Eventually(5*time.Second, func() bool { return got.has(b64(want)) }) {
+			t.Fatalf("%q not seen; got %q", want, got.list())
+		}
+	}
+	if pn := got.pane(b64("from a split")); pn != split {
+		t.Fatalf("the split's copy named pane %q, want %q", pn, split)
+	}
+	time.Sleep(300 * time.Millisecond)
+	for _, c := range got.list() {
+		if c == "?" || c == b64("from another terminal") {
+			t.Fatalf("SECURE: the watch emitted %q", c)
+		}
+	}
+	if bufs := s.Must(t, "list-buffers"); bufs != "" {
+		t.Fatalf("SECURE: tmux kept a buffer: %q", bufs)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("WatchCopies: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("WatchCopies did not end with its context")
+	}
+	if !tmuxtest.Eventually(time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 0 }) {
+		t.Fatal("the control client outlived the watch")
+	}
+}
+
+// SECURE: a watch whose client is moved to another session (switch-client
+// from any pane) ends there: no copy of that session reaches this
+// terminal's watch.
+func TestWatchCopiesSwitchedAway(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	a, b := newID(), newID()
+	create(t, p, a)
+	create(t, p, b)
+	var got copies
+	done := make(chan error, 1)
+	go func() { done <- p.WatchCopies(context.Background(), a, got.emit) }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
+		t.Fatal("no control client")
+	}
+	time.Sleep(200 * time.Millisecond)
+	name := s.Must(t, "list-clients", "-t", "=lem-"+a, "-F", "#{client_name}")
+	s.Must(t, "switch-client", "-c", name, "-t", "=lem-"+b)
+	s.Must(t, "send-keys", "-t", "=lem-"+b+":", "printf '\\033]52;c;%s\\007' "+b64("from b"), "Enter")
+	select {
+	case err := <-done:
+		if !errors.Is(err, errWrongSession) {
+			t.Fatalf("WatchCopies: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SECURE: the watch went on in another session")
+	}
+	if got.has(b64("from b")) {
+		t.Fatal("SECURE: another session's copy reached the watch")
+	}
+}
+
+// SECURE: a copy is handed on only from a pane the terminal's viewers see:
+// the session's current window, not hidden by another pane's zoom. The
+// check is one list-panes with a fixed argv, and takes only a pane ID in
+// tmux's own form.
+func TestPaneVisible(t *testing.T) {
+	if got, want := visibleArgs("trm_X"), []string{"list-panes", "-t", "=lem-trm_X:", "-F", "#{pane_id} #{pane_active} #{window_zoomed_flag}"}; !slices.Equal(got, want) {
+		t.Fatalf("argv %q", got)
+	}
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	a, b := newID(), newID()
+	create(t, p, a)
+	create(t, p, b)
+	ctx := context.Background()
+	pa := "=lem-" + a + ":"
+	first := s.Must(t, "display-message", "-p", "-t", pa, "#{pane_id}")
+	split := s.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	hidden := s.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	other := s.Must(t, "display-message", "-p", "-t", "=lem-"+b+":", "#{pane_id}")
+	check := func(pane string, want bool, why string) {
+		t.Helper()
+		got, err := p.PaneVisible(ctx, a, pane)
+		if err != nil || got != want {
+			t.Fatalf("SECURE: %s (%s): visible %v err %v, want %v", why, pane, got, err, want)
+		}
+	}
+	check(first, true, "the current window's first pane")
+	check(split, true, "a split in the current window")
+	check(hidden, false, "a window not shown")
+	check(other, false, "another terminal's pane")
+	check("%999999", false, "no such pane")
+	s.Must(t, "resize-pane", "-Z", "-t", first)
+	check(first, true, "the zoomed pane")
+	check(split, false, "a pane hidden by another's zoom")
+	s.Must(t, "resize-pane", "-Z", "-t", first)
+	s.Must(t, "select-window", "-t", hidden)
+	check(hidden, true, "the window now shown")
+	check(first, false, "the window no longer shown")
+	for _, bad := range []string{"", "%", "1", "%1;kill-server", "%1 ", "%12345678901"} {
+		if _, err := p.PaneVisible(ctx, a, bad); err == nil {
+			t.Fatalf("SECURE: pane %q was accepted", bad)
+		}
+	}
+	if _, err := p.PaneVisible(ctx, "trm_x;kill-server", first); err == nil {
+		t.Fatal("SECURE: a bad terminal ID was accepted")
+	}
+}
+
+// Program copy needs tmux's pause-after (3.2): an older tmux is not watched.
+func TestCopiesVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"tmux 3.1c": false, "tmux 2.9a": false, "tmux 3.2": true, "tmux 3.2a": true,
+		"tmux 3.3a": true, "tmux 3.5a": true, "tmux 4.0": true, "tmux next-3.6": true, "tmux master": true,
+	} {
+		if got := copiesVersionOK(v); got != want {
+			t.Errorf("%q: %v, want %v", v, got, want)
+		}
+	}
+	p := New(Config{Runner: fixedVersion("tmux 3.1c"), Bin: "/bin/false", Supervisor: func() error { return nil }})
+	if p.CopiesSupported(context.Background()) {
+		t.Fatal("tmux 3.1c: supported")
+	}
+	if err := p.WatchCopies(context.Background(), newID(), func(string, []byte) {}); !errors.Is(err, provider.ErrCopiesUnsupported) {
+		t.Fatalf("tmux 3.1c: WatchCopies %v", err)
+	}
+}
+
+// fixedVersion is a Runner that only answers -V.
+type fixedVersion string
+
+func (v fixedVersion) Run(context.Context, ...string) (string, error) {
+	return "", errors.New("not run")
+}
+func (v fixedVersion) RunTail(context.Context, int, ...string) ([]byte, bool, error) {
+	return nil, false, errors.New("not run")
+}
+func (v fixedVersion) Version(context.Context) (string, error) { return string(v), nil }
+
+// A watch on a terminal that is gone ends at once, with an error.
+func TestWatchCopiesNoSession(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.WatchCopies(ctx, newID(), func(string, []byte) {}); err == nil || ctx.Err() != nil {
+		t.Fatalf("err %v ctx %v", err, ctx.Err())
+	}
+}

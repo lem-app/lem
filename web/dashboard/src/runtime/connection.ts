@@ -289,7 +289,13 @@ export class ResourceConnection {
 
   private postCopy(): void {
     if (this.d.copy === undefined) return;
-    this.d.host.post({ v: 1, t: 'copy', allow: this.d.copy.allowed(this.d.machineId) });
+    const off = this.d.copy.off(this.d.machineId);
+    this.d.host.post({
+      v: 1,
+      t: 'copy',
+      allow: this.d.copy.allowed(this.d.machineId),
+      ...(off ? { off } : {}),
+    });
   }
 
   subscribe(fn: () => void): () => void {
@@ -325,6 +331,7 @@ export class ResourceConnection {
       resource_id: r.ref.id,
       ...(scroll === null ? {} : { scroll }),
       ...(this.d.copy === undefined ? {} : { copy: this.d.copy.allowed(this.d.machineId) }),
+      ...(this.d.copy?.off(this.d.machineId) === true ? { copy_off: true } : {}),
     };
   }
 
@@ -787,6 +794,12 @@ export class ResourceConnection {
         // the dashboard's own chrome (CopyAsk), where only the user answers.
         if (this.d.resource.ref.kind === 'terminal' && this.initPosted && !this.closed)
           this.d.copy?.ask(this);
+        return;
+      case 'copy_supported':
+        // The engine carries this machine's program copies: its page shows
+        // the setting. Nothing is granted.
+        if (this.d.resource.ref.kind === 'terminal' && this.initPosted && !this.closed)
+          this.d.copy?.supported(this.d.machineId);
         return;
       default:
         return;

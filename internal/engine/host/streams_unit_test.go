@@ -110,15 +110,17 @@ func (s *unitStream) response(t *testing.T) (int, map[string]any, string) {
 // unitResources hands out the one upstream or terminal a test scripts.
 type unitResources struct {
 	Resources
-	app  AppUpstream
-	term TerminalStream
+	app    AppUpstream
+	term   TerminalStream
+	copies []bool // each terminal open's copies
 }
 
 func (r *unitResources) OpenAppStream(context.Context, *protocol.ConnectionLease, protocol.Ref) (AppUpstream, error) {
 	return r.app, nil
 }
 
-func (r *unitResources) OpenTerminalStream(context.Context, *protocol.ConnectionLease, protocol.Ref, uint16, uint16) (TerminalStream, error) {
+func (r *unitResources) OpenTerminalStream(_ context.Context, _ *protocol.ConnectionLease, _ protocol.Ref, _, _ uint16, copies bool) (TerminalStream, error) {
+	r.copies = append(r.copies, copies)
 	return r.term, nil
 }
 
@@ -440,6 +442,56 @@ func TestTerminalScroll(t *testing.T) {
 	}
 	if err := (&terminalHandler{ts: &resizeTerminal{}}).OnDAT(nil, []byte{tagScroll, 1, 0}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// copyTerminal is a terminal whose engine carries program copies.
+type copyTerminal struct{ scrollTerminal }
+
+func (*copyTerminal) CarriesCopies() bool { return true }
+
+// SECURE: a SYN's "copy":false reaches the resource side as an attachment
+// that declines copies (no watch for it); absent or true takes them, as
+// before the member; anything else is refused. The reply says "copy":true
+// where the engine carries copies, whatever the attachment asked.
+func TestTerminalSYNCopy(t *testing.T) {
+	for _, tc := range []struct {
+		member string
+		want   bool
+		refuse bool
+	}{
+		{``, true, false},
+		{`,"copy":true`, true, false},
+		{`,"copy":false`, false, false},
+		{`,"copy":0`, false, true},
+		{`,"copy":"false"`, false, true},
+		{`,"copy":null`, false, true},
+	} {
+		term := &copyTerminal{scrollTerminal{echoTerminal: echoTerminal{out: make(chan []byte, 1), done: make(chan struct{})}}}
+		r := &unitResources{term: term}
+		s := newUnitStream()
+		h := &terminalHandler{hc: unitConn(r), ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}}
+		err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24`+tc.member+`}`), false)
+		if tc.refuse {
+			if err == nil || len(r.copies) != 0 {
+				t.Fatalf("SECURE: SYN with %s: err %v, opens %v; want a refusal", tc.member, err, r.copies)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = term.Close()
+		s.wait(t)
+		if len(r.copies) != 1 || r.copies[0] != tc.want {
+			t.Fatalf("SECURE: SYN with %q: copies %v, want %v", tc.member, r.copies, tc.want)
+		}
+		s.mu.Lock()
+		syns := s.syns
+		s.mu.Unlock()
+		if want := `{"scroll":true,"copy":true}`; len(syns) != 1 || string(syns[0]) != want {
+			t.Fatalf("SYN replies %q, want %q", syns, want)
+		}
 	}
 }
 
