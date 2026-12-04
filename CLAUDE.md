@@ -20,6 +20,10 @@
 
 One Go module at the repository root. Decisions: `docs/reorientation/PLAN.md` and `docs/adr/`.
 
+**Vocabulary:** the software on a machine is **Lem Engine**, "the engine", in code, units, the
+wire, the database and prose (v0.1.4 retired its earlier name). `scripts/check-terms.sh` enforces
+it; another meaning of the old word needs an allowlist entry there with its reason.
+
 ---
 
 ## 📦 Containers only (non-negotiable)
@@ -48,6 +52,7 @@ scripts/runtime-mutations.sh        # each control removed: its spec must fail (
 scripts/e2e.sh                      # merge gate: four lanes in parallel, about 20 min
 scripts/harness-test.sh             # the harness scripts' own guards, in a container
 scripts/check-license-headers.sh
+scripts/check-terms.sh              # vocabulary: Lem Engine, "the engine" (allowlist inside)
 scripts/fork-upstream.sh status     # imported files that differ from upstream
 ```
 
