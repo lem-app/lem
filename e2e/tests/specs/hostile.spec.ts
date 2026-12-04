@@ -23,7 +23,7 @@ import type { Frame, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
-  signIn, storageOf, expectProbeSees, type Res,
+  signIn, storageOf, expectProbeSees, typeIn, type Res,
 } from '../lib/lem.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
@@ -394,4 +394,47 @@ test('O-21: a document the app isolates with a CSP sandbox is never attributed: 
   await expect.poll(async () => (await seen(a1, t0)).filter((s) => s.path === '/sandboxed').length, { timeout: 15_000 }).toBeGreaterThan(0);
   await page.waitForTimeout(2500);
   expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
+});
+
+// Program copy through the real engine and tmux (ADR-0003 §7 "Program
+// copy"): a program's OSC 52 reaches the frame only because the engine sets
+// tmux's set-clipboard at attach; without the machine allowed nothing is
+// written and the dashboard asks; Allow writes the copy that asked, and the
+// next one goes at once. What each browser does with the write is recorded
+// (Chromium's clipboard is read back).
+test('program copy: a program in the real tmux copies only once the machine is allowed, and each copy shows', async ({ page, context, browserName }) => {
+  await context.addInitScript(() => {
+    const w = window as unknown as { __writes: { text: string; ok: boolean | null }[] };
+    w.__writes = [];
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip === undefined) return;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      const rec: { text: string; ok: boolean | null } = { text: t, ok: null };
+      w.__writes.push(rec);
+      return write(t).then(() => { rec.ok = true; }, (e: unknown) => { rec.ok = false; throw e; });
+    };
+  });
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  const f = await resourceFrame(page, t);
+  const writes = () => f.evaluate(() => (window as unknown as { __writes: { text: string; ok: boolean | null }[] }).__writes);
+  const copy = (text: string, mark: string) => `printf '\\033]52;c;%s\\007' "$(printf %s ${text} | base64)"; echo ${mark}-$((40+2))\r`;
+  await typeIn(page, f, copy('first-copy', 'one'), 'one-42');
+  const ask = page.getByTestId('copy-ask');
+  await expect(ask, 'the program\'s copy did not reach the frame through tmux').toContainText('A program in this terminal wants to copy to your clipboard.');
+  expect(await writes(), `${SECURE} a program wrote the clipboard without the machine allowed`).toEqual([]);
+  await ask.getByRole('button', { name: 'Allow for this machine' }).click();
+  await expect.poll(async () => (await writes()).map((w) => w.text)).toEqual(['first-copy']);
+  await typeIn(page, f, copy('second-copy', 'two'), 'two-42');
+  await expect.poll(async () => (await writes()).map((w) => w.text)).toEqual(['first-copy', 'second-copy']);
+  const ok = (await writes()).at(-1)?.ok;
+  test.info().annotations.push({ type: `program-copy-${browserName}`, description: JSON.stringify(await writes()) });
+  if (browserName === 'chromium') {
+    expect(ok).toBe(true);
+    await expect(f.locator('.lem-note')).toHaveText('Copied by a program in this terminal');
+    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('second-copy');
+  }
 });

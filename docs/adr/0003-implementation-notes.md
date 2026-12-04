@@ -98,6 +98,22 @@ shapes. Each such place is listed here. Items marked **contract change** edit
   for an ESC-prefixed Shift+Enter (its #4751). Ctrl+Enter stays CR. xterm's kitty keyboard
   protocol (`vtExtensions.kittyKeyboard`) is on its 6.1 betas only; tmux does not relay it anyway.
   `terminal.spec.ts` checks the bytes of each Enter at the fake host.
+- **Program copy (OSC 52) never reached the browser** (2026-12-04). Lem's tmux runs with
+  `set-clipboard` off, which drops a pane's OSC 52, and the frame had no handler either. herdr
+  (copy-on-select and mouse capture on by default) writes a plain OSC 52 and shows "copied to
+  clipboard", so a drag in herdr looked like a copy and copied nothing. Measured on tmux 3.3a and
+  3.5a: with `set-clipboard on`, tmux keeps the text as a paste buffer and forwards OSC 52 to the
+  attached client (our `TERM=xterm-256color` matches the default `xterm*:clipboard` feature); a
+  pane's OSC 52 query is answered by tmux itself from its newest paste buffer, never from the
+  device (3.5a has no option to turn that off). The engine now sets `set-clipboard on` on the
+  running server at each attach, so no tmux restart; `tmux.conf` is unchanged (a changed file
+  reports "terminal server restart pending"). On an older engine, `tmux set -s set-clipboard on`
+  once in any Lem terminal does the same until the server restarts. The frame writes only under
+  the rules in ADR-0003 §7. Option-drag on a Mac is not broken: with
+  `macOptionClickForcesSelection`, xterm 5.5.0 makes it a line selection (not a block) and sends
+  no mouse reports while it lasts; `copy.spec.ts` checks it. Browsers: Chromium writes when the
+  document has focus; Firefox wants transient activation (keydown or mousedown, about 5 s);
+  WebKit wants a gesture. A refused write shows a Copy button in the frame.
 - **The fit addon sizes the grid to its parent's computed box**, padding included under
   `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
   The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner

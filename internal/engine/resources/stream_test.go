@@ -102,6 +102,34 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	}
 }
 
+// A program's OSC 52 (herdr's copy on select, neovim's "+y) reaches the
+// attached client, as tmux sends it to its own terminal: the frame decides
+// whether it writes the device's clipboard (term.js).
+func TestTerminalProgramCopy(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s, _ := e.attach(id)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, id, 1, 3*time.Second)
+	if _, err := s.Write([]byte(`printf '\033]52;c;%s\007' aGVsbG8=` + "\r")); err != nil {
+		t.Fatal(err)
+	}
+	// tmux 3.3a sends no selection target (the frame takes that as the
+	// clipboard); later versions pass the program's on.
+	if !tmuxtest.Eventually(3*time.Second, func() bool {
+		return out.has("\x1b]52;;aGVsbG8=\x07") || out.has("\x1b]52;c;aGVsbG8=\x07")
+	}) {
+		out.mu.Lock()
+		got := out.buf.String()
+		out.mu.Unlock()
+		if i := strings.Index(got, "aGVsbG8="); i >= 0 {
+			got = got[max(0, i-40):]
+		}
+		t.Fatalf("the program's OSC 52 did not reach the attached client: %q", got)
+	}
+}
+
 // T13: FIN (the stream's Close) drops the tmux client within 1 s;
 // revocation (the lease's Done) and terminal.stop end the attach process
 // too (T32: within 2 s); a 9th attachment is refused.

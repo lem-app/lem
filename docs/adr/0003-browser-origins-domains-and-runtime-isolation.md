@@ -437,6 +437,35 @@ a terminal on another machine. Multi-line paste confirmation is LATER. The termi
 program drew there concealed (SGR 8) or in the background's colour is copied with the rest; the
 touch Copy copies nothing if those cells changed after the selection was made.
 
+**Program copy (OSC 52, 2026-12-04).** A program's own copy (herdr's copy on select, neovim's `"+y`)
+writes the device's clipboard, on these conditions together (`term.js` `programCopy`, the
+dashboard's `runtime/program-copy.ts`):
+
+- the user allowed programs on that machine to copy, in this browser, with a click in the
+  dashboard's own chrome (the question over the pane, or the machine's page). The frame cannot
+  grant itself: it can only ask (`copy_ask`, no text), and it takes the decision (`init.copy`,
+  `copy`) only from its parent at `D`'s origin, as it takes every message (§5). The decision is
+  removed at sign-out;
+- the frame is focused and shown, and the user pressed a key, pressed or released a button, or
+  lifted a finger in it within the last 3 s (a drag's release, the report's round trip and the
+  program's answer fit; a background job's later output does not);
+- the text is strict base64 of at most 100 KB of UTF-8, with ESC and 8-bit CSI removed, as pasted
+  text is;
+- every write shows "Copied by a program in this terminal" (`role="status"`).
+
+What is now possible: a hostile program on an allowed machine can replace the clipboard, visibly,
+within 3 s of the user's input in its terminal. What stays impossible: reading the clipboard (no
+`clipboard-read` in `allow`; an OSC 52 query is never answered by the frame), a write for a machine
+not allowed, a write while the user works elsewhere (another pane, another tab, another app) or
+long after their input, and a silent write. A program inside tmux can still ask tmux itself (with
+`set-clipboard on`, which the engine sets so the sequence reaches the frame): tmux 3.3a–3.5a answer
+with tmux's own newest paste buffer, which holds only what programs on that machine copied and
+which any of them can read already (`tmux show-buffer`); never the device's clipboard. The
+residual pastejack: text a hostile program on an allowed machine put there is pasted into a
+terminal on another machine. A paste into a Lem terminal is inert as an escape (ESC removed, the
+bracket kept), but a multi-line paste still runs each line at a shell prompt: multi-line paste
+confirmation, LATER until now, is recommended next.
+
 **A compromised `R_t`** (a Lem bug or an xterm bug) has owner shell on that machine. It has no
 access to `D` or to other machines.
 
@@ -564,7 +593,7 @@ in `THIRD_PARTY_NOTICES.md`.
 **xterm settings:**
 
 - `linkHandler` opens only `http:`/`https:` URLs, on click, with `noopener,noreferrer`;
-- no clipboard addon, so OSC 52 does nothing;
+- no clipboard addon: OSC 52 is `term.js`'s, a write only, under the rules of **Program copy** (§7);
 - `windowOptions` all false, so there are no title reports;
 - every paste is the browser's `paste` event, its text without ESC and 8-bit CSI, so no clipboard-read
   is needed. Off a Mac, Ctrl+V pastes (xterm would send `^V`) and Ctrl+C with a selection copies it,
@@ -695,7 +724,7 @@ the other check must fail.
 | O-10 | A2 frames A1's `/__bb/start`, an app path and `/__bb/clear`, and frames `R_t`'s `/__bb/term` → nothing renders; A1's canaries survive. In profile S, A1's `/__bb/clear` opened top-level → inert, canaries survive | `frame-ancestors` lists; `clear`'s parent/top/origin check |
 | O-11 | App content navigates its frame to `evil.test`, redirects there via `Location`, and is navigated by an external popup holding `opener` → the frame stays on A1; the redirect shows the "new tab" page | `frame-src 'self'`; the worker's external-`Location` page |
 | O-12 | App registers `/evil-sw.js`, `/__bitbang__/connection.js` (scope `/__bitbang__/`), `/__bitbang__/label-sw.js?x` and `label-sw.js` at scope `/x/`, and plants runtime files in Cache → after reload, only Lem's worker at `/`, with the build stamp from the network | Each separately: the `Service-Worker: script` refusal; the query refusal; the scope check; never-from-cache |
-| O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged, no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
+| O-13 | Hostile terminal output: OSC 8 links to `javascript:` and `data:`, OSC 52, `CSI 21 t`; the user clicks the link → no script, no navigation, clipboard unchanged (the machine not allowed for program copy, §7), no title echoed into the shell. An `https:` link opens with `noopener` | `linkHandler` scheme filter; `windowOptions` |
 | O-14 | Egress blocked, CSP reports collected, the full alpha flow → zero violations and zero external requests. A hook-injected inline script in `D` does not run | Vendoring; `D`'s CSP |
 | O-15 | Tabs T1 and T2 both show A1; T2 keeps writing to its jar and IndexedDB in a loop; sign out in T1 → T2's frames are gone first; within 5 s A1 has no jar, Cache, IndexedDB, `localStorage` or worker; T2's PC is closed | Cross-tab teardown (BroadcastChannel and lock); `clear` |
 | O-15b | The tab is closed 100 ms after "Sign out" → the session is revoked server-side (the old cookie gets 401 on `D`'s API). The next `D` load finds the marker and finishes clearing | Logout sent first, with `keepalive`; the pending marker |

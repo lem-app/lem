@@ -23,8 +23,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, LONG_PRESS, MOMENTUM, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
-    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, releaseVelocity, safeLink, scrollPayload, selectRange,
+    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     storedFont, synScroll, touchScroll, wordAt,
 } from '../term.js';
 
@@ -274,4 +274,42 @@ test('a scroll payload is a signed 16-bit line count, little-endian', () => {
     assert.deepEqual([...scrollPayload(0)], [0, 0]);
     assert.deepEqual([...scrollPayload(1e6)], [0xff, 0x7f]);
     assert.deepEqual([...scrollPayload(-1e6)], [0, 0x80]);
+});
+
+const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+test('program copy: the clipboard and the default selection, as programs send them', () => {
+    for (const pc of ['c', '', 's', '0', 's0', 'pc', 'cs']) {
+        assert.deepEqual(programCopy(`${pc};${b64('héllo 中文')}`), { kind: 'text', text: 'héllo 中文' }, pc);
+    }
+    // Primary and the cut buffers alone are not the clipboard.
+    for (const pc of ['p', 'q', '1', '7', 'pq']) assert.deepEqual(programCopy(`${pc};${b64('x')}`), { kind: 'invalid' }, pc);
+    assert.deepEqual(programCopy(`x;${b64('x')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(b64('x')), { kind: 'invalid' });
+});
+
+test('[secure] program copy: a query is a query, never text to write', () => {
+    assert.deepEqual(programCopy('c;?'), { kind: 'query' });
+    assert.deepEqual(programCopy(';?'), { kind: 'query' });
+});
+
+test('[secure] program copy: strict base64 and UTF-8 only, ESC removed, at most 100 KB', () => {
+    assert.equal(PROGRAM_COPY.maxBytes, 100 * 1024);
+    for (const pd of ['', 'aGVsbG8', 'aGVs bG8=', 'aGVsbG8=\n', 'aGV-bG8=', 'a===', '====', '!!!!']) {
+        assert.deepEqual(programCopy(`c;${pd}`), { kind: 'invalid' }, JSON.stringify(pd));
+    }
+    // Not UTF-8: a lone continuation byte, an overlong form.
+    assert.deepEqual(programCopy(`c;${Buffer.from([0x61, 0x80]).toString('base64')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(`c;${Buffer.from([0xc0, 0xaf]).toString('base64')}`), { kind: 'invalid' });
+    assert.deepEqual(programCopy(`c;${b64('rm\x1b[201~ -rf\x9b\r\n')}`), { kind: 'text', text: 'rm[201~ -rf\r\n' });
+    assert.deepEqual(programCopy(`c;${b64('\x1b')}`), { kind: 'invalid' });
+    const max = 'a'.repeat(PROGRAM_COPY.maxBytes);
+    assert.deepEqual(programCopy(`c;${b64(max)}`), { kind: 'text', text: max });
+    assert.deepEqual(programCopy(`c;${b64(max + 'a')}`), { kind: 'big' });
+    assert.deepEqual(programCopy(`c;${b64('abcd')}`, 3), { kind: 'big' });
+    assert.deepEqual(programCopy(`c;${b64('abc')}`, 3), { kind: 'text', text: 'abc' });
+});
+
+test('program copy: the window covers a release and a relayed round trip, not later output', () => {
+    assert.ok(PROGRAM_COPY.window >= 1000 && PROGRAM_COPY.window <= 5000);
 });

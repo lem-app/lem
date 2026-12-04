@@ -387,6 +387,14 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 		}
 		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnavailable, "terminal session is not running", err.Error())
 	}
+	// A program's clipboard sequence (OSC 52: herdr's copy on select,
+	// neovim's "+y) goes on to the attached client, where the frame decides
+	// whether it writes anything (term.js, ADR-0003 §9.1); with tmux's off,
+	// it ended in tmux. On the running server, at each attach, so an engine
+	// update needs no terminal server restart (tmux.conf is read only when
+	// the server starts). A refusal leaves copy as it was: no reason to
+	// refuse the attach.
+	_, _ = p.cfg.Runner.Run(ctx, "set-option", "-s", "set-clipboard", "on")
 	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
 	argv = append(argv, "attach-session", "-t", exact(id))
 	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env)}, nil

@@ -531,6 +531,7 @@ func examples() map[string][]example {
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
 			ex("terminal-scroll", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Scroll: ptr(false)}),
+			ex("terminal-copy", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(true)}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 		},
 		"frame/prepare":      {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
@@ -544,6 +545,8 @@ func examples() map[string][]example {
 		"frame/clear":        {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
 		"frame/cleared":      {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
 		"frame/clear_failed": {ex("ok", wire.FrameClearFailed{FrameEnvelope: fenv()})},
+		"frame/copy":         {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()})},
+		"frame/copy_ask":     {ex("ok", wire.FrameCopyAsk{FrameEnvelope: fenv()})},
 
 		// operation documents
 		"operation/terminal.create": {
@@ -716,6 +719,10 @@ func handRejects(channel string) []Case {
 			rj("init-app-no-upstream", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "an app init carries upstream"),
 			rj("init-terminal-upstream", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","upstream":{"port":80,"family":"v4"}}`, "upstream is app only"),
 			rj("init-app-scroll", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"scroll":true}`, "scroll is a terminal's only"),
+			rj("init-app-copy", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"copy":true}`, "copy is a terminal's only"),
+			rj("copy-allow-string", "copy", `{"v":1,"t":"copy","allow":"true"}`, "allow is a boolean"),
+			rj("copy-no-allow", "copy", `{"v":1,"t":"copy"}`, "allow is required"),
+			rj("copy-ask-text", "copy_ask", `{"v":1,"t":"copy_ask","text":"pwned"}`, "copy_ask carries no text"),
 			rj("init-scroll-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","scroll":"true"}`, "scroll is a boolean"),
 			rj("init-kind-prefix-mismatch", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "kind agrees with the resource_id prefix"),
 			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),

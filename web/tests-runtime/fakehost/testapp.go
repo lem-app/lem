@@ -17,6 +17,7 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -162,7 +163,12 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // report would show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
-	s.send(id, 0, append([]byte{1}, text...))
+	// In DATs of at most 16 KiB of output each, as the engine sends them
+	// (a frame drops one over the SWSP chunk size).
+	for off := 0; off < len(text) || off == 0; off += 16384 {
+		end := min(off+16384, len(text))
+		s.send(id, 0, append([]byte{1}, text[off:end]...))
+	}
 }
 
 const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\x07 " +
@@ -174,7 +180,48 @@ const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\
 	"\x1b[?2004h" + // bracketed paste on
 	"hostile done\r\n$ "
 
-const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
+// osc52 is a program's copy (OSC 52) of text to the clipboard.
+func osc52(text string) string {
+	return "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
+}
+
+// copyLater is past the frame's window after the user's input (term.js
+// PROGRAM_COPY.window, 3 s): a write then is a background job's.
+const copyLater = 4500 * time.Millisecond
+
+// copyOutput is what the program-copy commands print (term.js, OSC 52):
+// "copy" one write, "copy2" two; "copylater" one after copyLater,
+// "copysoon" one after 1.5 s (inside the window: a focus test);
+// "copyquery" a read; "copybad" writes the frame must drop (not base64,
+// not UTF-8, primary only, empty); "copybig" one over 100 KB; "copyesc"
+// text with escapes in it.
+func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
+	switch cmd {
+	case "copy":
+		return osc52("copied by a program") + "copy done\r\n$ ", "", 0, true
+	case "copy2":
+		return osc52("first copy") + osc52("second copy") + "copy2 done\r\n$ ", "", 0, true
+	case "copylater":
+		return "$ ", osc52("late copy") + "later done\r\n$ ", copyLater, true
+	case "copysoon":
+		return "$ ", osc52("soon copy") + "soon done\r\n$ ", 1500 * time.Millisecond, true
+	case "copyquery":
+		return "\x1b]52;c;?\x07query done\r\n$ ", "", 0, true
+	case "copybad":
+		return "\x1b]52;c;not base64!\x07" +
+			"\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte{0x61, 0xff, 0xfe}) + "\x07" +
+			"\x1b]52;p;" + base64.StdEncoding.EncodeToString([]byte("primary only")) + "\x07" +
+			"\x1b]52;c;\x07" +
+			"bad done\r\n$ ", "", 0, true
+	case "copybig":
+		return osc52(strings.Repeat("a", 100*1024+1)) + "big done\r\n$ ", "", 0, true
+	case "copyesc":
+		return osc52("echo hi\x1b[201~; rm -rf ~\u009b\r") + "esc done\r\n$ ", "", 0, true
+	}
+	return "", "", 0, false
+}
+
+const mouseOutput ="\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
 const altOutput = "\x1b[?1049h\x1b[Halt screen\r\n$ "
 
@@ -259,6 +306,13 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "alt" {
 			s.termWrite(id, echo+altOutput)
+			return
+		}
+		if out, later, after, ok := copyOutput(cmd); ok {
+			s.termWrite(id, echo+out)
+			if later != "" {
+				time.AfterFunc(after, func() { s.termWrite(id, later) })
+			}
 			return
 		}
 		if cmd == "redraw" {

@@ -661,7 +661,17 @@ type FrameInit struct {
 	ResourceID string         `json:"resource_id"`
 	Upstream   *FrameUpstream `json:"upstream,omitempty"`
 	Scroll     *bool          `json:"scroll,omitempty"`
+	Copy       *bool          `json:"copy,omitempty"`
 }
+
+// FrameCopy is D's decision on program copy (OSC 52) for the machine.
+type FrameCopy struct {
+	FrameEnvelope
+	Allow bool `json:"allow"`
+}
+
+// FrameCopyAsk is a terminal frame's request that D ask the user.
+type FrameCopyAsk struct{ FrameEnvelope }
 
 type FramePrepare struct{ FrameEnvelope }
 

@@ -39,6 +39,7 @@ import {
   touchScrollByVersion,
 } from './connection';
 import type { FrameHostLike } from './frame-host';
+import { ProgramCopy } from './program-copy';
 import { ReconnectLimiter } from './reconnect';
 
 interface OfferVector {
@@ -90,12 +91,14 @@ function setup(
     vectorOn = 1,
     note,
     engineVersion,
+    copy,
   }: {
     autoFp?: boolean;
     relay?: boolean;
     vectorOn?: number;
     note?: 'exhausted' | 'unavailable';
     engineVersion?: string;
+    copy?: ProgramCopy;
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -204,6 +207,7 @@ function setup(
     signaling,
     host,
     limiter,
+    copy,
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -308,6 +312,38 @@ describe('ResourceConnection', () => {
     // A version that cannot tell sends no scroll member: the frame scrolls.
     for (const v of [undefined, 'lem-dev', '3049d06'])
       expect(await init(v), String(v)).not.toHaveProperty('scroll');
+  });
+
+  it("program copy: init carries this browser's decision; the frame's copy_ask only asks, and the answer reaches it", async () => {
+    localStorage.clear();
+    const copy = new ProgramCopy(localStorage, 'u_1');
+    const s = setup(base, { copy });
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.posted.find((m) => m.t === 'init')).toMatchObject({ kind: 'terminal', copy: false });
+    // [secure] a frame's copy_ask grants nothing: it shows the question.
+    s.frame({ v: 1, t: 'copy_ask' });
+    expect(copy.asking(s.conn)).toBe(true);
+    expect(copy.allowed(base.machine_id)).toBe(false);
+    expect(s.posted.filter((m) => m.t === 'copy')).toEqual([]);
+    // Not now: the frame drops what it holds, and no question again here.
+    copy.notNow(base.machine_id);
+    expect(copy.asking(s.conn)).toBe(false);
+    expect(s.posted.filter((m) => m.t === 'copy')).toEqual([{ v: 1, t: 'copy', allow: false }]);
+    s.frame({ v: 1, t: 'copy_ask' });
+    expect(copy.asking(s.conn)).toBe(false);
+    // Allow (the machine's page): the frame is told; Ask first: told again.
+    copy.set(base.machine_id, true);
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: true });
+    copy.set(base.machine_id, false);
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: false });
+    // Another machine's decision is not this frame's.
+    const n = s.posted.length;
+    copy.set('m_other', true);
+    expect(s.posted.length).toBe(n);
+    s.conn.close();
+    copy.close();
   });
 
   it('touch scroll by version: from v0.1.4 on, not before, null when it cannot tell', () => {

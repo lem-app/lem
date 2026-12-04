@@ -98,6 +98,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { FrameHostLike } from './frame-host';
+import type { ProgramCopy } from './program-copy';
 import type { ReconnectLimiter } from './reconnect';
 
 export const MAX_ICE = 100;
@@ -154,6 +155,9 @@ export interface ConnectionDeps {
   host: FrameHostLike;
   limiter: ReconnectLimiter;
   transport?: Transport;
+  /** Program copy: this browser's decision per machine (a terminal's init
+   * and copy messages carry it; its copy_ask goes here). */
+  copy?: ProgramCopy;
 }
 
 interface Attempt {
@@ -252,16 +256,40 @@ export class ResourceConnection {
     const offLimit = d.limiter.onChange((id) => {
       if (id === d.resource.ref.id && this.snap.reconnectsLeft !== d.limiter.left(id)) this.set({});
     });
+    // The machine's program-copy decision changed (or was asked about
+    // again): a terminal's frame is told.
+    const offCopy =
+      d.copy !== undefined && d.resource.ref.kind === 'terminal'
+        ? d.copy.onDecision((m) => {
+            if ((m === null || m === d.machineId) && this.initPosted && !this.closed) this.postCopy();
+          })
+        : () => {};
     this.offEvents = () => {
       offOpen();
       offClose();
       offLimit();
+      offCopy();
+      d.copy?.forget(this);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }
 
   get snapshot(): ConnSnapshot {
     return this.snap;
+  }
+
+  get machineId(): string {
+    return this.d.machineId;
+  }
+
+  /** The keys go to the frame (after Allow, so the write it holds can go on). */
+  focusFrame(): void {
+    this.d.host.focus?.();
+  }
+
+  private postCopy(): void {
+    if (this.d.copy === undefined) return;
+    this.d.host.post({ v: 1, t: 'copy', allow: this.d.copy.allowed(this.d.machineId) });
   }
 
   subscribe(fn: () => void): () => void {
@@ -296,6 +324,7 @@ export class ResourceConnection {
       machine_id: this.d.machineId,
       resource_id: r.ref.id,
       ...(scroll === null ? {} : { scroll }),
+      ...(this.d.copy === undefined ? {} : { copy: this.d.copy.allowed(this.d.machineId) }),
     };
   }
 
@@ -753,6 +782,12 @@ export class ResourceConnection {
           });
         return;
       }
+      case 'copy_ask':
+        // A question only: the frame cannot grant itself anything. Shown in
+        // the dashboard's own chrome (CopyAsk), where only the user answers.
+        if (this.d.resource.ref.kind === 'terminal' && this.initPosted && !this.closed)
+          this.d.copy?.ask(this);
+        return;
       default:
         return;
     }
