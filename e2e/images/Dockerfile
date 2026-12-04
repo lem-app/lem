@@ -46,7 +46,7 @@ COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-RUN pnpm exec vite build
+RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 # --- control plane ------------------------------------------------------------
 # lem-control with a real configuration (e2e/config/control.json): the
@@ -57,6 +57,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
+# The admin dashboard's own build (ADR-0012 §4), served only on its socket.
+COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
 COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001

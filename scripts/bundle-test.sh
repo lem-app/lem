@@ -1118,8 +1118,10 @@ admin_curl() { # USER:GROUP curl-arguments...
 }
 c_admin_listen() {
   local ports
+  # 127.0.0.11 (0B00007F) is Docker's embedded DNS resolver, which listens
+  # in every user-defined network's namespace; not lem-control's.
   ports="$("${CPC[@]}" exec -T control cat /proc/net/tcp /proc/net/tcp6 |
-    awk '$4 == "0A" { n = split($2, a, ":"); print a[n] }' | sort -u | tr '\n' ' ')"
+    awk '$4 == "0A" && $2 !~ /^0B00007F:/ { n = split($2, a, ":"); print a[n] }' | sort -u | tr '\n' ' ')"
   [ "$ports" = "1F92 " ] || { echo "control's listening TCP ports (hex): $ports"; return 1; }
 }
 if c_admin_listen >>"$OUT/plants.log" 2>&1; then row "admin: no TCP listener" "control's LISTEN sockets: 8082 only" "-" "pass"

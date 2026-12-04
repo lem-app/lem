@@ -35,6 +35,11 @@ volumes:
   a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   c-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
+  # The admin dashboard's socket directory (ADR-0012 §2.1), shared by the
+  # control plane and the Playwright container as the bundle shares
+  # /run/lem-admin with the host's SSH user. No port: admin.spec.ts forwards
+  # 127.0.0.1:8445 to the socket, as `ssh -L` does.
+  admin-sock: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0750" } }
 
 x-image: &image
   context: ..
@@ -135,7 +140,7 @@ services:
     image: lem-e2e/control:${E2E_TAG:?}
     environment:
       LEM_CONFIG: /etc/lem-control/${E2E_CONTROL_CONFIG:-control.json}
-    volumes: [ "certs:/certs:ro" ]
+    volumes: [ "certs:/certs:ro", "admin-sock:/run/lem-admin" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.11" } }
 
@@ -333,7 +338,9 @@ services:
       # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
     # Read-write: the enrolment FIFO and the harness requests are there.
-    volumes: [ "certs:/certs:ro", "logs:/logs" ]
+    # admin-sock: the admin dashboard's socket (admin.spec.ts), read-only
+    # (connecting to a socket needs no write to its directory).
+    volumes: [ "certs:/certs:ro", "logs:/logs", "admin-sock:/run/lem-admin:ro" ]
     depends_on:
       a-engine: { condition: service_started }
       b-engine: { condition: service_started }
