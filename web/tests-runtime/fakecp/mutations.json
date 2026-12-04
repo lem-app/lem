@@ -151,13 +151,17 @@
     ]
   },
   "term-no-osc52": {
-    "control": "ADR-0003 §7: terminal output (OSC 52) writes the clipboard only for a machine the user allowed in the dashboard",
+    "control": "ADR-0003 §7: terminal output (OSC 52) writes the clipboard only for a machine the user allowed in the dashboard (on arrival and again as a held write goes)",
     "spec": "the terminal frame cannot read the clipboard",
     "target": "runtime:term.js",
     "edits": [
       {
         "find": "        if (!copyAllowed) {",
         "replace": "        if (false) {"
+      },
+      {
+        "find": "            if (t === null || !copyAllowed || ",
+        "replace": "            if (t === null || "
       }
     ]
   },
@@ -184,13 +188,17 @@
     ]
   },
   "term-copy-focus": {
-    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is focused and shown",
+    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is focused and shown (on arrival and again as a held write goes)",
     "spec": "the frame no longer focused",
     "target": "runtime:term.js",
     "edits": [
       {
         "find": "if (!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput > PROGRAM_COPY.window) return true;",
         "replace": "if (now - lastInput > PROGRAM_COPY.window) return true;"
+      },
+      {
+        "find": " || !document.hasFocus() || document.visibilityState !== 'visible') return;",
+        "replace": ") return;"
       }
     ]
   },
@@ -618,13 +626,17 @@
     ]
   },
   "term-copy-visible": {
-    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is shown (the visibility check on its own)",
+    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is shown (the visibility check on its own) (on arrival and again as a held write goes)",
     "spec": "but the frame hidden",
     "target": "runtime:term.js",
     "edits": [
       {
         "find": "!document.hasFocus() || document.visibilityState !== 'visible' || now - lastInput",
         "replace": "!document.hasFocus() || now - lastInput"
+      },
+      {
+        "find": " || document.visibilityState !== 'visible') return;",
+        "replace": ") return;"
       }
     ]
   },
