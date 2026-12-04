@@ -67,6 +67,15 @@ export function nextName(base: string, taken: Iterable<string>): string {
   }
 }
 
+/** What a name field says when `name`, trimmed, is over LABEL_MAX_BYTES of
+ * UTF-8 (the field's maxLength counts UTF-16 units, so a name in another
+ * script, or with emoji, can pass it and still be too long for the wire);
+ * null when it fits. */
+export function nameTooLong(name: string): string | null {
+  if (bytes(name.trim()) <= LABEL_MAX_BYTES) return null;
+  return `This name is too long: names can be at most ${LABEL_MAX_BYTES} bytes, and some characters take several.`;
+}
+
 /** `name` is one of `taken` (trimmed, case-insensitive). */
 export function isTaken(name: string, taken: Iterable<string>): boolean {
   const k = key(name);

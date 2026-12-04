@@ -108,6 +108,25 @@ describe('renaming a terminal', () => {
     expect(save(d).disabled).toBe(false);
   });
 
+  it('a name over 64 bytes is refused here, though under 64 characters (multi-byte text)', async () => {
+    setup(renameShell);
+    const d = await screen.findByRole('dialog', { name: 'Rename terminal' });
+    const f = field(d);
+    await waitFor(() => expect(f.value).toBe('shell'));
+    fireEvent.change(f, { target: { value: '日本語'.repeat(8) } }); // 24 characters, 72 bytes
+    const err = within(d).getByText(
+      'This name is too long: names can be at most 64 bytes, and some characters take several.',
+    );
+    expect(f.getAttribute('aria-invalid')).toBe('true');
+    expect(f.getAttribute('aria-describedby')).toBe(err.id);
+    expect(save(d).disabled).toBe(true);
+    fireEvent.submit(f.form as HTMLFormElement);
+    expect(docs()).toEqual([]);
+    fireEvent.change(f, { target: { value: '日本語'.repeat(7) } }); // 63 bytes
+    expect(f.getAttribute('aria-invalid')).toBe('false');
+    expect(save(d).disabled).toBe(false);
+  });
+
   it("the engine's refusal shows as it is, and the dialog stays", async () => {
     setup(renameShell);
     ran.mockResolvedValueOnce({

@@ -147,6 +147,15 @@ describe('enrollment approval', () => {
     expect(screen.getByText(said)).toBeTruthy();
     expect(name.getAttribute('aria-invalid')).toBe('true');
     expect(approve.disabled).toBe(true);
+    // Under 64 characters but over 64 bytes (multi-byte text): too long.
+    fireEvent.change(name, { target: { value: 'ступенька'.repeat(4) } }); // 36 characters, 72 bytes
+    expect(
+      screen.getByText(
+        'This name is too long: names can be at most 64 bytes, and some characters take several.',
+      ),
+    ).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(approve.disabled).toBe(true);
     // A removed machine's name is free.
     fireEvent.change(name, { target: { value: 'gone' } });
     expect(name.getAttribute('aria-invalid')).toBe('false');

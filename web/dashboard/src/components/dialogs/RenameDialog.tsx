@@ -46,7 +46,14 @@ import {
 } from '@/components/ui/dialog';
 import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
-import { LABEL_MAX_BYTES, machineNameTaken, machineNames, nameTaken, namesOn } from '@/lib/names';
+import {
+  LABEL_MAX_BYTES,
+  machineNameTaken,
+  machineNames,
+  nameTaken,
+  nameTooLong,
+  namesOn,
+} from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
@@ -77,9 +84,9 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
   const value = typed ?? current ?? '';
   const name = value.trim();
   const unchanged = current !== null && name === current.trim();
-  const taken = busy || unchanged ? null : clash(value);
+  const invalid = busy || unchanged ? null : (nameTooLong(value) ?? clash(value));
   const disabled = busy || blocked !== null || current === null;
-  const canSave = !disabled && name !== '' && !unchanged && taken === null;
+  const canSave = !disabled && name !== '' && !unchanged && invalid === null;
   const errorId = `${id}-error`;
   const blockedId = `${id}-blocked`;
 
@@ -108,7 +115,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
     field.current?.focus();
   };
 
-  const described = [taken !== null && errorId, blocked !== null && blockedId].filter(Boolean).join(' ');
+  const described = [invalid !== null && errorId, blocked !== null && blockedId].filter(Boolean).join(' ');
   return (
     <Dialog open size="sm" onOpenChange={(o) => !o && close()}>
       <form className="contents" onSubmit={(e) => void submit(e)}>
@@ -127,7 +134,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
               disabled={disabled}
               autoComplete="off"
               spellCheck={false}
-              aria-invalid={taken !== null}
+              aria-invalid={invalid !== null}
               aria-describedby={described === '' ? undefined : described}
               data-autofocus
               onChange={(e) => {
@@ -135,7 +142,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
                 setError(null);
               }}
             />
-            {taken !== null && <FieldError id={errorId}>{taken}</FieldError>}
+            {invalid !== null && <FieldError id={errorId}>{invalid}</FieldError>}
           </div>
           {blocked !== null && (
             <p id={blockedId} className="text-xs text-muted-foreground">

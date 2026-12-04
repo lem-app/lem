@@ -50,7 +50,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, FieldError, Input, Label, Select } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
-import { machineNameTaken, machineNames } from '@/lib/names';
+import { machineNameTaken, machineNames, nameTooLong } from '@/lib/names';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 
@@ -214,11 +214,14 @@ export function EnrollPage() {
       ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
       : '';
   // A new machine takes no name another of the user's machines has (the
-  // control plane answers alias_taken): said here first.
-  const aliasTaken =
+  // control plane answers alias_taken): said here first. Nor one over the
+  // wire's 64 bytes, which the field's maxLength (UTF-16 units) lets by.
+  const taken =
     replaces === '' && machines.state === 'ok'
       ? machineNameTaken(alias, machineNames(machines.value.machines, ''))
       : null;
+  const aliasError =
+    replaces !== '' ? null : (nameTooLong(alias) ?? (taken === null ? null : `${taken} ${PICK_ANOTHER}`));
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
@@ -351,15 +354,11 @@ export function EnrollPage() {
                       id="alias"
                       value={alias}
                       maxLength={64}
-                      aria-invalid={aliasTaken !== null}
-                      aria-describedby={aliasTaken !== null ? 'alias-error' : undefined}
+                      aria-invalid={aliasError !== null}
+                      aria-describedby={aliasError !== null ? 'alias-error' : undefined}
                       onChange={(e) => setAlias(e.target.value)}
                     />
-                    {aliasTaken !== null && (
-                      <FieldError id="alias-error">
-                        {aliasTaken} {PICK_ANOTHER}
-                      </FieldError>
-                    )}
+                    {aliasError !== null && <FieldError id="alias-error">{aliasError}</FieldError>}
                   </div>
                 ) : (
                   <p className="self-end text-sm" data-testid="keeps-name">
@@ -386,7 +385,7 @@ export function EnrollPage() {
                 </Button>
                 <Button
                   onClick={() => void approve()}
-                  disabled={busy || (replaces === '' && (alias.trim() === '' || aliasTaken !== null))}
+                  disabled={busy || (replaces === '' && (alias.trim() === '' || aliasError !== null))}
                 >
                   {busy ? (
                     <LoaderCircle className="animate-spin" aria-hidden="true" />

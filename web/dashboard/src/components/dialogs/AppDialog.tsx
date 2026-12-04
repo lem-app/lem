@@ -41,7 +41,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
-import { nameTaken, namesOn } from '@/lib/names';
+import { nameTaken, nameTooLong, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
@@ -81,7 +81,7 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
   const inv = useInventory();
   const taken = machine === undefined ? [] : namesOn(inv, machine.machine_id, 'app');
   // Not while it is connected: the list read with the new app has its name.
-  const clash = busy || approval !== null ? null : nameTaken('app', label, taken);
+  const clash = busy || approval !== null ? null : (nameTooLong(label) ?? nameTaken('app', label, taken));
 
   const connect = async (m: MachineSummary, name: string, p: number, uid?: number | 'none') => {
     setBusy(true);
