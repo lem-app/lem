@@ -108,10 +108,15 @@ lifetime before `max-allocate-lifetime` caps it.
   enables neither. (The `no-tlsv1`, `no-tlsv1_1` and `no-dtls` options of older templates no longer
   exist: coturn only warns `Bad configuration format` about them. The harness's `TestCoturn` fails
   on that warning, on a deprecated option, and on a version other than the pinned one.)
-- TLS 1.2 is off too (`no-tlsv1_2`: TLS 1.3 only; ADR-0006 §4.4, amended 2026-12-03): browsers'
-  WebRTC stacks and the engine all speak 1.3. The key exchange groups are OpenSSL's defaults, which
-  from OpenSSL 3.5 (the pinned image's 3.5.7) put the post-quantum hybrid X25519MLKEM768 first. Do
-  not set `ec-curve-name`: it makes one classical curve the only group, and the hybrid is gone.
+- TLS 1.2 stays on beside 1.3 (ADR-0006 §4.4, amended 2026-12-03); 1.0 and 1.1 are refused (coturn's
+  default, and OpenSSL 3.5's security level: even `tlsv1` does not open them without a lower
+  `cipher-list` level; measured). What browsers' TURN-over-TLS clients negotiate is not measured, and
+  `turns:` is the only relay path on a network that blocks UDP, so `no-tlsv1_2` waits for that
+  measurement: each browser engine (Chromium, Gecko, WebKit) relaying over `turns:` with UDP blocked,
+  its TLS version and group read on the server. A client that offers the hybrid negotiates TLS 1.3
+  anyway. The key exchange groups are OpenSSL's defaults, which from OpenSSL 3.5 (the pinned image's
+  3.5.7) put the post-quantum hybrid X25519MLKEM768 first. Do not set `ec-curve-name`: it makes one
+  classical curve the only group, and the hybrid is gone.
 - `static-auth-secret` sits in the configuration file. Keep it mode 0600, owned by the coturn user.
   Rotate it together with the control plane's secret, and restart coturn.
 

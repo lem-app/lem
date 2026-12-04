@@ -386,7 +386,9 @@ the server enforces, measured with OpenSSL 3.5.7's `s_client` and Go 1.25 agains
   step goes. The bundle test plants all three.*
 - *Forcing P-384 costs a round trip to clients without the hybrid, which are few now (current
   Chrome, Firefox, Safari and Edge send a hybrid share; so does the engine, Go 1.25); it buys the
-  advisory's curve for them. Against a quantum adversary P-384 is no better than X25519: only the
+  advisory's curve for them. The round trip is paid on every full handshake and on every resumed
+  TLS 1.3 one (clients resume with psk_dhe_ke, a fresh key exchange), and so once per connection to each
+  per-user label host a browser does not coalesce onto an existing connection. Against a quantum adversary P-384 is no better than X25519: only the
   hybrid helps there.*
 - *TLS 1.2 stays (`ssl_protocols TLSv1.2 TLSv1.3`) for one client: the Route 53 HTTPS check of
   `/healthz` (§9.3), whose documentation says the endpoint "must support TLS v1.0, v1.1, or v1.2"
@@ -411,16 +413,21 @@ hairpinning to the public address works as configured. If `allowed-peer-ip=<priv
 needed, it exposes every UDP listener on the host to relay clients, so `ss -ulpn` must first show
 only coturn's sockets and loopback-bound ones.
 
-*Amended 2026-12-03 (branch `feat/tls-pq-edge`): **`turns:` is TLS 1.3 only** (`no-tlsv1_2` in the
-template). Its clients are browsers' WebRTC stacks and the engine's pion client (Go 1.25's defaults),
-all TLS 1.3; the Route 53 check of `turn.lem.gg:443` is plain TCP. coturn's image links Debian
-trixie's OpenSSL 3.5.7, whose default group list puts X25519MLKEM768 first, so a client offering the
-hybrid gets it (the engine does). coturn cannot set an order beyond that: `ec-curve-name` takes one
-classical curve and makes it the only group (the hybrid included, measured), and an `OPENSSL_CONF`
-`Groups` line does not reach coturn's TLS context (measured). So a classical client gets the group
-of its key share (X25519 for most), not P-384; browsers' TURN-over-TLS may well be one, since
-libwebrtc does not enable the hybrid there (not measured). What `turns:` protects is the TURN
-exchange itself (credentials, peer addresses); the relayed media and data are DTLS, end to end.*
+*Amended 2026-12-03 (branch `feat/tls-pq-edge`): **`turns:` keeps TLS 1.2 and 1.3**; 1.0 and 1.1
+are refused (coturn's default and OpenSSL 3.5's security level; measured). Dropping 1.2 would buy
+nothing post-quantum (a client that offers the hybrid negotiates 1.3 and cannot be pushed lower), and
+what browsers' TURN-over-TLS clients negotiate is not measured: only the engine's pion client (Go
+1.25's defaults, TLS 1.3 with the hybrid) is exercised, and `turns:` is the only relay path on a
+network that blocks UDP. Dropping 1.2 there is deferred until it is measured: each browser engine
+(Chromium, Gecko, WebKit) relaying over `turns:` with UDP blocked, its TLS version and group read on
+the server. The Route 53 check of `turn.lem.gg:443` is plain TCP. coturn's image links Debian trixie's
+OpenSSL 3.5.7, whose default group list puts X25519MLKEM768 first, so a client offering the hybrid
+gets it (the engine does). coturn cannot set an order beyond that: `ec-curve-name` takes one classical
+curve and makes it the only group (the hybrid included, measured), and an `OPENSSL_CONF` `Groups` line
+does not reach coturn's TLS context (measured). So a classical client gets the group of its key share
+(X25519 for most), not P-384; browsers' TURN-over-TLS may well be one, since libwebrtc does not enable
+the hybrid there (not measured). What `turns:` protects is the TURN exchange itself (credentials, peer
+addresses); the relayed media and data are DTLS, end to end.*
 
 ## 5. The second registrable domain
 
