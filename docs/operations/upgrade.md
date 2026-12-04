@@ -114,7 +114,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    for a few seconds, far under the 60 s after which it fails closed. Check as deploy.md "The relay
    allowance" step 3 does. Do both hosts in one window.
 
-The CP upgrades first; engines may lag one release (ADR-0005 §4.2).
+The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
 
 ## Rolling back
 
@@ -132,6 +132,64 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2).
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
+
+## Upgrading to v0.1.4
+
+v0.1.4 renames the software on each machine to Lem Engine: the command, the service, the macOS
+job, the files it writes, the control endpoint and the database columns. There is no alias for the
+old names, and a v0.1.3 machine and a v0.1.4 control plane do not talk to each other.
+
+**Control plane (operators).** Upgrade it first, as "Upgrading lem-control" says.
+
+- The release migrates the database. Migration 12 renames `machines.agent_version` to
+  `engine_version` and `enrollments.hint_agent_version` to `hint_engine_version`, and changes the
+  audit reason `agent_rejected` to `engine_rejected`. Take the pre-upgrade snapshot (step 2;
+  self-hosted: a `lem-backup` copy, [`backup-restore.md`](backup-restore.md)) before you start.
+- There is no image-swap rollback: v0.1.3 refuses the migrated database. To go back, restore the
+  copy ("Rolling back", after a new migration ran).
+- Nothing to change in `lem.env`, `control.json` or nginx: nginx proxies `/v1/` by prefix, so the
+  new endpoint `/v1/engine/control` needs no change (only a comment in the template changed).
+
+**Machines still on v0.1.3**, once the control plane is v0.1.4: the engine dials the retired
+`/v1/agent/control` and gets a 404. `lem status` shows the control channel disconnected
+(`control: dial: websocket: bad handshake`); the engine retries with its backoff, up to every 60 s,
+indefinitely; the dashboard shows the machine offline. Nothing on the machine is lost and nothing
+crashes. A machine reachable only through Lem is out of reach from the control plane's upgrade
+until its own: upgrade it right after the control plane, over SSH or at the machine.
+
+**Upgrading a machine.** Run the installer again:
+
+```sh
+curl -fsSL https://lem.gg/install.sh | sh
+```
+
+`lem update` on v0.1.3 does not work for this release. It stops with "this release uses a newer
+manifest format than this lem can read; install it by hand as its release notes say" and changes
+nothing.
+
+The installer:
+
+- stops, disables and removes `lem-agent.service` (macOS: boots out `gg.lem.agent` and removes its
+  plist), then installs and starts `lem-engine.service` (macOS: `gg.lem.engine`);
+- keeps the enrollment, the device key and the engine's state, so the machine keeps its name and
+  its place in the dashboard;
+- leaves the terminal server and every open terminal running. It says "terminal server restart
+  pending" because the tmux unit's comments changed: restart it when convenient
+  (`lem update --restart-terminals`);
+- refuses, and changes nothing, if you edited `lem-agent.service` yourself, and says how to move it
+  aside.
+
+Afterwards v0.1.3 is not a rollback target: `lem update --rollback` refuses it. On macOS, an engine
+you had turned off in Login Items is started (the switch belonged to `gg.lem.agent`); turn `lem`
+off there again if you want it off. `~/.local/state/lem/agent.log` (macOS) is the old log: delete
+it when you like.
+
+**Scripts and habits.**
+
+- `lem agent run` is now `lem engine run`.
+- Linux: `systemctl --user status lem-engine.service`, `journalctl --user -u lem-engine.service`.
+- macOS: `launchctl print gui/$(id -u)/gg.lem.engine`; the log is
+  `~/.local/state/lem/engine.log`, which `lem status` prints as `engine log:`.
 
 ## The monthly image bumps (pins.env)
 

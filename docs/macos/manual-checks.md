@@ -232,7 +232,7 @@ L=~/.local/bin/lem
   codesign --verify --strict ~/.local/lib/lem/0.1.0/lem && echo "codesign --verify: ok"
   spctl --assess --type execute -vv ~/.local/lib/lem/0.1.0/lem
   launchctl list | grep gg.lem
-  launchctl print "gui/$(id -u)/gg.lem.agent" | grep -E '^\s*(state|program|pid|last exit code) '
+  launchctl print "gui/$(id -u)/gg.lem.engine" | grep -E '^\s*(state|program|pid|last exit code) '
   $L status
 } 2>&1 | tee ~/lem-check/report/03-after.txt
 ```
@@ -240,7 +240,7 @@ L=~/.local/bin/lem
 **Expect:** `lem 0.1.0 (commit …)` and `TEST BUILD`; `quarantine …: 0`;
 `flags=0x20002(adhoc,linker-signed)`, `Signature=adhoc`, `TeamIdentifier=not set`, `codesign
 --verify: ok`; `spctl` says `rejected` (expected for ad-hoc code; it matters only for quarantined
-files); both `gg.lem.tmux` and `gg.lem.agent` with a PID; `lem status` shows both running,
+files); both `gg.lem.tmux` and `gg.lem.engine` with a PID; `lem status` shows both running,
 `enrollment: enrolled` with `control plane: https://app.lem.gg`, and the engine's `control channel`
 connected. In the dashboard the Mac is online and shows macOS.
 
@@ -448,17 +448,17 @@ The toggle shows in BTM, not in `print-disabled` (run of 2026-12-01). While `lem
 
 ```zsh
 setopt interactivecomments
-sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.agent' > ~/lem-check-09-btm-off.txt
+sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.engine' > ~/lem-check-09-btm-off.txt
 grep -i disposition ~/lem-check-09-btm-off.txt
 ```
 
-**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the engine (no `gg.lem.agent` row in
+**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the engine (no `gg.lem.engine` row in
 `launchctl list`; `gg.lem.tmux` still running); `print-disabled` has no `gg.lem` line (the toggle
-shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.agent` says
-`disallowed`). `lem status` says `gg.lem.agent: not loaded: off in Login Items`. The update
+shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.engine` says
+`disallowed`). `lem status` says `gg.lem.engine: not loaded: off in Login Items`. The update
 **succeeds** (exit 0, "updated from 0.1.0 to 0.2.0"), does **not** start the engine or run a health
 check, and says "Lem is turned off in System Settings > General > Login Items & Extensions … starts
-when you turn "lem" back on there". After it: still no `gg.lem.agent` row, and Login Items still
+when you turn "lem" back on there". After it: still no `gg.lem.engine` row, and Login Items still
 shows `lem` off. Note any notification. Record the exact words.
 
 Turn `lem` back **on** in Login Items, then:
@@ -476,10 +476,10 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/09-on.txt
 ```
 
-**Expect:** turning it on started the engine on 0.2.0 (a `gg.lem.agent` row with a PID; `lem
+**Expect:** turning it on started the engine on 0.2.0 (a `gg.lem.engine` row with a PID; `lem
 status` shows version 0.2.0, connected); note whether a notification came. The rollback to 0.1.0
 (for step 10) starts and health-checks the engine as in step 8. If turning it on did not load
-`gg.lem.agent`, note it, and log out and in before the rollback.
+`gg.lem.engine`, note it, and log out and in before the rollback.
 
 ## 10. [lemcheck] Log out and in
 
@@ -497,7 +497,7 @@ Terminal.app:
 setopt interactivecomments
 export PATH=/opt/homebrew/bin:$PATH
 L=~/.local/bin/lem
-{ date; launchctl list | grep gg.lem; $L status; tail -n 20 ~/.local/state/lem/agent.log; } 2>&1 | tee ~/lem-check/report/10-after.txt
+{ date; launchctl list | grep gg.lem; $L status; tail -n 20 ~/.local/state/lem/engine.log; } 2>&1 | tee ~/lem-check/report/10-after.txt
 ```
 
 **Expect:** both jobs running again with **new** PIDs, with nothing typed; the Mac online in the
@@ -527,7 +527,7 @@ L=~/.local/bin/lem
 {
   date; sysctl -n kern.bootsessionuuid; ls -l ~/.local/lib/lem/run/
   launchctl list | grep gg.lem; $L status
-  tail -n 30 ~/.local/state/lem/agent.log
+  tail -n 30 ~/.local/state/lem/engine.log
 } 2>&1 | tee ~/lem-check/report/11-after.txt
 ```
 
@@ -549,29 +549,29 @@ L=~/.local/bin/lem
 {
   for i in 1 2 3 4; do date; launchctl list | grep gg.lem; sleep 30; done
   $L status
-  tail -n 20 ~/.local/state/lem/agent.log
+  tail -n 20 ~/.local/state/lem/engine.log
   ls -l ~/.local/state/lem/
 } 2>&1 | tee ~/lem-check/report/12-revoked.txt
 ```
 
 **Expect:** within seconds of the removal the engine exits with status 3 and boots its own job out
-(ADR-0008 §12 Q4, F9): from the first `launchctl list` on, **no** `gg.lem.agent` row (no respawn
+(ADR-0008 §12 Q4, F9): from the first `launchctl list` on, **no** `gg.lem.engine` row (no respawn
 every 30 s), while `gg.lem.tmux` keeps running; the log ends with `this machine was removed by its
-owner` and `gg.lem.agent booted out`, with nothing after; `lem status` shows `gg.lem.agent: not
+owner` and `gg.lem.engine booted out`, with nothing after; `lem status` shows `gg.lem.engine: not
 loaded`, `engine: not running (pid N was the last run's)` and `REMOVED by its owner`; the state
 directory holds a `revoked` file. Note anything macOS showed (a notification, a crash report
 dialog).
 
-If `launchctl list` still shows `gg.lem.agent` **with a PID** a minute after the removal, the engine
+If `launchctl list` still shows `gg.lem.engine` **with a PID** a minute after the removal, the engine
 is hung in its shutdown (F8 again). Take its goroutine stacks before anything else, then let
 launchd go on:
 
 ```zsh
 setopt interactivecomments
-pid=$(launchctl list | awk '$3 == "gg.lem.agent" { print $1 }'); echo "pid $pid"
+pid=$(launchctl list | awk '$3 == "gg.lem.engine" { print $1 }'); echo "pid $pid"
 ps -ax -o pid,ppid,stat,command | awk -v p="$pid" '$1 == p || $2 == p'
 kill -QUIT "$pid"; sleep 2
-tail -n 600 ~/.local/state/lem/agent.log > ~/lem-check/report/12-sigquit-stacks.txt
+tail -n 600 ~/.local/state/lem/engine.log > ~/lem-check/report/12-sigquit-stacks.txt
 ```
 
 Then enrol the Mac again, as the re-enrol instruction says (the removed machine's engine stopped
@@ -583,16 +583,16 @@ setopt interactivecomments
 export PATH=/opt/homebrew/bin:$PATH
 L=~/.local/bin/lem
 {
-  ls -l ~/.local/lib/lem/agent-stopped-itself
+  ls -l ~/.local/lib/lem/engine-stopped-itself
   mv ~/.local/state/lem ~/.local/state/lem.removed
   $L enroll; echo "enroll: exit $?"
   sleep 15; launchctl list | grep gg.lem; $L status
-  ls -l ~/.local/lib/lem/agent-stopped-itself
+  ls -l ~/.local/lib/lem/engine-stopped-itself
 } 2>&1 | tee ~/lem-check/report/12-reenrol.txt
 ```
 
 **Expect:** the marker is listed before the enrolment and gone after it; `lem enroll` ends with
-`Started Lem Engine (gg.lem.agent): it had stopped itself when this machine was removed.`; the job
+`Started Lem Engine (gg.lem.engine): it had stopped itself when this machine was removed.`; the job
 runs with a PID, `lem status` shows the engine connected, and the Mac shows online in the
 dashboard (a new machine), with nothing else typed.
 

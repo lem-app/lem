@@ -74,8 +74,8 @@ Shared, Inference, Usage, cloud provisioning, sharing. No "demo"/"prototype" cop
   machine. At the bottom, `Remove machine` (destructive, confirmed in a dialog that names the
   machine and says it is final).
 - **Engine versions** (`lib/engine-version.ts`): the version is the engine's last hello
-  (`machine.list.response`'s `agent_version`), the latest release is `me.response`'s
-  `latest_agent_version` (the release the control plane is). "Behind" only when both parse as
+  (`machine.list.response`'s `engine_version`), the latest release is `me.response`'s
+  `latest_engine_version` (the release the control plane is). "Behind" only when both parse as
   release versions and the engine's is strictly lower; otherwise nothing is said. Features that
   need a newer engine are listed by version in `lib/engine-features.ts`; today two, both v0.1.4:
   touch scrollback at the prompt, hinted in a terminal's `resource` dialog, and renaming a terminal

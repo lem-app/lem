@@ -349,7 +349,7 @@ template derives from `e2e/config/nginx.conf.template`.
 | Pass the full Host, port included: `proxy_set_header Host $http_host` | The CP matches the whole Host, including the label host's port [V `server.go:243`, `:265-279`] | **No.** `$host` drops the port [V `nginx.conf.template:26`, W24]: harmless on 443, broken on any other port |
 | Overwrite `X-Real-IP`; set `trust_proxy_headers` only then | Rate limits and enrollment networks [V `httpx.go:148-157`] | Yes |
 | Pass `Origin`, `Referer`, `Sec-Fetch-*`, `Service-Worker` and the dashboard's `Cookie` unchanged; never add `Origin` | The Origin and Fetch Metadata rules [V `server.go:322-338`]; L37; L28 | Yes |
-| Upgrade WebSockets on `/v1/signaling` and `/v1/agent/control`, with a read timeout well over 90 s | Control sessions last 24 h (ADR-0002 §7.1) | Yes |
+| Upgrade WebSockets on `/v1/signaling` and `/v1/engine/control`, with a read timeout well over 90 s | Control sessions last 24 h (ADR-0002 §7.1) | Yes |
 | Accept 1 MB of request headers, including a ~700 KB `Cookie`, over HTTP/1.1 and HTTP/2 | ADR-0003 §8.1; the CP accepts 1 MB [V `main.go:94-96`] | **No.** `8 64k` caps a line at 64 KB [V `nginx.conf.template:21`]; O-20 is open |
 | Strip `Cookie` on label hosts | ADR-0003 §8.3 | **No** |
 | Leave response headers unchanged apart from adding HSTS; no cache; no `X-Frame-Options` | ADR-0003 §9.2-§9.3 | Yes, without HSTS |
