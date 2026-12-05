@@ -961,6 +961,23 @@ func TestDowngradeReadsTheDisk(t *testing.T) {
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.2.0")), AllowDowngrade: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatalf("a downgrade to a sharing release: %v", err)
 	}
+
+	// R1 (second review of #190): a share confirmed between the prompt and
+	// the switch, written by the engine as it stops, is read too.
+	m2 := installed(t, "0.1.0")
+	m2.StateSchema(1)
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.3.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	m2.Sys.OnStop = func(string) { m2.StateSchema(2) }
+	m2.Prompt.Tty, m2.Prompt.Answers = true, []bool{true}
+	err = m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0")), AllowDowngrade: true})
+	if !errors.Is(err, install.ErrDowngrade) || !strings.Contains(err.Error(), "does not read") {
+		t.Fatalf("a downgrade with a share written as the engine stopped: %v", err)
+	}
+	if link(t, lib(m2, "current")) != "0.3.0" || m2.Sys.Running() != "0.3.0" {
+		t.Fatalf("a refused downgrade: current %s, running %q", link(t, lib(m2, "current")), m2.Sys.Running())
+	}
 }
 
 // --rollback re-checks previous against its recorded hashes, re-renders

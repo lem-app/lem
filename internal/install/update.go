@@ -224,6 +224,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
+	downgrade := false
 	switch c := rel.Manifest.Version.Compare(curMan.Version); {
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
@@ -258,6 +259,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if !ok {
 			return refuse(ErrNotConfirmed, "downgrade not confirmed; nothing changed", "")
 		}
+		downgrade = true
 	}
 	if ch := in.formatChanges(curMan, rel.Manifest); len(ch) > 0 {
 		in.say("This update changes a persisted format (%s) and cannot be rolled back automatically; if this machine is reachable only through Lem, make sure you have another way in.", strings.Join(ch, ", "))
@@ -289,6 +291,24 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			return err
 		}
 		oldConnected, engineOff = in.connected(old), s.legacyOff(old)
+	}
+	if downgrade && !s.legacyPresent() && engine.ActiveState == "active" {
+		// The running engine may have written a share since the check
+		// before the prompt: as the rollback does, stop it, so that nothing
+		// writes, and read the disk again. Refused, it starts again as it
+		// was; the downgrade restarts it onto the older release otherwise.
+		unit := in.Layout.engineUnit()
+		if err := in.Systemd.Stop(s.ctx, unit); err != nil {
+			return fmt.Errorf("install: stopping %s for the downgrade: %w", unit, err)
+		}
+		if err := s.readsDisk(ErrDowngrade, rel.Manifest, "the downgrade"); err != nil {
+			_ = in.Systemd.ResetFailed(s.ctx, unit)
+			s.engineStarting()
+			if serr := in.Systemd.Start(s.ctx, unit); serr != nil {
+				return fmt.Errorf("%w; starting %s again failed: %v", err, unit, serr)
+			}
+			return err
+		}
 	}
 	st, err := s.stage(rel, from)
 	if err != nil {
