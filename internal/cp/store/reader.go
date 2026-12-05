@@ -231,9 +231,13 @@ func (r *Reader) Overview(ctx context.Context, now, since time.Time, month strin
 			return o, err
 		}
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(? > 0 AND bytes >= ?),0),
-		coalesce(sum(? > 0 AND bytes >= ? * 4 / 5 AND bytes < ?),0) FROM relay_usage WHERE month = ?`,
-		allowance, allowance, allowance, allowance, allowance, month).Scan(&o.RelayMonth, &o.RelayOver, &o.RelayNear); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(allow >= 0 AND bytes >= allow),0),
+		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
+		allowance, month).Scan(&o.RelayMonth, &o.RelayOver, &o.RelayNear); err != nil {
+		return o, err
+	}
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(created_at >= ?),0) FROM reports`, unix(since)).
+		Scan(&o.ReportsTotal, &o.ReportsInWindow); err != nil {
 		return o, err
 	}
 	return o, nil
@@ -275,7 +279,7 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 		order = "u.created_at"
 	}
 	now := unix(q.Now)
-	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.issuer, u.status, u.created_at,
+	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.issuer, u.status, u.plan, u.created_at,
 		(SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen,
 		(SELECT count(*) FROM machines m WHERE m.owner_user_id = u.id AND m.status = 'active'),
 		(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.idle_expires_at > ?4
@@ -292,7 +296,8 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 		var u adminview.UserRow
 		var created int64
 		var seen sql.NullInt64
-		if err := rows.Scan(&u.ID, &u.Issuer, &u.Status, &created, &seen, &u.Machines, &u.SessionsLive, &u.RelayMonthBytes); err != nil {
+		if err := rows.Scan(&u.ID, &u.Issuer, &u.Status, &u.Plan, &created, &seen, &u.Machines, &u.SessionsLive,
+			&u.RelayMonthBytes); err != nil {
 			return nil, 0, err
 		}
 		u.CreatedMs, u.LastSeenMs = ms(created), msNull(seen)
@@ -306,9 +311,9 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 	var d adminview.UserDetail
 	u := &d.User
 	var created int64
-	err := r.db.QueryRowContext(ctx, `SELECT u.id, u.issuer, u.subject, u.email, u.email_verified, u.display_name, u.status,
+	err := r.db.QueryRowContext(ctx, `SELECT u.id, u.issuer, u.subject, u.email, u.email_verified, u.display_name, u.status, u.plan,
 		u.created_at, coalesce((SELECT t.id FROM tenants t WHERE t.personal_of = u.id), '') FROM users u WHERE u.id = ?`, id).
-		Scan(&u.ID, &u.Issuer, &u.Subject, &u.Email, &u.EmailVerified, &u.DisplayName, &u.Status, &created, &u.TenantID)
+		Scan(&u.ID, &u.Issuer, &u.Subject, &u.Email, &u.EmailVerified, &u.DisplayName, &u.Status, &u.Plan, &created, &u.TenantID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
 	}
@@ -316,10 +321,23 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 		return d, err
 	}
 	u.CreatedMs = ms(created)
-	// The seam for feat/cp-entitlements: users.plan, when it exists.
-	u.Plan = nil
+	rows, err := r.db.QueryContext(ctx, `SELECT key, value, set_at, note FROM entitlement_overrides WHERE user_id = ?
+		ORDER BY key LIMIT 100`, id)
+	if err != nil {
+		return d, err
+	}
+	d.Overrides = []adminview.Override{}
+	for rows.Next() {
+		var o adminview.Override
+		if err := rows.Scan(&o.Key, &o.Value, &o.SetAt, &o.Note); err != nil {
+			rows.Close()
+			return d, err
+		}
+		d.Overrides = append(d.Overrides, o)
+	}
+	rows.Close()
 
-	rows, err := r.db.QueryContext(ctx, `SELECT id, email IS NOT NULL, created_at, bound_at FROM allowlist
+	rows, err = r.db.QueryContext(ctx, `SELECT id, email IS NOT NULL, created_at, bound_at FROM allowlist
 		WHERE issuer = ? AND subject = ? ORDER BY created_at LIMIT 20`, u.Issuer, u.Subject)
 	if err != nil {
 		return d, err
@@ -353,7 +371,7 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 		var s adminview.SessionRow
 		var c, seen, auth, idle, abs int64
 		var rev sql.NullInt64
-		if err := rows.Scan(&s.SID, &c, &seen, &auth, &idle, &abs, &rev, &s.Network, &s.Agent); err != nil {
+		if err := rows.Scan(&s.SID, &c, &seen, &auth, &idle, &abs, &rev, &s.Network, &s.Browser); err != nil {
 			rows.Close()
 			return d, err
 		}
@@ -694,6 +712,15 @@ func (r *Reader) EntryEmail(ctx context.Context, id string) (string, error) {
 
 // ---- relay ------------------------------------------------------------------
 
+// relayAllowed is month's relay_usage rows with each user's own allowance
+// (allow: the operator's relay override, else the plan's, which is the
+// first argument; -1 unlimited) and whether it is an override. Arguments:
+// the plan's allowance, the month.
+const relayAllowed = `(SELECT ru.user_id, ru.bytes,
+		coalesce((SELECT o.value FROM entitlement_overrides o WHERE o.user_id = ru.user_id AND o.key = 'relay'), ?1) AS allow,
+		EXISTS (SELECT 1 FROM entitlement_overrides o WHERE o.user_id = ru.user_id AND o.key = 'relay') AS overridden
+	FROM relay_usage ru WHERE ru.month = ?2)`
+
 // Relay reads the Relay page for month: the months with usage, totals by
 // month (12), the month's users by bytes (the top 100), and the meter's
 // report streams.
@@ -719,24 +746,25 @@ func (r *Reader) Relay(ctx context.Context, month string, allowance int64) (admi
 	if err := rows.Err(); err != nil {
 		return rel, err
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), count(*), coalesce(sum(? > 0 AND bytes >= ?),0),
-		coalesce(sum(? > 0 AND bytes >= ? * 4 / 5 AND bytes < ?),0) FROM relay_usage WHERE month = ?`,
-		allowance, allowance, allowance, allowance, allowance, month).Scan(&rel.MonthBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), count(*), coalesce(sum(allow >= 0 AND bytes >= allow),0),
+		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
+		allowance, month).Scan(&rel.MonthBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
 		return rel, err
 	}
-	rows, err = r.db.QueryContext(ctx, `SELECT user_id, bytes FROM relay_usage WHERE month = ? ORDER BY bytes DESC, user_id LIMIT 101`, month)
+	rows, err = r.db.QueryContext(ctx, `SELECT user_id, bytes, allow, overridden FROM `+relayAllowed+`
+		ORDER BY bytes DESC, user_id LIMIT 101`, allowance, month)
 	if err != nil {
 		return rel, err
 	}
 	rel.Users = []adminview.RelayUser{}
 	for rows.Next() {
 		var u adminview.RelayUser
-		if err := rows.Scan(&u.UserID, &u.Bytes); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Bytes, &u.AllowanceBytes, &u.Overridden); err != nil {
 			rows.Close()
 			return rel, err
 		}
-		if allowance > 0 {
-			u.Share = float64(u.Bytes) / float64(allowance)
+		if u.AllowanceBytes > 0 {
+			u.Share = float64(u.Bytes) / float64(u.AllowanceBytes)
 		}
 		rel.Users = append(rel.Users, u)
 	}
@@ -878,4 +906,45 @@ func (r *Reader) SigningKeys(ctx context.Context) ([]adminview.SigningKey, error
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// ---- reports ----------------------------------------------------------------
+
+// Reports lists abuse reports, newest first, without their text.
+func (r *Reader) Reports(ctx context.Context, offset, limit int) ([]adminview.ReportRow, int, error) {
+	offset, limit = clampPage(offset, limit)
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM reports`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT id, created_at, reason, coalesce(reporter_user_id,''), coalesce(subject_user_id,''),
+		coalesce(subject_grant_id,''), length(CAST(text AS BLOB)) FROM reports ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+		limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []adminview.ReportRow{}
+	for rows.Next() {
+		var p adminview.ReportRow
+		var c int64
+		if err := rows.Scan(&p.ID, &c, &p.Reason, &p.ReporterUserID, &p.SubjectUserID, &p.SubjectGrantID, &p.TextBytes); err != nil {
+			return nil, 0, err
+		}
+		p.CreatedMs = ms(c)
+		out = append(out, p)
+	}
+	return out, total, rows.Err()
+}
+
+// ReportText is one report's text as stored, and the reported user's
+// tenant ("" if none), for the view's audit row. ErrNotFound for an
+// unknown report.
+func (r *Reader) ReportText(ctx context.Context, id string) (text, tenantID string, err error) {
+	err = r.db.QueryRowContext(ctx, `SELECT p.text, coalesce((SELECT t.id FROM tenants t WHERE t.personal_of = p.subject_user_id), '')
+		FROM reports p WHERE p.id = ?`, id).Scan(&text, &tenantID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	return text, tenantID, err
 }

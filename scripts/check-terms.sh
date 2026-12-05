@@ -50,6 +50,8 @@ internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it
 internal/cp/server/sessions_test.go	(User-Agent|\.Agent)	the sign-in's browser in session.list
 internal/cp/store/store.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions (migration 5)
 internal/cp/store/store_test.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions
+internal/cp/store/reader.go	created_agent	the sign-in's browser: a column of sessions, read for the admin dashboard
+internal/cp/cptest/adminseed.go	created_agent	the sign-in's browser: a column of sessions, seeded for the admin dashboard
 internal/protocol/wire/schema.json	"agent"(: \{|\])	session.list's member: the sign-in's browser
 internal/protocol/wire/messages.go	Agent +string `json:"agent,omitempty"`	session.list's member: the sign-in's browser
 internal/protocol/wire/gen/main.go	Agent: "Firefox on Linux"	a session.list vector: the sign-in's browser

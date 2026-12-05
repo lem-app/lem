@@ -21,7 +21,7 @@ describe('admin router', () => {
   it('parses every page', () => {
     expect(parseRoute('/admin')).toEqual({ name: 'overview' });
     expect(parseRoute('/admin/')).toEqual({ name: 'overview' });
-    for (const p of ['users', 'machines', 'enrollments', 'signups', 'relay', 'audit', 'system'])
+    for (const p of ['users', 'machines', 'enrollments', 'signups', 'reports', 'relay', 'audit', 'system'])
       expect(parseRoute(`/admin/${p}`).name).toBe(p);
   });
 
@@ -47,6 +47,7 @@ describe('admin router', () => {
   it('titles pages', () => {
     expect(title({ name: 'overview' })).toBe('Overview · Lem admin');
     expect(title({ name: 'audit' })).toBe('Audit log · Lem admin');
+    expect(title({ name: 'reports' })).toBe('Reports · Lem admin');
     expect(title({ name: 'user', id: 'u_1' })).toBe('User u_1 · Lem admin');
   });
 

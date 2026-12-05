@@ -106,6 +106,11 @@ export function bytes(n: number): string {
   return `${text} ${units[u]}`;
 }
 
+/** A relay allowance: bytes, or "unlimited" for -1 (any negative). */
+export function allowance(n: number): string {
+  return n < 0 ? 'unlimited' : bytes(n);
+}
+
 /** A count with thousands separators: "1,204". */
 export function count(n: number): string {
   return n.toLocaleString('en-US');

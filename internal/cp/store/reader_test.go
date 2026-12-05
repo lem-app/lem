@@ -87,7 +87,7 @@ func TestReaderMethodsAreReads(t *testing.T) {
 	typ := reflect.TypeOf(&store.Reader{})
 	reads := map[string]bool{"Overview": true, "Versions": true, "Users": true, "User": true, "Machines": true, "Machine": true,
 		"Enrollments": true, "Signups": true, "EntryEmail": true, "Relay": true, "Audit": true, "Database": true,
-		"SigningKeys": true, "Close": true}
+		"SigningKeys": true, "Reports": true, "ReportText": true, "Close": true}
 	for i := range typ.NumMethod() {
 		if m := typ.Method(i); !reads[m.Name] {
 			t.Errorf("SECURE: store.Reader has %s, not a known read: review it and add it here", m.Name)
@@ -123,9 +123,31 @@ func TestReaderQueries(t *testing.T) {
 	if o.InvitedNotSignedIn != 1 || o.EnrollmentsPending != 1 || len(o.Daily) != 30 || o.Daily[29].Day != "2026-12-04" {
 		t.Errorf("overview %+v", o)
 	}
-	// 3, 6 and 9 GB against 7 GB: one over, one near (>= 80%: 6 GB > 5.6 GB).
-	if o.RelayMonth != 18_000_000_000 || o.RelayOver != 1 || o.RelayNear != 1 {
+	// 3, 6 and 9 GB against 7 GB, but Users[0]'s own allowance is 1 GB:
+	// two over, one near (>= 80%: 6 GB > 5.6 GB). Two reports, both in the day.
+	if o.RelayMonth != 18_000_000_000 || o.RelayOver != 2 || o.RelayNear != 1 {
 		t.Errorf("relay %d over %d near %d", o.RelayMonth, o.RelayOver, o.RelayNear)
+	}
+	if o.ReportsTotal != 2 || o.ReportsInWindow != 2 {
+		t.Errorf("reports %d in window %d", o.ReportsTotal, o.ReportsInWindow)
+	}
+	if o, _ := r.Overview(ctx, now, now.Add(-24*time.Hour), seed.Month, -1); o.RelayOver != 1 || o.RelayNear != 0 {
+		t.Errorf("unlimited plan: over %d near %d (Users[0]'s override still counts)", o.RelayOver, o.RelayNear)
+	}
+	reps, total, err := r.Reports(ctx, 0, 50)
+	if err != nil || total != 2 || len(reps) != 2 || reps[0].ID != seed.Reports[1] || reps[0].ReporterUserID != "" ||
+		reps[1].SubjectUserID != seed.Users[0] || reps[1].TextBytes != len(seed.ReportTexts[0]) {
+		t.Errorf("reports %+v %d %v", reps, total, err)
+	}
+	text, tenant, err := r.ReportText(ctx, seed.Reports[0])
+	if err != nil || text != seed.ReportTexts[0] || tenant != seed.Tenants[0] {
+		t.Errorf("report text %q %q %v", text, tenant, err)
+	}
+	if _, tenant, _ := r.ReportText(ctx, seed.Reports[1]); tenant != "" {
+		t.Errorf("a grant's report has a tenant %q", tenant)
+	}
+	if _, _, err := r.ReportText(ctx, "rp_nope"); err != store.ErrNotFound {
+		t.Errorf("unknown report: %v", err)
 	}
 
 	users, total, err := r.Users(ctx, adminview.UserQuery{Limit: 1000, Now: now, Month: seed.Month, Sort: "relay", Desc: true})
@@ -149,7 +171,8 @@ func TestReaderQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.User.Email != seed.Emails[0] || len(d.Sessions) != 2 || len(d.Machines) != 2 || d.Workspace == nil || d.Workspace.Revision != 7 ||
-		len(d.Entries) != 1 || len(d.Relay) != 2 || len(d.Events) == 0 {
+		len(d.Entries) != 1 || len(d.Relay) != 2 || len(d.Events) == 0 || d.User.Plan != "free" || len(d.Overrides) != 2 ||
+		d.Overrides[1].Key != "relay" || d.Overrides[1].Note != seed.OverrideNote {
 		t.Errorf("user detail %+v", d)
 	}
 	if _, err := r.User(ctx, "u_nope", now); err != store.ErrNotFound {

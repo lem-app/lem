@@ -320,7 +320,7 @@ func (e *env) crawl(t *testing.T) map[string]string {
 	paths := []string{"service", "overview", "overview?window=7d", "overview?window=30d", "users", "users?sort=relay&order=desc",
 		"users?status=disabled", "machines", "machines?online=1", "machines?status=revoked", "enrollments",
 		"enrollments?status=pending", "signups", "relay", "relay?month=" + e.seed.Month, "audit", "audit?group=all",
-		"audit?group=security", "audit?user=" + e.seed.Users[0], "system"}
+		"audit?group=security", "audit?user=" + e.seed.Users[0], "system", "reports", "reports?offset=1&limit=1"}
 	for _, u := range e.seed.Users {
 		paths = append(paths, "users/"+u, "audit?user="+u)
 	}
@@ -332,6 +332,9 @@ func (e *env) crawl(t *testing.T) map[string]string {
 	}
 	for _, en := range e.seed.Entries {
 		paths = append(paths, "signups/entries/"+en+"/email")
+	}
+	for _, rp := range e.seed.Reports {
+		paths = append(paths, "reports/"+rp+"/text")
 	}
 	out := map[string]string{}
 	for _, p := range paths {
@@ -387,6 +390,17 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 				t.Errorf("SECURE: %s carries the alias %q", p, a)
 			}
 		}
+		for i, w := range e.seed.ReportTexts {
+			if strings.Contains(b, w[:16]) && p != "reports/"+e.seed.Reports[i]+"/text" {
+				t.Errorf("SECURE: %s carries report %d's text", p, i)
+			}
+		}
+		if strings.ContainsRune(b, '\u202e') || strings.Contains(strings.ToLower(b), `\u202e`) {
+			t.Errorf("SECURE: %s carries a bidirectional override", p)
+		}
+	}
+	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login \uFFFD page") {
+		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
 	}
 	// And the pages that show them do: the control above is not vacuous.
 	if !strings.Contains(bodies["users/"+e.seed.Users[0]], e.seed.Emails[0]) ||
@@ -431,6 +445,7 @@ func TestViewsAudited(t *testing.T) {
 		{"users?email=seed-person-0@lem.test", "user_search", "", ""},
 		{"overview", "overview", "", ""}, {"users", "users", "", ""}, {"machines", "machines", "", ""},
 		{"signups", "signups", "", ""}, {"relay", "relay", "", ""}, {"audit", "audit", "", ""}, {"system", "system", "", ""},
+		{"reports", "reports", "", ""}, {"reports/" + e.seed.Reports[0] + "/text", "report", "tenant_id", e.seed.Tenants[0]},
 	} {
 		e.get(t, "/admin/api/v1/"+c.path)
 		q := `SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason = ?`
@@ -520,7 +535,8 @@ func TestBoundsAndParameters(t *testing.T) {
 			t.Errorf("%s: %d", p, r.status)
 		}
 	}
-	for _, p := range []string{"users/u_nope", "machines/m_nope", "signups/entries/al_nope/email", "nope", "v2/overview"} {
+	for _, p := range []string{"users/u_nope", "machines/m_nope", "signups/entries/al_nope/email", "reports/rp_nope/text", "nope",
+		"v2/overview"} {
 		if r := e.do(http.MethodGet, "/admin/api/v1/"+p, nil); r.status != http.StatusNotFound {
 			t.Errorf("%s: %d", p, r.status)
 		}
@@ -538,7 +554,8 @@ func TestPages(t *testing.T) {
 	}
 	for code, level := range map[string]string{"relay_alert": "warning", "users_over_allowance": "warning",
 		"security_events": "warning", "machine_auth_failed": "info", "sign_in_failed": "info", "signups_refused": "info",
-		"invited_not_signed_in": "info", "machines_behind": "info", "relay_over_budget": "warning"} {
+		"invited_not_signed_in": "info", "machines_behind": "info", "relay_over_budget": "warning",
+		"reports_received": "warning"} {
 		if codes[code] != level {
 			t.Errorf("attention %s: %q (all: %v)", code, codes[code], codes)
 		}
@@ -569,6 +586,52 @@ func TestPages(t *testing.T) {
 		if _, ok := p.(map[string]any)["client_secret"]; ok {
 			t.Error("a provider's secret field")
 		}
+	}
+	// Entitlements: Users[0]'s 1 GB override puts their 3 GB over, beside
+	// Users[2]'s 9 GB over the plan's 7 GB.
+	for _, a := range att {
+		if a := a.(map[string]any); a["code"] == "users_over_allowance" && a["count"].(float64) != 2 {
+			t.Errorf("over allowance: %v", a)
+		}
+	}
+	if rep := o["reports"].(map[string]any); rep["total"].(float64) != 2 || rep["in_window"].(float64) != 2 {
+		t.Errorf("overview reports %v", rep)
+	}
+	u := e.get(t, "/admin/api/v1/users/"+e.seed.Users[0])
+	if u["user"].(map[string]any)["plan"] != "free" || u["entitle_command"] != adminweb.CommandPrefix+" entitle "+e.seed.Users[0] {
+		t.Errorf("user plan %v, command %v", u["user"], u["entitle_command"])
+	}
+	if u["relay"].(map[string]any)["allowance_bytes"].(float64) != 1_000_000_000 {
+		t.Errorf("user relay %v", u["relay"])
+	}
+	lims := map[string]map[string]any{}
+	for _, l := range u["limits"].([]any) {
+		lims[l.(map[string]any)["key"].(string)] = l.(map[string]any)
+	}
+	if lims["relay"]["overridden"] != true || lims["relay"]["value"] != "1GB" || lims["relay"]["note"] != e.seed.OverrideNote ||
+		lims["publications"]["value"] != "0" || lims["shares"]["overridden"] != false || lims["shares"]["set_ms"] != nil {
+		t.Errorf("limits %v", lims)
+	}
+	rel := e.get(t, "/admin/api/v1/relay")
+	for _, it := range rel["users"].([]any) {
+		row := it.(map[string]any)
+		switch row["user_id"] {
+		case e.seed.Users[0]:
+			if row["allowance_bytes"].(float64) != 1_000_000_000 || row["overridden"] != true || row["share"].(float64) != 3 {
+				t.Errorf("relay row %v", row)
+			}
+		case e.seed.Users[1]:
+			if row["allowance_bytes"].(float64) != 7_000_000_000 || row["overridden"] != false {
+				t.Errorf("relay row %v", row)
+			}
+		}
+	}
+	rp := e.get(t, "/admin/api/v1/reports")
+	items := rp["items"].([]any)
+	if len(items) != 2 || items[0].(map[string]any)["id"] != e.seed.Reports[1] ||
+		items[0].(map[string]any)["reporter_user_id"] != "" || items[1].(map[string]any)["subject_user_id"] != e.seed.Users[0] ||
+		len(rp["reasons"].([]any)) == 0 {
+		t.Errorf("reports %v", rp)
 	}
 	sys := e.get(t, "/admin/api/v1/system")
 	dbv := sys["database"].(map[string]any)

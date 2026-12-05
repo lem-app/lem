@@ -38,6 +38,7 @@ function columns(now: number): Column<UserRow>[] {
     { key: 'id', header: 'User', cell: (u) => <Id id={u.id} href={userPath(u.id)} /> },
     { key: 'provider', header: 'Provider', cell: (u) => u.provider },
     { key: 'status', header: 'Status', cell: (u) => <StatusBadge status={u.status} /> },
+    { key: 'plan', header: 'Plan', cell: (u) => u.plan },
     { key: 'created', header: 'Created', sort: 'created', cell: (u) => <Time ms={u.created_ms} now={now} /> },
     {
       key: 'last_seen',

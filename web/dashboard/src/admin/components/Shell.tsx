@@ -21,6 +21,7 @@
 
 import {
   ArrowsLeftRightIcon,
+  FlagIcon,
   GaugeIcon,
   GearSixIcon,
   HardDrivesIcon,
@@ -43,8 +44,8 @@ interface Item {
   current: (r: Route) => boolean;
 }
 
-// The navigation. A "Plans" item is reserved after Users for the
-// entitlements work (feat/cp-entitlements; ADR-0012 §8): not shown yet.
+// The navigation. A user's plan and limits are on the user's page; abuse
+// reports have their own (feat/cp-entitlements).
 export const NAV: readonly Item[] = [
   { path: `${BASE}/`, label: 'Overview', icon: GaugeIcon, current: (r) => r.name === 'overview' },
   {
@@ -66,6 +67,7 @@ export const NAV: readonly Item[] = [
     current: (r) => r.name === 'enrollments',
   },
   { path: `${BASE}/signups`, label: 'Sign-ups', icon: UserPlusIcon, current: (r) => r.name === 'signups' },
+  { path: `${BASE}/reports`, label: 'Reports', icon: FlagIcon, current: (r) => r.name === 'reports' },
   { path: `${BASE}/relay`, label: 'Relay', icon: ArrowsLeftRightIcon, current: (r) => r.name === 'relay' },
   { path: `${BASE}/audit`, label: 'Audit log', icon: ScrollIcon, current: (r) => r.name === 'audit' },
   { path: `${BASE}/system`, label: 'System', icon: GearSixIcon, current: (r) => r.name === 'system' },

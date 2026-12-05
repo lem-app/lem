@@ -24,7 +24,7 @@ import { AdminBars } from '../components/AdminBars';
 import { DataTable, type Column } from '../components/DataTable';
 import { Id, KeyValues, PageTop, Section, Time } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
-import { bytes, count, monthLabel, percent, plural } from '../lib/format';
+import { allowance, bytes, count, monthLabel, percent, plural } from '../lib/format';
 import { useResource } from '../lib/resource';
 import { userPath, useQuery } from '../router';
 
@@ -50,14 +50,30 @@ function userColumns(): Column<Relay['users'][number]>[] {
     { key: 'user', header: 'User', cell: (u) => <Id id={u.user_id} href={userPath(u.user_id)} /> },
     { key: 'bytes', header: 'Relayed', align: 'right', cell: (u) => bytes(u.bytes) },
     {
+      key: 'allowance',
+      header: 'Allowance',
+      align: 'right',
+      cell: (u) => (
+        <span className="inline-flex items-center gap-1.5">
+          {u.overridden && (
+            <Badge variant="muted" title="Set by the operator for this user">
+              custom
+            </Badge>
+          )}
+          {allowance(u.allowance_bytes)}
+        </span>
+      ),
+    },
+    {
       key: 'share',
-      header: 'Of the allowance',
+      header: 'Of their allowance',
       cell: (u) => {
+        if (u.allowance_bytes < 0) return <span className="text-muted-foreground">–</span>;
         const b = shareBadge(u.share);
         return (
           <span className="flex items-center gap-3">
             <Progress
-              aria-label="Share of the allowance"
+              aria-label="Share of their allowance"
               className="w-28"
               value={Math.min(u.share, 1) * 100}
               tone={b === 'over' ? 'warning' : 'default'}
@@ -82,7 +98,9 @@ export function RelayPage() {
       <PageTop
         title="Relay"
         description={
-          d !== null && d.enabled ? `Allowance ${bytes(d.allowance_bytes)} per user a month` : undefined
+          d !== null && d.enabled
+            ? `Allowance ${allowance(d.allowance_bytes)} per user a month, unless set for a user`
+            : undefined
         }
         loadedAt={res.loadedAt}
         loading={res.loading}

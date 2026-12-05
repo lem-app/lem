@@ -27,6 +27,7 @@ import type {
   Overview,
   Paged,
   Relay,
+  Reports,
   Service,
   Signups,
   System,
@@ -122,6 +123,9 @@ export function createClient(fetchFn: Fetch = (i, init) => fetch(i, init)) {
     signupEmail: (id: string, s?: AbortSignal) =>
       get<{ now_ms: number; email: string }>(`/signups/entries/${encodeURIComponent(id)}/email`, {}, s),
     relay: (month: string | null, s?: AbortSignal) => get<Relay>('/relay', { month }, s),
+    reports: (q: Query, s?: AbortSignal) => get<Reports>('/reports', q, s),
+    reportText: (id: string, s?: AbortSignal) =>
+      get<{ now_ms: number; text: string }>(`/reports/${encodeURIComponent(id)}/text`, {}, s),
     audit: (q: Query, s?: AbortSignal) => get<Audit>('/audit', q, s),
     system: (s?: AbortSignal) => get<System>('/system', {}, s),
   };

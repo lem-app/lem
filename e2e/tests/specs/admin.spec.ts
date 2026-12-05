@@ -115,6 +115,7 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
     ['machine', `/admin/machines/${encodeURIComponent(machines.items[0]!.id)}`],
     ['enrollments', '/admin/enrollments'],
     ['signups', '/admin/signups'],
+    ['reports', '/admin/reports'],
     ['relay', '/admin/relay'],
     ['audit', '/admin/audit'],
     ['system', '/admin/system'],

@@ -52,6 +52,7 @@ type UserRow struct {
 	Machines        int    `json:"machines"`
 	SessionsLive    int    `json:"sessions_live"`
 	RelayMonthBytes int64  `json:"relay_month_bytes"`
+	Plan            string `json:"plan"`
 	// Issuer is the user's issuer URL, mapped to Provider by the handler.
 	Issuer string `json:"-"`
 }
@@ -72,17 +73,17 @@ type UserQuery struct {
 // UserAccount is the User page's account: the one place with the email and
 // the name.
 type UserAccount struct {
-	ID            string  `json:"id"`
-	Provider      string  `json:"provider"`
-	Issuer        string  `json:"issuer"`
-	Subject       string  `json:"subject"`
-	Email         string  `json:"email"`
-	EmailVerified bool    `json:"email_verified"`
-	DisplayName   string  `json:"display_name"`
-	Status        string  `json:"status"`
-	CreatedMs     Ms      `json:"created_ms"`
-	TenantID      string  `json:"tenant_id"`
-	Plan          *string `json:"plan"` // feat/cp-entitlements' users.plan: nil until it lands
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	Issuer        string `json:"issuer"`
+	Subject       string `json:"subject"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	DisplayName   string `json:"display_name"`
+	Status        string `json:"status"`
+	CreatedMs     Ms     `json:"created_ms"`
+	TenantID      string `json:"tenant_id"`
+	Plan          string `json:"plan"` // users.plan (ADR-0011 §10.3)
 }
 
 // AllowEntryOfUser is an allowlist entry bound to a user.
@@ -104,7 +105,7 @@ type SessionRow struct {
 	RevokedMs         *Ms    `json:"revoked_ms"`
 	Live              bool   `json:"live"`
 	Network           string `json:"network"`
-	Agent             string `json:"agent"`
+	Browser           string `json:"browser"` // the sign-in's browser (sessions' column of it)
 }
 
 // UserMachine is one of a user's machines, on the User page.
@@ -131,9 +132,19 @@ type Workspace struct {
 	UpdatedMs Ms    `json:"updated_ms"`
 }
 
+// Override is one limit the operator set for a user
+// (entitlement_overrides); the handler formats it with its key.
+type Override struct {
+	Key   string
+	Value int64
+	SetAt int64 // Unix seconds
+	Note  string
+}
+
 // UserDetail is what the store reads for the User page.
 type UserDetail struct {
 	User      UserAccount
+	Overrides []Override
 	Entries   []AllowEntryOfUser
 	Sessions  []SessionRow
 	Machines  []UserMachine
@@ -326,7 +337,11 @@ type RelayTotal struct {
 type RelayUser struct {
 	UserID string  `json:"user_id"`
 	Bytes  int64   `json:"bytes"`
-	Share  float64 `json:"share"`
+	Share  float64 `json:"share"` // of the user's own allowance; 0 when unlimited
+	// AllowanceBytes is the user's own allowance (-1 unlimited);
+	// Overridden when the operator set it.
+	AllowanceBytes int64 `json:"allowance_bytes"`
+	Overridden     bool  `json:"overridden"`
 }
 
 // MeterStream is one coturn process's report stream.
@@ -364,6 +379,19 @@ type Overview struct {
 	RelayMonth  int64
 	RelayOver   int
 	RelayNear   int
+	// Reports received in the window, and kept in all.
+	ReportsInWindow, ReportsTotal int
+}
+
+// ReportRow is an abuse report without its text (ADR-0010 §9).
+type ReportRow struct {
+	ID             string `json:"id"`
+	CreatedMs      Ms     `json:"created_ms"`
+	Reason         string `json:"reason"`
+	ReporterUserID string `json:"reporter_user_id"`
+	SubjectUserID  string `json:"subject_user_id"`
+	SubjectGrantID string `json:"subject_grant_id"`
+	TextBytes      int    `json:"text_bytes"`
 }
 
 // Daily is one UTC day's counts.

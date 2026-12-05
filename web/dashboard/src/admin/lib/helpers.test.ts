@@ -60,6 +60,7 @@ describe('page helpers', () => {
     expect(sortAttention(items).map((a) => a.code)).toEqual(['b', 'c', 'a']);
     expect(linkName('/admin/machines?online=0')).toBe('Machines');
     expect(linkName('/admin/audit')).toBe('Audit log');
+    expect(linkName('/admin/reports')).toBe('Reports');
   });
 
   it('reads audit times as UTC', () => {

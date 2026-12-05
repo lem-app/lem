@@ -48,6 +48,7 @@ export function linkName(link: string): string {
     machines: 'Machines',
     enrollments: 'Enrollments',
     signups: 'Sign-ups',
+    reports: 'Reports',
     relay: 'Relay',
     audit: 'Audit log',
     system: 'System',

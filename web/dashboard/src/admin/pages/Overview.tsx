@@ -171,6 +171,9 @@ export function OverviewPage() {
                 `${count(d.users.new_in_window)} new · ${short}`,
                 `${count(d.users.signed_in_in_window)} signed in · ${short}`,
                 `${count(d.users.disabled)} disabled`,
+                <Link href={`${BASE}/reports`} className="text-muted-foreground">
+                  {plural(d.reports.in_window, 'abuse report')} · {short}
+                </Link>,
               ]}
             />
             <Tile

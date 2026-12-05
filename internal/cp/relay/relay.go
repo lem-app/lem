@@ -159,7 +159,7 @@ func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 // reading it neither evaluates the triggers nor logs.
 type Status struct {
 	Enabled    bool
-	Allowance  int64
+	Allowance  int64     // the free plan's, before any user's override
 	FailClosed string    // why relay is refused to everyone, or ""
 	Alert      string    // the warning that does not refuse relay, or ""
 	LastReport time.Time // the last counted report's arrival; zero if none
@@ -170,9 +170,10 @@ func (l *Ledger) Status() Status {
 	if !l.Enabled() {
 		return Status{}
 	}
+	allowance := l.ents.Plan(entitlements.Free).RelayBytes
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return Status{Enabled: true, Allowance: l.allowance, FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
+	return Status{Enabled: true, Allowance: allowance, FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
 }
 
 // Decide is what userID may do with the relay now. Fail closed first: a

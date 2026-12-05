@@ -40,6 +40,12 @@ type AdminSeed struct {
 	Emails, Names, Aliases, Addresses []string
 	// Month is the relay month seeded.
 	Month string
+	// Reports are abuse reports (the second anonymous, about a grant);
+	// ReportTexts their words, shown only when one report's is revealed.
+	Reports, ReportTexts []string
+	// OverrideNote is the operator's note on Users[0]'s relay override
+	// (1 GB, under the 3 GB they used).
+	OverrideNote string
 }
 
 // SeedAdmin fills db, a migrated control-plane database, with a small but
@@ -180,5 +186,19 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 	exec(`INSERT INTO audit_events (at, type, client_ip, reason) VALUES (?, 'signup.refused', '192.0.2.99', 'not_invited')`, at(-10*time.Minute))
 	s.Addresses = append(s.Addresses, "192.0.2.99")
 	exec(`INSERT INTO relay_meter (coturn_boot, seq, seen_at) VALUES (?, 41, ?)`, "0123456789abcdef0123456789abcdef", at(-5*time.Second))
+	// Entitlements: two overrides for Users[0].
+	s.OverrideNote = "seed: relay trimmed after a report"
+	exec(`INSERT INTO entitlement_overrides (user_id, key, value, set_at, note) VALUES (?, 'relay', 1000000000, ?, ?)`,
+		s.Users[0], at(-2*time.Hour), s.OverrideNote)
+	exec(`INSERT INTO entitlement_overrides (user_id, key, value, set_at, note) VALUES (?, 'publications', 0, ?, 'seed: suspended')`,
+		s.Users[0], at(-2*time.Hour))
+	// Abuse reports: one by a user about a user, one anonymous about a
+	// grant whose text carries a right-to-left override.
+	s.Reports = []string{"rp_01SEEDREPORT000000000000", "rp_01SEEDREPORT000000000001"}
+	s.ReportTexts = []string{"seed-report-words: this app phishes", "seed-report-anon: fake login ‮ page"}
+	exec(`INSERT INTO reports (id, created_at, reporter_user_id, subject_user_id, reason, text) VALUES (?, ?, ?, ?, 'phishing', ?)`,
+		s.Reports[0], at(-3*time.Hour), s.Users[1], s.Users[0], s.ReportTexts[0])
+	exec(`INSERT INTO reports (id, created_at, subject_grant_id, reason, text) VALUES (?, ?, 'g_seed_grant', 'other', ?)`,
+		s.Reports[1], at(-1*time.Hour), s.ReportTexts[1])
 	return s
 }

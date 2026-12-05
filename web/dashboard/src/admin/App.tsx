@@ -27,6 +27,7 @@ import { MachinePage } from './pages/Machine';
 import { MachinesPage } from './pages/Machines';
 import { OverviewPage } from './pages/Overview';
 import { RelayPage } from './pages/Relay';
+import { ReportsPage } from './pages/Reports';
 import { SignupsPage } from './pages/Signups';
 import { SystemPage } from './pages/System';
 import { UserPage } from './pages/User';
@@ -50,6 +51,8 @@ function Page({ route }: { route: Route }) {
       return <EnrollmentsPage />;
     case 'signups':
       return <SignupsPage />;
+    case 'reports':
+      return <ReportsPage />;
     case 'relay':
       return <RelayPage />;
     case 'audit':

@@ -172,12 +172,15 @@ only as "the operator". A later front door (its own `server` block, an allowlist
 identities, its own session, a CSRF rule for its cookie) replaces `LoopbackDoor` around the same
 handler; the audit event then gains the operator's identity as its actor. Nothing of that is built.
 
-## 8. Seams for entitlements
+## 8. Entitlements and reports
 
-`feat/cp-entitlements` adds `users.plan`, `entitlement_overrides` and `reports`. When it lands: the
-User page's `plan` (null now) is filled and overrides listed under Account; a Reports page and an
-attention condition for open reports are added; the Users list gains a plan filter. Each is a read
-through `store.Reader` and an `admin.viewed` reason.
+ADR-0011 §20 step 1 (migration 13) added `users.plan`, `entitlement_overrides` and `reports`. The
+pages read them like everything else, through `store.Reader`: a user's plan and limits on the User
+page, resolved as `internal/cp/entitlements` resolves them (the plan's, then each valid override);
+each user's own relay allowance on Relay and in the over/near counts; a Reports page whose list
+has no text, and whose `Show text` is one audited read (`report`, with the reported user's tenant)
+that returns the words with control and bidirectional characters replaced. Changing any of it
+stays `lem-control admin entitle` and `disallow`.
 
 ## 9. Consequences
 

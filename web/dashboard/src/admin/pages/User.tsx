@@ -37,7 +37,7 @@ import {
   Time,
 } from '../components/bits';
 import { Empty, ErrorAlert, isNotFound, NotFoundCard, SkeletonRows } from '../components/states';
-import { bytes, monthLabel, percent } from '../lib/format';
+import { allowance, bytes, count, monthLabel, percent } from '../lib/format';
 import { useResource } from '../lib/resource';
 import { BASE, machinePath, withQuery } from '../router';
 
@@ -64,11 +64,11 @@ function machineColumns(now: number): Column<UserMachine>[] {
 function sessionColumns(now: number): Column<SessionRow>[] {
   return [
     {
-      key: 'agent',
+      key: 'browser',
       header: 'Browser',
       cell: (s) => (
         <span className="inline-flex items-center gap-2">
-          {s.agent === '' ? <span className="text-muted-foreground">Unknown</span> : s.agent}
+          {s.browser === '' ? <span className="text-muted-foreground">Unknown</span> : s.browser}
           {s.live ? (
             <Badge variant="success">Live</Badge>
           ) : (
@@ -88,6 +88,52 @@ function sessionColumns(now: number): Column<SessionRow>[] {
   ];
 }
 
+/** Every limit as it applies to this user; the operator's overrides marked. */
+function LimitsSection({ d }: { d: UserDetail }) {
+  const overridden = d.limits.filter((l) => l.overridden).length;
+  return (
+    <Section
+      title="Limits"
+      description={
+        overridden === 0
+          ? `The ${d.user.plan} plan's limits.`
+          : `The ${d.user.plan} plan's limits, ${count(overridden)} set by the operator.`
+      }
+    >
+      {d.limits.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No limits apply.</p>
+      ) : (
+        <dl className="divide-y divide-border text-sm">
+          {d.limits.map((l) => (
+            <div key={l.key} className="grid grid-cols-1 gap-x-6 gap-y-1 py-2.5 sm:grid-cols-[1fr_auto]">
+              <dt className="flex flex-col gap-0.5">
+                <span>{l.doc}</span>
+                <span className="font-mono text-xs text-muted-foreground">{l.key}</span>
+              </dt>
+              <dd className="flex flex-col gap-1 sm:items-end">
+                <span className="font-mono tabular-nums">{l.value}</span>
+                {l.overridden && (
+                  <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground sm:justify-end">
+                    <Badge variant="warning">Set by the operator</Badge>
+                    {l.set_ms !== null && <Time ms={l.set_ms} now={d.now_ms} />}
+                    {l.note !== '' && <span className="text-secondary-foreground">· {l.note}</span>}
+                  </span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="mt-4 flex flex-col gap-1.5">
+        <p className="text-[13px] font-medium text-secondary-foreground">
+          To change this user&apos;s limits or plan, on the host:
+        </p>
+        <CommandBox command={d.entitle_command} />
+      </div>
+    </Section>
+  );
+}
+
 function RelaySection({ d }: { d: UserDetail }) {
   const r = d.relay;
   const latest = r.months[r.months.length - 1];
@@ -95,9 +141,19 @@ function RelaySection({ d }: { d: UserDetail }) {
     <Section
       title="Relay"
       description={
-        r.enabled ? `Allowance ${bytes(r.allowance_bytes)} a month` : 'No relay allowance configured'
+        !r.enabled
+          ? 'No relay allowance configured'
+          : r.allowance_bytes < 0
+            ? 'Unlimited relay'
+            : `Allowance ${allowance(r.allowance_bytes)} a month`
       }
     >
+      {latest !== undefined && r.enabled && r.allowance_bytes < 0 && (
+        <p className="mb-4 flex justify-between text-sm">
+          <span>{monthLabel(latest.month)}</span>
+          <span className="font-mono tabular-nums">{bytes(latest.bytes)} of unlimited</span>
+        </p>
+      )}
       {latest !== undefined && r.enabled && r.allowance_bytes > 0 && (
         <div className="mb-4 flex flex-col gap-1.5 text-sm">
           <div className="flex justify-between">
@@ -197,7 +253,7 @@ export function UserPage({ id }: { id: string }) {
                 ],
                 ['Created', <FullTime ms={d.user.created_ms} now={d.now_ms} />],
                 ['Tenant', <Id id={d.user.tenant_id} full />],
-                ...(d.user.plan !== null ? ([['Plan', d.user.plan]] as [string, string][]) : []),
+                ['Plan', <Badge variant="outline">{d.user.plan}</Badge>],
                 [
                   'Allowlist',
                   d.allow_entries.length === 0 ? (
@@ -264,6 +320,7 @@ export function UserPage({ id }: { id: string }) {
               />
             </Section>
           </div>
+          <LimitsSection d={d} />
           <RelaySection d={d} />
           <Section
             title={`Recent events (${d.events.length})`}

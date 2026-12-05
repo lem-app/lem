@@ -28,10 +28,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/lem-app/lem/internal/cp/adminview"
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
@@ -51,6 +53,8 @@ type Source interface {
 	Audit(ctx context.Context, q adminview.AuditQuery) ([]adminview.AuditEvent, error)
 	Database(ctx context.Context) (adminview.Database, error)
 	SigningKeys(ctx context.Context) ([]adminview.SigningKey, error)
+	Reports(ctx context.Context, offset, limit int) ([]adminview.ReportRow, int, error)
+	ReportText(ctx context.Context, id string) (text, tenantID string, err error)
 }
 
 var _ Source = (*store.Reader)(nil)
@@ -169,6 +173,8 @@ func New(o Options) (*Handler, error) {
 		"enrollments":                h.enrollments,
 		"signups":                    h.signups,
 		"signups/entries/{id}/email": h.entryEmail,
+		"reports":                    h.reports,
+		"reports/{id}/text":          h.reportText,
 		"relay":                      h.relay,
 		"audit":                      h.audit,
 		"system":                     h.system,
@@ -518,7 +524,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	ctx, now := r.Context(), h.o.Now().UTC()
 	rs := h.o.Live.Relay()
 	month := h.month(now)
-	o, err := h.o.Source.Overview(ctx, now, now.Add(-windows[win]), month, rs.Allowance)
+	o, err := h.o.Source.Overview(ctx, now, now.Add(-windows[win]), month, h.planRelay(rs))
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +596,9 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if n := o.EnrollmentsNotPolling + o.EventCounts[string(audit.EnrollmentDenied)]; n > 0 {
 		add("info", "enrollments_stuck", plural(n, "enrollment", "enrollments")+" stopped polling or were denied "+words, n, "/admin/enrollments")
 	}
+	if o.ReportsInWindow > 0 {
+		add("warning", "reports_received", plural(o.ReportsInWindow, "abuse report", "abuse reports")+" received "+words, o.ReportsInWindow, "/admin/reports")
+	}
 	if behindN > 0 {
 		add("info", "machines_behind", plural(behindN, "machine runs", "machines run")+" an engine older than "+h.o.LatestEngineVersion, behindN, "/admin/machines")
 	}
@@ -624,6 +633,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 			MonthBytes: o.RelayMonth, ProjectedBytes: proj, UsersOver: o.RelayOver, UsersNear: o.RelayNear, Meter: meter},
 		"enrollments":      map[string]int{"pending": o.EnrollmentsPending, "denied_in_window": o.EventCounts[string(audit.EnrollmentDenied)]},
 		"signups":          map[string]int{"refused_in_window": o.EventCounts[string(audit.SignUpRefused)]},
+		"reports":          map[string]int{"in_window": o.ReportsInWindow, "total": o.ReportsTotal},
 		"daily":            o.Daily,
 		"events_truncated": o.Truncated,
 	}, nil
@@ -699,14 +709,20 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		m.Behind = m.Status == "active" && behind(m.EngineVersion, h.o.LatestEngineVersion)
 	}
 	rs := h.o.Live.Relay()
+	limits, relayOwn := h.limits(d.Overrides)
+	if !rs.Enabled {
+		relayOwn = entitlements.Unlimited // no meter: nothing is counted against it
+	}
 	return map[string]any{
 		"now_ms":           ms(now),
 		"user":             d.User,
 		"allow_entries":    d.Entries,
 		"disallow_command": CommandPrefix + " disallow " + d.User.Provider + " " + d.User.Issuer + " " + d.User.Subject,
+		"limits":           limits,
+		"entitle_command":  CommandPrefix + " entitle " + d.User.ID,
 		"sessions":         d.Sessions,
 		"machines":         d.Machines,
-		"relay":            map[string]any{"enabled": rs.Enabled, "allowance_bytes": rs.Allowance, "months": d.Relay},
+		"relay":            map[string]any{"enabled": rs.Enabled, "allowance_bytes": relayOwn, "months": d.Relay},
 		"workspace":        d.Workspace,
 		"events":           networks(d.Events),
 	}, nil
@@ -932,7 +948,7 @@ func (h *Handler) relay(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, errBadRequest
 	}
 	rs := h.o.Live.Relay()
-	rel, err := h.o.Source.Relay(r.Context(), month, rs.Allowance)
+	rel, err := h.o.Source.Relay(r.Context(), month, h.planRelay(rs))
 	if err != nil {
 		return nil, err
 	}
@@ -992,7 +1008,7 @@ func groupTypes(g string) (in, notIn []string, ok bool) {
 	case "signin":
 		prefix = []string{"session."}
 	case "accounts":
-		prefix = []string{"user.", "allowlist.", "signup."}
+		prefix = []string{"user.", "allowlist.", "signup.", "entitlement.", "report."}
 	case "enrollment":
 		prefix = []string{"enrollment."}
 	case "machines":
@@ -1138,4 +1154,111 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"signing_keys": keys,
 		"live":         h.o.Live.Counts(),
 	}, nil
+}
+
+// ---- entitlements and reports -----------------------------------------------
+
+// planRelay is the plan's relay allowance the store compares usage with:
+// Unlimited when the deployment does not meter relay.
+func (h *Handler) planRelay(rs RelayState) int64 {
+	if !rs.Enabled {
+		return entitlements.Unlimited
+	}
+	return h.freePlan().RelayBytes
+}
+
+// freePlan is the free plan's limits in this deployment, as
+// entitlements.New computes them, without its lookup (which reads through
+// the writable database).
+func (h *Handler) freePlan() entitlements.Entitlements {
+	relay := entitlements.Unlimited
+	if h.o.Config.TURN.Allowance > 0 {
+		relay = h.o.Config.TURN.Allowance
+	}
+	return entitlements.FreePlan(relay)
+}
+
+// Limit is one of a user's limits, as `lem-control admin entitle` shows it.
+type Limit struct {
+	Key        string        `json:"key"`
+	Doc        string        `json:"doc"`
+	Value      string        `json:"value"`
+	Overridden bool          `json:"overridden"`
+	SetMs      *adminview.Ms `json:"set_ms"`
+	Note       string        `json:"note"`
+}
+
+// limits resolves a user's limits as entitlements.Lookup does: the plan's
+// (a plan this release does not know has the free plan's), then each
+// override of a known key with a value it takes. It returns them key by
+// key and the user's own relay allowance.
+func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64) {
+	e := h.freePlan()
+	relay := e.RelayBytes
+	out := make([]Limit, 0, len(entitlements.Keys))
+	for _, k := range entitlements.Keys {
+		l := Limit{Key: k.Name, Doc: k.Doc, Value: k.Format(k.Get(e))}
+		for _, o := range overrides {
+			if o.Key != k.Name || !k.Valid(o.Value) {
+				continue
+			}
+			t := adminview.Ms(o.SetAt * 1000)
+			l.Overridden, l.Note, l.SetMs, l.Value = true, o.Note, &t, k.Format(o.Value)
+			if k.Name == "relay" {
+				relay = o.Value
+			}
+		}
+		out = append(out, l)
+	}
+	return out, relay
+}
+
+func (h *Handler) reports(_ http.ResponseWriter, r *http.Request) (any, error) {
+	offset, limit, err := page(r)
+	if err != nil {
+		return nil, err
+	}
+	items, total, err := h.o.Source.Reports(r.Context(), offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.record(r.Context(), View{Name: "reports"}); err != nil {
+		return nil, err
+	}
+	return struct {
+		Paged[adminview.ReportRow]
+		Reasons []string `json:"reasons"`
+	}{Paged[adminview.ReportRow]{NowMs: ms(h.o.Now()), Items: items, Total: total, Offset: offset, Limit: limit},
+		store.ReportReasons}, nil
+}
+
+func (h *Handler) reportText(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	if !idRE.MatchString(id) {
+		return nil, errNotFound
+	}
+	text, tenant, err := h.o.Source.ReportText(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.record(r.Context(), View{Name: "report", TenantID: tenant}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"now_ms": ms(h.o.Now()), "text": printable(text)}, nil
+}
+
+// printable keeps a reporter's words as given but for what could disguise
+// them on the page: control characters other than newline and tab, and
+// bidirectional controls, each shown as U+FFFD.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, r == 0x200E, r == 0x200F,
+			r == 0x061C:
+			return unicode.ReplacementChar
+		}
+		return r
+	}, strings.ToValidUTF8(s, "�"))
 }

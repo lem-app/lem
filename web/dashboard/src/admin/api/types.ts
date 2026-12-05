@@ -100,6 +100,7 @@ export interface Overview {
   };
   enrollments: { pending: number; denied_in_window: number };
   signups: { refused_in_window: number };
+  reports: { in_window: number; total: number };
   daily: Daily[];
   /** True when event counts stopped at the newest 100,000 audit events. */
   events_truncated: boolean;
@@ -116,6 +117,8 @@ export interface UserRow {
   machines: number;
   sessions_live: number;
   relay_month_bytes: number;
+  /** The user's plan ("free", ...). */
+  plan: string;
 }
 
 export interface AuditEvent {
@@ -147,7 +150,7 @@ export interface SessionRow {
   revoked_ms: Ms | null;
   live: boolean;
   network: string;
-  agent: string;
+  browser: string;
 }
 
 export interface UserMachine {
@@ -179,17 +182,37 @@ export interface UserDetail {
     status: UserStatus;
     created_ms: Ms;
     tenant_id: string;
-    /** Seam for feat/cp-entitlements: null until plans exist. */
-    plan: string | null;
+    /** The user's plan ("free", ...). */
+    plan: string;
   };
   allow_entries: { id: string; kind: 'email' | 'subject'; created_ms: Ms; bound_ms: Ms | null }[];
   /** The command that disallows this account, for copying. */
   disallow_command: string;
   sessions: SessionRow[];
   machines: UserMachine[];
+  /** This user's effective allowance; -1 = unlimited. */
   relay: { enabled: boolean; allowance_bytes: number; months: MonthBytes[] };
+  /** Every limit key, the operator's overrides marked. */
+  limits: Limit[];
+  /** The command that sets this user's entitlements, for copying. */
+  entitle_command: string;
   workspace: { revision: number; updated_ms: Ms } | null;
   events: AuditEvent[];
+}
+
+/** One limit as it applies to a user (feat/cp-entitlements). */
+export interface Limit {
+  key: string;
+  /** What the limit is, in a sentence. */
+  doc: string;
+  /** Already formatted: "20 GB", "unlimited", "on", "5". */
+  value: string;
+  /** Set by the operator for this user. */
+  overridden: boolean;
+  /** Only when overridden. */
+  set_ms: Ms | null;
+  /** Only when overridden; "" when none. */
+  note: string;
 }
 
 export type MachineStatus = 'active' | 'revoked';
@@ -303,10 +326,31 @@ export interface Relay {
   month_bytes: number;
   projected_bytes: number | null;
   totals: { month: string; bytes: number; users: number }[];
-  users: { user_id: string; bytes: number; share: number }[]; // share of the allowance, 0..n (1 = 100%)
+  /** share: bytes over the user's own allowance, 0..n (1 = 100%); 0 when
+   * unlimited. allowance_bytes: the user's own, -1 = unlimited. */
+  users: { user_id: string; bytes: number; share: number; allowance_bytes: number; overridden: boolean }[];
   users_truncated: boolean;
   meter: Meter & { streams: { boot: string; seq: number; seen_ms: Ms }[] };
   live: { connections: number; relay_only: number };
+}
+
+/** An abuse report (feat/cp-entitlements). Its own words are read one at a
+ * time through reports/{id}/text, never listed. */
+export interface ReportRow {
+  id: string;
+  created_ms: Ms;
+  reason: string;
+  /** "" for an anonymous visitor. */
+  reporter_user_id: string;
+  /** "" when absent. */
+  subject_user_id: string;
+  /** "" when absent. */
+  subject_grant_id: string;
+  text_bytes: number;
+}
+
+export interface Reports extends Paged<ReportRow> {
+  reasons: string[];
 }
 
 export interface Audit {

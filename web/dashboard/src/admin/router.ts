@@ -29,6 +29,7 @@ export type Route =
   | { name: 'machine'; id: string }
   | { name: 'enrollments' }
   | { name: 'signups' }
+  | { name: 'reports' }
   | { name: 'relay' }
   | { name: 'audit' }
   | { name: 'system' }
@@ -41,6 +42,7 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/machines': { name: 'machines' },
   '/enrollments': { name: 'enrollments' },
   '/signups': { name: 'signups' },
+  '/reports': { name: 'reports' },
   '/relay': { name: 'relay' },
   '/audit': { name: 'audit' },
   '/system': { name: 'system' },
@@ -147,6 +149,7 @@ export function title(route: Route): string {
     machine: 'Machine',
     enrollments: 'Enrollments',
     signups: 'Sign-ups',
+    reports: 'Reports',
     relay: 'Relay',
     audit: 'Audit log',
     system: 'System',

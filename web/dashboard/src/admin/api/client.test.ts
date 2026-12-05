@@ -56,10 +56,14 @@ describe('admin api client', () => {
     await api.user('u/1');
     await api.signupEmail('al_1');
     await api.relay(null);
+    await api.reports({ offset: 50, limit: 50 });
+    await api.reportText('r_1');
     expect(seen.map((s) => s.url)).toEqual([
       '/admin/api/v1/users/u%2F1',
       '/admin/api/v1/signups/entries/al_1/email',
       '/admin/api/v1/relay',
+      '/admin/api/v1/reports?offset=50&limit=50',
+      '/admin/api/v1/reports/r_1/text',
     ]);
   });
 

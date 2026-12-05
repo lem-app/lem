@@ -35,12 +35,13 @@ Lem admin  ─┬─ Overview        /admin/                 what needs attentio
             ├─ Machines        /admin/machines         ─► Machine   /admin/machines/:id
             ├─ Enrollments     /admin/enrollments
             ├─ Sign-ups        /admin/signups
+            ├─ Reports         /admin/reports
             ├─ Relay           /admin/relay
             ├─ Audit log       /admin/audit
             └─ System          /admin/system
 ```
 
-Ten routes, eight in the navigation. Everything an id names links to its page (a user id to the
+Eleven routes, nine in the navigation. Everything an id names links to its page (a user id to the
 User page, a machine id to the Machine page, an enrollment id to Enrollments filtered to it). Every
 page title is `<Page> · Lem admin`; a detail page's is `User u_01J… · Lem admin`: an id, never an
 email or a name. No email or name is ever in a URL.
@@ -156,6 +157,11 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
 │ └──────────────────────────────────────────────────────────────────────────────────────────────┘ │
 ```
 
+Below Account, **Limits**: the user's plan and every limit `lem-control admin entitle` knows
+(ADR-0011 §10.3), each with its value; one the operator set is marked "Set by the operator" with
+its note and when, and the `entitle` command is shown for copying. Relay counts against the user's
+own allowance (the override, else the plan's).
+
 The one page that shows an email and a name: this is the detail row the operator needs to answer a
 support request. Each view is audited. The command lines are shown for copying, never run. The
 workspace shows as "Workspace saved 3 min ago (revision 41)": a last-active signal, never its tabs.
@@ -203,6 +209,15 @@ then three sections:
   the database."
 - **Users no entry admits** (signed up while sign-up was open, or disallowed).
 
+### 3.7a Reports `/admin/reports`
+
+Abuse reports (ADR-0010 §9, ADR-0011 §12.3), newest first: id, received, reason, reporter (a user,
+linked, or "anonymous visitor"), subject (a user, linked, and/or a grant id). A report's own words
+are hidden; `Show text` reveals them in that row (one audited read per report, §7), as given but
+with control characters and bidirectional overrides shown as U+FFFD, so that a reporter's text
+cannot disguise itself on the page. The page says how to act: `lem-control admin disallow` the
+user, or `entitle <user> publications=0` to suspend publishing.
+
 ### 3.8 Relay `/admin/relay`
 
 Month selector (the months that have usage, newest first). Meter: state (`Reporting`, `Failing
@@ -210,7 +225,8 @@ closed`, `Alert`, `Off`), why, and the last report ("4 s ago"); its report strea
 process: boot id prefix, last sequence, last seen). Month to date, projection to the end of the
 month (linear: month to date ÷ elapsed fraction; labelled "projected" and absent in a month's first
 day), and the budget when configured. A 12-month bar chart of totals. The table: users by bytes
-this month, with their share of the allowance (a small bar and the percentage), `Over` /
+this month, with their own allowance (the plan's, or the operator's override, marked "custom";
+"unlimited" has no share) and their share of it (a small bar and the percentage), `Over` /
 `Near` badges at 100% / 80%. Live: connections now and how many asked for relay only (the control
 plane cannot tell whether an `auto` connection fell back to the relay; it says so).
 
@@ -311,14 +327,16 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 |---|---|
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
-| `users?q=&email=&status=&sort=created\|last_seen\|relay&order=&offset=&limit=` | `items[]` (`id`, `provider`, `status`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
-| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`; `plan` is null until entitlements land), `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
+| `users?q=&email=&status=&sort=created\|last_seen\|relay&order=&offset=&limit=` | `items[]` (`id`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
+| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
 | `machines?q=&owner=&status=&online=&version=&sort=&order=&offset=&limit=` | `items[]` (no alias), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
 | `machines/{id}` | `machine` (with `alias`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
 | `enrollments?status=&id=&offset=&limit=` | `items[]` (no hostname, no address, no code), `total`, `retention_s` |
 | `signups` | `mode`, `providers[]`, `entries[]` (no email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]` |
 | `signups/entries/{id}/email` | `email` (one entry; audited) |
-| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100), `meter`, `live` |
+| `reports?offset=&limit=` | `items[]` (`id`, `created_ms`, `reason`, `reporter_user_id`, `subject_user_id`, `subject_grant_id`, `text_bytes`; no text), `total`, `reasons[]` |
+| `reports/{id}/text` | `text` (one report's words, made printable; audited) |
+| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100, each with its own `allowance_bytes`, -1 unlimited, and `overridden`), `meter`, `live` |
 | `audit?group=&type=&user=&machine=&enrollment=&since_ms=&until_ms=&before=&limit=` | `items[]` (address as network, no alias), `next_before`, `types[]`, `groups[]` |
 | `system` | `version`, `commit`, `started_ms`, `latest_engine_version`, `config` (not secret), `redacted[]`, `database`, `signing_keys[]`, `live` |
 
@@ -329,7 +347,8 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 | `relay_fail_closed` | critical | the relay ledger refuses relay to everyone now (meter silent 60 s, or unmapped usage) |
 | `relay_alert` | warning | relay-only credentials minted but the meter saw no allocation |
 | `relay_over_budget` | warning | the month's projection passes `admin.relay_budget` |
-| `users_over_allowance` / `users_near_allowance` | warning / info | users at 100% / 80% of the allowance this month |
+| `users_over_allowance` / `users_near_allowance` | warning / info | users at 100% / 80% of their own allowance this month |
+| `reports_received` | warning | abuse reports received in the window |
 | `signing_key_withdrawn` | warning | a permit-signing key was withdrawn in the window |
 | `security_events` | warning | floods, locked codes, refused confirms, clone or rollback, duplicate sessions, permits rejected in the window (count) |
 | `machine_auth_failed` | warning, info under 10 | failed machine sign-ins in the window |
@@ -346,8 +365,8 @@ past that the overview says "counted over the newest 100,000 events".
 
 Every API read that returns account data records one `admin.viewed` event: the view as its reason
 (`overview`, `users`, `user`, `user_search`, `machines`, `machine`, `enrollments`, `signups`,
-`signup_email`, `relay`, `audit`, `system`), and the subject in its usual column (the viewed user's
-tenant, the machine, the enrollment, the allowlist entry). No address and no actor: the operator is
+`signup_email`, `reports`, `report`, `relay`, `audit`, `system`), and the subject in its usual column (the viewed user's
+tenant, the reported user's tenant for a report's text, the machine, the enrollment, the allowlist entry). No address and no actor: the operator is
 not a Lem user, and the request came over the host's socket. The same view of the same subject is
 recorded once per 10 minutes, so a refresh, a page of results or a re-sort does not add rows; the
 audit log hides `admin.viewed` unless its group is chosen, so reading it does not feed itself.
@@ -361,7 +380,7 @@ client secrets; the permit-signing private key (only its kid and public state); 
 inventory beyond counts (names, ports, states per resource); the workspace's tabs; the enrollment's
 hostname hint and start address; any client address (only its /24 or /48); provider tokens
 (never stored). Emails and names only on the User
-page and in one revealed allowlist row.
+page and in one revealed allowlist row; a report's words only when that report's are revealed.
 
 ## 9. Not built, on purpose
 
@@ -372,6 +391,5 @@ page and in one revealed allowlist row.
 - `admin.lem.gg`: the pages and the API are built so that a later move changes the front door
   only (ADR-0012 §7). Not built now.
 - Auto-refresh and live streams: every page reads on load and on `Refresh`.
-- Plans, entitlement overrides and reports: their tables are another branch's
-  (`feat/cp-entitlements`). The seams are the `plan` field on a user (null today) and a `Plans`
-  item reserved in the navigation; ADR-0012 §8 lists what to add.
+- Changing a plan or a limit, or acting on a report: `lem-control admin entitle` and `disallow`,
+  shown for copying.
