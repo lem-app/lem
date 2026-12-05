@@ -674,12 +674,109 @@ func TestJoinLinesCoalesced(t *testing.T) {
 	if limit := int(elapsed/announceGap) + 2; len(msgs) > limit {
 		t.Fatalf("SECURE: %d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
 	}
-	more := false
-	for _, m := range msgs {
-		more = more || strings.HasSuffix(m, " more")
+	// Coalesced: a line carries each event once, as it last happened, so
+	// the last line ends with her leaving (#193's harness: "…, N more"
+	// hid a departure).
+	if len(msgs) == 0 || !strings.HasSuffix(msgs[len(msgs)-1], `"Mallory" left`) {
+		t.Fatalf("the last line does not end with her leaving: %q", msgs)
 	}
-	if !more {
-		t.Fatalf("no coalesced line: %q", msgs)
+}
+
+// Every departure is named, however many events a line carries; joins
+// past the line's room are counted (#193's harness: in the caps step the
+// owner's terminal showed three joins and "4 more", and never that bob
+// left). Four guests join and all leave within one line's gap.
+func TestJoinLinesNameEveryDeparture(t *testing.T) {
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	id := e.createTerminal("t")
+	own, _ := e.attach(id)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, tmux.SessionName(id)) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	names := []string{"Ann", "Ben", "Cat", "Dan"}
+	shares := []string{shrA, shrB, "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SD"}
+	var views []*attach.Stream
+	for i, name := range names {
+		p := guest
+		p.Subject = fmt.Sprintf("u_guest%d", i)
+		if e.grantShare(shares[i], id, p.Subject, protocol.RoleTerminalViewer, time.Hour, name).State != resource.OpSucceeded {
+			t.Fatal("share.grant")
+		}
+		v, err := e.m.openTerminal(context.Background(), e.guestLease(p, shares[i], trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views = append(views, v)
+	}
+	for _, v := range views {
+		_ = v.Close()
+		_, _ = drain(v)
+	}
+	time.Sleep(2*announceGap + time.Second)
+	all := strings.Join(rec.seen(), "\n")
+	for _, name := range names {
+		if !strings.Contains(all, `"`+name+`" left`) {
+			t.Errorf("no line says %s left: %q", name, rec.seen())
+		}
+	}
+}
+
+// The line's shape: departures always named, and first (tmux cuts a line
+// at the client's width); then joins and notices in order, notices
+// always, joins while there is room, the rest counted.
+func TestNoteLine(t *testing.T) {
+	j := func(s string) noteEvent { return noteEvent{who: s, text: s + " joined (viewing)", join: true} }
+	l := func(s string) noteEvent { return noteEvent{who: s, text: s + " left", left: true} }
+	paused := noteEvent{who: copyPausedText, text: copyPausedText}
+	for _, tc := range []struct {
+		events []noteEvent
+		want   string
+	}{
+		{[]noteEvent{j("A"), j("B")}, "A joined (viewing), B joined (viewing)"},
+		{[]noteEvent{j("A"), j("B"), j("C"), j("D"), j("E")}, "A joined (viewing), B joined (viewing), C joined (viewing), 2 more joined"},
+		{[]noteEvent{j("B"), j("C"), j("D"), l("A")}, "A left, B joined (viewing), C joined (viewing), 1 more joined"},
+		{[]noteEvent{j("E"), l("A"), l("B"), l("C"), l("D")}, "A left, B left, C left, D left, 1 more joined"},
+		{[]noteEvent{j("A"), paused}, "A joined (viewing), " + copyPausedText},
+	} {
+		if got := noteLine(tc.events); got != tc.want {
+			t.Errorf("noteLine(%v) = %q, want %q", tc.events, got, tc.want)
+		}
+	}
+}
+
+// A line says what each person did last.
+func TestNoteKeepsEachPersonsLast(t *testing.T) {
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	id := e.createTerminal("t")
+	own, _ := e.attach(id)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, tmux.SessionName(id)) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	n := e.m.terminals.(provider.TerminalNotifier)
+	// Held: the next line waits for the gap after this one.
+	e.m.note(id, n, noteEvent{who: "x", text: "x", join: true})
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return len(rec.seen()) > 0 }) {
+		t.Fatal("no first line")
+	}
+	e.m.note(id, n, noteEvent{who: `"A"`, text: `"A" joined (viewing)`, join: true})
+	e.m.note(id, n, noteEvent{who: `"B"`, text: `"B" left`, left: true})
+	e.m.note(id, n, noteEvent{who: `"A"`, text: `"A" left`, left: true})
+	e.m.note(id, n, noteEvent{who: `"B"`, text: `"B" joined (viewing)`, join: true})
+	if !tmuxtest.Eventually(2*announceGap, func() bool { return len(rec.seen()) > 1 }) {
+		t.Fatal("no second line")
+	}
+	if got := rec.seen()[1]; !strings.HasSuffix(got, `"A" left, "B" joined (viewing)`) {
+		t.Errorf("line %q, want A left and B joined", got)
 	}
 }
 

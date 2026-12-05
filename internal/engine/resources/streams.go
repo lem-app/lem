@@ -179,7 +179,10 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		})
 	}
 	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
-		s.SetCopies(tc.CopiesSupported(ctx), copies)
+		// A guest's attachment never carries the copies (above), so its
+		// SYN reply says "copy":false: a frame that trusted true would
+		// offer a feature that never works (#193's harness).
+		s.SetCopies(!guest && tc.CopiesSupported(ctx), copies)
 		if s.WantsCopies() {
 			// The watch reads the panes around this attachment's input.
 			id := ref.ID
@@ -297,7 +300,7 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		m.touchAttached(id, true)
 		m.announce(id, who, true)
 		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
-			m.note(id, n, copyPausedText)
+			m.note(id, n, noteEvent{who: copyPausedText, text: copyPausedText})
 		}
 		return func() {
 			defer m.attWG.Done()

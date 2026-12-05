@@ -547,10 +547,9 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Errorf("the view's SYN reply: %+v (want history, no scroll)", w.bT.SYN)
 	}
 	if w.bT.SYN.Copy {
-		// copy is "the engine carries this terminal's program copies",
-		// whatever this attachment gets; a guest's gets none (checked
-		// below, on the stream itself).
-		t.Logf("NOTE: the view's SYN reply says copy %v for a guest, whose attachment never carries them", w.bT.SYN.Copy)
+		// A guest's attachment carries no program copies (checked below,
+		// on the stream itself), and its SYN reply says so.
+		t.Errorf("the view's SYN reply says copy true for a guest, whose attachment never carries them")
 	}
 
 	// Presence: the owner sees bob viewing (S-18), and bob sees who is on
@@ -1018,9 +1017,9 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		t.Errorf("Stop sharing with bob closed dave's connection")
 	default:
 	}
-	// The owner's presence drops bob and keeps dave. (Her terminal's join
-	// line is coalesced, at most one per 2 s naming three events: the joins
-	// and bob's leave within one window can show only joins.)
+	// The owner's presence drops bob and keeps dave, and her terminal says
+	// he left. (Its line is coalesced, at most one per 2 s; joins past three
+	// are counted, a departure never is.)
 	Eventually(t, 10*time.Second, "the owner's presence without bob on TC", func() bool {
 		_, p := as(t, w.owner).Presence(w.a, "")
 		dave := false
@@ -1033,9 +1032,10 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		return p.Online && dave
 	})
 	if aTC != nil {
-		_, _ = aTC.Until("a join line", 5*time.Second, func(s string) bool { return strings.Contains(Plain(s), "Lem: ") })
-		if l := regexp.MustCompile(`Lem: [^\r\n]*`).FindAllString(Plain(aTC.Output()), -1); len(l) > 0 {
-			t.Logf("NOTE: the owner's terminal showed %q", l)
+		if _, err := aTC.Until("bob's leave line", 10*time.Second, func(s string) bool {
+			return regexp.MustCompile(`Lem: [^\r\n]*"Bob" left`).MatchString(Plain(s))
+		}); err != nil {
+			t.Errorf("SECURE: the owner's terminal never showed bob leaving TC: %q", regexp.MustCompile(`Lem: [^\r\n]*`).FindAllString(Plain(aTC.Output()), -1))
 		}
 	}
 }

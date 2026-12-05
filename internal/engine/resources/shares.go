@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -277,37 +278,39 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 		}
 		name = `"` + d + `"`
 	}
-	text := name + " left"
-	if joined {
-		how := "viewing"
-		if who.mode == string(provider.AttachControl) {
-			how = "can type"
-		}
-		text = name + " joined (" + how + ")"
+	if !joined {
+		m.note(id, n, noteEvent{who: name, text: name + " left", left: true})
+		return
 	}
-	m.note(id, n, text)
+	how := "viewing"
+	if who.mode == string(provider.AttachControl) {
+		how = "can type"
+	}
+	m.note(id, n, noteEvent{who: name, text: name + " joined (" + how + ")", join: true})
 }
 
 // copyPausedText is the line a terminal shows as its first typist joins
 // (pauseCopies), after the join.
 const copyPausedText = "program copy is paused while someone else can type here"
 
-// note queues one event of terminal id's next line.
-func (m *Manager) note(id string, n provider.TerminalNotifier, text string) {
+// note queues ev, an event of terminal id's next line, as what ev.who did
+// last (a notice is its own who).
+func (m *Manager) note(id string, n provider.TerminalNotifier, ev noteEvent) {
 	// Coalesced (review finding 2, #190): at most one line per terminal
 	// every announceGap, carrying what happened since, so a guest who
 	// opens and closes streams in a loop cannot flood the owner's screen.
+	// The line says what each person did last: a guest who joined and
+	// left within one line is shown leaving, one who left and came back
+	// joining. So the queue holds an event per person the terminal is
+	// shared with, at most.
 	m.noteMu.Lock()
 	q := m.notes[id]
 	if q == nil {
 		q = &noteQueue{}
 		m.notes[id] = q
 	}
-	if len(q.lines) < maxAnnounceLines {
-		q.lines = append(q.lines, text)
-	} else {
-		q.more++
-	}
+	q.events = slices.DeleteFunc(q.events, func(e noteEvent) bool { return e.who == ev.who })
+	q.events = append(q.events, ev)
 	if q.armed {
 		m.noteMu.Unlock()
 		return
@@ -319,8 +322,9 @@ func (m *Manager) note(id string, n provider.TerminalNotifier, text string) {
 }
 
 // announceGap is the least time between two join lines in one terminal;
-// maxAnnounceLines the events one line names (the rest are counted), and
-// maxAnnounceName the characters of a name it shows.
+// maxAnnounceLines the events one line names when they are joins (more
+// joins are counted; a departure or notice is always named, and takes a
+// join's place), and maxAnnounceName the characters of a name it shows.
 var announceGap = 2 * time.Second
 
 const (
@@ -330,21 +334,60 @@ const (
 
 // noteQueue is one terminal's join and leave lines not yet shown.
 type noteQueue struct {
-	lines []string
-	more  int
-	armed bool      // a flush is scheduled
-	last  time.Time // the last flush
+	events []noteEvent // in order, one per person
+	armed  bool        // a flush is scheduled
+	last   time.Time   // the last flush
+}
+
+// noteEvent is one queued event: a join, a departure (left), or a notice
+// (neither).
+type noteEvent struct {
+	who, text  string
+	join, left bool
+}
+
+// noteLine is the line for events. Every departure is named, and first:
+// an owner must never miss that someone left (#193's harness saw "…, 4
+// more" hide it), and tmux cuts a line at the client's width. Then the
+// joins and notices in order, each notice named (the copy pause follows
+// the join it is about), joins while the line has room, the rest
+// counted.
+func noteLine(events []noteEvent) string {
+	room := maxAnnounceLines
+	parts, more := make([]string, 0, len(events)), 0
+	for _, e := range events {
+		if !e.join {
+			room--
+		}
+		if e.left {
+			parts = append(parts, e.text)
+		}
+	}
+	for _, e := range events {
+		switch {
+		case e.left:
+		case !e.join:
+			parts = append(parts, e.text)
+		case room > 0:
+			parts = append(parts, e.text)
+			room--
+		default:
+			more++
+		}
+	}
+	text := strings.Join(parts, ", ")
+	if more > 0 {
+		text += ", " + strconv.Itoa(more) + " more joined"
+	}
+	return text
 }
 
 // flushNotes shows a terminal's pending join and leave lines as one line.
 func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 	m.noteMu.Lock()
 	q := m.notes[id]
-	text := strings.Join(q.lines, ", ")
-	if q.more > 0 {
-		text += ", " + strconv.Itoa(q.more) + " more"
-	}
-	q.lines, q.more, q.armed, q.last = nil, 0, false, time.Now()
+	text := noteLine(q.events)
+	q.events, q.armed, q.last = nil, false, time.Now()
 	m.noteMu.Unlock()
 	if text == "" || m.isClosed() {
 		return
