@@ -18,7 +18,9 @@ package tmux
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +139,39 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	}
 }
 
+// The stock bindings of every tmux Lem supports pass viewerUnsafe: a hit
+// would make "Can view" unusable on that version. testdata/list-keys-*.txt
+// is list-keys of the distribution's tmux with units/tmux.conf loaded and
+// viewerKeys applied (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04,
+// 3.3a Debian 12, 3.4 Ubuntu 24.04, 3.5a Debian 13). Each with one unsafe
+// binding added is refused. 3.2a quotes a menu's commands ("switch-client
+// -n") where 3.3a and later print { switch-client -n }; neither is bare,
+// and the only bare detach-client in any of them is prefix d's, alone.
+func TestViewerUnsafeStockBindings(t *testing.T) {
+	files, err := filepath.Glob("testdata/list-keys-*.txt")
+	if err != nil || len(files) < 4 {
+		t.Fatalf("fixtures: %v %v", files, err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := viewerUnsafe(string(b)); bad != "" {
+			t.Errorf("%s: a stock binding is refused: %q", f, bad)
+		}
+		for _, extra := range []string{
+			"bind-key    -T root         F12                  switch-client -n",
+			"bind-key    -T root         MouseDown3StatusLeft display-menu -T x -x M -y W Detach d detach-client -a",
+			"bind-key    -T my table     x                    detach-client -P",
+		} {
+			if viewerUnsafe(string(b)+extra+"\n") == "" {
+				t.Errorf("SECURE: %s with %q: not refused", f, extra)
+			}
+		}
+	}
+}
+
 func TestViewerUnsafe(t *testing.T) {
 	for line, bad := range map[string]bool{
 		`bind-key    -T prefix       (                    if-shell -F 1 "switch-client -p"`:               false,
@@ -251,6 +286,53 @@ func TestNotifyIsLiteral(t *testing.T) {
 	}
 	if err := p.Notify(context.Background(), "trm_x", "x"); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Fatalf("bad id: %v", err)
+	}
+}
+
+// tmux32a answers display-message -c as tmux 3.2a does: its -c takes no
+// argument, so a client name then a message is a usage error.
+type tmux32a struct{ Runner }
+
+func (r tmux32a) Run(ctx context.Context, args ...string) (string, error) {
+	if len(args) > 1 && args[0] == "display-message" && args[1] == "-c" {
+		return "", &CmdError{Args: args, Stderr: "usage: display-message [-aINpv] [-c target-client] [-d delay] [-F format] [-t target-pane] [message]", Exit: 1}
+	}
+	return r.Runner.Run(ctx, args...)
+}
+
+// On tmux 3.2a the join line goes once to the session's client.
+func TestNotifyOnTmux32a(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	p.rec.Runner = tmux32a{p.rec.Runner}
+	id := newID()
+	create(t, p, id)
+	for range 2 {
+		cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", "="+SessionName(id))
+		cmd.Env = s.Env()
+		tty, err := pty.Start(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = tty.Close() })
+		go func() { _, _ = io.Copy(io.Discard, tty) }()
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(id)) == 2 }) {
+		t.Fatal("no clients")
+	}
+	if err := p.Notify(context.Background(), id, "Bob joined"); err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	var to []string
+	p.rec.mu.Lock()
+	for _, a := range p.rec.args {
+		if a[0] == "display-message" && a[1] == "-t" {
+			to = append(to, a[2])
+		}
+	}
+	p.rec.mu.Unlock()
+	if len(to) != 1 || to[0] != "="+SessionName(id)+":" {
+		t.Fatalf("display-message -t: %q", to)
 	}
 }
 

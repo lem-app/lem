@@ -703,7 +703,15 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 		if !ok || c == "" {
 			continue
 		}
-		if _, err := p.cfg.Runner.Run(ctx, "display-message", "-c", c, "-d", "5000", msg); err != nil {
+		_, err := p.cfg.Runner.Run(ctx, "display-message", "-c", c, "-d", "5000", msg)
+		if stderrIs(err, "usage:") {
+			// tmux 3.2a (Ubuntu 22.04) parses display-message's -c as a
+			// flag with no client: there the line goes to the client tmux
+			// picks for the session (the one used last), once.
+			_, err = p.cfg.Runner.Run(ctx, "display-message", "-t", exact(id)+":", "-d", "5000", msg)
+			return err
+		}
+		if err != nil {
 			return err
 		}
 	}
