@@ -101,6 +101,7 @@ const (
 	EnvDashboardDir      = "LEM_DASHBOARD_DIR"
 	EnvRuntimeDir        = "LEM_RUNTIME_DIR"
 	EnvTURNSecret        = "LEM_TURN_SECRET"
+	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 )
 
 // scalarEnv lists the variables that, when any is set, switch the control
@@ -108,7 +109,7 @@ const (
 var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
-	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret,
+	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled,
 }
 
 // Config is everything ADR-0002 and ADR-0003 make configurable.
@@ -167,6 +168,16 @@ type Config struct {
 	// ("self-hosted means unlimited", ADR-0011 §10.3). The relay allowance
 	// is never here: it stays turn.allowance.
 	Plans map[string]map[string]string
+	// Sharing is sharing between Lem users (ADR-0010): off by default.
+	// Off, the control plane offers engines no control version above 1,
+	// so it never sends a share message, and every sharing route is
+	// not_found; shares it already holds stay in the database.
+	Sharing Sharing
+}
+
+// Sharing is control.json's "sharing" block (LEM_SHARING_ENABLED).
+type Sharing struct {
+	Enabled bool
 }
 
 // Admin configures the admin dashboard's listener (ADR-0012 §2): a Unix
@@ -369,6 +380,9 @@ type fileConfig struct {
 	PermitKeyFile     *string `json:"permit_key_file"`
 	TrustProxyHeaders *bool   `json:"trust_proxy_headers"`
 	SignUp            *string `json:"signup"`
+	Sharing           *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"sharing"`
 	Session           *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
@@ -463,6 +477,17 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: trust_proxy_headers %q is not a boolean", s))
 		}
 		c.TrustProxyHeaders = b
+	}
+	var sharingFile *bool
+	if f.Sharing != nil {
+		sharingFile = f.Sharing.Enabled
+	}
+	if s := pick(EnvSharingEnabled, boolPtrString(sharingFile)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: sharing enabled %q is not a boolean", s))
+		}
+		c.Sharing.Enabled = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {
