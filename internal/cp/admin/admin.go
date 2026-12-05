@@ -35,6 +35,7 @@
 //	entitle <user-id> [<key>=<value> --note <why> | <key>=default | plan=<plan>]
 //	                                      show a user's limits, or change one (ADR-0011 §10.3)
 //	reports [--since <when>] [--limit <n>]  the abuse reports (ADR-0010 §9)
+//	hold-report <report-id> on|off        the operator's legal hold on a report (ADR-0011 §12.5)
 //
 // <provider> is an issuer's slug in the configuration.
 package admin
@@ -91,6 +92,8 @@ var Usage = `usage: lem-control admin <command>
                                         list abuse reports: the newest <n> (default 100, at most
                                         1000) made since <when> (7d, or an RFC 3339 time; default
                                         all), printed oldest first
+  hold-report <report-id> on|off        place or lift a legal hold on a report: a held report is
+                                        never pruned
 
 <provider> is an issuer's slug in the configuration (LEM_CONFIG). <user-id> is a user's id
 (u_…), as list shows it. The keys: ` + entitlements.KeyNames() + `.
@@ -195,6 +198,7 @@ var commands = map[string]command{
 	"check":           {func(n int) bool { return n == 0 }, (*run).check, true},
 	"entitle":         {func(n int) bool { return n == 1 || n == 2 || n == 4 }, (*run).entitle, false},
 	"reports":         {func(n int) bool { return n == 0 || n == 2 || n == 4 }, (*run).reports, false},
+	"hold-report":     {func(n int) bool { return n == 2 }, (*run).holdReport, false},
 }
 
 var (

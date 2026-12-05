@@ -238,7 +238,10 @@ export type ProblemCode =
   | 'expired_token'
   | 'access_denied'
   | 'user_mismatch'
-  | 'alias_taken';
+  | 'alias_taken'
+  | 'invitation_mismatch'
+  | 'limit_reached'
+  | 'engine_outdated';
 
 export interface Problem {
   type: 'about:blank';

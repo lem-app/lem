@@ -398,6 +398,36 @@ say "project $P on $N.0/24"
 cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json"
 seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
 cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json"
+# Sharing (ADR-0010) is off unless LEM_SHARING=on, and on needs LEM_PLANS
+# exactly free or unlimited and LEM_ABUSE_CONTACT set: lem-render refuses
+# otherwise, naming what to set.
+sharing_render() { # SHARING PLANS CONTACT: lem-render control-json under those three
+  cp "$STAGE/cp.env" "$STAGE/sharing.env"
+  sed -i '/^LEM_SHARING=/d; /^LEM_PLANS=/d; /^LEM_ABUSE_CONTACT=/d' "$STAGE/sharing.env"
+  [ -z "$1" ] || echo "LEM_SHARING=$1" >>"$STAGE/sharing.env"
+  [ -z "$2" ] || echo "LEM_PLANS=$2" >>"$STAGE/sharing.env"
+  [ -z "$3" ] || echo "LEM_ABUSE_CONTACT=$3" >>"$STAGE/sharing.env"
+  cp_x env LEM_ENV="$STAGE/sharing.env" deploy/bin/lem-render control-json 2>&1
+}
+out=""
+grep -q '"sharing"' "$STAGE/cp-etc/control/control.json" && out+=" off-renders-sharing"
+for plans in "" none bogus; do
+  if r="$(sharing_render on "$plans" abuse@lem.test)"; then out+=" on-with-plans=${plans:-unset}-rendered"
+  elif ! grep -q 'LEM_PLANS=free' <<<"$r" || ! grep -q 'LEM_PLANS=unlimited' <<<"$r"; then
+    [ "$plans" = bogus ] || [ "$plans" = none ] || out+=" refusal-names-neither:${plans:-unset}"
+  fi
+done
+if r="$(sharing_render on unlimited "")"; then out+=" on-without-contact-rendered"
+elif ! grep -q 'LEM_ABUSE_CONTACT' <<<"$r"; then out+=" contact-refusal-unnamed"; fi
+r="$(sharing_render on unlimited abuse@lem.test)" || out+=" on-unlimited-refused"
+grep -q '"sharing": {"enabled": true}' <<<"$r" || out+=" on-without-sharing"
+grep -q '"shares": "unlimited"' <<<"$r" || out+=" unlimited-not-unlimited"
+r="$(sharing_render on free abuse@lem.test)" || out+=" on-free-refused"
+grep -q '"sharing": {"enabled": true}' <<<"$r" || out+=" on-free-without-sharing"
+r="$(sharing_render "" "" "")" || out+=" unset-refused"
+grep -q '"plans"\|"sharing"' <<<"$r" && out+=" unset-renders-a-block"
+if [ -z "$out" ]; then row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "pass"; else
+  fail "LEM_SHARING:$out"; row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644

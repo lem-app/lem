@@ -101,6 +101,7 @@ const (
 	EnvDashboardDir      = "LEM_DASHBOARD_DIR"
 	EnvRuntimeDir        = "LEM_RUNTIME_DIR"
 	EnvTURNSecret        = "LEM_TURN_SECRET"
+	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 )
 
 // scalarEnv lists the variables that, when any is set, switch the control
@@ -108,7 +109,7 @@ const (
 var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
-	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret,
+	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled,
 }
 
 // Config is everything ADR-0002 and ADR-0003 make configurable.
@@ -167,11 +168,21 @@ type Config struct {
 	// ("self-hosted means unlimited", ADR-0011 §10.3). The relay allowance
 	// is never here: it stays turn.allowance.
 	Plans map[string]map[string]string
+	// Sharing is sharing between Lem users (ADR-0010): off by default.
+	// Off, the control plane offers engines no control version above 1,
+	// so it never sends a share message, and every sharing route is
+	// not_found; shares it already holds stay in the database.
+	Sharing Sharing
 	// AbuseContact is the deployment's abuse mailbox (ADR-0011 §12.3), an
 	// email address: every refused report names it, so a reporter whose
 	// report a limit turned away can still reach the operator. "" names
 	// none.
 	AbuseContact string
+}
+
+// Sharing is control.json's "sharing" block (LEM_SHARING_ENABLED).
+type Sharing struct {
+	Enabled bool
 }
 
 // abuseContactRE is an email address, plainly: one @, no space or angle
@@ -324,6 +335,23 @@ func (c *Config) Issuer(slug string) (Issuer, bool) {
 	return Issuer{}, false
 }
 
+// TrustedEmail is a user's email as sharing compares it (ADR-0010 §5.3,
+// ADR-0007 §3.1): lower-cased, and only when the issuer that signed the
+// user in is marked email_verified_trusted and asserted the email
+// verified; "" otherwise (no email, unverified, or an issuer not trusted
+// for email), which matches no invitation.
+func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
+	if !verified || len(email) < 3 {
+		return ""
+	}
+	for _, iss := range c.Issuers {
+		if iss.URL == issuer && iss.EmailVerifiedTrusted {
+			return strings.ToLower(email)
+		}
+	}
+	return ""
+}
+
 // PublicHost is the host[:port] of PublicOrigin.
 func (c *Config) PublicHost() string {
 	return strings.TrimPrefix(c.PublicOrigin, "https://")
@@ -378,7 +406,10 @@ type fileConfig struct {
 	PermitKeyFile     *string `json:"permit_key_file"`
 	TrustProxyHeaders *bool   `json:"trust_proxy_headers"`
 	SignUp            *string `json:"signup"`
-	Session           *struct {
+	Sharing           *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"sharing"`
+	Session *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
 		Reauth   *string `json:"reauth_window"`
@@ -476,6 +507,17 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: trust_proxy_headers %q is not a boolean", s))
 		}
 		c.TrustProxyHeaders = b
+	}
+	var sharingFile *bool
+	if f.Sharing != nil {
+		sharingFile = f.Sharing.Enabled
+	}
+	if s := pick(EnvSharingEnabled, boolPtrString(sharingFile)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: sharing enabled %q is not a boolean", s))
+		}
+		c.Sharing.Enabled = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {
@@ -951,6 +993,12 @@ func (c *Config) Validate() error {
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
 		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
+	}
+	if c.Sharing.Enabled && c.Plans == nil {
+		bad("sharing.enabled needs a plans block, chosen on purpose: the bundle's LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (every limit unlimited); without one every user's sharing is unlimited (ADR-0011 §10.3)")
+	}
+	if c.Sharing.Enabled && c.AbuseContact == "" {
+		bad("sharing.enabled needs abuse_contact (the bundle's LEM_ABUSE_CONTACT): the mailbox every refused report names (ADR-0011 §12.3)")
 	}
 	if c.Plans != nil {
 		if _, ok := c.Plans[PlanFree]; !ok {

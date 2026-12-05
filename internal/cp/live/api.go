@@ -56,6 +56,12 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Problem(w, "user_mismatch")
 		return
 	}
+	if req.ShareID != "" {
+		// A guest's connection (ADR-0010 §6.4): only under the share it
+		// names, never the owner's decision.
+		h.createGuestConnection(w, r, p, req)
+		return
+	}
 	ctx, now := r.Context(), time.Now()
 	t, err := h.az.Authorize(ctx, p, authz.MachineConnect, authz.Machine(req.MachineID))
 	if errors.Is(err, authz.ErrNotFound) {
@@ -87,25 +93,9 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	// The relay allowance (ADR-0006 Appendix C.7): over it, or while the
-	// meter fails closed, the connection gets STUN only and says why; a
-	// relay-only one is refused, before any permit is minted.
-	relayState := relay.OK
-	if h.turn.RelayAvailable() {
-		if relayState, err = h.relay.Decide(ctx, p.User.ID); err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-	}
-	if req.Transport == string(protocol.TransportRelay) {
-		switch {
-		case !h.turn.RelayAvailable() || relayState == relay.Unavailable:
-			httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
-			return
-		case relayState == relay.Exhausted:
-			httpx.Problem(w, "relay_exhausted")
-			return
-		}
+	relayState, ok := h.relayFor(w, r, p.User.ID, req.Transport)
+	if !ok {
+		return
 	}
 	fp, err := protocol.DecodeBase64URL(req.FPB)
 	if err != nil || len(fp) != 32 {
@@ -124,27 +114,9 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		httpx.Internal(w, r, err)
 		return
 	}
-	ice, note := h.turn.STUN(), ""
-	switch relayState {
-	case relay.Exhausted:
-		note = "exhausted"
-	case relay.Unavailable:
-		note = "unavailable"
-	default:
-		ice, err = h.turn.ICEServers(p.User.ID, req.MachineID)
-		if errors.Is(err, turn.ErrLimited) {
-			httpx.Problem(w, "rate_limited")
-			return
-		}
-		if err == nil && h.turn.RelayAvailable() {
-			// The handle is recorded before the credential leaves: a
-			// credential whose usage could not be charged is never handed out.
-			err = h.relay.Minted(ctx, p.User.ID, req.Transport == string(protocol.TransportRelay))
-		}
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
+	ice, note, ok := h.iceFor(w, r, p.User.ID, req.MachineID, req.Transport, relayState)
+	if !ok {
+		return
 	}
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
@@ -160,6 +132,61 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note,
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
 	})
+}
+
+// relayFor is the relay allowance's decision for userID's new connection
+// (ADR-0006 Appendix C.7): over it, or while the meter fails closed, the
+// connection gets STUN only and says why; a relay-only one is refused,
+// before any permit is minted. false: it answered.
+func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID, transport string) (relay.State, bool) {
+	relayState := relay.OK
+	if h.turn.RelayAvailable() {
+		var err error
+		if relayState, err = h.relay.Decide(r.Context(), userID); err != nil {
+			httpx.Internal(w, r, err)
+			return relayState, false
+		}
+	}
+	if transport == string(protocol.TransportRelay) {
+		switch {
+		case !h.turn.RelayAvailable() || relayState == relay.Unavailable:
+			httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
+			return relayState, false
+		case relayState == relay.Exhausted:
+			httpx.Problem(w, "relay_exhausted")
+			return relayState, false
+		}
+	}
+	return relayState, true
+}
+
+// iceFor mints the connection's ICE servers once its permit exists: STUN
+// only, with the reason, under relayFor's refusal; else TURN credentials
+// charged to userID (ADR-0006 §3.6: a guest spends the guest's own
+// quota). false: it answered.
+func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID, machineID, transport string,
+	relayState relay.State) ([]wire.ICEServer, string, bool) {
+	switch relayState {
+	case relay.Exhausted:
+		return h.turn.STUN(), "exhausted", true
+	case relay.Unavailable:
+		return h.turn.STUN(), "unavailable", true
+	}
+	ice, err := h.turn.ICEServers(userID, machineID)
+	if errors.Is(err, turn.ErrLimited) {
+		httpx.Problem(w, "rate_limited")
+		return nil, "", false
+	}
+	if err == nil && h.turn.RelayAvailable() {
+		// The handle is recorded before the credential leaves: a
+		// credential whose usage could not be charged is never handed out.
+		err = h.relay.Minted(r.Context(), userID, transport == string(protocol.TransportRelay))
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return nil, "", false
+	}
+	return ice, "", true
 }
 
 // opActions is the permit action of each operation kind: the document's
@@ -398,6 +425,20 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	}
 	h.mu.Unlock()
 	if o == nil || (m.Key != "" && m.Key != o.key) {
+		return
+	}
+	if o.wait != nil {
+		// The control plane's own operation: its result goes to the
+		// caller waiting on it, never to a socket.
+		if m.State == "succeeded" || m.State == "failed" {
+			select {
+			case o.wait <- m:
+			default:
+			}
+		}
+		if m.Reason != "" {
+			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
+		}
 		return
 	}
 	if m.Reason != "" {

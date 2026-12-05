@@ -359,9 +359,9 @@ unknown-handle reports at Warn.
 ### Limits and abuse reports (ADR-0011 §10.3, ADR-0010 §9)
 
 Every user has a plan (`free`, the only one). The relay allowance of the free plan is
-`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing and publishing, which this release
-does not have yet, so changing them changes nothing a user sees today. They come from the **`plans`
-block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
+`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing (ADR-0010, behind `LEM_SHARING`)
+and publishing (not built yet). They come from the **`plans` block** of `control.json` (decided
+2026-12-04, ADR-0011 §10.3):
 
 - **No `plans` block: sharing and publishing are not limited.** This is what an unset `LEM_PLANS`
   gives (below), as before this release: every count is `unlimited`, `publication_days` is 90
@@ -376,10 +376,11 @@ block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
 - **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
   configuration: sharing and publishing are not limited"), so a hosted `control.json` that lost its
   block does not go unnoticed.
-- **Sharing needs an explicit choice.** A deployment that turns sharing on (`sharing.enabled`,
-  `LEM_SHARING_ENABLED`, which comes with sharing's control-plane release) must set `LEM_PLANS` to
-  `free` or `unlimited`: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control`
-  refuses to start with sharing on and no `plans` block, each naming the two choices.
+- **Sharing needs explicit choices.** A deployment that turns sharing on (the bundle's
+  `LEM_SHARING=on`, which renders `"sharing": {"enabled": true}`; `sharing.enabled` or
+  `LEM_SHARING_ENABLED` by hand) must set `LEM_PLANS` to `free` or `unlimited` and `LEM_ABUSE_CONTACT`
+  to its abuse mailbox: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control` refuses
+  to start with sharing on and no `plans` block or no `abuse_contact`, each naming what to set.
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
@@ -390,7 +391,8 @@ Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the bloc
 The bundle writes the block from `LEM_PLANS` in `lem.env`, which has no default (ADR-0011 §10.3's
 ruling): `free` writes ADR-0011 §10.1's free column; `unlimited` writes a block in which every limit
 is `unlimited` (`publication_days` 90, the warning page on, API access off); unset or empty writes
-no block. Any other value is refused by `lem-render` and `lem-up`. **The hosted deployment sets
+no block. Any other value is refused by `lem-render` and `lem-up`. A test (`TestBundlePlans` in
+`internal/cp/entitlements`) checks both blocks against lem-control's own figures. **The hosted deployment sets
 `LEM_PLANS=free`.** The block `free` writes, at the top level, is the one in
 `internal/cp/config/example.json`:
 
@@ -446,6 +448,18 @@ a visitor), the user or grant reported, and the reporter's text, printed with co
 characters removed. The categories are `phishing`, `malware`, `csam`, `copyright`, `spam` (an
 unwanted invitation or share), `impersonation` (someone posing as another person or as Lem),
 `harassment` (abuse aimed at the reporter) and `other`.
+
+A report under a legal hold is never deleted, whatever its age, until the hold is lifted:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> on       # kept past the year; listed as "held"
+sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> off      # the year applies again
+```
+
+Each change of a hold is audited (`report.held`, reason `on=<report-id>` or `off=<report-id>`),
+in the same transaction. The hold column comes with migration 14, as do sharing's tables; a `csam` report is never deleted
+either way. A report from that release on has an id of `rpt` and a ULID, no separator
+(`rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP`).
 
 Every report is filed through one intake with in-memory limits (a restart forgets them; the intake
 holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporting user, **20 an

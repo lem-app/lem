@@ -55,14 +55,23 @@ const MaxReportsListed = 1000
 
 // Report is one abuse report.
 type Report struct {
-	ID             string
+	ID             string // rpt and a ULID (ReportIDPattern)
 	CreatedAt      time.Time
 	ReporterUserID string // "" for an anonymous visitor
 	SubjectUserID  string // a user reported, or ""
 	SubjectGrantID string // a grant reported (a share or a publication), or ""
 	Reason         string // one of ReportReasons
 	Text           string // the reporter's words, as given; may be empty
+	// Held is the operator's legal hold (ADR-0011 §12.5): a held report
+	// is never pruned. AddReport ignores it; SetReportHold sets it.
+	Held bool
 }
+
+// ReportIDPattern is a report's ID: rpt and an upper-case Crockford ULID,
+// letters and digits only, so that an audit reason can name it.
+const ReportIDPattern = `^rpt[0-9A-HJKMNP-TV-Z]{26}$`
+
+var reportIDRE = regexp.MustCompile(ReportIDPattern)
 
 // ErrBadReport is AddReport's refusal of a report outside its rules.
 var ErrBadReport = errors.New("store: not a valid report")
@@ -85,6 +94,8 @@ func (r Report) Validate() error {
 	switch {
 	case r.ID == "" || r.CreatedAt.IsZero():
 		return fmt.Errorf("%w: an ID and a time are required", ErrBadReport)
+	case !reportIDRE.MatchString(r.ID):
+		return fmt.Errorf("%w: the ID is not rpt and a ULID", ErrBadReport)
 	case r.SubjectUserID == "" && r.SubjectGrantID == "":
 		return fmt.Errorf("%w: a report names a user, a grant or both", ErrBadReport)
 	case r.SubjectGrantID != "" && !grantIDRE.MatchString(r.SubjectGrantID):
@@ -121,7 +132,7 @@ func (d *DB) AddReport(ctx context.Context, r Report) error {
 }
 
 const reportCols = `id, created_at, coalesce(reporter_user_id, ''), coalesce(subject_user_id, ''),
-	coalesce(subject_grant_id, ''), reason, text`
+	coalesce(subject_grant_id, ''), reason, text, held`
 
 // Reports returns every report, oldest first.
 func (d *DB) Reports(ctx context.Context) ([]Report, error) {
@@ -165,16 +176,54 @@ const ReasonCSAM = "csam"
 // (report.received) stays: it carries no report text.
 //
 // A csam report is never deleted here: ADR-0011 §12.4 keeps it a year from
-// the report to NCMEC, not from its own arrival, and §12.5's legal holds
-// keep what they name. Until the table records either, only the operator
-// removes one.
+// the report to NCMEC, not from its own arrival, and the table does not
+// record that report; only the operator removes one. Neither is a held
+// report (SetReportHold, §12.5's legal holds), whatever its age.
 func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ?`, unix(before),
-		ReasonCSAM)
+	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ? AND held = 0`,
+		unix(before), ReasonCSAM)
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// SetReportHold places (held true) or lifts the operator's legal hold on
+// a report, and reports whether that changed anything. A change records
+// report.held (Reason "on=<id>" or "off=<id>") at now in the same
+// transaction; no change records nothing. ErrNotFound if there is no
+// such report.
+func (d *DB) SetReportHold(ctx context.Context, id string, held bool, now time.Time) (changed bool, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE reports SET held = ? WHERE id = ? AND held <> ?`, held, id, held)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			changed = true
+			v := "off"
+			if held {
+				v = "on"
+			}
+			return insertAudit(ctx, tx, now, audit.Event{Type: audit.ReportHeld, Reason: v + "=" + id})
+		}
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM reports WHERE id = ?`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
 }
 
 func scanReports(rows *sql.Rows) ([]Report, error) {
@@ -184,7 +233,7 @@ func scanReports(rows *sql.Rows) ([]Report, error) {
 		var r Report
 		var at int64
 		if err := rows.Scan(&r.ID, &at, &r.ReporterUserID, &r.SubjectUserID, &r.SubjectGrantID, &r.Reason,
-			&r.Text); err != nil {
+			&r.Text, &r.Held); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = fromUnix(at)

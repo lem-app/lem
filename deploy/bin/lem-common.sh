@@ -158,6 +158,17 @@ lem_load() {
     # email address, or empty for none.
     LEM_ABUSE_CONTACT="${LEM_ABUSE_CONTACT:-}"
     lem_need LEM_ABUSE_CONTACT '^([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)?$' "an email address (abuse@example.org) or empty"
+    # Sharing between Lem users (ADR-0010): off unless on. On needs a plans
+    # block chosen on purpose (free or unlimited) and the abuse mailbox that
+    # refused reports name; lem-control refuses sharing without either too.
+    LEM_SHARING="${LEM_SHARING:-off}"
+    lem_need LEM_SHARING '^(on|off)$' "on or off"
+    if [ "$LEM_SHARING" = on ] && [ "$LEM_PLANS" != free ] && [ "$LEM_PLANS" != unlimited ]; then
+      lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (no limits, chosen on purpose)"
+    fi
+    if [ "$LEM_SHARING" = on ] && [ -z "$LEM_ABUSE_CONTACT" ]; then
+      lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_ABUSE_CONTACT: set it to the mailbox that answers abuse reports (abuse@example.org)"
+    fi
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"

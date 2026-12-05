@@ -207,11 +207,19 @@ func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
 	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID
+	limited := ok && h.guestOpenRefused(c)
+	if limited {
+		ok = false
+		delete(h.conns, cid)
+	}
 	if ok {
 		c.browser = b
 		c.extended = time.Now() // the host's lease starts with the request
 	}
 	h.mu.Unlock()
+	if limited {
+		h.revokePermits(c.machineID, []string{c.jti})
+	}
 	if !ok {
 		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
 		return

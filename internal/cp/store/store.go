@@ -192,11 +192,11 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 	}
 	_, err := ex.ExecContext(ctx, `INSERT INTO audit_events
 		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason,
-		 alias, previous_alias)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 alias, previous_alias, grant_id, grantee_user_id, resource_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		unix(at), string(e.Type), nullStr(e.ActorID), nullStr(e.TenantID), nullStr(e.MachineID),
 		nullStr(e.Enrollment), nullStr(e.SessionSID), nullStr(e.KID), nullStr(e.Entry), nullStr(e.ClientIP), nullStr(e.Reason),
-		nullStr(e.Alias), nullStr(e.PreviousAlias))
+		nullStr(e.Alias), nullStr(e.PreviousAlias), nullStr(e.GrantID), nullStr(e.GranteeID), nullStr(e.ResourceID))
 	if err != nil {
 		return fmt.Errorf("store: audit: %w", err)
 	}
@@ -216,7 +216,8 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 	rows, err := d.db.QueryContext(ctx, `SELECT id, at, type,
 		coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
 		coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''), coalesce(allowlist_id,''),
-		coalesce(client_ip,''), coalesce(reason,''), coalesce(alias,''), coalesce(previous_alias,'')
+		coalesce(client_ip,''), coalesce(reason,''), coalesce(alias,''), coalesce(previous_alias,''),
+		coalesce(grant_id,''), coalesce(grantee_user_id,''), coalesce(resource_id,'')
 		FROM audit_events WHERE ? = '' OR type = ? ORDER BY id`, string(typ), string(typ))
 	if err != nil {
 		return nil, err
@@ -228,7 +229,8 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 		var at int64
 		var t string
 		if err := rows.Scan(&r.ID, &at, &t, &r.ActorID, &r.TenantID, &r.MachineID,
-			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason, &r.Alias, &r.PreviousAlias); err != nil {
+			&r.Enrollment, &r.SessionSID, &r.KID, &r.Entry, &r.ClientIP, &r.Reason, &r.Alias, &r.PreviousAlias,
+			&r.GrantID, &r.GranteeID, &r.ResourceID); err != nil {
 			return nil, err
 		}
 		r.At, r.Type = fromUnix(at), audit.Type(t)
