@@ -18,11 +18,12 @@
 //
 //   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens-sharing
 //
-// The fake CP has no sharing: every sharing answer is replaced in the page
-// with page.route, as the real control plane gives it (docs/design/
-// sharing-api.md). A terminal shared with the user connects to the fake's
-// own terminal (the request is sent without its share_id, and the answer
-// says control), so the guest's tab is a live one.
+// The fake CP has no sharing: GET /v1/me is told it is on, and every
+// sharing answer is replaced in the page with page.route, as the real
+// control plane gives it (docs/design/sharing-api.md). A terminal shared
+// with the user connects to the fake's own terminal (the request is sent
+// without its share_id, and the answer says control), so the guest's tab
+// is a live one.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { D, RES, U1, U2, go, open, signIn, tab, workspace } from '../lib/rt.ts';
@@ -151,8 +152,18 @@ async function shareDialog(page: Page) {
   return d;
 }
 
+/** GET /v1/me says sharing is on (the fake CP has none). */
+async function sharingOn(page: Page): Promise<void> {
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    if (!res.ok()) return r.fulfill({ response: res });
+    return json(r, res.status(), { ...((await res.json()) as Record<string, unknown>), sharing: true });
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.desktop);
+  await sharingOn(page);
 });
 
 test('sharing: the owner shares a terminal', async ({ page }) => {
@@ -542,6 +553,7 @@ test('sharing: the invitation page', async ({ page }) => {
 });
 
 test('sharing off: nothing of it shows', async ({ page }) => {
+  await page.unroute(`${D}/v1/me`);
   await signIn(page);
   await expect(page.getByRole('navigation').getByText('Shared with me')).toHaveCount(0);
   await go(page, `/machines/${RES.termA.machine}`);

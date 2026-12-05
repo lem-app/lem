@@ -18,10 +18,12 @@
  *
  * Sharing is off by default on a control plane, and then every sharing
  * route is the uniform not_found an unknown path gets (sharing-api.md §1).
- * The store asks once, at sign-in (GET /v1/shares, which the owner's list
- * needs anyway): not_found means off, and then nothing about sharing shows
- * and no other sharing request is ever made. Any other failure leaves it
- * unknown (nothing shows), and the next read asks again.
+ * GET /v1/me says which (`sharing`, the shell passes it as `on`): off, and
+ * nothing about sharing shows and no sharing request is ever made. A store
+ * not told asks once (GET /v1/shares, which the owner's list needs
+ * anyway): not_found means off; any other failure leaves it unknown
+ * (nothing shows), and the next read asks again. A not_found while on (a
+ * control plane that turned sharing off since) turns it off too.
  *
  * While anything polls a list (usePoll: the shell does, for its notices
  * and badges), that list is read every SHARE_POLL_MS (there is no push in
@@ -125,8 +127,13 @@ export class SharingStore {
 
   constructor(
     private readonly api: Pick<Api, 'shares' | 'shared'>,
-    /** Where the time the user last looked at Shared with me is kept. */
-    private readonly seen: { storage: Pick<Storage, 'getItem' | 'setItem'> | null; key: string } = {
+    /** Where the time the user last looked at Shared with me is kept; and
+     * whether sharing is on, as GET /v1/me said (undefined: ask). */
+    private readonly seen: {
+      storage: Pick<Storage, 'getItem' | 'setItem'> | null;
+      key: string;
+      on?: boolean;
+    } = {
       storage: null,
       key: '',
     },
@@ -137,13 +144,16 @@ export class SharingStore {
     } catch {
       // No storage: every given share counts until looked at.
     }
-    this.snap = {
-      state: 'unknown',
-      owned: { state: 'loading' },
-      shared: { state: 'loading' },
-      sharedMore: 0,
-      seenAt,
-    };
+    this.snap =
+      seen.on === false
+        ? OFF
+        : {
+            state: seen.on === true ? 'on' : 'unknown',
+            owned: { state: 'loading' },
+            shared: { state: 'loading' },
+            sharedMore: 0,
+            seenAt,
+          };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisible);
   }
 

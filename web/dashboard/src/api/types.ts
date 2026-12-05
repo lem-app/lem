@@ -106,7 +106,18 @@ export interface MeResponse {
   /** The release this control plane is (vX.Y.Z), whose engine is out;
    * absent for any other build. */
   latest_engine_version?: string;
+  /** Sharing between users is on (ADR-0010); absent when off. */
+  sharing?: boolean;
 }
+
+/** The limits a sharing route's limit_reached names (sharing-api.md §8). */
+export type SharingLimit =
+  | 'invitations_per_day'
+  | 'invitations_pending'
+  | 'shares'
+  | 'people_per_resource'
+  | 'guest_connections'
+  | 'guest_connections_per_person';
 
 export interface MachineNotice {
   /** Orders confirmations exactly; a dismissal names the newest shown. */
@@ -259,7 +270,7 @@ export interface Problem {
   contact?: string;
   /** Which limit a limit_reached refusal hit (sharing-api.md §8). Absent
    * from a control plane that does not say: the dashboard then infers it. */
-  limit?: string;
+  limit?: SharingLimit;
 }
 
 // ---- sharing (ADR-0010; docs/design/sharing-api.md) ----

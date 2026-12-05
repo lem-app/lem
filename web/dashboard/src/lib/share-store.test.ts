@@ -177,4 +177,30 @@ describe('SharingStore', () => {
       Reflect.deleteProperty(document, 'visibilityState');
     }
   });
+
+  it('off, as GET /v1/me says: nothing is ever asked', async () => {
+    vi.useFakeTimers();
+    const api = { shares: vi.fn(), shared: vi.fn() };
+    const s = new SharingStore(api, { storage: null, key: '', on: false });
+    expect(s.getSnapshot().state).toBe('off');
+    const stop = s.poll('owned');
+    await s.refresh('shared');
+    await vi.advanceTimersByTimeAsync(SHARE_POLL_MS * 3);
+    expect(api.shares).not.toHaveBeenCalled();
+    expect(api.shared).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('on, as GET /v1/me says: no probe; Shared with me is read first if asked first', async () => {
+    const api = {
+      shares: vi.fn(async () => ({ shares: [] })),
+      shared: vi.fn(async () => ({ shares: [share({ state: 'active' })], invitations_total: 0 })),
+    };
+    const s = new SharingStore(api, { storage: null, key: '', on: true });
+    expect(s.getSnapshot().state).toBe('on');
+    await s.refresh('shared');
+    expect(api.shared).toHaveBeenCalledTimes(1);
+    expect(api.shares).not.toHaveBeenCalled();
+    expect(s.getSnapshot().shared.state).toBe('ok');
+  });
 });

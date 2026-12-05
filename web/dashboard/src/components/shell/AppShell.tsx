@@ -187,13 +187,15 @@ function localStorageOrNull(): Storage | null {
 export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
   const userId = lem.session.user.id;
+  const sharingOn = lem.session.sharing === true;
   const sharing = useMemo(
     () =>
       new SharingStore(lem.api, {
         storage: localStorageOrNull(),
         key: `lem-shared-seen:${userId}`,
+        on: sharingOn,
       }),
-    [lem.api, userId],
+    [lem.api, userId, sharingOn],
   );
   const presence = useMemo(() => new PresenceStore(lem.api, userId), [lem.api, userId]);
   const toasts = useMemo(() => new ToastStore(), []);

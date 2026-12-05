@@ -259,28 +259,25 @@ export function peopleOn(shares: readonly ShareItem[], machineId: string, termin
 }
 
 /** The limits a limit_reached refusal can name (its `limit`). */
-export type LimitKind = 'active' | 'pending' | 'per_terminal' | 'per_day' | 'connections';
+export type LimitKind = 'active' | 'pending' | 'per_terminal' | 'per_day' | 'connections' | 'per_person';
 
-/** The refusal's `limit`, as one of the kinds; null when it says none, or
- * one this dashboard does not know (then the lists tell, limitKind). */
+/** The refusal's `limit` (sharing-api.md §8), as one of the kinds; null
+ * when it names none (then the lists tell, limitKind). */
 export function limitOf(e: unknown): LimitKind | null {
   const l = e instanceof ProblemError ? e.problem.limit : undefined;
   switch (l) {
-    case 'active_shares':
-    case 'active':
+    case 'shares':
       return 'active';
-    case 'pending_invitations':
-    case 'pending':
+    case 'invitations_pending':
       return 'pending';
-    case 'people_per_terminal':
-    case 'per_terminal':
+    case 'people_per_resource':
       return 'per_terminal';
     case 'invitations_per_day':
-    case 'per_day':
       return 'per_day';
     case 'guest_connections':
-    case 'connections':
       return 'connections';
+    case 'guest_connections_per_person':
+      return 'per_person';
     default:
       return null;
   }
@@ -334,6 +331,8 @@ export function limitText(
       return "You've sent as many invitations as you can today. Try again tomorrow.";
     case 'connections':
       return 'This terminal has as many people connected as its owner allows. Try again later.';
+    case 'per_person':
+      return 'You already have this terminal open in 2 places. Close one, then open it here.';
   }
 }
 

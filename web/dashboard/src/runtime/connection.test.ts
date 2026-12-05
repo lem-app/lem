@@ -352,6 +352,25 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     }
   });
 
+  it("the guest's own two connections used: said as theirs, not the owner's limit", async () => {
+    const s = setup(base, { guest: SHARE, mode: 'control' });
+    s.refuseCreate.push(
+      new ProblemError({
+        type: 'about:blank',
+        title: 'Limit',
+        status: 429,
+        code: 'limit_reached',
+        limit: 'guest_connections_per_person',
+      }),
+    );
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('failed');
+    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.perPerson);
+    s.conn.close();
+  });
+
   it('revoked by the host: "Your access ended", and no reconnect', async () => {
     const s = await connected(base, { guest: SHARE, mode: 'control' });
     s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked' });

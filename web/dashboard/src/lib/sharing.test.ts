@@ -15,7 +15,7 @@
 
 import { ProblemError } from '@/api/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { ShareItem } from '@/api/types';
+import type { ShareItem, SharingLimit } from '@/api/types';
 import { SHR, TOKEN, share as base, shareN } from '@/test-sharing';
 import {
   accountAge,
@@ -124,19 +124,26 @@ describe('limits: which one, from the lists', () => {
     );
   });
 
-  it("the refusal's limit, when it says one, wins over the lists", () => {
-    const said = (limit: string) =>
+  it("the refusal's limit, as the API names it, wins over the lists", () => {
+    const said = (limit: SharingLimit) =>
       new ProblemError({ type: 'about:blank', title: 'Limit', status: 429, code: 'limit_reached', limit });
     const where = { machineId: 'm_1', terminalId: share().resource };
     expect(limitKind('create', said('invitations_per_day'), many(20, { state: 'invited' }), where)).toBe(
       'per_day',
     );
-    expect(limitKind('create', said('pending_invitations'), [], where)).toBe('pending');
-    expect(limitKind('create', said('people_per_terminal'), [], where)).toBe('per_terminal');
-    expect(limitKind('confirm', said('active_shares'), [])).toBe('active');
-    // An unknown one: the lists tell.
-    expect(limitKind('create', said('something_new'), many(20, { state: 'invited' }), where)).toBe('pending');
-    expect(limitText('create', [], where, said('pending_invitations'))).toMatch(/as many open invitations/);
+    expect(limitKind('create', said('invitations_pending'), [], where)).toBe('pending');
+    expect(limitKind('create', said('people_per_resource'), [], where)).toBe('per_terminal');
+    expect(limitKind('confirm', said('shares'), [])).toBe('active');
+    expect(limitKind('confirm', said('guest_connections'), [])).toBe('connections');
+    expect(limitText('create', [], where, said('invitations_pending'))).toMatch(/as many open invitations/);
+    // None said: the lists tell.
+    const none = new ProblemError({
+      type: 'about:blank',
+      title: 'Limit',
+      status: 429,
+      code: 'limit_reached',
+    });
+    expect(limitKind('create', none, many(20, { state: 'invited' }), where)).toBe('pending');
   });
 });
 

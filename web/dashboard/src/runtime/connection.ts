@@ -196,6 +196,7 @@ export const GUEST_TEXT = {
   ended: 'Your access to this terminal ended.',
   reauth: 'Sign in again to type in this terminal.',
   limit: 'This terminal has as many people connected as its owner allows. Try again later.',
+  perPerson: 'You already have this terminal open in 2 places. Close one, then open it here.',
   view: 'View-only terminals cannot be opened here yet.',
   mode: 'Lem did not say how to open this terminal.',
 } as const;
@@ -561,7 +562,8 @@ export class ResourceConnection {
           return;
         }
         if (code === 'limit_reached') {
-          this.set({ status: 'failed', path: null, detail: GUEST_TEXT.limit });
+          const mine = e.problem.limit === 'guest_connections_per_person';
+          this.set({ status: 'failed', path: null, detail: mine ? GUEST_TEXT.perPerson : GUEST_TEXT.limit });
           return;
         }
       }
