@@ -137,6 +137,9 @@ for (const [name, device] of [
   ['iPad', devices['iPad Pro 11']],
 ] as const) {
   test.describe(`touch paste, ${name}`, () => {
+    // Firefox has no isMobile, is no phone's browser here, and ignores
+    // clipboardData on a synthetic paste event (README, Skips).
+    test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only');
     test.use({
       viewport: device.viewport,
       deviceScaleFactor: device.deviceScaleFactor,
