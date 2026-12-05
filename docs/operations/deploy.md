@@ -358,10 +358,51 @@ unknown-handle reports at Warn.
 
 ### Limits and abuse reports (ADR-0011 §10.3, ADR-0010 §9)
 
-Every user has a plan (`free`, the only one) and the free plan's limits: ADR-0011 §10.1's table. The
-relay allowance of the free plan is `LEM_TURN_ALLOWANCE`, as above; the other limits are for sharing
-and publishing, which this release does not have yet, so changing them changes nothing a user sees
-today. The operator changes one limit for one user with an **override**, which a running control
+Every user has a plan (`free`, the only one). The relay allowance of the free plan is
+`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing and publishing, which this release
+does not have yet, so changing them changes nothing a user sees today. They come from the **`plans`
+block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
+
+- **No `plans` block: sharing and publishing are not limited.** A deployment may choose this (the
+  bundle's `LEM_PLANS=none`, below): every count is `unlimited`, `publication_days` is 90
+  (the engine's longest grant), the warning page is on and API access off. `lem-admin entitle`
+  says "this deployment configures no plans". Relay is still metered by `LEM_TURN_ALLOWANCE` alone.
+- **A `plans` block** sets the free plan's limits. It must hold `free` (the only plan this release
+  knows; another name is refused), and `free` must hold every key but `relay` (which stays
+  `turn.allowance`; a `relay` key is refused), each in the syntax `entitle` takes (below; a count
+  may be a JSON number). A user whose stored plan is one this release does not know gets the free
+  plan's limits, never unlimited. An unknown key, a missing key, a key written twice (in any case)
+  or a bad value stops `lem-control` and every `lem-admin` command at start, with the reason.
+- **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
+  configuration: sharing and publishing are not limited"), so a hosted `control.json` that lost its
+  block does not go unnoticed.
+- **Sharing needs a `plans` block.** A deployment that turns sharing on (`sharing.enabled`,
+  `LEM_SHARING_ENABLED`, which comes with sharing's control-plane release) must have one:
+  `lem-control` refuses to start with sharing on and no `plans` block.
+
+**Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
+`lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
+Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the block itself) and run
+`sudo /opt/lem/deploy/bin/lem-up`, which renders `control.json` again and restarts `lem-control`;
+`lem-admin` works again at once. Nothing in the database depends on the block.
+
+The bundle writes the block from `LEM_PLANS` in `lem.env`: `free` (the default) writes ADR-0011
+§10.1's free column, which the hosted deployment uses; `none` writes no block (not limited). The
+block `free` writes, at the top level, is the one in `internal/cp/config/example.json`:
+
+```json
+"plans": {
+  "free": {
+    "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
+    "people_per_resource": 10, "guest_connections": 8, "publications": 3,
+    "publication_creates_per_day": 20, "publication_days": 30,
+    "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
+    "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"
+  }
+}
+```
+
+The operator changes one limit for one user with an **override**, which a running control
 plane reads at the user's next connection (for relay, also at the meter's next report, which ends
 relayed sessions over a lowered allowance within about 10 s). `<user-id>` is the `u_…` id that
 `lem-admin list` shows.
@@ -384,12 +425,42 @@ database, so rolling that upgrade back is restoring the snapshot taken before it
 `entitlement.set`, with the user and what was set (`relay=20GB`, `relay.cleared`, `plan=free`);
 the note stays in `entitlement_overrides`.
 
-**Abuse reports** (from Lem users and, with publishing, from anyone) are kept in the database and read
-with `sudo /opt/lem/deploy/bin/lem-admin reports`, oldest first: id, time, category (`phishing`,
-`malware`, `csam`, `copyright`, `other`), reporter (`anonymous` for a visitor), the user or grant
-reported, and the reporter's text, printed with control and bidi characters removed. This release
-has no way to file one yet (ADR-0011 §20: sharing and publishing bring the report buttons and form);
-the list is empty until then.
+**Abuse reports** (from Lem users and, with publishing, from anyone) are kept in the database for a
+year (ADR-0011 §12.4; the control plane deletes older ones every hour) and read with `lem-admin
+reports`:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-admin reports                          # the newest 100
+sudo /opt/lem/deploy/bin/lem-admin reports --since 7d               # made in the last 7 days (newest 100 of them)
+sudo /opt/lem/deploy/bin/lem-admin reports --since 2026-12-01T00:00:00Z --limit 1000
+```
+
+`--since` takes a number of days (`7d`) or an RFC 3339 time; `--limit` is 1 to 1000 (default 100).
+The list holds the newest `--limit` reports made since `--since`, printed oldest first, and its last
+line says when older ones were left out. Each report: id, time, category, reporter (`anonymous` for
+a visitor), the user or grant reported, and the reporter's text, printed with control and bidi
+characters removed. The categories are `phishing`, `malware`, `csam`, `copyright`, `spam` (an
+unwanted invitation or share), `impersonation` (someone posing as another person or as Lem),
+`harassment` (abuse aimed at the reporter) and `other`.
+
+Every report is filed through one intake with in-memory limits (a restart forgets them; the intake
+holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporting user, **20 an
+hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the
+deployment. A report over a limit is refused and not stored; so is one naming a grant that does not
+exist. This release has no way to file one yet (ADR-0011 §20: sharing and publishing bring the report
+buttons and form); the list is empty until then.
+
+The control plane logs new reports as a warning, at most once an hour, with the count since the last
+line, and once a day if the daily cap is reached:
+
+```sh
+sudo docker logs lem-cp-control-1 2>&1 | grep 'WARNING: abuse reports:'
+# ... level=WARN msg="WARNING: abuse reports: 3 new since the last alert; read them with lem-control admin reports" new=3
+# ... level=WARN msg="WARNING: abuse reports: the daily cap of 500 is reached: further reports are refused until it frees" cap=500
+```
+
+These lines do not reach the alarm mail yet: `lem-selfcheck` does not read the control plane's log,
+so `/healthz` stays `ok` (an owner follow-up). Until then, read the reports or the log by hand.
 
 ### Rotating the TURN secret
 

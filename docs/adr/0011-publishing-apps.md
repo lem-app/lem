@@ -821,6 +821,17 @@ CREATE TABLE entitlement_overrides (user_id TEXT NOT NULL, key TEXT NOT NULL,
 Self-hosters get `plans.free` with every limit absent (unlimited), as `turn.allowance` absent means
 unlimited today.
 
+**Implementation (2026-12-04, sharing step 2's groundwork):** "self-hosted means unlimited" is
+built as the absence of the block. With no `plans` in `control.json`, every share and publication
+limit is unlimited (`publication_days` the engine's 90; the warning page on, API access off), and
+`entitlements.Lookup.Configured` is false. With a `plans` block, it must hold `free` (the only plan
+this release knows; another is refused) with every §10.1 key but `relay`, which stays
+`turn.allowance`; values take `lem-control admin entitle`'s syntax; anything else stops the
+control plane and `lem-control admin` at start (`entitlements.CheckConfig`). A user row naming an
+unknown plan gets the configured free plan, never unlimited. `internal/cp/config/example.json`
+carries §10.1's free column, the hosted figures; the hosted template gaining the block is an owner
+follow-up (`docs/operations/deploy.md`, "Limits and abuse reports").
+
 ### 10.4 What comparable products give free
 
 From §3.1: ngrok's free plan gives 3 endpoints on one dev domain, 1 GB and 20,000 requests a month,
@@ -1299,4 +1310,13 @@ the relay figure in `turn.allowance`; `reports.reason` is checked in code (`stor
 not by the table, so that sharing can add categories. The `reports` table's foreign keys to `users`
 have no `ON DELETE` action: erasing an account would first have to delete the reports that name it
 only as their subject user and clear it as reporter elsewhere.
+
+**Status (2026-12-04, later):** step 2's "before any limit is enforced" items are built: the
+`plans` configuration with "no block, no limits" (§10.3); report intake, `internal/cp/reports`,
+with in-memory limits (10 an hour per reporting user, 20 an hour per source /24 or /48, 20 a day per
+reported user or grant, 500 a day per deployment), a reported grant's existence check (wired when
+the `shares` table lands), and a coalesced hourly `WARNING: abuse reports:` log line; the sharing
+categories `spam`, `impersonation` and `harassment`; the one-year retention job of §12.4 (hourly,
+in `server.Core.Run`); and `admin reports --since/--limit`. Feeding the warning line into the
+alarm mail is an owner follow-up. Nothing files a report yet: sharing's report action does.
 

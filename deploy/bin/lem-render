@@ -47,7 +47,24 @@ $one"; fi
       admin="
   \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
     fi
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
+    # The plans block (ADR-0011 §10.1, §10.3): LEM_PLANS=free sets the
+    # free plan's figures, the hosted service's; none leaves the block out,
+    # and sharing and publishing are then not limited.
+    plans=""
+    if [ "$LEM_PLANS" = free ]; then
+      plans='
+  "plans": {
+    "free": {
+      "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
+      "people_per_resource": 10, "guest_connections": 8, "publications": 3,
+      "publication_creates_per_day": 20, "publication_days": 30,
+      "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
+      "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"
+    }
+  },'
+    fi
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans" \
+      lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)
     [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"

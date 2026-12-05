@@ -158,6 +158,15 @@ type Config struct {
 	// Admin is the operator's read-only admin dashboard (ADR-0012): off
 	// unless Admin.Socket is set.
 	Admin Admin
+	// Plans are the plans' limits (ADR-0011 §10.3): plan name → limit key →
+	// value as written (a JSON whole number becomes its decimal text). Only
+	// the shape is checked here; internal/cp/entitlements reads the keys
+	// and values, and the control plane does not start on a block it
+	// refuses (entitlements.CheckConfig). nil when the file has no "plans":
+	// the deployment then enforces no sharing or publishing limit
+	// ("self-hosted means unlimited", ADR-0011 §10.3). The relay allowance
+	// is never here: it stays turn.allowance.
+	Plans map[string]map[string]string
 }
 
 // Admin configures the admin dashboard's listener (ADR-0012 §2): a Unix
@@ -179,6 +188,10 @@ const MaxAdminSocketPath = 100
 
 // Enabled reports whether the admin listener runs.
 func (a Admin) Enabled() bool { return a.Socket != "" }
+
+// PlanFree is the plan a plans block must hold, and the only one this
+// release accepts (entitlements.KnownPlan).
+const PlanFree = "free"
 
 // Sign-up modes (ADR-0006 §7.2).
 const (
@@ -361,11 +374,12 @@ type fileConfig struct {
 		Absolute *string `json:"absolute"`
 		Reauth   *string `json:"reauth_window"`
 	} `json:"session"`
-	Issuers      []fileIssuer `json:"issuers"`
-	Listen       *string      `json:"listen"`
-	LogLevel     *string      `json:"log_level"`
-	DashboardDir *string      `json:"dashboard_dir"`
-	RuntimeDir   *string      `json:"runtime_dir"`
+	Issuers      []fileIssuer    `json:"issuers"`
+	Listen       *string         `json:"listen"`
+	LogLevel     *string         `json:"log_level"`
+	DashboardDir *string         `json:"dashboard_dir"`
+	RuntimeDir   *string         `json:"runtime_dir"`
+	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
 	Admin        *struct {
 		Socket      string `json:"socket"`
 		UIDir       string `json:"ui_dir"`
@@ -543,6 +557,15 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			c.Admin.RelayBudget = n
 		}
 	}
+	if raw := bytes.TrimSpace(f.Plans); len(raw) > 0 && string(raw) != "null" {
+		in, err := decodePlans(raw)
+		if err == nil {
+			c.Plans, err = loadPlans(in)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, fi := range f.Issuers {
 		iss, err := loadIssuer(env, readFile, fi)
 		if err != nil {
@@ -558,6 +581,88 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// planValue is a plan's value written as a JSON number: a whole number,
+// kept as its decimal text.
+var planValue = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+
+// decodePlans reads the plans block, an object of plans each an object of
+// limits, refusing a key written twice in either, also when the two differ
+// only in case: encoding/json keeps the last of two equal keys without a
+// word, so a limit written twice would be applied as whichever came last.
+func decodePlans(raw []byte) (map[string]map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	object := func(what, of string, each func(key string) error) error {
+		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+			return fmt.Errorf("config: %s must be an object%s", what, of)
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("config: %s: %w", what, err)
+			}
+			k, _ := t.(string)
+			if seen[strings.ToLower(k)] {
+				return fmt.Errorf("config: %s holds %q twice", what, k)
+			}
+			seen[strings.ToLower(k)] = true
+			if err := each(k); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("config: %s: %w", what, err)
+		}
+		return nil
+	}
+	out := map[string]map[string]json.RawMessage{}
+	err := object("plans", "", func(plan string) error {
+		limits := map[string]json.RawMessage{}
+		out[plan] = limits
+		return object("plans."+plan, " of limits", func(k string) error {
+			var v json.RawMessage
+			if err := dec.Decode(&v); err != nil {
+				return fmt.Errorf("config: plans.%s.%s: %w", plan, k, err)
+			}
+			limits[k] = v
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// loadPlans reads the plans block's values into text: a JSON string as
+// it is, a whole number as its digits. The keys, and what each value
+// means, are internal/cp/entitlements'.
+func loadPlans(in map[string]map[string]json.RawMessage) (map[string]map[string]string, error) {
+	out := make(map[string]map[string]string, len(in))
+	for plan, limits := range in {
+		if limits == nil {
+			return nil, fmt.Errorf("config: plans.%s must be an object of limits", plan)
+		}
+		m := make(map[string]string, len(limits))
+		for k, raw := range limits {
+			var s string
+			switch t := string(bytes.TrimSpace(raw)); {
+			case strings.HasPrefix(t, `"`):
+				if err := json.Unmarshal(raw, &s); err != nil {
+					return nil, fmt.Errorf("config: plans.%s.%s: %w", plan, k, err)
+				}
+			case planValue.MatchString(t):
+				s = t
+			default:
+				return nil, fmt.Errorf("config: plans.%s.%s must be a string or a whole number", plan, k)
+			}
+			m[k] = s
+		}
+		out[plan] = m
+	}
+	return out, nil
 }
 
 // merge returns the one value given by the file or the environment. Both
@@ -772,6 +877,16 @@ func (c *Config) Validate() error {
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
 		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
+	}
+	if c.Plans != nil {
+		if _, ok := c.Plans[PlanFree]; !ok {
+			bad("plans must hold %q, the plan every user starts on", PlanFree)
+		}
+		for name := range c.Plans {
+			if name != PlanFree {
+				bad("plans.%s: this release knows one plan, %q", name, PlanFree)
+			}
+		}
 	}
 	if len(c.Issuers) > MaxIssuers {
 		bad("at most %d issuers (the dashboard shows one button each)", MaxIssuers)

@@ -53,6 +53,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/cp/reports"
 	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -78,6 +79,11 @@ type Core struct {
 	Serve  *serve.Server
 	// Entitlements is every user's limits (ADR-0011 §10.3).
 	Entitlements *entitlements.Lookup
+	// Reports is the abuse-report intake (ADR-0010 §9, ADR-0011 §12.3):
+	// every report is filed through it, within its limits. No route files
+	// one yet; grants do not exist yet either, so a report naming one is
+	// refused (no GrantExists).
+	Reports *reports.Intake
 	// Workspace serves the user's workspace document.
 	Workspace *workspace.Service
 
@@ -130,6 +136,11 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	// The plans block's keys and values are the entitlements' to read
+	// (config cannot import them): one it cannot apply stops the start.
+	if err := entitlements.CheckConfig(cfg); err != nil {
+		return nil, err
+	}
 	now := o.Now
 	if now == nil {
 		now = time.Now
@@ -158,7 +169,17 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		return nil, err
 	}
 	az := authz.Owner{DB: db}
-	ents := entitlements.New(db, cfg)
+	ents, err := entitlements.New(db, cfg)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !ents.Configured() {
+		// Self-hosted means unlimited (ADR-0011 §10.3), but a hosted
+		// deployment whose control.json lost its plans block would run
+		// unlimited too: say so at every start.
+		slog.Warn(NoPlansWarning)
+	}
 	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
 		Secret: cfg.TURN.Secret, DB: db, Now: now})
 	if err != nil {
@@ -187,6 +208,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
+		Reports:      reports.New(reports.Options{DB: db, Now: now}),
 		Workspace:    workspace.New(db, now),
 		Serve:        srv,
 		now:          now,
@@ -205,22 +227,53 @@ func (c *Core) Close() error {
 	return c.DB.Close()
 }
 
+// NoPlansWarning is logged at start when control.json has no plans block:
+// sharing and publishing are then not limited (ADR-0011 §10.3). A
+// deployment that enables sharing must have one.
+const NoPlansWarning = "cp: no plans block in the configuration: sharing and publishing are not limited (ADR-0011 §10.3)"
+
 // SweepInterval is how often Run ends expired sessions.
 const SweepInterval = time.Minute
 
+// ReportPruneInterval is how often Run deletes reports past their
+// retention (store.ReportRetention, ADR-0011 §12.4): a year's limit has no
+// use for a finer step.
+const ReportPruneInterval = time.Hour
+
+// PruneReports deletes the abuse reports older than store.ReportRetention
+// (ADR-0011 §12.4) and returns how many went; Run calls it every
+// ReportPruneInterval.
+func (c *Core) PruneReports(ctx context.Context) (int64, error) {
+	return c.DB.PruneReports(ctx, c.now().Add(-store.ReportRetention))
+}
+
 // Run ends expired and disabled users' sessions every SweepInterval, so
-// that OnSessionRevoked hears of expiry too (ADR-0002 §10), until ctx ends.
+// that OnSessionRevoked hears of expiry too (ADR-0002 §10), and deletes
+// abuse reports past their retention every ReportPruneInterval, until ctx
+// ends.
 func (c *Core) Run(ctx context.Context) {
 	go c.Hub.Run(ctx)
 	go c.Relay.Run(ctx)
+	go c.Reports.Run(ctx)
 	t := time.NewTicker(SweepInterval)
 	defer t.Stop()
+	var pruned time.Time
 	for {
 		if _, err := c.Auth.SweepSessions(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("cp: session sweep", "err", err)
 		}
 		if _, err := c.DB.PruneEnrollments(ctx, c.now()); err != nil && ctx.Err() == nil {
 			slog.Error("cp: enrollment prune", "err", err)
+		}
+		if now := c.now(); pruned.IsZero() || now.Sub(pruned) >= ReportPruneInterval {
+			if n, err := c.PruneReports(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("cp: report prune", "err", err)
+			} else if err == nil {
+				pruned = now
+				if n > 0 {
+					slog.Info("cp: reports past their retention deleted", "count", n)
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():

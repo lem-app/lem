@@ -29,17 +29,29 @@ import (
 
 // Abuse reports (ADR-0010 §9, ADR-0011 §12.3, migration 13): one table for
 // reports from Lem users and from anonymous visitors, read by the operator
-// with lem-control admin reports. Nothing writes one yet: the report
-// actions and the report form come with sharing and publishing (ADR-0011
-// §20 steps 2 and 5).
+// with lem-control admin reports. Reports arrive through
+// internal/cp/reports, which applies the intake limits; the report actions
+// and the report form that call it come with sharing and publishing
+// (ADR-0011 §20 steps 2 and 5).
 
-// ReportReasons are the categories a report takes: ADR-0011 §12.2's. The
-// code checks them (AddReport), not the table, so that sharing can add
-// categories without rebuilding it.
-var ReportReasons = []string{"phishing", "malware", "csam", "copyright", "other"}
+// ReportReasons are the categories a report takes: ADR-0011 §12.2's
+// (phishing, malware, csam, copyright, other) and the three sharing's
+// flows add (ADR-0010 §9: a report on an invitation or a share): spam, an
+// unwanted invitation; impersonation, someone posing as another person
+// or as Lem; harassment, abuse aimed at the reporter. The code checks them
+// (AddReport), not the table, so that a category is added without
+// rebuilding it.
+var ReportReasons = []string{"phishing", "malware", "csam", "copyright", "spam", "impersonation", "harassment", "other"}
 
 // MaxReportText is the most bytes of a report's text.
 const MaxReportText = 4000
+
+// ReportRetention is how long a report is kept (ADR-0011 §12.4: abuse
+// reports and takedowns, 1 year); PruneReports removes older ones.
+const ReportRetention = 365 * 24 * time.Hour
+
+// MaxReportsListed bounds one ReportsPage.
+const MaxReportsListed = 1000
 
 // Report is one abuse report.
 type Report struct {
@@ -66,12 +78,10 @@ func validReason(r string) bool {
 	return false
 }
 
-// AddReport stores r and records report.received with it, in one
-// transaction: the reporter as the actor (none for an anonymous visitor)
-// and the reason as the event's reason. Its text is kept as given, valid
-// UTF-8 of at most MaxReportText bytes, and is never part of the audit
-// event; whoever shows it makes it printable.
-func (d *DB) AddReport(ctx context.Context, r Report) error {
+// Validate is AddReport's check of r, without the database: an ID and a
+// time, a subject, a grant that is an identifier, a known reason, and text
+// of valid UTF-8 within MaxReportText. Its refusals wrap ErrBadReport.
+func (r Report) Validate() error {
 	switch {
 	case r.ID == "" || r.CreatedAt.IsZero():
 		return fmt.Errorf("%w: an ID and a time are required", ErrBadReport)
@@ -79,10 +89,24 @@ func (d *DB) AddReport(ctx context.Context, r Report) error {
 		return fmt.Errorf("%w: a report names a user, a grant or both", ErrBadReport)
 	case r.SubjectGrantID != "" && !grantIDRE.MatchString(r.SubjectGrantID):
 		return fmt.Errorf("%w: the grant is not an identifier", ErrBadReport)
+	case r.SubjectUserID != "" && !grantIDRE.MatchString(r.SubjectUserID):
+		return fmt.Errorf("%w: the user is not an identifier", ErrBadReport)
 	case !validReason(r.Reason):
 		return fmt.Errorf("%w: reason %q", ErrBadReport, r.Reason)
 	case len(r.Text) > MaxReportText || !utf8.ValidString(r.Text):
 		return fmt.Errorf("%w: the text is not UTF-8 of at most %d bytes", ErrBadReport, MaxReportText)
+	}
+	return nil
+}
+
+// AddReport stores r and records report.received with it, in one
+// transaction: the reporter as the actor (none for an anonymous visitor)
+// and the reason as the event's reason. Its text is kept as given, valid
+// UTF-8 of at most MaxReportText bytes, and is never part of the audit
+// event; whoever shows it makes it printable.
+func (d *DB) AddReport(ctx context.Context, r Report) error {
+	if err := r.Validate(); err != nil {
+		return err
 	}
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO reports
@@ -96,14 +120,64 @@ func (d *DB) AddReport(ctx context.Context, r Report) error {
 	})
 }
 
+const reportCols = `id, created_at, coalesce(reporter_user_id, ''), coalesce(subject_user_id, ''),
+	coalesce(subject_grant_id, ''), reason, text`
+
 // Reports returns every report, oldest first.
 func (d *DB) Reports(ctx context.Context) ([]Report, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id, created_at, coalesce(reporter_user_id, ''),
-		coalesce(subject_user_id, ''), coalesce(subject_grant_id, ''), reason, text
-		FROM reports ORDER BY created_at, id`)
+	rows, err := d.db.QueryContext(ctx, `SELECT `+reportCols+` FROM reports ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
+	return scanReports(rows)
+}
+
+// ReportsPage returns the newest limit reports made at or after since
+// (the zero time: all), oldest first among them, and how many reports
+// match in all: a listing cut at limit drops the oldest, never the newest.
+// limit is 1 to MaxReportsListed.
+func (d *DB) ReportsPage(ctx context.Context, since time.Time, limit int) (rs []Report, matching int, err error) {
+	if limit < 1 || limit > MaxReportsListed {
+		return nil, 0, fmt.Errorf("store: report limit %d out of 1-%d", limit, MaxReportsListed)
+	}
+	from := int64(0)
+	if !since.IsZero() {
+		from = unix(since)
+	}
+	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM reports WHERE created_at >= ?`, from).Scan(&matching); err != nil {
+		return nil, 0, err
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT * FROM (SELECT `+reportCols+` FROM reports WHERE created_at >= ?
+		ORDER BY created_at DESC, id DESC LIMIT ?) ORDER BY 2, 1`, from, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	rs, err = scanReports(rows)
+	return rs, matching, err
+}
+
+// ReasonCSAM is the report category that is never pruned (PruneReports)
+// and has its own intake allowance (internal/cp/reports).
+const ReasonCSAM = "csam"
+
+// PruneReports deletes the reports made before before (ADR-0011 §12.4:
+// ReportRetention) and returns how many went. A report's audit event
+// (report.received) stays: it carries no report text.
+//
+// A csam report is never deleted here: ADR-0011 §12.4 keeps it a year from
+// the report to NCMEC, not from its own arrival, and §12.5's legal holds
+// keep what they name. Until the table records either, only the operator
+// removes one.
+func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
+	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ?`, unix(before),
+		ReasonCSAM)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func scanReports(rows *sql.Rows) ([]Report, error) {
 	defer rows.Close()
 	var out []Report
 	for rows.Next() {

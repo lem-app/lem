@@ -34,7 +34,7 @@
 //	check                                 the database's integrity check (restore, drill)
 //	entitle <user-id> [<key>=<value> --note <why> | <key>=default | plan=<plan>]
 //	                                      show a user's limits, or change one (ADR-0011 §10.3)
-//	reports                               the abuse reports (ADR-0010 §9)
+//	reports [--since <when>] [--limit <n>]  the abuse reports (ADR-0010 §9)
 //
 // <provider> is an issuer's slug in the configuration.
 package admin
@@ -87,7 +87,10 @@ var Usage = `usage: lem-control admin <command>
                                         bytes as 7GB, days, or on|off, as the key takes
   entitle <user-id> <key>=default       remove the user's override of <key>: the plan's value applies
   entitle <user-id> plan=<plan>         set the user's plan (this release knows one: free)
-  reports                               list the abuse reports, oldest first
+  reports [--since <when>] [--limit <n>]
+                                        list abuse reports: the newest <n> (default 100, at most
+                                        1000) made since <when> (7d, or an RFC 3339 time; default
+                                        all), printed oldest first
 
 <provider> is an issuer's slug in the configuration (LEM_CONFIG). <user-id> is a user's id
 (u_…), as list shows it. The keys: ` + entitlements.KeyNames() + `.
@@ -126,6 +129,10 @@ func Main(ctx context.Context, args []string, env config.Env, readFile func(stri
 	if errors.Is(err, config.ErrDisabled) {
 		fmt.Fprintf(stderr, "lem-control admin: no configuration: set %s, as for the server\n", config.EnvConfig)
 		return ExitError
+	}
+	if err == nil {
+		// As the server: a plans block it cannot apply stops every command.
+		err = entitlements.CheckConfig(cfg)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "lem-control admin: %v\n", err)
@@ -187,7 +194,7 @@ var commands = map[string]command{
 	"new-permit-key":  {func(n int) bool { return n == 0 }, (*run).newPermitKey, false},
 	"check":           {func(n int) bool { return n == 0 }, (*run).check, true},
 	"entitle":         {func(n int) bool { return n == 1 || n == 2 || n == 4 }, (*run).entitle, false},
-	"reports":         {func(n int) bool { return n == 0 }, (*run).reports, false},
+	"reports":         {func(n int) bool { return n == 0 || n == 2 || n == 4 }, (*run).reports, false},
 }
 
 var (

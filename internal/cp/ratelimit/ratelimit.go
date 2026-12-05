@@ -82,6 +82,44 @@ func (w *Window) Add(key string, now time.Time) int {
 	return len(ev)
 }
 
+// Keys are the keys with events in the window: what the Window holds in
+// memory (tests assert that no address is among them).
+func (w *Window) Keys(now time.Time) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for k := range w.events {
+		if len(w.live(k, now)) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// AllowBounded is Allow for a Window that holds at most maxKeys keys. A key
+// with no event in the window is refused (full true) while maxKeys keys
+// have events in it; nothing live is ever evicted to make room, so a
+// caller cannot reset its own count by filling the table with other keys.
+// Keys whose events have all aged out are dropped first.
+func (w *Window) AllowBounded(key string, now time.Time, maxKeys int) (ok, full bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ev := w.live(key, now)
+	if len(ev) == 0 && len(w.events) >= maxKeys {
+		for k := range w.events {
+			w.live(k, now)
+		}
+		if len(w.events) >= maxKeys {
+			return false, true
+		}
+	}
+	if len(ev) >= w.Limit {
+		return false, false
+	}
+	w.events[key] = append(ev, now)
+	return true, false
+}
+
 // Allow records an event and returns true unless key is at the limit, in
 // which case nothing is recorded.
 func (w *Window) Allow(key string, now time.Time) bool {
