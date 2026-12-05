@@ -149,6 +149,10 @@ lem_load() {
     # display only (the TURN instance's LEM_BYTE_STOP_GB, as 900GB).
     LEM_ADMIN_DASHBOARD="${LEM_ADMIN_DASHBOARD:-off}"
     lem_need LEM_ADMIN_DASHBOARD '^(on|off)$' "on or off"
+    # The plans block (ADR-0011 §10.3): free unless set to none, so a
+    # lem.env that does not say leaves sharing and publishing limited.
+    LEM_PLANS="${LEM_PLANS:-free}"
+    lem_need LEM_PLANS '^(free|none)$' "free (ADR-0011's free plan) or none (sharing and publishing not limited)"
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"

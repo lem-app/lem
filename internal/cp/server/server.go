@@ -174,6 +174,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
+	if !ents.Configured() {
+		// Self-hosted means unlimited (ADR-0011 §10.3), but a hosted
+		// deployment whose control.json lost its plans block would run
+		// unlimited too: say so at every start.
+		slog.Warn(NoPlansWarning)
+	}
 	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
 		Secret: cfg.TURN.Secret, DB: db, Now: now})
 	if err != nil {
@@ -220,6 +226,11 @@ func (c *Core) Close() error {
 	c.Hub.Close()
 	return c.DB.Close()
 }
+
+// NoPlansWarning is logged at start when control.json has no plans block:
+// sharing and publishing are then not limited (ADR-0011 §10.3). A
+// deployment that enables sharing must have one.
+const NoPlansWarning = "cp: no plans block in the configuration: sharing and publishing are not limited (ADR-0011 §10.3)"
 
 // SweepInterval is how often Run ends expired sessions.
 const SweepInterval = time.Minute

@@ -23,12 +23,23 @@
 //     hourly limits;
 //   - the grant it names, if any, exists (Options.GrantExists);
 //   - its subjects (the user and the grant it names) are within their
-//     daily limit, and the deployment within its daily cap.
+//     daily limit, and the deployment within its daily cap; a csam report
+//     is never refused by either, and has a daily cap of its own
+//     (CSAMDailyCap), so that nobody can use the shared cap to keep one
+//     out.
 //
 // The limits are in memory, as the control plane's other rate limits
 // (ADR-0006 §9.3): a restart forgets them. Nothing here holds an address:
 // the caller passes the reporter's network, an IPv4 /24 or an IPv6 /48,
-// and a submission naming anything finer is refused.
+// and a submission naming anything finer is refused. The network must be
+// derived from the client address the control plane's other limits use
+// and nothing else: httpx.Network of httpx.ClientAddr(r,
+// cfg.TrustProxyHeaders), so that X-Real-IP is believed only behind a
+// proxy configured to overwrite it. The network limiter holds at most
+// MaxNetworks networks and never evicts a live one (a reporter cannot
+// reset its own count by flooding it with others): while it is full, a
+// report from a network it does not hold is refused, unless a signed-in
+// user files it, whose own hourly limit then holds it.
 //
 // The operator hears of reports through the log: one line with the prefix
 // AlertPrefix at most once per AlertEvery, carrying the count since the
@@ -72,6 +83,16 @@ const (
 	reporterKeyHead = "user:"
 )
 
+// CSAMDailyCap is the csam reports a deployment takes per day, apart from
+// DailyCap: other reports cannot use it up, and it still bounds a flood of
+// csam reports (each also within its reporter's and its network's hourly
+// limits). A real day brings a handful at most.
+const CSAMDailyCap = 100
+
+// MaxNetworks bounds the networks the network limiter holds: IPv6 /48s are
+// cheap to churn through.
+const MaxNetworks = 10000
+
 // ErrLimited is a report refused by a limit: the reporter's, the
 // network's, a subject's or the daily cap. Nothing was stored.
 var ErrLimited = errors.New("reports: limited")
@@ -110,11 +131,14 @@ type Intake struct {
 	network  *ratelimit.Window // the network prefix
 	subject  *ratelimit.Window // user:<id>, grant:<id>
 	all      *ratelimit.Window // allKey
+	csam     *ratelimit.Window // allKey: csam reports, apart from all
 
 	mu        sync.Mutex
 	lastAlert time.Time // when the last coalesced line went out; zero: never
 	unalerted int       // reports stored since it
 	capAlert  time.Time // when the daily cap's line went out
+	csamAlert time.Time // when the csam cap's line went out
+	fullAlert time.Time // when the full network table's line went out
 }
 
 // New returns an intake.
@@ -129,6 +153,7 @@ func New(o Options) *Intake {
 		network:  ratelimit.New(PerNetwork, reporterWindow),
 		subject:  ratelimit.New(PerSubject, subjectWindow),
 		all:      ratelimit.New(DailyCap, subjectWindow),
+		csam:     ratelimit.New(CSAMDailyCap, subjectWindow),
 	}
 }
 
@@ -148,6 +173,9 @@ func networkKey(s string) (string, bool) {
 }
 
 // Submit validates s, applies the limits and stores it, returning its ID.
+// s.Network is httpx.Network(ip, 24, 48) of the ip httpx.ClientAddr gives
+// for the request with the configuration's TrustProxyHeaders, never an
+// address taken from anywhere else.
 // Refusals: an error wrapping store.ErrBadReport (not a valid report, or
 // a network that is not a /24 or /48), ErrLimited, ErrNoSuchGrant; any
 // other error is the database's.
@@ -173,7 +201,11 @@ func (in *Intake) Submit(ctx context.Context, s Submission) (string, error) {
 	if s.ReporterUserID != "" && !in.reporter.Allow(reporterKeyHead+s.ReporterUserID, now) {
 		return "", ErrLimited
 	}
-	if !in.network.Allow(netKey, now) {
+	if ok, full := in.network.AllowBounded(netKey, now, MaxNetworks); !ok && (!full || s.ReporterUserID == "") {
+		if full {
+			in.alertOnce(&in.fullAlert, now, fmt.Sprintf("%s the network limiter holds %d networks: anonymous reports "+
+				"from any other are refused until one ages out", AlertPrefix, MaxNetworks))
+		}
 		return "", ErrLimited
 	}
 	if s.SubjectGrantID != "" {
@@ -195,7 +227,7 @@ func (in *Intake) Submit(ctx context.Context, s Submission) (string, error) {
 	if s.SubjectGrantID != "" {
 		subjects = append(subjects, "grant:"+s.SubjectGrantID)
 	}
-	if !in.charge(subjects, now) {
+	if !in.charge(subjects, s.Reason == store.ReasonCSAM, now) {
 		return "", ErrLimited
 	}
 	if err := in.db.AddReport(ctx, r); err != nil {
@@ -207,8 +239,18 @@ func (in *Intake) Submit(ctx context.Context, s Submission) (string, error) {
 
 // charge applies the subjects' daily limit and the daily cap, and counts
 // the report against each, as one step: two reports at once cannot both
-// pass a limit only one of them fits.
-func (in *Intake) charge(subjects []string, now time.Time) bool {
+// pass a limit only one of them fits. A csam report is charged to
+// CSAMDailyCap alone: neither the subjects' limit nor the shared cap,
+// which anyone can fill, ever refuses one.
+func (in *Intake) charge(subjects []string, csam bool, now time.Time) bool {
+	if csam {
+		if in.csam.Allow(allKey, now) {
+			return true
+		}
+		in.alertOnce(&in.csamAlert, now, fmt.Sprintf("%s the daily csam cap of %d is reached: further csam reports "+
+			"are refused until it frees", AlertPrefix, CSAMDailyCap))
+		return false
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for _, k := range subjects {
@@ -228,6 +270,20 @@ func (in *Intake) charge(subjects []string, now time.Time) bool {
 		in.subject.Add(k, now)
 	}
 	return true
+}
+
+// alertOnce logs line at most once per subjectWindow, *last recording
+// when it last did.
+func (in *Intake) alertOnce(last *time.Time, now time.Time, line string) {
+	in.mu.Lock()
+	due := last.IsZero() || now.Sub(*last) >= subjectWindow
+	if due {
+		*last = now
+	}
+	in.mu.Unlock()
+	if due {
+		slog.Warn(line)
+	}
 }
 
 // stored counts a stored report toward the coalesced alert and writes it

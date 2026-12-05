@@ -304,6 +304,11 @@ func TestRefused(t *testing.T) {
 		"value negative":      {file: edit(`"signup"`, `"plans": {"free": {"shares": -1}}, "signup"`), want: "whole number"},
 		"value a boolean":     {file: edit(`"signup"`, `"plans": {"free": {"warning_page": true}}, "signup"`), want: "whole number"},
 		"value an exponent":   {file: edit(`"signup"`, `"plans": {"free": {"shares": 1e3}}, "signup"`), want: "whole number"},
+		// SECURE: a limit or a plan written twice is refused, not applied as
+		// whichever came last.
+		"a limit twice":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "shares": 1000}}, "signup"`), want: `"shares" twice`},
+		"a limit twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "Shares": 1000}}, "signup"`), want: `"Shares" twice`},
+		"a plan twice":        {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "free": {"shares": 2}}, "signup"`), want: `"free" twice`},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

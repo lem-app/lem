@@ -363,20 +363,32 @@ Every user has a plan (`free`, the only one). The relay allowance of the free pl
 does not have yet, so changing them changes nothing a user sees today. They come from the **`plans`
 block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
 
-- **No `plans` block: sharing and publishing are not limited.** A self-hosted deployment is
-  unlimited unless its operator says otherwise: every count is `unlimited`, `publication_days` is 90
+- **No `plans` block: sharing and publishing are not limited.** A deployment may choose this (the
+  bundle's `LEM_PLANS=none`, below): every count is `unlimited`, `publication_days` is 90
   (the engine's longest grant), the warning page is on and API access off. `lem-admin entitle`
   says "this deployment configures no plans". Relay is still metered by `LEM_TURN_ALLOWANCE` alone.
 - **A `plans` block** sets the free plan's limits. It must hold `free` (the only plan this release
   knows; another name is refused), and `free` must hold every key but `relay` (which stays
   `turn.allowance`; a `relay` key is refused), each in the syntax `entitle` takes (below; a count
   may be a JSON number). A user whose stored plan is one this release does not know gets the free
-  plan's limits, never unlimited. An unknown key, a missing key or a bad value stops `lem-control`
-  and every `lem-admin` command at start, with the reason.
+  plan's limits, never unlimited. An unknown key, a missing key, a key written twice (in any case)
+  or a bad value stops `lem-control` and every `lem-admin` command at start, with the reason.
+- **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
+  configuration: sharing and publishing are not limited"), so a hosted `control.json` that lost its
+  block does not go unnoticed.
+- **Sharing needs a `plans` block.** A deployment that turns sharing on (`sharing.enabled`,
+  `LEM_SHARING_ENABLED`, which comes with sharing's control-plane release) must have one:
+  `lem-control` refuses to start with sharing on and no `plans` block.
 
-The hosted deployment sets ADR-0011 §10.1's free column. `deploy/control/control.json.template` does
-not carry it yet (an owner follow-up); the block it needs, at the top level, is the one in
-`internal/cp/config/example.json`:
+**Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
+`lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
+Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the block itself) and run
+`sudo /opt/lem/deploy/bin/lem-up`, which renders `control.json` again and restarts `lem-control`;
+`lem-admin` works again at once. Nothing in the database depends on the block.
+
+The bundle writes the block from `LEM_PLANS` in `lem.env`: `free` (the default) writes ADR-0011
+§10.1's free column, which the hosted deployment uses; `none` writes no block (not limited). The
+block `free` writes, at the top level, is the one in `internal/cp/config/example.json`:
 
 ```json
 "plans": {

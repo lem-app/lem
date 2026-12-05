@@ -100,3 +100,28 @@ func TestReportsPageAndPrune(t *testing.T) {
 		t.Fatalf("the prune took audit events: %d", len(evs))
 	}
 }
+
+// SECURE: a csam report is never pruned (ADR-0011 §12.4, §12.5: its year
+// runs from the report to NCMEC, and a legal hold may keep it longer); a
+// report of another category of the same age is.
+func TestPruneKeepsCSAM(t *testing.T) {
+	ctx := context.Background()
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	old := time.Unix(1_000_000, 0).UTC()
+	for _, r := range []store.Report{
+		{ID: "rpt_csam", CreatedAt: old, SubjectGrantID: "shr_1", Reason: store.ReasonCSAM},
+		{ID: "rpt_spam", CreatedAt: old, SubjectGrantID: "shr_1", Reason: "spam"},
+	} {
+		if err := db.AddReport(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := db.PruneReports(ctx, old.Add(store.ReportRetention+time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	rs, _ := db.Reports(ctx)
+	if len(rs) != 1 || rs[0].ID != "rpt_csam" {
+		t.Fatalf("SECURE: the prune took a csam report: left %+v", rs)
+	}
+}

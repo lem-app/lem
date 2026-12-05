@@ -16,15 +16,61 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/reports"
+	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/store"
 )
+
+// syncBuffer is a log sink the core's goroutines may write while the test
+// reads it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// SECURE: a control plane started without a plans block says at start that
+// sharing and publishing are not limited, so a hosted configuration that
+// lost its block does not run unlimited unnoticed; with one, it says
+// nothing of the kind.
+func TestNoPlansWarns(t *testing.T) {
+	var logs syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	cptest.New(t)
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), server.NoPlansWarning) {
+		t.Fatalf("SECURE: no warning at a start without plans:\n%s", logs.String())
+	}
+	var with syncBuffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&with, nil)))
+	cptest.New(t, cptest.WithPlans(entitlements.FreePlan(0).PlanValues()))
+	if strings.Contains(with.String(), server.NoPlansWarning) {
+		t.Fatalf("a warning with plans:\n%s", with.String())
+	}
+}
 
 // A report is kept a year (ADR-0011 §12.4): Core.PruneReports, which Run
 // calls every ReportPruneInterval, deletes it once it is older, and not

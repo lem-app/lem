@@ -374,12 +374,12 @@ type fileConfig struct {
 		Absolute *string `json:"absolute"`
 		Reauth   *string `json:"reauth_window"`
 	} `json:"session"`
-	Issuers      []fileIssuer                          `json:"issuers"`
-	Listen       *string                               `json:"listen"`
-	LogLevel     *string                               `json:"log_level"`
-	DashboardDir *string                               `json:"dashboard_dir"`
-	RuntimeDir   *string                               `json:"runtime_dir"`
-	Plans        map[string]map[string]json.RawMessage `json:"plans"`
+	Issuers      []fileIssuer    `json:"issuers"`
+	Listen       *string         `json:"listen"`
+	LogLevel     *string         `json:"log_level"`
+	DashboardDir *string         `json:"dashboard_dir"`
+	RuntimeDir   *string         `json:"runtime_dir"`
+	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
 	Admin        *struct {
 		Socket      string `json:"socket"`
 		UIDir       string `json:"ui_dir"`
@@ -557,12 +557,14 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			c.Admin.RelayBudget = n
 		}
 	}
-	if f.Plans != nil {
-		plans, err := loadPlans(f.Plans)
+	if raw := bytes.TrimSpace(f.Plans); len(raw) > 0 && string(raw) != "null" {
+		in, err := decodePlans(raw)
+		if err == nil {
+			c.Plans, err = loadPlans(in)
+		}
 		if err != nil {
 			errs = append(errs, err)
 		}
-		c.Plans = plans
 	}
 	for _, fi := range f.Issuers {
 		iss, err := loadIssuer(env, readFile, fi)
@@ -584,6 +586,55 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 // planValue is a plan's value written as a JSON number: a whole number,
 // kept as its decimal text.
 var planValue = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+
+// decodePlans reads the plans block, an object of plans each an object of
+// limits, refusing a key written twice in either, also when the two differ
+// only in case: encoding/json keeps the last of two equal keys without a
+// word, so a limit written twice would be applied as whichever came last.
+func decodePlans(raw []byte) (map[string]map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	object := func(what, of string, each func(key string) error) error {
+		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+			return fmt.Errorf("config: %s must be an object%s", what, of)
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("config: %s: %w", what, err)
+			}
+			k, _ := t.(string)
+			if seen[strings.ToLower(k)] {
+				return fmt.Errorf("config: %s holds %q twice", what, k)
+			}
+			seen[strings.ToLower(k)] = true
+			if err := each(k); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("config: %s: %w", what, err)
+		}
+		return nil
+	}
+	out := map[string]map[string]json.RawMessage{}
+	err := object("plans", "", func(plan string) error {
+		limits := map[string]json.RawMessage{}
+		out[plan] = limits
+		return object("plans."+plan, " of limits", func(k string) error {
+			var v json.RawMessage
+			if err := dec.Decode(&v); err != nil {
+				return fmt.Errorf("config: plans.%s.%s: %w", plan, k, err)
+			}
+			limits[k] = v
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 // loadPlans reads the plans block's values into text: a JSON string as
 // it is, a whole number as its digits. The keys, and what each value

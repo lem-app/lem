@@ -156,11 +156,21 @@ func (d *DB) ReportsPage(ctx context.Context, since time.Time, limit int) (rs []
 	return rs, matching, err
 }
 
+// ReasonCSAM is the report category that is never pruned (PruneReports)
+// and has its own intake allowance (internal/cp/reports).
+const ReasonCSAM = "csam"
+
 // PruneReports deletes the reports made before before (ADR-0011 §12.4:
 // ReportRetention) and returns how many went. A report's audit event
 // (report.received) stays: it carries no report text.
+//
+// A csam report is never deleted here: ADR-0011 §12.4 keeps it a year from
+// the report to NCMEC, not from its own arrival, and §12.5's legal holds
+// keep what they name. Until the table records either, only the operator
+// removes one.
 func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ?`, unix(before))
+	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ?`, unix(before),
+		ReasonCSAM)
 	if err != nil {
 		return 0, err
 	}
