@@ -21,12 +21,12 @@ import { captureInvitation, tabStorage } from './lib/sharing';
 import './index.css';
 
 // An invitation's token leaves the address bar before anything else runs.
-captureInvitation(location, history, tabStorage());
+const invitationCaptured = captureInvitation(location, history, tabStorage());
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
 createRoot(root).render(
   <IconDefaults>
-    <App cfg={readConfig()} />
+    <App cfg={readConfig()} invitationCaptured={invitationCaptured} />
   </IconDefaults>,
 );

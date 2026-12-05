@@ -247,7 +247,14 @@ function Splash({ children }: { children: ReactNode }) {
   );
 }
 
-export function App({ cfg }: { cfg: DashboardConfig }) {
+export function App({
+  cfg,
+  invitationCaptured = false,
+}: {
+  cfg: DashboardConfig;
+  /** This page load brought an invitation's token (captureInvitation). */
+  invitationCaptured?: boolean;
+}) {
   // Unbound: it reads GET /v1/me only. A sign-in's own API is bound to its
   // user (PageSignIn).
   const api = useMemo(() => new HttpApi(), []);
@@ -334,9 +341,12 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       }
       const session = await api.me();
       if (session === null) {
-        // Signed out on load; an invitation's link stays only on its page,
-        // where the invitee is about to sign in for it.
-        forgetOnSignOut(tabStorage(), location.pathname === INVITATION_PATH);
+        // Signed out on load. An invitation's token stays only if this
+        // load brought it, on its page: the invitee is about to sign in
+        // for it. One kept from before may be someone else's, and goes
+        // (a sign-in abandoned and reloaded here means opening the link
+        // again).
+        forgetOnSignOut(tabStorage(), invitationCaptured && location.pathname === INVITATION_PATH);
         if (live) setBoot({ state: 'signed-out' });
         clearInBackground();
         return;
@@ -425,7 +435,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       document.removeEventListener('resume', resume);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [api, cfg, deps]);
+  }, [api, cfg, deps, invitationCaptured]);
 
   if (boot.state === 'loading')
     return (

@@ -19,6 +19,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig } from './lib/config';
+import { captureInvitation, invitationToken } from './lib/sharing';
 import { LOGOUT_KEY, SESSION_CHANNEL } from './session/signout';
 import { SHR, TOKEN } from './test-sharing';
 
@@ -109,13 +110,33 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     await waitFor(() => expect(kept()).toEqual(NONE));
   });
 
-  it('no session on load at the invitation page: its link stays (the invitee signs in for it)', async () => {
+  it('[secure] no session, the invitation page opened with its link: that link stays (the invitee signs in for it)', async () => {
+    keep();
+    history.replaceState(null, '', '/i');
+    serve(async () => problem(401, 'unauthenticated'));
+    render(<App cfg={CFG} invitationCaptured />);
+    await waitFor(() => expect(kept().draft).toBeNull());
+    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN });
+  });
+
+  it('[secure] no session, the invitation page opened bare: a token kept from before goes, and none is shown', async () => {
+    // Someone else's invitation, kept in this tab before their session lapsed.
     keep();
     history.replaceState(null, '', '/i');
     serve(async () => problem(401, 'unauthenticated'));
     render(<App cfg={CFG} />);
-    await waitFor(() => expect(kept().draft).toBeNull());
-    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN });
+    await waitFor(() => expect(kept()).toEqual(NONE));
+    expect(invitationToken(sessionStorage)).toBeNull();
+  });
+
+  it('[secure] no session, the invitation page opened with a bad link: a token kept from before goes', async () => {
+    keep();
+    history.replaceState(null, '', '/i#not-a-token');
+    const captured = captureInvitation(location, history, sessionStorage);
+    serve(async () => problem(401, 'unauthenticated'));
+    render(<App cfg={CFG} invitationCaptured={captured} />);
+    await waitFor(() => expect(kept()).toEqual(NONE));
+    expect(location.hash).toBe('');
   });
 
   it("[secure] another tab's sign-out", async () => {

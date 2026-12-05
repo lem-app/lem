@@ -180,6 +180,33 @@ describe('the invitation link', () => {
     captureInvitation({ pathname: '/settings', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
     expect(replaceState).not.toHaveBeenCalled();
   });
+
+  it('[secure] says whether this load brought a token; a link with a bad one drops the one kept', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      setItem: (k: string, v: string) => void store.set(k, v),
+      getItem: (k: string) => store.get(k) ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    const replaceState = vi.fn();
+    expect(
+      captureInvitation({ pathname: '/i', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage),
+    ).toBe(true);
+    // Bare: nothing brought this load (the kept one is App's to judge).
+    expect(captureInvitation({ pathname: '/i', hash: '', search: '' }, { replaceState }, storage)).toBe(
+      false,
+    );
+    expect(invitationToken(storage)).toBe(TOKEN);
+    // A mistyped link: the earlier invitation is not shown in its place.
+    expect(captureInvitation({ pathname: '/i', hash: '#nope', search: '' }, { replaceState }, storage)).toBe(
+      false,
+    );
+    expect(invitationToken(storage)).toBeNull();
+    expect(store.has('lem-invitation')).toBe(false);
+    expect(
+      captureInvitation({ pathname: '/', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage),
+    ).toBe(false);
+  });
 });
 
 describe('the abuse contact', () => {

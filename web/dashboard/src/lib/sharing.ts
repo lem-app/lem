@@ -389,22 +389,28 @@ const TOKEN_KEY = 'lem-invitation';
  * On the invitation page: takes the token from the address's fragment into
  * this tab's session storage, and drops it from the address bar, before
  * anything else runs (sign-in included, which returns to the path only).
+ * True only if this load brought a token and it was kept. A fragment that
+ * is no token drops the one kept before: a mistyped link never shows an
+ * earlier invitation in its place.
  */
 export function captureInvitation(
   loc: Pick<Location, 'pathname' | 'hash' | 'search'>,
   hist: Pick<History, 'replaceState'>,
-  store: Pick<Storage, 'setItem'> | null,
-): void {
-  if (loc.pathname !== INVITATION_PATH || loc.hash === '') return;
+  store: Pick<Storage, 'setItem' | 'removeItem'> | null,
+): boolean {
+  if (loc.pathname !== INVITATION_PATH || loc.hash === '') return false;
   const token = loc.hash.slice(1);
-  if (isToken(token)) {
-    try {
+  let kept = false;
+  try {
+    if (isToken(token)) {
       store?.setItem(TOKEN_KEY, token);
-    } catch {
-      // No storage: the page asks for the link again.
-    }
+      kept = store !== null;
+    } else store?.removeItem(TOKEN_KEY);
+  } catch {
+    // No storage: the page asks for the link again.
   }
   hist.replaceState(null, '', INVITATION_PATH + loc.search);
+  return kept;
 }
 
 export function invitationToken(store: Pick<Storage, 'getItem'> | null): string | null {
