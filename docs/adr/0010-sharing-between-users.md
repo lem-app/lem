@@ -856,9 +856,11 @@ readings, the code takes the stricter one; each is listed here.
    announced.
 10. **`state.json` schema 2** holds the grants and tombstones. It is written only while there is
     one, so an engine from before reads a file with none; one that finds schema 2 runs degraded and
-    never rewrites it (T29). The release manifest says `format state 2` (ADR-0005 §8.3), so the
-    update to it asks for the format-change consent once; the rollback floor reads the schema on
-    disk, so a rollback still succeeds while no share has been written.
+    never rewrites it (T29). The release manifest keeps `format state 1` (ADR-0005 §8.3): schema 2
+    is written only once a share exists, and the rollback floor reads the schema on disk, so a
+    rollback across a written share is refused as for any format change. Declaring 2 would ask
+    every user to consent to a format most machines never write, and refuse every non-interactive
+    update (`curl | sh`, the installer harness's chain and legacy cases).
 11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app
     sharing (phase 1b), in the version that defines them.
 

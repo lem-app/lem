@@ -45,6 +45,16 @@ import (
 // letting it read a state whose shares it would not enforce or keep.
 const SchemaVersion = SchemaShares
 
+// ReleaseSchema is the state schema a release's manifest declares (format
+// state, ADR-0005 §8.3): the one every engine writes, schema 1. Schema 2
+// is written only once the engine holds a share, which needs a control
+// plane with sharing on and the owner's confirmation; the rollback floor
+// reads the schema on disk, so a rollback across a written share is
+// refused as for any format change, while an update to this release asks
+// no consent for a format most machines never write (and a
+// non-interactive update, curl | sh, still goes through).
+const ReleaseSchema = schemaBase
+
 const (
 	schemaBase   = 1
 	SchemaShares = 2

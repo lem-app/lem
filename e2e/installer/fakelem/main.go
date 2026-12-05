@@ -20,8 +20,10 @@
 // whole update). Its mode is set at build time (-ldflags -X main.mode=...):
 //
 //	crash   `lem engine run` exits 1 at once (I-11: the update rolls back)
-//	format  `lem engine run` rewrites state.json in schema 2, as a migrating
-//	        release would, then exits 1 (I-10: the rollback floor refuses)
+//	format  `lem engine run` rewrites state.json in schema `schema` (set
+//	        at build time too: the format its manifest declares), as a
+//	        migrating release would, then exits 1 (I-10: the rollback floor
+//	        refuses)
 //
 // It is never part of a real release: the harness builds it into test
 // releases signed by test key A only.
@@ -33,7 +35,10 @@ import (
 	"path/filepath"
 )
 
-var mode = "crash"
+var (
+	mode   = "crash"
+	schema = "2"
+)
 
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "engine" && os.Args[2] == "run" {
@@ -44,7 +49,7 @@ func main() {
 				dir = filepath.Join(os.Getenv("HOME"), ".local", "state")
 			}
 			p := filepath.Join(dir, "lem", "state.json")
-			if err := os.WriteFile(p+".tmp", []byte("{\"schema\": 2, \"written_by\": \"fakelem\"}\n"), 0o600); err == nil {
+			if err := os.WriteFile(p+".tmp", []byte("{\"schema\": "+schema+", \"written_by\": \"fakelem\"}\n"), 0o600); err == nil {
 				_ = os.Rename(p+".tmp", p)
 			}
 		}

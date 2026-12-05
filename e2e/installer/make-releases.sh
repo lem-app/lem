@@ -28,8 +28,9 @@
 #   v0.1.0, v0.2.0          ordinary releases
 #   v0.3.0                  its lem-engine.service template differs (I-09)
 #   v0.4.0-crash            lem exits 1 at once (I-11)
-#   v0.5.0-format           declares `format state 2`; lem writes state.json
-#                           in schema 2 and exits 1 (I-10)
+#   v0.5.0-format           declares `format state N+1`, N being the state
+#                           format the tree's own releases declare; lem
+#                           writes state.json in schema N+1 and exits 1 (I-10)
 #   h-tampered              v0.1.0 with one byte of the tarball changed
 #   h-wrong-key             v0.1.0's manifest signed by test key B
 #   h-truncated             v0.1.0's manifest cut short (signature intact)
@@ -91,7 +92,7 @@ variant() {
     mkdir -p "$x"
     tar -xzf "$base/lem_0.2.0_linux_${arch}.tar.gz" -C "$x"
     (cd "$SRC" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=vendor -trimpath \
-      -ldflags "-s -w -X main.mode=$mode" -o "$x/lem" ./e2e/installer/fakelem)
+      -ldflags "-s -w -X main.mode=$mode -X main.schema=$fstate" -o "$x/lem" ./e2e/installer/fakelem)
     chmod 0755 "$x/lem"
     (cd "$x" && find . -type f -printf '%P\n' | LC_ALL=C sort >"$W/list-$name-$arch")
     tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner --no-recursion \
@@ -105,8 +106,12 @@ variant() {
   sign "$d" "$v"
 }
 (cd "$SRC" && go build -mod=vendor -trimpath -o "$W/lem-release" ./internal/release/cmd/lem-release)
-variant v0.4.0-crash 0.4.0 crash 1
-variant v0.5.0-format 0.5.0 format 2
+# The crash variant keeps the tree's state format, so that updating to it
+# is no format change; the format variant takes the next one.
+state_format="$(sed -n 's/^format state \([0-9]*\)$/\1/p' "$OUT/v0.2.0/lem-release.txt")"
+[ -n "$state_format" ] || { echo "v0.2.0's manifest declares no state format" >&2; exit 1; }
+variant v0.4.0-crash 0.4.0 crash "$state_format"
+variant v0.5.0-format 0.5.0 format "$((state_format + 1))"
 
 # ---- the last release before the rename (the "legacy" cases) -----------------------
 if [ -n "${3:-}" ]; then

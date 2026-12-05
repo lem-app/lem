@@ -437,8 +437,11 @@ fi
 # nothing reloads the manager in between, so only reset-failed lets that
 # start through.
 check "chain: the failed 0.5.0 was started again after the refusal (reset-failed, I-10)" bash -c "! grep -q 'starting it again failed' $OUT"
-check "chain: the failed 0.5.0 stays current; state.json keeps schema 2" bash -c \
-  "test \"\$(readlink $LIB/current)\" = 0.5.0 && grep -q '\"schema\": 2' $H/.local/state/lem/state.json"
+# 0.5.0 declares the state format after the tree's (make-releases.sh), and
+# wrote it.
+next_state="$(sed -n 's/^format state \([0-9]*\)$/\1/p' "$REL/v0.5.0-format/lem-release.txt")"
+check "chain: the failed 0.5.0 stays current; state.json keeps 0.5.0's schema ($next_state)" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.5.0 && grep -q '\"schema\": $next_state, \"written_by\": \"fakelem\"' $H/.local/state/lem/state.json"
 check "chain: lem status (0.2.0's binary) says why" bash -c \
   "su -l $U -c '$LIB/0.2.0/lem status' </dev/null | grep -q 'cannot roll back across a format change'"
 # S-05: started again after reset-failed, it crash-loops into its start

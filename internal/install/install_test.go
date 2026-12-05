@@ -834,6 +834,26 @@ func TestRollbackFloor(t *testing.T) {
 	}
 }
 
+// ADR-0010 §16 item 10: a release that shares keeps `format state 1` in
+// its manifest and writes schema 2 only once it holds a share. The update
+// asks no consent; a rollback after the share was written is refused by
+// the floor, which reads the schema on disk, not the manifests.
+func TestRollbackFloorReadsASharedState(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0"})}); err != nil {
+		t.Fatalf("an update with the same declared formats asked for consent or failed: %v", err)
+	}
+	m.StateSchema(2) // 0.2.0 now holds a share
+	err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true})
+	if !errors.Is(err, install.ErrRollbackFloor) {
+		t.Fatalf("SECURE: a rollback across a written share was not refused by the floor: %v", err)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatal("SECURE: rolled back across a written share")
+	}
+}
+
 // --rollback re-checks previous against its recorded hashes, re-renders
 // its own units, and leaves no further target.
 func TestManualRollback(t *testing.T) {

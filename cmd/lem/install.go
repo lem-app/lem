@@ -466,12 +466,13 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 }
 
 // formats are the persisted files under the format rule and the schema
-// this binary reads and writes for each (ADR-0005 §8.3), as the release's
-// manifest states them.
+// this binary writes for each (ADR-0005 §8.3), as the release's manifest
+// states them; state.json's is the one every engine writes
+// (state.ReleaseSchema), as the floor reads the schema on disk.
 func formats() []release.Format {
 	return []release.Format{
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
 		{Kind: "install", Schema: install.RecordSchema},
-		{Kind: "state", Schema: state.SchemaVersion},
+		{Kind: "state", Schema: state.ReleaseSchema},
 	}
 }
