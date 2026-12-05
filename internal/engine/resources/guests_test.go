@@ -136,8 +136,8 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	waitWatch(t, e, a, 1)
 	g2 := guest
 	g2.Subject = "u_guest2"
-	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "").State != resource.OpSucceeded ||
-		e.grantShare(shrB, a, g2.Subject, protocol.RoleTerminalTypist, time.Hour, "").State != resource.OpSucceeded {
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Ann").State != resource.OpSucceeded ||
+		e.grantShare(shrB, a, g2.Subject, protocol.RoleTerminalTypist, time.Hour, "Ben").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
 	var typs []*attach.Stream
@@ -174,12 +174,25 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	if out.has(osc("while they type")) || copied(a) != 0 {
 		t.Fatalf("SECURE: a copy reached the owner while a guest can type (%d copies)", copied(a))
 	}
+	// Each line goes to every attached client: the pause is said in one
+	// line (one distinct message), once, after the first typist's join.
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		n := 0
+		lines := map[string]bool{}
+		joined := 0
 		for _, m := range rec.seen() {
-			n += strings.Count(m, copyPausedText)
+			if strings.Contains(m, copyPausedText) {
+				lines[m] = true
+			}
+			if strings.Contains(m, `"Ben" joined`) {
+				joined++
+			}
 		}
-		return n == 1
+		for m := range lines {
+			if strings.Count(m, copyPausedText) != 1 {
+				return false
+			}
+		}
+		return len(lines) == 1 && joined > 0
 	}) {
 		t.Fatalf("the pause is not said once: %q", rec.seen())
 	}
