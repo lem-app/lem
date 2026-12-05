@@ -591,8 +591,8 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	}
 	// The join line, inside the terminal, for anyone at it.
 	// (Coalesced: one line may name several events after "Lem: ".)
-	if out, err := w.aT1.Until(`"Bob joined (viewing)"`, 10*time.Second, func(s string) bool {
-		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), "Bob joined (viewing)")
+	if out, err := w.aT1.Until(`"\"Bob\" joined (viewing)"`, 10*time.Second, func(s string) bool {
+		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (viewing)`)
 	}); err != nil {
 		t.Errorf("SECURE: the owner's terminal never showed bob joining: %v\n%q", err, Plain(out)[max(0, len(Plain(out))-400):])
 	}
@@ -882,8 +882,8 @@ func (w *shareWorld) typist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bob's control attachment: %v", err)
 	}
-	if out, err := aTT.Until(`"Bob joined (can type)"`, 10*time.Second, func(s string) bool {
-		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), "Bob joined (can type)")
+	if out, err := aTT.Until(`"\"Bob\" joined (can type)"`, 10*time.Second, func(s string) bool {
+		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (can type)`)
 	}); err != nil {
 		t.Errorf("SECURE: the owner's terminal never showed bob joining to type: %v %q", err, Plain(out))
 	}
@@ -909,16 +909,16 @@ func (w *shareWorld) typist(t *testing.T) {
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "left" {
 		t.Errorf("bob's view after leaving: %+v", got)
 	}
-	if _, err := aTT.Until(`"Lem: Bob left"`, 10*time.Second, func(s string) bool { return strings.Contains(Plain(s), "Bob left") }); err != nil {
+	if _, err := aTT.Until(`"\"Bob\" left"`, 10*time.Second, func(s string) bool { return strings.Contains(Plain(s), `"Bob" left`) }); err != nil {
 		t.Errorf("the owner's terminal never showed bob leaving: %v", err)
 	}
 	oc.Close()
 }
 
-// caps-revoke: one guest connection holds at most two streams, one
-// grantee at most two guest connections to a terminal, and guests
-// together at most six of its eight attachments (the owner can always
-// attach); the owner's guest connections per terminal are capped (the
+// caps-revoke: one grantee holds at most two attachments to a terminal,
+// over all their guest connections, and at most two guest connections;
+// guests together at most six of its eight attachments (the owner can
+// always attach); the owner's guest connections per terminal are capped (the
 // harness plan's 5: three grantees reach it). Then the owner stops sharing
 // with bob: his connection closes within seconds, a permit minted before
 // cannot be used, and a new one is refused.
@@ -941,6 +941,14 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		}
 		return c
 	}
+	views := func(c *Conn, who string, n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if _, err := view(c); err != nil {
+				t.Fatalf("%s's view %d of TC: %v", who, i+1, err)
+			}
+		}
+	}
 	bc := open(w.bobSig, s, "bob")
 	dc1, dc2 := open(w.daveSig, sd, "dave"), open(w.daveSig, sd, "dave")
 	ec := open(w.erinSig, se, "erin")
@@ -949,19 +957,19 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 			c.Close()
 		}
 	}()
-	for i, c := range []*Conn{bc, dc1, dc2} {
-		for j := 0; j < 2; j++ {
-			if _, err := view(c); err != nil {
-				t.Fatalf("guest connection %d, stream %d: %v", i+1, j+1, err)
-			}
-		}
-	}
+	views(bc, "bob", 2)
 	if _, err := view(bc); !isReset(err, "unavailable") {
-		t.Errorf("SECURE: a third stream on one guest connection: %v, want unavailable", err)
+		t.Errorf("SECURE: a grantee's third attachment to one terminal, on one connection: %v, want unavailable", err)
 	}
-	if _, err := view(ec); !isReset(err, "unavailable") {
-		t.Errorf("SECURE: a seventh guest attachment to one terminal: %v, want unavailable", err)
+	views(dc1, "dave", 1)
+	views(dc2, "dave", 1)
+	if _, err := view(dc2); !isReset(err, "unavailable") {
+		t.Errorf("SECURE: a grantee's third attachment to one terminal, over two connections: %v, want unavailable", err)
 	}
+	// Six guest attachments now, and the owner's place is kept. (A seventh
+	// guest attachment would need a fourth grantee: each of the three is at
+	// their own cap.)
+	views(ec, "erin", 2)
 	oc, err := w.ownerSig.Connect(w.a, w.tc, ConnOpts{})
 	if err != nil {
 		t.Fatal(err)
