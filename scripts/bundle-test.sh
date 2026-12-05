@@ -278,7 +278,11 @@ RELT="lem-control_${RELV}_linux_${RELARCH}.tar.gz"
 cp -al "$REL/good" "$REL/unsigned" && rm "$REL/unsigned/lem-release.txt.minisig"
 cp -al "$REL/good" "$REL/tampered" && rm "$REL/tampered/$RELT" && cp "$REL/good/$RELT" "$REL/tampered/$RELT"
 size="$(stat -c %s "$REL/tampered/$RELT")"
-printf '\001' | dd of="$REL/tampered/$RELT" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
+# One bit flipped (a fixed byte value would change nothing where the byte
+# already is that value, as a reproducible tarball's can be).
+byte="$(od -An -tu1 -j "$((size / 2))" -N1 "$REL/tampered/$RELT" | tr -d ' ')"
+# shellcheck disable=SC2059
+printf "\\$(printf %03o "$((byte ^ 1))")" | dd of="$REL/tampered/$RELT" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
 cmp -s "$REL/good/$RELT" "$REL/tampered/$RELT" && { echo "bundle: tampering changed nothing" >&2; exit 1; }
 cp -al "$REL/good" "$REL/wrong-key" && rm "$REL/wrong-key/"*.minisig && cp "$REL/other-key/"*.minisig "$REL/wrong-key/"
 # release_image DIR OUT [buildx flags...]: the ceremony tree's lem-build-image.
