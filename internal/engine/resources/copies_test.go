@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -118,6 +119,76 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("from a hidden window")) || copied(a) != 1 {
 		t.Fatalf("SECURE: a copy from a window not shown was handed on (%d copies)", copied(a))
+	}
+}
+
+// The watch reads the panes only for its window after the attachment's
+// input: after a longer spell without any, a copy printed (here by a
+// tmux command, not the attachment) reaches nothing, as the frame would
+// drop it; the attachment's next input continues the panes before it
+// reaches the program, so the copy the program makes on it is handed on.
+func TestTerminalProgramCopyAfterIdle(t *testing.T) {
+	e := newEnv(t)
+	const window = 600 * time.Millisecond
+	e.copyWindow = window
+	e.restart()
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	s, _ := e.attach(a)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	// The pane prints while the watch reads it (a pane it has not seen
+	// print is paused at its first output after the window).
+	if _, err := s.Write([]byte("echo first-$((40+2))\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("first-42") }) {
+		t.Fatal("no output")
+	}
+	time.Sleep(window + 400*time.Millisecond)
+	typed(t, e, "=lem-"+a+":", printfSet("with no input", "none"), "none")
+	time.Sleep(300 * time.Millisecond)
+	if out.has(osc("with no input")) || copied(a) != 0 {
+		t.Fatal("a copy was read with no input for longer than the window")
+	}
+	for i := range 3 {
+		text, mark := fmt.Sprintf("after idle %d", i), fmt.Sprintf("idle%d", i)
+		if _, err := s.Write([]byte(printfSet(text, mark))); err != nil {
+			t.Fatal(err)
+		}
+		if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc(text)) }) {
+			t.Fatalf("round %d: the copy made on the first input after a quiet spell did not arrive", i)
+		}
+		time.Sleep(window + 400*time.Millisecond)
+	}
+}
+
+func TestUserInput(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                                false,
+		"a":                               true,
+		"\r":                              true,
+		"\x1b[A":                          true,
+		"\x1b[<35;10;5M":                  false, // motion, no button
+		"\x1b[<32;10;5M\x1b[<32;11;5M":    false, // a drag
+		"\x1b[<64;10;5M":                  false, // the wheel
+		"\x1b[<0;10;5M":                   true,  // a press
+		"\x1b[<0;10;5m":                   true,  // a release
+		"\x1b[<32;10;5M\x1b[<0;10;5m":     true,  // a drag's end
+		"\x1b[<32;10;5Mx":                 true,
+		"\x1b[<32;10;5":                   true, // cut short
+		"\x1b[<32;;5M":                    true,
+		"\x1b[M" + "\x40" + "!!":          false, // default encoding: motion
+		"\x1b[M" + "\x60" + "!!":          false, // default encoding: wheel
+		"\x1b[M" + " " + "!!":             true,  // default encoding: a press
+		"\x1b[M" + "\x23" + "!!":          true,  // default encoding: a release
+		"\x1b[<32;10;5M\x1b[M" + "\x40!!": false,
+	} {
+		if got := userInput([]byte(in)); got != want {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
 	}
 }
 

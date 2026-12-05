@@ -34,7 +34,9 @@ import (
 // terminal and to nothing else, as an OSC 52 in their output
 // (attach.Stream.Copy), where the frame's own rules decide whether
 // anything is written. With no such attachment there is no watch, so a
-// copy made then goes nowhere: nothing is kept for later.
+// copy made then goes nowhere: nothing is kept for later. The watch reads
+// the panes only around those attachments' input (copyInput,
+// provider.CopyInput), as the frame takes a copy only then.
 const (
 	// CopyRate and CopyBurst bound the copies handed on per terminal: a
 	// token bucket of CopyBurst, refilled at CopyRate a second. The frame
@@ -63,6 +65,77 @@ type copyWatch struct {
 	cancel context.CancelFunc
 	tokens float64
 	last   time.Time
+	// in is the running watch's ear for input (provider.CopyInput), or
+	// nil between runs.
+	in provider.CopyInput
+}
+
+// copyInput tells terminal id's watch of input an attachment that takes
+// copies is about to write (attach.Stream.SetInput), unless it is only
+// mouse motion or wheel reports, which the frame does not count as the
+// user's input either (term.js: a key, a button pressed or released, a
+// finger lifted). It may wait briefly (provider.CopyInput).
+func (m *Manager) copyInput(id string, p []byte) {
+	if !userInput(p) {
+		return
+	}
+	m.cpMu.Lock()
+	var in provider.CopyInput
+	if w := m.copies[id]; w != nil {
+		in = w.in
+	}
+	m.cpMu.Unlock()
+	if in != nil {
+		in.Input()
+	}
+}
+
+// userInput reports whether p, an attachment's input, holds anything but
+// xterm mouse reports of motion or the wheel.
+func userInput(p []byte) bool {
+	for len(p) > 0 {
+		n, counts := mouseReport(p)
+		if n == 0 || counts {
+			return true
+		}
+		p = p[n:]
+	}
+	return false
+}
+
+// mouseReport parses one xterm mouse report at the start of p, in the
+// encodings xterm.js sends: SGR (ESC [ < b ; x ; y M|m) and the default
+// (ESC [ M b x y, each byte offset by 32). n is its length (0: p does not
+// start with one); counts, whether it is a button's press or release
+// rather than a motion (b&32) or the wheel (b&64).
+func mouseReport(p []byte) (n int, counts bool) {
+	if len(p) < 6 || p[0] != 0x1b || p[1] != '[' {
+		return 0, false
+	}
+	if p[2] == 'M' {
+		b := int(p[3]) - 32
+		return 6, b < 0 || b&(32|64) == 0
+	}
+	if p[2] != '<' {
+		return 0, false
+	}
+	b, fields, num := 0, 0, false
+	for i := 3; i < len(p) && i < 40; i++ {
+		switch c := p[i]; {
+		case c >= '0' && c <= '9':
+			if fields == 0 {
+				b = b*10 + int(c-'0')
+			}
+			num = true
+		case c == ';' && num && fields < 2:
+			fields, num = fields+1, false
+		case (c == 'M' || c == 'm') && num && fields == 2:
+			return i + 1, b&(32|64) == 0
+		default:
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 // addCopySink adds an admitted, registered attachment of terminal id, and
@@ -112,7 +185,14 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 	quiet := 0
 	for {
 		t0 := time.Now()
-		err := tc.WatchCopies(ctx, id, func(pane string, b64 []byte) { m.deliverCopy(ctx, tc, id, w, pane, b64) })
+		err := tc.WatchCopies(ctx, id, func(in provider.CopyInput) {
+			m.cpMu.Lock()
+			w.in = in
+			m.cpMu.Unlock()
+		}, func(pane string, b64 []byte) { m.deliverCopy(ctx, tc, id, w, pane, b64) })
+		m.cpMu.Lock()
+		w.in = nil
+		m.cpMu.Unlock()
 		if ctx.Err() != nil || errors.Is(err, provider.ErrCopiesUnsupported) {
 			return
 		}

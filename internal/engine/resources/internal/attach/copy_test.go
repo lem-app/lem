@@ -259,3 +259,27 @@ func TestCopyDroppedWhenBehind(t *testing.T) {
 		t.Fatal("a copy went into a full buffer")
 	}
 }
+
+// tuiBytes is a redraw as a TUI writes one: cursor addressing, 256-colour
+// SGR every 8 cells, text.
+func tuiBytes(n int) []byte {
+	var b bytes.Buffer
+	for row := 0; b.Len() < n; row++ {
+		fmt.Fprintf(&b, "\x1b[%d;1H", 1+row%40)
+		for c := 0; c < 120; c += 8 {
+			fmt.Fprintf(&b, "\x1b[38;5;%dm%s", 16+(row*7+c)%216, "0123456789ABCDEF"[c%8:c%8+8])
+		}
+	}
+	return b.Bytes()
+}
+
+// BenchmarkVTFeed: what following the output for a copy's insertion point
+// costs every attachment, per byte of tmux's output.
+func BenchmarkVTFeed(b *testing.B) {
+	p := tuiBytes(64 << 10)
+	var v vt
+	b.SetBytes(int64(len(p)))
+	for b.Loop() {
+		v.feed(p)
+	}
+}

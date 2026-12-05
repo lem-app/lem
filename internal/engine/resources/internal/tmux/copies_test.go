@@ -16,11 +16,15 @@
 package tmux
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -41,7 +45,7 @@ func TestCopyArgs(t *testing.T) {
 		t.Fatalf("argv %q", got)
 	}
 	p := New(Config{Runner: &ExecRunner{Bin: "/bin/false"}, Bin: "/bin/false", Supervisor: func() error { return nil }})
-	if err := p.WatchCopies(context.Background(), "trm_x;kill-server", func(string, []byte) {}); err == nil {
+	if err := p.WatchCopies(context.Background(), "trm_x;kill-server", nil, func(string, []byte) {}); err == nil {
 		t.Fatal("a bad terminal ID was accepted")
 	}
 }
@@ -69,7 +73,7 @@ func runCtl(t *testing.T, session string, in string, chunks ...int) (emits []str
 	if len(chunks) == 0 {
 		chunks = []int{1 << 20}
 	}
-	cr := newCtlReader(session, func(_ string, b []byte) { emits = append(emits, string(b)) }, func(s string) error { sent = append(sent, s); return nil })
+	cr := newCtlReader(session, func(_ string, b []byte) { emits = append(emits, string(b)) }, func(s string) error { sent = append(sent, s); return nil }, time.Hour)
 	err = cr.run(&chunkReader{b: []byte(in), n: chunks})
 	if errors.Is(err, io.EOF) {
 		err = nil
@@ -147,6 +151,22 @@ type copies struct {
 	mu    sync.Mutex
 	got   []string
 	panes map[string]string // base64 -> the pane named
+	in    provider.CopyInput
+}
+
+func (c *copies) started(in provider.CopyInput) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.in = in
+}
+
+// input tells the watch of a user's input, as the engine does before it
+// writes one.
+func (c *copies) input() {
+	c.mu.Lock()
+	in := c.in
+	c.mu.Unlock()
+	in.Input()
 }
 
 func (c *copies) emit(pane string, b []byte) {
@@ -187,7 +207,7 @@ func TestWatchCopies(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var got copies
 	done := make(chan error, 1)
-	go func() { done <- p.WatchCopies(ctx, a, got.emit) }()
+	go func() { done <- p.WatchCopies(ctx, a, got.started, got.emit) }()
 	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
 		t.Fatal("no control client")
 	}
@@ -197,6 +217,7 @@ func TestWatchCopies(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // attached, and %session-changed read
 	pa := "=lem-" + a + ":"
 	printf := func(target, text string) {
+		got.input()
 		s.Must(t, "send-keys", "-t", target, "printf '\\033]52;c;%s\\007' "+b64(text), "Enter")
 	}
 	printf(pa, "from the initial pane")
@@ -237,6 +258,55 @@ func TestWatchCopies(t *testing.T) {
 	}
 }
 
+// The watch reads the panes only for its window after an input (and from
+// its start): once that has passed, tmux has the panes it saw print paused
+// for the client, sends it their output no more (so escapes none of it),
+// and a set printed then reaches nothing. An input continues them before
+// it returns, so a set the program writes on it is read.
+func TestWatchCopiesGate(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	const window = 600 * time.Millisecond
+	p.cfg.CopyInputWindow = window
+	a := newID()
+	create(t, p, a)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got copies
+	go func() { _ = p.WatchCopies(ctx, a, got.started, got.emit) }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
+		t.Fatal("no control client")
+	}
+	time.Sleep(200 * time.Millisecond)
+	pa := "=lem-" + a + ":"
+	printf := func(text string) {
+		s.Must(t, "send-keys", "-t", pa, "printf '\\033]52;c;%s\\007' "+b64(text), "Enter")
+	}
+	printf("at the start")
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return got.has(b64("at the start")) }) {
+		t.Fatal("a set within the window from the start was not read")
+	}
+	time.Sleep(window + 300*time.Millisecond)
+	printf("with no input")
+	time.Sleep(500 * time.Millisecond)
+	if got.has(b64("with no input")) {
+		t.Fatal("the pane was read with no input for longer than the window")
+	}
+	for i := range 5 {
+		t0 := time.Now()
+		got.input()
+		if d := time.Since(t0); d > copyOpenWait+50*time.Millisecond {
+			t.Fatalf("Input took %v", d)
+		}
+		want := fmt.Sprintf("on input %d", i)
+		printf(want)
+		if !tmuxtest.Eventually(3*time.Second, func() bool { return got.has(b64(want)) }) {
+			t.Fatalf("the set written on input %d was not read", i)
+		}
+		time.Sleep(window + 300*time.Millisecond)
+	}
+}
+
 // SECURE: a watch whose client is moved to another session (switch-client
 // from any pane) ends there: no copy of that session reaches this
 // terminal's watch.
@@ -248,7 +318,7 @@ func TestWatchCopiesSwitchedAway(t *testing.T) {
 	create(t, p, b)
 	var got copies
 	done := make(chan error, 1)
-	go func() { done <- p.WatchCopies(context.Background(), a, got.emit) }()
+	go func() { done <- p.WatchCopies(context.Background(), a, nil, got.emit) }()
 	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
 		t.Fatal("no control client")
 	}
@@ -331,8 +401,49 @@ func TestCopiesVersion(t *testing.T) {
 	if p.CopiesSupported(context.Background()) {
 		t.Fatal("tmux 3.1c: supported")
 	}
-	if err := p.WatchCopies(context.Background(), newID(), func(string, []byte) {}); !errors.Is(err, provider.ErrCopiesUnsupported) {
+	if err := p.WatchCopies(context.Background(), newID(), nil, func(string, []byte) {}); !errors.Is(err, provider.ErrCopiesUnsupported) {
 		t.Fatalf("tmux 3.1c: WatchCopies %v", err)
+	}
+}
+
+// A watch ends its client by a kill, never by closing the client's stdin:
+// tmux (3.2 to 3.5) aborts, "not enough data" in control.c, and every
+// session goes with it, when a control client that holds output it has not
+// written leaves by its stdin's end while an attached pane prints (the
+// pane's next read skips the leaving client and moves its offsets past
+// that output, which the client's next write then reads). Measured on
+// 3.3a with a TUI redrawing at 500 KB/s: the server went within about 30
+// such ends. A stand-in client records whether its stdin ended while it
+// lived.
+func TestWatchCopiesEndsClientByKill(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "stdin-ended")
+	bin := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\n" +
+		"echo '%begin 1 1 0'; echo '%end 1 1 0'; echo \"%session-changed \\$1 ${last#=}\"\n" +
+		"while read -r line; do :; done\necho ended > " + log + "\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{Runner: fixedVersion("tmux 3.3a"), Bin: bin, Sock: filepath.Join(dir, "sock"), Supervisor: func() error { return nil }, Env: []string{"PATH=" + os.Getenv("PATH")}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p.WatchCopies(ctx, newID(), nil, func(string, []byte) {}) }()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("the watch ended by itself: %v", err)
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the watch did not end with its context")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("the watch ended its client by closing its stdin (tmux then aborts if the client holds unsent output)")
 	}
 }
 
@@ -353,7 +464,70 @@ func TestWatchCopiesNoSession(t *testing.T) {
 	p := newProv(t, s)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := p.WatchCopies(ctx, newID(), func(string, []byte) {}); err == nil || ctx.Err() != nil {
+	if err := p.WatchCopies(ctx, newID(), nil, func(string, []byte) {}); err == nil || ctx.Err() != nil {
 		t.Fatalf("err %v ctx %v", err, ctx.Err())
+	}
+}
+
+// countingReader is an endless source that counts the reads it serves.
+type countingReader struct{ reads, bytes int }
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	c.reads++
+	c.bytes += len(p)
+	return len(p), nil
+}
+
+// The watch's reader holds to its rate, and once its bucket is empty it
+// reads in chunks of rateReadMin, never the few bytes that came in since
+// its last read: v0.1.5 read about two bytes a microsecond there, a busy
+// loop of read syscalls that took a core whenever a pane printed faster
+// than the rate (measured: the engine at 148% of a core against 61%).
+func TestRateReaderChunksWhenDrained(t *testing.T) {
+	const rate, burst = 1 << 20, 64 << 10
+	src := &countingReader{}
+	rr := &rateReader{r: src, rate: rate, burst: burst}
+	br := bufio.NewReaderSize(rr, ctlLineBuf)
+	t0 := time.Now()
+	for time.Since(t0) < 300*time.Millisecond {
+		if _, err := br.ReadSlice('\n'); err != nil && err != bufio.ErrBufferFull {
+			t.Fatal(err)
+		}
+	}
+	el := time.Since(t0)
+	if max := burst + int(el.Seconds()*rate) + ctlLineBuf; src.bytes > max {
+		t.Fatalf("read %d bytes in %v, more than the rate allows (%d)", src.bytes, el, max)
+	}
+	// burst/32K + rate*el/rateReadMin reads, and a few more.
+	if max := burst/(32<<10) + int(el.Seconds()*rate)/rateReadMin + 10; src.reads > max {
+		t.Fatalf("%d reads of %d bytes in %v: a drained bucket is read a few bytes at a time (want at most %d reads)", src.reads, src.bytes, el, max)
+	}
+	t.Logf("%d reads, %d bytes in %v", src.reads, src.bytes, el.Round(time.Millisecond))
+}
+
+// BenchmarkCtlReaderTUI: the watch's cost per byte of a pane's output (a
+// TUI's redraw, as tmux sends it a control client: %extended-output
+// lines, escaped), in bytes of the pane's output.
+func BenchmarkCtlReaderTUI(b *testing.B) {
+	var raw strings.Builder
+	for row := 0; raw.Len() < 64<<10; row++ {
+		fmt.Fprintf(&raw, "\x1b[%d;1H", 1+row%40)
+		for c := 0; c < 120; c += 8 {
+			fmt.Fprintf(&raw, "\x1b[38;5;%dm%s", 16+(row*7+c)%216, "0123456789ABCDEF"[c%8:c%8+8])
+		}
+	}
+	src := raw.String()
+	var in strings.Builder
+	in.WriteString("%begin 1 1 0\n%end 1 1 0\n%session-changed $1 lem-trm_X\n")
+	for i := 0; i < len(src); i += 4096 {
+		in.WriteString("%extended-output %1 0 : " + esc(src[i:min(i+4096, len(src))]) + "\n")
+	}
+	stream := []byte(in.String())
+	b.SetBytes(int64(len(src)))
+	for b.Loop() {
+		cr := newCtlReader("lem-trm_X", func(string, []byte) {}, func(string) error { return nil }, time.Hour)
+		if err := cr.run(bytes.NewReader(stream)); !errors.Is(err, io.EOF) {
+			b.Fatal(err)
+		}
 	}
 }

@@ -79,6 +79,8 @@ type Stream struct {
 	// copies: the engine can carry the terminal's program copies to this
 	// attachment (SetCopies); wants: the attachment asked for them.
 	copies, wants bool
+	// input is told of each input before it is written (SetInput), or nil.
+	input func(p []byte)
 
 	closeOnce sync.Once
 }
@@ -117,6 +119,9 @@ func (st *Stream) Write(p []byte) (int, error) {
 	if st.s.isClosed() {
 		return 0, io.ErrClosedPipe
 	}
+	if st.input != nil {
+		st.input(p)
+	}
 	frame := make([]byte, 1+len(p))
 	frame[0] = tagStdin
 	copy(frame[1:], p)
@@ -136,6 +141,11 @@ func (st *Stream) Scroll(lines int) {
 	}
 	st.scroll(lines)
 }
+
+// SetInput sets what Write tells of each input before writing it (the
+// program-copy watch's CopyInput). Called once, before the stream is
+// handed out.
+func (st *Stream) SetInput(f func(p []byte)) { st.input = f }
 
 // SetHistory sets what History does: the provider's TerminalHistory for
 // this attachment's terminal. Called once, before the stream is handed out.
