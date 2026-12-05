@@ -525,11 +525,19 @@ cookie alone, as ADR-0007 §3.3 does for enrollment.
 
 Each layer is tested alone with the other two removed (S-06).
 
+*2026-12-05 (§16 item 19):* the browser frame has a view mode of its own, set per connection by
+the dashboard's `offer` (`mode: "view"`): it opens the stream as a view, sends nothing upstream
+but history requests, and shows no chrome that suggests typing. It is not a fourth layer of the boundary
+(the frame is the guest's, and a hostile one is assumed by layers 1 to 3); it keeps an honest
+viewer's browser from sending what the engine would drop.
+
 ### 7.3 Several people on one terminal
 
 - **Size:** tmux `window-size latest` (the default in tmux's source [P27]): "the size of the client
   that had the most recent activity", so the window follows the last typist; viewers never change
-  it (`ignore-size`).
+  it (`ignore-size`). *2026-12-05 (§16 item 18):* a viewer follows it: the engine resizes the view
+  attachment to the window whenever the window changes size and tells the frame (terminal tag 7),
+  which draws the whole window at that size inside its pane.
 - **Presence:** the engine reports `attached_by` per terminal; the owner's tab and every
   participant's tab show who is connected and how ("Bob · can type", "Carol · viewing"). When a
   grantee attaches or leaves, the engine also shows a one-line tmux message in the session itself
@@ -547,6 +555,17 @@ Each layer is tested alone with the other two removed (S-06).
   can type here`. The residual: a typist has a shell as the owner and can leave a program running
   that copies later, once the owner is alone. The copy note on every copy and the per-machine
   Allowed setting are the owner's control over that.
+  *2026-12-05 (final review of #190):* **the pause is not a boundary once the typist has left.**
+  It holds only while a typist is attached. A job they started and left behind (a background
+  loop, a `sleep` before a `printf` of OSC 52, a program they ran under `nohup`) still writes
+  OSC 52 into the pane after they detach, and once the watch is back the owner's attachment
+  carries that copy like any other. Nothing in the engine can tell such a copy from the owner's
+  own program's. What the owner has is the note shown with every copy (which says a program
+  copied, and what) and the per-machine Allowed setting (Off, or Ask, keeps every copy off the
+  clipboard). The watch comes back a fixed 3 s after the last typist detaches, not at once, and
+  a typist who returns within that time keeps the pause without a restart: a reconnecting typist
+  does not restart the watch's control client each time (`copyResumeDelay`,
+  `TestTypistReturnKeepsCopyPause`).
 - **Recording:** none in phase 1. If added (phase 2, opt-in), recordings stay on the owner's
   machine; the CP never stores terminal bytes.
 
@@ -859,7 +878,9 @@ readings, the code takes the stricter one; each is listed here.
    hook is set, and it is set only for an attachment that takes copies; a view attachment drops its
    input before the hook. So a guest's input, a typist's or a viewer's, never opens the gate, and
    no guest is handed a copy (`TestGuestInputOpensNoCopyGate`). While a typist is attached there
-   is no watch at all (§7.3, `TestTypistPausesProgramCopy`).
+   is no watch at all (§7.3, `TestTypistPausesProgramCopy`). *2026-12-05:* it starts again 3 s
+   after the last typist detaches, unless one attaches meanwhile (§7.3, which also says why the
+   pause is no boundary once the typist has left).
 6. **A viewer may read the history** (tag 6, read-only `capture-pane`): §7.1 shares the terminal
    "including its scrollback". Scroll (tag 5) moves the shared pane, so a view stream drops it.
 7. **Layer 2 hardening.** tmux runs a key binding for a read-only client only if every command
@@ -906,8 +927,14 @@ readings, the code takes the stricter one; each is listed here.
    separators go too. A name is cut at 40 characters. Lines are coalesced per terminal: at most
    one every 2 s, naming up to three events and counting the rest.
    A name with no letter or digit, which would show as `""`, is `Someone`, as is no name. tmux
-   3.2a (Ubuntu 22.04) parses `display-message -c` as a flag with no client; on its usage error
-   the line goes once to the session, to the client tmux picks.
+   3.2a (Ubuntu 22.04) parses `display-message -c` as a flag with no client. *2026-12-05 (final
+   review of #190):* on that usage error **no line is shown**. The fallback this item described
+   (`display-message` without `-c`, once per session) goes to the client tmux picks, which is the
+   most recently active one, possibly a client of another session, i.e. another of the owner's
+   terminals, naming this terminal's guest there. The engine logs that it showed no line
+   (`tmux.ErrNoNotify`) and the tab's presence (`attached_by`, item 4) is the only notice on such
+   a machine (`TestNotifyOnTmux32a`: two sessions with a client each, nothing is sent without
+   `-c`).
 10. **`state.json` schema 2** holds the grants and tombstones. It is written only while there is
     one, so an engine from before reads a file with none; one that finds schema 2 runs degraded and
     never rewrites it (T29). The release manifest keeps `format state 1` (ADR-0005 §8.3): schema 2
@@ -936,7 +963,10 @@ readings, the code takes the stricter one; each is listed here.
     SYN's, and the SYN reply carries that size (`cols`, `rows`) for the frame to draw at; outside
     2 to 1000 it is refused. Its resize is dropped (layer 1). One case remains: if the owner
     resizes the window while a viewer is attached and then leaves, the viewer alone sizes the
-    window back to the size it opened at. *2026-12-05:* left as it is. Ending view attachments
+    window back to the size it opened at. *2026-12-05:* left as it is. *Later on 2026-12-05
+    (item 18):* closed. The view attachment now follows the window's size, so a viewer left alone
+    holds the owner's last size, not the one it opened at, except for a resize in the last poll
+    interval (at most 250 ms) before the owner left. Ending view attachments
     when the window's size changes would close it, but the frame does not reopen a stream that
     ended, so every resize by the owner would disconnect every viewer; that waits for a frame that
     reopens (or a size message on the stream). `TestS06ViewAtSYNSizePlanted` shows, on the tmux of
@@ -967,6 +997,89 @@ readings, the code takes the stricter one; each is listed here.
     this terminal could let a viewer act on it" before "[session ended]". A new view attachment is
     hardened and checked as before, so it is refused while the binding stays. The owner's
     attachments are untouched (`TestViewGuardEndsViewersOnUnsafeBinding`, real tmux).
+18. **A view follows the owner's size** (2026-12-05). While any view attachment of a terminal is
+    open, the engine reads its window's size (`display-message -p` of `window_width`,
+    `window_height` and the status lines, as at the SYN, item 12) every **250 ms**; when it
+    differs from what a view attachment has, the engine sets that attachment's PTY to it and
+    sends the frame **terminal tag 7, "size"** (`[7][cols u16 LE][rows u16 LE]`, exactly 5
+    bytes, each 2 to 1000; `wire.EncodeSize`, `protocol/vectors/wire/terminal-size.json`) on the
+    view stream, the tag first, so the frame has the size before tmux redraws at it. Tag 7 is
+    engine to frame only and only on view streams; the host's view filter still drops every tag
+    from the frame but 6 (item 8), a frame's own tag 7 included.
+    - **A poll, not an event.** tmux tells only control-mode clients of a size change
+      (`%layout-change`, `%client-session-changed`); a viewer's client is an ordinary one, and the
+      engine's control-mode client runs only while an attachment takes copies (item 5), which a
+      guest's never does. A control-mode client per viewed terminal just for this would add a
+      process per terminal with tmux's abort hazard (a client that stops reading). The poll runs
+      only while a view of that terminal is open (one goroutine per viewed terminal, ended with
+      the last view), costs one `display-message` per terminal per 250 ms whatever the number of
+      viewers, and its timeout is 2 s.
+    - **Coalesced.** Each view attachment holds the size it wants; one loop per attachment applies
+      the latest and drops the ones in between, so a burst of resizes (a window dragged) is at
+      most one resize per poll per viewer, ending at the last size.
+    - **A viewer never sizes the window** still holds: the resize is the engine's, to the window's
+      own size, and the viewer's own (a tag 4) is dropped as before. With the owner gone, tmux
+      sizes the window by the viewer (item 12), and the viewer is at the owner's last size, so
+      the window keeps it.
+    - Tests (real tmux): `TestS06ViewerFollowsOwnerSize` (the owner resizes; the viewer's PTY,
+      tmux client and frame follow; a hostile view's resize and stdin change nothing; a burst
+      ends at its last size within a bounded number of resizes; the owner leaves and the window
+      keeps its size. Planted, without the follow: the viewer stays at its first size and, alone,
+      sizes the window back), `TestFollowCoalesces`, `TestViewStreamSizeMessages` (host: the
+      SYN's size, tag 7 out, a hostile frame's tags 0, 4, 5 and 7 dropped),
+      `TestS06ViewerAloneKeepsWindowSize` unchanged.
+    - Old frames: tag 7 is a tag term.js did not know, and it ignored it (it reads 1, 2 and 6).
+      Only a frame with view mode opens a view stream, so an old frame never gets one.
+19. **The frame's view mode** (2026-12-05; `internal/control/web/term.js`, `lem-frame.js`). The
+    frame channel's **`offer`** (one per connection, sent once the permit is minted) gains an
+    optional **`mode`**, whose only value is `"view"`: the connection's permit only views
+    (`connection.create.response`'s `mode` is `view`). Absent, the connection controls. The mode
+    is per connection, not on `init` (sent once, before any permit): a later connection of the same
+    frame may be offered the other mode, and the frame applies each before its stream opens. With
+    `"view"` the frame:
+    - opens its SYN with `mode: "view"` and `copy: false`;
+    - sets its grid to the SYN reply's `cols` and `rows`, and then to each tag 7, never to the
+      pane: the grid is drawn in the largest font up to the usual one at which the whole window
+      fits the pane, centred, the rest of the pane hatched; below 4 px it is scaled down, so
+      nothing is ever cropped;
+    - sends **no DAT but tag 6** (one gate in its single send path), and has xterm make no input
+      at all (`disableStdin`: no keys, paste, mouse or focus reports, and no answers to a program,
+      DA or a cursor report). Its pane resizes are local (the grid's size is the engine's);
+    - has no touch keyboard (read-only textarea, `inputmode="none"`), no Paste, no program copy
+      (OSC 52 dropped, the dashboard is never asked, `copy_supported` never sent), no blinking
+      cursor, and no "Scrolling back here needs Lem Engine v0.1.4" note (a viewer has no tag 5);
+    - keeps its own selection and Copy, and the history view (tag 6). Over a program that tracks
+      the mouse, Shift-drag (Option-drag on a Mac) selects, as for anyone.
+
+    **What the dashboard passes to a view frame:** on the frame's `offer` for that connection,
+    exactly `mode: "view"`: `{v:1, t:'offer', cid, sdp, ice_servers, transport, mode:'view'}`,
+    when the guest's `connection.create.response` says `mode: "view"` (a "Can view" share). For
+    the owner and for a guest's control permit, `mode` is absent (`"control"` is not a value: it
+    is refused like any other). `init` is unchanged: `copy_off: true` as for any guest (the frame
+    turns copies off itself in view anyway). An app frame offered `mode` makes no connection: it
+    posts `state` `failed` for the cid.
+
+    | `offer.mode` | engine, session | permit | what happens |
+    |---|---|---|---|
+    | `"view"` | this release, version 2 | `terminal.view` or `terminal.attach` | a view: read-only, at the window's size, following it |
+    | `"view"` | before sharing, or a version-1 session | any | the SYN is refused (`not_found`, item 15): the frame shows "[session ended]" and sends nothing |
+    | absent | any | `terminal.view` | the engine refuses the control SYN (`not_found`): "[session ended]" |
+    | absent | any | `terminal.attach` | a control attachment, as before |
+    | anything else (`"control"`, `"View"`, `""`, `true`) | any | any | the schema refuses the `offer` (`lem-wire-frame.js`: an unknown enum value), so the frame never applies it: no peer connection and no answer, and the dashboard's attempt fails as for an offer never answered. It fails closed |
+    | `"view"` to an app frame | any | any | no connection; `state` `failed` |
+
+    The frame channel is not versioned (its `v` is 1, and the frame and the dashboard are one
+    build, checked by `ready`'s build), so `mode` carries no `since`; an older frame refuses an
+    `offer` with `mode` as an unknown member, and never sees one from its own build.
+    Tests: `internal/control/web/test/view.test.mjs` (the mode, the one tag, the tag 7 vectors,
+    the SYN size, the font fit), `lem-frame.test.mjs` (an offer's mode reaches the session; any
+    other value is no connection; an app frame offered a view connects not),
+    `web/tests-runtime/tests/specs/view.spec.ts` against the fakes
+    (typing, paste, clicks, the wheel, a program's DA, cursor, focus and mouse requests, OSC 52,
+    pane resizes and tag 7: nothing upstream but tag 6, the grid whole and centred at the
+    engine's size), with the mutations `term-view-send`, `term-view-input`, `term-view-answers`,
+    `term-view-syn`, `term-view-copy` and `frame-view-offer`, each of which a `[secure]` assertion
+    catches.
 
 ## Appendix A. Sources (read 2026-12-04)
 

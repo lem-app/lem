@@ -60,6 +60,12 @@ const (
 	copyVisibleTimeout = 2 * time.Second
 )
 
+// copyResumeDelay is how long the watch stays paused after the last
+// typist of a terminal detached (resumeCopies): a typist who reconnects
+// (a page reload, a network change) within it costs no control-client
+// start and stop. A typist who comes back within it keeps the pause.
+var copyResumeDelay = 3 * time.Second
+
 // copyWatch is one terminal's watch and the attachments it hands to.
 type copyWatch struct {
 	sinks map[*attach.Stream]struct{}
@@ -242,7 +248,7 @@ func (m *Manager) addCopySink(id string, s *attach.Stream) {
 // terminal has a typist (pauseCopies), or the manager is closing. cpMu is
 // held.
 func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *copyWatch) {
-	if w.cancel != nil || m.typists[id] > 0 || m.cpClosed {
+	if w.cancel != nil || m.typists[id] > 0 || m.resuming[id] != nil || m.cpClosed {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -293,14 +299,22 @@ func (m *Manager) pauseCopies(id string) bool {
 	if m.typists[id] > 1 {
 		return false
 	}
+	if t := m.resuming[id]; t != nil {
+		// Back within copyResumeDelay: the watch was never started again,
+		// and the pause is not said again.
+		t.Stop()
+		delete(m.resuming, id)
+		return false
+	}
 	if w := m.copies[id]; w != nil {
 		stopWatchLocked(w)
 	}
 	return true
 }
 
-// resumeCopies: a typist of terminal id has detached; the last one starts
-// the watch again if any attachment takes copies.
+// resumeCopies: a typist of terminal id has detached; copyResumeDelay
+// after the last one, unless a typist is back by then, the watch starts
+// again if any attachment takes copies.
 func (m *Manager) resumeCopies(id string) {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()
@@ -308,10 +322,20 @@ func (m *Manager) resumeCopies(id string) {
 		return
 	}
 	delete(m.typists, id)
-	tc, ok := m.terminals.(provider.TerminalCopies)
-	if w := m.copies[id]; ok && w != nil {
-		m.startWatchLocked(tc, id, w)
-	}
+	var t *time.Timer
+	t = time.AfterFunc(copyResumeDelay, func() {
+		m.cpMu.Lock()
+		defer m.cpMu.Unlock()
+		if m.resuming[id] != t {
+			return // a typist came back (pauseCopies), or Close
+		}
+		delete(m.resuming, id)
+		tc, ok := m.terminals.(provider.TerminalCopies)
+		if w := m.copies[id]; ok && w != nil {
+			m.startWatchLocked(tc, id, w)
+		}
+	})
+	m.resuming[id] = t
 }
 
 func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch) {
@@ -412,6 +436,10 @@ func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, i
 func (m *Manager) closeCopies(d time.Duration) {
 	m.cpMu.Lock()
 	m.cpClosed = true
+	for id, t := range m.resuming {
+		t.Stop()
+		delete(m.resuming, id)
+	}
 	for id, w := range m.copies {
 		stopWatchLocked(w)
 		delete(m.copies, id)

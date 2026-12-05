@@ -24,6 +24,7 @@ package tmux
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -86,6 +87,7 @@ var _ provider.TerminalProvider = (*Provider)(nil)
 var _ provider.TerminalScroller = (*Provider)(nil)
 var _ provider.TerminalHistory = (*Provider)(nil)
 var _ provider.ViewerGuard = (*Provider)(nil)
+var _ provider.ViewSizer = (*Provider)(nil)
 var _ provider.TerminalNotifier = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
@@ -449,6 +451,15 @@ func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, err
 	return cols, rows, nil
 }
 
+// ViewSize implements provider.ViewSizer: viewSize, in one tmux call,
+// for a well-formed terminal ID.
+func (p *Provider) ViewSize(ctx context.Context, id string) (uint16, uint16, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return 0, 0, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	return p.viewSize(ctx, id)
+}
+
 // parseViewSize reads "width height status" (status off, on or 2 to 5
 // lines) into the PTY's columns and rows, each within 2..1000.
 func parseViewSize(out string) (uint16, uint16, bool) {
@@ -706,10 +717,12 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 		_, err := p.cfg.Runner.Run(ctx, "display-message", "-c", c, "-d", "5000", msg)
 		if stderrIs(err, "usage:") {
 			// tmux 3.2a (Ubuntu 22.04) parses display-message's -c as a
-			// flag with no client: there the line goes to the client tmux
-			// picks for the session (the one used last), once.
-			_, err = p.cfg.Runner.Run(ctx, "display-message", "-t", exact(id)+":", "-d", "5000", msg)
-			return err
+			// flag with no client. Without -c, the line goes to the client
+			// tmux picks, the one used last, whatever its session: possibly
+			// another terminal's, whose owner or guest would read who joined
+			// this one. So there is no join line on such a tmux; the tab's
+			// presence (attached_by) still says who is here.
+			return ErrNoNotify
 		}
 		if err != nil {
 			return err
@@ -717,6 +730,10 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	}
 	return nil
 }
+
+// ErrNoNotify: this tmux cannot show a line to one client (display-message
+// has no -c before 3.3), so Notify showed nothing.
+var ErrNoNotify = errors.New("tmux: no join line: display-message -c is not available on this tmux")
 
 // notifyText keeps of text only what display-message shows as itself:
 // letters, digits and combining marks, the space, and . , ' " - _ ( ) @ + & :

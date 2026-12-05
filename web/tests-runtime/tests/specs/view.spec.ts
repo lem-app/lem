@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// A view frame (term.js view mode, ADR-0010 §7.2, §16 items 18 and 19): a
+// "Can view" guest's window onto someone else's terminal. The dashboard
+// says mode "view" on the frame's offer for a connection whose permit only
+// views; this build's dashboard does not open them yet (its sharing pages
+// are their own change), so each test rewrites D's bundle on the way in
+// (asViewer) to add exactly that member to the offer. The fake engine answers a view SYN as the engine does
+// (fakehost/view.go): the window's size (100 x 30), history, no scroll; it
+// logs every DAT the frame sends on it ("view-in"), and the owner's side is
+// driven from its test API (/view). Whatever the page does, the frame must
+// send nothing but history requests (tag 6).
+
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import { D, HOST_API, RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+
+const T = RES.termA;
+
+/** D's bundle with every offer carrying mode "view": counts the rewrites. */
+async function asViewer(page: Page): Promise<() => number> {
+  let n = 0;
+  await page.route(`${D}/assets/**`, async (route) => {
+    const res = await route.fetch();
+    if (!route.request().url().endsWith('.js')) return route.fulfill({ response: res });
+    // Unminified, its local names Rollup's (a2 for the attempt).
+    const offer = /(t: "offer",\s*cid: (\w+)\.cid,\s*sdp: \w+\.sdp,\s*ice_servers: \2\.resp\.ice_servers,(\s*)transport: \2\.transport)/g;
+    const body = (await res.text()).replace(offer, (_m, all: string, _a: string, sp: string) => {
+      n++;
+      return `${all},${sp}mode: "view"`;
+    });
+    return route.fulfill({ response: res, body });
+  });
+  return () => n;
+}
+
+/** Signs in as the viewer, opens termA, checks that the frame opened a view
+ * stream (every test: the frame offered a view opens nothing else), and
+ * waits for the view's first output. */
+async function viewer(page: Page): Promise<Frame> {
+  const t0 = Date.now();
+  const replaced = await asViewer(page);
+  await signIn(page);
+  await open(page, T);
+  expect(replaced(), "D's offer was rewritten, once").toBe(1);
+  const syns = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id);
+  await expect.poll(async () => (await syns()).length, { message: 'no terminal SYN' }).toBeGreaterThan(0);
+  const s = await syns();
+  expect(s.map((l) => [l.mode, l.copy]), `${SECURE} the frame opened something other than a view stream, or took copies`)
+    .toEqual(s.map(() => ['view', false]));
+  const f = await resourceFrame(page, T);
+  await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  return f;
+}
+
+/** The owner's side (fakehost/view.go viewAPI). */
+async function owner(q: string): Promise<void> {
+  const r = await fetch(`${HOST_API}/view?${q}`);
+  expect(r.status, `/view?${q}`).toBe(200);
+}
+
+/** The tags of every DAT the frame sent on termA's view stream since t0
+ * other than history requests: none, ever. */
+async function sentSince(t0: number): Promise<number[]> {
+  // What is in flight lands first.
+  await new Promise((r) => setTimeout(r, 1000));
+  return (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === T.id && l.tag !== 6).map((l) => Number(l.tag));
+}
+
+/** The grid and the pane: the drawn screen's box, the pane's, and the rows. */
+async function box(f: Frame) {
+  return f.evaluate(() => {
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const p = document.getElementById('terminal')?.getBoundingClientRect();
+    return {
+      rows: document.querySelectorAll('.xterm-rows > div').length,
+      inside: s !== undefined && p !== undefined && s.width > 0 && s.left >= p.left - 0.5 && s.right <= p.right + 0.5 &&
+        s.top >= p.top - 0.5 && s.bottom <= p.bottom + 0.5,
+      centred: s !== undefined && p !== undefined && Math.abs((s.left - p.left) - (p.right - s.right)) <= 2 &&
+        Math.abs((s.top - p.top) - (p.bottom - s.bottom)) <= 2,
+      hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
+    };
+  });
+}
+
+test('[secure] a view frame sends no input: keys, paste, clicks, drags, the wheel; and shows no keyboard', async ({ page, browserName }) => {
+  const t0 = Date.now();
+  const f = await viewer(page);
+  const grid = f.locator('.xterm-screen');
+  await grid.click();
+  await page.keyboard.type('echo typed\r');
+  for (const k of ['Enter', 'ArrowUp', 'Tab', 'Escape', 'Backspace', 'Control+C', 'Control+D', 'Control+V', 'Shift+Insert', 'F1', 'Alt+B']) {
+    await page.keyboard.press(k);
+  }
+  if (browserName !== 'firefox') {
+    await f.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', 'pasted\r');
+      document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+  }
+  const b = await grid.boundingBox();
+  if (b === null) throw new Error('no grid');
+  await page.mouse.move(b.x + 20, b.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 200, b.y + 60, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
+  await grid.click({ button: 'right' });
+  await grid.click({ button: 'middle' });
+  const field = await f.evaluate(() => {
+    const t = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null;
+    return { readOnly: t?.readOnly, inputmode: t?.getAttribute('inputmode') };
+  });
+  // (Its value is not checked: xterm puts the selection there on a right
+  // click, for the browser's own Copy.)
+  expect(field, `${SECURE} the view's textarea takes text, or brings up a keyboard`).toEqual({ readOnly: true, inputmode: 'none' });
+  expect(await sentSince(t0), `${SECURE} the view frame sent input`).toEqual([]);
+});
+
+test('[secure] a view frame sends no answers to a program: device attributes, cursor report, focus and mouse reports', async ({ page }) => {
+  const t0 = Date.now();
+  const f = await viewer(page);
+  const grid = f.locator('.xterm-screen');
+  await grid.click();
+  await owner('do=probe');
+  await expect(f.locator('.xterm-rows')).toContainText('probe done');
+  // Mouse tracking (SGR) and focus reports are on now: each of these is a
+  // report an xterm makes, and the owner's terminal would take it as input.
+  await grid.click();
+  await grid.click({ button: 'right' });
+  await page.mouse.wheel(0, -200);
+  // Focus out and back in: xterm's focus reports.
+  await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement | null)?.blur());
+  await grid.click();
+  await page.keyboard.type('x');
+  expect(await sentSince(t0), `${SECURE} the view frame answered the program`).toEqual([]);
+});
+
+test('[secure] a view frame sends no resize: the engine\'s size, whole and centred, follows tag 7', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const t0 = Date.now();
+  const f = await viewer(page);
+  await expect.poll(() => box(f), { message: 'the view at 100x30' }).toEqual({ rows: 30, inside: true, centred: true, hatched: true });
+  await owner('do=size&cols=120&rows=40');
+  await expect(f.locator('.xterm-rows')).toContainText('window 120x40');
+  await expect.poll(() => box(f), { message: 'the view at 120x40' }).toEqual({ rows: 40, inside: true, centred: true, hatched: true });
+  // The pane shrinks, to a phone's: the window is drawn smaller, never cut.
+  for (const size of [{ width: 1000, height: 600 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => box(f), { message: `the view at ${size.width}x${size.height}` }).toEqual({ rows: 40, inside: true, centred: true, hatched: true });
+  }
+  // A burst of sizes: the last is what is shown.
+  await owner('do=burst');
+  await expect(f.locator('.xterm-rows')).toContainText('window 90x28');
+  await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
+  expect(await sentSince(t0), `${SECURE} the view frame sent a resize (or anything else)`).toEqual([]);
+});
+
+test('[secure] a view frame opens a view stream, declines copies, and takes no program copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const w = window as unknown as { __posts: string[] };
+    w.__posts = [];
+    addEventListener('message', (e: MessageEvent) => {
+      const t: unknown = (e.data as { t?: unknown } | null)?.t;
+      if (typeof t === 'string') w.__posts.push(t);
+    }, true);
+  });
+  // viewer() checks the SYN: a view stream, copies declined.
+  const f = await viewer(page);
+  // The user's own click, then a program copy (OSC 52) moments after it:
+  // what a terminal of their own would ask about.
+  await f.locator('.xterm-screen').click();
+  await owner('do=probe');
+  await expect(f.locator('.xterm-rows')).toContainText('probe done');
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId('copy-ask'), `${SECURE} a program's copy reached the viewer's dashboard`).toHaveCount(0);
+  const posts = await page.evaluate(() => (window as unknown as { __posts: string[] }).__posts);
+  expect(posts.filter((t) => t === 'copy_ask' || t === 'copy_supported'), `${SECURE} the view frame asked for, or offered, program copy`).toEqual([]);
+});
+
+test('a view keeps its own selection and copy, and the history view', async ({ page }) => {
+  await page.context().addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      w.__copies.push(data);
+      set.call(this, type, data);
+    };
+  });
+  const t0 = Date.now();
+  const f = await viewer(page);
+  await f.locator('.xterm-rows span', { hasText: 'lem-rt view' }).first().dblclick();
+  await page.keyboard.press('Control+C');
+  const copied = await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
+  expect(copied).toHaveLength(1);
+  expect(await f.locator('.xterm-rows').innerText()).toContain(copied[0]);
+  // tmux's screen (the alternate one), the pane's history behind it: the
+  // wheel opens the history view, which reads it (tag 6) and sends nothing
+  // else.
+  await owner('do=alt');
+  await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+  const s = await f.locator('.xterm-screen').boundingBox();
+  if (s === null) throw new Error('no grid');
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.wheel(0, -120);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(f.locator('.lem-history .lem-hl', { hasText: /^history-1500$/ })).toBeVisible();
+  const opens = (await hostLog('history')).filter((l) => l.at >= t0 && l.terminal === T.id && l.op === 1);
+  expect(opens.length).toBe(1);
+  expect(await sentSince(t0)).toEqual([]);
+});

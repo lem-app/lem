@@ -715,6 +715,7 @@ type FrameOffer struct {
 	SDP        string      `json:"sdp"`
 	ICEServers []ICEServer `json:"ice_servers"`
 	Transport  string      `json:"transport"`
+	Mode       string      `json:"mode,omitempty"`
 }
 
 type FrameICE struct {

@@ -119,3 +119,15 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 .lem-live.lem-new::before {
     content: ''; width: 8px; height: 8px; border-radius: 50%; background: #4c9aff;
 }
+
+/* View mode (term.js, ADR-0010 §7.2): the owner's window, whole, at the size
+   the engine gives, centred in the pane; the pane around it is hatched, so
+   the unused area reads as not part of the terminal. The grid scrolls only
+   by xterm's own wheel handling (programmatic), with no scrollbar to take a
+   column. */
+body.lem-view #terminal {
+    display: flex; align-items: center; justify-content: center;
+    background: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px);
+}
+body.lem-view #terminal .xterm { flex: none; box-shadow: 0 0 0 1px #3a3a3a; transform-origin: center; }
+body.lem-view #terminal .xterm .xterm-viewport { overflow-y: hidden; }

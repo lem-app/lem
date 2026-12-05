@@ -115,6 +115,9 @@ type Manager struct {
 	cpMu     sync.Mutex
 	copies   map[string]*copyWatch
 	typists  map[string]int // guest "Can type" attachments: no watch while any
+	// resuming: the last typist detached; the watch starts when the timer
+	// fires (copyResumeDelay), not before.
+	resuming map[string]*time.Timer
 	cpClosed bool
 	cpWG     sync.WaitGroup
 
@@ -144,6 +147,9 @@ type Manager struct {
 	viewMu    sync.Mutex
 	views     map[*attach.Stream]struct{}
 	viewGuard bool
+	// viewTerms is each terminal's open view attachments, which follow
+	// its window's size while there are any (followViews, views.go).
+	viewTerms map[string]map[*attach.Stream]struct{}
 
 	// notes is each terminal's join and leave lines waiting to be shown,
 	// under noteMu (announce).
@@ -165,6 +171,7 @@ type hooks struct {
 	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
 	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
 	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
+	noViewFollow     bool                  // a view attachment keeps the size it opened at (the control removed)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -218,6 +225,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		attached:  map[string]int{},
 		who:       map[string]map[uint64]presence{},
 		views:     map[*attach.Stream]struct{}{},
+		viewTerms: map[string]map[*attach.Stream]struct{}{},
 		notes:     map[string]*noteQueue{},
 		streams:   map[string]map[*liveStream]struct{}{},
 		trans:     map[string]*http.Transport{},
@@ -225,6 +233,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		seenOpens: map[string]bool{},
 		copies:    map[string]*copyWatch{},
 		typists:   map[string]int{},
+		resuming:  map[string]*time.Timer{},
 		changes:   make(chan struct{}, 1),
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,

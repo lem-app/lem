@@ -177,6 +177,7 @@ type fakeResources struct {
 	block     chan struct{} // ApplyOperation waits on it when set
 	up        *fakeUpstreamServer
 	resizes   [][2]uint16
+	terms     []*echoTerminal // every terminal opened, in order
 	originErr error // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	// The share list (Sharer), and what the snapshot reports for v2.
 	shares        map[string]protocol.Share
@@ -291,6 +292,9 @@ func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.Connec
 		return nil, resource.NotFound()
 	}
 	ts := newEchoTerminal(r)
+	r.mu.Lock()
+	r.terms = append(r.terms, ts)
+	r.mu.Unlock()
 	go func() {
 		select {
 		case <-l.Done():
@@ -337,18 +341,46 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 	return wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target}
 }
 
+func (r *fakeResources) lastTerm() *echoTerminal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.terms[len(r.terms)-1]
+}
+
 func (r *fakeResources) openCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.opens)
 }
 
-// echoTerminal is a terminal whose output is its input.
+// echoTerminal is a terminal whose output is its input. As a view
+// attachment it opens at 97x31 and follows the sizes follow gives it.
 type echoTerminal struct {
 	r      *fakeResources
 	out    chan []byte
 	done   chan struct{}
 	closed sync.Once
+
+	sizeMu  sync.Mutex
+	sink    func(cols, rows uint16)
+	watched bool
+}
+
+func (e *echoTerminal) WatchSize(f func(cols, rows uint16)) (uint16, uint16) {
+	e.sizeMu.Lock()
+	defer e.sizeMu.Unlock()
+	e.sink, e.watched = f, true
+	return 97, 31
+}
+
+// follow is the resource side's Follow: the window changed size.
+func (e *echoTerminal) follow(cols, rows uint16) {
+	e.sizeMu.Lock()
+	f := e.sink
+	e.sizeMu.Unlock()
+	if f != nil {
+		f(cols, rows)
+	}
 }
 
 func newEchoTerminal(r *fakeResources) *echoTerminal {

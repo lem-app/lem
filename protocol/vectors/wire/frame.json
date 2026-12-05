@@ -192,6 +192,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "offer-view",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"transport\":\"auto\",\"mode\":\"view\"}",
+      "ok": true
+    },
+    {
       "id": "ice-ok",
       "name": "ice",
       "json": "{\"v\":1,\"t\":\"ice\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"candidate\":\"candidate:842163049 1 udp 1677729535 203.0.113.7 46154 typ srflx raddr 0.0.0.0 rport 0 generation 0\"}",
@@ -763,6 +769,34 @@
       "json": "{\"v\":1,\"t\":\"fp\",\"fp_b\":\"7crJwkUYsLB1k7B_KxthVEMr1fjzALti77irtBsUzuA\",\"__proto__\":{}}",
       "ok": false,
       "note": "an own __proto__ key"
+    },
+    {
+      "id": "offer-mode-control",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"control\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-unknown",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"View\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-empty",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-bool",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":true}",
+      "ok": false,
+      "note": "mode is a string"
     },
     {
       "id": "offer-sdp-oversize",
