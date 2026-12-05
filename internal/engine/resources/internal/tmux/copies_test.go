@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -305,6 +306,11 @@ func TestWatchCopiesGate(t *testing.T) {
 		}
 		time.Sleep(window + 300*time.Millisecond)
 	}
+	// What a pane printed while paused is never read later: tmux
+	// continues a pane from now, discarding what it held.
+	if got.has(b64("with no input")) {
+		t.Fatal("SECURE: a set printed while the gate was closed was read once it opened")
+	}
 }
 
 // SECURE: a watch whose client is moved to another session (switch-client
@@ -444,6 +450,154 @@ func TestWatchCopiesEndsClientByKill(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(log); err == nil {
 		t.Fatal("the watch ended its client by closing its stdin (tmux then aborts if the client holds unsent output)")
+	}
+}
+
+// An input waits for tmux's reply to the continues of the opening that
+// came before it, whoever's input that was: a second attachment's
+// keystroke does not outrun them.
+func TestCopyGateInputWaitsForOpening(t *testing.T) {
+	var mu sync.Mutex
+	var sent []string
+	g := newCopyGate(func(s string) error { mu.Lock(); defer mu.Unlock(); sent = append(sent, s); return nil }, 30*time.Millisecond)
+	defer g.stop()
+	if err := g.output("%0"); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return len(sent) == 1 }) {
+		t.Fatal("the gate did not close")
+	}
+	g.mu.Lock()
+	g.window = time.Hour // open from here on
+	g.mu.Unlock()
+	g.replied()
+	first := make(chan struct{})
+	go func() { g.Input(); close(first) }()
+	if !tmuxtest.Eventually(time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return len(sent) == 2 }) {
+		t.Fatal("no continue")
+	}
+	second := make(chan struct{})
+	go func() { g.Input(); close(second) }()
+	select {
+	case <-second:
+		t.Fatal("an input went on before tmux's reply to the opening's continue")
+	case <-time.After(40 * time.Millisecond):
+	}
+	g.replied()
+	for _, c := range []chan struct{}{first, second} {
+		select {
+		case <-c:
+		case <-time.After(time.Second):
+			t.Fatal("an input still waits after the reply")
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"refresh-client -A '%0:pause'", "refresh-client -A '%0:continue'"}; !slices.Equal(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
+	}
+}
+
+// A command that cannot be sent (the gate closing, an input opening it)
+// ends the watch's reader with its error, so that the watch starts again
+// with a fresh gate; no other is tried, and an input does not wait.
+func TestCopyGateSendFailureEndsReader(t *testing.T) {
+	var mu sync.Mutex
+	tries := 0
+	failing := errors.New("write |1: broken pipe")
+	cr := newCtlReader("lem-trm_A", func(string, []byte) {}, func(string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		tries++
+		return failing
+	}, 30*time.Millisecond)
+	r, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- cr.run(r) }()
+	_, _ = io.WriteString(w, "%begin 1 2 0\n%end 1 2 0\n%session-changed $0 lem-trm_A\n%output %0 "+esc("text")+"\n%output %1 "+esc("text")+"\n")
+	time.Sleep(150 * time.Millisecond) // the gate closes: its pause fails
+	t0 := time.Now()
+	cr.g.Input()
+	if d := time.Since(t0); d > 20*time.Millisecond {
+		t.Fatalf("Input waited %v on a failed gate", d)
+	}
+	_, _ = io.WriteString(w, "%window-add @1\n")
+	select {
+	case err := <-done:
+		if !errors.Is(err, failing) {
+			t.Fatalf("the reader ended with %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the reader goes on after a failed command")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if tries != 1 {
+		t.Fatalf("%d commands tried, want 1", tries)
+	}
+}
+
+// The client's keeper holds a copy of the engine's end of each of the
+// client's pipes, and the engine's life pipe; the client holds none of
+// them (only its own ends), so neither pipe ends while the keeper lives,
+// whatever becomes of the engine.
+func TestWatchCopiesKeeperHoldsPipes(t *testing.T) {
+	if _, err := os.Stat("/proc/self/fd"); err != nil {
+		t.Skip("no /proc")
+	}
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	a := newID()
+	create(t, p, a)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = p.WatchCopies(ctx, a, nil, func(string, []byte) {}) }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.ControlClients(t, "lem-"+a) == 1 }) {
+		t.Fatal("no control client")
+	}
+	time.Sleep(200 * time.Millisecond)
+	var pid string
+	for _, l := range strings.Split(s.Must(t, "list-clients", "-t", "=lem-"+a, "-F", "#{client_control_mode} #{client_pid}"), "\n") {
+		if v, ok := strings.CutPrefix(l, "1 "); ok {
+			pid = v
+		}
+	}
+	stat, err := os.ReadFile("/proc/" + pid + "/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	keeper := f[1]
+	if keeper != strconv.Itoa(os.Getpid()) {
+		if cmd, _ := os.ReadFile("/proc/" + keeper + "/cmdline"); !strings.HasPrefix(string(cmd), copyShell+"\x00-c\x00") {
+			t.Fatalf("the client's parent %s is %q", keeper, cmd)
+		}
+	} else {
+		t.Fatal("the client is the engine's own child: no keeper")
+	}
+	link := func(pid string, fd int) string {
+		l, _ := os.Readlink(fmt.Sprintf("/proc/%s/fd/%d", pid, fd))
+		return l
+	}
+	in, out := link(pid, 0), link(pid, 1)
+	if !strings.HasPrefix(in, "pipe:") || !strings.HasPrefix(out, "pipe:") {
+		t.Fatalf("client %s: stdin %q, stdout %q", pid, in, out)
+	}
+	if link(keeper, 3) != in || link(keeper, 4) != out || !strings.HasPrefix(link(keeper, 5), "pipe:") {
+		t.Fatalf("the keeper holds fd 3 %q, 4 %q, 5 %q; the client's stdin is %q, stdout %q",
+			link(keeper, 3), link(keeper, 4), link(keeper, 5), in, out)
+	}
+	for _, fd := range []int{0, 1, 2} {
+		if l := link(keeper, fd); l == in || l == out {
+			t.Fatalf("the keeper still holds the client's own end at fd %d", fd)
+		}
+	}
+	ents, _ := os.ReadDir("/proc/" + pid + "/fd")
+	for _, e := range ents {
+		fd, _ := strconv.Atoi(e.Name())
+		if l := link(pid, fd); fd > 2 && (l == in || l == out || l == link(keeper, 5)) {
+			t.Fatalf("the client holds fd %d: %q", fd, l)
+		}
 	}
 }
 

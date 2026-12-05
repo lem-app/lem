@@ -536,7 +536,8 @@ the output (tag 1) of that terminal's attachments that take copies, as `ESC ] 52
 BEL`, between sequences, four a second at most, and keeps none. The SYN reply says `"copy":true`
 where the engine carries copies. The client is not an attachment: it is not counted against the 8,
 and it ends with the last attachment that takes copies (FIN, stop, revocation), and when the engine
-stops; the engine ends it by a kill, not by closing its stdin (tmux can abort on that). It reads
+stops or dies; a keeper process kills it and holds its pipes until tmux has let it go, never
+letting it see its stdin end (tmux can abort on that; ADR-0003 §7). It reads
 the panes only for 4 s after each input of an attachment that takes copies (and from its start):
 otherwise they are paused for it (ADR-0003 §7). An older engine ignores the SYN member and sends no copy; an older frame
 sends no member and takes copies under its rules.

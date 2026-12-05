@@ -56,6 +56,9 @@ func TestMain(m *testing.M) {
 	if spec := os.Getenv("LEM_TEST_LOADGEN"); spec != "" {
 		os.Exit(loadgen(spec))
 	}
+	if spec := os.Getenv("LEM_TEST_COPYWATCH"); spec != "" {
+		os.Exit(copyWatcher(spec))
+	}
 	os.Exit(m.Run())
 }
 
@@ -328,7 +331,15 @@ func runScenario(t *testing.T, e *env, sc scenario, mode string, d time.Duration
 			t.Fatal(err)
 		}
 		_ = inR.Close()
-		defer func() { _ = inW.Close(); _ = cmd.Wait() }()
+		// Ended as the engine ends its own: by a kill, and its stdin
+		// closed only once the server has let it go (tmux can abort on a
+		// control client's stdin ending).
+		defer func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, "lem-"+a) == 0 })
+			_ = inW.Close()
+		}()
 	}
 	waitWatch(t, e, a, want)
 

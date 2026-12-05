@@ -153,6 +153,17 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 	if out.has(osc("with no input")) || copied(a) != 0 {
 		t.Fatal("a copy was read with no input for longer than the window")
 	}
+	// What the terminal sends of itself (a cursor report, focus, mouse
+	// motion) does not open it: a program that queries would keep it open.
+	if _, err := s.Write([]byte("\x1b[12;40R\x1b[I\x1b[<35;3;3M")); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Must(t, "send-keys", "-t", "=lem-"+a+":", "C-u")
+	typed(t, e, "=lem-"+a+":", printfSet("after a reply", "reply"), "reply")
+	time.Sleep(300 * time.Millisecond)
+	if out.has(osc("after a reply")) || copied(a) != 0 {
+		t.Fatal("the terminal's own replies opened the watch")
+	}
 	for i := range 3 {
 		text, mark := fmt.Sprintf("after idle %d", i), fmt.Sprintf("idle%d", i)
 		if _, err := s.Write([]byte(printfSet(text, mark))); err != nil {
@@ -163,31 +174,76 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 		}
 		time.Sleep(window + 400*time.Millisecond)
 	}
+	// What the pane printed while paused is never handed on later: tmux
+	// continues a pane from now.
+	if out.has(osc("with no input")) || out.has(osc("after a reply")) {
+		t.Fatal("SECURE: a copy printed while the watch was paused was handed on once it read again")
+	}
 }
 
+// What the terminal sends of itself does not count as the user's input:
+// mouse motion and the wheel, xterm.js's replies to a program's queries
+// and its focus reports. Keys, buttons, pastes, and what could be a key,
+// do.
 func TestUserInput(t *testing.T) {
-	for in, want := range map[string]bool{
-		"":                                false,
-		"a":                               true,
-		"\r":                              true,
-		"\x1b[A":                          true,
-		"\x1b[<35;10;5M":                  false, // motion, no button
-		"\x1b[<32;10;5M\x1b[<32;11;5M":    false, // a drag
-		"\x1b[<64;10;5M":                  false, // the wheel
-		"\x1b[<0;10;5M":                   true,  // a press
-		"\x1b[<0;10;5m":                   true,  // a release
-		"\x1b[<32;10;5M\x1b[<0;10;5m":     true,  // a drag's end
-		"\x1b[<32;10;5Mx":                 true,
-		"\x1b[<32;10;5":                   true, // cut short
-		"\x1b[<32;;5M":                    true,
-		"\x1b[M" + "\x40" + "!!":          false, // default encoding: motion
-		"\x1b[M" + "\x60" + "!!":          false, // default encoding: wheel
-		"\x1b[M" + " " + "!!":             true,  // default encoding: a press
-		"\x1b[M" + "\x23" + "!!":          true,  // default encoding: a release
-		"\x1b[<32;10;5M\x1b[M" + "\x40!!": false,
+	for _, c := range []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"a", true},
+		{"\r", true},
+		{"\x1b", true},
+		{"\x1b[A", true},
+		{"\x1b[1;5A", true},                     // Ctrl+Up
+		{"\x1b[15~", true},                      // F5
+		{"\x1b[Z", true},                        // Shift+Tab
+		{"\x1b[200~text\x1b[201~", true},        // a paste
+		{"\x1bP", true},                         // Alt+P
+		{"\x1b]", true},                         // Alt+]
+		{"\x1b[1;5R", true},                     // Ctrl+F3, or the cursor at 1;5
+		{"\x1b[1;2R", true},                     // Shift+F3
+		{"\x1b[<35;10;5M", false},               // motion, no button
+		{"\x1b[<32;10;5M\x1b[<32;11;5M", false}, // a drag
+		{"\x1b[<64;10;5M", false},               // the wheel
+		{"\x1b[<65;10;5M", false},               // the wheel
+		{"\x1b[<0;10;5M", true},                 // a press
+		{"\x1b[<0;10;5m", true},                 // a release
+		{"\x1b[<32;10;5M\x1b[<0;10;5m", true},   // a drag's end
+		{"\x1b[<32;10;5Mx", true},
+		{"\x1b[<32;10;5", true},           // cut short
+		{"\x1b[M" + "\x40" + "!!", false}, // default encoding: motion
+		{"\x1b[M" + "\x60" + "!!", false}, // default encoding: wheel
+		{"\x1b[M" + " " + "!!", true},     // default encoding: a press
+		{"\x1b[M" + "\x23" + "!!", true},  // default encoding: a release
+		{"\x1b[M!", true},                 // cut short
+		{"\x1b[<32;10;5M\x1b[M" + "\x40!!", false},
+		{"\x1b[12;40R", false},                      // cursor position
+		{"\x1b[1;1R", false},                        // cursor position, home
+		{"\x1b[1;20R", false},                       // cursor position
+		{"\x1b[?12;40R", false},                     // cursor position (DECXCPR)
+		{"\x1b[0n", false},                          // status
+		{"\x1b[?1;2c", false},                       // device attributes
+		{"\x1b[>0;276;0c", false},                   // secondary device attributes
+		{"\x1b[?2004;1$y", false},                   // a mode's state
+		{"\x1b[4;1$y", false},                       // a mode's state
+		{"\x1b[8;24;80t", false},                    // window size
+		{"\x1b[I", false},                           // focus in
+		{"\x1b[O", false},                           // focus out
+		{"\x1b]11;rgb:0000/0000/0000\x1b\\", false}, // a colour
+		{"\x1b]10;rgb:ffff/ffff/ffff\x07", false},   // a colour, BEL
+		{"\x1bP>|xterm.js(5.5.0)\x1b\\", false},     // the terminal's name
+		{"\x1bP1$r0m\x1b\\", false},                 // a setting
+		{"\x1b[12;40R\x1b[I\x1b[<35;1;1M", false},   // several
+		{"\x1b[12;40Ra", true},                      // and a key
+		{"\x1b]11;rgb:0000/0000/0000", true},        // not ended
+		{"\x1b[?1;2", true},                         // cut short
+		{"\x1b[5n", true},
+		{"\x1b[c", true},
+		{"\x1b[I2", true},
 	} {
-		if got := userInput([]byte(in)); got != want {
-			t.Errorf("%q: %v, want %v", in, got, want)
+		if got := userInput([]byte(c.in)); got != c.want {
+			t.Errorf("%q: %v, want %v", c.in, got, c.want)
 		}
 	}
 }

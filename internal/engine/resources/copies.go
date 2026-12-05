@@ -72,9 +72,8 @@ type copyWatch struct {
 
 // copyInput tells terminal id's watch of input an attachment that takes
 // copies is about to write (attach.Stream.SetInput), unless it is only
-// mouse motion or wheel reports, which the frame does not count as the
-// user's input either (term.js: a key, a button pressed or released, a
-// finger lifted). It may wait briefly (provider.CopyInput).
+// what the user did not do (userInput). It may wait briefly
+// (provider.CopyInput).
 func (m *Manager) copyInput(id string, p []byte) {
 	if !userInput(p) {
 		return
@@ -91,11 +90,17 @@ func (m *Manager) copyInput(id string, p []byte) {
 }
 
 // userInput reports whether p, an attachment's input, holds anything but
-// xterm mouse reports of motion or the wheel.
+// what the terminal sends of itself: mouse reports of motion or the wheel,
+// and its replies to a program's queries and its focus reports. The frame
+// counts only the user's own acts as input (term.js: a key, a button
+// pressed or released, a finger lifted), and a program that queries
+// (cursor position, device attributes, modes, colours) would otherwise
+// keep the watch reading for as long as it runs. What could be a key is
+// counted.
 func userInput(p []byte) bool {
 	for len(p) > 0 {
-		n, counts := mouseReport(p)
-		if n == 0 || counts {
+		n := notUserInput(p)
+		if n == 0 {
 			return true
 		}
 		p = p[n:]
@@ -103,39 +108,110 @@ func userInput(p []byte) bool {
 	return false
 }
 
-// mouseReport parses one xterm mouse report at the start of p, in the
-// encodings xterm.js sends: SGR (ESC [ < b ; x ; y M|m) and the default
-// (ESC [ M b x y, each byte offset by 32). n is its length (0: p does not
-// start with one); counts, whether it is a button's press or release
-// rather than a motion (b&32) or the wheel (b&64).
-func mouseReport(p []byte) (n int, counts bool) {
-	if len(p) < 6 || p[0] != 0x1b || p[1] != '[' {
-		return 0, false
+// notUserInput is the length of the sequence at the start of p if xterm.js
+// sends it of itself, and 0 otherwise:
+//   - a mouse report of motion (b&32) or the wheel (b&64), SGR
+//     (ESC [ < b ; x ; y M|m) or default (ESC [ M b x y, each +32);
+//   - a CSI reply: cursor position (ESC [ r ; c R, ESC [ ? r ; c R; not
+//     ESC [ 1 ; m R, which is also F3 with modifier m), status (ESC [ 0 n),
+//     device attributes (ESC [ ? ... c, ESC [ > ... c), a mode's state
+//     (ESC [ ? ... $ y, ESC [ ... $ y), window reports (ESC [ ... t), and
+//     focus in and out (ESC [ I, ESC [ O);
+//   - an OSC or DCS reply (colours, ESC ] ... BEL or ST; settings and the
+//     terminal's name, ESC P ... ST), whole.
+func notUserInput(p []byte) int {
+	if len(p) < 3 || p[0] != 0x1b {
+		return 0
+	}
+	switch p[1] {
+	case ']', 'P':
+		return stringReply(p)
+	case '[':
+	default:
+		return 0
 	}
 	if p[2] == 'M' {
-		b := int(p[3]) - 32
-		return 6, b < 0 || b&(32|64) == 0
+		if len(p) < 6 {
+			return 0
+		}
+		if b := int(p[3]) - 32; b >= 0 && b&(32|64) != 0 {
+			return 6
+		}
+		return 0
 	}
-	if p[2] != '<' {
-		return 0, false
+	// CSI: a private marker, parameters, intermediates, a final byte.
+	i, lead := 2, byte(0)
+	if c := p[i]; c == '<' || c == '?' || c == '>' || c == '=' {
+		lead = c
+		i++
 	}
-	b, fields, num := 0, 0, false
-	for i := 3; i < len(p) && i < 40; i++ {
-		switch c := p[i]; {
-		case c >= '0' && c <= '9':
-			if fields == 0 {
-				b = b*10 + int(c-'0')
+	var params []int
+	cur, num := 0, false
+	for ; i < len(p) && i < 64; i++ {
+		c := p[i]
+		if c >= '0' && c <= '9' {
+			cur, num = min(cur*10+int(c-'0'), 1<<20), true
+			continue
+		}
+		if c == ';' {
+			params, cur, num = append(params, cur), 0, false
+			continue
+		}
+		break
+	}
+	if num {
+		params = append(params, cur)
+	}
+	inter := byte(0)
+	if i < len(p) && p[i] >= 0x20 && p[i] <= 0x2f {
+		inter = p[i]
+		i++
+	}
+	if i >= len(p) || p[i] < 0x40 || p[i] > 0x7e {
+		return 0
+	}
+	final, n := p[i], i+1
+	reply := false
+	switch {
+	case lead == '<' && inter == 0 && (final == 'M' || final == 'm'):
+		reply = len(params) == 3 && params[0]&(32|64) != 0
+	case inter == '$' && final == 'y':
+		reply = lead == 0 || lead == '?'
+	case inter != 0:
+	case final == 'R':
+		reply = len(params) == 2 && (lead == '?' || lead == 0 && !(params[0] == 1 && params[1] >= 2 && params[1] <= 16))
+	case final == 'n':
+		reply = lead == 0 && len(params) == 1 && params[0] == 0
+	case final == 'c':
+		reply = lead == '?' || lead == '>'
+	case final == 't':
+		reply = lead == 0 && len(params) >= 1
+	case final == 'I', final == 'O':
+		reply = lead == 0 && len(params) == 0
+	}
+	if !reply {
+		return 0
+	}
+	return n
+}
+
+// stringReply is the length of the OSC or DCS string at the start of p,
+// ended by BEL (OSC) or ST, if p holds it whole; 0 otherwise.
+func stringReply(p []byte) int {
+	for i := 2; i < len(p) && i < 4096; i++ {
+		switch {
+		case p[i] == 0x07 && p[1] == ']':
+			return i + 1
+		case p[i] == 0x1b:
+			if i+1 < len(p) && p[i+1] == '\\' {
+				return i + 2
 			}
-			num = true
-		case c == ';' && num && fields < 2:
-			fields, num = fields+1, false
-		case (c == 'M' || c == 'm') && num && fields == 2:
-			return i + 1, b&(32|64) == 0
-		default:
-			return 0, false
+			return 0
+		case p[i] < 0x20:
+			return 0
 		}
 	}
-	return 0, false
+	return 0
 }
 
 // addCopySink adds an admitted, registered attachment of terminal id, and
